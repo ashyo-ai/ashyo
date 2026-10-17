@@ -77,6 +77,8 @@ pub enum Error {
     NothingToContinue,
     #[error("Only a model message has reasoning.")]
     ReasoningNotModel,
+    #[error("This turn holds the most swipes it can.")]
+    SwipesFull,
 }
 
 impl Error {
@@ -98,7 +100,8 @@ impl Error {
             | Error::ContinueNotNewest
             | Error::ContinueNotModel
             | Error::NothingToContinue
-            | Error::ReasoningNotModel => true,
+            | Error::ReasoningNotModel
+            | Error::SwipesFull => true,
             Error::Io { .. }
             | Error::NotAChat { .. }
             | Error::Database { .. }
@@ -144,7 +147,8 @@ impl Error {
             | Error::ContinueNotNewest
             | Error::ContinueNotModel
             | Error::NothingToContinue
-            | Error::ReasoningNotModel => None,
+            | Error::ReasoningNotModel
+            | Error::SwipesFull => None,
         }
     }
 }

@@ -21,6 +21,7 @@ use transcript::{
     SYSTEM_PROMPT, add_model_turn, add_system_turn, add_user_turn, populate_greeting_first_transcript,
     populate_long_transcript, populate_past_participant_transcript, populate_standard_transcript,
 };
+use uuid::Uuid;
 
 fn config() -> Config {
     let mut config = chats::config(json!([{"section": "system_prompt"}]));
@@ -207,8 +208,8 @@ fn the_history_is_built_from_the_path_after_a_switch() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     populate_standard_transcript(&mut chat);
     let story = render(&chat, &config, false);
-    let (first_reply, tail) = (chat.path()[1].id.clone(), chat.path()[3].id.clone());
-    chat.switch_leaf(Some(&first_reply)).unwrap();
+    let (first_reply, tail) = (chat.path()[1].id, chat.path()[3].id);
+    chat.switch_leaf(Some(first_reply)).unwrap();
     add_user_turn(&mut chat, "Tell me about the moon instead.");
 
     let mut branch = self::chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
@@ -219,7 +220,7 @@ fn the_history_is_built_from_the_path_after_a_switch() {
     assert_eq!(rendered, render(&branch, &config, false));
     assert!(!rendered.contains("café"), "{rendered}");
 
-    chat.switch_leaf(Some(&tail)).unwrap();
+    chat.switch_leaf(Some(tail)).unwrap();
     assert_eq!(render(&chat, &config, false), story, "the old branch is kept");
 }
 
@@ -364,7 +365,7 @@ fn a_participant_s_display_name_speaks_for_it_wherever_its_name_did() {
     });
     transcript::add_turn(&mut chat, |chat| {
         let mut message = chat::HumanMessage::new(chat, &config, "Hello.".to_owned());
-        message.participant = "Bea".to_owned();
+        message.participant = "Bea".into();
         chat::Message::Human(message)
     });
     chat.update_settings(&mut config, &select("Ada (home)")).unwrap();
@@ -623,16 +624,16 @@ fn editing_a_message_applies_the_context_formatting() {
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
     add_user_turn(&mut chat, "Hello.");
     let id = add_model_turn(&mut chat, "A reply.");
-    let turn = chat.turns[1].id.clone();
-    chat.edit_message(&config, &turn, &id, "  spaced\n\n\n\nout reply  ").unwrap();
-    assert_eq!(chat.find_message(&id).unwrap().content(), "spaced\n\nout reply");
+    let turn = chat.turns[1].id;
+    chat.edit_message(&config, turn, id, "  spaced\n\n\n\nout reply  ").unwrap();
+    assert_eq!(chat.find_message(id).unwrap().content(), "spaced\n\nout reply");
     assert!(chat.time_modified.is_some());
     assert!(chat.turns[1].time_modified.is_some());
 
     stage_context(&mut config, json!({"normalize_whitespace": false}));
-    chat.edit_message(&config, &turn, &id, "  spaced\n\n\n\nout reply  ").unwrap();
-    assert_eq!(chat.find_message(&id).unwrap().content(), "spaced\n\n\n\nout reply");
-    assert!(matches!(chat.edit_message(&config, &turn, "zz", "x"), Err(chat::Error::MessageNotFound)));
+    chat.edit_message(&config, turn, id, "  spaced\n\n\n\nout reply  ").unwrap();
+    assert_eq!(chat.find_message(id).unwrap().content(), "spaced\n\n\n\nout reply");
+    assert!(matches!(chat.edit_message(&config, turn, Uuid::nil(), "x"), Err(chat::Error::MessageNotFound)));
 }
 
 #[test]

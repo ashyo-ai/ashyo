@@ -29,11 +29,12 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 pub use content::Text;
-pub use database::{Database, sweep};
+pub use database::{Database, hash, sweep};
 pub(crate) use database::{
-    Done, Reader, Texts, commit, file_name, hash, hash_bytes, hex, listing, remove_files, rewrite_state, vacuum,
+    Done, Reader, Texts, commit, file_name, hash_bytes, hex, listing, remove_files, rewrite_state, vacuum,
 };
 pub use domain::{Branched, Chat, LABEL_LIMIT, collapse_extra_whitespace};
 pub use error::{Error, Result};
@@ -46,17 +47,21 @@ pub(crate) use read::parse_settings;
 pub use read::parse_state;
 pub use settings::{Setting, SettingsPatch};
 pub use timestamp::Timestamp;
-pub(crate) use turn::participant;
+pub(crate) use turn::{participant, token_count};
 pub(crate) use unsaved::Commit;
 pub use unsaved::Unsaved;
 pub(crate) use walk::shared_positions;
 pub use write::state_to_string;
 
+pub const SWIPE_LIMIT: usize = u16::MAX as usize;
+
+pub type Hash = [u8; 16];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bundle {
     pub meta: Meta,
     pub state: State,
-    pub turns: Vec<Turn>,
+    pub turns: Vec<Arc<Turn>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -84,7 +89,7 @@ pub struct State {
     pub prompt: Prompt,
     pub participants: Participants,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub leaf: Option<String>,
+    pub leaf: Option<Uuid>,
     #[serde(skip_serializing_if = "TreeViewKind::is_all")]
     pub tree_view: TreeViewKind,
 }
@@ -147,33 +152,33 @@ pub struct ParticipantSelection {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Turn {
-    pub id: String,
-    pub parent: Option<String>,
+    pub id: Uuid,
+    pub parent: Option<Uuid>,
     pub label: Option<String>,
     pub enabled: bool,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
-    pub active_message: Option<usize>,
+    pub active_message: Option<u16>,
     pub alternates: Vec<Message>,
     pub shares: Option<Stretch>,
-    pub copy_of: Option<String>,
+    pub copy_of: Option<Uuid>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stretch {
-    pub first: String,
-    pub last: String,
+    pub first: Uuid,
+    pub last: Uuid,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Spot {
-    pub turn: String,
-    pub via: Option<String>,
+    pub turn: Uuid,
+    pub via: Option<Uuid>,
 }
 
 impl Spot {
-    pub fn owned(turn: &str) -> Spot {
-        Spot { turn: turn.to_owned(), via: None }
+    pub fn owned(turn: Uuid) -> Spot {
+        Spot { turn, via: None }
     }
 }
 
@@ -189,38 +194,38 @@ pub const SYSTEM_NAME: &str = "System";
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     Human(HumanMessage),
-    Model(ModelMessage),
+    Model(Box<ModelMessage>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HumanMessage {
-    pub id: String,
+    pub id: Uuid,
     pub role: Role,
-    pub participant: String,
+    pub participant: Arc<str>,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
     pub content: Arc<Text>,
-    pub content_tokens: Option<u64>,
-    pub content_hash: Option<String>,
+    pub content_tokens: Option<u32>,
+    pub content_hash: Option<Hash>,
     pub moved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelMessage {
-    pub id: String,
+    pub id: Uuid,
     pub role: Role,
-    pub participant: String,
+    pub participant: Arc<str>,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
     pub content: Arc<Text>,
-    pub content_tokens: Option<u64>,
-    pub content_hash: Option<String>,
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub reasoning: String,
-    pub completion_tokens: u64,
-    pub reasoning_tokens: u64,
-    pub reasoning_hash: Option<String>,
+    pub content_tokens: Option<u32>,
+    pub content_hash: Option<Hash>,
+    pub provider: Option<Arc<str>>,
+    pub model: Option<Arc<str>>,
+    pub reasoning: Arc<Text>,
+    pub completion_tokens: u32,
+    pub reasoning_tokens: u32,
+    pub reasoning_hash: Option<Hash>,
     pub content_duration: f64,
     pub reasoning_duration: f64,
     pub reply_received_time: Option<Timestamp>,

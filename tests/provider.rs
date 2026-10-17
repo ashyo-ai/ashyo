@@ -5,11 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 
-use ashyo::chat::{Bundle, Chat, Database, Message, ModelMessage, SettingsPatch, state_to_string};
+use ashyo::chat::{self, Bundle, Chat, Database, Message, ModelMessage, SettingsPatch, state_to_string};
 use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol, ProviderCategory};
 use ashyo::context::{
     Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot,
-    hash_context_content,
 };
 use ashyo::provider::openrouter::{self, ModelSlugs, canonicalize_model_name, decode_model_list};
 use ashyo::provider::{ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, render_proxy_prompt};
@@ -43,6 +42,7 @@ use transcript::{
     SYSTEM_PROMPT, populate_greeting_first_transcript, populate_long_transcript, populate_past_participant_transcript,
     populate_standard_transcript,
 };
+use uuid::Uuid;
 
 fn static_fixture(name: &str) -> &'static str {
     Box::leak(fixture(name).into_boxed_str())
@@ -129,16 +129,16 @@ fn encode(runtime: &Runtime, id: &str) -> String {
     encode_request(&freeze(runtime, id))
 }
 
-fn tail_turn_id(runtime: &Runtime, id: &str) -> String {
+fn tail_turn_id(runtime: &Runtime, id: &str) -> Uuid {
     let chat = runtime.open_chat(id).unwrap();
-    chat.turns.last().unwrap().id.clone()
+    chat.turns.last().unwrap().id
 }
 
 fn encode_swipe(runtime: &Runtime, id: &str) -> String {
     let tail = tail_turn_id(runtime, id);
     let adapter = runtime.connection(id).unwrap();
     let snapshot = adapter
-        .freeze_prompt_snapshot(&live(runtime, id), RequestType::CompletionSwipe, Some(&tail), None, false)
+        .freeze_prompt_snapshot(&live(runtime, id), RequestType::CompletionSwipe, Some(tail), None, false)
         .unwrap();
     encode_request(&snapshot)
 }
@@ -188,7 +188,7 @@ fn recoverable_overflow(runtime: &Runtime, id: &str, error: &TransportError, sna
     adapter.recover(&connection, error, snapshot) == Recovery::Replan
 }
 
-fn finalize(connection: &Connection, message: &mut ModelMessage, base: u64, snapshot: &Snapshot) {
+fn finalize(connection: &Connection, message: &mut ModelMessage, base: u32, snapshot: &Snapshot) {
     let adapter = connection.adapter();
     adapter.finalize(connection, message, base, snapshot).unwrap();
 }
@@ -218,7 +218,7 @@ fn koboldcpp_baseline_sends_and_swipes_as_its_goldens() {
     assert_eq!(encode(&runtime, &id), golden("01_kobold_text_baseline_send"));
     assert_eq!(encode_swipe(&runtime, &id), golden("02_kobold_text_baseline_swipe"));
     assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap(), "03_kobold_text_inspect_send");
-    let swipe = runtime.inspect_chat_swipe(&id, &tail_turn_id(&runtime, &id)).unwrap();
+    let swipe = runtime.inspect_chat_swipe(&id, tail_turn_id(&runtime, &id)).unwrap();
     assert_inspection(&swipe, "04_kobold_text_inspect_swipe");
 }
 
@@ -507,18 +507,18 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
     add_user_turn(&runtime, &id, "What is the tallest mountain?");
     let snapshot = freeze(&runtime, &id);
     let message = add_model_turn(&runtime, &id, "Mount Everest.");
-    runtime.with_chat(&id, |chat| chat.keep_snapshot(&message, snapshot)).unwrap();
+    runtime.with_chat(&id, |chat| chat.keep_snapshot(message, snapshot)).unwrap();
     let database = Database::open(&scratch::saved(&runtime, &id)).unwrap().unwrap();
     set_connection(
         &runtime,
         &id,
         json!({"model_providers": ["novita", "deepinfra"], "allow_fallback_providers": true}),
     );
-    let record = database.record(&message).unwrap().unwrap();
+    let record = database.record(message).unwrap().unwrap();
     let hash = record["inputs_hash"].as_str().unwrap();
     let inputs = decode(&database.text(hash).unwrap().unwrap());
     assert_eq!(inputs["routing"], json!({"only": ["chutes"], "allow_fallbacks": false, "quantizations": ["fp8"]}));
-    let itemization = runtime.read_message_itemization(&id, &message).unwrap();
+    let itemization = runtime.read_message_itemization(&id, message).unwrap();
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let routing: Map<String, Value> = itemization.prompt.unwrap().snapshot.inputs.routing.into_iter().collect();
     assert_eq!(Value::Object(routing), inputs["routing"]);
@@ -726,7 +726,7 @@ fn openrouter_usage_calibrates_the_envelope() {
     let mut sample = |snapshot: &mut Snapshot, overhead: i64| {
         let items = estimated_candidates(snapshot);
         snapshot.backend_count = Some(items + overhead);
-        snapshot.served_provider = Some("DeepInfra".to_owned());
+        snapshot.served_provider = Some("DeepInfra".into());
         finalize(&adapter, &mut message, 0, snapshot);
     };
     let mut two = freeze(&runtime, &id);
@@ -755,7 +755,7 @@ fn sample_alpha_envelope(runtime: &Runtime) {
         let mut snapshot = freeze(runtime, &id);
         let items = estimated_candidates(&snapshot);
         snapshot.backend_count = Some(items + overhead);
-        snapshot.served_provider = Some("Alpha".to_owned());
+        snapshot.served_provider = Some("Alpha".into());
         let adapter = runtime.connection(&id).unwrap();
         finalize(&adapter, message, 0, &snapshot);
     };
@@ -830,7 +830,7 @@ fn koboldcpp_counts_the_generated_content_and_reasoning() {
     let chat = runtime.open_chat(&id).unwrap();
     let mut message = ModelMessage::new(&chat, &Config::default());
     message.content = Arc::new("Hi.".into());
-    message.reasoning = "Greet.".to_owned();
+    message.reasoning = Arc::new("Greet.".into());
     let connection = runtime.connection(&id).unwrap();
     finalize(&connection, &mut message, 0, &snapshot);
     assert_eq!((message.completion_tokens, message.reasoning_tokens), (4, 7));
@@ -925,7 +925,7 @@ fn koboldcpp_counts_each_item_and_stamps_the_messages() {
     let measured = prompt.chars().count() as i64 + 1;
     assert_eq!(snapshot.measured_count, Some(Estimate::measured(measured, Method::TokenCount)));
     let chat = runtime.open_chat(&id).unwrap();
-    let stamped = chat.find_message(&message).unwrap();
+    let stamped = chat.find_message(message).unwrap();
     assert_eq!(stamped.content_tokens().0, Some(12));
     let counted: Vec<String> = received(&requests).into_iter().map(|(_, body)| counted_prompt(&body)).collect();
     freeze(&runtime, &id);
@@ -955,11 +955,12 @@ fn koboldcpp_recounts_and_restamps_a_stale_content_count() {
     let model = add_model_turn(&runtime, &id, "A reply.");
     runtime
         .with_chat(&id, |chat| {
-            let Message::Model(message) = &mut Arc::make_mut(&mut chat.turns)[1].alternates[0] else {
+            let turn = Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]);
+            let Message::Model(message) = &mut turn.alternates[0] else {
                 unreachable!("the second turn is the model's");
             };
             message.content_tokens = Some(7);
-            message.content_hash = Some(hash_context_content("An old reply."));
+            message.content_hash = Some(chat::hash("An old reply."));
         })
         .unwrap();
     let snapshot = freeze(&runtime, &id);
@@ -973,12 +974,12 @@ fn koboldcpp_recounts_and_restamps_a_stale_content_count() {
     let count = |text: &str| Some(text.chars().count() as i64);
     assert_eq!(turns, [count("User:\nHello.\n\n"), count("Assistant:\nA reply.\n\n")]);
     let chat = runtime.open_chat(&id).unwrap();
-    let stamp = |message_id: &str| {
+    let stamp = |message_id: Uuid| {
         let (tokens, hash) = chat.find_message(message_id).unwrap().content_tokens();
-        (tokens, hash.map(str::to_owned))
+        (tokens, hash)
     };
-    assert_eq!(stamp(&user), (Some(6), Some(hash_context_content("Hello."))));
-    assert_eq!(stamp(&model), (Some(8), Some(hash_context_content("A reply."))));
+    assert_eq!(stamp(user), (Some(6), Some(chat::hash("Hello."))));
+    assert_eq!(stamp(model), (Some(8), Some(chat::hash("A reply."))));
     let counted: Vec<String> = received(&requests).into_iter().map(|(_, body)| counted_prompt(&body)).collect();
     assert_eq!(
         counted,
@@ -1234,7 +1235,7 @@ fn inspecting_a_continue_leaves_the_message_open() {
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
     let tail = tail_turn_id(&runtime, &id);
-    let inspection = runtime.inspect_chat_continue(&id, &tail).unwrap();
+    let inspection = runtime.inspect_chat_continue(&id, tail).unwrap();
     assert!(inspection.artifact.ends_with("Its first customer was the sunrise itself."));
 }
 
@@ -1248,10 +1249,10 @@ fn inspecting_refuses_as_generating_does() {
     let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     populate(&runtime, &id, populate_standard_transcript);
     let tail = tail_turn_id(&runtime, &id);
-    let error = runtime.inspect_chat_continue(&id, &tail).unwrap_err();
+    let error = runtime.inspect_chat_continue(&id, tail).unwrap_err();
     assert_eq!(error.to_string(), "Continuing a message requires a text-completions connection.");
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
-    let error = runtime.inspect_chat_swipe(&id, &tail).unwrap_err();
+    let error = runtime.inspect_chat_swipe(&id, tail).unwrap_err();
     assert_eq!(error.to_string(), "Streaming in progress.");
 }
 
@@ -1632,8 +1633,8 @@ fn codex_decodes_its_stream_fixtures() {
             prompt_tokens: 120,
             completion_tokens: 40,
             reasoning_tokens: 25,
-            model: Some("gpt-5.3-codex".to_owned()),
-            provider: Some("openai".to_owned()),
+            model: Some("gpt-5.3-codex".into()),
+            provider: Some("openai".into()),
             ..Delta::default()
         }
     );
@@ -1767,7 +1768,7 @@ fn codex_usage_calibrates_the_envelope_and_drops_reasoning() {
         let items = estimated_candidates(snapshot);
         snapshot.backend_count = Some(items + overhead);
         snapshot.served_provider = Some(codex::SERVED_PROVIDER.to_owned());
-        snapshot.served_model = Some("gpt-5.3-codex".to_owned());
+        snapshot.served_model = Some("gpt-5.3-codex".into());
         message.completion_tokens = 40;
         message.reasoning_tokens = 25;
         finalize(&adapter, &mut message, 0, snapshot);

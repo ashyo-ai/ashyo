@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use strum::{EnumMessage, IntoStaticStr};
+use uuid::Uuid;
 
 use crate::chat::{Chat, Database, Message, Result, Turn};
 use crate::config::Protocol;
@@ -98,10 +99,10 @@ pub struct Itemization {
 pub fn read_message_itemization(
     database: Option<&Database>,
     chat: &Chat,
-    message_id: &str,
+    message_id: Uuid,
     estimator: &Estimator<'_>,
 ) -> Result<Itemization> {
-    let itemization = |status, snapshot: Option<&Snapshot>, made_for: &str| {
+    let itemization = |status, snapshot: Option<&Snapshot>, made_for: Uuid| {
         let numbered = |snapshot| {
             let numbers = match chat.numbers(made_for) {
                 numbers if numbers.is_empty() => chat.numbers(message_id),
@@ -117,7 +118,7 @@ pub fn read_message_itemization(
     };
     let held_for = chat.snapshot_origin(message_id);
     let held = match chat.find_message(message_id) {
-        Ok(Message::Model(_)) => chat.prompt_snapshots.get(message_id).map(|snapshot| &**snapshot),
+        Ok(Message::Model(_)) => chat.prompt_snapshots.get(&message_id).map(|snapshot| &**snapshot),
         _ => None,
     };
     if let Some(snapshot) = held.filter(|_| chat.unsaved.holds_record(message_id)) {
@@ -127,7 +128,8 @@ pub fn read_message_itemization(
         && let Some(record) = database.record(message_id)?
         && let Some(snapshot) = decode_context_record(database, chat, &record)?
     {
-        let made_for = record.get("message_id").and_then(Value::as_str).unwrap_or(message_id);
+        let made_for = record.get("message_id").and_then(Value::as_str).and_then(|id| Uuid::try_parse(id).ok());
+        let made_for = made_for.unwrap_or(message_id);
         return Ok(itemization(ItemizationStatus::Recorded, Some(&snapshot), made_for));
     }
     if let Some(snapshot) = held {
@@ -171,15 +173,15 @@ mod tests {
                 let text = format!("Message {index} tells a long story about the old lighthouse keeper.");
                 let message = match index % 2 {
                     0 => Message::Human(HumanMessage::new(&chat, &config, text)),
-                    _ => Message::Model(ModelMessage {
+                    _ => Message::Model(Box::new(ModelMessage {
                         content: Arc::new(text.into()),
                         ..ModelMessage::new(&chat, &config)
-                    }),
+                    })),
                 };
                 chat.register_turn(Turn::new(message));
             }
             let draft = Turn {
-                parent: chat.leaf().map(str::to_owned),
+                parent: chat.leaf(),
                 ..Turn::new(Message::Human(HumanMessage::new(&chat, &config, "And then?".to_owned())))
             };
             let mut registered = chat.clone();
@@ -215,7 +217,7 @@ mod tests {
         snapshot
     }
 
-    fn replied(name: &str, prompts: &[&str]) -> (PathBuf, Config, Chat, String) {
+    fn replied(name: &str, prompts: &[&str]) -> (PathBuf, Config, Chat, Uuid) {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp").join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -229,16 +231,16 @@ mod tests {
         }
         let prompt = snapshot(&chat, &config, RequestType::Completion);
         let message = ModelMessage::new(&chat, &config);
-        let reply = message.id.clone();
-        chat.register_turn(Turn::new(Message::Model(message)));
-        chat.keep_snapshot(&reply, prompt);
+        let reply = message.id;
+        chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+        chat.keep_snapshot(reply, prompt);
         (dir.join("chat.db"), config, chat, reply)
     }
 
-    fn moved(chat: &mut Chat, from: usize, to: usize) -> String {
-        let id = chat.path()[from].id.clone();
-        chat.move_turns(&[&id], to).unwrap();
-        chat.path()[to].alternates[0].id().to_owned()
+    fn moved(chat: &mut Chat, from: usize, to: usize) -> Uuid {
+        let id = chat.path()[from].id;
+        chat.move_turns(&[id], to).unwrap();
+        chat.path()[to].alternates[0].id()
     }
 
     #[test]
@@ -248,10 +250,10 @@ mod tests {
         let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
         chat.save(&path).unwrap();
         let continued = snapshot(&chat, &config, RequestType::CompletionContinue);
-        chat.keep_snapshot(&id, continued);
+        chat.keep_snapshot(id, continued);
         let itemize = |chat: &Chat| {
             let database = Database::open(&path).unwrap();
-            let itemization = read_message_itemization(database.as_ref(), chat, &id, &estimator).unwrap();
+            let itemization = read_message_itemization(database.as_ref(), chat, id, &estimator).unwrap();
             (itemization.status, itemization.prompt.unwrap().snapshot.request_type)
         };
         let held = (ItemizationStatus::InMemory, RequestType::CompletionContinue);
@@ -267,12 +269,12 @@ mod tests {
     fn a_reply_moved_while_its_failed_write_was_under_way_keeps_its_record_under_its_copy() {
         let (path, _, mut chat, reply) = replied("record-moved-landing", &["Hello there."]);
         let commit = chat.take_commit(&path);
-        let reply_turn = chat.message_turn(&reply).unwrap().id.clone();
-        chat.move_turns(&[&reply_turn], 0).unwrap();
-        let copy = chat.path()[0].alternates[0].id().to_owned();
+        let reply_turn = chat.message_turn(reply).unwrap().id;
+        chat.move_turns(&[reply_turn], 0).unwrap();
+        let copy = chat.path()[0].alternates[0].id();
         chat.restore_commit(commit);
         chat.save(&path).unwrap();
-        assert!(Database::open(&path).unwrap().unwrap().record(&copy).unwrap().is_some());
+        assert!(Database::open(&path).unwrap().unwrap().record(copy).unwrap().is_some());
     }
 
     #[test]
@@ -284,7 +286,7 @@ mod tests {
         let second = moved(&mut chat, 1, 0);
         chat.restore_commit(commit);
         chat.save(&path).unwrap();
-        assert!(Database::open(&path).unwrap().unwrap().record(&second).unwrap().is_some());
+        assert!(Database::open(&path).unwrap().unwrap().record(second).unwrap().is_some());
     }
 
     #[test]
@@ -299,7 +301,7 @@ mod tests {
         chat.land_commit(&commit);
         let itemize = |chat: &Chat| {
             let database = Database::open(&path).unwrap();
-            let itemization = read_message_itemization(database.as_ref(), chat, &second, &estimator).unwrap();
+            let itemization = read_message_itemization(database.as_ref(), chat, second, &estimator).unwrap();
             let items = itemization.prompt.unwrap().items.into_iter();
             (itemization.status, items.map(|item| item.presentation.header).collect::<Vec<_>>())
         };

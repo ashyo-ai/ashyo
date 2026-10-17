@@ -707,7 +707,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     assert_eq!(app.layout.activity, 0, "the activity row is the shown chat's");
     let reply = add_model_turn(&app, &long, "", "");
     app.handle_event(turn_event!(Start, &long, reply.clone()));
-    app.handle_event(delta(&long, &reply.id, "Once upon"));
+    app.handle_event(delta(&long, reply.id, "Once upon"));
     let parked = app.parked.iter().find(|(chat, _)| chat.id == long).unwrap();
     assert_eq!(parked.0.live.as_ref().unwrap().content, "Once upon", "it goes on");
     ctrl(&mut app, 'c');

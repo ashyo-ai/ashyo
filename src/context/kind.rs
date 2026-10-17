@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use strum::{EnumProperty, IntoStaticStr};
+use uuid::Uuid;
 
 use crate::chat::{Chat, Turn};
 use crate::prompt::{Candidate, CandidateKind};
@@ -53,7 +54,7 @@ impl Eviction {
 #[derive(Clone, Copy)]
 pub enum Numbers<'a> {
     Live(Option<&'a Chat>, Option<&'a Turn>),
-    Recorded(&'a HashMap<String, usize>),
+    Recorded(&'a HashMap<Uuid, usize>),
 }
 
 #[derive(Clone, Copy)]
@@ -77,13 +78,13 @@ impl Fact {
         match self {
             Fact::Label => Some(item.kind.label().to_owned()),
             Fact::Ordinal => {
-                let parent = item.parent_id.as_deref()?;
+                let parent = Uuid::try_parse(item.parent_id.as_deref()?).ok()?;
                 let number = match numbers {
-                    Numbers::Recorded(numbers) => *numbers.get(parent)?,
+                    Numbers::Recorded(numbers) => *numbers.get(&parent)?,
                     Numbers::Live(chat, draft) => {
                         let chat = chat?;
                         match draft.filter(|draft| draft.id == parent) {
-                            Some(draft) => chat.index_under(draft.parent.as_deref()) + 1,
+                            Some(draft) => chat.index_under(draft.parent) + 1,
                             None => chat.turn_position(parent).ok()? + 1,
                         }
                     }

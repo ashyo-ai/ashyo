@@ -4,9 +4,9 @@ pub fn hash_context_content(content: &str) -> String {
     hex(&hash(content))
 }
 
-pub fn stamped_content_tokens(message: &Message) -> Option<u64> {
+pub fn stamped_content_tokens(message: &Message) -> Option<u32> {
     let (Some(count), Some(hash)) = message.content_tokens() else {
         return None;
     };
-    message.text().matches(hash).then_some(count)
+    message.text().matches(&hash).then_some(count)
 }

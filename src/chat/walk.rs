@@ -1,3 +1,7 @@
+use std::sync::Arc;
+
+use uuid::Uuid;
+
 #[derive(Debug, Clone)]
 struct Frame<K> {
     link: K,
@@ -28,7 +32,7 @@ impl<K: Clone + PartialEq> Walker<K> {
         Walker { next: Some(last), frames: vec![Frame { link, first, parent: None }], bounded: true }
     }
 
-    pub(super) fn map<'a, J>(&'a self, map: impl Fn(&'a K) -> J) -> Walker<J> {
+    pub(super) fn map<J>(&self, map: impl Fn(&K) -> J) -> Walker<J> {
         let frames = (self.frames.iter())
             .map(|frame| Frame {
                 link: map(&frame.link),
@@ -109,13 +113,13 @@ pub(crate) fn shared_positions(
 pub(super) struct Join {
     pub(super) first: usize,
     pub(super) end: usize,
-    pub(super) below: Option<String>,
+    pub(super) below: Option<Uuid>,
 }
 
 pub(super) struct Jump {
     pub(super) start: usize,
-    pub(super) next: Option<String>,
-    pub(super) below: String,
+    pub(super) next: Option<Uuid>,
+    pub(super) below: Uuid,
 }
 
 pub(super) struct Held {
@@ -126,27 +130,27 @@ pub(super) struct Held {
 
 pub(super) struct Reached {
     pub(super) held: Option<Held>,
-    pub(super) below: Option<String>,
+    pub(super) below: Option<Uuid>,
     pub(super) steps: usize,
 }
 
 pub(super) trait Joined {
     type Error;
 
-    fn position(&self, turn: &str) -> Option<usize>;
+    fn position(&self, turn: Uuid) -> Option<usize>;
 
-    fn reach(&mut self, from: &str, limit: usize) -> Result<Reached, Self::Error>;
+    fn reach(&mut self, from: Uuid, limit: usize) -> Result<Reached, Self::Error>;
 
     fn endless(&self) -> Self::Error;
 }
 
-pub(super) fn join<B: Joined>(first: &str, last: &str, branch: &mut B, limit: usize) -> Result<Option<Join>, B::Error> {
+pub(super) fn join<B: Joined>(first: Uuid, last: Uuid, branch: &mut B, limit: usize) -> Result<Option<Join>, B::Error> {
     let Some(from) = branch.position(first) else {
         return Ok(None);
     };
-    let (mut step, mut below, mut steps) = (Some(last.to_owned()), None, 0);
+    let (mut step, mut below, mut steps) = (Some(last), None, 0);
     while let Some(id) = step {
-        let reached = branch.reach(&id, limit.saturating_sub(steps))?;
+        let reached = branch.reach(id, limit.saturating_sub(steps))?;
         steps += reached.steps + 1;
         if steps > limit + 1 {
             return Err(branch.endless());
@@ -170,37 +174,51 @@ pub(super) fn join<B: Joined>(first: &str, last: &str, branch: &mut B, limit: us
 }
 
 pub(super) trait Linked {
-    fn id(&self) -> &str;
-    fn parent_id(&self) -> Option<&str>;
-    fn stretch(&self) -> Option<(&str, &str)>;
+    fn id(&self) -> Uuid;
+    fn parent_id(&self) -> Option<Uuid>;
+    fn stretch(&self) -> Option<(Uuid, Uuid)>;
 }
 
 impl Linked for super::Turn {
-    fn id(&self) -> &str {
-        &self.id
+    fn id(&self) -> Uuid {
+        self.id
     }
 
-    fn parent_id(&self) -> Option<&str> {
-        self.parent.as_deref()
+    fn parent_id(&self) -> Option<Uuid> {
+        self.parent
     }
 
-    fn stretch(&self) -> Option<(&str, &str)> {
-        self.shares.as_ref().map(|stretch| (stretch.first.as_str(), stretch.last.as_str()))
+    fn stretch(&self) -> Option<(Uuid, Uuid)> {
+        self.shares.map(|stretch| (stretch.first, stretch.last))
     }
 }
 
-pub(super) type Shape<'a> = (&'a str, Option<&'a str>, Option<(&'a str, &'a str)>);
+impl<T: Linked> Linked for Arc<T> {
+    fn id(&self) -> Uuid {
+        (**self).id()
+    }
 
-impl Linked for Shape<'_> {
-    fn id(&self) -> &str {
+    fn parent_id(&self) -> Option<Uuid> {
+        (**self).parent_id()
+    }
+
+    fn stretch(&self) -> Option<(Uuid, Uuid)> {
+        (**self).stretch()
+    }
+}
+
+pub(super) type Shape = (Uuid, Option<Uuid>, Option<(Uuid, Uuid)>);
+
+impl Linked for Shape {
+    fn id(&self) -> Uuid {
         self.0
     }
 
-    fn parent_id(&self) -> Option<&str> {
+    fn parent_id(&self) -> Option<Uuid> {
         self.1
     }
 
-    fn stretch(&self) -> Option<(&str, &str)> {
+    fn stretch(&self) -> Option<(Uuid, Uuid)> {
         self.2
     }
 }

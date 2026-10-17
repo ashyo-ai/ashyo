@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::ops::Range;
 
 use log::{Level, debug, log_enabled};
+use uuid::Uuid;
 
 use crate::chat::{Chat, Error, Message, Result, Turn};
 use crate::config::{Config, PromptPostProcessing};
@@ -329,7 +330,7 @@ impl Estimator<'_> {
     }
 
     fn estimate_evicted(&self, inputs: &Inputs, message: &Message, envelopes: &mut Envelopes) -> i64 {
-        let Some(content) = message.content_tokens().0.and_then(|count| i64::try_from(count).ok()) else {
+        let Some(content) = message.content_tokens().0.map(i64::from) else {
             return 0;
         };
         let (role, participant) = (Role::from(message.role()), message.participant());
@@ -356,7 +357,7 @@ impl Estimator<'_> {
         run: Range<usize>,
         envelopes: &mut Envelopes,
     ) -> EvictionRun {
-        let source_id = |index: usize| Some(transcript.message(index).id().to_owned());
+        let source_id = |index: usize| Some(transcript.message(index).id().to_string());
         let estimates = run.clone().map(|index| self.estimate_evicted(inputs, transcript.message(index), envelopes));
         EvictionRun {
             kind: RejectionKind::EvictedRange,
@@ -451,7 +452,7 @@ impl Estimator<'_> {
         config: &Config,
         parity: &ParityDeltas,
         request_type: RequestType,
-        source_turn: Option<&str>,
+        source_turn: Option<Uuid>,
         overflow_retry: bool,
     ) -> Result<Snapshot> {
         let skipped_turn = match request_type {

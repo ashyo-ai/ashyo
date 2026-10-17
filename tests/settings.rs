@@ -471,7 +471,7 @@ fn selecting_a_character_seeds_an_empty_chat_with_its_greetings() {
     assert_eq!(chat.item_count(), 1);
     let turn = chat.tail_turn().unwrap();
     assert_eq!(turn.parent, None, "the first turn");
-    assert_eq!(chat.leaf(), Some(turn.id.as_str()), "and the leaf");
+    assert_eq!(chat.leaf(), Some(turn.id), "and the leaf");
     assert!(turn.enabled);
     assert_eq!(turn.active_message, Some(0));
     assert_eq!(contents(turn), ["You made it after all.", "Back again?", "Nyx waits for Ada by the gate."]);
@@ -480,10 +480,10 @@ fn selecting_a_character_seeds_an_empty_chat_with_its_greetings() {
             panic!("a greeting is not a human message: {message:?}");
         };
         assert_eq!(message.role, chat::Role::Assistant);
-        assert_eq!(message.participant, "Nyx");
+        assert_eq!(&*message.participant, "Nyx");
     }
     let greeting = chat::HumanMessage::new(&chat, &config, "Hello.".to_owned());
-    assert_eq!((greeting.role, greeting.participant.as_str()), (chat::Role::User, "Ada"));
+    assert_eq!((greeting.role, &*greeting.participant), (chat::Role::User, "Ada"));
 }
 
 #[test]
@@ -543,10 +543,10 @@ fn reselecting_the_character_seeds_a_chat_emptied_again() {
     add_nyx(&mut config);
     let mut chat = Chat::new(None);
     update(&mut chat, &mut config, select_nyx()).unwrap();
-    let first = chat.tail_turn().unwrap().id.clone();
+    let first = chat.tail_turn().unwrap().id;
     update(&mut chat, &mut config, select_nyx()).unwrap();
     assert_eq!(chat.item_count(), 1);
-    chat.delete_turns(&[&first]).unwrap();
+    chat.delete_turns(&[first]).unwrap();
     update(&mut chat, &mut config, select_nyx()).unwrap();
     assert_eq!(chat.item_count(), 1);
     let turn = chat.tail_turn().unwrap();
@@ -570,13 +570,13 @@ fn another_character_replaces_a_greeting_only_chat_s_greetings() {
     add_hoot(&mut config);
     let mut chat = Chat::new(None);
     update(&mut chat, &mut config, select_nyx()).unwrap();
-    let first = chat.turns[0].id.clone();
+    let first = chat.turns[0].id;
     update(&mut chat, &mut config, select("Hoot")).unwrap();
     assert_eq!(chat.turns.len(), 1);
     let turn = chat.tail_turn().unwrap().clone();
     assert_ne!(turn.id, first);
     assert_eq!(contents(&turn), ["Hoo."]);
-    assert_eq!(chat.leaf(), Some(turn.id.as_str()));
+    assert_eq!(chat.leaf(), Some(turn.id));
     update(&mut chat, &mut config, select("Hoot")).unwrap();
     assert_eq!(chat.tail_turn().unwrap().id, turn.id);
 }
@@ -607,7 +607,7 @@ fn a_character_switch_keeps_the_greeting_once_a_turn_follows() {
     update(&mut chat, &mut config, select("Aria")).unwrap();
     assert_eq!(chat.turns, before);
     assert_eq!(contents(&chat.turns[0])[0], "You made it after all.");
-    chat.switch_leaf(Some(&before[0].id)).unwrap();
+    chat.switch_leaf(Some(before[0].id)).unwrap();
     update(&mut chat, &mut config, select("Hoot")).unwrap();
     assert_eq!(chat.turns[..2], before[..], "a greeting something hangs from stays");
     assert_eq!((chat.item_count(), contents(chat.tail_turn().unwrap())), (1, vec!["Hoo."]));
@@ -623,7 +623,7 @@ fn another_character_replaces_a_greeting_a_delete_left_alone_and_drops_the_link_
     let hi = chat::HumanMessage::with_participant(chat::Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned());
     chat.register_turn(chat::Turn::new(chat::Message::Human(hi)));
     let before = chat.turns.clone();
-    chat.delete_turns(&[&before[0].id]).unwrap();
+    chat.delete_turns(&[before[0].id]).unwrap();
     update(&mut chat, &mut config, select("Hoot")).unwrap();
     assert_eq!(chat.turns[..2], before[..], "the branch the greeting came from stays");
     assert_eq!((chat.turns.len(), contents(chat.tail_turn().unwrap())), (3, vec!["Hoo."]));
@@ -642,7 +642,7 @@ fn a_restart_hangs_the_current_greetings_from_the_root_and_keeps_the_tree() {
     chat.restart(&config).unwrap();
     assert_eq!(chat.turns[..2], before[..], "the old tree kept");
     let turn = chat.tail_turn().unwrap();
-    assert_eq!((turn.parent.as_deref(), chat.item_count()), (None, 1), "a new child of the root, the whole path");
+    assert_eq!((turn.parent, chat.item_count()), (None, 1), "a new child of the root, the whole path");
     assert_eq!(contents(turn), ["Welcome back."], "the character's greetings as they are now");
 
     let values = map(json!({"greetings": [{"text": "Gone for good.", "enabled": false}]}));
@@ -650,6 +650,13 @@ fn a_restart_hangs_the_current_greetings_from_the_root_and_keeps_the_tree() {
     chat.restart(&config).unwrap();
     assert!(chat.path().is_empty(), "no enabled greetings, an empty path");
     assert_eq!(chat.turns.len(), 3);
+
+    let greeted = chat.turns[2].id;
+    chat.switch_leaf(Some(greeted)).unwrap();
+    let nyx = config.characters.iter_mut().find(|character| character.name == "Nyx").unwrap();
+    nyx.greetings = vec![config::Greeting { text: "Hi.".to_owned(), enabled: true }; chat::SWIPE_LIMIT + 1];
+    assert!(matches!(chat.restart(&config), Err(chat::Error::SwipesFull)), "more greetings than a turn holds");
+    assert_eq!((chat.leaf(), chat.turns.len()), (Some(greeted), 3), "the refused restart changes nothing");
 }
 
 #[test]
@@ -1325,12 +1332,12 @@ fn every_new_chat_opens_with_the_default_character_s_greeting() {
         let turn = &chat.turns[0];
         assert_eq!(contents(turn), ["Hi, Ada.", "Back?"]);
         assert_eq!(turn.active_message, Some(0));
-        assert_eq!(chat.leaf(), Some(turn.id.as_str()));
+        assert_eq!(chat.leaf(), Some(turn.id));
         let chat::Message::Human(message) = &turn.alternates[0] else {
             panic!("a greeting is a human message");
         };
         assert_eq!(message.role, chat::Role::Assistant);
-        assert_eq!(message.participant, "Nyx");
+        assert_eq!(&*message.participant, "Nyx");
     }
     let change = runtime.update_chat_settings(&id, &select("Aria")).unwrap();
     assert!(change.removed.is_some());

@@ -30,8 +30,8 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
         let generate = match path {
             "send" => Generate::Send("Hi".to_owned()),
             "sysgen" => Generate::Sysgen("Set the scene.".to_owned()),
-            "swipe" => Generate::Swipe(tail.id.clone()),
-            _ => Generate::Continue(tail.id.clone()),
+            "swipe" => Generate::Swipe(tail.id),
+            _ => Generate::Continue(tail.id),
         };
         let open = |app: &mut App| match path {
             "send" => {

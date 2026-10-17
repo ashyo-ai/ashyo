@@ -362,7 +362,7 @@ fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
     let reply = add_model_turn(&app, &id, "", "");
     events.send(turn_event!(Start, &id, reply.clone())).unwrap();
     for content in ["Once upon", " a time"] {
-        events.send(delta(&id, &reply.id, content)).unwrap();
+        events.send(delta(&id, reply.id, content)).unwrap();
     }
     app.drain_events();
     assert_hides(&mut app, "Provider is taking");
@@ -406,7 +406,7 @@ fn a_sent_reply_is_patched_in_from_its_events_alone() {
     start.index = 1;
     app.handle_event(turn_event!(Start, &id, start));
     for content in ["Once upon", " a time."] {
-        app.handle_event(delta(&id, &reply.id, content));
+        app.handle_event(delta(&id, reply.id, content));
     }
     assert_shows(&mut app, "#2 Assistant");
     assert_shows(&mut app, "  Once upon a time.");
@@ -426,7 +426,7 @@ fn a_sent_reply_is_patched_in_from_its_events_alone() {
     assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Hi.", "Once upon a time."]);
     assert_eq!(under(&mut app), streaming, "and stays after the reply kept");
-    assert_eq!(shown_chat(&app).place(&reply.id), Some(1));
+    assert_eq!(shown_chat(&app).place(reply.id), Some(1));
     assert_hides(&mut app, "Unseen.");
 }
 
@@ -439,7 +439,7 @@ fn a_finished_reply_keeps_a_window_scrolled_into_its_card() {
     let mut reply = add_model_turn(&app, &id, "", "");
     app.handle_event(turn_event!(Start, &id, reply.clone()));
     let content = (1..=40).map(|n| format!("Line {n}.")).collect::<Vec<_>>().join("\n\n");
-    app.handle_event(delta(&id, &reply.id, &content));
+    app.handle_event(delta(&id, reply.id, &content));
     draw(&mut app, 80, 24);
     app.scroll_transcript(-10);
     let (top, row) = (app.transcript.top, app.transcript.anchor.as_ref().unwrap().1);
@@ -460,10 +460,10 @@ fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     preview.message_count = 3;
     preview.active_message = Some(2);
     preview.message.as_mut().unwrap().content = Arc::default();
-    set_live(&mut app, Generate::Swipe(greetings.id.clone()));
+    set_live(&mut app, Generate::Swipe(greetings.id));
     assert_shows(&mut app, "‹ 3/3 ›");
     app.handle_event(turn_event!(Start, &id, preview.clone()));
-    app.handle_event(delta(&id, &greetings.id, "Howdy."));
+    app.handle_event(delta(&id, greetings.id, "Howdy."));
     assert_shows(&mut app, "  Howdy.");
     assert_shows(&mut app, "‹ 3/3 ›");
     assert_eq!(transcript(&app), ["Hi."]);
@@ -471,9 +471,9 @@ fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     assert!(app.live().is_none());
     assert_shows(&mut app, "‹ 1/2 ›");
     assert_hides(&mut app, "Howdy.");
-    set_live(&mut app, Generate::Swipe(greetings.id.clone()));
+    set_live(&mut app, Generate::Swipe(greetings.id));
     app.handle_event(turn_event!(Start, &id, preview.clone()));
-    app.handle_event(delta(&id, &greetings.id, "Howdy."));
+    app.handle_event(delta(&id, greetings.id, "Howdy."));
     let mut kept = preview;
     kept.message.as_mut().unwrap().content = Arc::new("Howdy.".into());
     app.handle_event(turn_event!(Stopped, &id, kept));
@@ -489,12 +489,12 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
     add_user_turn(&app, &id, "Go on.");
     let continued = add_model_turn(&app, &id, "  It was late.  ", "Hmm.");
     open_chat(&mut app, &id);
-    set_live(&mut app, Generate::Continue(continued.id.clone()));
+    set_live(&mut app, Generate::Continue(continued.id));
     let mut start = continued.clone();
     start.message.as_mut().unwrap().content = Arc::new("It was late.".into());
     app.handle_event(turn_event!(Start, &id, start));
     for content in [" The dawn", " lingered."] {
-        app.handle_event(delta(&id, &continued.id, content));
+        app.handle_event(delta(&id, continued.id, content));
     }
     assert_eq!(transcript(&app), ["Go on.", "It was late. The dawn lingered."]);
     let model = shown_chat(&app).view.turns[1].message.clone().unwrap();
@@ -765,9 +765,9 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.search.is_none());
     let (blocks, turns) = (&app.transcript.blocks, shown_chat(&app).turns());
-    let block = |message: &str| {
-        let turn = turns.iter().find(|turn| turn.message.as_ref().unwrap().id == message).unwrap();
-        blocks.start(blocks.position(&super::chat::Key::Turn(turn.id.clone())).unwrap())
+    let block = |message: &Uuid| {
+        let turn = turns.iter().find(|turn| turn.message.as_ref().unwrap().id == *message).unwrap();
+        blocks.start(blocks.position(&super::chat::Key::Turn(turn.id)).unwrap())
     };
     let found: Vec<usize> = app.transcript.matches.iter().map(|(_, message, line)| block(message) + 1 + line).collect();
     assert_eq!(found.len(), 11, "message 1 and message 10 to 19, whatever the case");
@@ -871,7 +871,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     assert!(!shown_chat(&app).view.turns[0].enabled, "the transcript patched from the action's return");
     act(&mut app, "Enable");
     assert_hides(&mut app, "· Disabled");
-    let originals: Vec<String> = shown_chat(&app).turns().iter().map(|turn| turn.id.clone()).collect();
+    let originals: Vec<Uuid> = shown_chat(&app).turns().iter().map(|turn| turn.id).collect();
     act(&mut app, "Move down");
     press(&mut app, &[KeyCode::Tab]);
     assert!(app.menu.is_none() && transcript(&app)[0] == "first", "busy until the move's answer lands");
@@ -1479,9 +1479,9 @@ fn the_timing_lines_are_drawn_under_the_header() {
     figured_chat(&mut app, Figures::default());
     assert_eq!(card_rows(&app)[1], "   Answer.", "no duration, no timing lines");
     open_chat(&mut app, &id);
-    let turn = shown_chat(&app).view.turns[0].id.clone();
-    set_live(&mut app, Generate::Continue(turn.clone()));
-    let later = ashyo::chat::Timestamp(queued().0 + jiff::SignedDuration::from_secs(4));
+    let turn = shown_chat(&app).view.turns[0].id;
+    set_live(&mut app, Generate::Continue(turn));
+    let later = ashyo::chat::Timestamp::from_jiff(queued().jiff() + jiff::SignedDuration::from_secs(4)).unwrap();
     app.handle_event(StreamEvent::Delta {
         chat_id: id,
         turn_id: turn,
@@ -1537,7 +1537,7 @@ fn the_message_commands_add_a_message_under_their_role() {
     let reply = add_turn(&app, &id, |chat| {
         let mut message = ModelMessage::with_role(chat, &Config::default(), Role::System);
         message.content = Arc::new("The storm passes.".into());
-        Message::Model(message)
+        Message::Model(Box::new(message))
     });
     shown_chat_mut(&mut app).put(reply);
     mark(&mut app, 3);
@@ -1577,9 +1577,9 @@ fn a_cards_text_starts_at_its_roles_column() {
     let reply = add_turn(&app, &id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
         message.content = Arc::new("Here's a story.".into());
-        message.reasoning = "Hmm.".to_owned();
+        message.reasoning = Arc::new("Hmm.".into());
         message.content_duration = 1.5;
-        Message::Model(message)
+        Message::Model(Box::new(message))
     });
     events.send(turn_event!(Append, &id, reply)).unwrap();
     app.drain_events();
@@ -1691,14 +1691,14 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     let figured = add_turn(&app, &id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
         message.content = Arc::new("Answer.".into());
-        message.reasoning = "Pondering deeply.".to_owned();
-        message.provider = Some("koboldcpp".to_owned());
-        message.model = Some("modelname".to_owned());
+        message.reasoning = Arc::new("Pondering deeply.".into());
+        message.provider = Some("koboldcpp".into());
+        message.model = Some("modelname".into());
         message.time_created = queued();
         message.completion_tokens = 20;
         message.content_duration = 2.0;
         message.reasoning_duration = 3.0;
-        Message::Model(message)
+        Message::Model(Box::new(message))
     });
     add_user_turn(&app, &id, "The last word.");
     open_chat(&mut app, &id);
@@ -1830,7 +1830,7 @@ fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
             let mut rendering = Rendering::new(flags, Style::new());
             rendering.update(&message.content, Style::new(), flags, false);
             let lines = rendering.lines().iter().map(|line| line.text()).collect::<Vec<_>>();
-            (turn.id.clone(), message.id.clone(), lines)
+            (turn.id, message.id, lines)
         });
         lines.collect::<Vec<_>>()
     };
@@ -1856,7 +1856,7 @@ fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
                 .flat_map(|(turn, message, lines)| {
                     (lines.iter().enumerate())
                         .filter(|(_, line)| !matches(line, needle).is_empty())
-                        .map(|(at, _)| (turn.clone(), message.clone(), at))
+                        .map(|(at, _)| (*turn, *message, at))
                 })
                 .collect();
             let first = chat::Chat::open(&app.runtime, id.clone()).unwrap().found(needle, &app.ui);
@@ -1875,8 +1875,8 @@ fn a_continued_message_is_searched_as_it_streams_and_as_it_ends() {
     open_chat(&mut app, &id);
     let found = |app: &App, query: &str| shown_chat(app).found(query, &app.ui).len();
     assert_eq!(found(&app, "tail"), 1);
-    set_live(&mut app, Generate::Continue(reply.id.clone()));
-    shown_chat_mut(&mut app).append_delta(&reply.id, (" holds a needle", ""), (1.0, 0.0), None);
+    set_live(&mut app, Generate::Continue(reply.id));
+    shown_chat_mut(&mut app).append_delta(reply.id, (" holds a needle", ""), (1.0, 0.0), None);
     assert_eq!(found(&app, "needle"), 1, "as it streams");
     shown_chat_mut(&mut app).live = None;
     assert_eq!(found(&app, "needle"), 1, "once it ends with no change to its turn");
@@ -1933,13 +1933,9 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     assert_eq!(buffer[(x, y)].bg, P.accent, "the current match stays current on its copy");
     let (edited_turn, edited) = (turn_id(&app, "needle 3"), message(&app, "needle 3"));
     press(&mut app, &[KeyCode::Char('n')]);
-    let found = |app: &App, id: &str| app.transcript.matches.iter().filter(|(_, message, _)| message == id).count();
-    assert_eq!((app.transcript.matches.len(), found(&app, &deleted)), (4, 0), "the deleted message's are gone");
-    app.perform(Action::EditMessage(
-        edited_turn,
-        edited.clone(),
-        "One needle.\n\nNo match.\n\nTwo needles.".to_owned(),
-    ));
+    let found = |app: &App, id: Uuid| app.transcript.matches.iter().filter(|(_, message, _)| *message == id).count();
+    assert_eq!((app.transcript.matches.len(), found(&app, deleted)), (4, 0), "the deleted message's are gone");
+    app.perform(Action::EditMessage(edited_turn, edited, "One needle.\n\nNo match.\n\nTwo needles.".to_owned()));
     let copy = shown_chat(&app).turns()[2].message.clone().unwrap().id;
     assert_ne!(copy, edited, "the shared message edited on a copy of its own");
     press(&mut app, &[KeyCode::Char('N')]);
@@ -1947,7 +1943,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     assert_eq!(app.transcript.matches.iter().filter(|(_, message, _)| *message == copy).count(), 2, "re-found");
     for _ in 0..5 {
         press(&mut app, &[KeyCode::Char('n')]);
-        let (_, message, line) = app.transcript.matches[app.transcript.current].clone();
+        let (_, message, line) = app.transcript.matches[app.transcript.current];
         let buffer = draw(&mut app, 80, 24);
         let said = &shown_chat(&app).turns().iter().find_map(|turn| turn.message.clone().filter(|m| m.id == message));
         let first = said.as_ref().unwrap().content.split("\n\n").nth(line / 2).unwrap().to_owned();
@@ -1964,8 +1960,8 @@ fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_
     let swiped = app.runtime.with_chat(&id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
         message.content = Arc::new("needle here".into());
-        chat.append_message(&reply, Message::Model(message)).unwrap();
-        chat.delete_turns(&[&first]).unwrap();
+        chat.append_message(reply, Message::Model(Box::new(message))).unwrap();
+        chat.delete_turns(&[first]).unwrap();
     });
     swiped.unwrap();
     open_chat(&mut app, &id);
@@ -1990,14 +1986,14 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     let first = add_user_turn(&app, &id, "first").id;
     let said = add_model_turn(&app, &id, "needle here", "");
     let (said_turn, said) = (said.id, said.message.unwrap().id);
-    app.runtime.with_chat(&id, |chat| chat.delete_turns(&[&first]).map(drop)).unwrap().unwrap();
+    app.runtime.with_chat(&id, |chat| chat.delete_turns(&[first]).map(drop)).unwrap().unwrap();
     open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     find(&mut app, "needle");
     let other = app.runtime.create_chat(None);
     open_chat(&mut app, &other);
-    let copy = app.runtime.edit_message(&id, &said_turn, &said, "needle there").unwrap();
+    let copy = app.runtime.edit_message(&id, said_turn, said, "needle there").unwrap();
     assert!(copy.was.is_some());
     app.handle_event(StreamEvent::Finished { chat_id: id.clone(), turn: copy.clone() });
     let (_, transcript) = app.parked.iter().find(|(chat, _)| chat.id == id).unwrap();
@@ -2011,7 +2007,7 @@ fn a_continue_that_fails_shows_its_message_as_the_chat_keeps_it() {
     add_user_turn(&app, &id, "first");
     let reply = add_model_turn(&app, &id, "It was late.  \n", "");
     open_chat(&mut app, &id);
-    set_live(&mut app, Generate::Continue(reply.id.clone()));
+    set_live(&mut app, Generate::Continue(reply.id));
     let mut trimmed = reply.clone();
     trimmed.message.as_mut().unwrap().content = Arc::new("It was late.".into());
     app.handle_event(turn_event!(Start, &id, trimmed));
@@ -2056,7 +2052,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
     assert!(app.transcript.matches.is_empty());
     let turn = shown_chat(&app).turns()[3].clone();
     let message = turn.message.unwrap();
-    app.perform(Action::EditMessage(turn.id.clone(), message.id.clone(), "A needle.".to_owned()));
+    app.perform(Action::EditMessage(turn.id, message.id, "A needle.".to_owned()));
     press(&mut app, &[KeyCode::Char('n')]);
     assert_eq!(app.transcript.matches, [(turn.id, message.id, 0)], "the edit's match is found");
     assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "      A needle.", "and stepped to");
@@ -2163,7 +2159,7 @@ fn an_unchanged_frame_builds_no_block_and_a_click_reads_the_kept_window() {
         app.selection.head.clone().unwrap()
     };
     let live = cell(&mut app);
-    assert_eq!((live.key.clone(), cell(&mut app)), (super::chat::Key::Live, live), "the live block's row");
+    assert_eq!((live.key, cell(&mut app)), (super::chat::Key::Live, live), "the live block's row");
 }
 
 #[test]

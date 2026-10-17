@@ -229,7 +229,7 @@ fn a_streamed_reply_parses_only_its_pending_block() {
         (all_rows(app).iter().skip(1)).map(|row| super::format::spans_text(&row.line.spans)).collect()
     };
     let send = |app: &mut App, text: &str| {
-        events.send(delta(&chat_id, "t", text)).unwrap();
+        events.send(delta(&chat_id, Uuid::nil(), text)).unwrap();
         app.drain_events();
     };
     send(&mut app, "# Head\n\nFirst paragraph.\n\n```rust\nfn main");
@@ -430,7 +430,7 @@ fn a_rendering_is_cached_until_its_inputs_change() {
     assert_eq!((drawn(&mut app), drawn(&mut app)), (3, 0), "a flag changed, then cached again");
     let turn = shown_chat(&app).turns()[0].clone();
     let message = turn.message.unwrap().id;
-    app.perform(Action::EditMessage(turn.id.clone(), message.clone(), "One.\n\nThree.".to_owned()));
+    app.perform(Action::EditMessage(turn.id, message, "One.\n\nThree.".to_owned()));
     assert_eq!((drawn(&mut app), drawn(&mut app)), (2, 0), "the content changed");
     app.perform(Action::EditReasoning(turn.id, message, "Thinks more.".to_owned()));
     assert_eq!(drawn(&mut app), 1, "the reasoning changed");
@@ -572,7 +572,7 @@ fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
     let chat_id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
     for text in ["Ünï **cödé** one\r", "\ntwo é\r", "\r", "\nthree"] {
-        events.send(delta(&chat_id, "t", text)).unwrap();
+        events.send(delta(&chat_id, Uuid::nil(), text)).unwrap();
         app.drain_events();
         all_rows(&app);
     }
@@ -786,7 +786,7 @@ fn a_change_lays_out_only_what_it_changed_and_leaves_what_a_whole_layout_would()
     draw(&mut app, 80, 24);
     let spot = |app: &App, said: &str| {
         let turn = turn_id(app, said);
-        app.runtime.with_chat(&id, |chat| chat.spot(&turn).unwrap()).unwrap()
+        app.runtime.with_chat(&id, |chat| chat.spot(turn).unwrap()).unwrap()
     };
     let leaf = Some(spot(&app, "Turn 39 "));
     let step = |app: &mut App, why: &str, change: &dyn Fn(&mut App)| {
@@ -803,35 +803,31 @@ fn a_change_lays_out_only_what_it_changed_and_leaves_what_a_whole_layout_would()
         laid
     };
     let third = turn_id(&app, "Turn 3 ");
-    assert_eq!(
-        step(&mut app, "a delete near the top", &|app| app.perform(Action::DeleteTurns(vec![third.clone()]))),
-        0
-    );
+    assert_eq!(step(&mut app, "a delete near the top", &|app| app.perform(Action::DeleteTurns(vec![third]))), 0);
     let moved = turn_id(&app, "Turn 10 ");
-    let laid = step(&mut app, "a move down by one", &|app| app.perform(Action::MoveTurns(vec![moved.clone()], 10)));
+    let laid = step(&mut app, "a move down by one", &|app| app.perform(Action::MoveTurns(vec![moved], 10)));
     assert_eq!(laid, 2, "the two turns that traded places");
     let failure = Report::Failure("It failed.".to_owned());
     assert_eq!(step(&mut app, "a failure note", &|app| app.show(failure.clone())), 1, "the note alone");
-    let back =
-        step(&mut app, "a switch back to the first branch", &|app| app.perform(Action::SwitchLeaf(leaf.clone())));
+    let back = step(&mut app, "a switch back to the first branch", &|app| app.perform(Action::SwitchLeaf(leaf)));
     assert_eq!(back, 10, "the nine turns between the shared ends, and the note now before the last turn");
     let middle = spot(&app, "Turn 20 ");
-    step(&mut app, "a switch into the middle", &|app| app.perform(Action::SwitchLeaf(Some(middle.clone()))));
+    step(&mut app, "a switch into the middle", &|app| app.perform(Action::SwitchLeaf(Some(middle))));
     let reasoned = shown_chat(&app)
         .turns()
         .iter()
         .filter(|turn| turn.message.as_ref().is_some_and(|m| m.model.as_ref().is_some_and(|m| !m.reasoning.is_empty())))
         .count();
     assert_eq!(step(&mut app, "Ctrl+O", &|app| ctrl(app, 'o')), reasoned, "the blocks with reasoning alone");
-    step(&mut app, "a switch back to the leaf", &|app| app.perform(Action::SwitchLeaf(leaf.clone())));
-    let newest = shown_chat(&app).turns().back().unwrap().id.clone();
-    let laid = step(&mut app, "deleting the newest", &|app| app.perform(Action::DeleteTurns(vec![newest.clone()])));
+    step(&mut app, "a switch back to the leaf", &|app| app.perform(Action::SwitchLeaf(leaf)));
+    let newest = shown_chat(&app).turns().back().unwrap().id;
+    let laid = step(&mut app, "deleting the newest", &|app| app.perform(Action::DeleteTurns(vec![newest])));
     assert_eq!(laid, 1, "the turn that became the newest");
     let (top, low) = (turn_id(&app, "Turn 1 "), turn_id(&app, "Turn 30 "));
     let laid = step(&mut app, "a delete and a move with no frame between", &|app| {
-        app.perform(Action::DeleteTurns(vec![top.clone()]));
+        app.perform(Action::DeleteTurns(vec![top]));
         settle(app);
-        app.perform(Action::MoveTurns(vec![low.clone()], 25));
+        app.perform(Action::MoveTurns(vec![low], 25));
     });
     assert_eq!(laid, 30, "both changes and the turns between them, laid as one range");
 }
@@ -864,16 +860,16 @@ fn a_delta_rewraps_only_the_live_block_at_any_length() {
     let mut reply = add_model_turn(&app, &id, "", "");
     app.handle_event(turn_event!(Start, &id, reply.clone()));
     for content in ["Once", " upon", " a time."] {
-        app.handle_event(delta(&id, &reply.id, content));
+        app.handle_event(delta(&id, reply.id, content));
         assert_eq!(costs(&mut app, 80, 24).1, 1, "the live card's body alone after {content:?}");
     }
     reply.message.as_mut().unwrap().content = Arc::new("Once upon a time.".into());
     app.handle_event(turn_event!(Finished, &id, reply.clone()));
     costs(&mut app, 80, 24);
-    set_live(&mut app, Generate::Continue(reply.id.clone()));
+    set_live(&mut app, Generate::Continue(reply.id));
     app.handle_event(turn_event!(Start, &id, reply.clone()));
     for content in [" The end", " came."] {
-        app.handle_event(delta(&id, &reply.id, content));
+        app.handle_event(delta(&id, reply.id, content));
         assert_eq!(costs(&mut app, 80, 24).1, 1, "the continued turn's body alone after {content:?}");
     }
     assert_shows(&mut app, "  Once upon a time. The end came.");
@@ -900,11 +896,11 @@ fn a_delta_rewraps_only_the_rows_it_changed_into_the_rows_a_full_wrap_gives() {
         let id = app.runtime.create_chat(None);
         let turn = add_model_turn(&app, &id, "It began.", "");
         open_chat(&mut app, &id);
-        set_live(&mut app, Generate::Continue(turn.id.clone()));
+        set_live(&mut app, Generate::Continue(turn.id));
         app.handle_event(turn_event!(Start, &id, turn.clone()));
         let mut most = 0;
         for (n, piece) in prose.iter().chain(&fence).enumerate() {
-            app.handle_event(delta(&id, &turn.id, piece));
+            app.handle_event(delta(&id, turn.id, piece));
             let (rows, built) = (chat::WRAPPED_ROWS.with(Cell::get), chat::BUILT_BLOCKS.with(Cell::get));
             app.lay_out_transcript();
             assert_eq!(chat::BUILT_BLOCKS.with(Cell::get), built, "the streamed block measured from its body");
@@ -935,7 +931,7 @@ fn a_send_that_streamed_reasoning_and_then_failed_expands_the_last_reasoning_kep
     let reply = add_model_turn(&app, &elsewhere, "", "");
     set_live(&mut app, Generate::Send(String::new()));
     app.handle_event(turn_event!(Start, &id, reply.clone()));
-    let mut thought = delta(&id, &reply.id, "");
+    let mut thought = delta(&id, reply.id, "");
     if let StreamEvent::Delta { reasoning, .. } = &mut thought {
         *reasoning = "Live thought.".to_owned();
     }
@@ -954,12 +950,14 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
         let tail = add_turn(&app, &id, |chat| {
             let mut message = ModelMessage::new(chat, &Config::default());
             message.content = Arc::new("Swiped.".into());
-            Message::Model(message)
+            Message::Model(Box::new(message))
         });
         app.runtime
             .with_chat(&id, |chat| {
-                let message = Message::Model(ModelMessage::new(chat, &Config::default()));
-                Arc::make_mut(&mut chat.turns).iter_mut().find(|turn| turn.id == tail.id).unwrap().append_item(message);
+                let message = Message::Model(Box::new(ModelMessage::new(chat, &Config::default())));
+                let turns = Arc::make_mut(&mut chat.turns);
+                let turn = turns.iter_mut().find(|turn| turn.id == tail.id).unwrap();
+                Arc::make_mut(turn).append_item(message);
             })
             .unwrap();
         let mut spent = Vec::new();
@@ -979,20 +977,18 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
             press(app, &[KeyCode::PageUp]);
             app.composer.take();
         });
-        step(&mut app, "a disable", &|app| app.perform(Action::SetTurnsEnabled(vec![tail.id.clone()], false)));
-        step(&mut app, "an enable", &|app| app.perform(Action::SetTurnsEnabled(vec![tail.id.clone()], true)));
-        step(&mut app, "a swipe", &|app| {
-            app.perform(Action::CycleTurn(tail.id.clone(), ashyo::runtime::Direction::Left))
-        });
+        step(&mut app, "a disable", &|app| app.perform(Action::SetTurnsEnabled(vec![tail.id], false)));
+        step(&mut app, "an enable", &|app| app.perform(Action::SetTurnsEnabled(vec![tail.id], true)));
+        step(&mut app, "a swipe", &|app| app.perform(Action::CycleTurn(tail.id, ashyo::runtime::Direction::Left)));
         step(&mut app, "an edit opened", &|app| act(app, "Edit"));
         step(&mut app, "a key in it", &|app| press(app, &[KeyCode::Char('!')]));
         step(&mut app, "the edit saved", &|app| press(app, &[KeyCode::Enter]));
-        let continued = app.runtime.turn_view(&id, &tail.id).unwrap();
+        let continued = app.runtime.turn_view(&id, tail.id).unwrap();
         step(&mut app, "a continue starts", &|app| {
-            set_live(app, Generate::Continue(continued.id.clone()));
+            set_live(app, Generate::Continue(continued.id));
             app.handle_event(turn_event!(Start, &id, continued.clone()));
         });
-        step(&mut app, "a chunk grows the newest turn", &|app| app.handle_event(delta(&id, &continued.id, " More.")));
+        step(&mut app, "a chunk grows the newest turn", &|app| app.handle_event(delta(&id, continued.id, " More.")));
         step(&mut app, "the continue finishes", &|app| {
             app.handle_event(turn_event!(Finished, &id, continued.clone()));
         });
@@ -1004,7 +1000,7 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
         });
         step(&mut app, "its live card", &|app| app.handle_event(turn_event!(Start, &id, reply.clone())));
         let total = app.transcript.blocks.total();
-        step(&mut app, "a chunk grows the live card", &|app| app.handle_event(delta(&id, &reply.id, "Once\n\nupon.")));
+        step(&mut app, "a chunk grows the live card", &|app| app.handle_event(delta(&id, reply.id, "Once\n\nupon.")));
         assert!(app.transcript.blocks.total() > total, "the live card is measured again, off the window");
         step(&mut app, "the reply appended", &|app| app.handle_event(turn_event!(Finished, &id, reply.clone())));
         step(&mut app, "idle after", &|_| {});
@@ -1046,7 +1042,7 @@ fn only_changes_no_frame_applied_fill_the_log_to_a_whole_relayout() {
         let before = chat::LAID_BLOCKS.with(Cell::get);
         for _ in 0..toggles {
             let enabled = shown_chat(app).turns()[199].enabled;
-            app.perform(Action::SetTurnsEnabled(vec![tail.clone()], !enabled));
+            app.perform(Action::SetTurnsEnabled(vec![tail], !enabled));
         }
         draw(app, 80, 24);
         chat::LAID_BLOCKS.with(Cell::get) - before

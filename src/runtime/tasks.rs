@@ -56,11 +56,11 @@ mod tests {
     use log::{Level, Log, Metadata, Record};
     use rusqlite::params;
     use serde_json::json;
+    use uuid::Uuid;
 
     use super::*;
     use crate::chat::{self, Bundle, Chat, HumanMessage, Message, ModelMessage, TreeViewKind, Turn};
     use crate::config::{Config, Kind};
-    use crate::context::hash_context_content;
     use crate::runtime::writer::WRITE_INTERVAL;
     use crate::runtime::{Branching, Direction, StreamEvent, test_runtime};
     use crate::settings_patch;
@@ -128,10 +128,10 @@ mod tests {
         assert_eq!(panic_message(&42), "Box<dyn Any>");
     }
 
-    fn id(name: &str) -> String {
+    fn id(name: &str) -> Uuid {
         let mut bytes = [0; 16];
         bytes[..name.len()].copy_from_slice(name.as_bytes());
-        uuid::Uuid::from_bytes(bytes).to_string()
+        Uuid::from_bytes(bytes)
     }
 
     fn add_turn(runtime: &Runtime, chat_id: &str, turn: &str, messages: &[&str], parent: Option<&str>) {
@@ -140,7 +140,7 @@ mod tests {
                 let messages = messages.iter().map(|message| {
                     let mut model = ModelMessage::new(chat, &Config::default());
                     model.id = id(message);
-                    Message::Model(model)
+                    Message::Model(Box::new(model))
                 });
                 let mut made =
                     Turn::new(Message::Human(HumanMessage::new(chat, &Config::default(), "Hello.".to_owned())));
@@ -175,13 +175,13 @@ mod tests {
         check("a new turn");
         add_turn(&runtime, &chat_id, "b", &["b1"], None);
         check("a new reply");
-        let grow = |chat: &mut Chat| chat.find_message_mut(&id("b"), &id("b1")).unwrap().1.edit("Once upon".to_owned());
+        let grow = |chat: &mut Chat| chat.find_message_mut(id("b"), id("b1")).unwrap().1.edit("Once upon".to_owned());
         runtime.with_chat(&chat_id, grow).unwrap();
         check("a streamed reply growing");
         let path = runtime.catalog_entry(&chat_id).unwrap().path;
         let label = |label: Option<&str>| {
             let connection = rusqlite::Connection::open(&path).unwrap();
-            let turn = uuid::Uuid::parse_str(&id("b")).unwrap();
+            let turn = id("b");
             connection
                 .execute("UPDATE turn SET label = ?1 WHERE id = ?2", params![label, &turn.as_bytes()[..]])
                 .unwrap();
@@ -196,27 +196,27 @@ mod tests {
         check("a disabled turn");
         runtime.set_turns_enabled(&chat_id, &[id("a")], true).unwrap();
         check("an enabled turn");
-        runtime.edit_message(&chat_id, &id("a"), &id("a1"), "Edited.").unwrap();
+        runtime.edit_message(&chat_id, id("a"), id("a1"), "Edited.").unwrap();
         check("an edit");
-        runtime.edit_reasoning(&chat_id, &id("b"), &id("b1"), "Hmm.").unwrap();
+        runtime.edit_reasoning(&chat_id, id("b"), id("b1"), "Hmm.").unwrap();
         check("an edited reasoning");
         let alternate = |chat: &mut Chat| {
             let mut model = ModelMessage::new(chat, &Config::default());
             model.id = id("b2");
-            chat.append_message(&id("b"), Message::Model(model)).unwrap();
+            chat.append_message(id("b"), Message::Model(Box::new(model))).unwrap();
         };
         runtime.with_chat(&chat_id, alternate).unwrap();
         check("a new alternate");
-        runtime.swipe_turn(&chat_id, &id("b"), Direction::Left).unwrap();
+        runtime.swipe_turn(&chat_id, id("b"), Direction::Left).unwrap();
         check("a swipe");
         runtime.branch(&chat_id, &Branching::DeleteSwipe(id("b"), id("b2"))).unwrap();
         check("a deleted alternate");
-        runtime.label_turn(&chat_id, &crate::chat::Spot::owned(&id("a")), "start").unwrap();
+        runtime.label_turn(&chat_id, &crate::chat::Spot::owned(id("a")), "start").unwrap();
         check("a label");
-        runtime.clear_label(&chat_id, &crate::chat::Spot::owned(&id("a"))).unwrap();
+        runtime.clear_label(&chat_id, &crate::chat::Spot::owned(id("a"))).unwrap();
         check("a cleared label");
         let modified = runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap();
-        assert!(runtime.stamp_content_tokens(&chat_id, &id("a1"), 3, hash_context_content("Edited.")));
+        assert!(runtime.stamp_content_tokens(&chat_id, id("a1"), 3, crate::chat::hash("Edited.")));
         assert_eq!(
             runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap(),
             modified,
@@ -226,7 +226,7 @@ mod tests {
         add_turn(&runtime, &chat_id, "c", &["c1"], None);
         add_turn(&runtime, &chat_id, "d", &["d1"], None);
         add_turn(&runtime, &chat_id, "x", &["x1"], Some("c"));
-        runtime.switch_leaf(&chat_id, Some(&crate::chat::Spot::owned(&id("x")))).unwrap();
+        runtime.switch_leaf(&chat_id, Some(&crate::chat::Spot::owned(id("x")))).unwrap();
         runtime.set_tree_view(&chat_id, TreeViewKind::ActiveBranch).unwrap();
         check("a switched leaf and tree view");
         runtime.update_chat_settings(&chat_id, &settings_patch!(character: Some("Nyx".to_owned()))).unwrap();
@@ -237,8 +237,8 @@ mod tests {
         let size = |chat: &mut Chat| chat.set_setting(&config, Kind::Connection, "context_size", &json!(4096));
         runtime.with_chat(&chat_id, size).unwrap().unwrap();
         check("a learned context size");
-        let leaf = runtime.with_chat(&chat_id, |chat| chat.leaf().unwrap().to_owned()).unwrap();
-        let fork = runtime.fork_chat(&chat_id, &crate::chat::Spot::owned(&leaf)).unwrap();
+        let leaf = runtime.with_chat(&chat_id, |chat| chat.leaf().unwrap()).unwrap();
+        let fork = runtime.fork_chat(&chat_id, &crate::chat::Spot::owned(leaf)).unwrap();
         runtime.flush();
         let forked = runtime.with_chat(&fork, |chat| chat.to_bundle()).unwrap();
         assert_eq!(saved(&runtime, &fork), forked, "a fork");

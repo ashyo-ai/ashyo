@@ -16,6 +16,7 @@ use chats::{chat, stage_context};
 use estimate::{NoCounts, estimator, full_snapshot};
 use json::map;
 use transcript::{add_model_turn, add_user_turn, tail_turn_id};
+use uuid::Uuid;
 
 fn book_config(scan_depth: i64, entries: Value) -> Config {
     let rows = json!([
@@ -36,7 +37,7 @@ fn lore(snapshot: &Snapshot) -> Vec<(String, String)> {
     items.map(|item| (item.content.clone(), item.provenance.trigger.label())).collect()
 }
 
-fn fired(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<&str>) -> Vec<String> {
+fn fired(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<Uuid>) -> Vec<String> {
     lore(&full_snapshot(chat, config, request_type, skipped_turn)).into_iter().map(|(content, _)| content).collect()
 }
 
@@ -88,16 +89,16 @@ fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
     add_user_turn(&mut chat, "Then?");
     let completion = RequestType::Completion;
     assert_eq!(fired(&chat, &config, completion, None), ["Always."], "the oldest message is past the window");
-    Arc::make_mut(&mut chat.turns)[1].enabled = false;
+    Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).enabled = false;
     assert_eq!(fired(&chat, &config, completion, None), ["Dragons.", "Always."], "a disabled turn is skipped");
-    Arc::make_mut(&mut chat.turns)[1].enabled = true;
+    Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).enabled = true;
     add_model_turn(&mut chat, "The dragon roars.");
     let tail = tail_turn_id(&chat);
     assert_eq!(fired(&chat, &config, RequestType::CompletionContinue, None), ["Dragons.", "Always."]);
     let swipe = RequestType::CompletionSwipe;
-    assert_eq!(fired(&chat, &config, swipe, Some(&tail)), ["Always."], "the message swiped is not scanned");
+    assert_eq!(fired(&chat, &config, swipe, Some(tail)), ["Always."], "the message swiped is not scanned");
     let draft = Turn {
-        parent: chat.leaf().map(str::to_owned),
+        parent: chat.leaf(),
         ..Turn::new(Message::Human(HumanMessage::new(&chat, &config, "Is the dragon gone?".to_owned())))
     };
     Arc::make_mut(&mut chat.turns).pop();

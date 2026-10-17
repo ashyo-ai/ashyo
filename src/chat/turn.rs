@@ -3,7 +3,9 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::container;
-use super::{Chat, HumanMessage, Message, ModelMessage, Role, SYSTEM_NAME, Stretch, Text, Timestamp, Turn};
+use super::{
+    Chat, Hash, HumanMessage, Message, ModelMessage, Role, SWIPE_LIMIT, SYSTEM_NAME, Stretch, Text, Timestamp, Turn,
+};
 use crate::config::{Config, Kind};
 
 pub(crate) fn participant(chat: &Chat, config: &Config, role: Role) -> String {
@@ -14,20 +16,24 @@ pub(crate) fn participant(chat: &Chat, config: &Config, role: Role) -> String {
     }
 }
 
+pub(crate) fn token_count(count: u64) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
 impl HumanMessage {
     pub fn new(chat: &Chat, config: &Config, content: String) -> HumanMessage {
         HumanMessage::with_participant(Role::User, participant(chat, config, Role::User), content)
     }
 
     pub fn system(content: String) -> HumanMessage {
-        HumanMessage::with_participant(Role::System, SYSTEM_NAME.to_owned(), content)
+        HumanMessage::with_participant(Role::System, SYSTEM_NAME, content)
     }
 
-    pub fn with_participant(role: Role, participant: String, content: String) -> HumanMessage {
+    pub fn with_participant(role: Role, participant: impl Into<Arc<str>>, content: String) -> HumanMessage {
         HumanMessage {
-            id: Uuid::new_v4().to_string(),
+            id: Uuid::new_v4(),
             role,
-            participant,
+            participant: participant.into(),
             time_created: Timestamp::now(),
             time_modified: None,
             content: Arc::new(Text::new(content)),
@@ -49,9 +55,9 @@ impl ModelMessage {
 
     pub fn with_role(chat: &Chat, config: &Config, role: Role) -> ModelMessage {
         ModelMessage {
-            id: Uuid::new_v4().to_string(),
+            id: Uuid::new_v4(),
             role,
-            participant: participant(chat, config, role),
+            participant: participant(chat, config, role).into(),
             time_created: Timestamp::now(),
             time_modified: None,
             content: Arc::default(),
@@ -59,7 +65,7 @@ impl ModelMessage {
             content_hash: None,
             provider: None,
             model: None,
-            reasoning: String::new(),
+            reasoning: Text::empty(),
             completion_tokens: 0,
             reasoning_tokens: 0,
             reasoning_hash: None,
@@ -80,14 +86,14 @@ impl ModelMessage {
     }
 
     pub fn edit_reasoning(&mut self, reasoning: String) {
-        self.reasoning = reasoning;
+        self.reasoning = Arc::new(Text::new(reasoning));
         self.mark_modified();
     }
 }
 
 impl Message {
-    pub fn id(&self) -> &str {
-        authored!(self, message => &message.id)
+    pub fn id(&self) -> Uuid {
+        authored!(self, message => message.id)
     }
 
     pub fn role(&self) -> Role {
@@ -107,14 +113,14 @@ impl Message {
     }
 
     pub fn content_current(&self) -> bool {
-        authored!(self, message => message.content_hash.as_deref().is_none_or(|hash| message.content.matches(hash)))
+        authored!(self, message => message.content_hash.is_none_or(|hash| message.content.matches(&hash)))
     }
 
-    pub fn content_tokens(&self) -> (Option<u64>, Option<&str>) {
-        authored!(self, message => (message.content_tokens, message.content_hash.as_deref()))
+    pub fn content_tokens(&self) -> (Option<u32>, Option<Hash>) {
+        authored!(self, message => (message.content_tokens, message.content_hash))
     }
 
-    pub fn stamp_content_tokens(&mut self, tokens: u64, hash: String) {
+    pub fn stamp_content_tokens(&mut self, tokens: u32, hash: Hash) {
         authored!(self, message => {
             message.content_tokens = Some(tokens);
             message.content_hash = Some(hash);
@@ -143,7 +149,7 @@ impl Message {
 impl Turn {
     pub fn new(message: Message) -> Turn {
         let mut turn = Turn {
-            id: Uuid::new_v4().to_string(),
+            id: Uuid::new_v4(),
             parent: None,
             label: None,
             enabled: true,
@@ -158,9 +164,9 @@ impl Turn {
         turn
     }
 
-    pub(super) fn link(first: String, last: String, parent: Option<String>) -> Turn {
+    pub(super) fn link(first: Uuid, last: Uuid, parent: Option<Uuid>) -> Turn {
         Turn {
-            id: Uuid::new_v4().to_string(),
+            id: Uuid::new_v4(),
             parent,
             label: None,
             enabled: true,
@@ -174,17 +180,16 @@ impl Turn {
     }
 
     pub(super) fn copied(mut self) -> Turn {
-        self.id = Uuid::new_v4().to_string();
+        self.id = Uuid::new_v4();
         self.copy_of = None;
         for message in &mut self.alternates {
-            authored!(message, message => message.id = Uuid::new_v4().to_string());
+            authored!(message, message => message.id = Uuid::new_v4());
         }
         self
     }
 
-    pub(super) fn hangs_from(&self, id: &str) -> bool {
-        self.parent.as_deref() == Some(id)
-            || self.shares.as_ref().is_some_and(|stretch| stretch.first == id || stretch.last == id)
+    pub(super) fn hangs_from(&self, id: Uuid) -> bool {
+        self.parent == Some(id) || self.shares.is_some_and(|stretch| stretch.first == id || stretch.last == id)
     }
 
     pub(super) fn mark_moved(&mut self) {
@@ -197,12 +202,16 @@ impl Turn {
         self.alternates.len()
     }
 
-    pub(super) fn message_index(&self, id: &str) -> Option<usize> {
+    pub fn message_count(&self) -> u16 {
+        container::swipe(self.alternates.len())
+    }
+
+    pub(super) fn message_index(&self, id: Uuid) -> Option<usize> {
         self.alternates.iter().position(|message| message.id() == id)
     }
 
     pub fn active(&self) -> Option<&Message> {
-        self.active_message.map(|index| &self.alternates[index])
+        self.active_message.map(|index| &self.alternates[usize::from(index)])
     }
 
     pub fn mark_modified(&mut self) {
@@ -250,8 +259,12 @@ impl Turn {
 
     fn cycle(&mut self, next: impl FnOnce(usize) -> usize) {
         if let Some(active) = self.active_message {
-            self.active_message = Some(next(active));
+            self.active_message = Some(container::swipe(next(usize::from(active))));
             self.mark_modified();
         }
+    }
+
+    pub fn has_room(&self) -> bool {
+        self.alternates.len() < SWIPE_LIMIT
     }
 }

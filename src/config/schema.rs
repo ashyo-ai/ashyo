@@ -667,6 +667,7 @@ pub struct Character {
     pub personality: String,
     pub scenario: String,
     pub example_messages: Vec<String>,
+    #[serde(deserialize_with = "v::swipe_list")]
     pub greetings: Vec<Greeting>,
     #[serde(deserialize_with = "v::optional_string")]
     pub lore_book: Option<String>,

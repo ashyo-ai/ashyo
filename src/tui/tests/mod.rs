@@ -28,6 +28,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use super::app::{
     Action, App, DROPPED_SEARCHES, Failure, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report,
@@ -621,12 +622,12 @@ fn add_turn(app: &App, id: &str, message: impl FnOnce(&ashyo::chat::Chat) -> Mes
         .runtime
         .with_chat(id, |chat| {
             let turn = Turn::new(message(chat));
-            let turn_id = turn.id.clone();
+            let turn_id = turn.id;
             chat.register_turn(turn);
             turn_id
         })
         .unwrap();
-    app.runtime.turn_view(id, &turn).unwrap()
+    app.runtime.turn_view(id, turn).unwrap()
 }
 
 fn add_user_turn(app: &App, id: &str, content: &str) -> TurnView {
@@ -637,8 +638,8 @@ fn add_model_turn(app: &App, id: &str, content: &str, reasoning: &str) -> TurnVi
     add_turn(app, id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
         message.content = Arc::new(content.into());
-        message.reasoning = reasoning.to_owned();
-        Message::Model(message)
+        message.reasoning = Arc::new(reasoning.into());
+        Message::Model(Box::new(message))
     })
 }
 
@@ -648,10 +649,10 @@ macro_rules! turn_event {
     };
 }
 
-fn delta(chat_id: &str, turn_id: &str, content: &str) -> StreamEvent {
+fn delta(chat_id: &str, turn_id: Uuid, content: &str) -> StreamEvent {
     StreamEvent::Delta {
         chat_id: chat_id.to_owned(),
-        turn_id: turn_id.to_owned(),
+        turn_id,
         content: content.to_owned(),
         reasoning: String::new(),
         content_duration: 0.5,
@@ -774,7 +775,7 @@ fn synthetic_prompt() -> ItemizedPrompt {
     };
     let inputs = Inputs {
         provider: koboldcpp::KEY,
-        model: Some("tiny".to_owned()),
+        model: Some("tiny".into()),
         protocol: Protocol::TextCompletions,
         samplers: Vec::new(),
         routing: Vec::new(),
@@ -1146,7 +1147,7 @@ fn tree_box(app: &mut App) -> (String, Vec<String>) {
     (title, rows)
 }
 
-fn forked_chat(app: &mut App) -> (String, Vec<String>) {
+fn forked_chat(app: &mut App) -> (String, Vec<Uuid>) {
     let id = app.runtime.create_chat(None);
     let mut turns = Vec::new();
     let user = |app: &App, text: &str| add_user_turn(app, &id, text).id;
@@ -1155,9 +1156,9 @@ fn forked_chat(app: &mut App) -> (String, Vec<String>) {
     turns.push(model(app, "first answer"));
     turns.push(user(app, "second question"));
     turns.push(model(app, "second answer"));
-    app.runtime.switch_leaf(&id, Some(&Spot::owned(&turns[2]))).unwrap();
+    app.runtime.switch_leaf(&id, Some(&Spot::owned(turns[2]))).unwrap();
     turns.push(model(app, "second answer again"));
-    app.runtime.switch_leaf(&id, Some(&Spot::owned(&turns[1]))).unwrap();
+    app.runtime.switch_leaf(&id, Some(&Spot::owned(turns[1]))).unwrap();
     turns.push(user(app, "other question"));
     turns.push(model(app, "other answer"));
     open_chat(app, &id);
@@ -1245,34 +1246,34 @@ fn reach(buffer: &Buffer, text: &str, last: bool) -> (u16, u16) {
 
 #[derive(Clone, Copy, Default)]
 struct Figures {
-    content_tokens: Option<u64>,
-    completion_tokens: u64,
-    reasoning_tokens: u64,
+    content_tokens: Option<u32>,
+    completion_tokens: u32,
+    reasoning_tokens: u32,
     content_duration: f64,
     reasoning_duration: f64,
     received: Option<f64>,
 }
 
 fn queued() -> ashyo::chat::Timestamp {
-    ashyo::chat::Timestamp("2026-03-04T09:05:07Z".parse().unwrap())
+    ashyo::chat::Timestamp::from_jiff("2026-03-04T09:05:07Z".parse::<jiff::Timestamp>().unwrap()).unwrap()
 }
 
 fn add_figured_turn(app: &App, id: &str, figures: Figures) {
     add_turn(app, id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
         message.content = Arc::new("Answer.".into());
-        message.provider = Some("koboldcpp".to_owned());
-        message.model = Some("m".to_owned());
+        message.provider = Some("koboldcpp".into());
+        message.model = Some("m".into());
         message.time_created = queued();
         message.content_tokens = figures.content_tokens;
         message.completion_tokens = figures.completion_tokens;
         message.reasoning_tokens = figures.reasoning_tokens;
         message.content_duration = figures.content_duration;
         message.reasoning_duration = figures.reasoning_duration;
-        message.reply_received_time = figures
-            .received
-            .map(|seconds| ashyo::chat::Timestamp(queued().0 + jiff::SignedDuration::from_secs_f64(seconds)));
-        Message::Model(message)
+        message.reply_received_time = figures.received.map(|seconds| {
+            ashyo::chat::Timestamp::from_jiff(queued().jiff() + jiff::SignedDuration::from_secs_f64(seconds)).unwrap()
+        });
+        Message::Model(Box::new(message))
     });
 }
 
@@ -1293,11 +1294,11 @@ fn header(app: &App) -> String {
 
 fn participant_and_time(app: &App) -> (String, String) {
     let message = shown_chat(app).view.turns[0].message.clone().unwrap();
-    (message.participant, super::format::time(message.time_created))
+    (message.participant.to_string(), super::format::time(message.time_created))
 }
 
 fn timing_stamp(timestamp: ashyo::chat::Timestamp) -> String {
-    let zoned = timestamp.0.to_zoned(jiff::tz::TimeZone::system());
+    let zoned = timestamp.jiff().to_zoned(jiff::tz::TimeZone::system());
     let (month, day, year) = (zoned.month(), zoned.day(), zoned.year());
     format!("{month:02}/{day:02}/{year} {}", zoned.strftime("%I:%M:%S%P"))
 }
@@ -1429,10 +1430,10 @@ fn costs(app: &mut App, width: u16, height: u16) -> (usize, usize) {
     (rendered, super::chat::WRAPPED_BODIES.with(Cell::get) - wraps)
 }
 
-fn turn_id(app: &App, said: &str) -> String {
+fn turn_id(app: &App, said: &str) -> Uuid {
     let turns = shown_chat(app).turns();
     let turn = turns.iter().find(|turn| turn.message.as_ref().is_some_and(|message| message.content.contains(said)));
-    turn.unwrap_or_else(|| panic!("no turn says {said:?}")).id.clone()
+    turn.unwrap_or_else(|| panic!("no turn says {said:?}")).id
 }
 
 fn fenced_chat(app: &mut App, count: usize) {

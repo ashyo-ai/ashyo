@@ -18,6 +18,7 @@ use ashyo::settings_patch;
 use ashyo::transcript::{Format, Include};
 use ashyo::view::GreetingChange;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::bundle;
 use crate::estimate;
@@ -107,7 +108,7 @@ fn prepare_fails_on_an_invalid_config() {
 #[test]
 fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let paths = scratch::paths("catalog");
-    let unnamed = uuid("unnamed");
+    let unnamed = uuid("unnamed").to_string();
     write(&paths, &bundle(&unnamed, None));
     let at_version = |name: &str, version: i64| {
         let path = paths.chats_dir.join(name);
@@ -120,6 +121,13 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let mut coffee = Chat::new(Some("Coffee".to_owned()));
     let coffee_path = paths.chats_dir.join("coffee.db");
     coffee.save(&coffee_path).unwrap();
+    let damaged = uuid("damaged").to_string();
+    write(&paths, &bundle(&damaged, None));
+    let damaged_path = paths.chats_dir.join(format!("{damaged}.db"));
+    let capitals = "UPDATE chat SET state = json_set(state, '$.leaf', ?1)";
+    let leaf = uuid("leaf").to_string().to_uppercase();
+    rusqlite::Connection::open(&damaged_path).unwrap().execute(capitals, [leaf]).unwrap();
+    let damaged_bytes = fs::read(&damaged_path).unwrap();
 
     let mark = logs::mark();
     let runtime = scratch::prepare(paths.clone());
@@ -132,6 +140,10 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
         assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     }
     assert_eq!(logs::reports_since(mark, "Skipped chat broken.db: chat database").len(), 1);
+    let skipped = logs::reports_since(mark, &format!("Skipped chat {damaged}.db: "));
+    let named = |report: &String| report.ends_with("invalid value for chat field at state.leaf");
+    assert!(matches!(&skipped[..], [report] if named(report)), "a leaf in capitals: {skipped:?}");
+    assert_eq!(fs::read(&damaged_path).unwrap(), damaged_bytes, "a chat with a damaged leaf is left as it is");
     assert_eq!(fs::read(&newer).unwrap(), newer_bytes, "a newer chat is left untouched");
     let mut ids: Vec<String> = runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect();
     ids.sort_unstable();
@@ -168,7 +180,7 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
 #[test]
 fn the_writer_saves_only_changed_chats() {
     let paths = scratch::paths("snapshot");
-    let (modified_id, unmodified_id) = (uuid("modified"), uuid("unmodified"));
+    let (modified_id, unmodified_id) = (uuid("modified").to_string(), uuid("unmodified").to_string());
     let modified = openable(bundle_with_times(
         &modified_id,
         Some("2026-08-02T10:05:00.000000Z"),
@@ -246,16 +258,16 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
         .with_chat(&id, |chat| {
             let message = HumanMessage::new(chat, &Config::default(), "Hello.".to_owned());
             let turn = Turn::new(Message::Human(message));
-            let turn_id = turn.id.clone();
+            let turn_id = turn.id;
             chat.register_turn(turn);
             let reply = ModelMessage::new(chat, &Config::default());
-            chat.append_message(&turn_id, Message::Model(reply)).unwrap();
+            chat.append_message(turn_id, Message::Model(Box::new(reply))).unwrap();
         })
         .unwrap();
     runtime.close_chat(&id).unwrap();
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     let bundle = saved(&runtime, &id);
-    let name = format!("{}_{}.db", created.time_created.0.strftime("%Y-%m-%d_%H-%M-%SZ"), &id[..8]);
+    let name = format!("{}_{}.db", created.time_created.jiff().strftime("%Y-%m-%d_%H-%M-%SZ"), &id[..8]);
     assert_eq!(files(&paths), [paths.chats_dir.join(name)], "named for its creation in UTC and its id");
     assert!(bundle.meta.time_saved.is_some());
     assert_eq!(bundle.meta.turn_count, 1);
@@ -280,7 +292,7 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
 #[test]
 fn opening_normalizes_the_chat_and_writes_its_state_unless_temporary() {
     let paths = scratch::paths("open-normalizes");
-    let a = uuid("a");
+    let a = uuid("a").to_string();
     write(&paths, &bundle(&a, None));
     let runtime = scratch::prepare(paths.clone());
     let chat = runtime.open_chat(&a).unwrap();
@@ -339,25 +351,25 @@ fn operations_that_save_write_the_chat() {
     assert!(matches!(runtime.rename_chat(&id, " "), Err(Error::Chat(chat::Error::NameRequired))));
 
     let events = runtime.stream_events();
-    let request = runtime.start_branch(&id, Branching::Move(vec![a.clone()], 2));
+    let request = runtime.start_branch(&id, Branching::Move(vec![a], 2));
     let moved = match next_event(&events) {
         StreamEvent::Answered { request: answered, answer: Answer::Branched(moved) } if answered == request => moved,
         event => panic!("not the move's answer: {event:?}"),
     };
-    let originals: Vec<&String> = moved.copies.iter().map(|(original, _)| original).collect();
-    assert_eq!((moved.from, originals), (0, vec![&b, &c, &a]));
+    let originals: Vec<Uuid> = moved.copies.iter().map(|(original, _)| *original).collect();
+    assert_eq!((moved.from, originals), (0, vec![b, c, a]));
     let copy = moved.copies[2].1.clone();
-    assert_eq!((copy.index, &copy), (2, &runtime.turn_view(&id, &copy.id).unwrap()));
+    assert_eq!((copy.index, &copy), (2, &runtime.turn_view(&id, copy.id).unwrap()));
     let bundle = saved(&runtime, &id);
-    assert_eq!((bundle.turns.len(), bundle.state.leaf), (6, Some(copy.id.clone())), "beside the path it left");
+    assert_eq!((bundle.turns.len(), bundle.state.leaf), (6, Some(copy.id)), "beside the path it left");
 
     let tail = runtime.open_chat(&id).unwrap().tail_turn().unwrap().clone();
-    let swiped = runtime.branch(&id, &Branching::DeleteSwipe(tail.id, tail.alternates[1].id().to_owned())).unwrap();
+    let swiped = runtime.branch(&id, &Branching::DeleteSwipe(tail.id, tail.alternates[1].id())).unwrap();
     assert_eq!((swiped.from, swiped.copies[0].1.message_count), (2, 1));
     assert_eq!(saved(&runtime, &id).turns.len(), 7);
 
     let before = scratch::listed(&runtime, &id).unwrap();
-    let error = runtime.branch(&id, &Branching::Delete(vec!["zz".to_owned()])).unwrap_err();
+    let error = runtime.branch(&id, &Branching::Delete(vec![Uuid::nil()])).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert_eq!(scratch::listed(&runtime, &id).unwrap(), before);
@@ -384,7 +396,7 @@ fn chat_of_three(runtime: &Runtime) -> String {
     id
 }
 
-fn transcript_ids(runtime: &Runtime, id: &str) -> Vec<String> {
+fn transcript_ids(runtime: &Runtime, id: &str) -> Vec<Uuid> {
     let view = runtime.chat_view(id).unwrap();
     view.turns.into_iter().map(|turn| turn.id).collect()
 }
@@ -395,7 +407,7 @@ fn switching_the_leaf_saves_only_where_the_conversation_is() {
     let id = chat_of_three(&runtime);
     let [a, c] = ["a", "c"].map(uuid);
     let modified = runtime.open_chat(&id).unwrap().time_modified;
-    runtime.switch_leaf(&id, Some(&Spot::owned(&a))).unwrap();
+    runtime.switch_leaf(&id, Some(&Spot::owned(a))).unwrap();
     assert_eq!(transcript_ids(&runtime, &id), std::slice::from_ref(&a));
     let bundle = saved(&runtime, &id);
     assert_eq!(bundle.state.leaf, Some(a));
@@ -411,14 +423,14 @@ fn switching_the_leaf_saves_only_where_the_conversation_is() {
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.turn_count, 0);
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.last_message_excerpt, "");
 
-    runtime.switch_leaf(&id, Some(&Spot::owned(&c))).unwrap();
+    runtime.switch_leaf(&id, Some(&Spot::owned(c))).unwrap();
     assert_eq!(transcript_ids(&runtime, &id), uuids(&["a", "b", "c"]));
     assert_eq!(saved(&runtime, &id).state.leaf, Some(c));
     let entry = scratch::listed(&runtime, &id).unwrap();
     assert_eq!(entry.meta.turn_count, 3);
     assert_eq!(entry.meta.last_message_excerpt, "c1 says hi");
 
-    let error = runtime.switch_leaf(&id, Some(&Spot::owned("zz"))).unwrap_err();
+    let error = runtime.switch_leaf(&id, Some(&Spot::owned(Uuid::nil()))).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
     assert!(matches!(runtime.switch_leaf("zz", None), Err(Error::ChatNotLoaded)));
 }
@@ -428,12 +440,12 @@ fn a_turn_after_a_switch_shows_on_a_new_branch() {
     let runtime = scratch::runtime("switch-branch");
     let id = chat_of_three(&runtime);
     let [b, c, x] = ["b", "c", "x"].map(uuid);
-    runtime.switch_leaf(&id, Some(&Spot::owned(&b))).unwrap();
+    runtime.switch_leaf(&id, Some(&Spot::owned(b))).unwrap();
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("x", &["x1"]))).unwrap();
     assert_eq!(transcript_ids(&runtime, &id), uuids(&["a", "b", "x"]));
-    let view = runtime.turn_view(&id, &x).unwrap();
+    let view = runtime.turn_view(&id, x).unwrap();
     assert_eq!(view.index, 2);
-    assert_eq!(runtime.turn_view(&id, &c).unwrap().index, 2, "on its own branch");
+    assert_eq!(runtime.turn_view(&id, c).unwrap().index, 2, "on its own branch");
 }
 
 #[test]
@@ -443,11 +455,11 @@ fn a_turn_a_copy_replaced_is_enabled_and_disabled_through_its_copy() {
     let (a, c) = (uuid("a"), uuid("c"));
     runtime.branch(&id, &Branching::Delete(vec![a])).unwrap();
     let disabled = runtime.set_turns_enabled(&id, std::slice::from_ref(&c), false).unwrap();
-    assert_eq!(disabled[0].was.as_deref(), Some(c.as_str()), "a copy in the shared turn's place");
+    assert_eq!(disabled[0].was, Some(c), "a copy in the shared turn's place");
     let again = runtime.set_turns_enabled(&id, std::slice::from_ref(&c), false).unwrap();
     assert!(again.is_empty(), "the copy already disabled");
     let enabled = runtime.set_turns_enabled(&id, std::slice::from_ref(&c), true).unwrap();
-    assert!(enabled[0].enabled && enabled[0].id == disabled[0].id && enabled[0].was.as_deref() == Some(c.as_str()));
+    assert!(enabled[0].enabled && enabled[0].id == disabled[0].id && enabled[0].was == Some(c));
 }
 
 #[test]
@@ -455,12 +467,12 @@ fn labeling_a_turn_saves_it() {
     let runtime = scratch::runtime("label-turn");
     let id = chat_of_three(&runtime);
     let b = uuid("b");
-    assert_eq!(runtime.label_turn(&id, &Spot::owned(&b), "  start ").unwrap().spot, Spot::owned(&b));
+    assert_eq!(runtime.label_turn(&id, &Spot::owned(b), "  start ").unwrap().spot, Spot::owned(b));
     assert_eq!(saved(&runtime, &id).turns[1].label.as_deref(), Some("start"));
-    let error = runtime.label_turn(&id, &Spot::owned(&b), " ").unwrap_err();
+    let error = runtime.label_turn(&id, &Spot::owned(b), " ").unwrap_err();
     assert_eq!(error.to_string(), "Label must not be empty.");
     assert_eq!(saved(&runtime, &id).turns[1].label.as_deref(), Some("start"));
-    runtime.clear_label(&id, &Spot::owned(&b)).unwrap();
+    runtime.clear_label(&id, &Spot::owned(b)).unwrap();
     assert_eq!(saved(&runtime, &id).turns[1].label, None, "a cleared label is gone from the file");
 }
 
@@ -470,14 +482,14 @@ fn forking_saves_the_turns_path_as_a_new_chat() {
     let id = chat_of_three(&runtime);
     let [a, b] = ["a", "b"].map(uuid);
     runtime.rename_chat(&id, "Tea").unwrap();
-    runtime.label_turn(&id, &Spot::owned(&a), "opening").unwrap();
+    runtime.label_turn(&id, &Spot::owned(a), "opening").unwrap();
     let before = saved(&runtime, &id);
 
-    let fork = runtime.fork_chat(&id, &Spot::owned(&b)).unwrap();
+    let fork = runtime.fork_chat(&id, &Spot::owned(b)).unwrap();
     assert_ne!(fork, id);
     assert_eq!(transcript_ids(&runtime, &fork), uuids(&["a", "b"]));
     let bundle = saved(&runtime, &fork);
-    assert_eq!(bundle.state.leaf.as_deref(), Some(b.as_str()));
+    assert_eq!(bundle.state.leaf, Some(b));
     assert_eq!(bundle.turns.len(), 2);
     assert_eq!(bundle.turns[0].label.as_deref(), Some("opening"));
     assert_eq!(bundle.meta.name.as_deref(), Some("Tea"));
@@ -488,10 +500,10 @@ fn forking_saves_the_turns_path_as_a_new_chat() {
     assert_eq!(transcript_ids(&runtime, &id), uuids(&["a", "b", "c"]));
 
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
-    let error = runtime.fork_chat(&id, &Spot::owned(&b)).unwrap_err();
+    let error = runtime.fork_chat(&id, &Spot::owned(b)).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::StreamingInProgress)));
     runtime.with_chat(&id, |chat| chat.streaming = false).unwrap();
-    assert!(matches!(runtime.fork_chat(&id, &Spot::owned("zz")), Err(Error::Chat(chat::Error::TurnNotFound))));
+    assert!(matches!(runtime.fork_chat(&id, &Spot::owned(Uuid::nil())), Err(Error::Chat(chat::Error::TurnNotFound))));
     assert_eq!(runtime.list_chats().len(), 2, "a refused fork makes no chat");
 }
 
@@ -501,13 +513,13 @@ fn editing_a_message_formats_it() {
     let id = runtime.create_chat(None);
     let [a, a1] = ["a", "a1"].map(uuid);
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("a", &["a1"]))).unwrap();
-    let turn = runtime.edit_message(&id, &a, &a1, "  Hello.\n").unwrap();
-    assert_eq!(turn, runtime.turn_view(&id, &a).unwrap());
+    let turn = runtime.edit_message(&id, a, a1, "  Hello.\n").unwrap();
+    assert_eq!(turn, runtime.turn_view(&id, a).unwrap());
     assert_eq!(*turn.message.unwrap().content, "Hello.");
-    let content = runtime.with_chat(&id, |chat| chat.find_message(&a1).unwrap().content().to_owned()).unwrap();
+    let content = runtime.with_chat(&id, |chat| chat.find_message(a1).unwrap().content().to_owned()).unwrap();
     assert_eq!(content, "Hello.");
-    assert!(matches!(runtime.edit_message(&id, &a, "zz", "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
-    assert!(matches!(runtime.edit_message("zz", &a, &a1, "x"), Err(Error::ChatNotLoaded)));
+    assert!(matches!(runtime.edit_message(&id, a, Uuid::nil(), "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
+    assert!(matches!(runtime.edit_message("zz", a, a1, "x"), Err(Error::ChatNotLoaded)));
 }
 
 #[test]
@@ -522,10 +534,10 @@ fn an_added_message_takes_its_role_and_the_formatting() {
     ];
     for (role, text, participant, content) in cases {
         let turn = runtime.add_message(&id, role, text).unwrap();
-        assert_eq!(turn, runtime.turn_view(&id, &turn.id).unwrap());
+        assert_eq!(turn, runtime.turn_view(&id, turn.id).unwrap());
         let message = turn.message.unwrap();
         assert_eq!(
-            (message.role, message.participant, message.content.to_string()),
+            (message.role, message.participant.to_string(), message.content.to_string()),
             (role, participant, content.to_owned())
         );
         assert!(!message.generated && message.content_tokens.is_none(), "{role:?}: written, counted later");
@@ -538,6 +550,29 @@ fn an_added_message_takes_its_role_and_the_formatting() {
 }
 
 #[test]
+fn a_turn_holding_the_most_swipes_refuses_another() {
+    let runtime = scratch::runtime("swipe-limit");
+    let id = runtime.create_chat(None);
+    connect(&runtime, &id);
+    let said =
+        |n: usize| Message::Human(HumanMessage::with_participant(Role::Assistant, "Aria".to_owned(), n.to_string()));
+    let turn = runtime
+        .with_chat(&id, |chat| {
+            let mut turn = Turn::new(said(0));
+            turn.alternates.extend((1..chat::SWIPE_LIMIT).map(said));
+            let turn_id = turn.id;
+            chat.register_turn(turn);
+            turn_id
+        })
+        .unwrap();
+    let error = runtime.prepare_chat_swipe(&id, turn).map(drop).unwrap_err();
+    assert!(error.is_refusal() && error.to_string() == "This turn holds the most swipes it can.", "{error}");
+    assert!(!runtime.with_chat(&id, |chat| chat.streaming).unwrap(), "nothing claimed");
+    let appended = runtime.with_chat(&id, |chat| chat.append_message(turn, said(0))).unwrap();
+    assert!(matches!(appended, Err(chat::Error::SwipesFull)), "{appended:?}");
+}
+
+#[test]
 fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     let runtime = scratch::runtime("turn-operations");
     let [a, a1, b1] = ["a", "a1", "b1"].map(uuid);
@@ -546,9 +581,9 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
         .with_chat(&id, |chat| {
             chat.register_turn(user_turn("a", &["a1", "a2", "a3"]));
             let mut model = ModelMessage::new(chat, &Config::default());
-            model.id = b1.clone();
-            model.reasoning = "Hmm.".to_owned();
-            chat.register_turn(Turn::new(Message::Model(model)));
+            model.id = b1;
+            model.reasoning = Arc::new("Hmm.".into());
+            chat.register_turn(Turn::new(Message::Model(Box::new(model))));
         })
         .unwrap();
     runtime.rename_chat(&id, "Tea").unwrap();
@@ -556,48 +591,48 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     let path = scratch::listed(&runtime, &id).unwrap().path;
     let active = |runtime: &Runtime| runtime.open_chat(&id).unwrap().turns[0].active_message;
 
-    let left = runtime.swipe_turn(&id, &a, Direction::Left).unwrap();
-    assert_eq!(left, runtime.turn_view(&id, &a).unwrap());
+    let left = runtime.swipe_turn(&id, a, Direction::Left).unwrap();
+    assert_eq!(left, runtime.turn_view(&id, a).unwrap());
     assert_eq!((left.active_message, active(&runtime)), (Some(2), Some(2)));
-    let right = runtime.swipe_turn(&id, &a, Direction::Right).unwrap();
-    assert_eq!(right, runtime.turn_view(&id, &a).unwrap());
+    let right = runtime.swipe_turn(&id, a, Direction::Right).unwrap();
+    assert_eq!(right, runtime.turn_view(&id, a).unwrap());
     assert_eq!(right.message.unwrap().id, a1);
 
     runtime.set_turns_enabled(&id, std::slice::from_ref(&a), false).unwrap();
-    let b = runtime.open_chat(&id).unwrap().turns[1].id.clone();
+    let b = runtime.open_chat(&id).unwrap().turns[1].id;
     let before = runtime.open_chat(&id).unwrap().turns[0].clone();
-    let disabled = runtime.set_turns_enabled(&id, &[a.clone(), b.clone()], false).unwrap();
-    assert_eq!(disabled, [runtime.turn_view(&id, &b).unwrap()], "the turn already disabled left alone");
+    let disabled = runtime.set_turns_enabled(&id, &[a, b], false).unwrap();
+    assert_eq!(disabled, [runtime.turn_view(&id, b).unwrap()], "the turn already disabled left alone");
     assert!(!disabled[0].enabled && runtime.open_chat(&id).unwrap().turns[0] == before);
-    let error = runtime.set_turns_enabled(&id, &[a.clone(), "zz".to_owned()], true).unwrap_err();
+    let error = runtime.set_turns_enabled(&id, &[a, Uuid::nil()], true).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
     assert!(!runtime.open_chat(&id).unwrap().turns[0].enabled, "an unknown turn changes none");
-    assert_eq!(runtime.set_turns_enabled(&id, &[a.clone(), b], true).unwrap().len(), 2);
-    let twice = runtime.set_turns_enabled(&id, &[a.clone(), a.clone()], false).unwrap();
-    assert!(twice.len() == 1 && !runtime.turn_view(&id, &a).unwrap().enabled, "a turn listed twice set once");
+    assert_eq!(runtime.set_turns_enabled(&id, &[a, b], true).unwrap().len(), 2);
+    let twice = runtime.set_turns_enabled(&id, &[a, a], false).unwrap();
+    assert!(twice.len() == 1 && !runtime.turn_view(&id, a).unwrap().enabled, "a turn listed twice set once");
     runtime.set_turns_enabled(&id, std::slice::from_ref(&a), true).unwrap();
 
-    let b = runtime.open_chat(&id).unwrap().turns[1].id.clone();
-    let edited = runtime.edit_reasoning(&id, &b, &b1, "Thought it through.").unwrap();
+    let b = runtime.open_chat(&id).unwrap().turns[1].id;
+    let edited = runtime.edit_reasoning(&id, b, b1, "Thought it through.").unwrap();
     assert_eq!(edited.id, b);
-    assert_eq!(edited, runtime.turn_view(&id, &edited.id).unwrap());
+    assert_eq!(edited, runtime.turn_view(&id, edited.id).unwrap());
     let model = edited.message.unwrap().model.unwrap();
-    assert_eq!(model.reasoning, "Thought it through.");
+    assert_eq!(model.reasoning.as_str(), "Thought it through.");
 
     assert_eq!(Bundle::open(&path).unwrap(), saved_before);
     let chat = runtime.open_chat(&id).unwrap();
     assert!(chat.time_modified > chat.time_saved, "left for the writer");
 
-    let error = runtime.swipe_turn(&id, "zz", Direction::Left).unwrap_err();
+    let error = runtime.swipe_turn(&id, Uuid::nil(), Direction::Left).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
-    assert!(matches!(runtime.edit_reasoning(&id, &b, "zz", "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
-    assert!(matches!(runtime.swipe_turn("zz", &a, Direction::Right), Err(Error::ChatNotLoaded)));
-    let error = runtime.edit_reasoning(&id, &a, &a1, "Why.").unwrap_err();
+    assert!(matches!(runtime.edit_reasoning(&id, b, Uuid::nil(), "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
+    assert!(matches!(runtime.swipe_turn("zz", a, Direction::Right), Err(Error::ChatNotLoaded)));
+    let error = runtime.edit_reasoning(&id, a, a1, "Why.").unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::ReasoningNotModel)));
     assert_eq!(error.to_string(), "Only a model message has reasoning.");
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
     let before = runtime.open_chat(&id).unwrap();
-    let error = runtime.swipe_turn(&id, &a, Direction::Right).unwrap_err();
+    let error = runtime.swipe_turn(&id, a, Direction::Right).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::StreamingInProgress)));
     assert_eq!(error.to_string(), "Streaming in progress.");
     assert_eq!(runtime.open_chat(&id).unwrap(), before, "refused, nothing changes");
@@ -619,13 +654,13 @@ fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
     let seeded = runtime.update_chat_settings(&id, &character("Nyx")).unwrap();
     assert_eq!(seeded.removed, None);
     let seeded = seeded.seeded.unwrap();
-    let turn_id = runtime.open_chat(&id).unwrap().turns[0].id.clone();
-    assert_eq!(seeded, runtime.turn_view(&id, &turn_id).unwrap());
+    let turn_id = runtime.open_chat(&id).unwrap().turns[0].id;
+    assert_eq!(seeded, runtime.turn_view(&id, turn_id).unwrap());
     assert_eq!((seeded.index, seeded.message_count), (0, 2));
     assert_eq!(*seeded.message.unwrap().content, "Hi.");
     assert_eq!(runtime.update_chat_settings(&id, &character("Nyx")).unwrap(), unchanged);
     let change = runtime.update_chat_settings(&id, &character("Hoot")).unwrap();
-    assert_eq!(change.removed.as_deref(), Some(turn_id.as_str()));
+    assert_eq!(change.removed, Some(turn_id));
     let seeded = change.seeded.unwrap();
     assert_eq!(*seeded.message.unwrap().content, "Hoo.");
     let change = runtime.update_chat_settings(&id, &character("Assistant")).unwrap();
@@ -653,24 +688,24 @@ fn add_user_turn(runtime: &Runtime, id: &str, content: &str) {
         .unwrap();
 }
 
-fn add_reply(runtime: &Runtime, id: &str, content: &str) -> String {
+fn add_reply(runtime: &Runtime, id: &str, content: &str) -> Uuid {
     runtime
         .with_chat(id, |chat| {
             let mut message = ModelMessage::new(chat, &Config::default());
             message.content = Arc::new(content.into());
-            let message_id = message.id.clone();
-            chat.register_turn(Turn::new(Message::Model(message)));
+            let message_id = message.id;
+            chat.register_turn(Turn::new(Message::Model(Box::new(message))));
             message_id
         })
         .unwrap()
 }
 
-fn record_reply(runtime: &Runtime, id: &str, content: &str) -> String {
+fn record_reply(runtime: &Runtime, id: &str, content: &str) -> Uuid {
     let config = runtime.config();
     let chat = runtime.open_chat(id).unwrap();
     let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
     let message_id = add_reply(runtime, id, content);
-    runtime.with_chat(id, |chat| chat.keep_snapshot(&message_id, snapshot)).unwrap();
+    runtime.with_chat(id, |chat| chat.keep_snapshot(message_id, snapshot)).unwrap();
     message_id
 }
 
@@ -712,7 +747,7 @@ fn closing_a_chat_sweeps_its_context_records() {
     assert_eq!(count_records(&path), 2, "a record left from before the chat was opened");
 
     runtime.open_chat(&id).unwrap();
-    let itemization = runtime.read_message_itemization(&id, &second).unwrap();
+    let itemization = runtime.read_message_itemization(&id, second).unwrap();
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let items = itemization.prompt.unwrap().items;
     let contents: Vec<&str> = items.iter().map(|item| item.candidate.content.as_str()).collect();
@@ -729,7 +764,7 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     scratch::saved(&runtime, &id);
     let chat = runtime.open_chat(&id).unwrap();
     let continued = full_snapshot(&chat, &runtime.config(), RequestType::CompletionContinue, None);
-    runtime.with_chat(&id, |chat| chat.keep_snapshot(&reply, continued)).unwrap();
+    runtime.with_chat(&id, |chat| chat.keep_snapshot(reply, continued)).unwrap();
     let path = scratch::saved(&runtime, &id);
     assert_eq!(count_records(&path), 2, "a reply recorded again, as a continue records it, leaves its old record");
     let looping = run_loop(&runtime);
@@ -767,11 +802,11 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
     add_user_turn(&runtime, &id, "Hello.");
     let reply = add_reply(&runtime, &id, "Nothing persists.");
     runtime.rename_chat(&id, "Other").unwrap();
-    let turn = runtime.open_chat(&id).unwrap().tail_turn().unwrap().id.clone();
-    runtime.edit_message(&id, &turn, &reply, "Still nothing.").unwrap();
-    let first = runtime.open_chat(&id).unwrap().turns[0].id.clone();
+    let turn = runtime.open_chat(&id).unwrap().tail_turn().unwrap().id;
+    runtime.edit_message(&id, turn, reply, "Still nothing.").unwrap();
+    let first = runtime.open_chat(&id).unwrap().turns[0].id;
     let moved = runtime.branch(&id, &Branching::Move(vec![first], 1)).unwrap();
-    runtime.branch(&id, &Branching::Delete(vec![moved.copies[1].1.id.clone()])).unwrap();
+    runtime.branch(&id, &Branching::Delete(vec![moved.copies[1].1.id])).unwrap();
     assert_eq!(runtime.open_chat(&id).unwrap().name.as_deref(), Some("Other"));
 
     let registered = runtime.create_chat(None);

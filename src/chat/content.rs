@@ -1,42 +1,45 @@
 use std::fmt;
 use std::ops::Deref;
-use std::sync::OnceLock;
+use std::sync::{Arc, LazyLock, OnceLock};
 
-use super::database::{digits, hash, hash_bytes};
+use super::Hash;
+use super::database::{hash, hex};
 
 #[derive(Debug, Clone, Default)]
 pub struct Text {
     text: String,
-    hash: OnceLock<[u8; 32]>,
+    hash: OnceLock<Hash>,
 }
+
+static EMPTY: LazyLock<Arc<Text>> = LazyLock::new(Arc::default);
 
 impl Text {
     pub fn new(text: String) -> Text {
         Text { text, hash: OnceLock::new() }
     }
 
-    pub(crate) fn hashed(text: String, hash: [u8; 16]) -> Text {
-        Text { text, hash: OnceLock::from(digits(hash)) }
+    pub fn empty() -> Arc<Text> {
+        Arc::clone(&EMPTY)
+    }
+
+    pub(crate) fn hashed(text: String, hash: Hash) -> Text {
+        Text { text, hash: OnceLock::from(hash) }
     }
 
     pub fn as_str(&self) -> &str {
         &self.text
     }
 
-    fn digits(&self) -> &[u8; 32] {
-        self.hash.get_or_init(|| digits(hash(&self.text)))
-    }
-
-    pub(crate) fn hash(&self) -> [u8; 16] {
-        hash_bytes(self.digits()).expect("the remembered hash is 32 hex digits")
+    pub fn hash(&self) -> Hash {
+        *self.hash.get_or_init(|| hash(&self.text))
     }
 
     pub fn hex(&self) -> String {
-        String::from_utf8(self.digits().to_vec()).expect("hex digits are ASCII")
+        hex(&self.hash())
     }
 
-    pub fn matches(&self, hash: &str) -> bool {
-        hash.as_bytes() == self.digits()
+    pub fn matches(&self, hash: &Hash) -> bool {
+        *hash == self.hash()
     }
 
     pub fn push_str(&mut self, more: &str) {
@@ -94,15 +97,14 @@ impl From<&str> for Text {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::hash_context_content;
 
     #[test]
     fn an_append_forgets_the_remembered_hash_and_a_copy_keeps_it() {
         let mut text = Text::hashed("Once".to_owned(), hash("Once"));
         let copy = text.clone();
         text.push_str(" upon");
-        assert!(text.matches(&hash_context_content("Once upon")), "the grown text's own hash");
-        assert!(!text.matches(&hash_context_content("Once")));
-        assert_eq!(copy.hex(), hash_context_content("Once"), "the copy still holds its text's hash");
+        assert!(text.matches(&hash("Once upon")), "the grown text's own hash");
+        assert!(!text.matches(&hash("Once")));
+        assert_eq!(copy.hash(), hash("Once"), "the copy still holds its text's hash");
     }
 }

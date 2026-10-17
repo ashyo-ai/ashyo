@@ -40,7 +40,7 @@ fn config() -> Config {
 fn planned(
     chat: &Chat,
     config: &Config,
-    (request_type, skipped_turn): (RequestType, Option<&str>),
+    (request_type, skipped_turn): (RequestType, Option<Uuid>),
     provider: &dyn ProviderCounts,
     budget: Option<Budget>,
 ) -> Snapshot {
@@ -52,7 +52,7 @@ fn planned(
     snapshot
 }
 
-fn freeze(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<&str>) -> Snapshot {
+fn freeze(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<Uuid>) -> Snapshot {
     planned(chat, config, (request_type, skipped_turn), &NoCounts, None)
 }
 
@@ -64,38 +64,38 @@ fn connection(store: &Path) -> rusqlite::Connection {
     rusqlite::Connection::open(store).unwrap()
 }
 
-fn record_reply(store: &Path, chat: &mut Chat, content: &str, snapshot: &Snapshot) -> String {
+fn record_reply(store: &Path, chat: &mut Chat, content: &str, snapshot: &Snapshot) -> Uuid {
     let message = model_message(chat, content);
-    let id = message.id.clone();
-    chat.register_turn(Turn::new(Message::Model(message)));
-    chat.keep_snapshot(&id, snapshot.clone());
+    let id = message.id;
+    chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+    chat.keep_snapshot(id, snapshot.clone());
     chat.save(store).unwrap();
     id
 }
 
-fn generate(store: &Path, config: &Config, chat: &mut Chat, content: &str) -> String {
+fn generate(store: &Path, config: &Config, chat: &mut Chat, content: &str) -> Uuid {
     let snapshot = freeze(chat, config, RequestType::Completion, None);
     record_reply(store, chat, content, &snapshot)
 }
 
-fn generate_swipe(store: &Path, config: &Config, chat: &mut Chat, content: &str) -> String {
-    let turn_id = chat.tail_turn().unwrap().id.clone();
-    let snapshot = freeze(chat, config, RequestType::CompletionSwipe, Some(&turn_id));
+fn generate_swipe(store: &Path, config: &Config, chat: &mut Chat, content: &str) -> Uuid {
+    let turn_id = chat.tail_turn().unwrap().id;
+    let snapshot = freeze(chat, config, RequestType::CompletionSwipe, Some(turn_id));
     let message = model_message(chat, content);
-    let id = message.id.clone();
-    chat.append_message(&turn_id, Message::Model(message)).unwrap();
-    chat.keep_snapshot(&id, snapshot);
+    let id = message.id;
+    chat.append_message(turn_id, Message::Model(Box::new(message))).unwrap();
+    chat.keep_snapshot(id, snapshot);
     chat.save(store).unwrap();
     id
 }
 
-fn remove_messages(store: &Path, config: &Config, chat: &mut Chat, ids: &[&str]) {
+fn remove_messages(store: &Path, config: &Config, chat: &mut Chat, ids: &[Uuid]) {
     chat.save(store).unwrap();
     let connection = connection(store);
-    let bytes = |id: &str| Uuid::parse_str(id).unwrap().as_bytes().to_vec();
-    for id in ids {
+    let bytes = |id: Uuid| id.as_bytes().to_vec();
+    for &id in ids {
         let turn = chat.message_turn(id).unwrap();
-        let (turn, parent) = (bytes(&turn.id), turn.parent.as_deref().map(bytes));
+        let (turn, parent) = (bytes(turn.id), turn.parent.map(bytes));
         connection.execute("UPDATE turn SET parent = ?1 WHERE parent = ?2", params![parent, turn]).unwrap();
         connection.execute("DELETE FROM message WHERE turn = ?1", [&turn]).unwrap();
         connection.execute("DELETE FROM turn WHERE id = ?1", [&turn]).unwrap();
@@ -111,35 +111,32 @@ fn sweep(store: &Path, chat: &mut Chat) {
 fn orphan_text(store: &Path, chat: &mut Chat, text: &str) -> String {
     let id = add_user_turn(chat, text);
     chat.save(store).unwrap();
-    let turn = chat.message_turn(&id).unwrap().id.clone();
-    chat.change_message(&turn, &id, |message| message.edit(String::new())).unwrap();
+    let turn = chat.message_turn(id).unwrap().id;
+    chat.change_message(turn, id, |message| message.edit(String::new())).unwrap();
     chat.save(store).unwrap();
     hash_context_content(text)
 }
 
-fn read_record(store: &Path, message_id: &str) -> Value {
+fn read_record(store: &Path, message_id: Uuid) -> Value {
     database(store).record(message_id).unwrap().unwrap()
 }
 
-fn record_data(store: &Path, message_id: &str) -> String {
+fn record_data(store: &Path, message_id: Uuid) -> String {
     let sql = "SELECT data FROM record WHERE id = (SELECT record FROM message WHERE id = ?1)";
-    let id = Uuid::parse_str(message_id).unwrap();
-    connection(store).query_row(sql, [id.as_bytes()], |row| row.get(0)).unwrap()
+    connection(store).query_row(sql, [message_id.as_bytes()], |row| row.get(0)).unwrap()
 }
 
-fn write_record(store: &Path, message_id: &str, data: &str) {
+fn write_record(store: &Path, message_id: Uuid, data: &str) {
     let sql = "UPDATE record SET data = ?2 WHERE id = (SELECT record FROM message WHERE id = ?1)";
-    let id = Uuid::parse_str(message_id).unwrap();
-    assert_eq!(connection(store).execute(sql, params![id.as_bytes(), data]).unwrap(), 1);
+    assert_eq!(connection(store).execute(sql, params![message_id.as_bytes(), data]).unwrap(), 1);
 }
 
-fn delete_record(store: &Path, message_id: &str) {
+fn delete_record(store: &Path, message_id: Uuid) {
     let sql = "DELETE FROM record WHERE id = (SELECT record FROM message WHERE id = ?1)";
-    let id = Uuid::parse_str(message_id).unwrap();
-    assert_eq!(connection(store).execute(sql, [id.as_bytes()]).unwrap(), 1);
+    assert_eq!(connection(store).execute(sql, [message_id.as_bytes()]).unwrap(), 1);
 }
 
-fn rewrite_record(store: &Path, message_id: &str, rewrite: impl Fn(&mut Map<String, Value>)) {
+fn rewrite_record(store: &Path, message_id: Uuid, rewrite: impl Fn(&mut Map<String, Value>)) {
     let mut record = read_record(store, message_id);
     rewrite(record.as_object_mut().unwrap());
     write_record(store, message_id, &record.to_string());
@@ -194,18 +191,18 @@ fn count_texts(store: &Path) -> usize {
     count_rows(store, "text")
 }
 
-fn record_ids(store: &Path) -> Vec<String> {
+fn record_ids(store: &Path) -> Vec<Uuid> {
     let connection = connection(store);
     let mut statement = connection.prepare("SELECT id FROM message WHERE record IN (SELECT id FROM record)").unwrap();
     let ids = statement.query_map([], |row| row.get::<_, Vec<u8>>(0)).unwrap();
-    let mut ids: Vec<String> = ids.map(|id| Uuid::from_slice(&id.unwrap()).unwrap().to_string()).collect();
+    let mut ids: Vec<Uuid> = ids.map(|id| Uuid::from_slice(&id.unwrap()).unwrap()).collect();
     ids.sort();
     ids
 }
 
-fn sorted(mut ids: Vec<&str>) -> Vec<String> {
+fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
     ids.sort();
-    ids.into_iter().map(str::to_owned).collect()
+    ids
 }
 
 fn text(store: &Path, hash: &str) -> Option<String> {
@@ -234,7 +231,7 @@ fn every_texts_key_is_its_hash_and_a_load_keeps_that_hash_with_the_message() {
     for said in ["Hello there.", "Hello there.", ""] {
         add_user_turn(&mut chat, said);
     }
-    transcript::add_turn(&mut chat, |chat| Message::Model(model_message(chat, "General Kenobi.")));
+    transcript::add_turn(&mut chat, |chat| Message::Model(Box::new(model_message(chat, "General Kenobi."))));
     chat.save(&store).unwrap();
     let keys: Vec<String> = (connection(&store).prepare("SELECT lower(hex(hash)) FROM text").unwrap())
         .query_map([], |row| row.get(0))
@@ -258,11 +255,11 @@ fn record_send_first_generation() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     let user = add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
-    let record = read_record(&store, &message);
+    let record = read_record(&store, message);
     assert_eq!(record["kind"], "context_record");
     assert_eq!(record["version"], 0);
-    assert_eq!(record["message_id"], message.as_str());
-    assert_eq!(record["turn_id"], chat.tail_turn().unwrap().id.as_str());
+    assert_eq!(record["message_id"], message.to_string());
+    assert_eq!(record["turn_id"], chat.tail_turn().unwrap().id.to_string());
     assert_eq!(record["provider"], "koboldcpp");
     assert_eq!(record["protocol"], "text_completions");
     assert_eq!(record["request_type"], "completion");
@@ -270,7 +267,7 @@ fn record_send_first_generation() {
     assert_eq!(record_ranges(&record), [(1, 2)]);
     assert_eq!(count_log_entries(&store), 2);
     assert_eq!(record_item_field(&store, &record, "kind"), ["system_prompt", "chat_message"]);
-    assert_eq!(record_item_field(&store, &record, "source_id"), [chat.id.as_str(), user.as_str()]);
+    assert_eq!(record_item_field(&store, &record, "source_id"), [chat.id.clone(), user.to_string()]);
     assert_eq!(count_texts(&store), 4, "the system prompt, the message, the reply and the inputs");
     let item = &record_items(&store, &record)[1];
     assert_eq!(text(&store, item["content_hash"].as_str().unwrap()).unwrap(), "Hello there.");
@@ -289,8 +286,8 @@ fn record_writes_the_snapshot_and_its_frozen_inputs() {
     snapshot.served_model = Some("served".to_owned());
     snapshot.overflow_retry = Some("The prompt is too long.".to_owned());
     let id = record_reply(&store, &mut chat, "Well met.", &snapshot);
-    let record = read_record(&store, &id);
-    assert_eq!(record["snapshot_id"], snapshot.id.as_str());
+    let record = read_record(&store, id);
+    assert_eq!(record["snapshot_id"], snapshot.id);
     assert_eq!(record["time_created"], snapshot.time_created.to_string().as_str());
     assert_eq!(record["backend_count"], 42);
     assert_eq!(record["served_model"], "served");
@@ -313,7 +310,7 @@ fn record_writes_the_snapshot_and_its_frozen_inputs() {
     assert_eq!(inputs["instruct_values"]["user_prefix"], instruct.user_prefix.as_str());
 }
 
-fn generate_with_evictions(store: &Path) -> (Chat, String, Snapshot) {
+fn generate_with_evictions(store: &Path) -> (Chat, Uuid, Snapshot) {
     let mut config = config();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
     for index in 0..6 {
@@ -336,7 +333,7 @@ fn record_writes_the_budget_and_evictions() {
     let run = snapshot.plan.rejected[0].clone();
     assert_eq!(run.policy, EvictionPolicy::Budget);
     assert_eq!(run.strategy, EvictionStrategy::OldestFirst);
-    let record = read_record(&store, &id);
+    let record = read_record(&store, id);
     let budget = snapshot.budget.unwrap();
     assert_eq!(
         record["budget"],
@@ -361,7 +358,7 @@ fn record_writes_the_budget_and_evictions() {
         .to_string()
     );
     assert_eq!(record_items(&store, &record).len(), snapshot.plan.selected.len());
-    let itemization = itemize(&store, &chat, &id);
+    let itemization = itemize(&store, &chat, id);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let prompt = itemization.prompt.unwrap();
     assert_eq!(prompt.snapshot.plan.rejected, std::slice::from_ref(&run));
@@ -374,11 +371,11 @@ fn record_writes_the_budget_and_evictions() {
 fn a_recorded_eviction_reads_back_its_policy_and_strategy() {
     let store = scratch("record-eviction-read-back");
     let (chat, id, _) = generate_with_evictions(&store);
-    rewrite_record(&store, &id, |record| {
+    rewrite_record(&store, id, |record| {
         let row = &mut record["rejected"][0];
         row["strategy"] = json!("priority");
     });
-    let prompt = itemized(&store, &chat, &id);
+    let prompt = itemized(&store, &chat, id);
     let run = &prompt.snapshot.plan.rejected[0];
     assert_eq!((run.policy, run.strategy), (EvictionPolicy::Budget, EvictionStrategy::Priority));
     assert_eq!(run.strategy.label(), "Evicted by priority to fit the context budget.");
@@ -393,8 +390,8 @@ fn record_send_overlapping_window_appends_only_new() {
     let first = generate(&store, &config, &mut chat, "Well met, traveler.");
     add_user_turn(&mut chat, "Tell me a story.");
     let second = generate(&store, &config, &mut chat, "Once upon a time.");
-    let record_1 = read_record(&store, &first);
-    let record_2 = read_record(&store, &second);
+    let record_1 = read_record(&store, first);
+    let record_2 = read_record(&store, second);
     assert_eq!(count_log_entries(&store), 4);
     assert_eq!(record_ranges(&record_2), [(1, 4)]);
     assert_eq!(record_1["inputs_hash"], record_2["inputs_hash"]);
@@ -412,10 +409,10 @@ fn record_swipe_skips_its_own_turn() {
     generate(&store, &config, &mut chat, "Once upon a time.");
     let skipped = chat.tail_turn().unwrap().clone();
     let message = generate_swipe(&store, &config, &mut chat, "In a land far away.");
-    let record = read_record(&store, &message);
+    let record = read_record(&store, message);
     assert_eq!(record["request_type"], "completion_swipe");
-    assert_eq!(record["skipped_turn_id"], skipped.id.as_str());
-    assert_eq!(record["turn_id"], skipped.id.as_str());
+    assert_eq!(record["skipped_turn_id"], skipped.id.to_string());
+    assert_eq!(record["turn_id"], skipped.id.to_string());
     assert!(!record_item_field(&store, &record, "source_id").contains(&json!(skipped.alternates[0].id())));
     assert_eq!(count_log_entries(&store), 4);
 }
@@ -432,22 +429,22 @@ fn record_settings_change_forks_affected_items() {
     generate_swipe(&store, &config, &mut chat, "In a land far away.");
     stage_instruct(&mut config, json!({"user_prefix": "### User\n"}));
     let fourth = generate(&store, &config, &mut chat, "The end.");
-    let record = read_record(&store, &fourth);
+    let record = read_record(&store, fourth);
     let tail = &chat.turns[3];
     assert_eq!(count_log_entries(&store), 7);
     assert_eq!(record_ranges(&record), [(1, 1), (5, 5), (3, 3), (6, 7)]);
-    assert_ne!(record["inputs_hash"], read_record(&store, &second)["inputs_hash"]);
+    assert_ne!(record["inputs_hash"], read_record(&store, second)["inputs_hash"]);
     assert_eq!(
         record_item_field(&store, &record, "source_id"),
         [
-            chat.id.as_str(),
-            chat.turns[0].alternates[0].id(),
-            chat.turns[1].alternates[0].id(),
-            chat.turns[2].alternates[0].id(),
-            tail.active().unwrap().id(),
+            chat.id.clone(),
+            chat.turns[0].alternates[0].id().to_string(),
+            chat.turns[1].alternates[0].id().to_string(),
+            chat.turns[2].alternates[0].id().to_string(),
+            tail.active().unwrap().id().to_string(),
         ]
     );
-    assert_eq!(record_ranges(&read_record(&store, &first)), [(1, 2)]);
+    assert_eq!(record_ranges(&read_record(&store, first)), [(1, 2)]);
 }
 
 #[test]
@@ -457,7 +454,7 @@ fn record_of_a_message_in_no_turn_writes_nothing() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let snapshot = freeze(&chat, &config, RequestType::Completion, None);
-    chat.keep_snapshot("nowhere", snapshot);
+    chat.keep_snapshot(Uuid::nil(), snapshot);
     chat.save(&store).unwrap();
     assert_eq!(count_rows(&store, "record"), 0);
 }
@@ -476,10 +473,10 @@ fn gc_record_collects_deleted_messages() {
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6]);
     assert_eq!(count_texts(&store), 8);
     assert_eq!(count_rows(&store, "record"), 3);
-    remove_messages(&store, &config, &mut chat, &[&second]);
+    remove_messages(&store, &config, &mut chat, &[second]);
     sweep(&store, &mut chat);
     assert_eq!(count_rows(&store, "record"), 2);
-    assert_eq!(record_ids(&store), sorted(vec![&first, &third]));
+    assert_eq!(record_ids(&store), sorted(vec![first, third]));
 }
 
 #[test]
@@ -493,14 +490,14 @@ fn gc_blob_scrubs_deleted_message_content() {
     let second = generate(&store, &config, &mut chat, "Once upon a time.");
     add_user_turn(&mut chat, "And then?");
     let third = generate(&store, &config, &mut chat, "The dragon woke.");
-    remove_messages(&store, &config, &mut chat, &[&second]);
+    remove_messages(&store, &config, &mut chat, &[second]);
     sweep(&store, &mut chat);
     assert_eq!(count_texts(&store), 7);
     assert_eq!(find_content_blob(&store, "Once upon a time."), None);
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6]);
-    assert_eq!(record_ranges(&read_record(&store, &third)), [(1, 6)]);
+    assert_eq!(record_ranges(&read_record(&store, third)), [(1, 6)]);
     assert_eq!(
-        itemized_contents(&store, &chat, &third),
+        itemized_contents(&store, &chat, third),
         [
             "You are a concise storyteller.",
             "Hello there.",
@@ -523,16 +520,16 @@ fn gc_blob_scrubs_superseded_content() {
     let second = generate(&store, &config, &mut chat, "Once upon a time.");
     add_user_turn(&mut chat, "And then?");
     let third = generate(&store, &config, &mut chat, "The dragon woke.");
-    remove_messages(&store, &config, &mut chat, &[&second]);
+    remove_messages(&store, &config, &mut chat, &[second]);
     sweep(&store, &mut chat);
-    let turn = chat.message_turn(&user).unwrap().id.clone();
-    chat.edit_message(&config, &turn, &user, "Hello there, friend.").unwrap();
+    let turn = chat.message_turn(user).unwrap().id;
+    chat.edit_message(&config, turn, user, "Hello there, friend.").unwrap();
     sweep(&store, &mut chat);
     assert_eq!(count_texts(&store), 7);
     assert_eq!(find_content_blob(&store, "Hello there."), None);
-    assert_eq!(record_items(&store, &read_record(&store, &third)).len(), 6);
-    assert_eq!(itemized_contents(&store, &chat, &third)[1], "[content unavailable: superseded by a later edit]");
-    let itemization = itemize(&store, &chat, &third);
+    assert_eq!(record_items(&store, &read_record(&store, third)).len(), 6);
+    assert_eq!(itemized_contents(&store, &chat, third)[1], "[content unavailable: superseded by a later edit]");
+    let itemization = itemize(&store, &chat, third);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let items = itemization.prompt.unwrap().items;
     assert_eq!(items.len(), 6);
@@ -552,15 +549,15 @@ fn gc_compaction_preserves_sparse_seqs() {
     add_user_turn(&mut chat, "Third question.");
     let third = generate(&store, &config, &mut chat, "Third answer.");
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6, 7, 8]);
-    assert_eq!(record_ranges(&read_record(&store, &third)), [(1, 1), (5, 5), (3, 3), (6, 8)]);
-    remove_messages(&store, &config, &mut chat, &[&first, &second]);
+    assert_eq!(record_ranges(&read_record(&store, third)), [(1, 1), (5, 5), (3, 3), (6, 8)]);
+    remove_messages(&store, &config, &mut chat, &[first, second]);
     sweep(&store, &mut chat);
     assert_eq!(log_seqs(&store), [1, 3, 5, 6, 7, 8]);
     assert_eq!(count_texts(&store), 6);
     assert!(find_content_blob(&store, "First question.").is_some());
     assert_eq!(find_content_blob(&store, "First answer."), None);
     assert_eq!(
-        itemized_contents(&store, &chat, &third),
+        itemized_contents(&store, &chat, third),
         [
             "You are a terse chronicler.",
             "First question.",
@@ -575,9 +572,9 @@ fn gc_compaction_preserves_sparse_seqs() {
         generate(&store, &config, &mut chat, "Fourth answer.")
     };
     assert_eq!(log_seqs(&store), [1, 3, 5, 6, 7, 8, 9, 10]);
-    assert_eq!(record_ranges(&read_record(&store, &fourth)), [(1, 1), (5, 6), (8, 10)]);
+    assert_eq!(record_ranges(&read_record(&store, fourth)), [(1, 1), (5, 6), (8, 10)]);
     assert_eq!(
-        itemized_contents(&store, &chat, &fourth),
+        itemized_contents(&store, &chat, fourth),
         [
             "You are a terse chronicler.",
             "First question.",
@@ -602,20 +599,20 @@ fn gc_crash_uninterpretable_record_aborts_blob_gc() {
     let third = generate(&store, &config, &mut chat, "Six.");
     let orphan = orphan_text(&store, &mut chat, "Written by a process that then died.");
     let texts = count_texts(&store);
-    write_record(&store, &first, "{\"version\":0,\"items\":[[1,");
-    write_record(&store, &third, "{\"kind\":\"context_record\",\"version\":99}");
+    write_record(&store, first, "{\"version\":0,\"items\":[[1,");
+    write_record(&store, third, "{\"kind\":\"context_record\",\"version\":99}");
     sweep(&store, &mut chat);
     assert_eq!(count_texts(&store), texts);
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6]);
     assert!(text(&store, &orphan).is_some());
-    assert_eq!(record_ids(&store), sorted(vec![&second, &third]));
-    delete_record(&store, &third);
+    assert_eq!(record_ids(&store), sorted(vec![second, third]));
+    delete_record(&store, third);
     sweep(&store, &mut chat);
     assert_eq!(text(&store, &orphan), None);
     assert_eq!(log_seqs(&store), [1, 2, 3, 4]);
     assert_eq!(count_texts(&store), 8);
-    assert_eq!(record_ranges(&read_record(&store, &second)), [(1, 4)]);
-    assert_eq!(itemized_contents(&store, &chat, &second), ["You are a stern archivist.", "One.", "Two.", "Three."]);
+    assert_eq!(record_ranges(&read_record(&store, second)), [(1, 4)]);
+    assert_eq!(itemized_contents(&store, &chat, second), ["You are a stern archivist.", "One.", "Two.", "Three."]);
 }
 
 #[test]
@@ -626,7 +623,7 @@ fn gc_malformed_ranges_abort_blob_gc() {
     add_user_turn(&mut chat, "One.");
     let first = generate(&store, &config, &mut chat, "Two.");
     let orphan = orphan_text(&store, &mut chat, "Unreferenced.");
-    write_record(&store, &first, "{\"version\":0,\"items\":[[1]]}");
+    write_record(&store, first, "{\"version\":0,\"items\":[[1]]}");
     sweep(&store, &mut chat);
     assert!(text(&store, &orphan).is_some());
     assert_eq!(log_seqs(&store), [1, 2]);
@@ -641,10 +638,10 @@ fn gc_only_version_zero_is_understood() {
     add_user_turn(&mut chat, "One.");
     let first = generate(&store, &config, &mut chat, "Two.");
     let orphan = orphan_text(&store, &mut chat, "Unreferenced.");
-    write_record(&store, &first, "{\"version\":1,\"items\":[[1,2]]}");
+    write_record(&store, first, "{\"version\":1,\"items\":[[1,2]]}");
     sweep(&store, &mut chat);
     assert!(text(&store, &orphan).is_some());
-    write_record(&store, &first, "{\"version\":0,\"items\":[[1,2]]}");
+    write_record(&store, first, "{\"version\":0,\"items\":[[1,2]]}");
     sweep(&store, &mut chat);
     assert_eq!(text(&store, &orphan), None);
     assert_eq!(log_seqs(&store), [1, 2]);
@@ -673,7 +670,7 @@ fn generate_priced(
     content: &str,
     provider: &dyn ProviderCounts,
     budget: Option<Budget>,
-) -> (String, Snapshot) {
+) -> (Uuid, Snapshot) {
     let snapshot = freeze_priced(chat, config, provider, budget);
     (record_reply(store, chat, content, &snapshot), snapshot)
 }
@@ -698,12 +695,12 @@ fn artifact(prompt: &ItemizedPrompt) -> Value {
     }
 }
 
-fn itemize(store: &Path, chat: &Chat, message_id: &str) -> Itemization {
+fn itemize(store: &Path, chat: &Chat, message_id: Uuid) -> Itemization {
     let database = Database::open(store).unwrap();
     read_message_itemization(database.as_ref(), chat, message_id, &estimator(&NoCounts)).unwrap()
 }
 
-fn itemized(store: &Path, chat: &Chat, message_id: &str) -> ItemizedPrompt {
+fn itemized(store: &Path, chat: &Chat, message_id: Uuid) -> ItemizedPrompt {
     itemize(store, chat, message_id).prompt.unwrap()
 }
 
@@ -711,7 +708,7 @@ fn contents(prompt: &ItemizedPrompt) -> Vec<String> {
     prompt.items.iter().map(|item| item.candidate.content.clone()).collect()
 }
 
-fn itemized_contents(store: &Path, chat: &Chat, message_id: &str) -> Vec<String> {
+fn itemized_contents(store: &Path, chat: &Chat, message_id: Uuid) -> Vec<String> {
     contents(&itemized(store, chat, message_id))
 }
 
@@ -730,8 +727,8 @@ fn itemization_reads_the_record_back_after_a_settings_change() {
         {"section": "persona", "prefix": "Rewritten persona prefix: "},
     ]);
     config.update_item(Kind::ContextTemplate, "Default", &map(json!({"rows": rows}))).unwrap();
-    let itemization_1 = itemize(&store, &chat, &first);
-    let itemization_2 = itemize(&store, &chat, &second);
+    let itemization_1 = itemize(&store, &chat, first);
+    let itemization_2 = itemize(&store, &chat, second);
     assert_eq!(itemization_1.status, ItemizationStatus::Recorded);
     let prompt_1 = itemization_1.prompt.unwrap();
     let prompt_2 = itemization_2.prompt.unwrap();
@@ -773,20 +770,20 @@ fn itemization_keeps_its_numbers_when_a_change_puts_a_copy_in_a_recorded_turn_s_
         let store = scratch(&format!("itemization-copied-numbers-{edited_on_its_branch}"));
         let mut config = config();
         let mut chat = chat(&mut config, koboldcpp::KEY, None);
-        let said: Vec<String> =
+        let said: Vec<Uuid> =
             ["One.", "Two.", "Three.", "Four."].iter().map(|text| add_user_turn(&mut chat, text)).collect();
-        let leaf = chat.leaf().unwrap().to_owned();
-        let first = chat.message_turn(&said[0]).unwrap().id.clone();
-        chat.delete_turns(&[&first]).unwrap();
+        let leaf = chat.leaf().unwrap();
+        let first = chat.message_turn(said[0]).unwrap().id;
+        chat.delete_turns(&[first]).unwrap();
         let reply = generate(&store, &config, &mut chat, "Five.");
         if !edited_on_its_branch {
-            chat.switch_leaf(Some(&leaf)).unwrap();
+            chat.switch_leaf(Some(leaf)).unwrap();
         }
-        let third = chat.message_turn(&said[2]).unwrap().id.clone();
-        chat.edit_message(&config, &third, &said[2], "Three, edited.").unwrap();
+        let third = chat.message_turn(said[2]).unwrap().id;
+        chat.edit_message(&config, third, said[2], "Three, edited.").unwrap();
         chat.save(&store).unwrap();
         let reopened = Chat::load(&store, &config).unwrap();
-        let prompt = itemized(&store, &reopened, &reply);
+        let prompt = itemized(&store, &reopened, reply);
         let headers: Vec<&str> = prompt.items.iter().map(|item| item.presentation.header.as_str()).collect();
         assert_eq!(
             headers,
@@ -806,14 +803,14 @@ fn itemization_marks_content_whose_blob_is_gone() {
     add_user_turn(&mut chat, "Tell me a story.");
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "Once upon a time.", &NoCounts, None);
     delete_text(&store, &hash_context_content("Hello there."));
-    let turn = chat.message_turn(&user).unwrap().id.clone();
-    chat.edit_message(&config, &turn, &user, "Hello there, friend.").unwrap();
-    assert_eq!(itemized_contents(&store, &chat, &message)[1], "[content unavailable: superseded by a later edit]");
-    let prompt = itemized(&store, &chat, &message);
+    let turn = chat.message_turn(user).unwrap().id;
+    chat.edit_message(&config, turn, user, "Hello there, friend.").unwrap();
+    assert_eq!(itemized_contents(&store, &chat, message)[1], "[content unavailable: superseded by a later edit]");
+    let prompt = itemized(&store, &chat, message);
     assert_eq!(prompt.items.len(), 4);
     assert_eq!(prompt.overview.total, estimate_total(&snapshot));
     delete_text(&store, &hash_context_content("You are a concise storyteller."));
-    assert_eq!(itemized_contents(&store, &chat, &message)[0], "[content unavailable]");
+    assert_eq!(itemized_contents(&store, &chat, message)[0], "[content unavailable]");
     assert_eq!(text(&store, &hash_context_content("")).as_deref(), Some(""), "the empty text needs no blob");
 }
 
@@ -824,7 +821,7 @@ fn itemization_is_unavailable_for_a_human_message() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     let user = add_user_turn(&mut chat, "Hello there.");
     generate(&store, &config, &mut chat, "Well met, traveler.");
-    let itemization = itemize(&store, &chat, &user);
+    let itemization = itemize(&store, &chat, user);
     assert_eq!(itemization.status, ItemizationStatus::Unavailable);
     assert_eq!(itemization.status.label(), "Not recorded");
     assert!(itemization.prompt.is_none());
@@ -838,10 +835,10 @@ fn itemization_shows_an_unrecorded_prompt_held_in_memory() {
     add_user_turn(&mut chat, "No record for this one.");
     let snapshot = freeze(&chat, &config, RequestType::Completion, None);
     let message = model_message(&chat, "Held in memory only.");
-    let id = message.id.clone();
-    chat.register_turn(Turn::new(Message::Model(message)));
-    chat.prompt_snapshots.insert(id.clone(), snapshot.clone().into());
-    let itemization = itemize(&store, &chat, &id);
+    let id = message.id;
+    chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+    chat.prompt_snapshots.insert(id, snapshot.clone().into());
+    let itemization = itemize(&store, &chat, id);
     assert_eq!(itemization.status, ItemizationStatus::InMemory);
     assert_eq!(itemization.status.label(), "This session only");
     let prompt = itemization.prompt.unwrap();
@@ -856,37 +853,37 @@ fn itemization_falls_back_to_memory_for_an_unreadable_record() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "Well met, traveler.", &NoCounts, None);
-    assert_eq!(itemize(&store, &chat, &message).status, ItemizationStatus::Recorded);
-    let record = read_record(&store, &message);
+    assert_eq!(itemize(&store, &chat, message).status, ItemizationStatus::Recorded);
+    let record = read_record(&store, message);
     delete_text(&store, record["inputs_hash"].as_str().unwrap());
-    let itemization = itemize(&store, &chat, &message);
+    let itemization = itemize(&store, &chat, message);
     assert_eq!(itemization.status, ItemizationStatus::InMemory);
     assert_eq!(artifact(&itemization.prompt.unwrap()), request_prompt(&snapshot));
-    write_record(&store, &message, "{\"kind\":\"context_record\",\"version\":99,\"items\":[[1,2]]}");
-    assert_eq!(itemize(&store, &chat, &message).status, ItemizationStatus::InMemory);
+    write_record(&store, message, "{\"kind\":\"context_record\",\"version\":99,\"items\":[[1,2]]}");
+    assert_eq!(itemize(&store, &chat, message).status, ItemizationStatus::InMemory);
     chat.prompt_snapshots.clear();
-    assert_eq!(itemize(&store, &chat, &message).status, ItemizationStatus::Unavailable);
+    assert_eq!(itemize(&store, &chat, message).status, ItemizationStatus::Unavailable);
 }
 
-fn chat_holding_snapshots(config: &mut Config) -> (Chat, String, [String; 2]) {
+fn chat_holding_snapshots(config: &mut Config) -> (Chat, Uuid, [Uuid; 2]) {
     let mut chat = chat(config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let snapshot = freeze(&chat, config, RequestType::Completion, None);
     let first = model_message(&chat, "Well met.");
     let second = model_message(&chat, "Greetings.");
-    let ids = [first.id.clone(), second.id.clone()];
-    let mut turn = Turn::new(Message::Model(first));
-    let turn_id = turn.id.clone();
-    turn.append_item(Message::Model(second));
+    let ids = [first.id, second.id];
+    let mut turn = Turn::new(Message::Model(Box::new(first)));
+    let turn_id = turn.id;
+    turn.append_item(Message::Model(Box::new(second)));
     chat.register_turn(turn);
     for id in &ids {
-        chat.prompt_snapshots.insert(id.clone(), snapshot.clone().into());
+        chat.prompt_snapshots.insert(*id, snapshot.clone().into());
     }
     (chat, turn_id, ids)
 }
 
-fn held(chat: &Chat) -> Vec<String> {
-    let mut ids: Vec<String> = chat.prompt_snapshots.keys().cloned().collect();
+fn held(chat: &Chat) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = chat.prompt_snapshots.keys().copied().collect();
     ids.sort();
     ids
 }
@@ -895,9 +892,9 @@ fn held(chat: &Chat) -> Vec<String> {
 fn a_held_snapshot_follows_its_message_onto_a_copy() {
     let mut config = config();
     let (mut chat, turn, [first, second]) = chat_holding_snapshots(&mut config);
-    chat.delete_message(&turn, &first).unwrap();
-    let copy = chat.tail_turn().unwrap().alternates[0].id().to_owned();
-    assert_eq!(held(&chat), sorted(vec![&first, &second, &copy]), "the original keeps both");
+    chat.delete_message(turn, first).unwrap();
+    let copy = chat.tail_turn().unwrap().alternates[0].id();
+    assert_eq!(held(&chat), sorted(vec![first, second, copy]), "the original keeps both");
 }
 
 #[test]
@@ -905,9 +902,9 @@ fn a_held_snapshot_leaves_with_its_replaced_message() {
     let mut config = config();
     let (mut chat, turn, [first, second]) = chat_holding_snapshots(&mut config);
     let replacement = model_message(&chat, "Hail.");
-    chat.change_message(&turn, &first, |message| *message = Message::Model(replacement)).unwrap();
+    chat.change_message(turn, first, |message| *message = Message::Model(Box::new(replacement))).unwrap();
     assert_eq!(held(&chat), std::slice::from_ref(&second));
-    chat.change_message(&turn, &second, |message| {
+    chat.change_message(turn, second, |message| {
         if let Message::Model(message) = message {
             message.content = Arc::new("Greetings, friend.".into());
         }
@@ -923,7 +920,7 @@ fn itemization_reads_back_a_chat_completions_record() {
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
     add_user_turn(&mut chat, "What is the tallest mountain?");
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "Mount Everest.", &NoCounts, None);
-    let itemization = itemize(&store, &chat, &message);
+    let itemization = itemize(&store, &chat, message);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let prompt = itemization.prompt.unwrap();
     let inputs = &prompt.snapshot.inputs;
@@ -943,7 +940,7 @@ fn a_chat_completions_record_freezes_no_instruct_values() {
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
     add_user_turn(&mut chat, "What is the tallest mountain?");
     let message = generate(&store, &config, &mut chat, "Mount Everest.");
-    let record = read_record(&store, &message);
+    let record = read_record(&store, message);
     let blob = text(&store, record["inputs_hash"].as_str().unwrap()).unwrap();
     let inputs: Value = serde_json::from_str(&blob).unwrap();
     assert_eq!(inputs["instruct_values"], json!({}));
@@ -963,7 +960,7 @@ fn chat_completions_inputs_are_immune_to_instruct_template_edits() {
     add_user_turn(&mut chat, "And the deepest ocean trench?");
     stage_instruct(&mut config, json!({"assistant_prefix": "### Reply:\n"}));
     let second = generate(&store, &config, &mut chat, "The Mariana Trench.");
-    assert_eq!(read_record(&store, &second)["inputs_hash"], read_record(&store, &first)["inputs_hash"]);
+    assert_eq!(read_record(&store, second)["inputs_hash"], read_record(&store, first)["inputs_hash"]);
 }
 
 #[test]
@@ -974,7 +971,7 @@ fn an_item_log_entry_writes_its_provenance() {
     add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
     let provenances: Vec<String> =
-        record_item_field(&store, &read_record(&store, &message), "provenance").iter().map(Value::to_string).collect();
+        record_item_field(&store, &read_record(&store, message), "provenance").iter().map(Value::to_string).collect();
     assert_eq!(
         provenances,
         [
@@ -991,7 +988,7 @@ fn an_item_log_entrys_provenance_reads_back() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
-    let itemization = itemize(&store, &chat, &message);
+    let itemization = itemize(&store, &chat, message);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let items = itemization.prompt.unwrap().items;
     assert_eq!(items.len(), 2);
@@ -1013,7 +1010,7 @@ fn an_entry_missing_a_provenance_field_does_not_read_back() {
                 entry["provenance"].as_object_mut().unwrap().shift_remove(key);
             }
         });
-        let itemization = itemize(&store, &chat, &message);
+        let itemization = itemize(&store, &chat, message);
         assert_eq!(itemization.status, ItemizationStatus::Recorded, "{key}");
         let collectors: Vec<Collector> =
             itemization.prompt.unwrap().items.iter().map(|item| item.candidate.provenance.collector).collect();
@@ -1033,7 +1030,7 @@ fn an_entry_with_an_unknown_trigger_does_not_read_back() {
             entry["provenance"]["trigger"] = json!({"kind": "keyword"});
         }
     });
-    assert_eq!(itemized(&store, &chat, &message).items.len(), 1);
+    assert_eq!(itemized(&store, &chat, message).items.len(), 1);
 }
 
 #[test]
@@ -1043,7 +1040,7 @@ fn provenance_labels_its_collector_and_trigger() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
-    let itemization = itemize(&store, &chat, &message);
+    let itemization = itemize(&store, &chat, message);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let items = itemization.prompt.unwrap().items;
     let system = &items[0].candidate.provenance;
@@ -1064,7 +1061,7 @@ fn the_recorded_budget_survives_reconfiguration() {
     let budget = Some(Budget::new(8192, 512, 0));
     let (message, _) = generate_priced(&store, &config, &mut chat, "Well met, traveler.", &NoCounts, budget);
     chat.set_setting(&config, Kind::Connection, "context_size", &json!(2048)).unwrap();
-    let itemization = itemize(&store, &chat, &message);
+    let itemization = itemize(&store, &chat, message);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let prompt = itemization.prompt.unwrap();
     let budget = prompt.budget.unwrap();
@@ -1086,7 +1083,7 @@ fn an_absent_budget_reads_back_as_none() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("No budget here."));
     add_user_turn(&mut chat, "Anything at all.");
     let message = generate(&store, &config, &mut chat, "A reply.");
-    let itemization = itemize(&store, &chat, &message);
+    let itemization = itemize(&store, &chat, message);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let prompt = itemization.prompt.unwrap();
     assert_eq!(prompt.budget, None);
@@ -1101,14 +1098,14 @@ fn the_measured_count_round_trips_through_the_record() {
     add_user_turn(&mut chat, "Hello there.");
     let counts = Counts(4321, Method::TokenCount);
     let (message, _) = generate_priced(&store, &config, &mut chat, "A reply.", &counts, None);
-    let itemization = itemize(&store, &chat, &message);
+    let itemization = itemize(&store, &chat, message);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let count = itemization.prompt.unwrap().snapshot.measured_count.unwrap();
     assert_eq!(count, Estimate::measured(4321, Method::TokenCount));
     assert_eq!(count.method.label(), "Backend token count");
     assert_eq!(count.unit, Unit::Tokens);
     assert_eq!(
-        read_record(&store, &message)["count"].to_string(),
+        read_record(&store, message)["count"].to_string(),
         r#"{"unit":"tokens","value":4321,"method":"token_count"}"#
     );
 }
@@ -1120,14 +1117,14 @@ fn an_item_log_entry_writes_its_estimate_with_its_unit() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
-    let estimates = record_item_field(&store, &read_record(&store, &message), "estimate");
+    let estimates = record_item_field(&store, &read_record(&store, message), "estimate");
     assert_eq!(estimates.len(), 2);
     for estimate in &estimates {
         let keys: Vec<&String> = estimate.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["unit", "value", "method"]);
         assert_eq!(estimate["unit"], "tokens");
     }
-    for item in &itemized(&store, &chat, &message).items {
+    for item in &itemized(&store, &chat, message).items {
         assert_eq!(item.candidate.estimate.unit, Unit::Tokens);
     }
 }
@@ -1142,7 +1139,7 @@ fn example_messages_itemize_with_their_eviction_and_overview() {
     chat.set_setting(&config, Kind::Character, "example_messages", &json!(["{{user}}: An example?"])).unwrap();
     add_user_turn(&mut chat, "Hello.");
     let message = generate(&store, &config, &mut chat, "A reply.");
-    let prompt = itemized(&store, &chat, &message);
+    let prompt = itemized(&store, &chat, message);
     let item =
         |kind: CandidateKind| &prompt.items.iter().find(|item| item.candidate.kind == kind).unwrap().presentation;
     let example = item(CandidateKind::CharacterExampleMessages);
@@ -1176,7 +1173,7 @@ fn a_priority_eviction_round_trips_through_the_record() {
     let budget = Budget::new(total + 1024 - 20, 1024, 0);
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "A reply.", &NoCounts, Some(budget));
     let run = &snapshot.plan.rejected[0];
-    let text = record_data(&store, &message);
+    let text = record_data(&store, message);
     let record: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         record["rejected"].to_string(),
@@ -1192,7 +1189,7 @@ fn a_priority_eviction_round_trips_through_the_record() {
         .to_string()
     );
     assert!(text.contains(r#""strategy":"priority""#));
-    let itemization = itemize(&store, &chat, &message);
+    let itemization = itemize(&store, &chat, message);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let rejected = itemization.prompt.unwrap().snapshot.plan.rejected;
     assert_eq!(rejected.len(), 1);
@@ -1218,7 +1215,7 @@ fn lore_items_and_their_evictions_round_trip_through_the_record() {
     let total = estimate_total(&freeze_priced(&chat, &config, &NoCounts, None));
     let budget = Budget::new(total + 1024 - 5, 1024, 0);
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "A reply.", &NoCounts, Some(budget));
-    let record = read_record(&store, &message);
+    let record = read_record(&store, message);
     let lore = record_items(&store, &record).into_iter().find(|item| item["kind"] == "lore_late").unwrap();
     assert_eq!(lore["lore"], json!({"entry": 0, "label": "Mill"}));
     assert_eq!(lore["provenance"], json!({"collector": "lore_book", "trigger": {"kind": "matched", "key": "mill"}}));
@@ -1228,7 +1225,7 @@ fn lore_items_and_their_evictions_round_trip_through_the_record() {
         json!([{"header": "Lore (late) · Road", "estimate": estimate}]),
         "{record}"
     );
-    let prompt = itemized(&store, &chat, &message);
+    let prompt = itemized(&store, &chat, message);
     let item = prompt.items.iter().find(|item| item.candidate.kind == CandidateKind::LoreLate).unwrap();
     assert_eq!(item.presentation.header, "Lore (late) · Mill");
     assert_eq!(item.candidate.provenance.trigger.label(), "Matched “mill”");
@@ -1260,9 +1257,9 @@ fn the_preflight_passes_reach_the_itemization() {
             .unwrap();
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "A reply.", &PromptCounter(3), budget);
     assert!(snapshot.preflight_passes >= 2);
-    let record = read_record(&store, &message);
+    let record = read_record(&store, message);
     assert_eq!(record["preflight_passes"], snapshot.preflight_passes);
-    let itemization = itemize(&store, &chat, &message);
+    let itemization = itemize(&store, &chat, message);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     assert_eq!(itemization.prompt.unwrap().snapshot.preflight_passes, snapshot.preflight_passes);
 }
@@ -1275,15 +1272,15 @@ fn a_reply_moved_before_its_record_is_written_keeps_the_record_under_its_copy() 
     add_user_turn(&mut chat, "Hello there.");
     let snapshot = freeze(&chat, &config, RequestType::Completion, None);
     let message = model_message(&chat, "Well met, traveler.");
-    let reply = message.id.clone();
-    chat.register_turn(Turn::new(Message::Model(message)));
-    chat.keep_snapshot(&reply, snapshot);
-    let reply_turn = chat.message_turn(&reply).unwrap().id.clone();
-    chat.move_turns(&[&reply_turn], 0).unwrap();
-    let copy = chat.path()[0].alternates[0].id().to_owned();
+    let reply = message.id;
+    chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+    chat.keep_snapshot(reply, snapshot);
+    let reply_turn = chat.message_turn(reply).unwrap().id;
+    chat.move_turns(&[reply_turn], 0).unwrap();
+    let copy = chat.path()[0].alternates[0].id();
     chat.save(&store).unwrap();
     let reloaded = Chat::load(&store, &config).unwrap();
-    assert_eq!(itemize(&store, &reloaded, &copy).status, ItemizationStatus::Recorded);
+    assert_eq!(itemize(&store, &reloaded, copy).status, ItemizationStatus::Recorded);
 }
 
 #[test]
@@ -1293,12 +1290,12 @@ fn a_swept_unreadable_record_leaves_its_message_pointing_nowhere() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a stern archivist."));
     add_user_turn(&mut chat, "One.");
     let first = generate(&store, &config, &mut chat, "Two.");
-    write_record(&store, &first, "{}");
+    write_record(&store, first, "{}");
     sweep(&store, &mut chat);
     add_user_turn(&mut chat, "Three.");
     let second = generate(&store, &config, &mut chat, "Four.");
-    assert_eq!(read_record(&store, &second)["message_id"], second.as_str());
-    assert_eq!(database(&store).record(&first).unwrap(), None, "not the next record to take the swept one's place");
+    assert_eq!(read_record(&store, second)["message_id"], second.to_string());
+    assert_eq!(database(&store).record(first).unwrap(), None, "not the next record to take the swept one's place");
 }
 
 #[test]
@@ -1309,11 +1306,11 @@ fn a_reply_kept_twice_before_its_write_writes_one_record() {
     add_user_turn(&mut chat, "Hello there.");
     let snapshot = freeze(&chat, &config, RequestType::Completion, None);
     let message = model_message(&chat, "Well met");
-    let id = message.id.clone();
-    chat.register_turn(Turn::new(Message::Model(message)));
-    chat.keep_snapshot(&id, snapshot);
-    chat.keep_snapshot(&id, freeze(&chat, &config, RequestType::CompletionContinue, None));
+    let id = message.id;
+    chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+    chat.keep_snapshot(id, snapshot);
+    chat.keep_snapshot(id, freeze(&chat, &config, RequestType::CompletionContinue, None));
     chat.save(&store).unwrap();
     assert_eq!(count_rows(&store, "record"), 1);
-    assert_eq!(read_record(&store, &id)["request_type"], "completion_continue");
+    assert_eq!(read_record(&store, id)["request_type"], "completion_continue");
 }

@@ -67,7 +67,7 @@ pub struct Snapshot {
     pub overflow_retry: Option<String>,
     pub resent: bool,
     pub request_type: RequestType,
-    pub skipped_turn_id: Option<String>,
+    pub skipped_turn_id: Option<Uuid>,
     pub time_created: Timestamp,
 }
 
@@ -78,7 +78,7 @@ impl Snapshot {
         inputs: Inputs,
         budget: Option<Budget>,
         request_type: RequestType,
-        skipped_turn: Option<&str>,
+        skipped_turn: Option<Uuid>,
     ) -> Result<Snapshot> {
         let candidates = collect_fixed_candidates(chat, config, &inputs, transcript)?;
         Ok(Snapshot::from_plan(Plan::new(candidates), inputs, budget, request_type, skipped_turn))
@@ -89,7 +89,7 @@ impl Snapshot {
         inputs: Inputs,
         budget: Option<Budget>,
         request_type: RequestType,
-        skipped_turn: Option<&str>,
+        skipped_turn: Option<Uuid>,
     ) -> Snapshot {
         Snapshot {
             id: Uuid::new_v4().to_string(),
@@ -104,7 +104,7 @@ impl Snapshot {
             overflow_retry: None,
             resent: false,
             request_type,
-            skipped_turn_id: skipped_turn.map(str::to_owned),
+            skipped_turn_id: skipped_turn,
             time_created: Timestamp::now(),
         }
     }

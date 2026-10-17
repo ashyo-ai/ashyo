@@ -5,6 +5,7 @@ use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use serde_json::Value;
+use uuid::Uuid;
 
 use super::app::{
     Action, App, Capture, Command, Drag, End, Failure, Focus, Generate, Input, Listing, Selection, Surface,
@@ -844,10 +845,10 @@ impl App {
         let Some(chat) = &self.chat else {
             return;
         };
-        let messages: Vec<&str> =
-            (chat.turns().iter()).filter(|turn| turn.message.is_some()).map(|turn| turn.id.as_str()).collect();
+        let messages: Vec<Uuid> =
+            (chat.turns().iter()).filter(|turn| turn.message.is_some()).map(|turn| turn.id).collect();
         let turns = match message_numbers(argument, messages.len()) {
-            Ok(numbers) => numbers.into_iter().map(|number| messages[number - 1].to_owned()).collect(),
+            Ok(numbers) => numbers.into_iter().map(|number| messages[number - 1]).collect(),
             Err(Unnumbered::Malformed) => return self.refuse_command(usage_hinted(name)),
             Err(Unnumbered::Missing(number)) => {
                 let count = format::count(messages.len(), "message");
@@ -928,7 +929,7 @@ impl App {
             None => self.chat.as_ref().and_then(|chat| chat.block_rows(block, &self.look()).rows.get(row)?.x),
         };
         let start = placed.map_or(self.transcript_left(), |x| x as u16);
-        Some(End { key: block.key.clone(), at, row, column: usize::from(x.saturating_sub(start)) })
+        Some(End { key: block.key, at, row, column: usize::from(x.saturating_sub(start)) })
     }
 
     fn composer_byte(&self, x: u16, y: u16) -> usize {

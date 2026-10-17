@@ -60,6 +60,7 @@ dependencies = [
  "crossterm",
  "fancy-regex 0.16.2",
  "fern",
+ "hashbrown 0.17.1",
  "icu_calendar",
  "icu_datetime",
  "icu_locale_core",
@@ -2668,6 +2669,7 @@ dependencies = [
  "atomic",
  "getrandom 0.4.3",
  "js-sys",
+ "serde_core",
  "wasm-bindgen",
 ]
 

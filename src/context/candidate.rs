@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use strum::IntoStaticStr;
+use uuid::Uuid;
 
 use super::lore::{activate_lore, collect_lore_candidates};
 use crate::chat::{self, Chat, Message, Result, Turn};
@@ -245,9 +246,9 @@ pub struct Transcript<'a> {
 }
 
 impl<'a> Transcript<'a> {
-    pub fn new(chat: &'a Chat, skipped_turn: Option<&str>, draft: Option<&'a Turn>) -> Transcript<'a> {
+    pub fn new(chat: &'a Chat, skipped_turn: Option<Uuid>, draft: Option<&'a Turn>) -> Transcript<'a> {
         let entries = (chat.path().into_iter().chain(draft))
-            .filter(|turn| turn.enabled && skipped_turn != Some(turn.id.as_str()))
+            .filter(|turn| turn.enabled && skipped_turn != Some(turn.id))
             .filter_map(|turn| Some((turn, turn.active()?)))
             .collect();
         Transcript { entries }
@@ -272,10 +273,10 @@ impl<'a> Transcript<'a> {
     pub fn candidate(&self, index: usize) -> Candidate {
         let (turn, message) = self.entries[index];
         Candidate {
-            source_id: Some(message.id().to_owned()),
+            source_id: Some(message.id().to_string()),
             source_message: Some(message.clone()),
             participant: Some(message.participant().to_owned()),
-            parent_id: Some(turn.id.clone()),
+            parent_id: Some(turn.id.to_string()),
             ..Candidate::new(
                 CandidateKind::ChatMessage,
                 message.role().into(),

@@ -45,6 +45,7 @@ pub enum Refusal {
     NotBoolean,
     NotOneOf(&'static [&'static str]),
     OutOfRange { min: Option<Number>, max: Option<Number> },
+    TooMany { max: usize },
     WrongType,
 }
 

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::chat::{Chat, ModelMessage, Result, Timestamp};
+use crate::chat::{Chat, ModelMessage, Result, Timestamp, token_count};
 use crate::config::{Config, Protocol};
 use crate::context::Snapshot;
 use crate::transport::Delta;
@@ -64,15 +64,15 @@ impl ReasoningParser {
 }
 
 fn seconds_between(later: Timestamp, earlier: Timestamp) -> f64 {
-    later.0.duration_since(earlier.0).as_secs_f64()
+    later.jiff().duration_since(earlier.jiff()).as_secs_f64()
 }
 
 #[derive(Debug)]
 pub(super) struct GenerationState {
     content_duration_base: f64,
     reasoning_duration_base: f64,
-    completion_tokens_base: u64,
-    pub(super) reasoning_tokens_base: u64,
+    completion_tokens_base: u32,
+    pub(super) reasoning_tokens_base: u32,
     generation_start: Option<Timestamp>,
     reasoning_end: Option<Timestamp>,
     seen_reasoning: bool,
@@ -148,10 +148,12 @@ impl GenerationState {
             message.finish_reason = Some(reason.clone());
         }
         if delta.completion_tokens > 0 {
-            message.completion_tokens = self.completion_tokens_base + delta.completion_tokens;
+            message.completion_tokens =
+                token_count(u64::from(self.completion_tokens_base).saturating_add(delta.completion_tokens));
         }
         if delta.reasoning_tokens > 0 {
-            message.reasoning_tokens = self.reasoning_tokens_base + delta.reasoning_tokens;
+            message.reasoning_tokens =
+                token_count(u64::from(self.reasoning_tokens_base).saturating_add(delta.reasoning_tokens));
         }
         if delta.prompt_tokens > 0 {
             snapshot.backend_count = i64::try_from(delta.prompt_tokens).ok();
@@ -167,7 +169,7 @@ impl GenerationState {
             return None;
         }
         Arc::make_mut(&mut message.content).push_str(&content);
-        message.reasoning.push_str(&reasoning);
+        Arc::make_mut(&mut message.reasoning).push_str(&reasoning);
         self.time_chunk(message, &content, &reasoning);
         Some((content, reasoning))
     }
@@ -175,7 +177,7 @@ impl GenerationState {
     pub(super) fn flush(&mut self, message: &mut ModelMessage) -> Option<(String, String)> {
         let (content, reasoning) = self.parser.flush()?;
         Arc::make_mut(&mut message.content).push_str(&content);
-        message.reasoning.push_str(&reasoning);
+        Arc::make_mut(&mut message.reasoning).push_str(&reasoning);
         Some((content, reasoning))
     }
 

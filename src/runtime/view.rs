@@ -3,6 +3,8 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+use uuid::Uuid;
+
 use crate::chat::{self, Chat};
 use crate::config::{Kind, Protocol, ProviderKey};
 use crate::view::{self, ChatSettings, ChatStatus, ChatView, LibraryItem, LoadView, TreeView, TurnView};
@@ -23,23 +25,23 @@ fn stat(path: &Path) -> Stat {
     Ok((metadata.mtime(), metadata.mtime_nsec(), metadata.size(), metadata.mode()))
 }
 
-pub(super) fn view_turn(chat: &Chat, turn_id: &str) -> chat::Result<TurnView> {
+pub(super) fn view_turn(chat: &Chat, turn_id: Uuid) -> chat::Result<TurnView> {
     Ok(TurnView::new(chat.find_turn(turn_id)?, chat.turn_position(turn_id)?))
 }
 
 pub(super) fn changed<R>(
     chat: &mut Chat,
-    turn_id: &str,
+    turn_id: Uuid,
     change: impl FnOnce(&mut Chat) -> chat::Result<R>,
 ) -> chat::Result<(R, TurnView)> {
-    let position = chat.position(&chat.follow(turn_id));
+    let position = chat.position(chat.follow(turn_id));
     let changed = change(chat)?;
     let view = match position.and_then(|position| Some((position, chat.path_turn(position)?))) {
         Some((position, turn)) => {
-            let was = (turn.id != turn_id).then(|| turn_id.to_owned());
+            let was = (turn.id != turn_id).then_some(turn_id);
             TurnView { was, ..TurnView::new(turn, position) }
         }
-        None => view_turn(chat, &chat.follow(turn_id))?,
+        None => view_turn(chat, chat.follow(turn_id))?,
     };
     Ok((changed, view))
 }
@@ -53,11 +55,11 @@ impl Runtime {
         Ok(ChatView::new(chat, &config, temporary))
     }
 
-    pub fn load_view(&self, chat_id: &str, top: Option<&str>) -> Option<LoadView> {
+    pub fn load_view(&self, chat_id: &str, top: Option<Uuid>) -> Option<LoadView> {
         self.lock().open_chat(chat_id).map(|chat| LoadView::new(chat, top))
     }
 
-    pub fn turn_view(&self, chat_id: &str, turn_id: &str) -> Result<TurnView> {
+    pub fn turn_view(&self, chat_id: &str, turn_id: Uuid) -> Result<TurnView> {
         Ok(self.with_chat(chat_id, |chat| view_turn(chat, turn_id))??)
     }
 
@@ -65,8 +67,8 @@ impl Runtime {
         self.with_chat(id, |chat| TreeView::new(chat))
     }
 
-    pub fn tree_revision(&self, id: &str) -> Result<(u64, Option<String>)> {
-        self.with_chat(id, |chat| (chat.revision(), chat.leaf().map(str::to_owned)))
+    pub fn tree_revision(&self, id: &str) -> Result<(u64, Option<Uuid>)> {
+        self.with_chat(id, |chat| (chat.revision(), chat.leaf()))
     }
 
     pub fn chat_settings(&self, id: &str) -> Result<ChatSettings> {

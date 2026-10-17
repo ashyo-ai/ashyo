@@ -270,7 +270,7 @@ impl Adapter for Openrouter {
         &self,
         connection: &Connection,
         message: &mut ModelMessage,
-        reasoning_tokens_base: u64,
+        reasoning_tokens_base: u32,
         snapshot: &Snapshot,
     ) -> runtime::Result<()> {
         finalize_from_usage(connection.runtime, message, reasoning_tokens_base, snapshot);

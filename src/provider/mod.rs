@@ -173,7 +173,7 @@ pub trait Adapter: Sync {
         &self,
         connection: &Connection,
         message: &mut ModelMessage,
-        reasoning_tokens_base: u64,
+        reasoning_tokens_base: u32,
         snapshot: &Snapshot,
     ) -> runtime::Result<()>;
 }
@@ -321,7 +321,7 @@ pub(crate) fn count_chat_prompt(
 pub(crate) fn finalize_from_usage(
     runtime: &Runtime,
     message: &mut ModelMessage,
-    reasoning_tokens_base: u64,
+    reasoning_tokens_base: u32,
     snapshot: &Snapshot,
 ) {
     let reasoning = message.reasoning_tokens.saturating_sub(reasoning_tokens_base);

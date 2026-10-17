@@ -2,16 +2,15 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::sync::Arc;
 
-use ashyo::chat::Chat;
+use ashyo::chat::{self, Chat};
 use ashyo::config::{Config, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Eviction, EvictionPolicy,
     EvictionRun, EvictionStrategy, Method, Numbers, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey,
     Provenance, ProviderCounts, Ratio, RejectionKind, RequestType, Snapshot, Trigger, Unit, build_prompt_budget,
     build_prompt_overview, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
-    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, hash_context_content,
-    measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
-    update_chat_connection_context_size,
+    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight,
+    measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Role};
 use ashyo::provider::koboldcpp;
@@ -113,7 +112,7 @@ fn a_chat_message_header_shows_its_turn_ordinal_and_participant() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     add_user_turn(&mut chat, "Hello.");
     let turn = tail_turn_id(&chat);
-    let item = item_with(CandidateKind::ChatMessage, Some("Alice"), Some(&turn));
+    let item = item_with(CandidateKind::ChatMessage, Some("Alice"), Some(&turn.to_string()));
     assert_eq!(item.presentation(Numbers::Live(Some(&chat), None)).header, "Turn 1 · Alice");
     assert_eq!(item.presentation(Numbers::Live(None, None)).header, "Turn · Alice");
 }
@@ -280,7 +279,7 @@ fn candidates_are_collected_in_prompt_order_with_priority_and_provenance() {
     let message = &candidates[6];
     assert_eq!(message.role, Role::User);
     assert_eq!(message.participant.as_deref(), Some("User"));
-    assert_eq!(message.parent_id.as_deref(), Some(user.as_str()));
+    assert_eq!(message.parent_id, Some(user.to_string()));
     assert_eq!(message.content, "Hello.");
     assert_eq!(candidates[7].role, Role::Assistant);
     assert_eq!(candidates[7].participant.as_deref(), Some("Assistant"));
@@ -325,8 +324,8 @@ fn empty_disabled_and_skipped_items_are_left_out() {
     add_model_turn(&mut chat, "A reply.");
     let second = tail_turn_id(&chat);
     add_user_turn(&mut chat, "More.");
-    chat.toggle_turn(&first).unwrap();
-    let candidates = full_snapshot(&chat, &config, RequestType::Completion, Some(&second)).plan.candidates;
+    chat.toggle_turn(first).unwrap();
+    let candidates = full_snapshot(&chat, &config, RequestType::Completion, Some(second)).plan.candidates;
     assert_eq!(kinds(&candidates), [CandidateKind::ChatMessage]);
     assert_eq!(candidates[0].content, "More.");
 }
@@ -862,7 +861,7 @@ fn each_candidate_names_its_source() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     set_character(&mut chat, &config, "example_messages", json!(["{{user}}: Hi.\n{{char}}: Hello."]));
     add_user_turn(&mut chat, "Hello there.");
-    let message = chat.turns[0].active().unwrap().id().to_owned();
+    let message = chat.turns[0].active().unwrap().id();
     let sources: Vec<(CandidateKind, Option<String>)> =
         candidates(&chat, &config).into_iter().map(|item| (item.kind, item.source_id)).collect();
     let named = |kind, source: &str| (kind, Some(source.to_owned()));
@@ -874,7 +873,7 @@ fn each_candidate_names_its_source() {
             named(CandidateKind::CharacterDescription, "Assistant"),
             named(CandidateKind::CharacterExampleMessages, "Assistant"),
             named(CandidateKind::CharacterExampleMessages, "Assistant"),
-            named(CandidateKind::ChatMessage, &message),
+            named(CandidateKind::ChatMessage, &message.to_string()),
         ]
     );
 }
@@ -1344,7 +1343,7 @@ fn example_messages_drop_before_messages() {
 }
 
 fn message_id(chat: &Chat, turn: usize) -> Option<String> {
-    Some(chat.turns[turn].active().unwrap().id().to_owned())
+    Some(chat.turns[turn].active().unwrap().id().to_string())
 }
 
 fn budget_run(
@@ -1494,7 +1493,7 @@ impl ProviderCounts for StampedCounts {
         self.items.set(self.items.get() + 1);
         let message = items[index].source_message.as_ref()?;
         let tokens = match message.content_tokens() {
-            (Some(tokens), Some(hash)) if hash == hash_context_content(message.content()) => tokens as i64,
+            (Some(tokens), Some(hash)) if hash == chat::hash(message.content()) => tokens as i64,
             _ => message.content().len() as i64 / 5,
         };
         Some(Self::envelope(inputs, &items[index])? + tokens)
@@ -1546,12 +1545,13 @@ fn planning_a_long_chat_counts_and_renders_only_what_it_keeps() {
         .chain([LAST_QUESTION.to_owned()])
         .collect();
     let mut stamped = chat.clone();
-    for turn in Arc::make_mut(&mut stamped.turns) {
+    for turn in Arc::make_mut(&mut stamped.turns).iter_mut().map(Arc::make_mut) {
         let message = &mut turn.alternates[0];
-        let tokens = message.content().len() as u64 / 5;
-        message.stamp_content_tokens(tokens, hash_context_content(message.content()));
+        let tokens = message.content().len() as u32 / 5;
+        message.stamp_content_tokens(tokens, chat::hash(message.content()));
     }
-    Arc::make_mut(&mut stamped.turns)[5].alternates[0].stamp_content_tokens(3, hash_context_content("Stale."));
+    let stale = Arc::make_mut(&mut Arc::make_mut(&mut stamped.turns)[5]);
+    stale.alternates[0].stamp_content_tokens(3, chat::hash("Stale."));
     for (chat, sum) in [(&chat, 0), (&stamped, stored_sum(&stamped, &config, 0..39_972))] {
         let counts = StampedCounts { items: Cell::new(0), widest: Cell::new(0) };
         let snapshot = plan(chat, &config, &counts);
@@ -1605,8 +1605,8 @@ fn planning_a_long_chat_completions_chat_prices_only_what_it_may_send() {
     add_user_turn(&mut chat, "Before the road.");
     add_user_turn(&mut chat, "Before the mill.");
     populate_long_transcript(&mut chat, 20_000);
-    for turn in &mut Arc::make_mut(&mut chat.turns)[..10] {
-        turn.alternates[0].stamp_content_tokens(7, hash_context_content("Priced long ago."));
+    for turn in Arc::make_mut(&mut chat.turns)[..10].iter_mut().map(Arc::make_mut) {
+        turn.alternates[0].stamp_content_tokens(7, chat::hash("Priced long ago."));
     }
     set_context_size(&mut chat, &config, 180_000);
     set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 512);

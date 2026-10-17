@@ -3,21 +3,23 @@ use std::mem;
 use std::path::Path;
 use std::sync::Arc;
 
+use uuid::Uuid;
+
 use super::{Chat, Meta, Result, State, Timestamp, Turn};
 use crate::context::Snapshot;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Unsaved {
-    changed: HashSet<String>,
-    appended: HashSet<String>,
-    removed: Vec<String>,
-    bare: Vec<String>,
-    records: Vec<String>,
-    copies: HashMap<String, String>,
+    changed: HashSet<Uuid>,
+    appended: HashSet<Uuid>,
+    removed: Vec<Uuid>,
+    bare: Vec<Uuid>,
+    records: Vec<Uuid>,
+    copies: HashMap<Uuid, Uuid>,
     state: bool,
     fresh: bool,
-    held: Option<Turn>,
-    landing: Vec<String>,
+    held: Option<Arc<Turn>>,
+    landing: Vec<Uuid>,
 }
 
 impl Unsaved {
@@ -25,48 +27,46 @@ impl Unsaved {
         Unsaved { fresh: true, ..Unsaved::default() }
     }
 
-    pub(super) fn change(&mut self, id: &str) {
-        if !self.changed.contains(id) {
-            self.changed.insert(id.to_owned());
+    pub(super) fn change(&mut self, id: Uuid) {
+        self.changed.insert(id);
+    }
+
+    pub(super) fn append(&mut self, id: Uuid) {
+        self.appended.insert(id);
+    }
+
+    pub(super) fn remove(&mut self, id: Uuid) {
+        self.changed.remove(&id);
+        if !self.appended.remove(&id) {
+            self.removed.push(id);
         }
     }
 
-    pub(super) fn append(&mut self, id: &str) {
-        self.appended.insert(id.to_owned());
-    }
-
-    pub(super) fn remove(&mut self, id: &str) {
-        self.changed.remove(id);
-        if !self.appended.remove(id) {
-            self.removed.push(id.to_owned());
-        }
-    }
-
-    pub(super) fn remove_if_bare(&mut self, id: String) {
+    pub(super) fn remove_if_bare(&mut self, id: Uuid) {
         self.bare.push(id);
     }
 
-    pub(super) fn bare(&self) -> &[String] {
+    pub(super) fn bare(&self) -> &[Uuid] {
         &self.bare
     }
 
-    pub(super) fn touched(&self) -> impl Iterator<Item = &String> {
-        self.changed.iter().chain(&self.appended)
+    pub(super) fn touched(&self) -> impl Iterator<Item = Uuid> {
+        self.changed.iter().chain(&self.appended).copied()
     }
 
-    pub(super) fn removed(&self) -> &[String] {
+    pub(super) fn removed(&self) -> &[Uuid] {
         &self.removed
     }
 
-    pub(super) fn is_appended(&self, id: &str) -> bool {
-        self.appended.contains(id)
+    pub(super) fn is_appended(&self, id: Uuid) -> bool {
+        self.appended.contains(&id)
     }
 
     pub(super) fn held(&self) -> Option<&Turn> {
-        self.held.as_ref()
+        self.held.as_deref()
     }
 
-    pub(super) fn copies(&self) -> &HashMap<String, String> {
+    pub(super) fn copies(&self) -> &HashMap<Uuid, Uuid> {
         &self.copies
     }
 
@@ -78,22 +78,22 @@ impl Unsaved {
         self.state |= !self.fresh;
     }
 
-    pub(crate) fn record(&mut self, message_id: &str) {
-        if !self.records.iter().any(|id| id == message_id) {
-            self.records.push(message_id.to_owned());
+    pub(crate) fn record(&mut self, message_id: Uuid) {
+        if !self.records.contains(&message_id) {
+            self.records.push(message_id);
         }
     }
 
-    pub(crate) fn holds_record(&self, message_id: &str) -> bool {
-        self.records.iter().chain(&self.landing).any(|id| id == message_id)
+    pub(crate) fn holds_record(&self, message_id: Uuid) -> bool {
+        self.records.iter().chain(&self.landing).any(|&id| id == message_id)
     }
 
-    pub(super) fn copy(&mut self, copy: &str, original: &str) {
+    pub(super) fn copy(&mut self, copy: Uuid, original: Uuid) {
         if self.holds_record(original) {
-            self.records.push(copy.to_owned());
+            self.records.push(copy);
         }
-        let origin = self.copies.get(original).map_or(original, String::as_str).to_owned();
-        self.copies.insert(copy.to_owned(), origin);
+        let origin = self.copies.get(&original).copied().unwrap_or(original);
+        self.copies.insert(copy, origin);
     }
 
     fn is_empty(&self) -> bool {
@@ -121,8 +121,8 @@ impl Unsaved {
     fn restore(&mut self, failed: Unsaved) {
         self.landed(&failed);
         for origin in self.copies.values_mut() {
-            if let Some(root) = failed.copies.get(origin) {
-                origin.clone_from(root);
+            if let Some(&root) = failed.copies.get(origin) {
+                *origin = root;
             }
         }
         self.changed.extend(failed.changed);
@@ -130,7 +130,7 @@ impl Unsaved {
         self.removed.splice(0..0, failed.removed);
         self.bare.splice(0..0, failed.bare);
         for id in failed.records {
-            self.record(&id);
+            self.record(id);
         }
         self.copies.extend(failed.copies);
         self.state |= failed.state;
@@ -143,10 +143,10 @@ pub(crate) struct Commit {
     pub(crate) meta: Meta,
     pub(crate) state: State,
     pub(crate) whole: bool,
-    pub(crate) turns: Arc<Vec<Turn>>,
-    pub(crate) removed: Vec<String>,
+    pub(crate) turns: Arc<Vec<Arc<Turn>>>,
+    pub(crate) removed: Vec<Uuid>,
     pub(crate) unsaved: Unsaved,
-    pub(crate) records: Vec<(String, String, String, Arc<Snapshot>)>,
+    pub(crate) records: Vec<(Uuid, Uuid, Uuid, Arc<Snapshot>)>,
     saved_before: Option<Timestamp>,
 }
 
@@ -159,12 +159,13 @@ impl Chat {
         !self.unsaved.is_empty() || self.time_modified.is_some_and(|modified| self.time_saved < Some(modified))
     }
 
-    pub(crate) fn hold(&mut self, id: &str) -> Result<()> {
-        self.unsaved.held = Some(self.find_turn(id)?.clone());
+    pub(crate) fn hold(&mut self, id: Uuid) -> Result<()> {
+        let index = self.turn_index(id)?;
+        self.unsaved.held = Some(Arc::clone(&self.turns[index]));
         Ok(())
     }
 
-    pub(crate) fn untouched(&self, turn: &str, message_id: &str) -> bool {
+    pub(crate) fn untouched(&self, turn: Uuid, message_id: Uuid) -> bool {
         let held =
             self.unsaved.held.as_ref().and_then(|before| before.alternates.iter().find(|m| m.id() == message_id));
         held.is_some_and(|before| self.turn_message(turn, message_id).is_ok_and(|now| now == before))
@@ -172,23 +173,23 @@ impl Chat {
 
     pub(crate) fn release(&mut self) {
         if let Some(before) = self.unsaved.held.take()
-            && self.find_turn(&before.id).is_ok_and(|turn| *turn != before)
+            && self.find_turn(before.id).is_ok_and(|turn| *turn != *before)
         {
-            self.unsaved.change(&before.id);
+            self.unsaved.change(before.id);
         }
     }
 
-    pub(super) fn standing(&self, id: &str) -> Result<&Turn> {
+    pub(super) fn standing(&self, id: Uuid) -> Result<&Turn> {
         match &self.unsaved.held {
             Some(before) if before.id == id => Ok(before),
             _ => self.find_turn(id),
         }
     }
 
-    pub fn keep_snapshot(&mut self, message_id: &str, snapshot: Snapshot) {
+    pub fn keep_snapshot(&mut self, message_id: Uuid, snapshot: Snapshot) {
         self.unsaved.record(message_id);
-        self.snapshot_origins.remove(message_id);
-        self.prompt_snapshots.insert(message_id.to_owned(), Arc::new(snapshot));
+        self.snapshot_origins.remove(&message_id);
+        self.prompt_snapshots.insert(message_id, Arc::new(snapshot));
     }
 
     pub fn save(&mut self, path: &Path) -> Result<()> {
@@ -212,12 +213,12 @@ impl Chat {
         let meta = self.meta();
         let unsaved = self.unsaved.take();
         let records = (unsaved.records.iter())
-            .filter_map(|id| {
-                let snapshot = self.prompt_snapshots.get(id)?;
+            .filter_map(|&id| {
+                let snapshot = self.prompt_snapshots.get(&id)?;
                 let made_for =
-                    Some(self.snapshot_origin(id)).filter(|origin| self.message_turn(origin).is_ok()).unwrap_or(id);
+                    Some(self.snapshot_origin(id)).filter(|&origin| self.message_turn(origin).is_ok()).unwrap_or(id);
                 let turn = self.message_turn(made_for).ok()?;
-                Some((id.clone(), made_for.to_owned(), turn.id.clone(), Arc::clone(snapshot)))
+                Some((id, made_for, turn.id, Arc::clone(snapshot)))
             })
             .collect();
         let (turns, removed) = match whole {
@@ -227,15 +228,12 @@ impl Chat {
         Commit { meta, state: self.state.clone(), whole, turns, removed, unsaved, records, saved_before }
     }
 
-    fn touched_turns(&self, unsaved: &Unsaved) -> (Arc<Vec<Turn>>, Vec<String>) {
+    fn touched_turns(&self, unsaved: &Unsaved) -> (Arc<Vec<Arc<Turn>>>, Vec<Uuid>) {
         let mut touched: Vec<usize> = unsaved.touched().filter_map(|id| self.turn_index(id).ok()).collect();
         touched.sort_unstable();
         touched.dedup();
-        let at = self.at();
-        let present =
-            |id: &String| at.get(id).is_some_and(|&index| self.turns.get(index).is_some_and(|turn| turn.id == *id));
-        let removed = unsaved.removed().iter().filter(|id| !present(id)).cloned().collect();
-        (Arc::new(touched.into_iter().map(|index| self.turns[index].clone()).collect()), removed)
+        let removed = unsaved.removed().iter().copied().filter(|&id| self.placed_index(id).is_none()).collect();
+        (Arc::new(touched.into_iter().map(|index| Arc::clone(&self.turns[index])).collect()), removed)
     }
 
     pub(crate) fn land_commit(&mut self, commit: &Commit) {
@@ -272,19 +270,19 @@ mod tests {
                 &Config::default(),
                 "Hi.".to_owned(),
             ))));
-            chat.turns.last().unwrap().id.clone()
+            chat.turns.last().unwrap().id
         };
-        let ids: Vec<String> = (0..4).map(|_| said(&mut chat)).collect();
+        let ids: Vec<Uuid> = (0..4).map(|_| said(&mut chat)).collect();
         chat.save(&path).unwrap();
-        chat.toggle_turn(&ids[3]).unwrap();
-        chat.toggle_turn(&ids[1]).unwrap();
+        chat.toggle_turn(ids[3]).unwrap();
+        chat.toggle_turn(ids[1]).unwrap();
         let new = said(&mut chat);
-        chat.toggle_turn(&new).unwrap();
+        chat.toggle_turn(new).unwrap();
         let taken = chat.take_commit(&path);
-        let written: Vec<&str> = taken.turns.iter().map(|turn| turn.id.as_str()).collect();
-        assert_eq!(written, [&ids[1], &ids[3], &new], "each touched turn once, in the chat's order");
+        let written: Vec<Uuid> = taken.turns.iter().map(|turn| turn.id).collect();
+        assert_eq!(written, [ids[1], ids[3], new], "each touched turn once, in the chat's order");
         let list = Arc::as_ptr(&chat.turns);
-        chat.toggle_turn(&ids[0]).unwrap();
+        chat.toggle_turn(ids[0]).unwrap();
         assert_eq!(Arc::as_ptr(&chat.turns), list, "a change while the write is under way copies no turn list");
         super::super::database::commit(&path, &taken).unwrap();
         chat.land_commit(&taken);

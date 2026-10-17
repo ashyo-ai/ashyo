@@ -6,6 +6,7 @@ use ashyo::context::{Estimator, Plan, ProviderCounts, RequestType, Snapshot, Tra
 use ashyo::prompt::Inputs;
 use ashyo::provider::openrouter::{self, ModelSlugs};
 use ashyo::tokenizer::find_canonical_vocabulary;
+use uuid::Uuid;
 
 pub use crate::scratch::vocabularies;
 
@@ -29,7 +30,7 @@ pub fn estimator(provider: &dyn ProviderCounts) -> Estimator<'_> {
     Estimator { provider, vocabularies: vocabularies() }
 }
 
-pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<&str>) -> Snapshot {
+pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<Uuid>) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
     let transcript = Transcript::new(chat, skipped_turn, None);
     let mut snapshot = Snapshot::frame((chat, &transcript), config, inputs, None, request_type, skipped_turn).unwrap();

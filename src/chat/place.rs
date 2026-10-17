@@ -1,12 +1,31 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use std::hash::BuildHasher;
 use std::mem;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+use hashbrown::hash_table::Entry;
+use hashbrown::{DefaultHashBuilder, HashTable};
+use uuid::Uuid;
 
 use super::Turn;
 use super::walk::{Held, Join, Joined, Jump, Linked, Reached, Walker};
 
 pub(super) const NONE: usize = usize::MAX;
+
+static HASHER: LazyLock<DefaultHashBuilder> = LazyLock::new(DefaultHashBuilder::default);
+
+pub(super) fn id_hash(id: Uuid) -> u64 {
+    HASHER.hash_one(id)
+}
+
+fn held_id<T: Linked>(items: &[T], at: u32) -> Option<Uuid> {
+    items.get(at as usize).map(Linked::id)
+}
+
+fn rehash<T: Linked>(items: &[T]) -> impl Fn(&u32) -> u64 {
+    move |&at| held_id(items, at).map_or(0, id_hash)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Met {
@@ -26,12 +45,12 @@ impl Met {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Key<'a> {
+pub(super) enum Key {
     At(usize),
-    Id(&'a str),
+    Id(Uuid),
 }
 
-impl Key<'_> {
+impl Key {
     fn index(self) -> usize {
         match self {
             Key::At(index) => index,
@@ -51,7 +70,7 @@ struct Node {
 
 const UNLINKED: Node = Node { parent: UNKNOWN, first: UNKNOWN, last: UNKNOWN };
 
-fn key(stored: u32, id: &str) -> Key<'_> {
+fn key(stored: u32, id: Uuid) -> Key {
     match stored {
         UNKNOWN => Key::Id(id),
         index => Key::At(index as usize),
@@ -60,36 +79,54 @@ fn key(stored: u32, id: &str) -> Key<'_> {
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Links {
-    pub(super) at: HashMap<String, usize>,
+    at: HashTable<u32>,
     nodes: Vec<Node>,
     pending: Vec<usize>,
 }
 
 impl Links {
-    pub(super) fn indexed<'a>(ids: impl IntoIterator<Item = &'a str>) -> Links {
-        let mut links = Links::default();
-        for id in ids {
-            links.at.entry(id.to_owned()).or_insert(links.nodes.len());
-            links.nodes.push(UNLINKED);
-        }
+    pub(super) fn indexed<T: Linked>(items: &[T]) -> Links {
+        let mut links = Links { nodes: vec![UNLINKED; items.len()], ..Links::default() };
+        links.index_from(items, 0, false);
         links
     }
 
     pub(super) fn new<T: Linked>(turns: &[T]) -> Links {
-        let mut links = Links::indexed(turns.iter().map(Linked::id));
+        let mut links = Links::indexed(turns);
         for (index, turn) in turns.iter().enumerate() {
-            links.link(index, turn);
+            links.link(turns, index, turn);
         }
         links
     }
 
-    fn find(&self, id: &str) -> u32 {
-        self.at.get(id).map_or(UNKNOWN, |&index| index as u32)
+    fn index<T: Linked>(&mut self, items: &[T], id: Uuid, index: usize, replace: bool) -> bool {
+        let held = |&at: &u32| held_id(items, at) == Some(id);
+        match self.at.entry(id_hash(id), held, rehash(items)) {
+            Entry::Occupied(mut entry) if replace => *entry.get_mut() = index as u32,
+            Entry::Occupied(_) => return false,
+            Entry::Vacant(entry) => drop(entry.insert(index as u32)),
+        }
+        true
     }
 
-    pub(super) fn link(&mut self, index: usize, turn: &impl Linked) {
-        let parent = turn.parent_id().map_or(UNKNOWN, |id| self.find(id));
-        let stretch = turn.stretch().map(|(first, last)| (self.find(first), self.find(last)));
+    pub(super) fn index_from<T: Linked>(&mut self, items: &[T], from: usize, replace: bool) {
+        self.at.reserve(items.len() - from, rehash(items));
+        for (index, item) in items.iter().enumerate().skip(from) {
+            self.index(items, item.id(), index, replace);
+        }
+    }
+
+    pub(super) fn index_of<T: Linked>(&self, items: &[T], id: Uuid) -> Option<usize> {
+        self.at.find(id_hash(id), |&at| held_id(items, at) == Some(id)).map(|&at| at as usize)
+    }
+
+    fn find<T: Linked>(&self, items: &[T], id: Uuid) -> u32 {
+        self.index_of(items, id).map_or(UNKNOWN, |index| index as u32)
+    }
+
+    pub(super) fn link<T: Linked>(&mut self, items: &[T], index: usize, turn: &impl Linked) {
+        let parent = turn.parent_id().map_or(UNKNOWN, |id| self.find(items, id));
+        let stretch = turn.stretch().map(|(first, last)| (self.find(items, first), self.find(items, last)));
         let (first, last) = stretch.unwrap_or((UNKNOWN, UNKNOWN));
         self.nodes[index] = Node { parent, first, last };
         let parted = turn.parent_id().is_some() && parent == UNKNOWN;
@@ -98,35 +135,33 @@ impl Links {
         }
     }
 
-    pub(super) fn relink(&mut self, index: usize, turn: &Turn) {
+    pub(super) fn relink(&mut self, turns: &[Arc<Turn>], index: usize) {
         self.pending.retain(|&at| at != index);
-        self.link(index, turn);
+        self.link(turns, index, &turns[index]);
     }
 
-    fn add(&mut self, turn: &Turn) -> bool {
-        if self.at.contains_key(&turn.id) {
+    fn add(&mut self, turns: &[Arc<Turn>], turn: &Turn) -> bool {
+        let index = self.nodes.len();
+        if !self.index(turns, turn.id, index, false) {
             return false;
         }
-        self.at.insert(turn.id.clone(), self.nodes.len());
         self.nodes.push(UNLINKED);
-        self.link(self.nodes.len() - 1, turn);
+        self.link(turns, index, turn);
         true
     }
 
-    fn extend(&mut self, turns: &[Turn], from: usize) {
-        for (offset, turn) in turns[from..].iter().enumerate() {
-            self.at.insert(turn.id.clone(), from + offset);
-            self.nodes.push(UNLINKED);
-        }
+    fn extend(&mut self, turns: &[Arc<Turn>], from: usize) {
+        self.index_from(turns, from, true);
+        self.nodes.resize(turns.len(), UNLINKED);
         let earlier = mem::take(&mut self.pending);
         for index in (from..turns.len()).chain(earlier) {
-            self.link(index, &turns[index]);
+            self.link(turns, index, &turns[index]);
         }
     }
 
-    pub(super) fn settle(&mut self, turns: &[Turn]) {
+    pub(super) fn settle(&mut self, turns: &[Arc<Turn>]) {
         for index in mem::take(&mut self.pending) {
-            self.link(index, &turns[index]);
+            self.link(turns, index, &turns[index]);
         }
     }
 
@@ -144,23 +179,23 @@ impl Links {
         self.nodes.len()
     }
 
-    pub(super) fn parent<'a>(&self, turns: &'a [Turn], index: usize) -> Option<Key<'a>> {
-        turns[index].parent.as_deref().map(|id| key(self.nodes[index].parent, id))
+    pub(super) fn parent<T: Linked>(&self, turns: &[T], index: usize) -> Option<Key> {
+        turns[index].parent_id().map(|id| key(self.nodes[index].parent, id))
     }
 
-    pub(super) fn stretch<'a>(&self, turns: &'a [Turn], index: usize) -> Option<(Key<'a>, Key<'a>)> {
+    pub(super) fn stretch<T: Linked>(&self, turns: &[T], index: usize) -> Option<(Key, Key)> {
         let node = self.nodes[index];
-        turns[index].shares.as_ref().map(|stretch| (key(node.first, &stretch.first), key(node.last, &stretch.last)))
+        turns[index].stretch().map(|(first, last)| (key(node.first, first), key(node.last, last)))
     }
 
-    pub(super) fn key<'a>(&self, id: &'a str) -> Key<'a> {
-        self.at.get(id).map_or(Key::Id(id), |&index| Key::At(index))
+    pub(super) fn key<T: Linked>(&self, turns: &[T], id: Uuid) -> Key {
+        self.index_of(turns, id).map_or(Key::Id(id), Key::At)
     }
 }
 
 #[derive(Debug, Clone)]
 struct Resume {
-    walker: Walker<String>,
+    walker: Walker<Uuid>,
     awaiting: Vec<usize>,
 }
 
@@ -180,18 +215,18 @@ pub(super) struct Branch {
 }
 
 impl Branch {
-    pub(super) fn walk(turns: &[Turn], links: &Links, leaf: Option<&str>, above: usize) -> Branch {
+    pub(super) fn walk<T: Linked>(turns: &[T], links: &Links, leaf: Option<Uuid>, above: usize) -> Branch {
         let mut branch =
             Branch { path: Vec::new(), above, met: vec![UNMET; turns.len()], links: Vec::new(), resume: None };
-        let walker = Walker::chain(leaf.map(str::to_owned));
+        let walker = Walker::chain(leaf);
         branch.go(turns, links, Resume { walker, awaiting: Vec::new() }, true);
         branch
     }
 
-    fn go(&mut self, turns: &[Turn], links: &Links, resume: Resume, fresh: bool) -> bool {
+    fn go<T: Linked>(&mut self, turns: &[T], links: &Links, resume: Resume, fresh: bool) -> bool {
         let Resume { walker: kept, mut awaiting } = resume;
-        let mut walker = kept.map(|id| links.key(id));
-        let mut events: Vec<(usize, Met, Vec<Key<'_>>)> = Vec::new();
+        let mut walker = kept.map(|&id| links.key(turns, id));
+        let mut events: Vec<(usize, Met, Vec<Key>)> = Vec::new();
         while let Some(&Key::At(index)) = walker.next() {
             if events.len() > turns.len() || self.met[index].met() {
                 walker = Walker::chain(None);
@@ -201,14 +236,14 @@ impl Branch {
             let (frame, top) = (visit.frame.map_or(NONE, Key::index), visit.top.map_or(index, Key::index));
             events.push((index, Met { level: visit.level, frame, top, ..UNMET }, visit.closed));
         }
-        let count = events.iter().filter(|(index, ..)| turns[*index].shares.is_none()).count();
+        let count = events.iter().filter(|(index, ..)| turns[*index].stretch().is_none()).count();
         if !fresh && count > self.above {
             return false;
         }
         let mut next = if fresh { self.above + count } else { self.above };
         let mut found = Vec::with_capacity(count);
         for (index, met, closed) in events {
-            if turns[index].shares.is_some() {
+            if turns[index].stretch().is_some() {
                 self.met[index] = met;
                 self.links.push(index);
                 awaiting.push(index);
@@ -227,15 +262,15 @@ impl Branch {
         found.reverse();
         self.path.splice(0..0, found);
         self.above = next;
-        let owned = |key: &Key<'_>| match *key {
-            Key::At(index) => turns[index].id.clone(),
-            Key::Id(id) => id.to_owned(),
+        let owned = |key: &Key| match *key {
+            Key::At(index) => turns[index].id(),
+            Key::Id(id) => id,
         };
         self.resume = walker.next().is_some().then(|| Resume { walker: walker.map(owned), awaiting });
         true
     }
 
-    pub(super) fn resume(&mut self, turns: &[Turn], links: &Links) -> bool {
+    pub(super) fn resume(&mut self, turns: &[Arc<Turn>], links: &Links) -> bool {
         self.met.resize(turns.len(), UNMET);
         match self.resume.take() {
             Some(resume) => self.go(turns, links, resume, false),
@@ -336,9 +371,9 @@ impl Branch {
         position.checked_sub(self.above).and_then(|at| self.path.get(at)).copied()
     }
 
-    pub(super) fn position(&self, turns: &[Turn], index: usize) -> Option<usize> {
+    pub(super) fn position<T: Linked>(&self, turns: &[T], index: usize) -> Option<usize> {
         let met = self.met(index);
-        (met.met() && turns[index].shares.is_none()).then_some(met.start)
+        (met.met() && turns[index].stretch().is_none()).then_some(met.start)
     }
 
     pub(super) fn remap(&self, map: impl Fn(usize) -> usize, total: usize) -> Branch {
@@ -355,30 +390,30 @@ impl Branch {
 #[derive(Debug, Clone)]
 pub(super) struct Placed {
     pub(super) links: Links,
-    pub(super) leaf: Option<String>,
+    pub(super) leaf: Option<Uuid>,
     pub(super) branch: Option<Arc<Branch>>,
 }
 
 impl Placed {
-    pub(super) fn new(turns: &[Turn]) -> Placed {
+    pub(super) fn new(turns: &[Arc<Turn>]) -> Placed {
         Placed { links: Links::new(turns), leaf: None, branch: None }
     }
 
-    pub(super) fn landed(links: Links, leaf: Option<String>, branch: Branch) -> Placed {
+    pub(super) fn landed(links: Links, leaf: Option<Uuid>, branch: Branch) -> Placed {
         Placed { links, leaf, branch: Some(Arc::new(branch)) }
     }
 
-    pub(super) fn straight(turns: &[Turn]) -> Placed {
-        let mut links = Links { at: HashMap::with_capacity(turns.len()), ..Links::default() };
+    pub(super) fn straight(turns: &[Arc<Turn>]) -> Placed {
+        let mut links = Links::default();
+        links.index_from(turns, 0, false);
         links.nodes.reserve_exact(turns.len());
         let mut met = Vec::with_capacity(turns.len());
-        for (index, turn) in turns.iter().enumerate() {
-            links.at.entry(turn.id.clone()).or_insert(index);
+        for index in 0..turns.len() {
             links.nodes.push(Node { parent: index.checked_sub(1).map_or(UNKNOWN, |above| above as u32), ..UNLINKED });
             met.push(Met { start: index, end: index, level: 0, frame: NONE, top: index });
         }
         let branch = Branch { path: (0..turns.len()).collect(), above: 0, met, links: Vec::new(), resume: None };
-        Placed { links, leaf: turns.last().map(|turn| turn.id.clone()), branch: Some(Arc::new(branch)) }
+        Placed { links, leaf: turns.last().map(|turn| turn.id), branch: Some(Arc::new(branch)) }
     }
 
     pub(super) fn count(&self) -> usize {
@@ -389,13 +424,13 @@ impl Placed {
         self.branch.as_ref().expect("the branch was walked")
     }
 
-    pub(super) fn walked(&mut self, turns: &[Turn], leaf: Option<&str>, above: usize) {
+    pub(super) fn walked(&mut self, turns: &[Arc<Turn>], leaf: Option<Uuid>, above: usize) {
         self.branch = Some(Arc::new(Branch::walk(turns, &self.links, leaf, above)));
-        self.leaf = leaf.map(str::to_owned);
+        self.leaf = leaf;
     }
 
-    pub(super) fn add(&mut self, turn: &Turn, leads: bool) -> bool {
-        if !self.links.add(turn) {
+    pub(super) fn add(&mut self, turns: &[Arc<Turn>], turn: &Turn, leads: bool) -> bool {
+        if !self.links.add(turns, turn) {
             return false;
         }
         let index = self.count() - 1;
@@ -405,12 +440,12 @@ impl Placed {
         };
         branch.extend(index, leads);
         if leads {
-            self.leaf = Some(turn.id.clone());
+            self.leaf = Some(turn.id);
         }
         true
     }
 
-    pub(super) fn merged(&mut self, turns: &[Turn], from: usize, above: usize) {
+    pub(super) fn merged(&mut self, turns: &[Arc<Turn>], from: usize, above: usize) {
         self.links.extend(turns, from);
         let links = &self.links;
         let resumed = (self.branch.as_mut().and_then(Arc::get_mut))
@@ -421,13 +456,13 @@ impl Placed {
     }
 
     #[cfg(test)]
-    pub(super) fn shape(&self) -> impl PartialEq + std::fmt::Debug + use<> {
+    pub(super) fn shape(&self, turns: &[Arc<Turn>]) -> impl PartialEq + std::fmt::Debug + use<> {
         let branch = self.branch();
         let mut links = branch.links.clone();
         links.sort_unstable();
         let mut pending = self.links.pending.clone();
         pending.sort_unstable();
-        let at: BTreeMap<String, usize> = self.links.at.clone().into_iter().collect();
+        let at: BTreeMap<Option<Uuid>, u32> = self.links.at.iter().map(|&at| (held_id(turns, at), at)).collect();
         (branch.path.clone(), branch.above, branch.met.clone(), links, self.links.nodes.clone(), pending, at)
     }
 }
@@ -453,22 +488,22 @@ impl PartialEq for Placement {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Joins(pub(super) BTreeMap<String, Join>);
+pub struct Joins(pub(super) BTreeMap<Uuid, Join>);
 
-pub(super) struct Remembered<'a> {
-    turns: &'a [Turn],
+pub(super) struct Remembered<'a, T> {
+    turns: &'a [T],
     links: &'a Links,
     branch: &'a Branch,
     climbs: Vec<Option<(usize, usize)>>,
 }
 
-impl<'a> Remembered<'a> {
-    pub(super) fn new(turns: &'a [Turn], links: &'a Links, branch: &'a Branch) -> Remembered<'a> {
+impl<'a, T: Linked> Remembered<'a, T> {
+    pub(super) fn new(turns: &'a [T], links: &'a Links, branch: &'a Branch) -> Remembered<'a, T> {
         Remembered { turns, links, branch, climbs: Vec::new() }
     }
 
-    pub(super) fn held(&self, node: &str) -> Option<Held> {
-        self.held_at(*self.links.at.get(node)?)
+    pub(super) fn held(&self, node: Uuid) -> Option<Held> {
+        self.held_at(self.links.index_of(self.turns, node)?)
     }
 
     fn held_at(&self, index: usize) -> Option<Held> {
@@ -480,14 +515,14 @@ impl<'a> Remembered<'a> {
         Some(Held { top: met.level == 0, end: met.end, jump })
     }
 
-    pub(super) fn node(&self, id: &str) -> Option<(Option<String>, Option<String>)> {
-        let turn = &self.turns[*self.links.at.get(id)?];
-        Some((turn.parent.clone(), turn.shares.as_ref().map(|stretch| stretch.first.clone())))
+    pub(super) fn node(&self, id: Uuid) -> Option<(Option<Uuid>, Option<Uuid>)> {
+        let turn = &self.turns[self.links.index_of(self.turns, id)?];
+        Some((turn.parent_id(), turn.stretch().map(|(first, _)| first)))
     }
 
-    fn below(&self, index: usize) -> String {
+    fn below(&self, index: usize) -> Uuid {
         let turn = &self.turns[index];
-        turn.shares.as_ref().map_or_else(|| turn.id.clone(), |stretch| stretch.first.clone())
+        turn.stretch().map_or(turn.id(), |(first, _)| first)
     }
 
     fn jump(&self, frame: usize) -> Option<Jump> {
@@ -499,7 +534,7 @@ impl<'a> Remembered<'a> {
                 return None;
             }
             if met.frame == frame {
-                return Some(Jump { start, next: self.turns[node].parent.clone(), below: self.below(node) });
+                return Some(Jump { start, next: self.turns[node].parent_id(), below: self.below(node) });
             }
             node = met.frame;
         }
@@ -507,15 +542,15 @@ impl<'a> Remembered<'a> {
     }
 }
 
-impl Joined for Remembered<'_> {
+impl<T: Linked> Joined for Remembered<'_, T> {
     type Error = ();
 
-    fn position(&self, turn: &str) -> Option<usize> {
-        self.links.at.get(turn).and_then(|&index| self.branch.position(self.turns, index))
+    fn position(&self, turn: Uuid) -> Option<usize> {
+        self.links.index_of(self.turns, turn).and_then(|index| self.branch.position(self.turns, index))
     }
 
-    fn reach(&mut self, from: &str, limit: usize) -> Result<Reached, ()> {
-        let mut node = *self.links.at.get(from).ok_or(())?;
+    fn reach(&mut self, from: Uuid, limit: usize) -> Result<Reached, ()> {
+        let mut node = self.links.index_of(self.turns, from).ok_or(())?;
         let mut climbed = Vec::new();
         let (reached, last) = loop {
             if self.branch.met(node).met() {

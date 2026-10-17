@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::chat::{self, Chat, Database, HumanMessage, Message, Timestamp, Turn};
 use crate::config::Config;
@@ -27,7 +28,7 @@ impl Connection<'_> {
         &self,
         (chat, draft, prompt): (Chat, Option<&Turn>, Option<&str>),
         request_type: RequestType,
-        source_turn: Option<&str>,
+        source_turn: Option<Uuid>,
     ) -> Result<ItemizedPrompt> {
         let parity = self.runtime.providers(|state| state.parity.clone());
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
@@ -52,7 +53,7 @@ impl Runtime {
         let (chat, config) = self.streamable_copy(chat_id)?;
         let content = apply_context_formatting(chat.context_template(&config)?, content, false);
         let draft = (!content.is_empty()).then(|| Turn {
-            parent: chat.leaf().map(str::to_owned),
+            parent: chat.leaf(),
             ..Turn::new(Message::Human(HumanMessage::new(&chat, &config, content)))
         });
         let connection = Connection::new(self, &chat, &config)?;
@@ -64,7 +65,7 @@ impl Runtime {
         Connection::new(self, &chat, &config)?.inspect_prompt((chat, None, Some(prompt)), RequestType::Sysgen, None)
     }
 
-    pub fn inspect_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<ItemizedPrompt> {
+    pub fn inspect_chat_swipe(&self, chat_id: &str, turn_id: Uuid) -> Result<ItemizedPrompt> {
         let (chat, config) = {
             let mut shared = self.lock();
             let config = shared.config.clone();
@@ -75,7 +76,7 @@ impl Runtime {
         connection.inspect_prompt((chat, None, None), RequestType::CompletionSwipe, Some(turn_id))
     }
 
-    pub fn inspect_chat_continue(&self, chat_id: &str, turn_id: &str) -> Result<ItemizedPrompt> {
+    pub fn inspect_chat_continue(&self, chat_id: &str, turn_id: Uuid) -> Result<ItemizedPrompt> {
         let (chat, config) = {
             let mut shared = self.lock();
             let config = shared.config.clone();
@@ -86,7 +87,7 @@ impl Runtime {
         Connection::new(self, &chat, &config)?.inspect_prompt((chat, None, None), RequestType::CompletionContinue, None)
     }
 
-    pub fn read_message_itemization(&self, chat_id: &str, message_id: &str) -> Result<Itemization> {
+    pub fn read_message_itemization(&self, chat_id: &str, message_id: Uuid) -> Result<Itemization> {
         let (chat, path) = {
             let mut shared = self.lock();
             let temporary = shared.is_temporary(chat_id);

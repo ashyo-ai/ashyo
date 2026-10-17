@@ -19,8 +19,8 @@ use super::place::{Branch, Joins, Links, Remembered};
 use super::unsaved::Commit;
 use super::walk::{self, Joined, Linked, Reached, Shape, Walker};
 use super::{
-    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Stretch, Text, Timestamp, Turn,
-    parse_state, state_to_string,
+    Bundle, Error, Hash, HumanMessage, Message, Meta, ModelMessage, Result, Role, SWIPE_LIMIT, State, Stretch, Text,
+    Timestamp, Turn, parse_state, state_to_string, token_count,
 };
 use crate::context::{sweep_chat_context, write_context_record};
 
@@ -153,7 +153,7 @@ fn corrupt(what: &str) -> Fault {
 
 pub(crate) fn file_name(time_created: Timestamp, id: &str) -> String {
     let group = id.split('-').next().unwrap_or(id);
-    format!("{}_{group}.db", time_created.0.strftime("%Y-%m-%d_%H-%M-%SZ"))
+    format!("{}_{group}.db", time_created.jiff().strftime("%Y-%m-%d_%H-%M-%SZ"))
 }
 
 pub(crate) fn uuid(id: &str) -> Done<[u8; 16]> {
@@ -164,15 +164,28 @@ pub(crate) fn uuid(id: &str) -> Done<[u8; 16]> {
 }
 
 fn id_text(bytes: &[u8]) -> Done<String> {
-    Uuid::from_slice(bytes).map(|uuid| uuid.to_string()).map_err(|_| corrupt("an id"))
+    id(bytes).map(|uuid| uuid.to_string())
 }
 
-fn micros(time: Timestamp) -> i64 {
-    time.0.as_microsecond()
+fn id(bytes: &[u8]) -> Done<Uuid> {
+    Uuid::from_slice(bytes).map_err(|_| corrupt("an id"))
+}
+
+fn id_column(id: Option<Uuid>) -> Column {
+    id.map_or(Column::Null, |id| Column::Blob(id.as_bytes().to_vec()))
+}
+
+fn required_id(row: &rusqlite::Row, column: usize, what: &str) -> Done<Uuid> {
+    let bytes = row.get_ref(column)?.as_blob().map_err(|_| corrupt(what))?;
+    Uuid::from_slice(bytes).map_err(|_| corrupt(what))
+}
+
+fn optional_id(row: &rusqlite::Row, column: usize) -> Done<Option<Uuid>> {
+    row.get_ref(column)?.as_blob_or_null().map_err(|_| corrupt("an id"))?.map(id).transpose()
 }
 
 fn time(micros: i64) -> Done<Timestamp> {
-    jiff::Timestamp::from_microsecond(micros).map(Timestamp).map_err(|_| corrupt("a time"))
+    Timestamp::from_microsecond(micros).ok_or_else(|| corrupt("a time"))
 }
 
 fn int(value: u64) -> Done<i64> {
@@ -183,7 +196,11 @@ fn count(value: Option<i64>) -> Done<u64> {
     u64::try_from(value.unwrap_or(0)).map_err(|_| corrupt("a count"))
 }
 
-pub(crate) fn hash(text: &str) -> [u8; 16] {
+fn tokens(value: Option<i64>) -> Done<u32> {
+    count(value).map(token_count)
+}
+
+pub fn hash(text: &str) -> Hash {
     xxh3_128(text.as_bytes()).to_be_bytes()
 }
 
@@ -209,14 +226,6 @@ fn digit_pair(byte: u8) -> [u8; 2] {
     [DIGITS[usize::from(byte >> 4)], DIGITS[usize::from(byte & 15)]]
 }
 
-pub(crate) fn digits(hash: [u8; 16]) -> [u8; 32] {
-    let mut digits = [0; 32];
-    for (at, byte) in hash.into_iter().enumerate() {
-        [digits[2 * at], digits[2 * at + 1]] = digit_pair(byte);
-    }
-    digits
-}
-
 pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(2 * bytes.len());
     for &byte in bytes {
@@ -225,14 +234,14 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     text
 }
 
-fn hash_column(hash: &Option<String>) -> Column {
-    hash.as_deref().and_then(hash_bytes).map_or(Column::Null, |bytes| Column::Blob(bytes.to_vec()))
+fn hash_column(hash: &Option<Hash>) -> Column {
+    hash.map_or(Column::Null, |bytes| Column::Blob(bytes.to_vec()))
 }
 
-fn hash_text(column: Column) -> Done<Option<String>> {
+fn stored_hash(column: Column) -> Done<Option<Hash>> {
     match column {
         Column::Null => Ok(None),
-        Column::Blob(bytes) => Ok(Some(hex(&bytes))),
+        Column::Blob(bytes) => Hash::try_from(bytes).map(Some).map_err(|_| corrupt("a hash")),
         Column::Text(_) | Column::Integer(_) | Column::Real(_) => Err(corrupt("a hash")),
     }
 }
@@ -391,10 +400,6 @@ impl Texts {
         Ok(Texts { size, newest, compressor, untrainable: false, orphaning: false })
     }
 
-    pub(crate) fn put(&mut self, connection: &Connection, text: &str) -> Done<Option<i64>> {
-        self.put_hashed(connection, text, hash(text))
-    }
-
     pub(crate) fn put_hashed(&mut self, connection: &Connection, text: &str, hash: [u8; 16]) -> Done<Option<i64>> {
         Ok(self.store(connection, text, hash)?.map(|(id, _)| id))
     }
@@ -466,12 +471,12 @@ impl Texts {
 }
 
 fn chat_values(meta: &Meta, state: &State) -> Done<Vec<Column>> {
-    let optional = |time: Option<Timestamp>| time.map_or(Column::Null, |time| Column::Integer(micros(time)));
+    let optional = |time: Option<Timestamp>| time.map_or(Column::Null, |time| Column::Integer(time.as_microsecond()));
     let names = |names: &[String]| Column::Text(serde_json::to_string(names).expect("names encode as JSON"));
     Ok(vec![
         Column::Blob(uuid(&meta.id)?.to_vec()),
         meta.name.clone().map_or(Column::Null, Column::Text),
-        Column::Integer(micros(meta.time_created)),
+        Column::Integer(meta.time_created.as_microsecond()),
         optional(meta.time_modified),
         optional(meta.time_saved),
         Column::Integer(int(meta.duration)?),
@@ -576,53 +581,50 @@ impl<'t> Rows<'t> {
         })
     }
 
-    fn turn_values(turn: &Turn) -> Done<Vec<Column>> {
-        let blob = |id: Option<&str>| -> Done<Column> {
-            Ok(id.map(uuid).transpose()?.map_or(Column::Null, |id| Column::Blob(id.to_vec())))
-        };
-        let stretch = turn.shares.as_ref();
-        Ok(vec![
-            Column::Blob(uuid(&turn.id)?.to_vec()),
-            blob(turn.parent.as_deref())?,
+    fn turn_values(turn: &Turn) -> Vec<Column> {
+        let stretch = turn.shares;
+        vec![
+            id_column(Some(turn.id)),
+            id_column(turn.parent),
             turn.label.clone().map_or(Column::Null, Column::Text),
             Column::Integer(i64::from(turn.enabled)),
-            Column::Integer(micros(turn.time_created)),
-            turn.time_modified.map_or(Column::Null, |time| Column::Integer(micros(time))),
+            Column::Integer(turn.time_created.as_microsecond()),
+            turn.time_modified.map_or(Column::Null, |time| Column::Integer(time.as_microsecond())),
             turn.active_message.map_or(Column::Null, |active| Column::Integer(active as i64)),
-            blob(stretch.map(|stretch| stretch.first.as_str()))?,
-            blob(stretch.map(|stretch| stretch.last.as_str()))?,
-            blob(turn.copy_of.as_deref())?,
-        ])
+            id_column(stretch.map(|stretch| stretch.first)),
+            id_column(stretch.map(|stretch| stretch.last)),
+            id_column(turn.copy_of),
+        ]
     }
 
     fn insert_turn(&mut self, turn: &Turn, seq: i64) -> Done<()> {
-        let values = Rows::turn_values(turn)?;
+        let values = Rows::turn_values(turn);
         self.insert_turn.execute(params_from_iter(std::iter::once(Column::Integer(seq)).chain(values)))?;
         Ok(())
     }
 
     fn update_turn(&mut self, turn: &Turn) -> Done<bool> {
-        Ok(self.update_turn.execute(params_from_iter(Rows::turn_values(turn)?))? > 0)
+        Ok(self.update_turn.execute(params_from_iter(Rows::turn_values(turn)))? > 0)
     }
 
-    fn delete(&mut self, id: &str) -> Done<()> {
-        let id = uuid(id)?;
-        self.orphaning |= self.delete_messages_of.execute([&id[..]])? > 0;
-        self.delete_turn.execute([&id[..]])?;
+    fn delete(&mut self, id: Uuid) -> Done<()> {
+        self.orphaning |= self.delete_messages_of.execute([id.as_bytes()])? > 0;
+        self.delete_turn.execute([id.as_bytes()])?;
         Ok(())
     }
 
     fn write_messages(&mut self, connection: &Connection, texts: &mut Texts, turn: &Turn, existing: bool) -> Done<()> {
-        let turn_id = uuid(&turn.id)?;
+        let turn_id = *turn.id.as_bytes();
         let mut kept = Vec::new();
         for (position, message) in turn.alternates.iter().enumerate() {
-            let id = uuid(message.id())?;
+            let id = *message.id().as_bytes();
             let content = texts.put_hashed(connection, message.content(), message.text().hash())?;
             let model = match message {
                 Message::Human(_) => None,
                 Message::Model(model) => Some(model),
             };
-            let reasoning = model.map(|model| texts.put(connection, &model.reasoning)).transpose()?.flatten();
+            let reasoning = model.map(|model| texts.put_hashed(connection, &model.reasoning, model.reasoning.hash()));
+            let reasoning = reasoning.transpose()?.flatten();
             if existing {
                 let stored = self.stored_texts.query_row([&id[..]], |row| Ok([row.get(0)?, row.get(1)?])).optional()?;
                 let replaced = |was: Option<i64>, now: Option<i64>| was.is_some_and(|was| Some(was) != now);
@@ -630,8 +632,7 @@ impl<'t> Rows<'t> {
                     replaced(content_was, content) || replaced(reasoning_was, reasoning)
                 });
             }
-            let tokens = |tokens: Option<u64>| tokens.map(int).transpose();
-            let model_tokens = |tokens: fn(&ModelMessage) -> u64| model.map(|model| int(tokens(model))).transpose();
+            let model_tokens = |tokens: fn(&ModelMessage) -> u32| model.map(|model| i64::from(tokens(model)));
             authored!(message, m => self.upsert_message.execute(params![
                 &id[..],
                 &turn_id[..],
@@ -639,21 +640,21 @@ impl<'t> Rows<'t> {
                 model.is_some(),
                 role_number(m.role),
                 m.participant,
-                micros(m.time_created),
-                m.time_modified.map(micros),
+                m.time_created.as_microsecond(),
+                m.time_modified.map(Timestamp::as_microsecond),
                 content,
-                tokens(m.content_tokens)?,
+                m.content_tokens.map(i64::from),
                 hash_column(&m.content_hash),
                 m.moved,
                 model.and_then(|model| model.provider.clone()),
                 model.and_then(|model| model.model.clone()),
                 reasoning,
-                model_tokens(|model| model.completion_tokens)?,
-                model_tokens(|model| model.reasoning_tokens)?,
+                model_tokens(|model| model.completion_tokens),
+                model_tokens(|model| model.reasoning_tokens),
                 model.map_or(Column::Null, |model| hash_column(&model.reasoning_hash)),
                 model.map(|model| model.content_duration),
                 model.map(|model| model.reasoning_duration),
-                model.and_then(|model| model.reply_received_time).map(micros),
+                model.and_then(|model| model.reply_received_time).map(Timestamp::as_microsecond),
                 model.and_then(|model| model.finish_reason.clone()),
             ]))?;
             kept.push(id);
@@ -685,26 +686,26 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
     let mut copied = Vec::new();
     let mut records = tx.prepare("SELECT record FROM message WHERE id = ?1")?;
     for (copy, origin) in unsaved.copies() {
-        let record = records.query_row([&uuid(origin)?[..]], |row| row.get::<_, Option<i64>>(0)).optional()?;
+        let record = records.query_row([origin.as_bytes()], |row| row.get::<_, Option<i64>>(0)).optional()?;
         if let Some(record) = record.flatten() {
-            copied.push((uuid(copy)?, record));
+            copied.push((*copy.as_bytes(), record));
         }
     }
     let mut rows = Rows::prepare(tx)?;
     let mut seq: i64 =
         if whole { 0 } else { tx.query_row("SELECT coalesce(max(seq) + 1, 0) FROM turn", [], |row| row.get(0))? };
     for turn in commit.turns.iter() {
-        if whole || unsaved.is_appended(&turn.id) || !rows.update_turn(turn)? {
+        if whole || unsaved.is_appended(turn.id) || !rows.update_turn(turn)? {
             rows.insert_turn(turn, seq)?;
             seq += 1;
         }
         rows.write_messages(tx, &mut texts, turn, !whole)?;
     }
     let mut orphaning = false;
-    for (message, made_for, turn, snapshot) in &commit.records {
+    for &(message, made_for, turn, ref snapshot) in &commit.records {
         let record = write_context_record(tx, &mut texts, made_for, turn, snapshot)?;
-        let id = uuid(message)?;
-        let stored: Option<Option<i64>> = records.query_row([&id[..]], |row| row.get(0)).optional()?;
+        let id = message.as_bytes();
+        let stored: Option<Option<i64>> = records.query_row([id], |row| row.get(0)).optional()?;
         orphaning |= stored != Some(None);
         tx.execute("UPDATE message SET record = ?1 WHERE id = ?2", params![record, &id[..]])?;
     }
@@ -712,7 +713,7 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
         let sql = "UPDATE message SET record = ?2 WHERE id = ?1 AND record IS NULL";
         tx.execute(sql, params![&copy[..], record])?;
     }
-    for id in &commit.removed {
+    for &id in &commit.removed {
         rows.delete(id)?;
     }
     orphaning |= rows.orphaning;
@@ -720,8 +721,8 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
     if !whole {
         let bare = "NOT EXISTS (SELECT 1 FROM turn WHERE parent = ?1 OR first_turn = ?1 OR last_turn = ?1)";
         for id in unsaved.bare() {
-            orphaning |= tx.execute(&format!("DELETE FROM message WHERE turn = ?1 AND {bare}"), [&uuid(id)?[..]])? > 0;
-            tx.execute(&format!("DELETE FROM turn WHERE id = ?1 AND {bare}"), [&uuid(id)?[..]])?;
+            orphaning |= tx.execute(&format!("DELETE FROM message WHERE turn = ?1 AND {bare}"), [id.as_bytes()])? > 0;
+            tx.execute(&format!("DELETE FROM turn WHERE id = ?1 AND {bare}"), [id.as_bytes()])?;
         }
         let named = (!unsaved.bare().is_empty()).then(|| participants(tx)).transpose()?;
         let named = named.map(|[personas, characters]| Meta { personas, characters, ..commit.meta.clone() });
@@ -818,20 +819,17 @@ pub(crate) fn vacuum(path: &Path) -> Result<()> {
 const TURN_COLUMNS: &str =
     "seq, id, parent, label, enabled, time_created, time_modified, active, first_turn, last_turn, copy_of";
 
-fn read_turn(row: &rusqlite::Row) -> Done<(i64, Vec<u8>, Turn)> {
-    let id: Vec<u8> = row.get(1)?;
-    let parent: Option<Vec<u8>> = row.get(2)?;
+fn read_turn(row: &rusqlite::Row) -> Done<(i64, Turn)> {
     let active: Option<i64> = row.get(7)?;
-    let active = active.map(|active| usize::try_from(active).map_err(|_| corrupt("an active message")));
-    let ends = [row.get::<_, Option<Vec<u8>>>(8)?, row.get::<_, Option<Vec<u8>>>(9)?];
-    let shares = match ends {
-        [Some(first), Some(last)] => Some(Stretch { first: id_text(&first)?, last: id_text(&last)? }),
+    let active = active.map(|active| u16::try_from(active).map_err(|_| corrupt("an active message")));
+    let shares = match [optional_id(row, 8)?, optional_id(row, 9)?] {
+        [Some(first), Some(last)] => Some(Stretch { first, last }),
         [None, None] => None,
         _ => return Err(corrupt("a link's stretch")),
     };
     let turn = Turn {
-        id: id_text(&id)?,
-        parent: parent.as_deref().map(id_text).transpose()?,
+        id: required_id(row, 1, "an id")?,
+        parent: optional_id(row, 2)?,
         label: row.get(3)?,
         enabled: row.get(4)?,
         time_created: time(row.get(5)?)?,
@@ -839,14 +837,14 @@ fn read_turn(row: &rusqlite::Row) -> Done<(i64, Vec<u8>, Turn)> {
         active_message: active.transpose()?,
         alternates: Vec::new(),
         shares,
-        copy_of: row.get::<_, Option<Vec<u8>>>(10)?.as_deref().map(id_text).transpose()?,
+        copy_of: optional_id(row, 10)?,
     };
-    Ok((row.get(0)?, id, turn))
+    Ok((row.get(0)?, turn))
 }
 
 fn messages_sql(filter: &str) -> String {
     format!(
-        "SELECT {}, r.size, r.dictionary, r.data FROM message m LEFT JOIN text r ON r.id = m.reasoning{filter}",
+        "SELECT {}, r.size, r.dictionary, r.data, r.hash FROM message m LEFT JOIN text r ON r.id = m.reasoning{filter}",
         MESSAGE_COLUMNS.split(", ").map(|column| format!("m.{column}")).collect::<Vec<_>>().join(", ")
     )
 }
@@ -876,10 +874,18 @@ fn each_listed<P: rusqlite::ToSql>(
 
 type Placed = Vec<Vec<(i64, Message)>>;
 
+fn stored_text(decoder: &mut Decoder, connection: &Connection, row: &rusqlite::Row, size: usize) -> Done<Arc<Text>> {
+    let data: Vec<u8> = row.get(size + 2)?;
+    let text = decoder.text(connection, row.get(size + 1)?, row.get(size)?, &data)?;
+    let hash = row.get::<_, Vec<u8>>(size + 3)?.try_into().map_err(|_| corrupt("a hash"))?;
+    Ok(Arc::new(Text::hashed(text, hash)))
+}
+
 #[derive(Default)]
 struct Messages {
     decoder: Decoder,
     shared: HashMap<i64, Arc<Text>>,
+    names: hashbrown::HashSet<Arc<str>>,
     unread: Vec<(usize, usize, i64)>,
     pending: Arc<Text>,
     read: usize,
@@ -906,13 +912,11 @@ impl Messages {
         let mut ids: Vec<i64> = self.unread.iter().map(|&(.., id)| id).collect();
         ids.sort_unstable();
         ids.dedup();
+        ids.retain(|id| !self.shared.contains_key(id));
         let (decoder, shared) = (&mut self.decoder, &mut self.shared);
         let sql = |marks: &str| format!("SELECT id, size, dictionary, data, hash FROM text WHERE id IN ({marks})");
         each_listed(connection, sql, &ids, |row| {
-            let data: Vec<u8> = row.get(3)?;
-            let text = decoder.text(connection, row.get(2)?, row.get(1)?, &data)?;
-            let hash = row.get::<_, Vec<u8>>(4)?.try_into().map_err(|_| corrupt("a hash"))?;
-            shared.insert(row.get(0)?, Arc::new(Text::hashed(text, hash)));
+            shared.insert(row.get(0)?, stored_text(decoder, connection, row, 1)?);
             Ok(())
         })?;
         for (slot, at, id) in self.unread.drain(..) {
@@ -922,22 +926,36 @@ impl Messages {
         Ok(())
     }
 
+    fn name(&mut self, name: &str) -> Arc<str> {
+        Arc::clone(self.names.get_or_insert_with(name, |name| Arc::from(name)))
+    }
+
+    fn optional_name(&mut self, row: &rusqlite::Row, column: usize) -> Done<Option<Arc<str>>> {
+        let name = row.get_ref(column)?.as_str_or_null().map_err(rusqlite::Error::from)?;
+        Ok(name.map(|name| self.name(name)))
+    }
+
+    fn reasoning(&mut self, connection: &Connection, row: &rusqlite::Row) -> Done<Arc<Text>> {
+        let Some(id) = row.get::<_, Option<i64>>(14)? else {
+            return Ok(Text::empty());
+        };
+        if let Some(reasoning) = self.shared.get(&id) {
+            return Ok(Arc::clone(reasoning));
+        }
+        let reasoning = stored_text(&mut self.decoder, connection, row, 22)?;
+        self.shared.insert(id, Arc::clone(&reasoning));
+        Ok(reasoning)
+    }
+
     fn read(&mut self, connection: &Connection, row: &rusqlite::Row, content: Arc<Text>) -> Done<(i64, Message)> {
         self.read += 1;
-        let reasoning = match row.get::<_, Option<i64>>(14)? {
-            None => String::new(),
-            Some(_) => {
-                let data: Vec<u8> = row.get(24)?;
-                self.decoder.text(connection, row.get(23)?, row.get(22)?, &data)?
-            }
-        };
-        let id = id_text(&row.get::<_, Vec<u8>>(0)?)?;
+        let id = required_id(row, 0, "an id")?;
         let role = role(row.get(4)?)?;
-        let participant: String = row.get(5)?;
+        let participant = self.name(row.get_ref(5)?.as_str().map_err(rusqlite::Error::from)?);
         let time_created = time(row.get(6)?)?;
         let time_modified = row.get::<_, Option<i64>>(7)?.map(time).transpose()?;
-        let content_tokens = row.get::<_, Option<i64>>(9)?.map(|tokens| count(Some(tokens))).transpose()?;
-        let content_hash = hash_text(row.get(10)?)?;
+        let content_tokens = row.get::<_, Option<i64>>(9)?.map(|count| tokens(Some(count))).transpose()?;
+        let content_hash = stored_hash(row.get(10)?)?;
         let moved: bool = row.get(11)?;
         let message = match row.get::<_, bool>(3)? {
             false => Message::Human(HumanMessage {
@@ -951,7 +969,7 @@ impl Messages {
                 content_hash,
                 moved,
             }),
-            true => Message::Model(ModelMessage {
+            true => Message::Model(Box::new(ModelMessage {
                 id,
                 role,
                 participant,
@@ -960,18 +978,18 @@ impl Messages {
                 content,
                 content_tokens,
                 content_hash,
-                provider: row.get(12)?,
-                model: row.get(13)?,
-                reasoning,
-                completion_tokens: count(row.get(15)?)?,
-                reasoning_tokens: count(row.get(16)?)?,
-                reasoning_hash: hash_text(row.get(17)?)?,
+                provider: self.optional_name(row, 12)?,
+                model: self.optional_name(row, 13)?,
+                reasoning: self.reasoning(connection, row)?,
+                completion_tokens: tokens(row.get(15)?)?,
+                reasoning_tokens: tokens(row.get(16)?)?,
+                reasoning_hash: stored_hash(row.get(17)?)?,
                 content_duration: row.get::<_, Option<f64>>(18)?.unwrap_or_default(),
                 reasoning_duration: row.get::<_, Option<f64>>(19)?.unwrap_or_default(),
                 reply_received_time: row.get::<_, Option<i64>>(20)?.map(time).transpose()?,
                 finish_reason: row.get(21)?,
                 moved,
-            }),
+            })),
         };
         Ok((row.get(2)?, message))
     }
@@ -981,13 +999,16 @@ fn place_messages(turn: &mut Turn, mut messages: Vec<(i64, Message)>) -> Done<()
     if turn.shares.is_some() && (!messages.is_empty() || turn.active_message.is_some()) {
         return Err(corrupt("a link's stretch"));
     }
+    if messages.len() > SWIPE_LIMIT {
+        return Err(corrupt("a turn's message count"));
+    }
     messages.sort_by_key(|(position, _)| *position);
     let mut alternates = Vec::with_capacity(messages.len());
     alternates.extend(messages.into_iter().map(|(_, message)| message));
     turn.alternates = alternates;
     let valid = match turn.active_message {
         None => turn.alternates.is_empty(),
-        Some(active) => active < turn.alternates.len(),
+        Some(active) => usize::from(active) < turn.alternates.len(),
     };
     if !valid {
         return Err(corrupt("an active message"));
@@ -996,13 +1017,13 @@ fn place_messages(turn: &mut Turn, mut messages: Vec<(i64, Message)>) -> Done<()
 }
 
 fn check_tree<T: Linked>(turns: &[T]) -> Done<()> {
-    let at: HashMap<&str, usize> = turns.iter().enumerate().map(|(index, turn)| (turn.id(), index)).collect();
+    let at: HashMap<Uuid, usize> = turns.iter().enumerate().map(|(index, turn)| (turn.id(), index)).collect();
     check_parents(turns, &at)?;
     for turn in turns {
         let Some((first, last)) = turn.stretch() else {
             continue;
         };
-        if !at.contains_key(first) {
+        if !at.contains_key(&first) {
             return Err(corrupt("a link's stretch"));
         }
         let mut walker = Walker::stretch(turn.id(), first, last);
@@ -1010,7 +1031,7 @@ fn check_tree<T: Linked>(turns: &[T]) -> Done<()> {
             let Some(&id) = walker.next() else {
                 break;
             };
-            let node = &turns[*at.get(id).ok_or_else(|| corrupt("a link's stretch"))?];
+            let node = &turns[*at.get(&id).ok_or_else(|| corrupt("a link's stretch"))?];
             walker.visit(id, node.parent_id(), node.stretch());
         }
         if walker.next().is_some() || walker.broken() {
@@ -1020,14 +1041,14 @@ fn check_tree<T: Linked>(turns: &[T]) -> Done<()> {
     Ok(())
 }
 
-fn check_parents<T: Linked>(turns: &[T], at: &HashMap<&str, usize>) -> Done<()> {
+fn check_parents<T: Linked>(turns: &[T], at: &HashMap<Uuid, usize>) -> Done<()> {
     let mut rooted = vec![false; turns.len()];
     let mut chain = Vec::new();
     for (index, turn) in turns.iter().enumerate() {
         chain.push(index);
         let mut parent = turn.parent_id();
         while let Some(id) = parent {
-            let next = *at.get(id).ok_or_else(|| corrupt("a turn's parent"))?;
+            let next = *at.get(&id).ok_or_else(|| corrupt("a turn's parent"))?;
             if rooted[next] {
                 break;
             }
@@ -1047,20 +1068,20 @@ fn check_parents<T: Linked>(turns: &[T], at: &HashMap<&str, usize>) -> Done<()> 
 fn read_bundle(connection: &Connection) -> Done<Bundle> {
     let (meta, state) = read_chat(connection)?;
     let mut turns = Vec::new();
-    let mut at: HashMap<Vec<u8>, usize> = HashMap::new();
+    let mut at: HashMap<Uuid, usize> = HashMap::new();
     let mut statement = connection.prepare(&format!("SELECT {TURN_COLUMNS} FROM turn ORDER BY seq"))?;
     let mut found = statement.query([])?;
     while let Some(row) = found.next()? {
-        let (_, id, turn) = read_turn(row)?;
+        let (_, turn) = read_turn(row)?;
+        at.insert(turn.id, turns.len());
         turns.push(turn);
-        at.insert(id, turns.len() - 1);
     }
     let mut placed: Placed = (0..turns.len()).map(|_| Vec::with_capacity(1)).collect();
     let mut messages = Messages::default();
     let mut statement = connection.prepare(&messages_sql(""))?;
     let mut found = statement.query([])?;
     while let Some(row) = found.next()? {
-        let turn: Vec<u8> = row.get(1)?;
+        let turn = required_id(row, 1, "a message's turn")?;
         let index = *at.get(&turn).ok_or_else(|| corrupt("a message's turn"))?;
         messages.gather(connection, row, &mut placed, index)?;
     }
@@ -1069,12 +1090,12 @@ fn read_bundle(connection: &Connection) -> Done<Bundle> {
         place_messages(turn, messages)?;
     }
     check_tree(&turns)?;
-    if let Some(leaf) = &state.leaf
-        && !turns.iter().any(|turn| &turn.id == leaf)
+    if let Some(leaf) = state.leaf
+        && !turns.iter().any(|turn| turn.id == leaf)
     {
         return Err(corrupt("the leaf"));
     }
-    Ok(Bundle { meta, state, turns })
+    Ok(Bundle { meta, state, turns: turns.into_iter().map(Arc::new).collect() })
 }
 
 impl Bundle {
@@ -1109,37 +1130,34 @@ impl Bundle {
 }
 
 pub(crate) struct Batch {
-    pub(crate) turns: Vec<Turn>,
+    pub(crate) turns: Vec<Arc<Turn>>,
     pub(crate) joins: Option<Joins>,
 }
 
 pub(crate) struct Read {
-    pub(crate) path: Vec<(String, Option<String>, Option<Stretch>)>,
+    pub(crate) path: Vec<Shape>,
     pub(crate) order: Vec<Option<usize>>,
     pub(crate) at: Vec<usize>,
     pub(crate) branches: Vec<Turn>,
 }
 
 impl Read {
-    pub(crate) fn links(&self) -> Vec<Shape<'_>> {
+    pub(crate) fn links(&self) -> Vec<Shape> {
         let mut branches = self.branches.iter();
         (self.order.iter())
             .map(|slot| match slot {
-                Some(at) => {
-                    let (id, parent, stretch) = &self.path[*at];
-                    let stretch = stretch.as_ref().map(|stretch| (stretch.first.as_str(), stretch.last.as_str()));
-                    (id.as_str(), parent.as_deref(), stretch)
-                }
-                None => {
-                    let turn = branches.next().expect("the order names each branch turn once");
-                    (turn.id.as_str(), turn.parent.as_deref(), turn.stretch())
-                }
+                Some(at) => self.path[*at],
+                None => shaped(branches.next().expect("the order names each branch turn once")),
             })
             .collect()
     }
 }
 
-type Walked = (i64, String, Option<String>, Option<Stretch>);
+type Walked = (i64, Shape);
+
+fn shaped(turn: &Turn) -> Shape {
+    (turn.id, turn.parent, turn.stretch())
+}
 
 const CHUNK: usize = 8192;
 
@@ -1149,12 +1167,12 @@ pub(crate) struct Reader {
     path: PathBuf,
     connection: Connection,
     messages: Messages,
-    leaf: Option<String>,
-    walker: Walker<String>,
+    leaf: Option<Uuid>,
+    walker: Walker<Uuid>,
     linked: bool,
     positions: usize,
     joins: Option<Joins>,
-    seen: HashSet<Vec<u8>>,
+    seen: HashSet<Uuid>,
     after: i64,
     walked: Vec<Walked>,
     branches: Vec<(i64, Turn)>,
@@ -1162,34 +1180,34 @@ pub(crate) struct Reader {
 }
 
 struct Fetching<'a> {
-    remembered: Remembered<'a>,
+    remembered: Remembered<'a, Shape>,
     connection: &'a Connection,
-    fetched: HashMap<String, (Option<String>, Option<String>)>,
-    climbs: HashMap<String, (Option<String>, String)>,
+    fetched: HashMap<Uuid, (Option<Uuid>, Option<Uuid>)>,
+    climbs: HashMap<Uuid, (Option<Uuid>, Uuid)>,
 }
 
 impl Joined for Fetching<'_> {
     type Error = Fault;
 
-    fn position(&self, turn: &str) -> Option<usize> {
+    fn position(&self, turn: Uuid) -> Option<usize> {
         self.remembered.position(turn)
     }
 
-    fn reach(&mut self, from: &str, limit: usize) -> Done<Reached> {
-        let (mut id, mut climbed, mut below) = (from.to_owned(), Vec::new(), None);
+    fn reach(&mut self, from: Uuid, limit: usize) -> Done<Reached> {
+        let (mut id, mut climbed, mut below) = (from, Vec::new(), None);
         let reached = loop {
-            if self.remembered.held(&id).is_some() {
+            if self.remembered.held(id).is_some() {
                 break Some(id);
             }
-            if let Some((reached, last)) = self.climbs.get(&id) {
-                below = Some(last.clone());
-                break reached.clone();
+            if let Some(&(reached, last)) = self.climbs.get(&id) {
+                below = Some(last);
+                break reached;
             }
             if climbed.len() > limit {
                 return Err(self.endless());
             }
-            let (parent, shared) = self.node(&id)?;
-            below = Some(shared.unwrap_or_else(|| id.clone()));
+            let (parent, shared) = self.node(id)?;
+            below = Some(shared.unwrap_or(id));
             climbed.push(id);
             match parent {
                 Some(parent) => id = parent,
@@ -1197,12 +1215,12 @@ impl Joined for Fetching<'_> {
             }
         };
         let steps = climbed.len();
-        if let Some(last) = below.as_ref() {
+        if let Some(last) = below {
             for each in climbed {
-                self.climbs.insert(each, (reached.clone(), last.clone()));
+                self.climbs.insert(each, (reached, last));
             }
         }
-        let held = reached.as_deref().and_then(|reached| self.remembered.held(reached));
+        let held = reached.and_then(|reached| self.remembered.held(reached));
         Ok(Reached { held, below, steps })
     }
 
@@ -1212,37 +1230,19 @@ impl Joined for Fetching<'_> {
 }
 
 impl Fetching<'_> {
-    fn node(&mut self, id: &str) -> Done<(Option<String>, Option<String>)> {
+    fn node(&mut self, id: Uuid) -> Done<(Option<Uuid>, Option<Uuid>)> {
         if let Some(known) = self.remembered.node(id) {
             return Ok(known);
         }
-        if let Some(known) = self.fetched.get(id) {
-            return Ok(known.clone());
+        if let Some(&known) = self.fetched.get(&id) {
+            return Ok(known);
         }
-        let key = uuid(id).map_err(|_| corrupt("a link's stretch"))?;
         let sql = "SELECT parent, first_turn FROM turn WHERE id = ?1";
-        let row = self.connection.query_row(sql, [&key[..]], |row| {
-            Ok((row.get::<_, Option<Vec<u8>>>(0)?, row.get::<_, Option<Vec<u8>>>(1)?))
-        });
+        let row = self.connection.query_row(sql, [id.as_bytes()], |row| Ok((optional_id(row, 0), optional_id(row, 1))));
         let (parent, first) = row.optional()?.ok_or_else(|| corrupt("a link's stretch"))?;
-        let found = (parent.as_deref().map(id_text).transpose()?, first.as_deref().map(id_text).transpose()?);
-        self.fetched.insert(id.to_owned(), found.clone());
+        let found = (parent?, first?);
+        self.fetched.insert(id, found);
         Ok(found)
-    }
-}
-
-fn shape(id: &str, parent: &Option<String>, shares: &Option<Stretch>) -> Turn {
-    Turn {
-        id: id.to_owned(),
-        parent: parent.clone(),
-        label: None,
-        enabled: true,
-        time_created: Timestamp(jiff::Timestamp::UNIX_EPOCH),
-        time_modified: None,
-        active_message: None,
-        alternates: Vec::new(),
-        shares: shares.clone(),
-        copy_of: None,
     }
 }
 
@@ -1258,15 +1258,12 @@ impl Reader {
             check_version(&connection, path)?;
             let (meta, state) = read_chat(&connection)?;
             let total: i64 = connection.query_row("SELECT count(*) FROM turn", [], |row| row.get(0))?;
-            if let Some(leaf) = &state.leaf {
-                uuid(leaf).map_err(|_| corrupt("the leaf"))?;
-            }
             let mut reader = Reader {
                 path: path.to_owned(),
                 connection,
                 messages: Messages::default(),
-                leaf: state.leaf.clone(),
-                walker: Walker::chain(state.leaf.clone()),
+                leaf: state.leaf,
+                walker: Walker::chain(state.leaf),
                 linked: false,
                 positions: 0,
                 joins: None,
@@ -1333,7 +1330,7 @@ impl Reader {
                 order.push(Some(step));
             }
             order.extend(seqs.map(|_| None));
-            let path = walked.into_iter().map(|(_, id, parent, shares)| (id, parent, shares)).collect();
+            let path = walked.into_iter().map(|(_, shape)| shape).collect();
             let read = Read { path, order, at, branches: branches.into_iter().map(|(_, turn)| turn).collect() };
             check_tree(&read.links())?;
             Ok(read)
@@ -1341,45 +1338,43 @@ impl Reader {
         finish().map_err(|fault| fault.at(&path))
     }
 
-    fn with_messages(&mut self, found: Vec<(i64, Vec<u8>, Turn)>) -> Done<Vec<(i64, Turn)>> {
+    fn with_messages(&mut self, found: Vec<(i64, Turn)>) -> Done<Vec<(i64, Turn)>> {
         let mut placed: Placed = found.iter().map(|_| Vec::with_capacity(1)).collect();
-        let owned = found.iter().filter(|(_, _, turn)| turn.shares.is_none());
-        let ids: Vec<&[u8]> = owned.map(|(_, id, _)| &id[..]).collect();
-        let slots: HashMap<&[u8], usize> = found.iter().enumerate().map(|(slot, (_, id, _))| (&id[..], slot)).collect();
+        let owned = found.iter().filter(|(_, turn)| turn.shares.is_none());
+        let ids: Vec<&[u8]> = owned.map(|(_, turn)| &turn.id.as_bytes()[..]).collect();
+        let slots: HashMap<Uuid, usize> = found.iter().enumerate().map(|(slot, (_, turn))| (turn.id, slot)).collect();
         let (connection, messages) = (&self.connection, &mut self.messages);
         let sql = |marks: &str| messages_sql(&format!(" WHERE m.turn IN ({marks})"));
         each_listed(connection, sql, &ids, |row| {
-            let turn = row.get_ref(1)?.as_blob().map_err(|_| corrupt("a message's turn"))?;
-            let slot = *slots.get(turn).ok_or_else(|| corrupt("a message's turn"))?;
+            let turn = required_id(row, 1, "a message's turn")?;
+            let slot = *slots.get(&turn).ok_or_else(|| corrupt("a message's turn"))?;
             messages.gather(connection, row, &mut placed, slot)
         })?;
         messages.fill(connection, &mut placed)?;
         let mut turns = Vec::with_capacity(found.len());
-        for ((seq, _, mut turn), messages) in found.into_iter().zip(placed) {
+        for ((seq, mut turn), messages) in found.into_iter().zip(placed) {
             place_messages(&mut turn, messages)?;
             turns.push((seq, turn));
         }
         Ok(turns)
     }
 
-    fn path_turns(&mut self, count: usize) -> Done<Vec<Turn>> {
+    fn path_turns(&mut self, count: usize) -> Done<Vec<Arc<Turn>>> {
         let mut found = Vec::new();
         let mut positions = 0;
         let mut statement = self.connection.prepare(&format!("SELECT {TURN_COLUMNS} FROM turn WHERE id = ?1"))?;
         while positions < count
-            && let Some(id) = self.walker.next().cloned()
+            && let Some(&id) = self.walker.next()
         {
             let what = if self.seen.is_empty() { "the leaf" } else { "a turn's parent" };
-            let key = uuid(&id).map_err(|_| corrupt(what))?;
-            let row = statement.query_row([&key[..]], |row| Ok(read_turn(row))).optional()?;
-            let (seq, bytes, turn) = row.ok_or_else(|| corrupt(what))??;
-            if !self.seen.insert(bytes.clone()) {
+            let row = statement.query_row([id.as_bytes()], |row| Ok(read_turn(row))).optional()?;
+            let (seq, turn) = row.ok_or_else(|| corrupt(what))??;
+            if !self.seen.insert(turn.id) {
                 return Err(corrupt("a turn's parent"));
             }
-            let stretch = turn.shares.as_ref().map(|stretch| (stretch.first.clone(), stretch.last.clone()));
-            self.walker.visit(turn.id.clone(), turn.parent.clone(), stretch);
+            self.walker.visit(turn.id, turn.parent, turn.stretch());
             positions += usize::from(turn.shares.is_none());
-            found.push((seq, bytes, turn));
+            found.push((seq, turn));
         }
         drop(statement);
         if self.walker.broken() {
@@ -1388,11 +1383,10 @@ impl Reader {
         self.positions += positions;
         found.reverse();
         let turns = self.with_messages(found)?;
-        let walked = turns.iter().map(|(seq, turn)| (*seq, turn.id.clone(), turn.parent.clone(), turn.shares.clone()));
-        self.walked.extend(walked);
-        let mut turns: Vec<Turn> = turns.into_iter().map(|(_, turn)| turn).collect();
+        self.walked.extend(turns.iter().map(|(seq, turn)| (*seq, shaped(turn))));
+        let mut turns: Vec<Arc<Turn>> = turns.into_iter().map(|(_, turn)| Arc::new(turn)).collect();
         if self.walker.next().is_none() && !self.linked {
-            turns.extend(self.link_turns()?);
+            turns.extend(self.link_turns()?.into_iter().map(Arc::new));
         }
         Ok(turns)
     }
@@ -1405,25 +1399,25 @@ impl Reader {
         let mut links = Vec::new();
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
-            let (seq, bytes, turn) = read_turn(row)?;
-            let stretch = turn.shares.clone().ok_or_else(|| corrupt("a link's stretch"))?;
-            links.push((turn.id.clone(), stretch));
-            if self.seen.insert(bytes) {
-                self.walked.push((seq, turn.id.clone(), turn.parent.clone(), turn.shares.clone()));
+            let (seq, turn) = read_turn(row)?;
+            let stretch = turn.shares.ok_or_else(|| corrupt("a link's stretch"))?;
+            links.push((turn.id, stretch));
+            if self.seen.insert(turn.id) {
+                self.walked.push((seq, shaped(&turn)));
                 found.push(turn);
             }
         }
         drop(rows);
         drop(statement);
-        let shapes: Vec<Turn> = self.walked.iter().map(|(_, id, parent, shares)| shape(id, parent, shares)).collect();
+        let shapes: Vec<Shape> = self.walked.iter().map(|&(_, walked)| walked).collect();
         let known = Links::new(&shapes);
-        let branch = Branch::walk(&shapes, &known, self.leaf.as_deref(), 0);
+        let branch = Branch::walk(&shapes, &known, self.leaf, 0);
         let remembered = Remembered::new(&shapes, &known, &branch);
         let mut fetching =
             Fetching { remembered, connection: &self.connection, fetched: HashMap::new(), climbs: HashMap::new() };
         let mut joins = std::collections::BTreeMap::new();
         for (id, stretch) in links {
-            if let Some(join) = walk::join(&stretch.first, &stretch.last, &mut fetching, self.total)? {
+            if let Some(join) = walk::join(stretch.first, stretch.last, &mut fetching, self.total)? {
                 joins.insert(id, join);
             }
         }
@@ -1440,7 +1434,7 @@ impl Reader {
         while found.len() < count
             && let Some(row) = rows.next()?
         {
-            let (seq, id): (i64, Vec<u8>) = (row.get(0)?, row.get(1)?);
+            let (seq, id): (i64, Uuid) = (row.get(0)?, required_id(row, 1, "an id")?);
             self.after = seq;
             if !self.seen.contains(&id) {
                 found.push(read_turn(row)?);
@@ -1509,12 +1503,9 @@ impl Database {
         })())
     }
 
-    pub fn record(&self, message_id: &str) -> Result<Option<Value>> {
-        let Ok(id) = uuid(message_id) else {
-            return Ok(None);
-        };
+    pub fn record(&self, message_id: Uuid) -> Result<Option<Value>> {
         let sql = "SELECT r.data FROM message m JOIN record r ON r.id = m.record WHERE m.id = ?1";
-        let data = self.connection.query_row(sql, [&id[..]], |row| row.get::<_, String>(0)).optional();
+        let data = self.connection.query_row(sql, [message_id.as_bytes()], |row| row.get::<_, String>(0)).optional();
         let data = self.done(data.map_err(Fault::from))?;
         Ok(data.and_then(|data| serde_json::from_str(&data).ok()))
     }
@@ -1556,7 +1547,7 @@ mod tests {
     use super::*;
     use crate::chat::{Chat, HumanMessage, ModelMessage, SettingsPatch};
     use crate::config::{Config, ProviderKey};
-    use crate::context::{Plan, RequestType, Snapshot, Transcript, hash_context_content, sweep_chat_context};
+    use crate::context::{Plan, RequestType, Snapshot, Transcript, sweep_chat_context};
     use crate::prompt::Inputs;
 
     const NOTHING: &str = "0 records, 0 items, 0 texts and 0 dictionaries";
@@ -1580,20 +1571,20 @@ mod tests {
         assert_eq!((orphaning, swept.as_str()), expected, "{what}");
     }
 
-    fn say(chat: &mut Chat, config: &Config, text: &str) -> String {
+    fn say(chat: &mut Chat, config: &Config, text: &str) -> Uuid {
         let message = HumanMessage::new(chat, config, text.to_owned());
-        let id = message.id.clone();
+        let id = message.id;
         chat.register_turn(Turn::new(Message::Human(message)));
         id
     }
 
-    fn reply(chat: &mut Chat, config: &Config, text: &str) -> String {
+    fn reply(chat: &mut Chat, config: &Config, text: &str) -> Uuid {
         let prompt = prompt(chat, config);
         let mut message = ModelMessage::new(chat, config);
         message.content = Arc::new(text.into());
-        let id = message.id.clone();
-        chat.register_turn(Turn::new(Message::Model(message)));
-        chat.keep_snapshot(&id, prompt);
+        let id = message.id;
+        chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+        chat.keep_snapshot(id, prompt);
         id
     }
 
@@ -1620,25 +1611,25 @@ mod tests {
         saved(&mut chat, &path, "a new chat with a recorded reply", (false, NOTHING));
         let more = say(&mut chat, &config, "More.");
         saved(&mut chat, &path, "an appended turn", (false, NOTHING));
-        assert!(chat.stamp_message(&hello, 2, hash_context_content("Hello.")));
+        assert!(chat.stamp_message(hello, 2, hash("Hello.")));
         saved(&mut chat, &path, "a token stamp", (false, NOTHING));
-        let turn = |chat: &Chat, message: &str| chat.message_turn(message).unwrap().id.clone();
-        let (answered, added) = (turn(&chat, &answer), turn(&chat, &more));
-        chat.edit_reasoning(&answered, &answer, "Hmm.".to_owned()).unwrap();
+        let turn = |chat: &Chat, message: Uuid| chat.message_turn(message).unwrap().id;
+        let (answered, added) = (turn(&chat, answer), turn(&chat, more));
+        chat.edit_reasoning(answered, answer, "Hmm.".to_owned()).unwrap();
         saved(&mut chat, &path, "reasoning where there was none", (false, NOTHING));
-        chat.edit_reasoning(&answered, &answer, "Aha.".to_owned()).unwrap();
+        chat.edit_reasoning(answered, answer, "Aha.".to_owned()).unwrap();
         saved(&mut chat, &path, "reasoning replaced", (true, ONE_TEXT));
-        chat.edit_message(&config, &added, &more, "Less.").unwrap();
+        chat.edit_message(&config, added, more, "Less.").unwrap();
         saved(&mut chat, &path, "a saved message edited", (true, ONE_TEXT));
         let other = Message::Human(HumanMessage::new(&chat, &config, "Other.".to_owned()));
-        *chat.find_message_mut(&added, &more).unwrap().1 = other;
+        *chat.find_message_mut(added, more).unwrap().1 = other;
         saved(&mut chat, &path, "a saved message replaced", (true, ONE_TEXT));
-        chat.keep_snapshot(&answer, prompt(&chat, &config));
+        chat.keep_snapshot(answer, prompt(&chat, &config));
         saved(&mut chat, &path, "a reply recorded again", (true, "1 records, 0 items, 0 texts and 0 dictionaries"));
         let draft = say(&mut chat, &config, "Draft.");
         reply(&mut chat, &config, "Noted.");
-        let drafted = turn(&chat, &draft);
-        chat.edit_message(&config, &drafted, &draft, "Final.").unwrap();
+        let drafted = turn(&chat, draft);
+        chat.edit_message(&config, drafted, draft, "Final.").unwrap();
         saved(&mut chat, &path, "a prompt naming a message as it was before its first save", (true, ONE_TEXT));
 
         let mut long = Chat::new(None);

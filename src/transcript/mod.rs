@@ -159,16 +159,17 @@ impl Said {
         match message {
             Message::Human(human) => said.created = metadata.then_some(human.time_created),
             Message::Model(model) => {
-                said.reasoning = include.has(Part::Reasoning).then(|| model.reasoning.clone());
+                said.reasoning = include.has(Part::Reasoning).then(|| model.reasoning.to_string());
                 let replied = model.reply_received_time;
                 if metadata {
                     (said.created, said.started) = (Some(model.time_created), Some(model.time_created));
                     said.finished = replied.and_then(|replied| replied.later_by(model.duration()));
-                    (said.provider, said.model) = (model.provider.clone(), model.model.clone());
+                    (said.provider, said.model) =
+                        (model.provider.as_deref().map(str::to_owned), model.model.as_deref().map(str::to_owned));
                 }
                 let diagnostics = include.has(Part::Diagnostics);
                 if diagnostics {
-                    let tokens = model.completion_tokens + model.reasoning_tokens;
+                    let tokens = u64::from(model.completion_tokens) + u64::from(model.reasoning_tokens);
                     said.tokens = (tokens > 0).then_some(tokens);
                     let reasoning_ms = (model.reasoning_duration * 1000.0).round() as u64;
                     said.reasoning_ms = (reasoning_ms > 0).then_some(reasoning_ms);
@@ -207,7 +208,7 @@ fn entries(chat: &Chat, include: Include) -> Vec<Entry> {
     let kept = |turn: &&Turn| turn.enabled || include.has(Part::DisabledMessages);
     (chat.path().into_iter().filter(kept))
         .filter_map(|turn| {
-            let active = turn.active_message?;
+            let active = usize::from(turn.active_message?);
             let said = |message| Said::of(message, include);
             let (shown, said) = if include.has(Part::Swipes) {
                 (active, turn.alternates.iter().map(said).collect())
@@ -272,16 +273,16 @@ fn message(said: Said, chat: &Chat, config: &Config, content: String, now: Times
         let message = HumanMessage::with_participant(said.role, name, content);
         return Message::Human(HumanMessage { time_created: created, ..message });
     }
-    Message::Model(ModelMessage {
-        participant: name,
+    Message::Model(Box::new(ModelMessage {
+        participant: name.into(),
         time_created: created,
         content: Arc::new(Text::new(content)),
-        provider: said.provider,
-        model: said.model,
-        reasoning: said.reasoning.unwrap_or_default(),
+        provider: said.provider.map(Arc::from),
+        model: said.model.map(Arc::from),
+        reasoning: said.reasoning.map_or_else(Text::empty, |reasoning| Arc::new(Text::new(reasoning))),
         reply_received_time: said.replied,
         ..ModelMessage::new(chat, config)
-    })
+    }))
 }
 
 pub fn chat(Conversation(entries): Conversation, config: &Config, name: Option<String>) -> chat::Result<Chat> {
@@ -297,13 +298,13 @@ pub fn chat(Conversation(entries): Conversation, config: &Config, name: Option<S
             .collect();
         let time_created = chat::authored!(&alternates[entry.shown], message => message.time_created);
         chat.register_turn(Turn {
-            id: Uuid::new_v4().to_string(),
+            id: Uuid::new_v4(),
             parent: None,
             label: None,
             enabled: entry.enabled,
             time_created,
             time_modified: None,
-            active_message: Some(entry.shown),
+            active_message: Some(u16::try_from(entry.shown).expect("a read entry holds at most SWIPE_LIMIT swipes")),
             alternates,
             shares: None,
             copy_of: None,

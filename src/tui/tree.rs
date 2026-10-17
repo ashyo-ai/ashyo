@@ -11,6 +11,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use uuid::Uuid;
 
 use super::app::{Action, Command};
 use super::format::{self, clusters, spans_width, width};
@@ -427,8 +428,8 @@ impl Searching {
     }
 }
 
-fn shape(turn: &TreeTurnView) -> (&str, Option<usize>, Option<TreeLink>) {
-    (&turn.id, turn.parent, turn.shares)
+fn shape(turn: &TreeTurnView) -> (Uuid, Option<usize>, Option<TreeLink>) {
+    (turn.id, turn.parent, turn.shares)
 }
 
 fn says(text: &str, lowered: &str, words: &[(String, bool)]) -> bool {
@@ -447,7 +448,7 @@ fn words(search: &str) -> Vec<(String, bool)> {
 }
 
 pub struct Kept {
-    pub built: (u64, Option<String>),
+    pub built: (u64, Option<Uuid>),
     tree: Arc<TreeView>,
     lineage: Arc<OnceLock<Lineage>>,
     view: TreeViewKind,
@@ -455,7 +456,7 @@ pub struct Kept {
 
 pub struct Tree {
     tree: Arc<TreeView>,
-    pub built: (u64, Option<String>),
+    pub built: (u64, Option<Uuid>),
     pub view: TreeViewKind,
     pub search: Search,
     expanded: HashSet<Mark>,
@@ -478,7 +479,7 @@ pub struct Tree {
 type Shape = (usize, usize, usize);
 
 impl Tree {
-    pub fn new(tree: TreeView, built: (u64, Option<String>)) -> Tree {
+    pub fn new(tree: TreeView, built: (u64, Option<Uuid>)) -> Tree {
         let view = tree.kind;
         Tree::opened(Kept { built, tree: Arc::new(tree), lineage: Arc::default(), view })
     }
@@ -537,7 +538,7 @@ impl Tree {
 
     fn mark(&self, node: usize, via: Option<usize>) -> Mark {
         let turn = self.turn(node)?;
-        Some(Spot { turn: turn.id.clone(), via: via.map(|link| self.tree.turns[link].id.clone()) })
+        Some(Spot { turn: turn.id, via: via.map(|link| self.tree.turns[link].id) })
     }
 
     fn spot(&self, row: &TreeRow) -> Option<Spot> {
@@ -548,7 +549,7 @@ impl Tree {
         match (self.turn(row.node), mark) {
             (None, None) => true,
             (Some(turn), Some(spot)) => {
-                turn.id == spot.turn && row.via.map(|link| self.tree.turns[link].id.as_str()) == spot.via.as_deref()
+                turn.id == spot.turn && row.via.map(|link| self.tree.turns[link].id) == spot.via
             }
             _ => false,
         }
@@ -688,7 +689,7 @@ impl Tree {
     pub fn labelled(&mut self, now: &Spot) {
         self.popup = None;
         if let Some((old, _)) = self.labeling.take() {
-            self.moved = Some((old, now.clone()));
+            self.moved = Some((old, *now));
         }
     }
 
@@ -817,7 +818,7 @@ impl Tree {
             }
             Outcome::None | Outcome::Chose(_) => return Command::None,
         };
-        let Some((turn, at)) = self.labeling.clone() else {
+        let Some((turn, at)) = self.labeling else {
             self.popup = None;
             return Command::None;
         };
@@ -879,12 +880,13 @@ impl Tree {
             Some(Role::System) if row.on_path => P.system,
             _ => P.muted,
         };
+        let mut buffer = Uuid::encode_buffer();
         let name = match (row.node, self.role(row.node)) {
             (ROOT, _) => ROOT_LABEL,
             (_, Some(Role::User)) => "user",
             (_, Some(Role::Assistant)) => "assistant",
             (_, Some(Role::System)) => "system",
-            (node, None) => self.turn(node).map_or("", |turn| turn.id.as_str()),
+            (node, None) => self.turn(node).map_or("", |turn| turn.id.hyphenated().encode_lower(&mut buffer)),
         };
         let mut spans = vec![Span::styled(format!("{} ", row.fold.glyph()), fg(color))];
         spans.push(Span::styled(prefix(row), fg(P.muted)));
@@ -1027,7 +1029,7 @@ mod tests {
     #[test]
     fn a_lowercasing_fills_a_kept_slot_whole_and_leaves_a_thrown_away_one_empty() {
         let turn = |text: &str| TreeTurnView {
-            id: text.to_owned(),
+            id: Uuid::new_v4(),
             parent: None,
             shares: None,
             role: None,

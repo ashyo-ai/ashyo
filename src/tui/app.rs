@@ -16,6 +16,7 @@ use ashyo::transcript::Include;
 use ashyo::view::{ChatView, TreeView, TurnView};
 use log::error;
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use super::board::{Board, Choosing, Mode};
 use super::chat::{self, Batch, Blocks, Chat, Key, Look, Match, Stamp};
@@ -90,8 +91,8 @@ pub enum Focus {
 pub enum Generate {
     Send(String),
     Sysgen(String),
-    Swipe(String),
-    Continue(String),
+    Swipe(Uuid),
+    Continue(Uuid),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -136,14 +137,14 @@ pub enum Action {
     Generate(Generate),
     Inspect(Generate),
     Stop,
-    EditMessage(String, String, String),
-    EditReasoning(String, String, String),
-    SetTurnsEnabled(Vec<String>, bool),
-    DeleteMessage(String, String),
-    DeleteTurns(Vec<String>),
-    MoveTurns(Vec<String>, usize),
-    CycleTurn(String, Direction),
-    Itemization(String),
+    EditMessage(Uuid, Uuid, String),
+    EditReasoning(Uuid, Uuid, String),
+    SetTurnsEnabled(Vec<Uuid>, bool),
+    DeleteMessage(Uuid, Uuid),
+    DeleteTurns(Vec<Uuid>),
+    MoveTurns(Vec<Uuid>, usize),
+    CycleTurn(Uuid, Direction),
+    Itemization(Uuid),
     SwitchLeaf(Option<Spot>),
     RestartChat,
     LabelTurn(Spot, String),
@@ -211,7 +212,7 @@ impl Transcript {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageMenu {
-    pub turns: Vec<String>,
+    pub turns: Vec<Uuid>,
     pub popup: Popup,
     pub pending: Option<(Action, Option<usize>)>,
 }
@@ -768,8 +769,8 @@ impl App {
                     match &inspected {
                         Generate::Send(content) => runtime.inspect_chat_send(&id, content),
                         Generate::Sysgen(prompt) => runtime.inspect_chat_sysgen(&id, prompt),
-                        Generate::Swipe(turn) => runtime.inspect_chat_swipe(&id, turn),
-                        Generate::Continue(turn) => runtime.inspect_chat_continue(&id, turn),
+                        Generate::Swipe(turn) => runtime.inspect_chat_swipe(&id, *turn),
+                        Generate::Continue(turn) => runtime.inspect_chat_continue(&id, *turn),
                     }
                     .map(|inspection| Answer::Inspection(Box::new(inspection)))
                 });
@@ -778,11 +779,11 @@ impl App {
             }
             Action::Stop => runtime.stop_streaming(&self.chat_id()?)?,
             Action::EditMessage(turn, message, content) => {
-                let turn = runtime.edit_message(&self.chat_id()?, &turn, &message, &content)?;
+                let turn = runtime.edit_message(&self.chat_id()?, turn, message, &content)?;
                 self.put_edited(turn);
             }
             Action::EditReasoning(turn, message, reasoning) => {
-                let turn = runtime.edit_reasoning(&self.chat_id()?, &turn, &message, &reasoning)?;
+                let turn = runtime.edit_reasoning(&self.chat_id()?, turn, message, &reasoning)?;
                 self.put_edited(turn);
             }
             Action::SetTurnsEnabled(turns, enabled) => {
@@ -794,11 +795,11 @@ impl App {
             Action::DeleteTurns(turns) => self.branch(Branching::Delete(turns))?,
             Action::MoveTurns(turns, index) => self.branch(Branching::Move(turns, index))?,
             Action::CycleTurn(turn, direction) => {
-                let turn = runtime.swipe_turn(&self.chat_id()?, &turn, direction)?;
+                let turn = runtime.swipe_turn(&self.chat_id()?, turn, direction)?;
                 self.put(turn);
             }
             Action::Itemization(message) => {
-                let itemization = runtime.read_message_itemization(&self.chat_id()?, &message)?;
+                let itemization = runtime.read_message_itemization(&self.chat_id()?, message)?;
                 self.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
             }
             Action::SwitchLeaf(spot) => {
@@ -1129,13 +1130,13 @@ impl App {
         self.refresh();
     }
 
-    fn rename_shown(&mut self, renamed: &HashMap<String, String>) {
+    fn rename_shown(&mut self, renamed: &HashMap<Uuid, Uuid>) {
         for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
             chat::rename(&mut end.key, renamed);
         }
         for turn in self.menu.iter_mut().flat_map(|menu| &mut menu.turns) {
-            if let Some(copy) = renamed.get(turn) {
-                turn.clone_from(copy);
+            if let Some(&copy) = renamed.get(turn) {
+                *turn = copy;
             }
         }
     }
@@ -1454,7 +1455,7 @@ impl App {
             return Ok(());
         };
         if let Some(removed) = change.removed {
-            chat.remove(&removed);
+            chat.remove(removed);
         }
         if let Some(turn) = change.seeded {
             self.put(turn);
@@ -1539,8 +1540,8 @@ impl App {
         let generation = match &generate {
             Generate::Send(content) => runtime.prepare_chat_send(&id, content),
             Generate::Sysgen(prompt) => runtime.prepare_chat_sysgen(&id, prompt),
-            Generate::Swipe(turn) => runtime.prepare_chat_swipe(&id, turn),
-            Generate::Continue(turn) => runtime.prepare_chat_continue(&id, turn),
+            Generate::Swipe(turn) => runtime.prepare_chat_swipe(&id, *turn),
+            Generate::Continue(turn) => runtime.prepare_chat_continue(&id, *turn),
         }?;
         if let Generate::Send(_) = &generate {
             self.composer.take();
@@ -1653,7 +1654,7 @@ impl App {
                 if matches!(live.generate, Generate::Continue(_)) {
                     let durations = (content_duration, reasoning_duration);
                     let texts = (content.as_str(), reasoning.as_str());
-                    chat.append_delta(&turn_id, texts, durations, reply_received_time);
+                    chat.append_delta(turn_id, texts, durations, reply_received_time);
                 }
             }
             StreamEvent::Finished { chat_id, turn } | StreamEvent::Stopped { chat_id, turn } => {
@@ -1933,7 +1934,7 @@ impl App {
         let Generate::Continue(turn) = &live.generate else {
             return None;
         };
-        self.runtime.turn_view(chat_id, turn).ok()
+        self.runtime.turn_view(chat_id, *turn).ok()
     }
 
     fn outcome(&mut self, chat_id: &str, turn: Option<TurnView>) {
@@ -1962,15 +1963,15 @@ impl App {
     }
 }
 
-fn rename_in(transcript: &mut Transcript, renamed: &HashMap<String, String>) {
+fn rename_in(transcript: &mut Transcript, renamed: &HashMap<Uuid, Uuid>) {
     transcript.blocks.rename(renamed);
     if let Some((key, _)) = &mut transcript.anchor {
         chat::rename(key, renamed);
     }
     for (turn, message, _) in &mut transcript.matches {
         for id in [turn, message] {
-            if let Some(copy) = renamed.get(id) {
-                id.clone_from(copy);
+            if let Some(&copy) = renamed.get(id) {
+                *id = copy;
             }
         }
     }

@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 
 use super::{Conversation, Entry, Said};
-use crate::chat::{Role, Timestamp};
+use crate::chat::{Role, SWIPE_LIMIT, Timestamp};
 
 const HEADER_KEYS: [&str; 3] = ["chat_metadata", "user_name", "character_name"];
 const NARRATOR: &str = "narrator";
@@ -114,6 +114,9 @@ fn entry(value: &Value, now: Timestamp) -> Option<Entry> {
     let Some(swipes) = object.get("swipes").and_then(Value::as_array).filter(|swipes| !swipes.is_empty()) else {
         return Some(Entry { enabled, shown: 0, said: vec![top] });
     };
+    if swipes.len() > SWIPE_LIMIT {
+        return None;
+    }
     let shown = object.get("swipe_id").and_then(Value::as_u64).and_then(|at| usize::try_from(at).ok());
     let shown = shown.filter(|&at| at < swipes.len()).unwrap_or(0);
     let infos = object.get("swipe_info").and_then(Value::as_array);

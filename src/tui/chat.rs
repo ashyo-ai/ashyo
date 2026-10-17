@@ -13,6 +13,7 @@ use ashyo::view::{BranchView, ChatView, ContextUsage, Loading, MessageView, Mode
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use uuid::Uuid;
 
 use super::app::{Action, Command, Failure, Generate, Live, Report};
 use super::editor::Editor;
@@ -41,7 +42,11 @@ static JOBS: AtomicU64 = AtomicU64::new(0);
 
 const CHANGES: usize = 64;
 
-const ORIGIN: usize = usize::MAX / 2;
+const ORIGIN: u32 = u32::MAX / 2;
+
+fn row(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
 
 fn replace_range<T>(deque: &mut VecDeque<T>, range: Range<usize>, laid: Vec<T>) -> Vec<T> {
     if laid.len() == range.len() {
@@ -426,10 +431,10 @@ fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
     out
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Key {
     Note(usize),
-    Turn(String),
+    Turn(Uuid),
     Live,
     Empty,
 }
@@ -437,7 +442,7 @@ pub enum Key {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     pub key: Key,
-    pub at: usize,
+    pub at: u32,
     number: usize,
     last: bool,
 }
@@ -476,9 +481,9 @@ type Height = (usize, Option<Size>);
 
 type Streamed = Option<(Generate, bool, bool)>;
 
-type Edited = Option<(String, bool)>;
+type Edited = Option<(Uuid, bool)>;
 
-pub type Match = (String, String, usize);
+pub type Match = (Uuid, Uuid, usize);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stamp {
@@ -526,9 +531,9 @@ type Reused = VecDeque<(usize, Block, Height)>;
 #[derive(Debug, Clone, Default)]
 pub struct Blocks {
     list: VecDeque<Block>,
-    heights: VecDeque<usize>,
+    heights: VecDeque<u32>,
     sizes: VecDeque<Option<Size>>,
-    starts: VecDeque<usize>,
+    starts: VecDeque<u32>,
     stale: Option<usize>,
     basis: Option<Basis>,
     remeasured: Vec<usize>,
@@ -562,7 +567,7 @@ impl Blocks {
         } else {
             self.unsettle(at);
             self.list.push_back(block);
-            self.heights.push_back(height);
+            self.heights.push_back(row(height));
             self.sizes.push_back(size);
         }
     }
@@ -586,10 +591,10 @@ impl Blocks {
                 self.remeasured.push(at);
             }
             if let Some(&first) = self.starts.front() {
-                self.starts.push_front(first - height);
+                self.starts.push_front(first - row(height));
             }
             self.list.push_front(block);
-            self.heights.push_front(height);
+            self.heights.push_front(row(height));
             self.sizes.push_front(size);
         }
         if self.starts.is_empty() {
@@ -615,7 +620,7 @@ impl Blocks {
                 self.remeasured.push(start + offset);
             }
             list.push(block);
-            heights.push(height);
+            heights.push(row(height));
             sizes.push(size);
         }
         replace_range(&mut self.list, range.clone(), list);
@@ -632,7 +637,8 @@ impl Blocks {
         let (list, heights, sizes) = (self.list.split_off(at), self.heights.split_off(at), self.sizes.split_off(at));
         self.remeasured.retain(|&each| each < at);
         self.unsettle(at);
-        list.into_iter().zip(heights.into_iter().zip(sizes)).collect()
+        let heights = heights.into_iter().map(|height| height as usize);
+        list.into_iter().zip(heights.zip(sizes)).collect()
     }
 
     fn unsettle(&mut self, at: usize) {
@@ -648,15 +654,15 @@ impl Blocks {
     }
 
     pub fn height(&self, at: usize) -> usize {
-        self.heights[at]
+        self.heights[at] as usize
     }
 
     pub fn start(&self, at: usize) -> usize {
-        self.starts[at] - self.starts[0]
+        (self.starts[at] - self.starts[0]) as usize
     }
 
     pub fn total(&self) -> usize {
-        self.starts.back().map_or(0, |last| last - self.starts[0])
+        self.starts.back().map_or(0, |last| (last - self.starts[0]) as usize)
     }
 
     pub fn position(&self, key: &Key) -> Option<usize> {
@@ -667,9 +673,9 @@ impl Blocks {
         if self.list.get(hint).is_some_and(|block| block.key == *key) { Some(hint) } else { self.position(key) }
     }
 
-    fn turn(&self, at: usize) -> Option<usize> {
+    fn turn(&self, at: u32) -> Option<usize> {
         let first = self.list.iter().find_map(|block| matches!(block.key, Key::Turn(_)).then_some(block.at))?;
-        let from = at.checked_sub(first)?.min(self.list.len());
+        let from = (at.checked_sub(first)? as usize).min(self.list.len());
         (self.list.range(from..))
             .position(|block| matches!(block.key, Key::Turn(_)) && block.at >= at)
             .map(|offset| from + offset)
@@ -679,14 +685,14 @@ impl Blocks {
     pub fn locate(&self, row: usize) -> Option<(usize, usize)> {
         let last = self.list.len().checked_sub(1)?;
         let first = self.starts[0];
-        let at = self.starts.partition_point(|&start| start - first <= row).saturating_sub(1).min(last);
-        Some((at, row.saturating_sub(self.start(at)).min(self.heights[at].saturating_sub(1))))
+        let at = self.starts.partition_point(|&start| (start - first) as usize <= row).saturating_sub(1).min(last);
+        Some((at, row.saturating_sub(self.start(at)).min(self.height(at).saturating_sub(1))))
     }
 
     pub fn measure(&mut self, at: usize, height: usize) {
-        if self.heights[at] != height {
+        if self.heights[at] != row(height) {
             self.touch();
-            self.heights[at] = height;
+            self.heights[at] = row(height);
             self.unsettle(at);
         }
     }
@@ -706,7 +712,7 @@ impl Blocks {
         }
     }
 
-    pub fn rename(&mut self, renamed: &HashMap<String, String>) {
+    pub fn rename(&mut self, renamed: &HashMap<Uuid, Uuid>) {
         self.touch();
         for block in &mut self.list {
             rename(&mut block.key, renamed);
@@ -722,11 +728,11 @@ impl Blocks {
     }
 }
 
-pub fn rename(key: &mut Key, renamed: &HashMap<String, String>) {
+pub fn rename(key: &mut Key, renamed: &HashMap<Uuid, Uuid>) {
     if let Key::Turn(id) = key
-        && let Some(copy) = renamed.get(id)
+        && let Some(&copy) = renamed.get(id)
     {
-        id.clone_from(copy);
+        *id = copy;
     }
 }
 
@@ -783,7 +789,7 @@ impl Sizing {
     }
 }
 
-type Profiled = (String, bool, usize, Arc<Profile>);
+type Profiled = (Uuid, bool, usize, Arc<Profile>);
 
 pub struct Batch {
     pub chat: String,
@@ -803,11 +809,11 @@ impl Batch {
         let mut bodies = Vec::new();
         let laid = (self.turns.iter())
             .map(|turn| {
-                let said = turn.message.as_ref().map_or("", |message| message.id.as_str());
+                let said = turn.message.as_ref().map_or(Uuid::nil(), |message| message.id);
                 spaced(card_size(turn, &look, (shape, open), (None, false), |(_, reasoning), text, indent| {
                     let profile = Arc::new(Profile::new(0, text));
                     let height = profile.estimate(shape.width.saturating_sub(indent));
-                    bodies.push((said.to_owned(), reasoning, height, Arc::clone(&profile)));
+                    bodies.push((said, reasoning, height, Arc::clone(&profile)));
                     (height, profile)
                 }))
             })
@@ -847,7 +853,7 @@ fn card_size(
         rows += 5 + usize::from(generation_tokens(model).is_some());
     }
     let editing_reasoning = edit.filter(|edit| edit.reasoning);
-    let id = Some(message.id.as_str());
+    let id = Some(message.id);
     let reasoning = model.map_or("", |model| model.reasoning.as_str());
     let mut height = 0;
     let mut bodies = Vec::new();
@@ -1015,7 +1021,7 @@ impl Profile {
     }
 }
 
-type Which<'a> = (Option<&'a str>, bool);
+type Which = (Option<Uuid>, bool);
 
 fn rendered<'a>(
     rendering: &'a mut Option<Rendering>,
@@ -1039,8 +1045,8 @@ fn same(old: &TurnView, new: &TurnView) -> bool {
 
 fn alike(old: &TurnView, copy: &mut TurnView) -> bool {
     let name =
-        |turn: &mut TurnView, id: String| turn.message.as_mut().map(|message| std::mem::replace(&mut message.id, id));
-    let original = old.message.as_ref().map_or_else(String::new, |message| message.id.clone());
+        |turn: &mut TurnView, id: Uuid| turn.message.as_mut().map(|message| std::mem::replace(&mut message.id, id));
+    let original = old.message.as_ref().map_or(Uuid::nil(), |message| message.id);
     let id = name(copy, original);
     let alike = same(old, copy);
     if let Some(id) = id {
@@ -1099,8 +1105,8 @@ impl MessageAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
-    pub turn: String,
-    pub message: String,
+    pub turn: Uuid,
+    pub message: Uuid,
     pub reasoning: bool,
     pub editor: Editor,
 }
@@ -1127,17 +1133,17 @@ pub struct Chat {
     pub live: Option<Live>,
     pub failed: Option<(String, Failure)>,
     misnumbered: bool,
-    bodies: RefCell<HashMap<String, Held>>,
+    bodies: RefCell<HashMap<Uuid, Held>>,
     preview: RefCell<[Option<Body>; 2]>,
-    revisions: HashMap<String, u64>,
+    revisions: HashMap<Uuid, u64>,
     revised: u64,
     reshaped: u64,
     changes: Vec<(u64, Change)>,
     applied: Cell<u64>,
     numbered: usize,
-    places: HashMap<String, usize>,
-    base: usize,
-    sent: VecDeque<(u64, Option<String>)>,
+    places: HashMap<Uuid, u32>,
+    base: u32,
+    sent: VecDeque<(u64, Option<Uuid>)>,
     prepared: RefCell<Vec<(u64, Sizing, Vec<Height>)>>,
     pub tree: Option<Kept>,
 }
@@ -1213,16 +1219,16 @@ impl Chat {
 
     pub fn sync(&mut self, runtime: &Runtime, look: &Look) -> Option<Batch> {
         let top = match self.sent.back() {
-            Some((_, top)) => top.clone(),
-            None => self.turns().front().map(|turn| turn.id.clone()),
+            Some(&(_, top)) => top,
+            None => self.turns().front().map(|turn| turn.id),
         };
-        let loaded = runtime.load_view(&self.id, top.as_deref())?;
+        let loaded = runtime.load_view(&self.id, top)?;
         if loaded.turns.is_empty() && self.sent.is_empty() {
             self.loaded(loaded.loading);
             return None;
         }
         let job = JOBS.fetch_add(1, Ordering::Relaxed);
-        self.sent.push_back((job, loaded.turns.first().map(|turn| turn.id.clone()).or(top)));
+        self.sent.push_back((job, loaded.turns.first().map(|turn| turn.id).or(top)));
         Some(Batch {
             chat: self.id.clone(),
             job,
@@ -1276,9 +1282,9 @@ impl Chat {
         self.view.above = self.view.above.saturating_sub(numbered);
         self.numbered += numbered;
         let empty = self.view.turns.is_empty();
-        self.base -= count;
+        self.base -= row(count);
         for (at, turn) in turns.into_iter().enumerate().rev() {
-            self.places.insert(turn.id.clone(), self.base + at);
+            self.places.insert(turn.id, self.base + row(at));
             self.view.turns.push_front(turn);
         }
         self.mark = self.mark.map(|mark| mark + count);
@@ -1336,22 +1342,21 @@ impl Chat {
         let shifted = fresh.split_off(fresh.len() - suffix);
         let middle = fresh.split_off(prefix);
         let gone = old.len() - suffix - prefix;
-        let changed: Vec<String> = {
-            let was: HashMap<&str, &TurnView> =
-                old.range(prefix..prefix + gone).map(|turn| (turn.id.as_str(), turn)).collect();
+        let changed: Vec<Uuid> = {
+            let was: HashMap<Uuid, &TurnView> = old.range(prefix..prefix + gone).map(|turn| (turn.id, turn)).collect();
             (middle.iter())
-                .filter(|turn| was.get(turn.id.as_str()).is_none_or(|old| !same(old, turn)))
-                .map(|turn| turn.id.clone())
+                .filter(|turn| was.get(&turn.id).is_none_or(|old| !same(old, turn)))
+                .map(|turn| turn.id)
                 .collect()
         };
         let count = middle.len();
         let removed = self.splice(prefix, gone, middle.into());
         self.forget(removed, prefix..prefix + count);
-        for id in &changed {
+        for id in changed {
             self.revise(id);
         }
         for turn in fresh.into_iter().chain(shifted) {
-            if !same(&self.view.turns[turn.index], &turn) {
+            if !same(&self.view.turns[turn.index as usize], &turn) {
                 self.put_in_place(turn);
             }
         }
@@ -1365,9 +1370,9 @@ impl Chat {
         Ok(())
     }
 
-    fn revise(&mut self, turn: &str) {
+    fn revise(&mut self, turn: Uuid) {
         self.revised += 1;
-        self.revisions.insert(turn.to_owned(), self.revised);
+        self.revisions.insert(turn, self.revised);
     }
 
     fn splice(&mut self, from: usize, gone: usize, laid: Vec<TurnView>) -> Vec<TurnView> {
@@ -1383,8 +1388,8 @@ impl Chat {
             #[cfg(test)]
             RENUMBERED_TURNS.with(|count| count.set(count.get() + 1));
             match places.get_mut(&turn.id) {
-                Some(place) => *place = self.base + at,
-                None => drop(places.insert(turn.id.clone(), self.base + at)),
+                Some(place) => *place = self.base + row(at),
+                None => drop(places.insert(turn.id, self.base + row(at))),
             }
         }
         let spliced = match from.checked_sub(1).filter(|_| from + gone == before) {
@@ -1397,24 +1402,24 @@ impl Chat {
 
     fn forget(&mut self, removed: Vec<TurnView>, kept: Range<usize>) {
         let shown = || self.view.turns.range(kept.clone());
-        let turns: HashSet<&str> = shown().map(|turn| turn.id.as_str()).collect();
-        let said: HashSet<&str> = shown().filter_map(|turn| Some(turn.message.as_ref()?.id.as_str())).collect();
+        let turns: HashSet<Uuid> = shown().map(|turn| turn.id).collect();
+        let said: HashSet<Uuid> = shown().filter_map(|turn| Some(turn.message.as_ref()?.id)).collect();
         let bodies = self.bodies.get_mut();
         for turn in removed {
-            if !turns.contains(turn.id.as_str()) {
+            if !turns.contains(&turn.id) {
                 self.revisions.remove(&turn.id);
             }
-            if let Some(message) = turn.message.filter(|message| !said.contains(message.id.as_str())) {
+            if let Some(message) = turn.message.filter(|message| !said.contains(&message.id)) {
                 bodies.remove(&message.id);
             }
         }
     }
 
-    pub fn place(&self, id: &str) -> Option<usize> {
-        self.places.get(id).map(|at| at - self.base)
+    pub fn place(&self, id: Uuid) -> Option<usize> {
+        self.places.get(&id).map(|&at| (at - self.base) as usize)
     }
 
-    fn find(&self, id: &str) -> Option<&TurnView> {
+    fn find(&self, id: Uuid) -> Option<&TurnView> {
         self.turns().get(self.place(id)?)
     }
 
@@ -1423,18 +1428,18 @@ impl Chat {
     }
 
     pub fn block_at(&self, blocks: &Blocks, turn: usize) -> Option<usize> {
-        blocks.turn(self.base + turn)
+        blocks.turn(self.base + row(turn))
     }
 
     pub fn turn_at(&self, block: &Block) -> usize {
-        block.at - self.base
+        (block.at - self.base) as usize
     }
 
     pub fn note(&mut self, report: Report) {
         let turns = self.turns();
         let after = match self.live.as_ref().map(|live| &live.generate) {
             Some(Generate::Send(_) | Generate::Sysgen(_)) => turns.len() + 1,
-            Some(Generate::Swipe(id) | Generate::Continue(id)) => self.place(id).map_or(turns.len(), |at| at + 1),
+            Some(Generate::Swipe(id) | Generate::Continue(id)) => self.place(*id).map_or(turns.len(), |at| at + 1),
             None => turns.len(),
         };
         self.note_at(after, report);
@@ -1464,61 +1469,61 @@ impl Chat {
         self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Send(_) | Generate::Sysgen(_)))
     }
 
-    pub fn put(&mut self, turn: TurnView) -> HashMap<String, String> {
-        if let Some(was) = turn.was.clone().filter(|was| *was != turn.id && self.place(was).is_some()) {
-            return self.put_copy(&was, turn);
+    pub fn put(&mut self, turn: TurnView) -> HashMap<Uuid, Uuid> {
+        if let Some(was) = turn.was.filter(|&was| was != turn.id && self.place(was).is_some()) {
+            return self.put_copy(was, turn);
         }
         self.put_view(turn);
         HashMap::new()
     }
 
-    fn put_copy(&mut self, was: &str, copy: TurnView) -> HashMap<String, String> {
+    fn put_copy(&mut self, was: Uuid, copy: TurnView) -> HashMap<Uuid, Uuid> {
         let at = self.place(was).expect("the replaced turn is shown");
-        let id = copy.id.clone();
-        let mut renamed = HashMap::from([(was.to_owned(), id.clone())]);
+        let id = copy.id;
+        let mut renamed = HashMap::from([(was, id)]);
         let shown = &mut self.view.turns[at];
-        shown.id.clone_from(&id);
+        shown.id = id;
         if let (Some(said), Some(message)) = (&mut shown.message, &copy.message)
             && shown.active_message == copy.active_message
         {
-            renamed.insert(said.id.clone(), message.id.clone());
+            renamed.insert(said.id, message.id);
             if let Some(body) = self.bodies.get_mut().remove(&said.id) {
-                self.bodies.get_mut().insert(message.id.clone(), body);
+                self.bodies.get_mut().insert(message.id, body);
             }
-            said.id.clone_from(&message.id);
+            said.id = message.id;
         }
-        if let Some(revision) = self.revisions.remove(was) {
-            self.revisions.insert(id.clone(), revision);
+        if let Some(revision) = self.revisions.remove(&was) {
+            self.revisions.insert(id, revision);
         }
         if let Some(edit) = self.edit.as_mut().filter(|edit| edit.turn == was) {
-            edit.turn.clone_from(&id);
-            if let Some(message) = renamed.get(&edit.message) {
-                edit.message.clone_from(message);
+            edit.turn = id;
+            if let Some(&message) = renamed.get(&edit.message) {
+                edit.message = message;
             }
         }
         if let Some(live) = &mut self.live
             && let Generate::Swipe(turn) | Generate::Continue(turn) = &mut live.generate
-            && turn == was
+            && *turn == was
         {
-            turn.clone_from(&id);
+            *turn = id;
         }
-        self.places.remove(was);
-        self.places.insert(id, self.base + at);
-        self.put_in_place(TurnView { index: at, was: None, ..copy });
+        self.places.remove(&was);
+        self.places.insert(id, self.base + row(at));
+        self.put_in_place(TurnView { index: row(at), was: None, ..copy });
         renamed
     }
 
     fn put_view(&mut self, turn: TurnView) {
-        let at = turn.index;
-        match self.place(&turn.id) {
+        let at = turn.index as usize;
+        match self.place(turn.id) {
             Some(was) if was == at => self.put_in_place(turn),
             None if at == self.turns().len() => self.append(turn),
             was => {
                 let old = was.and_then(|was| self.splice(was, 1, Vec::new()).pop());
                 if old.as_ref().is_none_or(|old| !same(old, &turn)) {
-                    self.revise(&turn.id);
+                    self.revise(turn.id);
                 }
-                let said = |turn: &TurnView| turn.message.as_ref().map(|message| message.id.clone());
+                let said = |turn: &TurnView| turn.message.as_ref().map(|message| message.id);
                 if let Some(was) = old.as_ref().and_then(said).filter(|was| said(&turn).as_ref() != Some(was)) {
                     self.bodies.get_mut().remove(&was);
                 }
@@ -1528,12 +1533,12 @@ impl Chat {
     }
 
     fn put_in_place(&mut self, turn: TurnView) {
-        let at = turn.index;
+        let at = turn.index as usize;
         let old = std::mem::replace(&mut self.view.turns[at], turn);
         let new = &self.view.turns[at];
-        let (was, now) = (old.message.as_ref().map(|m| m.id.clone()), new.message.as_ref().map(|m| m.id.clone()));
+        let (was, now) = (old.message.as_ref().map(|m| m.id), new.message.as_ref().map(|m| m.id));
         if !same(&old, new) {
-            self.revise(&old.id);
+            self.revise(old.id);
         }
         if let Some(was) = was.as_ref().filter(|&was| now.as_ref() != Some(was)) {
             self.bodies.get_mut().remove(was);
@@ -1547,12 +1552,12 @@ impl Chat {
     }
 
     fn append(&mut self, turn: TurnView) {
-        let at = turn.index;
-        let id = turn.id.clone();
+        let at = turn.index as usize;
+        let id = turn.id;
         self.numbered += usize::from(turn.message.is_some());
-        self.places.insert(id.clone(), self.base + at);
+        self.places.insert(id, self.base + row(at));
         self.view.turns.push_back(turn);
-        self.revise(&id);
+        self.revise(id);
         self.change(Change::Tail(at.saturating_sub(1)));
     }
 
@@ -1595,12 +1600,12 @@ impl Chat {
     }
 
     pub fn replace(&mut self, turn: TurnView) {
-        if self.place(&turn.id).is_some() {
+        if self.place(turn.id).is_some() {
             self.put(turn);
         }
     }
 
-    pub fn remove(&mut self, id: &str) {
+    pub fn remove(&mut self, id: Uuid) {
         if let Some(at) = self.place(id) {
             let removed = self.splice(at, 1, Vec::new());
             self.forget(removed, 0..0);
@@ -1610,11 +1615,11 @@ impl Chat {
         }
     }
 
-    pub fn branched(&mut self, branch: BranchView) -> HashMap<String, String> {
-        let id = |at: Option<usize>| at.and_then(|at| self.turns().get(at)).map(|turn| turn.id.clone());
+    pub fn branched(&mut self, branch: BranchView) -> HashMap<Uuid, Uuid> {
+        let id = |at: Option<usize>| at.and_then(|at| self.turns().get(at)).map(|turn| turn.id);
         let (first, anchor, mark) = (self.selection().map(|(first, _)| first), id(self.anchor), id(self.marked()));
         let (from, before) = (branch.from.min(self.view.turns.len()), self.view.turns.len());
-        if self.edit.as_ref().is_some_and(|edit| self.place(&edit.turn).is_some_and(|at| at >= from)) {
+        if self.edit.as_ref().is_some_and(|edit| self.place(edit.turn).is_some_and(|at| at >= from)) {
             self.edit = None;
         }
         let mut copies = branch.copies;
@@ -1622,49 +1627,49 @@ impl Chat {
         let suffix = pairs.take_while(|((original, copy), old)| copy.id == *original && old.id == *original).count();
         let shifted = copies.split_off(copies.len() - suffix);
         let gone = before - suffix - from;
-        let found: Vec<(Option<String>, bool)> = {
-            let olds: HashMap<&str, &TurnView> =
-                self.view.turns.range(from..from + gone).map(|turn| (turn.id.as_str(), turn)).collect();
+        let found: Vec<(Option<Uuid>, bool)> = {
+            let olds: HashMap<Uuid, &TurnView> =
+                self.view.turns.range(from..from + gone).map(|turn| (turn.id, turn)).collect();
             (copies.iter_mut())
                 .map(|(original, copy)| {
-                    let old = olds.get(original.as_str());
-                    let said = old.and_then(|old| Some(old.message.as_ref()?.id.clone()));
+                    let old = olds.get(original);
+                    let said = old.and_then(|old| Some(old.message.as_ref()?.id));
                     (said, old.is_some_and(|old| alike(old, copy)))
                 })
                 .collect()
         };
         let mut renamed = HashMap::new();
-        for ((original, copy), (said, alike)) in copies.iter().zip(found) {
-            let body = said.as_ref().and_then(|said| self.bodies.get_mut().remove(said));
-            let revision = self.revisions.remove(original);
+        for (&(original, ref copy), (said, alike)) in copies.iter().zip(found) {
+            let body = said.and_then(|said| self.bodies.get_mut().remove(&said));
+            let revision = self.revisions.remove(&original);
             if alike {
                 if let (Some(said), Some(message)) = (said, &copy.message)
                     && said != message.id
                 {
-                    renamed.insert(said, message.id.clone());
+                    renamed.insert(said, message.id);
                 }
                 if let (Some(body), Some(message)) = (body, &copy.message) {
-                    self.bodies.get_mut().insert(message.id.clone(), body);
+                    self.bodies.get_mut().insert(message.id, body);
                 }
                 if let Some(revision) = revision {
-                    self.revisions.insert(copy.id.clone(), revision);
+                    self.revisions.insert(copy.id, revision);
                 }
             } else {
-                self.revise(&copy.id);
+                self.revise(copy.id);
             }
-            if *original != copy.id {
-                renamed.insert(original.clone(), copy.id.clone());
+            if original != copy.id {
+                renamed.insert(original, copy.id);
             }
         }
         let count = copies.len();
         let removed = self.splice(from, gone, copies.into_iter().map(|(_, copy)| copy).collect());
         self.forget(removed, from..from + count);
         for (_, turn) in shifted {
-            if !same(&self.view.turns[turn.index], &turn) {
+            if !same(&self.view.turns[turn.index as usize], &turn) {
                 self.put_in_place(turn);
             }
         }
-        let place = |id: String| self.place(renamed.get(&id).unwrap_or(&id));
+        let place = |id: Uuid| self.place(renamed.get(&id).copied().unwrap_or(id));
         match (anchor.map(place), mark.map(place)) {
             (anchor @ (Some(Some(_)) | None), Some(Some(at))) => {
                 (self.anchor, self.mark) = (anchor.flatten(), Some(at))
@@ -1682,7 +1687,7 @@ impl Chat {
             #[cfg(test)]
             RENUMBERED_TURNS.with(|count| count.set(count.get() + 1));
             self.numbered += usize::from(turn.message.is_some());
-            self.places.insert(turn.id.clone(), ORIGIN + at);
+            self.places.insert(turn.id, ORIGIN + row(at));
         }
         self.reshape();
     }
@@ -1707,16 +1712,16 @@ impl Chat {
         Some((anchor.min(mark), anchor.max(mark)))
     }
 
-    pub fn selected(&self) -> Vec<String> {
+    pub fn selected(&self) -> Vec<Uuid> {
         let Some((first, last)) = self.selection() else {
             return Vec::new();
         };
-        self.turns().range(first..=last).map(|turn| turn.id.clone()).collect()
+        self.turns().range(first..=last).map(|turn| turn.id).collect()
     }
 
     pub fn append_delta(
         &mut self,
-        turn_id: &str,
+        turn_id: Uuid,
         (content, reasoning): (&str, &str),
         (content_duration, reasoning_duration): (f64, f64),
         received: Option<Timestamp>,
@@ -1727,7 +1732,7 @@ impl Chat {
         };
         Arc::make_mut(&mut message.content).push_str(content);
         if let Some(model) = &mut message.model {
-            model.reasoning.push_str(reasoning);
+            Arc::make_mut(&mut model.reasoning).push_str(reasoning);
             model.content_duration = content_duration;
             model.reasoning_duration = reasoning_duration;
             model.reply_received_time = received.or(model.reply_received_time);
@@ -1760,17 +1765,17 @@ impl Chat {
         };
         let last = turn.active_message.is_some_and(|active| active + 1 == turn.message_count);
         if direction == Direction::Right && last {
-            self.generate(Generate::Swipe(turn.id.clone()))
+            self.generate(Generate::Swipe(turn.id))
         } else {
-            Command::Do(Action::CycleTurn(turn.id.clone(), direction))
+            Command::Do(Action::CycleTurn(turn.id, direction))
         }
     }
 
-    fn find_all(&self, turns: &[String]) -> Vec<(usize, &TurnView)> {
-        turns.iter().filter_map(|id| self.place(id).map(|at| (at, &self.turns()[at]))).collect()
+    fn find_all(&self, turns: &[Uuid]) -> Vec<(usize, &TurnView)> {
+        turns.iter().filter_map(|&id| self.place(id).map(|at| (at, &self.turns()[at]))).collect()
     }
 
-    pub fn actions(&self, turns: &[String]) -> Vec<MessageAction> {
+    pub fn actions(&self, turns: &[Uuid]) -> Vec<MessageAction> {
         let found = self.find_all(turns);
         let (Some(&(first, turn)), Some(&(last, _))) = (found.first(), found.last()) else {
             return Vec::new();
@@ -1810,24 +1815,24 @@ impl Chat {
         actions
     }
 
-    pub fn act(&mut self, turns: &[String], action: MessageAction) -> Command {
+    pub fn act(&mut self, turns: &[Uuid], action: MessageAction) -> Command {
         let found = self.find_all(turns);
         let Some(&(index, turn)) = found.first() else {
             return Command::None;
         };
-        let id = turn.id.clone();
-        let message = turn.message.as_ref().map(|message| message.id.clone());
-        let ids: Vec<String> = found.iter().map(|(_, turn)| turn.id.clone()).collect();
+        let id = turn.id;
+        let message = turn.message.as_ref().map(|message| message.id);
+        let ids: Vec<Uuid> = found.iter().map(|(_, turn)| turn.id).collect();
         match action {
             MessageAction::Toggle(enabled) => Command::Do(Action::SetTurnsEnabled(ids, !enabled)),
             MessageAction::MoveUp => Command::Do(Action::MoveTurns(ids, index.saturating_sub(1))),
             MessageAction::MoveDown => Command::Do(Action::MoveTurns(ids, index + 1)),
             MessageAction::Edit => {
-                self.start_edit(&id, false);
+                self.start_edit(id, false);
                 Command::None
             }
             MessageAction::EditReasoning => {
-                self.start_edit(&id, true);
+                self.start_edit(id, true);
                 Command::None
             }
             MessageAction::Itemization => match message {
@@ -1839,29 +1844,28 @@ impl Chat {
         }
     }
 
-    pub fn deletion(&self, turns: &[String], action: MessageAction) -> Option<Action> {
+    pub fn deletion(&self, turns: &[Uuid], action: MessageAction) -> Option<Action> {
         match (&self.find_all(turns)[..], action) {
             ([(_, turn)], MessageAction::DeleteSwipe) => {
-                (turn.message.as_ref()).map(|message| Action::DeleteMessage(turn.id.clone(), message.id.clone()))
+                (turn.message.as_ref()).map(|message| Action::DeleteMessage(turn.id, message.id))
             }
             (found @ [_, ..], MessageAction::Delete) => {
-                Some(Action::DeleteTurns(found.iter().map(|(_, turn)| turn.id.clone()).collect()))
+                Some(Action::DeleteTurns(found.iter().map(|(_, turn)| turn.id).collect()))
             }
             _ => None,
         }
     }
 
-    fn start_edit(&mut self, turn_id: &str, reasoning: bool) {
+    fn start_edit(&mut self, turn_id: Uuid, reasoning: bool) {
         let Some(message) = self.find(turn_id).and_then(|turn| turn.message.as_ref()) else {
             return;
         };
         let text = if reasoning {
-            message.model.as_ref().map_or_else(String::new, |model| model.reasoning.clone())
+            message.model.as_ref().map_or_else(String::new, |model| model.reasoning.to_string())
         } else {
             message.content.to_string()
         };
-        self.edit =
-            Some(Edit { turn: turn_id.to_owned(), message: message.id.clone(), reasoning, editor: Editor::new(text) });
+        self.edit = Some(Edit { turn: turn_id, message: message.id, reasoning, editor: Editor::new(text) });
     }
 
     pub fn edit_key(&mut self, key: KeyEvent) -> Option<Command> {
@@ -1870,7 +1874,7 @@ impl Chat {
         match key.code {
             KeyCode::Enter if plain => {
                 let text = edit.editor.text().to_owned();
-                let (turn, message) = (edit.turn.clone(), edit.message.clone());
+                let (turn, message) = (edit.turn, edit.message);
                 Some(Command::Do(if edit.reasoning {
                     Action::EditReasoning(turn, message, text)
                 } else {
@@ -1900,12 +1904,12 @@ impl Chat {
         }
     }
 
-    fn swiping(&self, turn: &str) -> Option<&Live> {
-        self.live.as_ref().filter(|live| matches!(&live.generate, Generate::Swipe(id) if id == turn))
+    fn swiping(&self, turn: Uuid) -> Option<&Live> {
+        self.live.as_ref().filter(|live| matches!(live.generate, Generate::Swipe(id) if id == turn))
     }
 
-    fn streams(&self, turn: &str) -> bool {
-        self.live.as_ref().is_some_and(|live| match &live.generate {
+    fn streams(&self, turn: Uuid) -> bool {
+        self.live.as_ref().is_some_and(|live| match live.generate {
             Generate::Swipe(id) | Generate::Continue(id) => id == turn,
             Generate::Send(_) | Generate::Sysgen(_) => false,
         })
@@ -1919,7 +1923,7 @@ impl Chat {
 
     fn reasoned(&self, at: usize) -> bool {
         let turn = &self.turns()[at];
-        match self.swiping(&turn.id) {
+        match self.swiping(turn.id) {
             Some(live) => !live.reasoning.is_empty(),
             None => (turn.message.as_ref())
                 .and_then(|message| message.model.as_ref())
@@ -1979,20 +1983,16 @@ impl Chat {
                 continue;
             };
             let edited = self.edit.as_ref().is_some_and(|edit| edit.turn == turn.id && !edit.reasoning);
-            if edited || self.swiping(&turn.id).is_some() || blank(&message.content) {
+            if edited || self.swiping(turn.id).is_some() || blank(&message.content) {
                 continue;
             }
-            let streaming = self.streams(&turn.id);
-            let said =
-                Said { which: (Some(&message.id), false), text: &message.content, streaming, base: Style::new() };
+            let streaming = self.streams(turn.id);
+            let said = Said { which: (Some(message.id), false), text: &message.content, streaming, base: Style::new() };
             let revision = self.revisions.get(&turn.id).copied().unwrap_or(0);
             let version = (revision, said.text.len(), flags.markdown, flags.dialogue);
-            if !bodies.contains_key(&message.id) {
-                bodies.insert(message.id.clone(), Held::default());
-            }
-            let held = bodies.get_mut(&message.id).expect("the entry was just made");
+            let held = bodies.entry(message.id).or_default();
             for line in held.search(&said, version, flags, (&needle, &bare)) {
-                found.push((turn.id.clone(), message.id.clone(), line));
+                found.push((turn.id, message.id, line));
             }
         }
         found
@@ -2020,13 +2020,13 @@ impl Chat {
     }
 
     fn edited(&self) -> Edited {
-        self.edit.as_ref().map(|edit| (edit.turn.clone(), edit.reasoning))
+        self.edit.as_ref().map(|edit| (edit.turn, edit.reasoning))
     }
 
     fn remeasured(&self, key: &Key) -> bool {
         match key {
             Key::Live => true,
-            Key::Turn(id) => self.streams(id) || self.edit.as_ref().is_some_and(|edit| edit.turn == *id),
+            Key::Turn(id) => self.streams(*id) || self.edit.as_ref().is_some_and(|edit| edit.turn == *id),
             Key::Note(_) | Key::Empty => false,
         }
     }
@@ -2080,8 +2080,7 @@ impl Chat {
         let laid = (self.turns().range(..count).zip(heights).enumerate())
             .map(|(at, (turn, height))| {
                 number += usize::from(turn.message.is_some());
-                let block =
-                    Block { key: Key::Turn(turn.id.clone()), at: self.base + at, number, last: last == Some(at) };
+                let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number, last: last == Some(at) };
                 match height.filter(|_| !block.last && !self.remeasured(&block.key)) {
                     Some(height) => (block, height, false),
                     None => self.laid(block, look, column),
@@ -2127,7 +2126,7 @@ impl Chat {
             for (generate, _, _) in [&blocks.live, &live].into_iter().flatten() {
                 cut(match generate {
                     Generate::Send(_) | Generate::Sysgen(_) => len,
-                    Generate::Swipe(id) | Generate::Continue(id) => self.place(id).unwrap_or(len),
+                    Generate::Swipe(id) | Generate::Continue(id) => self.place(*id).unwrap_or(len),
                 });
             }
             if live.is_none() {
@@ -2135,7 +2134,7 @@ impl Chat {
             }
         }
         if blocks.edit != edit {
-            for (id, _) in [&blocks.edit, &edit].into_iter().flatten() {
+            for &(id, _) in [&blocks.edit, &edit].into_iter().flatten() {
                 touched.extend(self.place(id));
             }
         }
@@ -2180,7 +2179,7 @@ impl Chat {
                 continue;
             };
             let number = blocks.list[place].number;
-            let block = Block { key: Key::Turn(turn.id.clone()), at: self.base + at, number, last: last == Some(at) };
+            let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number, last: last == Some(at) };
             self.lay(blocks, place, block, look, column);
         }
         if tail.is_some() {
@@ -2189,7 +2188,7 @@ impl Chat {
             let mut kept = blocks.len();
             while kept > 0
                 && match &blocks.list[kept - 1] {
-                    Block { key: Key::Turn(_), at, .. } => *at >= self.base + from,
+                    Block { key: Key::Turn(_), at, .. } => *at >= self.base + row(from),
                     Block { key: Key::Note(i), .. } => after(*i) >= from,
                     _ => true,
                 }
@@ -2232,7 +2231,10 @@ impl Chat {
         };
         let end = start + before - splice.from;
         let turn = |index: usize, at: usize| {
-            blocks.list.get(index).is_some_and(|block| matches!(block.key, Key::Turn(_)) && block.at == self.base + at)
+            blocks
+                .list
+                .get(index)
+                .is_some_and(|block| matches!(block.key, Key::Turn(_)) && block.at == self.base + row(at))
         };
         (end == start || (turn(start, splice.from) && turn(end - 1, before - 1))).then_some(start)
     }
@@ -2250,14 +2252,14 @@ impl Chat {
                 let turn = &turns[at];
                 next += usize::from(turn.message.is_some());
                 let block =
-                    Block { key: Key::Turn(turn.id.clone()), at: self.base + at, number: next, last: last == Some(at) };
+                    Block { key: Key::Turn(turn.id), at: self.base + row(at), number: next, last: last == Some(at) };
                 self.laid(block, look, column)
             })
             .collect();
         blocks.replace(start..start + splice.gone, laid);
         let moved = start + splice.laid..start + splice.laid + before - splice.from - splice.gone;
         for block in blocks.list.range_mut(moved) {
-            block.at = block.at - splice.gone + splice.laid;
+            block.at = block.at - row(splice.gone) + row(splice.laid);
             block.number = block.number - ended + next;
         }
     }
@@ -2306,7 +2308,7 @@ impl Chat {
         let add = |blocks: &mut Blocks, block: Block| self.lay(blocks, blocks.len(), block, look, column);
         for at in from..=turns.len() {
             while let Some((_, i)) = notes.next_if(|&(after, _)| after == at) {
-                add(blocks, Block { key: Key::Note(i), at: i, number: 0, last: false });
+                add(blocks, Block { key: Key::Note(i), at: row(i), number: 0, last: false });
             }
             let Some(turn) = turns.get(at) else {
                 break;
@@ -2319,18 +2321,18 @@ impl Chat {
             };
             match reused.pop_front_if(kept) {
                 Some((_, block, height)) => {
-                    let block = Block { at: self.base + at, number, ..block };
+                    let block = Block { at: self.base + row(at), number, ..block };
                     let remeasured = self.remeasured(&block.key);
                     blocks.put(blocks.len(), block, height, remeasured);
                 }
-                None => add(blocks, Block { key: Key::Turn(turn.id.clone()), at: self.base + at, number, last }),
+                None => add(blocks, Block { key: Key::Turn(turn.id), at: self.base + row(at), number, last }),
             }
         }
         if self.sending() {
             let at = turns.len();
-            add(blocks, Block { key: Key::Live, at: self.base + at, number: number + 1, last: last == Some(at) });
+            add(blocks, Block { key: Key::Live, at: self.base + row(at), number: number + 1, last: last == Some(at) });
             for (_, i) in notes {
-                add(blocks, Block { key: Key::Note(i), at: i, number: 0, last: false });
+                add(blocks, Block { key: Key::Note(i), at: row(i), number: 0, last: false });
             }
         }
         if turns.is_empty() && self.live.is_none() {
@@ -2354,7 +2356,7 @@ impl Chat {
     fn height(&self, block: &Block, look: &Look, column: usize) -> Height {
         let fixed = |rows: usize| (rows, Some(Size { rows, bodies: Vec::new() }));
         match &block.key {
-            Key::Turn(id) if !self.streams(id) => match self.block_turn(block) {
+            Key::Turn(id) if !self.streams(*id) => match self.block_turn(block) {
                 Some(turn) => spaced(self.card_height(turn, block.last, look, column)),
                 None => fixed(1),
             },
@@ -2366,13 +2368,13 @@ impl Chat {
         }
     }
 
-    pub fn message_id(&self, block: &Block) -> Option<&str> {
-        Some(self.block_turn(block)?.message.as_ref()?.id.as_str())
+    pub fn message_id(&self, block: &Block) -> Option<Uuid> {
+        Some(self.block_turn(block)?.message.as_ref()?.id)
     }
 
     pub fn rendered_line(&self, block: &Block, line: usize) -> Option<String> {
         let bodies = self.bodies.borrow();
-        let rendering = bodies.get(self.message_id(block)?)?.slots[0].as_ref()?.rendering.as_ref()?;
+        let rendering = bodies.get(&self.message_id(block)?)?.slots[0].as_ref()?.rendering.as_ref()?;
         rendering.line(line).map(|line| line.text())
     }
 
@@ -2380,8 +2382,8 @@ impl Chat {
         let Key::Turn(id) = &block.key else {
             return None;
         };
-        let placed = block.at.checked_sub(self.base).and_then(|at| self.turns().get(at));
-        placed.filter(|turn| turn.id == *id).or_else(|| self.find(id))
+        let placed = block.at.checked_sub(self.base).and_then(|at| self.turns().get(at as usize));
+        placed.filter(|turn| turn.id == *id).or_else(|| self.find(*id))
     }
 
     pub fn block_rows(&self, block: &Block, look: &Look) -> Rows {
@@ -2412,11 +2414,11 @@ impl Chat {
                 let Some(turn) = self.block_turn(block) else {
                     return rows;
                 };
-                let swiping = self.swiping(&turn.id);
+                let swiping = self.swiping(turn.id);
                 let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
                 let card = Card { turn: shown, number: block.number, swiping, look, last: block.last, column };
                 self.card(&mut rows, &card);
-                let at = self.place(&turn.id);
+                let at = self.place(turn.id);
                 if self.selection().zip(at).is_some_and(|((first, last), at)| (first..=last).contains(&at)) {
                     for row in &mut rows.rows {
                         row.marked = true;
@@ -2447,14 +2449,14 @@ impl Chat {
         rows.push(Line::from(header));
         let text = live_text(live, look.now);
         let said = Said { which: (None, false), text: &text, streaming: live.received, base: Style::new() };
-        self.body(rows, said, self.shape("", look, column), Flags::new(look.ui));
+        self.body(rows, said, Shape::new(0, look, column), Flags::new(look.ui));
     }
 
-    fn shape(&self, turn: &str, look: &Look, column: usize) -> Shape {
-        Shape::new(self.revisions.get(turn).copied().unwrap_or(0), look, column)
+    fn shape(&self, turn: Uuid, look: &Look, column: usize) -> Shape {
+        Shape::new(self.revisions.get(&turn).copied().unwrap_or(0), look, column)
     }
 
-    fn card_shape(&self, turn: &str, last: bool, look: &Look, column: usize) -> (Shape, bool) {
+    fn card_shape(&self, turn: Uuid, last: bool, look: &Look, column: usize) -> (Shape, bool) {
         let editing_reasoning = self.edit.as_ref().is_some_and(|edit| edit.turn == turn && edit.reasoning);
         (self.shape(turn, look, column), opened(self.open, last, look.ui) || editing_reasoning)
     }
@@ -2465,11 +2467,7 @@ impl Chat {
             return f(&mut self.preview.borrow_mut()[slot]);
         };
         let mut bodies = self.bodies.borrow_mut();
-        if !bodies.contains_key(id) {
-            bodies.insert(id.to_owned(), Default::default());
-        }
-        let entry = bodies.get_mut(id).expect("the entry was just made");
-        f(&mut entry.slots[slot])
+        f(&mut bodies.entry(id).or_default().slots[slot])
     }
 
     fn body_height(&self, which: Which, shape: Shape, text: &str, indent: usize) -> (usize, Arc<Profile>) {
@@ -2497,7 +2495,7 @@ impl Chat {
     fn card_height(&self, turn: &TurnView, last: bool, look: &Look, column: usize) -> Height {
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
         let swipe = self.swipeable().is_some_and(|tail| tail.id == turn.id);
-        let (shape, open) = self.card_shape(&turn.id, last, look, column);
+        let (shape, open) = self.card_shape(turn.id, last, look, column);
         card_size(turn, look, (shape, open), (edit, swipe), |which, text, indent| {
             self.body_height(which, shape, text, indent)
         })
@@ -2551,7 +2549,7 @@ impl Chat {
         let apart = |header: &Vec<Span<'static>>| if header.is_empty() { "" } else { " · " };
         header.extend(self.index(ui, number, column));
         if !message.participant.is_empty() {
-            header.push(Span::styled(message.participant.clone(), role_style));
+            header.push(Span::styled(message.participant.to_string(), role_style));
         }
         if ui.show_message_timestamps {
             let time = format::time(message.time_modified.unwrap_or(message.time_created));
@@ -2614,14 +2612,14 @@ impl Chat {
                 rows.push(Line::styled(format!("{}{line}", " ".repeat(column)), fg(P.dim)));
             }
         }
-        let continued = Generate::Continue(turn.id.clone());
+        let continued = Generate::Continue(turn.id);
         let streaming = match swiping {
             Some(live) => live.received,
             None => self.live.as_ref().is_some_and(|live| live.generate == continued),
         };
-        let id = swiping.is_none().then_some(message.id.as_str());
+        let id = swiping.is_none().then_some(message.id);
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
-        let (shape, open) = self.card_shape(&turn.id, last, look, column);
+        let (shape, open) = self.card_shape(turn.id, last, look, column);
         if !reasoning.is_empty() {
             let (content_duration, reasoning_duration) = durations;
             let summary = if swiping.is_some() && blank(&content) {
@@ -2689,13 +2687,13 @@ fn measured((content, reasoning): (f64, f64)) -> Option<f64> {
 fn generation_tokens(model: Option<&ModelView>) -> Option<u64> {
     let model = model?;
     let completion = model.completion_tokens.filter(|&tokens| tokens > 0)?;
-    Some(completion + model.reasoning_tokens.unwrap_or(0))
+    Some(u64::from(completion) + u64::from(model.reasoning_tokens.unwrap_or(0)))
 }
 
 fn token_count(message: &MessageView) -> Option<u64> {
     let model = message.model.as_ref();
     match message.content_tokens.filter(|&tokens| tokens > 0) {
-        Some(content) => Some(content + model.and_then(|m| m.reasoning_tokens).unwrap_or(0)),
+        Some(content) => Some(u64::from(content) + u64::from(model.and_then(|m| m.reasoning_tokens).unwrap_or(0))),
         None => generation_tokens(model),
     }
 }
@@ -2711,7 +2709,7 @@ impl Timing {
     fn lines(&self) -> Vec<String> {
         let (content, reasoning) = self.durations;
         let first_token = (self.received)
-            .map(|received| received.0.duration_since(self.queued.0).as_secs_f64())
+            .map(|received| received.jiff().duration_since(self.queued.jiff()).as_secs_f64())
             .filter(|&seconds| seconds >= 0.0);
         let mut lines = vec![
             format!("Generation queued: {}", format::timestamp(Some(self.queued))),
@@ -2729,7 +2727,7 @@ impl Timing {
 }
 
 struct Said<'a> {
-    which: Which<'a>,
+    which: Which,
     text: &'a str,
     streaming: bool,
     base: Style,

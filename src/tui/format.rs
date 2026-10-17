@@ -38,7 +38,7 @@ const CLOCK: &str = "%I:%M%P";
 const CLOCK_SECONDS: &str = "%I:%M:%S%P";
 
 fn date_time_with(timestamp: Timestamp, formatter: Option<&DateFormatter>, zone: &TimeZone, clock: &str) -> String {
-    let zoned = timestamp.0.to_zoned(zone.clone());
+    let zoned = timestamp.jiff().to_zoned(zone.clone());
     let civil = zoned.date();
     let shown = Date::try_new_gregorian(i32::from(civil.year()), civil.month() as u8, civil.day() as u8);
     let date = match (formatter, shown) {
@@ -257,7 +257,7 @@ mod tests {
     use super::*;
 
     fn at(text: &str) -> Timestamp {
-        Timestamp(text.parse().unwrap())
+        Timestamp::from_jiff(text.parse::<jiff::Timestamp>().unwrap()).unwrap()
     }
 
     fn shown(text: &str, locale: Option<&str>, clock: &str) -> String {

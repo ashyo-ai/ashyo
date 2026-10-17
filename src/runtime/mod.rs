@@ -51,6 +51,7 @@ pub use worker::{Answer, Notify, Worked};
 pub(crate) use provider::{counted, learned, stored_count};
 
 use references::{Op, Referent};
+use uuid::Uuid;
 use view::{changed, view_turn};
 use writer::Rewrite;
 
@@ -66,9 +67,9 @@ pub enum Direction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Branching {
-    Delete(Vec<String>),
-    DeleteSwipe(String, String),
-    Move(Vec<String>, usize),
+    Delete(Vec<Uuid>),
+    DeleteSwipe(Uuid, Uuid),
+    Move(Vec<Uuid>, usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -249,10 +250,6 @@ fn normalize_open_chat(shared: &mut Shared, id: &str) {
     shared.revise();
 }
 
-fn ids(ids: &[String]) -> Vec<&str> {
-    ids.iter().map(String::as_str).collect()
-}
-
 type Opened = (Option<ChatView>, Option<(u64, chat::Reader)>);
 
 fn relabel(
@@ -260,7 +257,7 @@ fn relabel(
     spot: &Spot,
     label: impl FnOnce(&mut Chat) -> chat::Result<Spot>,
 ) -> chat::Result<Labelled> {
-    let (spot, turn) = changed(chat, &spot.turn, label)?;
+    let (spot, turn) = changed(chat, spot.turn, label)?;
     Ok(Labelled { spot, turn: turn.was.is_some().then_some(turn) })
 }
 
@@ -732,9 +729,9 @@ impl Runtime {
         self.change_chat(chat_id, |chat| {
             chat.check_streamable()?;
             let branched = match branching {
-                Branching::Delete(turns) => chat.delete_turns(&ids(turns))?,
-                Branching::DeleteSwipe(turn, message) => chat.delete_message(turn, message)?,
-                Branching::Move(turns, index) => chat.move_turns(&ids(turns), *index)?,
+                Branching::Delete(turns) => chat.delete_turns(turns)?,
+                Branching::DeleteSwipe(turn, message) => chat.delete_message(*turn, *message)?,
+                Branching::Move(turns, index) => chat.move_turns(turns, *index)?,
             };
             BranchView::new(chat, branched)
         })
@@ -805,32 +802,32 @@ impl Runtime {
         let content = apply_context_formatting(chat.context_template(&config)?, content, false);
         let message = HumanMessage::with_participant(role, chat::participant(chat, &config, role), content);
         let turn = Turn::new(Message::Human(message));
-        let turn_id = turn.id.clone();
+        let turn_id = turn.id;
         chat.register_turn(turn);
-        Ok(view_turn(chat, &turn_id)?)
+        Ok(view_turn(chat, turn_id)?)
     }
 
-    pub fn edit_message(&self, chat_id: &str, turn_id: &str, message_id: &str, content: &str) -> Result<TurnView> {
+    pub fn edit_message(&self, chat_id: &str, turn_id: Uuid, message_id: Uuid, content: &str) -> Result<TurnView> {
         let mut shared = self.lock();
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         Ok(changed(chat, turn_id, |chat| chat.edit_message(&config, turn_id, message_id, content))?.1)
     }
 
-    pub fn edit_reasoning(&self, chat_id: &str, turn_id: &str, message_id: &str, reasoning: &str) -> Result<TurnView> {
+    pub fn edit_reasoning(&self, chat_id: &str, turn_id: Uuid, message_id: Uuid, reasoning: &str) -> Result<TurnView> {
         self.change_chat(chat_id, |chat| {
             Ok(changed(chat, turn_id, |chat| chat.edit_reasoning(turn_id, message_id, reasoning.to_owned()))?.1)
         })
     }
 
-    pub fn set_turns_enabled(&self, chat_id: &str, turn_ids: &[String], enabled: bool) -> Result<Vec<TurnView>> {
+    pub fn set_turns_enabled(&self, chat_id: &str, turn_ids: &[Uuid], enabled: bool) -> Result<Vec<TurnView>> {
         self.change_chat(chat_id, |chat| {
-            for id in turn_ids {
+            for &id in turn_ids {
                 chat.find_turn(id)?;
             }
             let mut changed = Vec::new();
-            for id in turn_ids {
-                if chat.find_turn(&chat.follow(id))?.enabled != enabled {
+            for &id in turn_ids {
+                if chat.find_turn(chat.follow(id))?.enabled != enabled {
                     changed.push(view::changed(chat, id, |chat| chat.toggle_turn(id))?.1);
                 }
             }
@@ -838,7 +835,7 @@ impl Runtime {
         })
     }
 
-    pub fn swipe_turn(&self, chat_id: &str, turn_id: &str, direction: Direction) -> Result<TurnView> {
+    pub fn swipe_turn(&self, chat_id: &str, turn_id: Uuid, direction: Direction) -> Result<TurnView> {
         self.change_chat(chat_id, |chat| {
             chat.check_streamable()?;
             let (_, view) = changed(chat, turn_id, |chat| match direction {
@@ -882,7 +879,7 @@ impl Runtime {
 
     pub fn update_chat_settings(&self, chat_id: &str, patch: &SettingsPatch) -> Result<GreetingChange> {
         self.change_settings(chat_id, |chat, config| {
-            let only = (chat.item_count() == 1).then(|| chat.tail_turn().map(|turn| turn.id.clone())).flatten();
+            let only = (chat.item_count() == 1).then(|| chat.tail_turn().map(|turn| turn.id)).flatten();
             let empty = chat.leaf().is_none();
             chat.update_settings(config, patch)?;
             let removed = only.filter(|id| chat.tail_turn().is_none_or(|tail| tail.id != *id));

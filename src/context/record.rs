@@ -1,6 +1,7 @@
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use crate::chat::{Chat, Database, Done, Result, Texts, Timestamp, hash, hex};
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
@@ -171,17 +172,17 @@ struct ContextRecord {
 }
 
 impl ContextRecord {
-    fn of(message_id: &str, turn_id: &str, snapshot: &Snapshot, inputs_hash: String, items: Vec<(u64, u64)>) -> Self {
+    fn of(message_id: Uuid, turn_id: Uuid, snapshot: &Snapshot, inputs_hash: String, items: Vec<(u64, u64)>) -> Self {
         let inputs = &snapshot.inputs;
         ContextRecord {
             kind: RecordKind::ContextRecord,
             version: CONTEXT_RECORD_VERSION,
             snapshot_id: snapshot.id.clone(),
-            message_id: message_id.to_owned(),
-            turn_id: turn_id.to_owned(),
+            message_id: message_id.to_string(),
+            turn_id: turn_id.to_string(),
             time_created: snapshot.time_created,
             request_type: snapshot.request_type,
-            skipped_turn_id: snapshot.skipped_turn_id.clone(),
+            skipped_turn_id: snapshot.skipped_turn_id.map(|id| id.to_string()),
             provider: inputs.provider,
             protocol: inputs.protocol,
             model: inputs.model.clone(),
@@ -215,8 +216,8 @@ fn item_seq(connection: &Connection, entry: &str) -> Done<u64> {
 pub(crate) fn write_context_record(
     connection: &Connection,
     texts: &mut Texts,
-    message_id: &str,
-    turn_id: &str,
+    message_id: Uuid,
+    turn_id: Uuid,
     snapshot: &Snapshot,
 ) -> Done<i64> {
     let mut seqs = Vec::new();
@@ -253,10 +254,10 @@ fn resolve_context_item_content(database: &Database, chat: &Chat, entry: &ItemEn
     if entry.kind != CandidateKind::ChatMessage {
         return Ok(UNAVAILABLE_CONTENT.to_owned());
     }
-    let message = entry.source_id.as_deref().and_then(|id| chat.find_message(id).ok());
+    let message = entry.source_id.as_deref().and_then(|id| chat.find_message(Uuid::try_parse(id).ok()?).ok());
     Ok(match message {
         None => DELETED_CONTENT,
-        Some(message) if message.text().matches(&entry.content_hash) => UNAVAILABLE_CONTENT,
+        Some(message) if message.text().hex() == entry.content_hash => UNAVAILABLE_CONTENT,
         Some(_) => SUPERSEDED_CONTENT,
     }
     .to_owned())
@@ -316,7 +317,7 @@ pub(crate) fn decode_context_record(database: &Database, chat: &Chat, record: &V
         overflow_retry: record.overflow_retry,
         resent: false,
         request_type: record.request_type,
-        skipped_turn_id: record.skipped_turn_id,
+        skipped_turn_id: record.skipped_turn_id.and_then(|id| Uuid::try_parse(&id).ok()),
         time_created: record.time_created,
     }))
 }
@@ -350,9 +351,9 @@ mod tests {
         snapshot.plan.rejected = vec![EvictionRun::new(&[], EvictionPolicy::Budget, EvictionStrategy::Priority)];
         snapshot.measured_count = Some(Estimate::measured(42, Method::TokenCount));
         let message = ModelMessage::new(&chat, &config);
-        let id = message.id.clone();
-        chat.register_turn(Turn::new(Message::Model(message)));
-        chat.keep_snapshot(&id, snapshot);
+        let id = message.id;
+        chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+        chat.keep_snapshot(id, snapshot);
         let path = dir.join("chat.db");
         chat.save(&path).unwrap();
         let database = Database::open(&path).unwrap().unwrap();
@@ -360,7 +361,7 @@ mod tests {
         let text: String = connection.query_row("SELECT data FROM record", [], |row| row.get(0)).unwrap();
         let record: ContextRecord = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_string(&record).unwrap(), text);
-        assert_eq!(database.record(&id).unwrap(), Some(serde_json::from_str(&text).unwrap()));
+        assert_eq!(database.record(id).unwrap(), Some(serde_json::from_str(&text).unwrap()));
         let blob = database.text(&record.inputs_hash).unwrap().unwrap();
         let inputs: SerializationInputs = serde_json::from_str(&blob).unwrap();
         assert_eq!(serde_json::to_string(&inputs).unwrap(), blob);

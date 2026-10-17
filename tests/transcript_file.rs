@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
-use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Role, State, Timestamp, Turn};
+use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Role, SWIPE_LIMIT, State, Timestamp, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::transcript::{self, Format, Include, Part};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::bundle::ts;
 use crate::scratch;
@@ -24,25 +25,25 @@ fn said(role: Role, name: &str, content: &str, second: &str) -> Message {
 fn replied(chat: &Chat, content: &str, reasoning: &str, second: &str, reply: Option<&str>) -> Message {
     let mut message = ModelMessage::new(chat, &Config::default());
     message.content = Arc::new(content.into());
-    message.reasoning = reasoning.to_owned();
-    (message.provider, message.model) = (Some("openrouter".to_owned()), Some("m-1".to_owned()));
+    message.reasoning = Arc::new(reasoning.into());
+    (message.provider, message.model) = (Some("openrouter".into()), Some("m-1".into()));
     (message.time_created, message.reply_received_time) = (at(second), reply.map(at));
     if reply.is_some() {
         (message.completion_tokens, message.reasoning_tokens) = (10, 5);
         (message.content_duration, message.reasoning_duration) = (1.0, 0.25);
         message.finish_reason = Some("stop".to_owned());
     }
-    Message::Model(message)
+    Message::Model(Box::new(message))
 }
 
-fn add(chat: &mut Chat, messages: Vec<Message>, active: usize, enabled: bool) -> String {
+fn add(chat: &mut Chat, messages: Vec<Message>, active: u16, enabled: bool) -> Uuid {
     let mut messages = messages.into_iter();
     let mut turn = Turn::new(messages.next().unwrap());
     for message in messages {
         turn.append_item(message);
     }
     (turn.active_message, turn.enabled) = (Some(active), enabled);
-    let id = turn.id.clone();
+    let id = turn.id;
     chat.register_turn(turn);
     id
 }
@@ -191,6 +192,14 @@ fn a_sillytavern_export_imports_back_to_the_chat_it_was_written_from() {
         "all but gen_finished, which is not read, so the durations it carries stay behind"
     );
     assert_eq!((imported.path().len(), imported.turns.len()), (6, 6), "one turn per message, chained in order");
+}
+
+#[test]
+fn an_entry_with_more_swipes_than_a_turn_holds_is_not_a_transcript() {
+    let header = json!({"user_name": "Mike", "character_name": "Nyx"});
+    let file = |swipes: usize| format!("{header}\n{}\n", json!({"mes": "Hi.", "swipes": vec!["Hi."; swipes]}));
+    assert_eq!(transcript::read(&file(SWIPE_LIMIT)).map(|read| read.len()), Some(1));
+    assert!(transcript::read(&file(SWIPE_LIMIT + 1)).is_none());
 }
 
 #[test]

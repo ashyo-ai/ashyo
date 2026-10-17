@@ -115,6 +115,9 @@ fn an_item_file_is_refused_for_anything_its_export_would_not_write() {
         assert_eq!(refusal(file), format!("Unknown key \"{key}\" in this connection preset."));
     }
     assert_eq!(refusal(json!({"kind": "system_prompt", "name": "  "})), "Name is required.");
+    let greetings = vec!["Hi."; 65_536];
+    let character = json!({"kind": "character", "name": "Nyx", "description": "", "greetings": greetings});
+    assert_eq!(refusal(character), "Greetings can hold at most 65535 entries.");
     assert_eq!(
         refusal(json!({"kind": "chat_completions_sampler_preset", "name": "Hot", "temperature": 5})),
         "Temperature must be between 0.0 and 2.0."

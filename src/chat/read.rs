@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use super::{
     Error, Overrides, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, State,
@@ -71,6 +72,10 @@ fn string(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
 
+fn leaf(value: &Value) -> Option<Uuid> {
+    super::database::uuid(value.as_str()?).ok().map(Uuid::from_bytes)
+}
+
 fn overrides(value: &Value) -> Option<Overrides> {
     value.as_object().cloned()
 }
@@ -113,7 +118,7 @@ fn tree_view(value: &Value) -> Option<TreeViewKind> {
 fn state(value: &Value) -> Result<State> {
     let object = Object::new(value, "state".to_owned(), &[&["kind"], SETTINGS_KEYS, &["leaf", "tree_view"]])?;
     object.kind("state")?;
-    let leaf = object.optional("leaf", string)?;
+    let leaf = object.optional("leaf", leaf)?;
     let tree_view = object.optional("tree_view", tree_view)?.unwrap_or_default();
     Ok(State { leaf, tree_view, ..settings(&object)? })
 }

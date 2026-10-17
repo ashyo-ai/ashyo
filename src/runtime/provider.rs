@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use log::{Level, debug, log, warn};
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
-use crate::chat::{self, Chat, Message};
+use crate::chat::{self, Chat, Message, token_count};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
     Calibration, Collector, Estimate, Estimator, Method, Overhead, ParityDeltas, Plan, ProviderCounts, RequestType,
@@ -69,8 +70,8 @@ pub(crate) fn counted<T, E: std::error::Error + 'static>(result: Result<T, E>, w
     result.inspect_err(|error| degraded(error, what, "fell back a rung")).ok()
 }
 
-pub(crate) fn stored_count(count: i64) -> u64 {
-    u64::try_from(count).unwrap_or(0)
+pub(crate) fn stored_count(count: i64) -> u32 {
+    u64::try_from(count).map_or(0, token_count)
 }
 
 pub struct Connection<'a> {
@@ -78,7 +79,7 @@ pub struct Connection<'a> {
     pub(crate) chat: Chat,
     pub(crate) config: Config,
     pub(crate) key: ProviderKey,
-    stamps: RefCell<HashMap<(String, String), (u64, String)>>,
+    stamps: RefCell<HashMap<(Uuid, Uuid), (u32, chat::Hash)>>,
     urls: RefCell<HashMap<EndpointIntent, Option<String>>>,
 }
 
@@ -99,8 +100,8 @@ impl<'a> Connection<'a> {
         self.key.adapter()
     }
 
-    pub(super) fn stamped(&self) -> HashSet<String> {
-        self.stamps.borrow().keys().map(|(turn, _)| turn.clone()).collect()
+    pub(super) fn stamped(&self) -> HashSet<Uuid> {
+        self.stamps.borrow().keys().map(|&(turn, _)| turn).collect()
     }
 
     pub(crate) fn url(&self, intent: EndpointIntent) -> Result<Option<String>> {
@@ -169,7 +170,7 @@ impl<'a> Connection<'a> {
         &self,
         chat: &Chat,
         request_type: RequestType,
-        source_turn: Option<&str>,
+        source_turn: Option<Uuid>,
         prompt: Option<&str>,
         overflow_retry: bool,
     ) -> Result<Snapshot> {
@@ -200,7 +201,7 @@ impl<'a> Connection<'a> {
         &self,
         chat: &Chat,
         request_type: RequestType,
-        source_turn: Option<&str>,
+        source_turn: Option<Uuid>,
         prompt: Option<&str>,
         overflow_retry: bool,
     ) -> Result<(Request, Snapshot)> {
@@ -214,7 +215,7 @@ impl<'a> Connection<'a> {
         chat: &Chat,
         error: &transport::Error,
         snapshot: &Snapshot,
-        source_turn: Option<&str>,
+        source_turn: Option<Uuid>,
     ) -> Result<Option<(Request, Snapshot)>> {
         let replanned = snapshot.overflow_retry.is_some();
         match self.adapter().recover(self, error, snapshot) {
@@ -282,7 +283,7 @@ impl<'a> Connection<'a> {
     pub(crate) fn resolve_content_tokens(&self, item: &Candidate) -> Option<i64> {
         let message = item.source_message.as_ref()?;
         if let Some(count) = stamped_content_tokens(message) {
-            return i64::try_from(count).ok();
+            return Some(i64::from(count));
         }
         let count = self.adapter().count_content_tokens(self, message.content())?;
         self.stamp(item, message, count);
@@ -290,9 +291,9 @@ impl<'a> Connection<'a> {
     }
 
     fn stamp(&self, item: &Candidate, message: &Message, count: i64) {
-        if let Some(turn) = &item.parent_id {
-            let stamp = (stored_count(count), message.text().hex());
-            self.stamps.borrow_mut().insert((turn.clone(), message.id().to_owned()), stamp);
+        if let Some(turn) = item.parent_id.as_deref().and_then(|id| Uuid::try_parse(id).ok()) {
+            let stamp = (stored_count(count), message.text().hash());
+            self.stamps.borrow_mut().insert((turn, message.id()), stamp);
         }
     }
 }
@@ -312,7 +313,7 @@ impl ProviderCounts for Connection<'_> {
 
     fn store_count(&self, item: &Candidate, count: i64) {
         if let Some(message) = &item.source_message
-            && stamped_content_tokens(message).and_then(|stored| i64::try_from(stored).ok()) != Some(count)
+            && stamped_content_tokens(message).map(i64::from) != Some(count)
         {
             self.stamp(item, message, count);
         }
@@ -365,7 +366,7 @@ impl Runtime {
         Connection::new(self, &chat, &config)
     }
 
-    pub(super) fn stamp_content_tokens(&self, chat_id: &str, message_id: &str, tokens: u64, hash: String) -> bool {
+    pub(super) fn stamp_content_tokens(&self, chat_id: &str, message_id: Uuid, tokens: u32, hash: chat::Hash) -> bool {
         self.lock().open_chat(chat_id).is_some_and(|chat| chat.stamp_message(message_id, tokens, hash))
     }
 

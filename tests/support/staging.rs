@@ -11,6 +11,7 @@ use ashyo::provider::openrouter;
 use ashyo::runtime::{Runtime, StreamEvent};
 use ashyo::settings_patch;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::json::map;
 use crate::transcript;
@@ -103,15 +104,15 @@ pub fn set_connection(runtime: &Runtime, id: &str, values: Value) {
     runtime.update_chat_settings(id, &patch).unwrap();
 }
 
-pub fn add_turn(runtime: &Runtime, id: &str, message: impl FnOnce(&Chat) -> Message) -> String {
+pub fn add_turn(runtime: &Runtime, id: &str, message: impl FnOnce(&Chat) -> Message) -> Uuid {
     runtime.with_chat(id, |chat| transcript::add_turn(chat, message)).unwrap()
 }
 
-pub fn add_user_turn(runtime: &Runtime, id: &str, content: &str) -> String {
+pub fn add_user_turn(runtime: &Runtime, id: &str, content: &str) -> Uuid {
     runtime.with_chat(id, |chat| transcript::add_user_turn(chat, content)).unwrap()
 }
 
-pub fn add_model_turn(runtime: &Runtime, id: &str, content: &str) -> String {
+pub fn add_model_turn(runtime: &Runtime, id: &str, content: &str) -> Uuid {
     runtime.with_chat(id, |chat| transcript::add_model_turn(chat, content)).unwrap()
 }
 

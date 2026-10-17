@@ -1,7 +1,8 @@
 use log::debug;
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
-use super::{Chat, Error, HumanMessage, Message, Overrides, Result, Role, State, Turn};
+use super::{Chat, Error, HumanMessage, Message, Overrides, Result, Role, SWIPE_LIMIT, State, Turn};
 use crate::config::node::{DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
@@ -644,11 +645,11 @@ impl Chat {
         Ok(strings)
     }
 
-    fn greeting_path(&self) -> Option<String> {
+    fn greeting_path(&self) -> Option<Uuid> {
         let greeting =
             |message: &Message| matches!(message, Message::Human(message) if message.role == Role::Assistant);
         match self.path().as_slice() {
-            [turn] if self.path_read() && turn.alternates.iter().all(greeting) => self.state.leaf.clone(),
+            [turn] if self.path_read() && turn.alternates.iter().all(greeting) => self.state.leaf,
             _ => None,
         }
     }
@@ -662,7 +663,7 @@ impl Chat {
                 && let Some(greeting) = self.greeting_path()
             {
                 self.drop_leaf();
-                self.drop_greeting(&greeting)?;
+                self.drop_greeting(greeting)?;
             }
             if self.path_read() && self.path().is_empty() {
                 self.insert_selected_character_greetings(config)?;
@@ -673,31 +674,44 @@ impl Chat {
     }
 
     pub fn restart(&mut self, config: &Config) -> Result<()> {
+        let seeded = self.greetings_turn(config)?;
         self.switch_leaf(None)?;
-        self.insert_selected_character_greetings(config)
+        if let Some(turn) = seeded {
+            self.register_turn(turn);
+        }
+        Ok(())
     }
 
     pub(crate) fn insert_selected_character_greetings(&mut self, config: &Config) -> Result<()> {
+        if let Some(turn) = self.greetings_turn(config)? {
+            self.register_turn(turn);
+        }
+        Ok(())
+    }
+
+    fn greetings_turn(&self, config: &Config) -> Result<Option<Turn>> {
         let character = self.character(config)?;
         let persona = self.state.speaker(config, Kind::Persona);
         let speaker = self.state.speaker(config, Kind::Character);
         let template = self.context_template(config)?;
         let seeded = character.greetings.iter().filter(|greeting| greeting.enabled && !is_blank(&greeting.text));
+        if seeded.clone().count() > SWIPE_LIMIT {
+            return Err(Error::SwipesFull);
+        }
         let mut messages = seeded.map(|greeting| {
             let text = expand_participant_names(&greeting.text, &persona, &speaker);
             let content = apply_context_formatting(template, &text, false);
             Message::Human(HumanMessage::with_participant(Role::Assistant, speaker.clone(), content))
         });
         let Some(first) = messages.next() else {
-            return Ok(());
+            return Ok(None);
         };
         let mut turn = Turn::new(first);
         for message in messages {
             turn.append_item(message);
         }
         turn.active_message = Some(0);
-        self.register_turn(turn);
-        Ok(())
+        Ok(Some(turn))
     }
 
     pub fn save_preset(&mut self, config: &mut Config, kind: Kind) -> Result<()> {

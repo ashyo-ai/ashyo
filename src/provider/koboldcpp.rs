@@ -263,10 +263,10 @@ impl Adapter for Koboldcpp {
         &self,
         connection: &Connection,
         message: &mut ModelMessage,
-        _reasoning_tokens_base: u64,
+        _reasoning_tokens_base: u32,
         _snapshot: &Snapshot,
     ) -> Result<()> {
-        let count = |text: &str| -> Result<u64> { Ok(stored_count(token_count(connection, text)?.unwrap_or(0))) };
+        let count = |text: &str| -> Result<u32> { Ok(stored_count(token_count(connection, text)?.unwrap_or(0))) };
         if !message.content.is_empty() {
             message.completion_tokens = count(&message.content)?;
         }

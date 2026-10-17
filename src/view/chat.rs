@@ -1,9 +1,10 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
+
+use uuid::Uuid;
 
 use crate::chat::{self, Branched, Chat, Message, Role, Text, Timestamp, TreeViewKind, Turn, authored};
 use crate::config::Config;
-use crate::context::hash_context_content;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatView {
@@ -38,7 +39,7 @@ pub struct TreeView {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeTurnView {
-    pub id: String,
+    pub id: Uuid,
     pub parent: Option<usize>,
     pub shares: Option<TreeLink>,
     pub role: Option<Role>,
@@ -46,8 +47,8 @@ pub struct TreeTurnView {
     pub label: Option<String>,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
-    pub active_message: Option<usize>,
-    pub message_count: usize,
+    pub active_message: Option<u16>,
+    pub message_count: u16,
     pub provider: Option<usize>,
     pub model: Option<usize>,
 }
@@ -66,57 +67,53 @@ pub struct ContextUsage {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnView {
-    pub id: String,
-    pub was: Option<String>,
-    pub index: usize,
+    pub id: Uuid,
+    pub was: Option<Uuid>,
+    pub index: u32,
     pub enabled: bool,
-    pub active_message: Option<usize>,
-    pub message_count: usize,
+    pub active_message: Option<u16>,
+    pub message_count: u16,
     pub message: Option<MessageView>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BranchView {
     pub from: usize,
-    pub copies: Vec<(String, TurnView)>,
+    pub copies: Vec<(Uuid, TurnView)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GreetingChange {
-    pub removed: Option<String>,
+    pub removed: Option<Uuid>,
     pub seeded: Option<TurnView>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageView {
-    pub id: String,
+    pub id: Uuid,
     pub role: Role,
-    pub participant: String,
+    pub participant: Arc<str>,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
     pub content: Arc<Text>,
-    pub content_tokens: Option<u64>,
+    pub content_tokens: Option<u32>,
     pub generated: bool,
     pub model: Option<ModelView>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelView {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub reasoning: String,
-    pub completion_tokens: Option<u64>,
-    pub reasoning_tokens: Option<u64>,
+    pub provider: Option<Arc<str>>,
+    pub model: Option<Arc<str>>,
+    pub reasoning: Arc<Text>,
+    pub completion_tokens: Option<u32>,
+    pub reasoning_tokens: Option<u32>,
     pub content_duration: f64,
     pub reasoning_duration: f64,
     pub reply_received_time: Option<Timestamp>,
 }
 
-fn count_current(hash: Option<&str>, text: &str) -> bool {
-    hash.is_none_or(|hash| hash == hash_context_content(text))
-}
-
-fn current(count: Option<u64>, current: bool) -> Option<u64> {
+fn current(count: Option<u32>, current: bool) -> Option<u32> {
     count.filter(|_| current)
 }
 
@@ -127,13 +124,16 @@ impl MessageView {
         let model = match message {
             Message::Human(_) => None,
             Message::Model(message) => {
-                let hash = message.reasoning_hash.as_deref();
+                let stored = message.reasoning_hash;
                 Some(ModelView {
                     provider: message.provider.clone(),
                     model: message.model.clone(),
-                    reasoning: message.reasoning.clone(),
+                    reasoning: Arc::clone(&message.reasoning),
                     completion_tokens: current(Some(message.completion_tokens), content_current),
-                    reasoning_tokens: current(Some(message.reasoning_tokens), count_current(hash, &message.reasoning)),
+                    reasoning_tokens: current(
+                        Some(message.reasoning_tokens),
+                        stored.is_none_or(|stored| message.reasoning.matches(&stored)),
+                    ),
                     content_duration: message.content_duration,
                     reasoning_duration: message.reasoning_duration,
                     reply_received_time: message.reply_received_time,
@@ -141,16 +141,16 @@ impl MessageView {
             }
         };
         let (id, role, participant, time_created, time_modified) = authored!(message, message => (
-            &message.id,
+            message.id,
             message.role,
             &message.participant,
             message.time_created,
             message.time_modified,
         ));
         MessageView {
-            id: id.clone(),
+            id,
             role,
-            participant: participant.clone(),
+            participant: Arc::clone(participant),
             time_created,
             time_modified,
             content: Arc::clone(message.text()),
@@ -164,12 +164,12 @@ impl MessageView {
 impl TurnView {
     pub(crate) fn new(turn: &Turn, index: usize) -> TurnView {
         TurnView {
-            id: turn.id.clone(),
+            id: turn.id,
             was: None,
-            index,
+            index: u32::try_from(index).unwrap_or(u32::MAX),
             enabled: turn.enabled,
             active_message: turn.active_message,
-            message_count: turn.item_count(),
+            message_count: turn.message_count(),
             message: turn.active().map(MessageView::new),
         }
     }
@@ -183,7 +183,7 @@ impl BranchView {
             .map(|(at, (original, copy))| {
                 let placed = (from + at).checked_sub(above).and_then(|at| path.get(at).copied());
                 let placed = placed.filter(|turn| turn.id == copy);
-                Ok((original, TurnView::new(placed.map_or_else(|| chat.find_turn(&copy), Ok)?, from + at)))
+                Ok((original, TurnView::new(placed.map_or_else(|| chat.find_turn(copy), Ok)?, from + at)))
             })
             .collect::<chat::Result<_>>()?;
         Ok(BranchView { from, copies })
@@ -213,7 +213,7 @@ impl ChatView {
 }
 
 impl LoadView {
-    pub(crate) fn new(chat: &Chat, top: Option<&str>) -> LoadView {
+    pub(crate) fn new(chat: &Chat, top: Option<Uuid>) -> LoadView {
         let above = chat.above();
         let end = match top {
             Some(top) => chat.position(top).unwrap_or(above),
@@ -230,23 +230,23 @@ fn ends(link: TreeLink) -> (usize, usize) {
     (link.first.unwrap_or(NOWHERE), link.last.unwrap_or(NOWHERE))
 }
 
-fn named(names: &mut Vec<String>, name: Option<&String>) -> Option<usize> {
+fn named(names: &mut Vec<String>, name: Option<&Arc<str>>) -> Option<usize> {
     let name = name?;
-    Some(names.iter().position(|known| known == name).unwrap_or_else(|| {
-        names.push(name.clone());
+    Some(names.iter().position(|known| **known == **name).unwrap_or_else(|| {
+        names.push(name.to_string());
         names.len() - 1
     }))
 }
 
 impl TreeView {
     pub(crate) fn new(chat: &Chat) -> TreeView {
-        let at = chat.at();
+        let at = chat.placed_indexes();
         let order = written(chat, &at);
         let mut placed = vec![0; chat.turns.len()];
         for (position, &index) in order.iter().enumerate() {
             placed[index] = position;
         }
-        let find = |id: &str| at.get(id).map(|&index| placed[index]);
+        let find = |id: Uuid| at(id).map(|index| placed[index]);
         let mut names = Vec::new();
         let empty = Arc::new(Text::default());
         let turns = (order.iter().map(|&index| &chat.turns[index]))
@@ -258,17 +258,18 @@ impl TreeView {
                     _ => (None, None),
                 };
                 TreeTurnView {
-                    id: turn.id.clone(),
-                    parent: turn.parent.as_deref().and_then(find),
-                    shares: (turn.shares.as_ref())
-                        .map(|stretch| TreeLink { first: find(&stretch.first), last: find(&stretch.last) }),
+                    id: turn.id,
+                    parent: turn.parent.and_then(find),
+                    shares: turn
+                        .shares
+                        .map(|stretch| TreeLink { first: find(stretch.first), last: find(stretch.last) }),
                     role: message.map(Message::role),
                     content: Arc::clone(message.map_or(&empty, |message| authored!(message, m => &m.content))),
                     label: turn.label.clone(),
                     time_created: times.map_or(turn.time_created, |(created, _)| created),
                     time_modified: times.and_then(|(_, modified)| modified),
                     active_message: turn.active_message,
-                    message_count: turn.item_count(),
+                    message_count: turn.message_count(),
                     provider: named(&mut names, provider),
                     model: named(&mut names, model),
                 }
@@ -287,12 +288,12 @@ impl TreeView {
     }
 }
 
-fn written(chat: &Chat, at: &HashMap<String, usize>) -> Vec<usize> {
+fn written(chat: &Chat, at: &impl Fn(Uuid) -> Option<usize>) -> Vec<usize> {
     let mut children = vec![Vec::new(); chat.turns.len()];
     let mut roots = Vec::new();
     for (index, turn) in chat.turns.iter().enumerate() {
-        match turn.parent.as_deref().and_then(|parent| at.get(parent)) {
-            Some(&parent) => children[parent].push(index),
+        match turn.parent.and_then(at) {
+            Some(parent) => children[parent].push(index),
             None => roots.push(index),
         }
     }

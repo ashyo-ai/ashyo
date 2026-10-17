@@ -9,27 +9,38 @@ use ashyo::chat::{
 };
 use ashyo::runtime::Paths;
 use serde_json::Map;
+use uuid::Uuid;
 
-pub fn uuid(name: &str) -> String {
+pub fn uuid(name: &str) -> Uuid {
     let hex: String = name.bytes().map(|byte| format!("{byte:02x}")).collect();
     assert!(hex.len() <= 20, "{name} is too long for an id");
     let hex = format!("{hex:0<20}");
-    format!("{}-0000-4000-8000-{}", &hex[..8], &hex[8..])
+    Uuid::parse_str(&format!("{}-0000-4000-8000-{}", &hex[..8], &hex[8..])).unwrap()
 }
 
-pub fn uuids(names: &[&str]) -> Vec<String> {
+pub fn name(id: Uuid) -> String {
+    let bytes = id.as_bytes();
+    let named = bytes[..4].iter().chain(&bytes[10..]).copied().take_while(|&byte| byte != 0).collect();
+    String::from_utf8(named).unwrap_or_else(|_| id.to_string())
+}
+
+pub fn uuids(names: &[&str]) -> Vec<Uuid> {
     names.iter().map(|name| uuid(name)).collect()
 }
 
+pub fn shared(turns: Vec<Turn>) -> Vec<Arc<Turn>> {
+    turns.into_iter().map(Arc::new).collect()
+}
+
 pub fn ts(text: &str) -> Timestamp {
-    Timestamp(text.parse().unwrap())
+    Timestamp::from_jiff(text.parse::<jiff::Timestamp>().unwrap()).unwrap()
 }
 
 pub fn human(id: &str, role: Role, participant: &str) -> HumanMessage {
     HumanMessage {
-        id: id.to_owned(),
+        id: uuid(id),
         role,
-        participant: participant.to_owned(),
+        participant: participant.into(),
         time_created: ts("2026-08-02T10:00:00.000000Z"),
         time_modified: None,
         content: Arc::new(format!("{id} says hi").into()),
@@ -49,17 +60,17 @@ pub fn user(id: &str) -> Message {
 
 pub fn model(id: &str, content_duration: f64, reasoning_duration: f64) -> ModelMessage {
     ModelMessage {
-        id: id.to_owned(),
+        id: uuid(id),
         role: Role::Assistant,
-        participant: "Assistant".to_owned(),
+        participant: "Assistant".into(),
         time_created: ts("2026-08-02T10:00:00.000000Z"),
         time_modified: None,
         content: Arc::new(format!("{id} says hi").into()),
         content_tokens: None,
         content_hash: None,
-        provider: Some("koboldcpp".to_owned()),
+        provider: Some("koboldcpp".into()),
         model: None,
-        reasoning: "hmm".to_owned(),
+        reasoning: Arc::new("hmm".into()),
         completion_tokens: 0,
         reasoning_tokens: 0,
         reasoning_hash: None,
@@ -72,12 +83,12 @@ pub fn model(id: &str, content_duration: f64, reasoning_duration: f64) -> ModelM
 }
 
 pub fn generated(id: &str, content_duration: f64, reasoning_duration: f64) -> Message {
-    Message::Model(model(id, content_duration, reasoning_duration))
+    Message::Model(Box::new(model(id, content_duration, reasoning_duration)))
 }
 
-pub fn turn(id: &str, alternates: Vec<Message>, active: usize) -> Turn {
+pub fn turn(id: &str, alternates: Vec<Message>, active: u16) -> Turn {
     Turn {
-        id: id.to_owned(),
+        id: uuid(id),
         parent: None,
         label: None,
         enabled: true,
@@ -91,8 +102,8 @@ pub fn turn(id: &str, alternates: Vec<Message>, active: usize) -> Turn {
 }
 
 pub fn user_turn(name: &str, messages: &[&str]) -> Turn {
-    let user = |name: &&str| Message::Human(HumanMessage { id: uuid(name), ..human(name, Role::User, "User") });
-    turn(&uuid(name), messages.iter().map(user).collect(), 0)
+    let user = |name: &&str| Message::Human(human(name, Role::User, "User"));
+    turn(name, messages.iter().map(user).collect(), 0)
 }
 
 pub fn selection() -> Selection {

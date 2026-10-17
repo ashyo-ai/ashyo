@@ -4,6 +4,7 @@ use std::ops::Range;
 use ashyo::config::{ColorScheme, Ui};
 use ashyo::runtime::Direction;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use uuid::Uuid;
 
 use super::app::{App, Focus, MessageMenu, Selection};
 use super::chat::{Blocks, Chat, Content, Key, Look, Match, MessageAction, Page, Row, Rows};
@@ -198,7 +199,7 @@ impl App {
         if !kept {
             self.selection = Selection::default();
         }
-        view.anchor = blocks.list().get(at).map(|block| (block.key.clone(), row));
+        view.anchor = blocks.list().get(at).map(|block| (block.key, row));
         view.top = match view.anchor {
             Some(_) if !view.pinned => blocks.start(at) + row,
             _ => blocks.total().saturating_sub(visible),
@@ -212,7 +213,7 @@ impl App {
         let mut top = None;
         if let Some(chat) = &self.chat {
             let look = self.look();
-            let edited = chat.edit.as_ref().and_then(|edit| chat.place(&edit.turn)).map(|turn| (turn, true));
+            let edited = chat.edit.as_ref().and_then(|edit| chat.place(edit.turn)).map(|turn| (turn, true));
             let marked = chat.marked().map(|turn| (turn, false));
             for (turn, edited) in edited.into_iter().chain(marked) {
                 let Some(at) = chat.block_at(&blocks, turn) else {
@@ -256,7 +257,7 @@ impl App {
             notes: chat.notes.len(),
             blocks: view.blocks.version(),
             visible,
-            place: (view.anchor.clone(), view.top, view.pinned),
+            place: (view.anchor, view.top, view.pinned),
             width: look.width,
             page: look.page,
             focused: look.focused,
@@ -296,8 +297,8 @@ impl App {
                     line.insert((at, said, found))
                 }
             };
-            let here = current
-                .is_some_and(|(_, message, line)| *line == at.1 && chat.message_id(block) == Some(message.as_str()));
+            let here =
+                current.is_some_and(|(_, message, line)| *line == at.1 && chat.message_id(block) == Some(*message));
             let lit = lit(content, said, found, here);
             drawn.push((spot, row, lit));
         }
@@ -346,7 +347,7 @@ impl App {
             first = Some((at, row));
         }
         blocks.settle();
-        self.transcript.anchor = first.map(|(at, row)| (blocks.list()[at].key.clone(), row));
+        self.transcript.anchor = first.map(|(at, row)| (blocks.list()[at].key, row));
         self.transcript.top = first.map_or(0, |(at, row)| blocks.start(at) + row);
         self.transcript.blocks = blocks;
         shown.truncate(visible);
@@ -370,7 +371,7 @@ impl App {
             return;
         };
         let line = *line;
-        let place = |chat: &Chat| chat.block_at(&self.transcript.blocks, chat.place(turn)?);
+        let place = |chat: &Chat| chat.block_at(&self.transcript.blocks, chat.place(*turn)?);
         let Some(at) = self.chat.as_ref().and_then(place) else {
             return;
         };
@@ -428,7 +429,7 @@ impl App {
         let view = &mut self.transcript;
         view.top = offset.min(last);
         view.pinned = view.top >= last;
-        view.anchor = blocks.locate(view.top).map(|(at, row)| (blocks.list()[at].key.clone(), row));
+        view.anchor = blocks.locate(view.top).map(|(at, row)| (blocks.list()[at].key, row));
         view.blocks = blocks;
     }
 
@@ -644,11 +645,11 @@ impl App {
         self.place_match();
     }
 
-    pub fn docked_actions(&self, turns: &[String]) -> Vec<MessageAction> {
+    pub fn docked_actions(&self, turns: &[Uuid]) -> Vec<MessageAction> {
         (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.actions(turns))
     }
 
-    fn action_labels(&self, turns: &[String]) -> Vec<String> {
+    fn action_labels(&self, turns: &[Uuid]) -> Vec<String> {
         self.docked_actions(turns).iter().map(|action| action.label().to_owned()).collect()
     }
 
@@ -677,7 +678,7 @@ impl App {
         }
     }
 
-    fn selected(&self) -> Vec<String> {
+    fn selected(&self) -> Vec<Uuid> {
         self.chat.as_ref().map_or_else(Vec::new, Chat::selected)
     }
 
@@ -693,7 +694,7 @@ impl App {
         self.confirm_deletion(self.selected(), MessageAction::Delete, None);
     }
 
-    fn confirm_deletion(&mut self, turns: Vec<String>, action: MessageAction, back: Option<usize>) {
+    fn confirm_deletion(&mut self, turns: Vec<Uuid>, action: MessageAction, back: Option<usize>) {
         if let Some(deletion) = self.chat.as_ref().and_then(|chat| chat.deletion(&turns, action)) {
             let title = match turns.len() {
                 1 => "Delete?".to_owned(),
@@ -732,7 +733,7 @@ impl App {
         }
     }
 
-    fn run_action(&mut self, turns: Vec<String>, action: MessageAction, index: usize) {
+    fn run_action(&mut self, turns: Vec<Uuid>, action: MessageAction, index: usize) {
         if matches!(action, MessageAction::Delete | MessageAction::DeleteSwipe) {
             return self.confirm_deletion(turns, action, Some(index));
         }

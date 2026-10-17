@@ -134,7 +134,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     let StreamEvent::Opened { view, .. } = awaited(&events, |event| matches!(event, StreamEvent::Opened { .. })) else {
         unreachable!()
     };
-    let indices: Vec<usize> = view.turns.iter().map(|turn| turn.index).collect();
+    let indices: Vec<usize> = view.turns.iter().map(|turn| turn.index as usize).collect();
     assert_eq!(
         (indices, view.above, view.loading),
         (vec![count - 2, count - 1], count - 2, Some(Loading::Path(2, count))),
@@ -149,8 +149,8 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     let exported =
         runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &path.with_extension("txt"));
     assert!(matches!(exported, Err(Error::Chat(chat::Error::StillLoading))), "no export until it is in: {exported:?}");
-    let message = runtime.with_chat(&id, |chat| chat.turns[0].alternates[0].id().to_owned()).unwrap();
-    let itemized = runtime.read_message_itemization(&id, &message).map(|_| ());
+    let message = runtime.with_chat(&id, |chat| chat.turns[0].alternates[0].id()).unwrap();
+    let itemized = runtime.read_message_itemization(&id, message).map(|_| ());
     assert!(matches!(itemized, Err(Error::Chat(chat::Error::StillLoading))), "nor Itemization: {itemized:?}");
     runtime.close_chat(&id).unwrap();
     runtime.load_rest(&id, opening, reader).unwrap();
@@ -179,8 +179,8 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     let connection = rusqlite::Connection::open(&path).unwrap();
     connection.execute("UPDATE turn SET active = 0 WHERE seq = 0", []).unwrap();
     drop(connection);
-    let fork = runtime.open_chat(&id).unwrap().turns[count - 2].id.clone();
-    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(&fork))).unwrap();
+    let fork = runtime.open_chat(&id).unwrap().turns[count - 2].id;
+    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(fork))).unwrap();
     runtime.close_chat(&id).unwrap();
     runtime.flush();
     let connection = rusqlite::Connection::open(&path).unwrap();
@@ -199,10 +199,10 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     let said = |text: &str| runtime.add_message(&id, chat::Role::User, text).unwrap().id;
     let root = said("First.");
     said("Second.");
-    let leaf = runtime.with_chat(&id, |chat| chat.leaf().unwrap().to_owned()).unwrap();
-    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(&root))).unwrap();
+    let leaf = runtime.with_chat(&id, |chat| chat.leaf().unwrap()).unwrap();
+    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(root))).unwrap();
     let aside = said("Aside.");
-    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(&leaf))).unwrap();
+    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(leaf))).unwrap();
     runtime.close_chat(&id).unwrap();
     assert!(runtime.flush().is_empty());
     let path = runtime.catalog_entry(&id).unwrap().path;
@@ -213,8 +213,8 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (opening, reader) = rest.expect("a branch to read");
     let refused = |result: super::Result<()>| matches!(result, Err(Error::Chat(chat::Error::StillLoading)));
-    assert!(refused(runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(&root)))), "no branch switch");
-    assert!(refused(runtime.read_message_itemization(&id, "none").map(drop)), "no Itemization");
+    assert!(refused(runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(root)))), "no branch switch");
+    assert!(refused(runtime.read_message_itemization(&id, uuid::Uuid::nil()).map(drop)), "no Itemization");
     let text = path.with_extension("txt");
     assert!(runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &text).is_ok(), "an export");
     said("During.");
@@ -228,8 +228,7 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     runtime.close_chat(&id).unwrap();
     assert!(runtime.flush().is_empty());
     let connection = rusqlite::Connection::open(&path).unwrap();
-    let turn = uuid::Uuid::parse_str(&aside).unwrap();
-    connection.execute("UPDATE turn SET active = 9 WHERE id = ?1", [&turn.as_bytes()[..]]).unwrap();
+    connection.execute("UPDATE turn SET active = 9 WHERE id = ?1", [&aside.as_bytes()[..]]).unwrap();
     drop(connection);
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (opening, reader) = rest.expect("a branch to read");
@@ -253,12 +252,12 @@ fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_u
     let turn = runtime.add_message(&id, chat::Role::Assistant, "Second.").unwrap().id;
     runtime.add_message(&id, chat::Role::User, "Third.").unwrap();
     runtime.branch(&id, &super::Branching::Delete(vec![first])).unwrap();
-    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(&turn))).unwrap();
+    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(turn))).unwrap();
     runtime.close_chat(&id).unwrap();
     assert!(runtime.flush().is_empty());
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (_opening, _reader) = rest.expect("a branch to read");
-    let swipe = runtime.prepare_chat_swipe(&id, &turn).map(drop);
+    let swipe = runtime.prepare_chat_swipe(&id, turn).map(drop);
     assert!(matches!(swipe, Err(Error::Chat(chat::Error::StillLoading))), "{swipe:?}");
     assert!(!runtime.with_chat(&id, |chat| chat.streaming).unwrap(), "nothing claimed");
 }
@@ -359,7 +358,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     );
     runtime.sweep_open_chats();
     assert_eq!((count(records), count(free)), (1, 0), "its sweep returns the free pages and skips the scan");
-    runtime.edit_message(&id, &hello.0, &hello.1, "Goodbye.").unwrap();
+    runtime.edit_message(&id, hello.0, hello.1, "Goodbye.").unwrap();
     assert!(runtime.flush().is_empty());
     assert!(marked(), "an edit of a saved message marks the chat");
     runtime.sweep_open_chats();
@@ -367,7 +366,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     stale();
     runtime.sweep_open_chats();
     assert_eq!(count(records), 1, "not again until it is written");
-    runtime.edit_message(&id, &hello.0, &hello.1, "Farewell.").unwrap();
+    runtime.edit_message(&id, hello.0, hello.1, "Farewell.").unwrap();
     assert!(runtime.flush().is_empty());
     let streaming = runtime.create_chat(None);
     runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
