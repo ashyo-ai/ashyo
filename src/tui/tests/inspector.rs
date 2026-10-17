@@ -67,6 +67,12 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
         }
         open(&mut app);
         settle(&mut app);
+        let Some(Surface::Inspector(inspector)) = app.boxes.last_mut() else { panic!("{path} opens the inspector") };
+        let preview = inspector.preview.clone().unwrap();
+        let sent = inspector.handle_key(KeyEvent::from(KeyCode::Enter), 10);
+        let carried =
+            matches!(&sent, Command::Do(Action::Previewed(sent, frozen)) if *sent == generate && *frozen == preview);
+        assert!(carried, "{path}: enter sends the prompt the preview froze");
         press(&mut app, &[KeyCode::Enter]);
         assert!(app.boxes.is_empty(), "enter sends");
         assert_eq!(app.live().map(|live| &live.generate), Some(&generate));
@@ -306,7 +312,8 @@ fn the_prompt_boxes_build_their_rows_only_when_what_they_show_changes() {
     };
     let frame = |app: &mut App| drop(draw(app, 120, 40));
     let resize = |app: &mut App| drop(draw(app, 100, 40));
-    app.boxes.push(Surface::Inspector(Inspector::new(prompt.clone(), Generate::Send("Hi".to_owned()))));
+    let preview = Preview { prompt: prompt.clone(), previewed: Previewed::Send(None) };
+    app.boxes.push(Surface::Inspector(Inspector::new(preview, Generate::Send("Hi".to_owned()))));
     assert_eq!((fits(&mut app, &frame), fits(&mut app, &frame)), (1, 0), "a second frame wraps nothing");
     assert_eq!(fits(&mut app, &resize), 1, "a resize wraps again, once");
     let itemization = context::Itemization { status: ItemizationStatus::Recorded, prompt: Some(prompt), moved: false };

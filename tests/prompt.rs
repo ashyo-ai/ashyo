@@ -17,7 +17,7 @@ use crate::staging;
 use crate::transcript;
 
 use chats::{chat, stage_context};
-use estimate::{candidates, placed};
+use estimate::{candidates, full_snapshot, placed};
 use json::map;
 use staging::golden;
 use transcript::{
@@ -49,9 +49,9 @@ fn set_examples(chat: &mut Chat, config: &Config, blocks: &[&str]) {
 }
 
 fn render(chat: &Chat, config: &Config, continuing: bool) -> String {
-    let inputs = Inputs::freeze(chat, config).unwrap();
+    let snapshot = full_snapshot(chat, config, RequestType::Completion, None);
     let request_type = if continuing { RequestType::CompletionContinue } else { RequestType::Completion };
-    inputs.render_text_completions_prompt(&candidates(chat, config), request_type).unwrap()
+    snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates, request_type).unwrap()
 }
 
 const TEMPLATES: &[(&str, &str)] = &[
@@ -238,7 +238,7 @@ fn inserted_items_land_by_depth_from_the_newest_message_and_join_by_role() {
     add_user_turn(&mut chat, "Tell me more.");
     let items = [
         placed(Role::System, Placement::Depth(0), "Rain falls."),
-        placed(Role::Assistant, Placement::Depth(0), "{{char}} is wary of {{user}}."),
+        placed(Role::Assistant, Placement::Depth(0), "Assistant is wary of User."),
         placed(Role::User, Placement::Depth(0), "Ask about the moon."),
         placed(Role::System, Placement::Depth(0), "Night comes."),
         placed(Role::System, Placement::AfterHistory, "Reply briefly."),
@@ -552,7 +552,8 @@ fn messages_chat(config: &mut Config, rows: Value) -> Chat {
 }
 
 fn build_messages(chat: &Chat, config: &Config) -> Vec<ChatMessage> {
-    Inputs::freeze(chat, config).unwrap().build_chat_completions_messages(&candidates(chat, config))
+    let snapshot = full_snapshot(chat, config, RequestType::Completion, None);
+    snapshot.inputs.build_chat_completions_messages(&snapshot.plan.candidates)
 }
 
 const NARRATION: &str = "Pure narration with no speakers.";
@@ -694,7 +695,7 @@ fn each_inserted_item_is_its_own_message_where_it_lands() {
     let inserted = [
         placed(Role::System, Placement::AfterHistory, "Reply briefly."),
         placed(Role::System, Placement::Depth(1), "Rain falls."),
-        placed(Role::User, Placement::Depth(1), "{{user}} asks {{char}} about the moon."),
+        placed(Role::User, Placement::Depth(1), "User asks Assistant about the moon."),
         placed(Role::System, Placement::Depth(1), "Night comes."),
     ];
     let items = [&inserted[..], &candidates(&chat, &config)].concat();
@@ -711,9 +712,9 @@ fn each_inserted_item_is_its_own_message_where_it_lands() {
     ];
     assert_eq!(contents, expected);
     stage_context(&mut config, json!({"prompt_post_processing": "single_user"}));
-    let waved = [placed(Role::User, Placement::Depth(0), "{{user}}: I wave.")];
+    let waved = [placed(Role::User, Placement::Depth(0), "User: I wave.")];
     let messages = Inputs::freeze(&chat, &config).unwrap().build_chat_completions_messages(&waved);
-    assert_eq!(messages[0].content, "User: I wave.", "the expanded text already carries its speaker label");
+    assert_eq!(messages[0].content, "User: I wave.", "the text already carries its speaker label");
 }
 
 #[test]

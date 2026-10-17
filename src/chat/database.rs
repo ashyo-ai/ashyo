@@ -1559,7 +1559,7 @@ mod tests {
     use crate::chat::{Chat, HumanMessage, ModelMessage, SettingsPatch};
     use crate::config::{Config, ProviderKey};
     use crate::context::{Plan, RequestType, Snapshot, Transcript};
-    use crate::prompt::Inputs;
+    use crate::prompt::{Inputs, Macros};
 
     const NOTHING: &str = "0 records, 0 items, 0 texts and 0 dictionaries";
     const ONE_TEXT: &str = "0 records, 0 items, 1 texts and 0 dictionaries";
@@ -1602,8 +1602,9 @@ mod tests {
     fn prompt(chat: &Chat, config: &Config) -> Snapshot {
         let inputs = Inputs::freeze(chat, config).unwrap();
         let transcript = Transcript::new(chat, None, None);
-        let mut snapshot =
-            Snapshot::frame((chat, &transcript), config, inputs, None, RequestType::Completion, None).unwrap();
+        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+        let framed = (chat, &transcript, &macros);
+        let mut snapshot = Snapshot::frame(framed, config, inputs, None, RequestType::Completion, None).unwrap();
         let mut candidates = std::mem::take(&mut snapshot.plan.candidates);
         candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
         snapshot.plan = Plan::new(candidates);

@@ -9,7 +9,7 @@ use ashyo::chat::{self, Chat, Message, ModelMessage, Records, Role, Spot, Store,
 use ashyo::config::{Config, Kind};
 use ashyo::context::{Itemization, ItemizationStatus, RequestType};
 use ashyo::provider::koboldcpp;
-use ashyo::runtime::{Branching, Connection, Direction, Error, Generation, Runtime, StreamEvent};
+use ashyo::runtime::{Branching, Connection, Direction, Error, Generation, Previewed, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::TurnView;
 use serde_json::{Value, json};
@@ -371,6 +371,37 @@ fn a_sysgen_replies_as_the_system_to_a_prompt_it_does_not_keep() {
     let snapshot = itemize(&runtime, &id, message.id).prompt.unwrap().snapshot;
     assert_eq!(snapshot.request_type.label(), "/sysgen");
     assert_eq!(snapshot.plan.candidates.last().unwrap().content, "Describe the Assistant.");
+}
+
+#[test]
+fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_window() {
+    let runtime = runtime("preview-send");
+    stage(&runtime, json!({}));
+    let (port, requests) = koboldcpp_tokens(&["OK."]);
+    let id = brief_koboldcpp_chat(&runtime, port);
+    let rolled = settings_patch!(system_prompt: Some(Some("Roll {{roll::1d1000000000}}.".to_owned())));
+    runtime.update_chat_settings(&id, &rolled).unwrap();
+    let preview = runtime.inspect_chat_send(&id, "I roll {{roll::1d1000000000}}.").unwrap();
+    let Previewed::Send(Some(draft)) = &preview.previewed else { panic!("a draft: {:?}", preview.previewed) };
+    let typed = draft.alternates[0].clone();
+    assert!(typed.content().starts_with("I roll ") && !typed.content().contains("{{"), "{}", typed.content());
+    let events = run(&runtime, runtime.prepare_preview(&id, preview.clone()).unwrap());
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
+    let body = requests.try_iter().find(|(path, _)| path == "/api/extra/generate/stream").unwrap().1;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["prompt"], preview.prompt.artifact.as_str());
+    let chat = live_chat(&runtime, &id);
+    let sent = chat.find_message(typed.id()).unwrap();
+    assert_eq!((sent.content(), sent.time_created()), (typed.content(), typed.time_created()), "the draft is sent");
+    let reply = tail_model_message(&runtime, &id);
+    assert_eq!(itemize(&runtime, &id, reply.id).prompt.unwrap().snapshot.id, preview.prompt.snapshot.id);
+
+    let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
+    let preview = runtime.inspect_chat_send(&id, "Hi.").unwrap();
+    assert_eq!(preview.prompt.snapshot.budget, None);
+    let events = run(&runtime, runtime.prepare_preview(&id, preview.clone()).unwrap());
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
+    let sent = itemize(&runtime, &id, tail_model_message(&runtime, &id).id).prompt.unwrap().snapshot;
+    assert!(sent.id != preview.prompt.snapshot.id && sent.budget.is_some(), "planned again within the window");
 }
 
 #[test]
@@ -1437,6 +1468,26 @@ fn an_overflow_is_retried_once_and_recorded() {
     assert_eq!(failure(&events), "Still over the window.");
     assert_eq!(calls.load(Ordering::SeqCst), 2, "a second overflow surfaces");
     assert_idle(&runtime, &id);
+}
+
+#[test]
+fn an_overflow_retry_rolls_the_sysgen_prompt_again() {
+    let runtime = runtime("overflow-reroll");
+    stage(&runtime, json!({}));
+    let (port, requests, calls) = openrouter(|call| match call {
+        1 => rejection("Maximum context length exceeded.", 400),
+        _ => events(openrouter_stream("Recovered.", None, None)),
+    });
+    let id = stub_openrouter_chat(&runtime, "test/model-1");
+    let generation = runtime.prepare_chat_sysgen(&id, "Roll {{roll::1d1000000000}}.").unwrap();
+    let config = loopback_openrouter_config(&runtime, port);
+    Connection::new(&runtime, &live_chat(&runtime, &id), &config).unwrap().stream(generation);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let rolls: Vec<String> = (requests.try_iter())
+        .filter(|(path, _)| path.ends_with("/chat/completions"))
+        .map(|(_, body)| body.split("Roll ").nth(1).unwrap().split('.').next().unwrap().to_owned())
+        .collect();
+    assert!(rolls.len() == 2 && rolls[0] != rolls[1], "{rolls:?}");
 }
 
 #[test]

@@ -32,8 +32,9 @@ use serde_json::{Map, Value};
 use crate::auth;
 use crate::chat::{self, Chat, HumanMessage, Message, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
 use crate::config::{self, Config, Kind};
+use crate::context::Transcript;
 use crate::files::{io_error, write_atomic_unique};
-use crate::prompt::apply_context_formatting;
+use crate::prompt::{Macros, apply_context_formatting};
 use crate::report::Chain;
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
 use crate::transport::Stop;
@@ -43,6 +44,7 @@ pub use catalog::{Catalog, CatalogEntry};
 pub use dialog::DialogState;
 pub use error::{Error, Result};
 pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
+pub use inspection::{Preview, Previewed};
 pub use provider::{Connection, endpoint_label};
 pub use streaming::{Generation, StreamEvent};
 pub use transcript::Imported;
@@ -59,6 +61,13 @@ use writer::Rewrite;
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
 const SAVING_POLL: Duration = Duration::from_millis(5);
 const BATCH: (usize, usize) = (256, 8192);
+
+fn typed(chat: &Chat, config: &Config, content: &str) -> chat::Result<String> {
+    let transcript = Transcript::new(chat, None, None);
+    let speaker = |kind| chat.state.speaker(config, kind);
+    let macros = Macros::new(&speaker(Kind::Persona), &speaker(Kind::Character), &chat.id, transcript.messages());
+    Ok(apply_context_formatting(chat.context_template(config)?, &macros.expand(content), false))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -812,7 +821,7 @@ impl Runtime {
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.check_streamable()?;
-        let content = apply_context_formatting(chat.context_template(&config)?, content, false);
+        let content = typed(chat, &config, content)?;
         let message = HumanMessage::with_participant(role, chat::participant(chat, &config, role), content);
         let turn = Turn::new(Message::Human(message));
         let turn_id = turn.id;

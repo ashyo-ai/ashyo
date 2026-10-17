@@ -8,20 +8,19 @@ use ratatui_explorer::FileExplorer;
 
 use crate::auth::Method;
 use crate::config::ProviderKey;
-use crate::context::ItemizedPrompt;
 use crate::provider::{Model, ModelProvider};
 use crate::transport::Stop;
 use crate::view::BranchView;
 
 use super::tasks::panic_message;
-use super::{Connection, Error, Imported, Result, Runtime, StreamEvent};
+use super::{Connection, Error, Imported, Preview, Result, Runtime, StreamEvent};
 
 #[derive(Debug)]
 pub enum Answer {
     Models(Vec<Model>),
     ModelProviders(Vec<ModelProvider>),
     ConnectionTested,
-    Inspection(Box<ItemizedPrompt>),
+    Inspection(Box<Preview>),
     LoggedIn,
     LoggedOut,
     Branched(Box<BranchView>),

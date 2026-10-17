@@ -9,7 +9,7 @@ use ashyo::context::{
     ItemizedPrompt, Method, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType, Snapshot, Transcript,
     Trigger, Unit, hash_context_content, read_message_itemization,
 };
-use ashyo::prompt::{CandidateKind, Inputs, Placement, Role};
+use ashyo::prompt::{CandidateKind, Inputs, Macros, Placement, Role};
 use ashyo::provider::koboldcpp;
 use rusqlite::params;
 use serde_json::{Map, Value, json};
@@ -47,8 +47,9 @@ fn planned(
 ) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
     let transcript = Transcript::new(chat, skipped_turn, None);
-    let mut snapshot =
-        Snapshot::frame((chat, &transcript), config, inputs, budget, request_type, skipped_turn).unwrap();
+    let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+    let framed = (chat, &transcript, &macros);
+    let mut snapshot = Snapshot::frame(framed, config, inputs, budget, request_type, skipped_turn).unwrap();
     estimator(provider).plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();
     snapshot
 }

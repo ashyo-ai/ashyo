@@ -198,8 +198,8 @@ fn koboldcpp_baseline_sends_and_swipes_as_its_goldens() {
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("01_kobold_text_baseline_send"));
     assert_eq!(encode_swipe(&runtime, &id), golden("02_kobold_text_baseline_swipe"));
-    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap(), "03_kobold_text_inspect_send");
-    let swipe = runtime.inspect_chat_swipe(&id, tail_turn_id(&runtime, &id)).unwrap();
+    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap().prompt, "03_kobold_text_inspect_send");
+    let swipe = runtime.inspect_chat_swipe(&id, tail_turn_id(&runtime, &id)).unwrap().prompt;
     assert_inspection(&swipe, "04_kobold_text_inspect_swipe");
 }
 
@@ -377,7 +377,7 @@ fn koboldcpp_budgeted_send_is_its_golden() {
     set_connection(&runtime, &id, json!({"context_size": 4096}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("21_kobold_text_budget_send"));
-    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap(), "22_kobold_text_inspect_budget");
+    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap().prompt, "22_kobold_text_inspect_budget");
 }
 
 #[test]
@@ -399,7 +399,7 @@ fn openrouter_baseline_sends_and_swipes_as_its_goldens() {
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("16_openrouter_chat_baseline_send"));
     assert_eq!(encode_swipe(&runtime, &id), golden("17_openrouter_chat_baseline_swipe"));
-    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap(), "18_openrouter_chat_inspect_send");
+    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap().prompt, "18_openrouter_chat_inspect_send");
 }
 
 #[test]
@@ -662,12 +662,12 @@ fn a_recoverable_overflow_plans_again_within_one_margin_less() {
     let chat = live_chat(&runtime, &id);
     let (_, snapshot) = adapter.build_provider_request(&chat, RequestType::Completion, None, None, false).unwrap();
     assert_eq!(snapshot.overflow_retry, None);
-    let recovered = adapter.recover(&chat, &rejection(400), &snapshot, None).unwrap();
+    let recovered = adapter.recover(&chat, &rejection(400), &snapshot, (None, None)).unwrap();
     let (_, retry) = recovered.unwrap();
     assert_eq!(retry.overflow_retry.as_deref(), Some("Maximum context length exceeded."));
     assert_eq!(retry.request_type, RequestType::Completion);
     assert_ne!(retry.id, snapshot.id);
-    let refused = adapter.recover(&chat, &rejection(503), &snapshot, None).unwrap();
+    let refused = adapter.recover(&chat, &rejection(503), &snapshot, (None, None)).unwrap();
     assert!(refused.is_none());
 }
 
@@ -1195,7 +1195,7 @@ fn set_samplers(runtime: &Runtime, id: &str, values: Value) {
 }
 
 fn inspect(runtime: &Runtime, id: &str) -> ItemizedPrompt {
-    runtime.inspect_chat_send(id, "").unwrap()
+    runtime.inspect_chat_send(id, "").unwrap().prompt
 }
 
 #[test]
@@ -1207,12 +1207,12 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
     let before = runtime.open_chat(&id).unwrap();
-    let inspection = runtime.inspect_chat_send(&id, "  And then?  ").unwrap();
+    let inspection = runtime.inspect_chat_send(&id, "  And then?  ").unwrap().prompt;
     assert!(inspection.artifact.ends_with("User:\nAnd then?\n\nAssistant:\n"));
     assert_eq!(inspection.items.len(), 6);
     assert_eq!(runtime.open_chat(&id).unwrap(), before);
-    let blank = runtime.inspect_chat_send(&id, "   ").unwrap();
-    let empty = runtime.inspect_chat_send(&id, "").unwrap();
+    let blank = runtime.inspect_chat_send(&id, "   ").unwrap().prompt;
+    let empty = runtime.inspect_chat_send(&id, "").unwrap().prompt;
     assert_eq!((blank.artifact, blank.overview, blank.budget), (empty.artifact, empty.overview, empty.budget));
 }
 
@@ -1223,7 +1223,7 @@ fn inspecting_a_continue_leaves_the_message_open() {
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
     let tail = tail_turn_id(&runtime, &id);
-    let inspection = runtime.inspect_chat_continue(&id, tail).unwrap();
+    let inspection = runtime.inspect_chat_continue(&id, tail).unwrap().prompt;
     assert!(inspection.artifact.ends_with("Its first customer was the sunrise itself."));
 }
 

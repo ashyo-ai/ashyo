@@ -17,7 +17,7 @@ use ashyo::context::{
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::ModelProvider;
 use ashyo::provider::{codex, koboldcpp, openrouter};
-use ashyo::runtime::{Answer, Error, Paths, Runtime, StreamEvent};
+use ashyo::runtime::{Answer, Error, Paths, Preview, Previewed, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Request, Status, TransportStatus};
 use ashyo::view::{ContextUsage, Control, Loading, Number, TurnView};
@@ -31,8 +31,8 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::app::{
-    Action, App, Awaiting, Failure, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report, Transcript,
-    VIEWED_TREES,
+    Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report,
+    Transcript, VIEWED_TREES,
 };
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, Content, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER,
@@ -96,7 +96,7 @@ fn launch(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
 }
 
 fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
-    super::format::set_locale(Some("en-US"));
+    ashyo::text::set_locale(Some("en-US"));
     let (sender, receiver) = mpsc::channel();
     let from_runtime = runtime.stream_events();
     let forward = sender.clone();

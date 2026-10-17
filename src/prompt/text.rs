@@ -2,7 +2,6 @@ use std::borrow::Cow;
 
 use log::trace;
 
-use super::format::expand_participant_names;
 use super::placement::arrange_items;
 use super::{Candidate, CandidateKind, Inputs, InstructValues, Role};
 use crate::chat::SYSTEM_NAME;
@@ -48,18 +47,6 @@ enum Sequence {
 }
 
 impl Inputs {
-    fn expand_row_text(&self, text: &str) -> String {
-        expand_participant_names(text, &self.persona, &self.character)
-    }
-
-    pub(super) fn message_content<'a>(&self, item: &'a Candidate) -> Cow<'a, str> {
-        if item.kind.is_context_row() {
-            Cow::Owned(self.expand_row_text(&item.content))
-        } else {
-            Cow::Borrowed(&item.content)
-        }
-    }
-
     pub(super) fn row_units(&self, items: &[Candidate]) -> Vec<RowUnit<'_>> {
         let found: Vec<(usize, CandidateKind)> = (items.iter().enumerate())
             .filter(|(_, item)| item.is_context_row())
@@ -84,7 +71,7 @@ impl Inputs {
     }
 
     pub(super) fn render_row_unit(&self, items: &[Candidate], unit: &RowUnit) -> String {
-        format!("{}{}", self.expand_row_text(unit.prefix), self.expand_row_text(&items[unit.index].content))
+        format!("{}{}", unit.prefix, items[unit.index].content)
     }
 
     fn render_rows(&self, items: &[Candidate]) -> String {
@@ -267,10 +254,8 @@ impl InstructValues {
             }
             let open = open_tail && index + 1 == turns.len();
             let content = match turn {
-                [_] => inputs.message_content(item),
-                _ => {
-                    Cow::Owned(turn.iter().map(|&at| inputs.message_content(items[at])).collect::<Vec<_>>().join("\n"))
-                }
+                [_] => Cow::Borrowed(item.content.as_str()),
+                _ => Cow::Owned(turn.iter().map(|&at| items[at].content.as_str()).collect::<Vec<_>>().join("\n")),
             };
             self.write_message(out, inputs, Speech { content: &content, ..Speech::from(item) }, open);
         }
@@ -318,8 +303,7 @@ impl InstructValues {
 
     pub fn render_message(&self, inputs: &Inputs, item: &Candidate) -> String {
         let mut out = String::new();
-        let content = inputs.message_content(item);
-        self.write_message(&mut out, inputs, Speech { content: &content, ..item.into() }, false);
+        self.write_message(&mut out, inputs, item.into(), false);
         out
     }
 

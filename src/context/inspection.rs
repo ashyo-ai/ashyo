@@ -149,7 +149,7 @@ mod tests {
     use crate::chat::{HumanMessage, ModelMessage, SettingsPatch, Store};
     use crate::config::{Config, Kind, Protocol, ProviderKey};
     use crate::context::{ParityDeltas, ProviderCounts, RequestType, Transcript};
-    use crate::prompt::Inputs;
+    use crate::prompt::{Inputs, Macros};
     use crate::tokenizer::Vocabularies;
 
     struct NoCounts;
@@ -210,7 +210,9 @@ mod tests {
     fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot {
         let inputs = Inputs::freeze(chat, config).unwrap();
         let transcript = Transcript::new(chat, None, None);
-        let mut snapshot = Snapshot::frame((chat, &transcript), config, inputs, None, request_type, None).unwrap();
+        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+        let mut snapshot =
+            Snapshot::frame((chat, &transcript, &macros), config, inputs, None, request_type, None).unwrap();
         let vocabularies = Vocabularies::new(PathBuf::new());
         let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
         estimator.plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();

@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::chat::{Chat, Error, Message, Result, Turn};
 use crate::config::{Config, PromptPostProcessing};
-use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
+use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
 
 use super::{
     Budget, Collector, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, Method, Overhead, ParityDeltas,
@@ -461,9 +461,11 @@ impl Estimator<'_> {
         };
         let inputs = Inputs::freeze(chat, config)?;
         let budget = freeze_context_budget(chat, config, &inputs, parity)?;
-        let prompt = prompt.map(|prompt| collect_sysgen_candidate(chat, config, &inputs, prompt)).transpose()?;
         let transcript = Transcript::new(chat, skipped_turn, draft);
-        let mut snapshot = Snapshot::frame((chat, &transcript), config, inputs, budget, request_type, skipped_turn)?;
+        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+        let prompt = prompt.map(|prompt| collect_sysgen_candidate(chat, config, &macros, prompt)).transpose()?;
+        let framed = (chat, &transcript, &macros);
+        let mut snapshot = Snapshot::frame(framed, config, inputs, budget, request_type, skipped_turn)?;
         self.plan_prompt_snapshot(&mut snapshot, &transcript, prompt, overflow_retry)?;
         Ok(snapshot)
     }

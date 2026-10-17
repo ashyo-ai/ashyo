@@ -304,6 +304,7 @@ mod tests {
     use crate::chat::{HumanMessage, Message, ModelMessage, SettingsPatch, Store, Turn};
     use crate::config::Config;
     use crate::context::{EvictionPolicy, EvictionStrategy, Method, Transcript};
+    use crate::prompt::Macros;
 
     #[test]
     fn the_stores_documents_round_trip_through_their_types() {
@@ -319,8 +320,9 @@ mod tests {
         let inputs = Inputs::freeze(&chat, &config).unwrap();
         let budget = Some(Budget::new(1300, 1024, 0));
         let transcript = Transcript::new(&chat, None, None);
-        let mut snapshot =
-            Snapshot::frame((&chat, &transcript), &config, inputs, budget, RequestType::Completion, None).unwrap();
+        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+        let framed = (&chat, &transcript, &macros);
+        let mut snapshot = Snapshot::frame(framed, &config, inputs, budget, RequestType::Completion, None).unwrap();
         snapshot.plan.rejected = vec![EvictionRun::new(&[], EvictionPolicy::Budget, EvictionStrategy::Priority)];
         snapshot.measured_count = Some(Estimate::measured(42, Method::TokenCount));
         let message = ModelMessage::new(&chat, &config);

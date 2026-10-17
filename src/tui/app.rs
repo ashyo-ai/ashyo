@@ -11,7 +11,7 @@ use ashyo::auth::Method;
 use ashyo::chat::{Role, SettingsPatch, Spot, Timing, TreeViewKind};
 use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
-use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Runtime, StreamEvent};
+use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transcript::Include;
 use ashyo::view::{ChatView, TreeView, TurnView};
@@ -122,6 +122,7 @@ pub enum Action {
     CloseChat,
     AddMessage(Role, String),
     Generate(Generate),
+    Previewed(Generate, Box<Preview>),
     Inspect(Generate),
     Stop,
     EditMessage(Uuid, Uuid, String),
@@ -715,8 +716,9 @@ impl App {
                 let turn = runtime.add_message(&self.chat_id()?, role, &content)?;
                 self.put(turn);
             }
-            Action::Generate(generate) => {
-                self.generate(generate)?;
+            Action::Generate(generate) => self.generate(generate, None)?,
+            Action::Previewed(generate, preview) => {
+                self.generate(generate, Some(preview))?;
                 if matches!(self.boxes.last(), Some(Surface::Inspector(_))) {
                     self.boxes.pop();
                 }
@@ -1422,14 +1424,15 @@ impl App {
         self.runtime.start_request("model listing", move |runtime| list(runtime, &listing).map(Answer::Models))
     }
 
-    fn generate(&mut self, generate: Generate) -> Outcome {
+    fn generate(&mut self, generate: Generate, preview: Option<Box<Preview>>) -> Outcome {
         let id = self.chat_id()?;
         let runtime = &self.runtime;
-        let generation = match &generate {
-            Generate::Send(content) => runtime.prepare_chat_send(&id, content),
-            Generate::Sysgen(prompt) => runtime.prepare_chat_sysgen(&id, prompt),
-            Generate::Swipe(turn) => runtime.prepare_chat_swipe(&id, *turn),
-            Generate::Continue(turn) => runtime.prepare_chat_continue(&id, *turn),
+        let generation = match (&generate, preview) {
+            (_, Some(preview)) => runtime.prepare_preview(&id, *preview),
+            (Generate::Send(content), None) => runtime.prepare_chat_send(&id, content),
+            (Generate::Sysgen(prompt), None) => runtime.prepare_chat_sysgen(&id, prompt),
+            (Generate::Swipe(turn), None) => runtime.prepare_chat_swipe(&id, *turn),
+            (Generate::Continue(turn), None) => runtime.prepare_chat_continue(&id, *turn),
         }?;
         if let Generate::Send(_) = &generate {
             self.composer.take();

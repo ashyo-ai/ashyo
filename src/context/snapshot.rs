@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::chat::{Chat, Result, Timestamp};
 use crate::config::Config;
-use crate::prompt::{Candidate, Inputs, Role};
+use crate::prompt::{Candidate, Inputs, Macros, Role};
 
 use super::{Budget, Estimate, EvictionRun, Transcript, collect_fixed_candidates};
 
@@ -73,14 +73,15 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn frame(
-        (chat, transcript): (&Chat, &Transcript),
+        (chat, transcript, macros): (&Chat, &Transcript, &Macros),
         config: &Config,
-        inputs: Inputs,
+        mut inputs: Inputs,
         budget: Option<Budget>,
         request_type: RequestType,
         skipped_turn: Option<Uuid>,
     ) -> Result<Snapshot> {
-        let candidates = collect_fixed_candidates(chat, config, &inputs, transcript)?;
+        inputs.expand_row_prefixes(macros);
+        let candidates = collect_fixed_candidates((chat, config), &inputs, transcript, macros)?;
         Ok(Snapshot::from_plan(Plan::new(candidates), inputs, budget, request_type, skipped_turn))
     }
 

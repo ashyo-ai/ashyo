@@ -544,10 +544,11 @@ fn an_added_message_takes_its_role_and_the_formatting() {
     let runtime = scratch::runtime("add-message");
     let id = runtime.create_chat(None);
     let (config, state) = (runtime.config(), runtime.open_chat(&id).unwrap().state);
+    let persona = state.speaker(&config, Kind::Persona);
     let cases = [
-        (Role::User, "  Hello.\n", state.speaker(&config, Kind::Persona), "Hello."),
-        (Role::Assistant, "{{user}} waves.", state.speaker(&config, Kind::Character), "{{user}} waves."),
-        (Role::System, "Night falls.", "System".to_owned(), "Night falls."),
+        (Role::User, "  Hello.\n", persona.clone(), "Hello.".to_owned()),
+        (Role::Assistant, "{{user}} waves.", state.speaker(&config, Kind::Character), format!("{persona} waves.")),
+        (Role::System, "Night falls.", "System".to_owned(), "Night falls.".to_owned()),
     ];
     for (role, text, participant, content) in cases {
         let turn = runtime.add_message(&id, role, text).unwrap();
@@ -555,7 +556,7 @@ fn an_added_message_takes_its_role_and_the_formatting() {
         let message = turn.active().unwrap();
         assert_eq!(
             (message.role(), message.participant().to_owned(), message.content().to_owned()),
-            (role, participant, content.to_owned())
+            (role, participant, content)
         );
         let counted = message.current_tokens().content;
         assert!(message.model().is_none() && counted.is_none(), "{role:?}: written, counted later");

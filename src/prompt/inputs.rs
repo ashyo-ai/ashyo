@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::Macros;
 use crate::chat::{Chat, Error, Result};
 use crate::config::{
     Config, ContextRow, IncludeNames, InstructTemplate, Kind, PromptPostProcessing, Protocol, ProviderKey,
@@ -119,5 +120,11 @@ impl Inputs {
             persona: chat.state.speaker(config, Kind::Persona),
             character: chat.state.speaker(config, Kind::Character),
         })
+    }
+
+    pub(crate) fn expand_row_prefixes(&mut self, macros: &Macros) {
+        for row in &mut self.rows {
+            row.prefix = macros.expand(&row.prefix);
+        }
     }
 }

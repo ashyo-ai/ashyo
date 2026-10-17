@@ -5,7 +5,7 @@ mod placement;
 mod text;
 
 pub(crate) use crate::text::trim_whitespace;
-pub use format::{apply_context_formatting, expand_participant_names};
+pub use format::{Macros, apply_context_formatting};
 pub use inputs::{Inputs, InstructValues};
 pub use messages::ChatMessage;
 pub use placement::Placement;

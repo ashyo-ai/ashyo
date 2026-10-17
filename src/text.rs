@@ -1,5 +1,10 @@
+use std::sync::OnceLock;
+
+use icu_locale_core::Locale;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+static LOCALE: OnceLock<Option<Locale>> = OnceLock::new();
 
 pub(crate) const WHITESPACE: [char; 5] = [' ', '\t', '\n', '\r', '\x0c'];
 
@@ -9,6 +14,14 @@ pub(crate) fn trim_whitespace(text: &str) -> &str {
 
 pub(crate) fn is_blank(text: &str) -> bool {
     trim_whitespace(text).is_empty()
+}
+
+pub fn set_locale(name: Option<&str>) {
+    let _ = LOCALE.set(name.and_then(|name| Locale::try_from_str(name).ok()));
+}
+
+pub fn locale() -> Option<&'static Locale> {
+    LOCALE.get_or_init(|| None).as_ref()
 }
 
 pub fn width(text: &str) -> usize {

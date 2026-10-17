@@ -3,9 +3,7 @@ use std::borrow::Cow;
 use fancy_regex::{Regex, RegexBuilder};
 
 use crate::config::{ContextSection, ContextTemplate, LoreBook, LoreEntry, LorePosition, REGEX_FLAGS};
-use crate::prompt::{
-    Candidate, CandidateKind, Inputs, Lore, Role, apply_context_formatting, expand_participant_names, trim_whitespace,
-};
+use crate::prompt::{Candidate, CandidateKind, Lore, Macros, Role, apply_context_formatting, trim_whitespace};
 
 use super::{Collector, Provenance, Transcript, Trigger};
 
@@ -83,15 +81,15 @@ fn scan_text(transcript: &Transcript, depth: usize) -> String {
         .join("\n")
 }
 
-fn matched_key<'a>(keys: &'a [String], haystack: &Scan, entry: &LoreEntry, inputs: &Inputs) -> Option<&'a str> {
+fn matched_key<'a>(keys: &'a [String], haystack: &Scan, entry: &LoreEntry, macros: &Macros) -> Option<&'a str> {
     keys.iter().map(|key| trim_whitespace(key)).find(|key| {
-        let expanded = expand_participant_names(key, &inputs.persona, &inputs.character);
+        let expanded = macros.expand(key);
         let expanded = trim_whitespace(&expanded);
         !expanded.is_empty() && matches(haystack, expanded, entry.case_sensitive)
     })
 }
 
-fn trigger(entry: &LoreEntry, haystack: Option<&Scan>, inputs: &Inputs) -> Option<Trigger> {
+fn trigger(entry: &LoreEntry, haystack: Option<&Scan>, macros: &Macros) -> Option<Trigger> {
     if !entry.enabled {
         return None;
     }
@@ -99,23 +97,23 @@ fn trigger(entry: &LoreEntry, haystack: Option<&Scan>, inputs: &Inputs) -> Optio
         return Some(Trigger::Constant);
     }
     let haystack = haystack?;
-    let key = matched_key(&entry.keys, haystack, entry, inputs)?.to_owned();
+    let key = matched_key(&entry.keys, haystack, entry, macros)?.to_owned();
     let selective = entry.selective && entry.secondary_keys.iter().any(|key| !trim_whitespace(key).is_empty());
     if !selective {
         return Some(Trigger::Matched { key });
     }
-    let secondary = matched_key(&entry.secondary_keys, haystack, entry, inputs)?.to_owned();
+    let secondary = matched_key(&entry.secondary_keys, haystack, entry, macros)?.to_owned();
     Some(Trigger::MatchedWith { key, secondary })
 }
 
-pub(super) fn activate_lore<'a>(book: &'a LoreBook, transcript: &Transcript, inputs: &Inputs) -> Activated<'a> {
+pub(super) fn activate_lore<'a>(book: &'a LoreBook, transcript: &Transcript, macros: &Macros) -> Activated<'a> {
     let depth = usize::try_from(book.scan_depth).unwrap_or(0);
     let scan = (depth > 0 && !transcript.is_empty()).then(|| {
         let text = scan_text(transcript, depth);
         Scan { folded: text.to_lowercase(), text }
     });
     let mut entries: Vec<(usize, Trigger)> = (book.entries.iter().enumerate())
-        .filter_map(|(index, entry)| Some((index, trigger(entry, scan.as_ref(), inputs)?)))
+        .filter_map(|(index, entry)| Some((index, trigger(entry, scan.as_ref(), macros)?)))
         .collect();
     entries.sort_by_key(|(index, _)| book.entries[*index].insertion_order);
     Activated { book, entries }
@@ -123,7 +121,7 @@ pub(super) fn activate_lore<'a>(book: &'a LoreBook, transcript: &Transcript, inp
 
 pub(super) fn collect_lore_candidates(
     candidates: &mut Vec<Candidate>,
-    template: &ContextTemplate,
+    (template, macros): (&ContextTemplate, &Macros),
     activated: &Activated,
     section: ContextSection,
 ) {
@@ -136,7 +134,7 @@ pub(super) fn collect_lore_candidates(
         if entry.position != position {
             continue;
         }
-        let content = apply_context_formatting(template, &entry.content, false);
+        let content = apply_context_formatting(template, &macros.expand(&entry.content), false);
         if content.is_empty() {
             continue;
         }

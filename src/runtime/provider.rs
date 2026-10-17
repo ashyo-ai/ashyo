@@ -1,6 +1,7 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::iter;
 
 use log::{Level, debug, log, warn};
 use serde_json::{Map, Value, json};
@@ -12,7 +13,7 @@ use crate::context::{
     Calibration, Collector, Estimate, Estimator, Method, Overhead, ParityDeltas, Plan, ProviderCounts, RequestType,
     Snapshot, collect_system_prompt_candidate, fetch_chat_connection_context_size, stamped_content_tokens,
 };
-use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
+use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
 use crate::provider::{self, Adapter, Model, ModelProvider, Recovery};
 use crate::report::Chain;
 use crate::settings_patch;
@@ -208,8 +209,11 @@ impl<'a> Connection<'a> {
         overflow_retry: bool,
     ) -> Result<(Request, Snapshot)> {
         let snapshot = self.freeze_prompt_snapshot(chat, request_type, source_turn, prompt, overflow_retry)?;
-        let request = self.request(self.adapter().encode_request(&snapshot))?;
-        Ok((request, snapshot))
+        self.encode_snapshot(snapshot)
+    }
+
+    pub(super) fn encode_snapshot(&self, snapshot: Snapshot) -> Result<(Request, Snapshot)> {
+        Ok((self.request(self.adapter().encode_request(&snapshot))?, snapshot))
     }
 
     pub fn recover(
@@ -217,7 +221,7 @@ impl<'a> Connection<'a> {
         chat: &Chat,
         error: &transport::Error,
         snapshot: &Snapshot,
-        source_turn: Option<Uuid>,
+        (source_turn, prompt): (Option<Uuid>, Option<&str>),
     ) -> Result<Option<(Request, Snapshot)>> {
         let replanned = snapshot.overflow_retry.is_some();
         match self.adapter().recover(self, error, snapshot) {
@@ -227,9 +231,6 @@ impl<'a> Connection<'a> {
                 Ok(Some((request, retry)))
             }
             Recovery::Replan if !replanned => {
-                let prompt = (snapshot.plan.candidates.iter())
-                    .find(|item| item.kind == CandidateKind::SysgenPrompt)
-                    .map(|item| item.content.as_str());
                 let (request, mut retry) =
                     self.build_provider_request(chat, snapshot.request_type, source_turn, prompt, true)?;
                 retry.overflow_retry = Some(error.to_string());
@@ -242,9 +243,19 @@ impl<'a> Connection<'a> {
 
     pub fn connection_test_snapshot(&self) -> Result<Snapshot> {
         let protocol = self.chat.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
+        let mut chat = self.chat.clone();
+        let samplers = &mut chat.state.samplers;
+        let selection = match protocol {
+            Protocol::ChatCompletions => &mut samplers.chat_completions,
+            Protocol::TextCompletions => &mut samplers.text_completions,
+        };
+        selection.overrides = Map::from_iter([("max_tokens".to_owned(), json!(1))]);
+        let mut inputs = Inputs::freeze(&chat, &self.config)?;
+        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, iter::empty());
+        inputs.expand_row_prefixes(&macros);
         let mut candidates = Vec::new();
         if protocol == Protocol::TextCompletions {
-            collect_system_prompt_candidate(&mut candidates, &self.chat, &self.config)?;
+            collect_system_prompt_candidate(&mut candidates, &self.chat, &self.config, &macros)?;
         }
         candidates.push(Candidate {
             source_id: Some(self.chat.id.clone()),
@@ -256,14 +267,6 @@ impl<'a> Connection<'a> {
                 Collector::ConnectionTest,
             )
         });
-        let mut chat = self.chat.clone();
-        let samplers = &mut chat.state.samplers;
-        let selection = match protocol {
-            Protocol::ChatCompletions => &mut samplers.chat_completions,
-            Protocol::TextCompletions => &mut samplers.text_completions,
-        };
-        selection.overrides = Map::from_iter([("max_tokens".to_owned(), json!(1))]);
-        let inputs = Inputs::freeze(&chat, &self.config)?;
         Ok(Snapshot::from_plan(Plan::new(candidates), inputs, None, RequestType::Completion, None))
     }
 

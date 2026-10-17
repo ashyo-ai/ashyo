@@ -386,8 +386,9 @@ fn an_imported_card_renders_through_the_character_rows() {
     let patch = settings_patch!(character: Some(name));
     chat.update_settings(&mut config, &patch).unwrap();
     add_user_turn(&mut chat, "Hello.");
-    let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let prompt = inputs.render_text_completions_prompt(&candidates(&chat, &config), RequestType::Completion).unwrap();
+    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates, RequestType::Completion);
+    let prompt = prompt.unwrap();
     for present in [
         "About Nyx:",
         "A night-courier who knows every mountain pass. Nyx rides at dusk.",
@@ -531,7 +532,7 @@ fn an_inserted_item_is_priced_as_a_message_of_its_role() {
     let chat = standard_chat(&mut config);
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let inserted = |content| placed(Role::System, Placement::Depth(1), content);
-    snapshot.plan.candidates.splice(1..1, [inserted("{{char}} hears rain."), inserted("Night comes.")]);
+    snapshot.plan.candidates.splice(1..1, [inserted("Assistant hears rain."), inserted("Night comes.")]);
     snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
     let estimator = estimator(&NoCounts);
     estimate_every_item(&estimator, &mut snapshot);

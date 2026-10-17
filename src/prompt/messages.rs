@@ -75,7 +75,7 @@ fn chat_completions_content(inputs: &Inputs, units: &[RowUnit], items: &[Candida
     let item = &items[index];
     match units.iter().find(|unit| unit.index == index) {
         Some(unit) if item.is_context_row() => inputs.render_row_unit(items, unit),
-        _ => inputs.message_content(item).into_owned(),
+        _ => item.content.clone(),
     }
 }
 
@@ -86,13 +86,13 @@ impl Inputs {
         }
         let name = self.speaker_name(item.role, item.participant.as_deref());
         let label = format!("{name}: ");
-        (!name.is_empty() && !self.message_content(item).starts_with(&label)).then_some(label)
+        (!name.is_empty() && !item.content.starts_with(&label)).then_some(label)
     }
 
     pub fn render_chat_completions_item(&self, items: &[Candidate], index: usize) -> String {
         let item = &items[index];
         if !item.is_context_row() {
-            return self.message_content(item).into_owned();
+            return item.content.clone();
         }
         chat_completions_content(self, &self.row_units(items), items, index)
     }

@@ -1,5 +1,4 @@
 use std::ops::Range;
-use std::sync::OnceLock;
 
 use ashyo::chat::Timestamp;
 pub use ashyo::text::width;
@@ -14,19 +13,13 @@ use unicode_segmentation::UnicodeSegmentation;
 
 type DateFormatter = FixedCalendarDateTimeFormatter<Gregorian, YMD>;
 
-static LOCALE: OnceLock<Option<Locale>> = OnceLock::new();
-
 thread_local! {
-    static DATE: Option<DateFormatter> = formatter(LOCALE.get_or_init(|| None).as_ref());
+    static DATE: Option<DateFormatter> = formatter(ashyo::text::locale());
 }
 
 pub fn time_locale(lc_all: Option<&str>, lc_time: Option<&str>, lang: Option<&str>) -> Option<String> {
     let value = [lc_all, lc_time, lang].into_iter().flatten().find(|value| !value.is_empty())?;
     value.split(['.', '@']).next().map(|name| name.replace('_', "-"))
-}
-
-pub fn set_locale(name: Option<&str>) {
-    let _ = LOCALE.set(name.and_then(|name| Locale::try_from_str(name).ok()));
 }
 
 fn formatter(locale: Option<&Locale>) -> Option<DateFormatter> {

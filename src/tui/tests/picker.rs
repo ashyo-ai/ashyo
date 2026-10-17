@@ -209,7 +209,8 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     held.release();
     settle(&mut app);
     let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector stays up") };
-    assert!(inspector.artifact.contains("Hi"), "{:?}", inspector.artifact);
+    let artifact = &inspector.preview.as_ref().unwrap().prompt.artifact;
+    assert!(artifact.contains("Hi"), "{artifact:?}");
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.boxes.is_empty() && app.live().is_some(), "enter sends once it is there");
 
@@ -423,7 +424,10 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     events
         .send(StreamEvent::Answered {
             request,
-            answer: ashyo::runtime::Answer::Inspection(Box::new(synthetic_prompt())),
+            answer: Answer::Inspection(Box::new(Preview {
+                prompt: synthetic_prompt(),
+                previewed: Previewed::Send(None),
+            })),
         })
         .unwrap();
     app.drain_events();

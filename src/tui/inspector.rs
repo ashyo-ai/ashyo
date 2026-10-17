@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use ashyo::context::{self, ItemizedPrompt, Overview};
-use ashyo::runtime::{self, Answer};
+use ashyo::runtime::{self, Answer, Preview};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -86,7 +86,7 @@ fn scrolled(offset: usize, key: KeyEvent, visible: usize) -> Option<usize> {
 }
 
 pub struct Inspector {
-    pub artifact: String,
+    pub preview: Option<Box<Preview>>,
     pub generate: Generate,
     pub offset: usize,
     pub loading: Option<u64>,
@@ -95,11 +95,11 @@ pub struct Inspector {
 
 impl Inspector {
     pub fn loading(generate: Generate, request: u64) -> Inspector {
-        Inspector { artifact: String::new(), generate, offset: 0, loading: Some(request), rows: Rows::default() }
+        Inspector { preview: None, generate, offset: 0, loading: Some(request), rows: Rows::default() }
     }
 
-    pub fn new(inspection: ItemizedPrompt, generate: Generate) -> Inspector {
-        Inspector { artifact: inspection.artifact, generate, offset: 0, loading: None, rows: Rows::default() }
+    pub fn new(preview: Preview, generate: Generate) -> Inspector {
+        Inspector { preview: Some(Box::new(preview)), generate, offset: 0, loading: None, rows: Rows::default() }
     }
 
     pub fn awaits(&self, request: u64) -> bool {
@@ -128,8 +128,10 @@ impl Inspector {
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
-            KeyCode::Enter if self.loading.is_some() => Command::None,
-            KeyCode::Enter => Command::Do(Action::Generate(self.generate.clone())),
+            KeyCode::Enter => match &self.preview {
+                Some(preview) => Command::Do(Action::Previewed(self.generate.clone(), preview.clone())),
+                None => Command::None,
+            },
             KeyCode::Esc => Command::Back,
             _ => {
                 if let Some(offset) = scrolled(self.offset, key, visible) {
@@ -145,10 +147,11 @@ impl Inspector {
             buffer.set_line(window.x, window.y, &Line::styled(LOADING, fg(P.muted)), window.width);
             return;
         }
+        let artifact = self.preview.as_ref().map_or("", |preview| preview.prompt.artifact.as_str());
         if !self.rows.fits(window) {
-            self.rows = Rows::fitted(window, |width| (Vec::new(), None, wrap_ranges(&self.artifact, width)));
+            self.rows = Rows::fitted(window, |width| (Vec::new(), None, wrap_ranges(artifact, width)));
         }
-        self.offset = self.rows.draw(buffer, window, &self.artifact, self.offset);
+        self.offset = self.rows.draw(buffer, window, artifact, self.offset);
     }
 }
 

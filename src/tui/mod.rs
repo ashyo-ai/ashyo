@@ -44,7 +44,7 @@ const TICK: Duration = Duration::from_millis(50);
 pub fn run(screen: &mut terminal::Screen, app: &mut App, termination: &AtomicBool) -> io::Result<()> {
     let var = |name| std::env::var(name).ok();
     let (lc_all, lc_time, lang) = (var("LC_ALL"), var("LC_TIME"), var("LANG"));
-    format::set_locale(format::time_locale(lc_all.as_deref(), lc_time.as_deref(), lang.as_deref()).as_deref());
+    ashyo::text::set_locale(format::time_locale(lc_all.as_deref(), lc_time.as_deref(), lang.as_deref()).as_deref());
     let mut terminated = false;
     while !app.quit {
         app.tick();

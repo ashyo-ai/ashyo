@@ -6,9 +6,7 @@ use uuid::Uuid;
 use super::lore::{activate_lore, collect_lore_candidates};
 use crate::chat::{self, Chat, Message, Result, Turn};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind};
-use crate::prompt::{
-    Candidate, CandidateKind, Inputs, Role, apply_context_formatting, expand_participant_names, trim_whitespace,
-};
+use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role, apply_context_formatting, trim_whitespace};
 
 const SYSTEM_PROMPT_PRIORITY: i32 = 1000;
 
@@ -94,14 +92,14 @@ fn text_setting(chat: &Chat, config: &Config, kind: Kind, key: &str) -> Result<S
 
 fn collect_system_candidate(
     candidates: &mut Vec<Candidate>,
-    template: &ContextTemplate,
+    (template, macros): (&ContextTemplate, &Macros),
     kind: CandidateKind,
     priority: i32,
     collector: Collector,
     source_id: &str,
     content: &str,
 ) {
-    let content = apply_context_formatting(template, content, false);
+    let content = apply_context_formatting(template, &macros.expand(content), false);
     if !content.is_empty() {
         candidates.push(Candidate {
             source_id: Some(source_id.to_owned()),
@@ -145,14 +143,14 @@ fn parse_example_message_block(block: &str, persona: &str, character: &str) -> V
 
 fn collect_example_message_candidates(
     candidates: &mut Vec<Candidate>,
-    template: &ContextTemplate,
+    (template, macros): (&ContextTemplate, &Macros),
     blocks: &Value,
     persona: &str,
     character: &str,
 ) {
     let blocks = blocks.as_array().into_iter().flatten().filter_map(Value::as_str);
     for (index, block) in blocks.enumerate() {
-        let expanded = apply_context_formatting(template, &expand_participant_names(block, persona, character), false);
+        let expanded = apply_context_formatting(template, &macros.expand(block), false);
         let example = |role, content, participant: Option<&str>| Candidate {
             source_id: Some(character.to_owned()),
             participant: participant.map(str::to_owned),
@@ -184,14 +182,14 @@ fn collect_example_message_candidates(
 
 fn collect_context_row_candidates(
     candidates: &mut Vec<Candidate>,
-    chat: &Chat,
-    config: &Config,
+    (chat, config): (&Chat, &Config),
     inputs: &Inputs,
     transcript: &Transcript,
+    macros: &Macros,
 ) -> Result<()> {
     let template = chat.context_template(config)?;
     let book = chat.character(config)?.lore_book.as_deref().and_then(|name| config.lore_book(name));
-    let lore = book.map(|book| activate_lore(book, transcript, inputs));
+    let lore = book.map(|book| activate_lore(book, transcript, macros));
     let mut seen = Vec::new();
     for row in inputs.rows.iter().filter(|row| row.is_on()) {
         if seen.contains(&row.section) {
@@ -204,7 +202,8 @@ fn collect_context_row_candidates(
                 Kind::Persona => &inputs.persona,
                 _ => &inputs.character,
             };
-            collect_system_candidate(candidates, template, kind, CONTEXT_ROW_PRIORITY, collector, source_id, &content);
+            let formats = (template, macros);
+            collect_system_candidate(candidates, formats, kind, CONTEXT_ROW_PRIORITY, collector, source_id, &content);
             Ok(())
         };
         match row.section {
@@ -225,14 +224,15 @@ fn collect_context_row_candidates(
                     "personality",
                 )?;
                 let blocks = chat.setting(config, Kind::Character, "example_messages")?.value;
-                collect_example_message_candidates(candidates, template, &blocks, &inputs.persona, &inputs.character);
+                let formats = (template, macros);
+                collect_example_message_candidates(candidates, formats, &blocks, &inputs.persona, &inputs.character);
             }
             ContextSection::Scenario => {
                 collect(CandidateKind::Scenario, Collector::Scenario, Kind::Character, "scenario")?
             }
             ContextSection::LoreEarly | ContextSection::LoreLate => {
                 if let Some(lore) = &lore {
-                    collect_lore_candidates(candidates, template, lore, row.section);
+                    collect_lore_candidates(candidates, (template, macros), lore, row.section);
                 }
             }
             ContextSection::SystemPrompt => {}
@@ -266,6 +266,10 @@ impl<'a> Transcript<'a> {
         self.entries[index].1
     }
 
+    pub fn messages(&self) -> impl DoubleEndedIterator<Item = &'a Message> + '_ {
+        self.entries.iter().map(|&(_, message)| message)
+    }
+
     pub fn last_with_role(&self, role: chat::Role) -> Option<usize> {
         self.entries.iter().rposition(|(_, message)| message.role() == role)
     }
@@ -292,11 +296,12 @@ pub(crate) fn collect_system_prompt_candidate(
     candidates: &mut Vec<Candidate>,
     chat: &Chat,
     config: &Config,
+    macros: &Macros,
 ) -> Result<()> {
     let system_prompt = text_setting(chat, config, Kind::SystemPrompt, "content")?;
     collect_system_candidate(
         candidates,
-        chat.context_template(config)?,
+        (chat.context_template(config)?, macros),
         CandidateKind::SystemPrompt,
         SYSTEM_PROMPT_PRIORITY,
         Collector::SystemPrompt,
@@ -309,22 +314,21 @@ pub(crate) fn collect_system_prompt_candidate(
 pub(crate) fn collect_sysgen_candidate(
     chat: &Chat,
     config: &Config,
-    inputs: &Inputs,
+    macros: &Macros,
     prompt: &str,
 ) -> Result<Candidate> {
-    let expanded = expand_participant_names(prompt, &inputs.persona, &inputs.character);
-    let content = apply_context_formatting(chat.context_template(config)?, &expanded, false);
+    let content = apply_context_formatting(chat.context_template(config)?, &macros.expand(prompt), false);
     Ok(Candidate::new(CandidateKind::SysgenPrompt, Role::System, content, CHAT_MESSAGE_PRIORITY, Collector::Sysgen))
 }
 
 pub(crate) fn collect_fixed_candidates(
-    chat: &Chat,
-    config: &Config,
+    (chat, config): (&Chat, &Config),
     inputs: &Inputs,
     transcript: &Transcript,
+    macros: &Macros,
 ) -> Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
-    collect_system_prompt_candidate(&mut candidates, chat, config)?;
-    collect_context_row_candidates(&mut candidates, chat, config, inputs, transcript)?;
+    collect_system_prompt_candidate(&mut candidates, chat, config, macros)?;
+    collect_context_row_candidates(&mut candidates, (chat, config), inputs, transcript, macros)?;
     Ok(candidates)
 }
