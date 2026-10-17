@@ -568,10 +568,10 @@ impl App {
     }
 
     pub fn fail(&mut self, failure: Failure) {
-        self.show(failure.shown());
+        self.report(failure.shown());
     }
 
-    pub fn show(&mut self, report: Report) {
+    pub fn report(&mut self, report: Report) {
         match &mut self.shown {
             Some(session) if self.boxes.is_empty() => session.chat.note(report),
             _ => self.set_notice(Some(report)),
@@ -668,27 +668,26 @@ impl App {
             Action::OpenChat(id) => {
                 if self.chat().is_some_and(|chat| chat.id == id) {
                     self.close_picker();
-                } else if let Some(at) = self.parked.iter().position(|parked| parked.chat.id == id) {
-                    let session = self.parked.remove(at);
-                    self.leave_chat();
-                    self.show_chat(session);
+                } else if let Some(session) = self.take(&id) {
+                    self.show(session);
                 } else {
                     self.start_opening(id);
                 }
             }
             Action::CreateChat(name) => {
                 if self.creatable() {
-                    self.leave_chat();
+                    if self.shown.is_some() {
+                        self.park();
+                    }
                     let chat = Chat::open(&runtime, runtime.create_chat(name))?;
-                    self.show_chat(Session::new(chat, Blocks::default()));
+                    self.show(Session::new(chat, Blocks::default()));
                 }
             }
             Action::CreateTemporaryChat => {
                 if self.creatable() {
-                    self.leave_chat();
-                    self.drop_temporary();
+                    self.park();
                     let chat = Chat::open(&runtime, runtime.create_temporary_chat(None))?;
-                    self.show_chat(Session::new(chat, Blocks::default()));
+                    self.show(Session::new(chat, Blocks::default()));
                 }
             }
             Action::RenameChat(name) => {
@@ -703,14 +702,9 @@ impl App {
                     runtime::Error::ChatSaving => Failure::refusal(super::input::SAVING),
                     error => error.into(),
                 })?;
-                self.parked.retain(|parked| parked.chat.id != id);
-                if self.opening.iter().any(|(opening, _)| *opening == id) {
-                    self.opening.retain(|(opening, _)| *opening != id);
-                    self.unopened();
-                }
-                if self.chat().is_some_and(|chat| chat.id == id) {
-                    self.shown = None;
-                    self.show_next();
+                let opening = self.opening.iter().any(|(opening, _)| *opening == id);
+                if opening || self.open_chats().any(|chat| chat.id == id) {
+                    self.close(&id);
                 }
             }
             Action::CloseChat => {
@@ -720,8 +714,7 @@ impl App {
                 } else {
                     runtime.close_chat(&id)?;
                 }
-                self.shown = None;
-                self.show_next();
+                self.close(&id);
             }
             Action::AddMessage(role, content) => {
                 let turn = runtime.add_message(&self.chat_id()?, role, &content)?;
@@ -843,7 +836,7 @@ impl App {
                     Some(id) => runtime.save_preset(&id, kind),
                     None => runtime.save_default_preset(kind),
                 }?;
-                self.show(Report::Notice("Saved.".to_owned()));
+                self.report(Report::Notice("Saved.".to_owned()));
             }
             Action::SavePresetAs(kind, name) => {
                 let name = match self.subject()? {
@@ -851,7 +844,7 @@ impl App {
                     None => runtime.save_default_preset_as(kind, &name),
                 }?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
-                self.show(Report::Notice(format!("Saved as {name}.")));
+                self.report(Report::Notice(format!("Saved as {name}.")));
             }
             Action::RenamePreset(kind, name, new_name) => {
                 runtime.rename_preset(kind, &name, &new_name)?;
@@ -1076,15 +1069,11 @@ impl App {
     }
 
     fn start_opening(&mut self, id: String) {
-        match self.shown.take() {
-            Some(mut session) if session.chat.view.temporary => {
-                session.park();
-                self.temporary = Some(session);
-            }
-            shown => {
-                self.shown = shown;
-                self.leave_chat();
-            }
+        if let Some(mut session) = self.shown.take_if(|session| session.chat.view.temporary) {
+            session.park();
+            self.temporary = Some(session);
+        } else if self.shown.is_some() {
+            self.park();
         }
         self.close_picker();
         self.set_focus(Focus::Composer);
@@ -1098,16 +1087,6 @@ impl App {
             }
         };
         self.opening.push(opening);
-    }
-
-    fn unopened(&mut self) {
-        if self.chat().is_some() || !self.opening.is_empty() {
-            return;
-        }
-        match self.temporary.take() {
-            Some(session) => self.present(session),
-            None => self.show_next(),
-        }
     }
 
     fn chat_label(&self, id: &str) -> String {
@@ -1166,14 +1145,14 @@ impl App {
             Ok(laid) => laid,
             Err(failure) => {
                 self.fail(failure);
-                self.unopened();
+                self.close(chat_id);
                 self.refresh();
                 return;
             }
         };
         let batch = session.chat.sync(&self.runtime, &look_at(&session.chat, self.size.0, self.now(), &self.ui));
         if newest && self.chat().is_none() {
-            self.show_chat(session);
+            self.show(session);
         } else {
             self.parked.insert(0, session);
         }
@@ -1226,14 +1205,7 @@ impl App {
     }
 
     fn load_failed(&mut self, chat_id: &str, failure: Failure) {
-        self.opening.retain(|(id, _)| id != chat_id);
-        self.parked.retain(|parked| parked.chat.id != chat_id);
-        if self.chat().is_some_and(|chat| chat.id == chat_id) {
-            self.shown = None;
-            self.show_next();
-        } else {
-            self.unopened();
-        }
+        self.close(chat_id);
         self.fail(failure);
         self.refresh();
     }
@@ -1269,16 +1241,8 @@ impl App {
         self.load_failed(chat_id, failure);
     }
 
-    fn drop_temporary(&mut self) {
-        if let Some(temporary) = self.temporary.take()
-            && let Err(e) = self.runtime.discard_temporary_chat(&temporary.chat.id)
-        {
-            self.fail(e.into());
-        }
-    }
-
-    fn show_chat(&mut self, session: Session) {
-        self.drop_temporary();
+    fn show(&mut self, session: Session) {
+        self.park();
         self.present(session);
         self.close_picker();
         self.set_focus(Focus::Composer);
@@ -1290,17 +1254,39 @@ impl App {
         self.refusal = None;
     }
 
-    fn leave_chat(&mut self) {
-        let Some(mut session) = self.shown.take() else {
-            return;
-        };
-        if session.chat.view.temporary {
-            if let Err(e) = self.runtime.discard_temporary_chat(&session.chat.id) {
-                self.fail(e.into());
+    fn park(&mut self) {
+        for mut session in self.shown.take().into_iter().chain(self.temporary.take()) {
+            if session.chat.view.temporary {
+                if let Err(e) = self.runtime.discard_temporary_chat(&session.chat.id) {
+                    self.fail(e.into());
+                }
+            } else {
+                session.park();
+                self.parked.insert(0, session);
             }
-        } else {
-            session.park();
-            self.parked.insert(0, session);
+        }
+    }
+
+    fn take(&mut self, id: &str) -> Option<Session> {
+        match self.parked.iter().position(|parked| parked.chat.id == id) {
+            Some(at) => Some(self.parked.remove(at)),
+            None => self.temporary.take_if(|temporary| temporary.chat.id == id),
+        }
+    }
+
+    fn close(&mut self, id: &str) {
+        self.opening.retain(|(opening, _)| opening != id);
+        self.take(id);
+        if self.chat().is_some_and(|chat| chat.id == id) {
+            self.shown = None;
+            return self.show_next();
+        }
+        if self.chat().is_some() || !self.opening.is_empty() {
+            return;
+        }
+        match self.temporary.take() {
+            Some(session) => self.present(session),
+            None => self.show_next(),
         }
     }
 
@@ -1626,7 +1612,7 @@ impl App {
         let shown = self.chat().is_some_and(|chat| chat.id == chat_id);
         match self.open_chat_mut(chat_id) {
             Some(chat) if !shown => chat.note(report),
-            _ => self.show(report),
+            _ => self.report(report),
         }
     }
 
@@ -1683,7 +1669,7 @@ impl App {
             Answered::Exported(path) => {
                 self.boxes.remove(at);
                 self.refresh();
-                self.show(Report::Notice(format!("Exported to {}.", path.display())));
+                self.report(Report::Notice(format!("Exported to {}.", path.display())));
             }
             Answered::Transcribed(imported) => self.transcribed(at, imported),
             Answered::Imported(kind, name) => {
@@ -1726,7 +1712,7 @@ impl App {
             (1, messages) => format!("Imported {messages} messages."),
             (chats, _) => format!("Imported {chats} chats."),
         };
-        self.show(Report::Notice(notice));
+        self.report(Report::Notice(notice));
     }
 
     fn continued(&self, chat_id: &str) -> Option<TurnView> {

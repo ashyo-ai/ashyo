@@ -297,9 +297,15 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     app.perform(Action::OpenChat(gone.clone()));
     assert!(app.chat().is_none(), "the temporary chat steps aside");
     assert_shows(&mut app, &format!("Opening {gone}…"));
+    to_transcript(&mut app);
+    ctrl(&mut app, 's');
     opened(&mut app);
     assert_eq!(failure(&mut app).as_deref(), Some("Chat not found."));
     assert_eq!(shown_chat(&app).id, temporary, "a failed open brings the temporary chat back");
+    assert!(
+        app.focus == Focus::Transcript && matches!(app.boxes[..], [Surface::Picker(_)]),
+        "with the focus where it was and the picker opened meanwhile still up"
+    );
     open_chat(&mut app, &garden);
     assert!(matches!(app.runtime.chat_view(&temporary), Err(Error::ChatNotLoaded)), "an open discards it");
 

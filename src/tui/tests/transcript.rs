@@ -372,7 +372,7 @@ fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
     assert!(activity.ends_with(" Generating… 1m 05s"), "{activity}");
     press(&mut app, &[KeyCode::Esc]);
     assert_refused(&mut app, "esc asks the runtime to stop, which refuses since nothing streams there");
-    app.show(Report::Failure("Busy.".to_owned()));
+    app.report(Report::Failure("Busy.".to_owned()));
     events.send(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired }).unwrap();
     app.drain_events();
     assert!(app.live().is_none());
@@ -411,7 +411,7 @@ fn a_sent_reply_is_patched_in_from_its_events_alone() {
     assert_shows(&mut app, "#2 Assistant");
     assert_shows(&mut app, "  Once upon a time.");
     assert_eq!(transcript(&app), ["Hi."]);
-    app.show(Report::Failure("Busy.".to_owned()));
+    app.report(Report::Failure("Busy.".to_owned()));
     let under = |app: &mut App| {
         let buffer = draw(app, 80, 24);
         let reply = row_of(&buffer, "  Once upon a time.");

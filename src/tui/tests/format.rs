@@ -808,7 +808,7 @@ fn a_change_lays_out_only_what_it_changed_and_leaves_what_a_whole_layout_would()
     let laid = step(&mut app, "a move down by one", &|app| app.perform(Action::MoveTurns(vec![moved], 10)));
     assert_eq!(laid, 2, "the two turns that traded places");
     let failure = Report::Failure("It failed.".to_owned());
-    assert_eq!(step(&mut app, "a failure note", &|app| app.show(failure.clone())), 1, "the note alone");
+    assert_eq!(step(&mut app, "a failure note", &|app| app.report(failure.clone())), 1, "the note alone");
     let back = step(&mut app, "a switch back to the first branch", &|app| app.perform(Action::SwitchLeaf(leaf)));
     assert_eq!(back, 10, "the nine turns between the shared ends, and the note now before the last turn");
     let middle = spot(&app, "Turn 20 ");
