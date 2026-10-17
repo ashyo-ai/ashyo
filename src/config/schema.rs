@@ -8,6 +8,7 @@ use super::node::{
     DISPLAY_NAME, Node, as_array, field_path, fields, invalid, is_known, load_node, load_vec, nodes, sparse_elements,
 };
 use super::refusal::Refusal;
+use super::registry::fields;
 use super::value as v;
 use crate::provider::ProviderKey;
 use crate::text::is_blank;
@@ -319,157 +320,199 @@ pub struct SamplerGlobals {
     pub banned_tokens: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TextCompletionsSamplers {
-    #[serde(deserialize_with = "v::unit_interval")]
-    pub adaptive_decay: f64,
-    #[serde(deserialize_with = "v::adaptive_target")]
-    pub adaptive_target: f64,
-    pub ban_eos_token: bool,
-    pub banned_tokens: Vec<String>,
-    pub dry_allowed_length: i64,
-    pub dry_base: f64,
-    pub dry_multiplier: f64,
-    pub dry_penalty_last_n: i64,
-    pub dry_sequence_breakers: Vec<String>,
-    pub dynamic_temperature_exponent: f64,
-    #[serde(deserialize_with = "v::non_negative_real")]
-    pub dynamic_temperature_range: f64,
-    pub grammar_retain_state: bool,
-    pub grammar_string: String,
-    pub ignore_eos_token: bool,
-    #[serde(deserialize_with = "v::logit_bias")]
-    pub logit_bias: Option<BTreeMap<String, f64>>,
-    #[serde(deserialize_with = "v::positive_integer")]
-    pub max_tokens: i64,
-    #[serde(deserialize_with = "v::unit_interval")]
-    pub min_p: f64,
-    pub mirostat_eta: f64,
-    #[serde(deserialize_with = "v::mirostat_mode")]
-    pub mirostat_mode: i64,
-    pub mirostat_tau: f64,
-    pub presence_penalty: f64,
-    pub render_special: bool,
-    pub repetition_penalty: f64,
-    pub repetition_penalty_range: i64,
-    pub repetition_penalty_slope: f64,
-    pub sampler_order: Vec<i64>,
-    #[serde(deserialize_with = "v::at_least_minus_one")]
-    pub seed: i64,
-    pub smoothing_curve: f64,
-    pub smoothing_factor: f64,
-    pub stop: Vec<String>,
-    pub temperature: f64,
-    #[serde(deserialize_with = "v::unit_interval")]
-    pub tfs: f64,
-    #[serde(deserialize_with = "v::unit_interval")]
-    pub top_a: f64,
-    pub top_k: i64,
-    pub top_n_sigma: f64,
-    #[serde(deserialize_with = "v::unit_interval")]
-    pub top_p: f64,
-    pub trim_stop: bool,
-    #[serde(deserialize_with = "v::unit_interval")]
-    pub typical_p: f64,
-    #[serde(deserialize_with = "v::unit_interval")]
-    pub xtc_probability: f64,
-    #[serde(deserialize_with = "v::unit_interval")]
-    pub xtc_threshold: f64,
+fields! {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct TextCompletionsSamplers {
+        "Output" {
+            #[serde(deserialize_with = "v::positive_integer")]
+            max_tokens: i64 => Number(1..) "Max length",
+            #[serde(deserialize_with = "v::at_least_minus_one")]
+            seed: i64 => Number(-1..),
+        }
+        "Sampling" {
+            temperature: f64 => Number,
+            #[serde(deserialize_with = "v::unit_interval")]
+            min_p: f64 => Number(0.0..=1.0) "Min P",
+            #[serde(deserialize_with = "v::unit_interval")]
+            top_p: f64 => Number(0.0..=1.0) "Top P",
+            top_k: i64 => Number "Top K",
+            #[serde(deserialize_with = "v::unit_interval")]
+            top_a: f64 => Number(0.0..=1.0) "Top A",
+            #[serde(deserialize_with = "v::unit_interval")]
+            typical_p: f64 => Number(0.0..=1.0) "Typical P",
+            #[serde(deserialize_with = "v::unit_interval")]
+            tfs: f64 => Number(0.0..=1.0) "TFS",
+            top_n_sigma: f64 => Number "Top N sigma",
+        }
+        "XTC" {
+            #[serde(deserialize_with = "v::unit_interval")]
+            xtc_threshold: f64 => Number(0.0..=1.0) "XTC threshold",
+            #[serde(deserialize_with = "v::unit_interval")]
+            xtc_probability: f64 => Number(0.0..=1.0) "XTC probability",
+        }
+        "DRY" {
+            dry_multiplier: f64 => Number "DRY multiplier",
+            dry_base: f64 => Number "DRY base",
+            dry_allowed_length: i64 => Number "DRY allowed length",
+            dry_penalty_last_n: i64 => Number "DRY penalty last N",
+            dry_sequence_breakers: Vec<String> => Json "DRY sequence breakers",
+        }
+        "Filters / bans" {
+            banned_tokens: Vec<String> => BannedTokens "Banned tokens/strings",
+            #[serde(deserialize_with = "v::logit_bias")]
+            logit_bias: Option<BTreeMap<String, f64>> => Json,
+            stop: Vec<String> => Json,
+        }
+        "Mirostat" {
+            #[serde(deserialize_with = "v::mirostat_mode")]
+            mirostat_mode: i64 => Number(0..=2),
+            mirostat_tau: f64 => Number,
+            mirostat_eta: f64 => Number,
+        }
+        "Repetition" {
+            repetition_penalty: f64 => Number,
+            repetition_penalty_range: i64 => Number,
+            repetition_penalty_slope: f64 => Number,
+            presence_penalty: f64 => Number,
+        }
+        "Smoothing" {
+            smoothing_factor: f64 => Number,
+            smoothing_curve: f64 => Number,
+        }
+        "Adaptive" {
+            #[serde(deserialize_with = "v::adaptive_target")]
+            adaptive_target: f64 => Number(..=1.0),
+            #[serde(deserialize_with = "v::unit_interval")]
+            adaptive_decay: f64 => Number(0.0..=1.0),
+        }
+        "Dynamic temperature" {
+            #[serde(deserialize_with = "v::non_negative_real")]
+            dynamic_temperature_range: f64 => Number(0.0..),
+            dynamic_temperature_exponent: f64 => Number,
+        }
+        "EOS token" {
+            ban_eos_token: bool => Boolean "Ban EOS token",
+            ignore_eos_token: bool => Boolean "Ignore EOS token",
+        }
+        "Grammar" {
+            grammar_string: String => TextArea "Grammar",
+            grammar_retain_state: bool => Boolean,
+        }
+        "Sampler order" {
+            sampler_order: Vec<i64> => Orderable,
+        }
+        _ {
+            render_special: bool => Boolean,
+            trim_stop: bool => Boolean,
+        }
+    }
 }
 
 impl Default for TextCompletionsSamplers {
     fn default() -> Self {
         TextCompletionsSamplers {
-            adaptive_decay: 0.9,
-            adaptive_target: -0.01,
-            ban_eos_token: false,
-            banned_tokens: Vec::new(),
-            dry_allowed_length: 2,
-            dry_base: 1.75,
+            max_tokens: 1024,
+            seed: -1,
+            temperature: 1.0,
+            min_p: 0.01,
+            top_p: 0.95,
+            top_k: 0,
+            top_a: 0.0,
+            typical_p: 1.0,
+            tfs: 1.0,
+            top_n_sigma: 0.0,
+            xtc_threshold: 0.1,
+            xtc_probability: 0.0,
             dry_multiplier: 0.0,
+            dry_base: 1.75,
+            dry_allowed_length: 2,
             dry_penalty_last_n: -1,
             dry_sequence_breakers: vec![s("\n"), s(":"), s("\""), s("*")],
-            dynamic_temperature_exponent: 1.0,
-            dynamic_temperature_range: 0.0,
-            grammar_retain_state: false,
-            grammar_string: String::new(),
-            ignore_eos_token: false,
+            banned_tokens: Vec::new(),
             logit_bias: None,
-            max_tokens: 1024,
-            min_p: 0.01,
-            mirostat_eta: 0.1,
+            stop: Vec::new(),
             mirostat_mode: 0,
             mirostat_tau: 5.0,
-            presence_penalty: 0.0,
-            render_special: false,
+            mirostat_eta: 0.1,
             repetition_penalty: 1.1,
             repetition_penalty_range: 0,
             repetition_penalty_slope: 1.0,
-            sampler_order: vec![6, 0, 1, 3, 4, 2, 5],
-            seed: -1,
-            smoothing_curve: 1.0,
+            presence_penalty: 0.0,
             smoothing_factor: 0.0,
-            stop: Vec::new(),
-            temperature: 1.0,
-            tfs: 1.0,
-            top_a: 0.0,
-            top_k: 0,
-            top_n_sigma: 0.0,
-            top_p: 0.95,
+            smoothing_curve: 1.0,
+            adaptive_target: -0.01,
+            adaptive_decay: 0.9,
+            dynamic_temperature_range: 0.0,
+            dynamic_temperature_exponent: 1.0,
+            ban_eos_token: false,
+            ignore_eos_token: false,
+            grammar_string: String::new(),
+            grammar_retain_state: false,
+            sampler_order: vec![6, 0, 1, 3, 4, 2, 5],
+            render_special: false,
             trim_stop: true,
-            typical_p: 1.0,
-            xtc_probability: 0.0,
-            xtc_threshold: 0.1,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ChatCompletionsSamplers {
-    #[serde(deserialize_with = "v::openai_penalty")]
-    pub frequency_penalty: f64,
-    #[serde(deserialize_with = "v::logit_bias")]
-    pub logit_bias: Option<BTreeMap<String, f64>>,
-    #[serde(deserialize_with = "v::positive_integer")]
-    pub max_tokens: i64,
-    #[serde(deserialize_with = "v::unit_interval")]
-    pub min_p: f64,
-    #[serde(deserialize_with = "v::openai_penalty")]
-    pub presence_penalty: f64,
-    pub reasoning_effort: Option<ReasoningEffort>,
-    #[serde(deserialize_with = "v::zero_to_two")]
-    pub repetition_penalty: f64,
-    #[serde(deserialize_with = "v::at_least_minus_one")]
-    pub seed: i64,
-    pub stop: Vec<String>,
-    #[serde(deserialize_with = "v::zero_to_two")]
-    pub temperature: f64,
-    #[serde(deserialize_with = "v::unit_interval")]
-    pub top_a: f64,
-    #[serde(deserialize_with = "v::non_negative_integer")]
-    pub top_k: i64,
-    #[serde(deserialize_with = "v::unit_interval")]
-    pub top_p: f64,
-    pub verbosity: Option<Verbosity>,
+fields! {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct ChatCompletionsSamplers {
+        "Output" {
+            #[serde(deserialize_with = "v::positive_integer")]
+            max_tokens: i64 => Number(1..),
+            #[serde(deserialize_with = "v::at_least_minus_one")]
+            seed: i64 => Number(-1..),
+        }
+        "Sampling" {
+            #[serde(deserialize_with = "v::unit_interval")]
+            min_p: f64 => Number(0.0..=1.0) "Min P",
+            #[serde(deserialize_with = "v::zero_to_two")]
+            temperature: f64 => Number(0.0..=2.0),
+            #[serde(deserialize_with = "v::unit_interval")]
+            top_a: f64 => Number(0.0..=1.0) "Top A",
+            #[serde(deserialize_with = "v::non_negative_integer")]
+            top_k: i64 => Number(0..) "Top K",
+            #[serde(deserialize_with = "v::unit_interval")]
+            top_p: f64 => Number(0.0..=1.0) "Top P",
+        }
+        "Penalties" {
+            #[serde(deserialize_with = "v::openai_penalty")]
+            frequency_penalty: f64 => Number(-2.0..=2.0),
+            #[serde(deserialize_with = "v::openai_penalty")]
+            presence_penalty: f64 => Number(-2.0..=2.0),
+            #[serde(deserialize_with = "v::zero_to_two")]
+            repetition_penalty: f64 => Number(0.0..=2.0),
+        }
+        "Model behavior" {
+            reasoning_effort: Option<ReasoningEffort> => Enum,
+            verbosity: Option<Verbosity> => Enum,
+        }
+        "Misc." {
+            #[serde(deserialize_with = "v::logit_bias")]
+            logit_bias: Option<BTreeMap<String, f64>> => Json,
+            stop: Vec<String> => Json,
+        }
+    }
 }
 
 impl Default for ChatCompletionsSamplers {
     fn default() -> Self {
         ChatCompletionsSamplers {
-            frequency_penalty: 0.0,
-            logit_bias: None,
             max_tokens: 1024,
-            min_p: 0.0,
-            presence_penalty: 0.0,
-            reasoning_effort: None,
-            repetition_penalty: 1.0,
             seed: -1,
-            stop: Vec::new(),
+            min_p: 0.0,
             temperature: 1.0,
             top_a: 0.0,
             top_k: 0,
             top_p: 1.0,
+            frequency_penalty: 0.0,
+            presence_penalty: 0.0,
+            repetition_penalty: 1.0,
+            reasoning_effort: None,
             verbosity: None,
+            logit_bias: None,
+            stop: Vec::new(),
         }
     }
 }

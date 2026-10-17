@@ -185,6 +185,19 @@ fn library_sampler_fields_display_their_values() {
 }
 
 #[test]
+fn chat_completions_sampler_fields_are_grouped_and_bounded() {
+    let (_, runtime) = runtime("chat-completions-samplers");
+    let fields = samplers_item(&runtime, Kind::ChatCompletions).fields;
+    let titles: Vec<&str> = fields.sampler_groups.iter().map(|group| group.title).collect();
+    assert_eq!(titles, ["Output", "Sampling", "Penalties", "Model behavior", "Misc."]);
+    let min_p = find(&fields.sampler_fields, "min_p");
+    assert_eq!(
+        (min_p.label.as_str(), min_p.min, min_p.max),
+        ("Min P", Some(Number::Real(0.0)), Some(Number::Real(1.0)))
+    );
+}
+
+#[test]
 fn every_control_displays_a_value_as_its_one_text() {
     use Control::*;
     let names = [LabeledOption { value: "always", label: "Always" }];
@@ -994,7 +1007,7 @@ fn every_spec_field_is_a_field_of_its_kind() {
             let item = runtime.library_item(kind, None, provider, None).unwrap();
             let keys: Vec<&str> = match &item {
                 LibraryItem::Connection(item) => keys(&item.fields.connection_fields),
-                LibraryItem::Samplers(item) => keys(&item.fields.sampler_fields),
+                LibraryItem::Samplers(_) => continue,
                 LibraryItem::Fields(item) => keys(&item.fields),
             };
             assert!(!keys.is_empty(), "{kind:?}");

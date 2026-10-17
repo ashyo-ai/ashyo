@@ -413,17 +413,16 @@ fn koboldcpp_samplers_are_the_active_ones_under_its_names() {
     let chat = chat(&mut config, koboldcpp::KEY, None);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     let expected = json!({
-        "adaptive_decay": 0.9, "adaptive_target": -0.01, "ban_eos_token": false,
-        "dry_allowed_length": 2, "dry_base": 1.75, "dry_multiplier": 0, "dry_penalty_last_n": -1,
-        "dry_sequence_breakers": ["\n", ":", "\"", "*"], "dynatemp_exponent": 1,
-        "dynatemp_range": 0, "grammar_retain_state": false, "bypass_eos": false,
-        "logit_bias": null, "max_length": 1024, "min_p": 0.01, "mirostat_eta": 0.1,
-        "mirostat": 0, "mirostat_tau": 5, "presence_penalty": 0, "render_special": false,
-        "rep_pen": 1.1, "rep_pen_range": 0, "rep_pen_slope": 1,
-        "sampler_order": [6, 0, 1, 3, 4, 2, 5], "smoothing_curve": 1, "smoothing_factor": 0,
-        "stop_sequence": ["User:", "Assistant:", "System:"], "temperature": 1, "tfs": 1,
-        "top_a": 0, "top_k": 0, "nsigma": 0, "top_p": 0.95, "trim_stop": true,
-        "typical": 1, "xtc_probability": 0, "xtc_threshold": 0.1
+        "max_length": 1024, "temperature": 1, "min_p": 0.01, "top_p": 0.95, "top_k": 0,
+        "top_a": 0, "typical": 1, "tfs": 1, "nsigma": 0, "xtc_threshold": 0.1, "xtc_probability": 0,
+        "dry_multiplier": 0, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": -1,
+        "dry_sequence_breakers": ["\n", ":", "\"", "*"], "logit_bias": null,
+        "stop_sequence": ["User:", "Assistant:", "System:"], "mirostat": 0, "mirostat_tau": 5,
+        "mirostat_eta": 0.1, "rep_pen": 1.1, "rep_pen_range": 0, "rep_pen_slope": 1,
+        "presence_penalty": 0, "smoothing_factor": 0, "smoothing_curve": 1, "adaptive_target": -0.01,
+        "adaptive_decay": 0.9, "dynatemp_range": 0, "dynatemp_exponent": 1, "ban_eos_token": false,
+        "bypass_eos": false, "grammar_retain_state": false, "sampler_order": [6, 0, 1, 3, 4, 2, 5],
+        "render_special": false, "trim_stop": true
     });
     assert_eq!(sampler_pairs(&inputs), expected);
     let names: Vec<&str> = inputs.samplers.iter().map(|(n, _)| n.as_str()).collect();

@@ -2,7 +2,10 @@ use serde_json::{Map, Value};
 
 use super::field::{Control, Group, Spec, display, grouped, valued};
 use crate::chat::{Result, State};
-use crate::config::{Config, Kind, Number, Protocol, request_sampler_value};
+use crate::config::registry::Field;
+use crate::config::{
+    ChatCompletionsSamplers, Config, Kind, Number, Protocol, TextCompletionsSamplers, request_sampler_value,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Related {
@@ -49,244 +52,42 @@ pub struct SamplerFields<V> {
     pub sampler_fields: Vec<SamplerField<V>>,
 }
 
-#[derive(Default)]
-struct Draft {
-    label: Option<&'static str>,
-    control: Option<Control>,
-    min: Option<Number>,
-    max: Option<Number>,
-    nullable: bool,
-    integer: bool,
-    options: &'static [&'static str],
-    order: &'static [&'static str],
-    related: Option<Related>,
+const SAMPLER_ORDER: &[&str] = &["Top K", "Top A", "Top P", "TFS", "Typical P", "Temperature", "Repetition penalty"];
+
+fn options(key: &str) -> &'static [&'static str] {
+    match key {
+        "reasoning_effort" => &["none", "minimal", "low", "medium", "high", "xhigh"],
+        "verbosity" => &["low", "medium", "high"],
+        _ => &[],
+    }
 }
 
-fn key_label(key: &str) -> String {
-    let text = key.replace('_', " ");
-    let mut chars = text.chars();
-    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
-}
-
-fn sampler(key: &'static str, draft: Draft) -> SamplerField<()> {
-    let label = draft.label.map_or_else(|| key_label(key), str::to_owned);
-    let limits = [draft.min, draft.max];
-    let integer = draft.integer || limits.iter().flatten().any(|limit| limit.is_integer());
-    let step = if integer {
-        Some(Number::Integer(1))
-    } else if limits.iter().flatten().next().is_some() || draft.control == Some(Control::Number) {
-        Some(Number::Real(0.01))
-    } else {
-        None
-    };
-    let control = draft.control.unwrap_or(if step.is_some() { Control::Number } else { Control::Enum });
+fn sampler(field: &Field) -> SamplerField<()> {
+    let step = if field.integer { Number::Integer(1) } else { Number::Real(0.01) };
     SamplerField {
-        key,
-        label,
-        control,
-        integer,
-        nullable: draft.nullable,
-        min: draft.min,
-        max: draft.max,
-        step,
-        options: draft.options,
-        order: draft.order,
-        related: draft.related,
+        key: field.key,
+        label: field.label(),
+        control: field.control,
+        integer: field.integer,
+        nullable: field.nullable,
+        min: field.min,
+        max: field.max,
+        step: (field.control == Control::Number).then_some(step),
+        options: options(field.key),
+        order: if field.key == "sampler_order" { SAMPLER_ORDER } else { &[] },
+        related: (field.key == "banned_tokens").then_some(GLOBAL_BANNED_TOKENS),
         value: (),
     }
 }
 
-fn int(value: i64) -> Option<Number> {
-    Some(Number::Integer(value))
-}
-
-fn real(value: f64) -> Option<Number> {
-    Some(Number::Real(value))
-}
-
-fn range(min: Option<Number>, max: Option<Number>) -> Draft {
-    Draft { min, max, ..Draft::default() }
-}
-
-fn real_number() -> Draft {
-    control(Control::Number)
-}
-
-fn whole() -> Draft {
-    Draft { integer: true, ..control(Control::Number) }
-}
-
-fn control(control: Control) -> Draft {
-    Draft { control: Some(control), ..Draft::default() }
-}
-
-fn labeled(label: &'static str, draft: Draft) -> Draft {
-    Draft { label: Some(label), ..draft }
-}
-
-fn chat_completions() -> Spec<SamplerField<()>> {
-    vec![
-        (
-            "Output",
-            vec![
-                sampler("max_tokens", labeled("Max tokens", range(int(1), None))),
-                sampler("seed", range(int(-1), None)),
-            ],
-        ),
-        (
-            "Sampling",
-            vec![
-                sampler("min_p", labeled("Min P", range(real(0.0), real(1.0)))),
-                sampler("temperature", range(real(0.0), real(2.0))),
-                sampler("top_a", labeled("Top A", range(real(0.0), real(1.0)))),
-                sampler("top_k", labeled("Top K", range(int(0), None))),
-                sampler("top_p", labeled("Top P", range(real(0.0), real(1.0)))),
-            ],
-        ),
-        (
-            "Penalties",
-            vec![
-                sampler("frequency_penalty", range(real(-2.0), real(2.0))),
-                sampler("presence_penalty", range(real(-2.0), real(2.0))),
-                sampler("repetition_penalty", range(real(0.0), real(2.0))),
-            ],
-        ),
-        (
-            "Model behavior",
-            vec![
-                sampler(
-                    "reasoning_effort",
-                    Draft {
-                        nullable: true,
-                        options: &["none", "minimal", "low", "medium", "high", "xhigh"],
-                        ..Draft::default()
-                    },
-                ),
-                sampler("verbosity", Draft { nullable: true, options: &["low", "medium", "high"], ..Draft::default() }),
-            ],
-        ),
-        (
-            "Misc.",
-            vec![
-                sampler("logit_bias", Draft { nullable: true, ..control(Control::Json) }),
-                sampler("stop", control(Control::Json)),
-            ],
-        ),
-    ]
-}
-
-fn text_completions() -> Spec<SamplerField<()>> {
-    let unit = || range(real(0.0), real(1.0));
-    vec![
-        (
-            "Output",
-            vec![
-                sampler("max_tokens", labeled("Max length", range(int(1), None))),
-                sampler("seed", range(int(-1), None)),
-            ],
-        ),
-        (
-            "Sampling",
-            vec![
-                sampler("temperature", real_number()),
-                sampler("min_p", labeled("Min P", unit())),
-                sampler("top_p", labeled("Top P", unit())),
-                sampler("top_k", labeled("Top K", whole())),
-                sampler("top_a", labeled("Top A", unit())),
-                sampler("typical_p", labeled("Typical P", unit())),
-                sampler("tfs", labeled("TFS", unit())),
-                sampler("top_n_sigma", labeled("Top N sigma", real_number())),
-            ],
-        ),
-        (
-            "XTC",
-            vec![
-                sampler("xtc_threshold", labeled("XTC threshold", unit())),
-                sampler("xtc_probability", labeled("XTC probability", unit())),
-            ],
-        ),
-        (
-            "DRY",
-            vec![
-                sampler("dry_multiplier", labeled("DRY multiplier", real_number())),
-                sampler("dry_base", labeled("DRY base", real_number())),
-                sampler("dry_allowed_length", labeled("DRY allowed length", whole())),
-                sampler("dry_penalty_last_n", labeled("DRY penalty last N", whole())),
-                sampler("dry_sequence_breakers", labeled("DRY sequence breakers", control(Control::Json))),
-            ],
-        ),
-        (
-            "Filters / bans",
-            vec![
-                sampler(
-                    "banned_tokens",
-                    Draft {
-                        related: Some(GLOBAL_BANNED_TOKENS),
-                        ..labeled("Banned tokens/strings", control(Control::BannedTokens))
-                    },
-                ),
-                sampler("logit_bias", Draft { nullable: true, ..control(Control::Json) }),
-                sampler("stop", control(Control::Json)),
-            ],
-        ),
-        (
-            "Mirostat",
-            vec![
-                sampler("mirostat_mode", range(int(0), int(2))),
-                sampler("mirostat_tau", real_number()),
-                sampler("mirostat_eta", real_number()),
-            ],
-        ),
-        (
-            "Repetition",
-            vec![
-                sampler("repetition_penalty", real_number()),
-                sampler("repetition_penalty_range", whole()),
-                sampler("repetition_penalty_slope", real_number()),
-                sampler("presence_penalty", real_number()),
-            ],
-        ),
-        ("Smoothing", vec![sampler("smoothing_factor", real_number()), sampler("smoothing_curve", real_number())]),
-        ("Adaptive", vec![sampler("adaptive_target", range(None, real(1.0))), sampler("adaptive_decay", unit())]),
-        (
-            "Dynamic temperature",
-            vec![
-                sampler("dynamic_temperature_range", range(real(0.0), None)),
-                sampler("dynamic_temperature_exponent", real_number()),
-            ],
-        ),
-        (
-            "EOS token",
-            vec![
-                sampler("ban_eos_token", labeled("Ban EOS token", control(Control::Boolean))),
-                sampler("ignore_eos_token", labeled("Ignore EOS token", control(Control::Boolean))),
-            ],
-        ),
-        (
-            "Grammar",
-            vec![
-                sampler("grammar_string", labeled("Grammar", control(Control::TextArea))),
-                sampler("grammar_retain_state", control(Control::Boolean)),
-            ],
-        ),
-        (
-            "Sampler order",
-            vec![sampler(
-                "sampler_order",
-                Draft {
-                    order: &["Top K", "Top A", "Top P", "TFS", "Typical P", "Temperature", "Repetition penalty"],
-                    ..control(Control::Orderable)
-                },
-            )],
-        ),
-    ]
-}
-
 fn spec(protocol: Protocol) -> Spec<SamplerField<()>> {
-    match protocol {
-        Protocol::ChatCompletions => chat_completions(),
-        Protocol::TextCompletions => text_completions(),
-    }
+    let fields = match protocol {
+        Protocol::ChatCompletions => ChatCompletionsSamplers::FIELDS,
+        Protocol::TextCompletions => TextCompletionsSamplers::FIELDS,
+    };
+    (fields.chunk_by(|a, b| a.category == b.category))
+        .filter_map(|group| Some((group.first()?.category?, group.iter().map(sampler).collect())))
+        .collect()
 }
 
 pub(super) fn sampler_field(protocol: Protocol, key: &str) -> Option<SamplerField<()>> {

@@ -9,6 +9,7 @@ mod load;
 mod lore;
 pub(crate) mod node;
 mod refusal;
+pub mod registry;
 mod save;
 mod schema;
 pub(crate) mod value;

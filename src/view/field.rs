@@ -2,28 +2,8 @@ use serde_json::Value;
 use strum::IntoStaticStr;
 
 use crate::chat::Result;
+pub use crate::config::registry::Control;
 use crate::json::plain;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Control {
-    Account,
-    BannedTokens,
-    Boolean,
-    CheckboxList,
-    Enum,
-    Json,
-    Keys,
-    Login,
-    ModelPicker,
-    ModelProviderPicker,
-    MultiSelect,
-    Number,
-    Orderable,
-    Secret,
-    Text,
-    TextArea,
-    TextList,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum EntryAction {
