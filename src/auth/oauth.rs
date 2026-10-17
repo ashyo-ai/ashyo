@@ -1,6 +1,5 @@
 use std::io;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,7 +15,7 @@ use serde_json::{Value, json};
 use super::callback::Callback;
 use super::{Error, OAUTH, Result, Store};
 use crate::provider::ProviderKey;
-use crate::transport::{self, ContentType};
+use crate::transport::{self, ContentType, Stop};
 
 pub(super) const CALLBACK_PATH: &str = "/auth/callback";
 
@@ -59,7 +58,13 @@ pub enum Method {
 }
 
 pub trait Http {
-    fn post(&self, url: &str, body: (ContentType, &str), timeout: Duration) -> transport::Result<(u16, String)>;
+    fn post(
+        &self,
+        url: &str,
+        body: (ContentType, &str),
+        timeout: Duration,
+        stop: &Stop,
+    ) -> transport::Result<(u16, String)>;
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -109,10 +114,6 @@ pub fn open_browser(url: &str) -> io::Result<()> {
         Command::new("xdg-open").arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
     thread::Builder::new().name("ashyo-browser".to_owned()).spawn(move || child.wait())?;
     Ok(())
-}
-
-fn stopped(stop: &AtomicBool) -> bool {
-    stop.load(Ordering::SeqCst)
 }
 
 fn form(pairs: &[(&str, &str)]) -> String {
@@ -227,14 +228,10 @@ impl Oauth<'_> {
         url: &str,
         body: (ContentType, &str),
         timeout: Duration,
-        stop: Option<&AtomicBool>,
+        stop: &Stop,
     ) -> Result<(u16, String)> {
-        self.http.post(url, body, timeout).map_err(|error| {
-            if stop.is_some_and(stopped) {
-                Error::Cancelled
-            } else {
-                Error::Oauth(format!("{call} failed at {url}: {error}"))
-            }
+        self.http.post(url, body, timeout, stop).map_err(|error| {
+            if stop.stopped() { Error::Cancelled } else { Error::Oauth(format!("{call} failed at {url}: {error}")) }
         })
     }
 
@@ -316,12 +313,11 @@ impl Oauth<'_> {
             ("refresh_token", &old.refresh_token),
             ("client_id", self.client.client_id),
         ]);
-        let refreshed = (self.post(call, url, (ContentType::Form, &body), self.client.refresh_timeout, None)).and_then(
-            |(status, body)| match is_success(status) {
+        let refreshed = (self.post(call, url, (ContentType::Form, &body), self.client.refresh_timeout, &Stop::never()))
+            .and_then(|(status, body)| match is_success(status) {
                 true => self.decode(call, &body, Some(old)),
                 false => Err(failure(call, url, status)),
-            },
-        );
+            });
         match refreshed {
             Err(error) if old.account_id.is_empty() => Err(Error::Oauth(format!(
                 "The login carries no account id, and refreshing it produced none; log in \
@@ -331,7 +327,7 @@ impl Oauth<'_> {
         }
     }
 
-    fn exchange(&self, code: &str, verifier: &str, redirect: &str, stop: &AtomicBool) -> Result<Tokens> {
+    fn exchange(&self, code: &str, verifier: &str, redirect: &str, stop: &Stop) -> Result<Tokens> {
         let call = "The authorization code exchange";
         let url = &self.issuer.token;
         let body = form(&[
@@ -342,19 +338,19 @@ impl Oauth<'_> {
             ("code_verifier", verifier),
         ]);
         let body = (ContentType::Form, body.as_str());
-        let (status, answer) = self.post(call, url, body, self.client.request_timeout, Some(stop))?;
+        let (status, answer) = self.post(call, url, body, self.client.request_timeout, stop)?;
         if !is_success(status) {
             return Err(failure(call, url, status));
         }
         self.decode(call, &answer, None)
     }
 
-    fn complete(&self, code: &str, verifier: &str, redirect: &str, stop: &AtomicBool) -> Result<()> {
-        if stopped(stop) {
+    fn complete(&self, code: &str, verifier: &str, redirect: &str, stop: &Stop) -> Result<()> {
+        if stop.stopped() {
             return Err(Error::Cancelled);
         }
         let tokens = self.exchange(code, verifier, redirect, stop)?;
-        if stopped(stop) {
+        if stop.stopped() {
             return Err(Error::Cancelled);
         }
         (self.store).set_credential(self.provider, self.account, tokens.entry(), None)?;
@@ -378,7 +374,7 @@ impl Oauth<'_> {
 
     pub fn browser_login(
         &self,
-        stop: &AtomicBool,
+        stop: &Stop,
         notify: &dyn Fn(String),
         open: &dyn Fn(&str) -> io::Result<()>,
     ) -> Result<()> {
@@ -394,12 +390,12 @@ impl Oauth<'_> {
         callback.serve(stop, &state, |code| self.complete(code, &verifier, &redirect, stop))
     }
 
-    fn request_device_code(&self, stop: &AtomicBool) -> Result<DeviceCode> {
+    fn request_device_code(&self, stop: &Stop) -> Result<DeviceCode> {
         let call = "The device code request";
         let url = &self.issuer.device_user_code;
         let body = json!({"client_id": self.client.client_id}).to_string();
         let body = (ContentType::Json, body.as_str());
-        let (status, answer) = self.post(call, url, body, self.client.request_timeout, Some(stop))?;
+        let (status, answer) = self.post(call, url, body, self.client.request_timeout, stop)?;
         if !is_success(status) {
             return Err(failure(call, url, status));
         }
@@ -425,7 +421,7 @@ impl Oauth<'_> {
         })
     }
 
-    fn poll_device(&self, device: &DeviceCode, stop: &AtomicBool) -> Result<Option<(String, String)>> {
+    fn poll_device(&self, device: &DeviceCode, stop: &Stop) -> Result<Option<(String, String)>> {
         let call = "The device login";
         let url = &self.issuer.device_token;
         let body = json!({
@@ -433,10 +429,10 @@ impl Oauth<'_> {
             "user_code": device.user_code,
         })
         .to_string();
-        let answered = self.http.post(url, (ContentType::Json, &body), self.client.request_timeout);
+        let answered = self.http.post(url, (ContentType::Json, &body), self.client.request_timeout, stop);
         let (status, answer) = match answered {
             Ok(answer) => answer,
-            Err(_) if stopped(stop) => return Err(Error::Cancelled),
+            Err(_) if stop.stopped() => return Err(Error::Cancelled),
             Err(transport::Error::Stalled) => return Ok(None),
             Err(error) => return Err(Error::Oauth(format!("{call} failed at {url}: {error}"))),
         };
@@ -454,10 +450,10 @@ impl Oauth<'_> {
         }
     }
 
-    fn wait(&self, interval: Duration, deadline: Instant, stop: &AtomicBool) -> Result<()> {
+    fn wait(&self, interval: Duration, deadline: Instant, stop: &Stop) -> Result<()> {
         let until = Instant::now() + interval;
         loop {
-            if stopped(stop) {
+            if stop.stopped() {
                 return Err(Error::Cancelled);
             }
             let now = Instant::now();
@@ -472,12 +468,12 @@ impl Oauth<'_> {
         }
     }
 
-    pub fn device_login(&self, stop: &AtomicBool, notify: &dyn Fn(String)) -> Result<()> {
+    pub fn device_login(&self, stop: &Stop, notify: &dyn Fn(String)) -> Result<()> {
         let device = self.request_device_code(stop)?;
         notify(format!("Open {} and enter code {}", self.client.device_verification_url, device.user_code));
         let deadline = Instant::now() + self.client.device_deadline;
         loop {
-            if stopped(stop) {
+            if stop.stopped() {
                 return Err(Error::Cancelled);
             }
             if let Some((code, verifier)) = self.poll_device(&device, stop)? {
@@ -495,7 +491,7 @@ impl Oauth<'_> {
         let url = &self.issuer.revoke;
         let body = form(&[("token", &tokens.refresh_token), ("client_id", self.client.client_id)]);
         let body = (ContentType::Form, body.as_str());
-        let (status, _) = self.post(call, url, body, self.client.revoke_timeout, None)?;
+        let (status, _) = self.post(call, url, body, self.client.revoke_timeout, &Stop::never())?;
         if !is_success(status) {
             return Err(failure(call, url, status));
         }

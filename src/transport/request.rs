@@ -1,11 +1,9 @@
 use std::fmt;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{Event, Result, decode};
+use super::{Event, Result, Stop, decode};
 use crate::config::Backend;
 
 pub(crate) type ParseError = Box<dyn Fn(&Value) -> String + Send + Sync>;
@@ -21,7 +19,7 @@ pub struct Request {
     pub(crate) prompt: String,
     pub(crate) parse_error: ParseError,
     pub(crate) decode: Decode,
-    pub(crate) stop: Arc<AtomicBool>,
+    pub(crate) stop: Stop,
 }
 
 impl fmt::Debug for Request {
@@ -61,7 +59,7 @@ impl Request {
             prompt,
             parse_error: Box::new(parse_error),
             decode: Box::new(decode),
-            stop: Arc::new(AtomicBool::new(false)),
+            stop: Stop::cancellable(),
         }
     }
 
@@ -70,10 +68,10 @@ impl Request {
     }
 
     pub fn cancel(&self) {
-        self.stop.store(true, Ordering::SeqCst);
+        self.stop.cancel();
     }
 
     pub fn stop_requested(&self) -> bool {
-        self.stop.load(Ordering::SeqCst)
+        self.stop.stopped()
     }
 }

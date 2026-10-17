@@ -36,6 +36,7 @@ use crate::files::{io_error, write_atomic_unique};
 use crate::prompt::apply_context_formatting;
 use crate::report::Chain;
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
+use crate::transport::Stop;
 use crate::view::{BranchView, ChatView, GreetingChange, TurnView};
 
 pub use catalog::{Catalog, CatalogEntry};
@@ -123,7 +124,7 @@ struct Shared {
     next_write: Instant,
     openings: u64,
     requests: u64,
-    stops: HashMap<u64, Arc<AtomicBool>>,
+    stops: HashMap<u64, Stop>,
     generation_stops: HashMap<String, Arc<AtomicBool>>,
     generation_threads: HashMap<String, JoinHandle<()>>,
     endpoints: transport::Endpoints,

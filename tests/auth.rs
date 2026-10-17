@@ -3,7 +3,7 @@ use std::net::TcpStream;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,6 +12,7 @@ use ashyo::auth::{self, Oauth, Store};
 use ashyo::config::Provider;
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Error, Paths, Runtime};
+use ashyo::transport::Stop;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::digest::{SHA256, digest};
@@ -318,7 +319,7 @@ fn token_issuer() -> (u16, Receiver<(String, String)>) {
 fn browser_login(
     runtime: &Runtime,
     provider: &Provider,
-    stop: &AtomicBool,
+    stop: &Stop,
     run: impl FnOnce(&str),
 ) -> Result<(), auth::Error> {
     let (sender, urls) = mpsc::channel();
@@ -346,7 +347,7 @@ fn a_browser_login_saves_the_tokens_for_its_callback_code() {
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
     let (issuer, requests) = token_issuer();
     let provider = loopback_provider(&runtime, 1, issuer);
-    let stop = AtomicBool::new(false);
+    let stop = Stop::cancellable();
     let mut authorize = String::new();
     let mut late = (0, String::new());
     let logged_in = browser_login(&runtime, &provider, &stop, |url| {
@@ -404,7 +405,7 @@ fn forged_callbacks_are_refused_and_a_cancel_ends_the_login() {
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
     let (issuer, requests) = token_issuer();
     let provider = loopback_provider(&runtime, 1, issuer);
-    let stop = AtomicBool::new(false);
+    let stop = Stop::cancellable();
     let cancelled = browser_login(&runtime, &provider, &stop, |url| {
         let state = codex_query(url, "state").unwrap();
         let (status, page) = fetch(&callback(url, "code=code-1&state=forged"));
@@ -426,11 +427,11 @@ fn a_stopped_browser_login_ends_and_refuses_what_arrives_after() {
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
     let (issuer, _requests) = token_issuer();
     let provider = loopback_provider(&runtime, 1, issuer);
-    let stop = AtomicBool::new(false);
+    let stop = Stop::cancellable();
     let mut url = String::new();
     let stopped = browser_login(&runtime, &provider, &stop, |authorize| {
         url = authorize.to_owned();
-        stop.store(true, Ordering::SeqCst);
+        stop.cancel();
     });
     assert!(matches!(stopped, Err(auth::Error::Cancelled)));
     let state = codex_query(&url, "state").unwrap();
@@ -467,7 +468,7 @@ fn a_device_login_polls_until_the_user_finishes() {
     let provider = loopback_provider(&runtime, 1, issuer);
     let notices = Mutex::new(Vec::new());
     let notify = |text: String| notices.lock().unwrap().push(text);
-    let stop = AtomicBool::new(false);
+    let stop = Stop::cancellable();
     login(&runtime, &provider).device_login(&stop, &notify).unwrap();
     assert_eq!(*notices.lock().unwrap(), ["Open https://auth.openai.com/codex/device and enter code ABCD-1234"]);
     let sent = arrived(&requests);
@@ -627,7 +628,7 @@ fn an_arrival_during_the_exchange_is_refused_at_once() {
         (200, issued("access-2", "refresh-2"))
     });
     let provider = loopback_provider(&runtime, 1, issuer);
-    let stop = AtomicBool::new(false);
+    let stop = Stop::cancellable();
     let logged_in = browser_login(&runtime, &provider, &stop, |url| {
         let state = codex_query(url, "state").unwrap();
         let first = callback(url, &format!("code=code-1&state={state}"));
@@ -652,7 +653,7 @@ fn a_silent_connection_delays_neither_the_callback_nor_a_stop() {
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
     let (issuer, _requests) = token_issuer();
     let provider = loopback_provider(&runtime, 1, issuer);
-    let stop = AtomicBool::new(false);
+    let stop = Stop::cancellable();
     let mut silent = Vec::new();
     let logged_in = browser_login(&runtime, &provider, &stop, |url| {
         let port = codex_query(url, "redirect_uri").unwrap();
@@ -666,14 +667,14 @@ fn a_silent_connection_delays_neither_the_callback_nor_a_stop() {
         assert!(started.elapsed() < Duration::from_secs(2), "not held behind the silent one");
     });
     logged_in.unwrap();
-    let stop = AtomicBool::new(false);
+    let stop = Stop::cancellable();
     let started = Instant::now();
     let stopped = browser_login(&runtime, &provider, &stop, |url| {
         let port = codex_query(url, "redirect_uri").unwrap();
         let port: u16 = port.split(':').nth(2).unwrap().split('/').next().unwrap().parse().unwrap();
         silent.push(TcpStream::connect(("127.0.0.1", port)).unwrap());
         thread::sleep(Duration::from_millis(300));
-        stop.store(true, Ordering::SeqCst);
+        stop.cancel();
     });
     assert!(matches!(stopped, Err(auth::Error::Cancelled)));
     assert!(started.elapsed() < Duration::from_secs(2), "the stop is seen at once");

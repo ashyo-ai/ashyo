@@ -1,6 +1,5 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,7 +8,7 @@ use ashyo::config::Backend;
 use ashyo::provider::bearer;
 use ashyo::report::Chain;
 use ashyo::runtime::{Gate, Runtime};
-use ashyo::transport::{Cause, ContentType, Delta, Endpoint, Error, Request, Status, Verdict, probe_backoff};
+use ashyo::transport::{Cause, ContentType, Delta, Endpoint, Error, Request, Status, Stop, Verdict, probe_backoff};
 use serde_json::Value;
 
 use crate::http;
@@ -110,7 +109,7 @@ fn gates_fail_fast_on_refusal_and_pass_an_accepting_endpoint() {
     let (result, elapsed) = timed(|| runtime.claim_endpoint(&refused, Gate::Immediate));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
     assert!(elapsed < Duration::from_millis(100), "known refused, no probe");
-    let stop = AtomicBool::new(false);
+    let stop = Stop::cancellable();
     let gate = Gate::Wait(Duration::from_secs(30), &stop);
     let (result, elapsed) = timed(|| runtime.claim_endpoint(&url(closed_port()), gate));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
@@ -131,7 +130,8 @@ fn gates_fail_fast_on_refusal_and_pass_an_accepting_endpoint() {
 #[test]
 fn a_gate_stops_on_cancellation_and_rejects_an_invalid_url() {
     let runtime = runtime("gate-refusals", None);
-    let stop = AtomicBool::new(true);
+    let stop = Stop::cancellable();
+    stop.cancel();
     let gate = Gate::Wait(Duration::from_secs(30), &stop);
     assert!(runtime.claim_endpoint(&url(closed_port()), gate).unwrap().is_none());
     let result = runtime.claim_endpoint("not a url", Gate::Immediate);
@@ -166,7 +166,7 @@ fn a_fresh_probe_result_sets_the_status_and_backoff() {
 #[test]
 fn a_refused_http_call_fails_under_a_second() {
     let runtime = runtime("refused-http", None);
-    let (result, elapsed) = timed(|| runtime.http_get(&url(closed_port()), &[], "Failed."));
+    let (result, elapsed) = timed(|| runtime.http_get(&url(closed_port()), &[], "Failed.", &Stop::never()));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
     assert!(elapsed < Duration::from_secs(1));
 }
@@ -204,7 +204,7 @@ fn stop_retires_every_endpoint() {
 fn a_get_returns_the_body_and_connects_the_endpoint() {
     let runtime = runtime("get", None);
     let (port, requests) = serve(reply("200 OK", r#"{"result":"m"}"#));
-    let body = runtime.http_get(&url(port), &bearer("key"), "Failed.").unwrap();
+    let body = runtime.http_get(&url(port), &bearer("key"), "Failed.", &Stop::never()).unwrap();
     assert_eq!(body, r#"{"result":"m"}"#);
     let request = requests.recv().unwrap().to_ascii_lowercase();
     assert!(request.starts_with("get /x http/1.1\r\n"));
@@ -218,7 +218,7 @@ fn a_get_returns_the_body_and_connects_the_endpoint() {
 fn a_blank_api_key_sends_no_authorization() {
     let runtime = runtime("blank-key", None);
     let (port, requests) = serve(reply("200 OK", "{}"));
-    runtime.http_get(&url(port), &bearer(" "), "Failed.").unwrap();
+    runtime.http_get(&url(port), &bearer(" "), "Failed.", &Stop::never()).unwrap();
     let request = requests.recv().unwrap().to_ascii_lowercase();
     assert!(!request.contains("authorization"));
 }
@@ -227,7 +227,9 @@ fn a_blank_api_key_sends_no_authorization() {
 fn a_post_sends_the_content() {
     let runtime = runtime("post", None);
     let (port, requests) = serve(reply("200 OK", r#"{"value":3}"#));
-    let body = runtime.http_post(&url(port), &[], (ContentType::Json, r#"{"prompt":"hi"}"#), "Failed.").unwrap();
+    let body = runtime
+        .http_post(&url(port), &[], (ContentType::Json, r#"{"prompt":"hi"}"#), "Failed.", &Stop::never())
+        .unwrap();
     assert_eq!(body, r#"{"value":3}"#);
     let request = requests.recv().unwrap();
     assert!(request.to_ascii_lowercase().starts_with("post /x http/1.1\r\n"));
@@ -238,7 +240,7 @@ fn a_post_sends_the_content() {
 fn a_rejected_call_fails_with_its_message_and_status() {
     let runtime = runtime("rejected", None);
     let (port, _requests) = serve(reply("500 Internal Server Error", "boom"));
-    let error = runtime.http_get(&url(port), &[], "Model listing failed.").unwrap_err();
+    let error = runtime.http_get(&url(port), &[], "Model listing failed.", &Stop::never()).unwrap_err();
     assert_eq!(error.to_string(), "Model listing failed.");
     assert!(matches!(error, Error::RequestFailed { status: 500, .. }));
     assert_eq!(status_of(&runtime, port).status, Status::Connected);
@@ -249,7 +251,7 @@ fn a_silent_server_times_the_call_out() {
     let runtime = runtime("silent", Some(1));
     let (port, _requests) = serve(silence(Duration::from_secs(3)));
     let mark = logs::mark();
-    let error = runtime.http_get(&url(port), &[], "Failed.").unwrap_err();
+    let error = runtime.http_get(&url(port), &[], "Failed.", &Stop::never()).unwrap_err();
     assert!(matches!(error, Error::Stalled), "{error:?}");
     assert_one_stall(&runtime, mark, port);
 }
@@ -533,11 +535,34 @@ fn a_cancelled_send_releases_its_connection_at_once() {
 }
 
 #[test]
+fn a_cancelled_call_returns_and_releases_its_connection_at_once() {
+    let runtime = runtime("cancel-releases-call", None);
+    let (ready, readies) = mpsc::channel();
+    let (closed, closes) = mpsc::channel();
+    let (port, _requests) = serve(silent_after("", ready, closed));
+    let stop = Stop::cancellable();
+    let (result, cancelled, returned) = thread::scope(|scope| {
+        let call = scope.spawn(|| runtime.http_get(&url(port), &[], "Failed.", &stop));
+        readies.recv_timeout(Duration::from_secs(5)).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        let cancelled = Instant::now();
+        stop.cancel();
+        (call.join().unwrap(), cancelled, cancelled.elapsed())
+    });
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(returned < Duration::from_secs(1), "{returned:?}");
+    let (eof, at) = closes.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(eof);
+    let elapsed = at.saturating_duration_since(cancelled);
+    assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
+}
+
+#[test]
 fn stop_ends_every_gate_without_re_creating_the_endpoint() {
     let runtime = runtime("stop-waiting-gate", None);
     let (listener, _filling) = unanswering_listener();
     let url = url(listener.local_addr().unwrap().port());
-    let stop = AtomicBool::new(false);
+    let stop = Stop::cancellable();
     let (result, elapsed) = thread::scope(|scope| {
         scope.spawn(|| {
             thread::sleep(Duration::from_millis(300));

@@ -1,6 +1,6 @@
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -11,6 +11,7 @@ use percent_encoding::percent_decode_str;
 
 use super::oauth::{CALLBACK_PATH, WAIT_INTERVAL};
 use super::{Error, Result};
+use crate::transport::Stop;
 
 const LINGER: Duration = Duration::from_secs(1);
 
@@ -238,7 +239,7 @@ impl Callback {
         }
     }
 
-    pub(super) fn serve(self, stop: &AtomicBool, state: &str, complete: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+    pub(super) fn serve(self, stop: &Stop, state: &str, complete: impl FnOnce(&str) -> Result<()>) -> Result<()> {
         let shared = Arc::new(Shared {
             state: state.to_owned(),
             claim: AtomicU8::new(UNCLAIMED),
@@ -252,7 +253,7 @@ impl Callback {
             .spawn(move || self.listen(listening, claims))
             .map_err(|error| Error::Oauth(format!("Listening for the login's callback failed: {error}")))?;
         let outcome = loop {
-            if stop.load(Ordering::SeqCst) && shared.take(BY_END) {
+            if stop.stopped() && shared.take(BY_END) {
                 break Err(Error::Cancelled);
             }
             match claimed.recv_timeout(WAIT_INTERVAL) {

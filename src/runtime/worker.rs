@@ -1,8 +1,6 @@
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
 use log::{error, info};
@@ -12,7 +10,7 @@ use crate::auth::Method;
 use crate::config::ProviderKey;
 use crate::context::ItemizedPrompt;
 use crate::provider::{Model, ModelProvider};
-use crate::transport;
+use crate::transport::Stop;
 use crate::view::BranchView;
 
 use super::tasks::panic_message;
@@ -61,7 +59,7 @@ pub enum Fold {
 pub struct Notify {
     runtime: Runtime,
     request: u64,
-    stop: Arc<AtomicBool>,
+    stop: Stop,
 }
 
 impl Notify {
@@ -70,7 +68,7 @@ impl Notify {
         self.runtime.lock().publish(StreamEvent::Notice { request, text });
     }
 
-    pub fn stop(&self) -> &AtomicBool {
+    pub fn stop(&self) -> &Stop {
         &self.stop
     }
 }
@@ -108,7 +106,7 @@ impl Runtime {
     fn start_numbered(
         &self,
         name: &'static str,
-        stop: Option<Arc<AtomicBool>>,
+        stop: Option<Stop>,
         request: impl FnOnce(&Runtime, u64) -> Result<Answer> + Send + 'static,
     ) -> u64 {
         let number = {
@@ -137,19 +135,17 @@ impl Runtime {
         let stop = self.lock().stops.get(&number).cloned();
         if let Some(stop) = &stop {
             info!("Cancelling request {number}");
-            stop.store(true, Ordering::SeqCst);
+            stop.cancel();
         }
         stop.is_some()
     }
 
     pub fn start_login(&self, provider: ProviderKey, account: &str, method: Method) -> u64 {
         let account = account.to_owned();
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&stop);
-        self.start_numbered("login", Some(stop), move |runtime, request| {
-            transport::cancel_calls_on_this_thread(Arc::clone(&flag));
+        let stop = Stop::cancellable();
+        self.start_numbered("login", Some(stop.clone()), move |runtime, request| {
             info!("Logging {:?} account {account:?} in by {method:?}", provider.label());
-            let notify = Notify { runtime: runtime.handle(), request, stop: flag };
+            let notify = Notify { runtime: runtime.handle(), request, stop };
             (provider.adapter()).login(runtime, &account, method, &notify)?;
             Ok(Answer::LoggedIn)
         })

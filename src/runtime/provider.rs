@@ -16,7 +16,7 @@ use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
 use crate::provider::{self, Adapter, Model, ModelProvider, Recovery};
 use crate::report::Chain;
 use crate::settings_patch;
-use crate::transport::{self, ContentType, Request};
+use crate::transport::{self, ContentType, Request, Stop};
 
 use super::{Error, Result, Runtime};
 
@@ -79,6 +79,7 @@ pub struct Connection<'a> {
     pub(crate) chat: Chat,
     pub(crate) config: Config,
     pub(crate) key: ProviderKey,
+    pub(super) stop: Stop,
     stamps: RefCell<HashMap<(Uuid, Uuid), (u32, chat::Hash)>>,
     urls: RefCell<HashMap<EndpointIntent, Option<String>>>,
 }
@@ -91,6 +92,7 @@ impl<'a> Connection<'a> {
             chat: chat.without_turns(),
             config: config.clone(),
             key,
+            stop: Stop::never(),
             stamps: RefCell::new(HashMap::new()),
             urls: RefCell::new(HashMap::new()),
         })
@@ -145,13 +147,13 @@ impl<'a> Connection<'a> {
 
     pub(crate) fn http_get(&self, url: &str, error_message: &str) -> Result<String> {
         let headers = self.adapter().headers(self)?;
-        Ok(self.runtime.http_get(url, &headers, error_message)?)
+        Ok(self.runtime.http_get(url, &headers, error_message, &self.stop)?)
     }
 
     pub(crate) fn http_post(&self, url: &str, content: &str, error_message: &str) -> Result<String> {
         let headers = self.adapter().headers(self)?;
         let body = (ContentType::Json, content);
-        Ok(self.runtime.http_post(url, &headers, body, error_message)?)
+        Ok(self.runtime.http_post(url, &headers, body, error_message, &self.stop)?)
     }
 
     fn request(&self, prompt: String) -> Result<Request> {
@@ -370,17 +372,22 @@ impl Runtime {
         self.lock().open_chat(chat_id).is_some_and(|chat| chat.stamp_message(message_id, tokens, hash))
     }
 
-    pub(super) fn fetch_model_provider_list(&self, provider: &Provider) -> Result<Option<Vec<ModelProvider>>> {
+    pub(super) fn fetch_model_provider_list(
+        &self,
+        provider: &Provider,
+        stop: &Stop,
+    ) -> Result<Option<Vec<ModelProvider>>> {
         let Some(url) = provider.endpoint_url(EndpointIntent::ModelProviderList) else {
             return Ok(None);
         };
-        let body = self.http_get(&url, &[], "Model provider listing failed.")?;
+        let body = self.http_get(&url, &[], "Model provider listing failed.", stop)?;
         Ok(Some(provider.key.adapter().decode_model_provider_list(&body)))
     }
 
     pub fn list_model_providers(&self, provider: &Provider) -> Result<Vec<ModelProvider>> {
-        let providers =
-            self.fetch_model_provider_list(provider)?.ok_or(Error::ModelProvidersUnavailable(provider.key))?;
+        let providers = self
+            .fetch_model_provider_list(provider, &Stop::never())?
+            .ok_or(Error::ModelProvidersUnavailable(provider.key))?;
         self.record_model_provider_names(&providers);
         Ok(providers)
     }
@@ -413,7 +420,7 @@ impl Runtime {
         }
         let size = fetch_chat_connection_context_size(&connection.chat, &connection.config, &connection);
         let providers = if self.model_provider_names_missing() {
-            let fetched = self.fetch_model_provider_list(connection.config.provider(connection.key));
+            let fetched = self.fetch_model_provider_list(connection.config.provider(connection.key), &connection.stop);
             learned(fetched, "Fetching the model providers").flatten()
         } else {
             None

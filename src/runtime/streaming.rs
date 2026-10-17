@@ -14,12 +14,11 @@ use crate::config::Kind;
 use crate::context::{RequestType, Snapshot, effective_context_size, ensure_chat_context_size};
 use crate::prompt::{apply_context_formatting, trim_whitespace};
 use crate::report::Chain;
-use crate::transport::{self, Request};
+use crate::transport::{self, Request, Stop};
 use crate::view::{ChatView, TurnView};
 
 use super::generation::GenerationState;
 use super::provider::{counted, stored_count};
-use super::transport::stop_calls_on_this_thread;
 use super::{Answer, Connection, Error, Result, Runtime, Shared, changed, view_turn};
 
 #[derive(Debug)]
@@ -418,13 +417,12 @@ fn log_failure(chat_id: &str, error: &Error) {
 }
 
 impl<'a> Connection<'a> {
-    pub fn stream(&self, generation: Generation) {
+    pub fn stream(mut self, generation: Generation) {
         let Generation { chat_id, intent } = generation;
         info!("Generation started in chat {chat_id} through {}: {intent:?}", self.key.label());
-        stop_calls_on_this_thread(self.runtime.lock().generation_stops.get(&chat_id).cloned());
-        let started = self.start(&chat_id, intent);
-        stop_calls_on_this_thread(None);
-        if let Err(error) = started {
+        let generation_stop = self.runtime.lock().generation_stops.get(&chat_id).cloned();
+        self.stop = Stop::with_runtime(generation_stop, &self.runtime.stopped);
+        if let Err(error) = self.start(&chat_id, intent) {
             self.runtime.lock().publish_failure(chat_id, error);
         }
     }
@@ -481,9 +479,15 @@ impl<'a> Connection<'a> {
         self.runtime.with_chat(chat_id, |chat| chat.clone())
     }
 
+    fn reconnected(&self, chat: &Chat) -> Result<Connection<'a>> {
+        let mut connection = Connection::new(self.runtime, chat, &self.config)?;
+        connection.stop = self.stop.clone();
+        Ok(connection)
+    }
+
     fn refreshed(&self, chat_id: &str) -> Result<(Chat, Connection<'a>)> {
         let chat = self.live_chat(chat_id)?;
-        let connection = Connection::new(self.runtime, &chat, &self.config)?;
+        let connection = self.reconnected(&chat)?;
         Ok((chat, connection))
     }
 
@@ -532,7 +536,7 @@ impl<'a> Connection<'a> {
     }
 
     fn ensure_context_size(&self, chat_id: &str) -> Result<()> {
-        let connection = Connection::new(self.runtime, &self.live_chat(chat_id)?, &self.config)?;
+        let connection = self.reconnected(&self.live_chat(chat_id)?)?;
         let config = &self.config;
         if effective_context_size(&connection.chat, config)?.is_some() {
             return Ok(());
@@ -557,7 +561,7 @@ impl<'a> Connection<'a> {
             return;
         }
         let provider = self.config.provider(self.key);
-        let fetched = self.runtime.fetch_model_provider_list(provider);
+        let fetched = self.runtime.fetch_model_provider_list(provider, &self.stop);
         if let Some(Some(providers)) = super::provider::learned(fetched, "Fetching the model providers") {
             self.runtime.record_model_provider_names(&providers);
         }
@@ -581,13 +585,10 @@ impl<'a> Connection<'a> {
         let built = connection.build_provider_request(&chat, request_type, source_turn, prompt, false);
         drop(chat);
         connection.stamp_counted();
-        let (mut request, snapshot) = built?;
+        let (request, snapshot) = built?;
         let state = GenerationState::new(&connection.chat, &connection.config)?;
+        let request = Arc::new(Request { stop: connection.stop.clone(), ..request });
         let mut shared = self.runtime.lock();
-        if let Some(stop) = shared.generation_stops.get(chat_id) {
-            request.stop = Arc::clone(stop);
-        }
-        let request = Arc::new(request);
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.active_request = Some(Arc::clone(&request));
         drop(shared);
@@ -680,7 +681,7 @@ impl<'a> Connection<'a> {
     }
 
     fn generate(
-        &self,
+        mut self,
         chat_id: &str,
         target: &mut Target,
         source_turn: Option<Uuid>,
@@ -688,10 +689,10 @@ impl<'a> Connection<'a> {
         message: &mut ModelMessage,
     ) -> Result<()> {
         message.provider = Some(self.key.label().into());
-        if let Some(model) = self.adapter().provider_model(self)? {
+        if let Some(model) = self.adapter().provider_model(&self)? {
             message.model = Some(model.into());
         }
-        stop_calls_on_this_thread(Some(Arc::clone(&self.runtime.stopped)));
+        self.stop = Stop::with_runtime(None, &self.runtime.stopped);
         {
             let mut shared = self.runtime.lock();
             let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
@@ -729,7 +730,7 @@ impl<'a> Connection<'a> {
                 );
             }
             *state = GenerationState::new(&connection.chat, &connection.config)?;
-            *request = Arc::new(Request { stop: Arc::clone(&request.stop), ..retry });
+            *request = Arc::new(Request { stop: request.stop.clone(), ..retry });
             *snapshot = retry_snapshot;
             let mut shared = self.runtime.lock();
             if let Some(chat) = shared.open_chat(chat_id) {
@@ -740,7 +741,7 @@ impl<'a> Connection<'a> {
             streamed = self.stream_phase(chat_id, target, request, snapshot, state, message);
         }
         state.finish(message);
-        let finalized = (self.adapter()).finalize(self, message, state.reasoning_tokens_base, snapshot);
+        let finalized = (self.adapter()).finalize(&self, message, state.reasoning_tokens_base, snapshot);
         if request.stop_requested() {
             counted(finalized, "Counting the stopped reply");
         } else {
@@ -748,7 +749,7 @@ impl<'a> Connection<'a> {
         }
         let template = self.chat.context_template(&self.config)?;
         message.content = Arc::new(Text::new(apply_context_formatting(template, &message.content, true)));
-        message.content_tokens = (self.adapter()).count_content_tokens(self, &message.content).map(stored_count);
+        message.content_tokens = (self.adapter()).count_content_tokens(&self, &message.content).map(stored_count);
         if message.content_tokens.is_some() || message.completion_tokens > 0 {
             message.content_hash = Some(message.content.hash());
         }

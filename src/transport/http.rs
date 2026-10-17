@@ -1,7 +1,5 @@
 use std::cell::RefCell;
-use std::io;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io::{self, Read};
 use std::time::{Duration, Instant};
 
 use log::{debug, trace};
@@ -14,6 +12,7 @@ use ureq::unversioned::transport::{
 };
 use ureq::{Agent, Body, BodyReader, RequestBuilder, Timeout};
 
+use super::Stop;
 use super::endpoint::{GATED_CONNECT_TIMEOUT, WAIT_INTERVAL};
 
 pub(crate) enum Reply<T> {
@@ -25,14 +24,24 @@ pub(crate) enum Reply<T> {
 }
 
 thread_local! {
-    static CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+    static CANCEL: RefCell<Option<Stop>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn cancel_calls_on_this_thread(cancel: Arc<AtomicBool>) {
-    CANCEL.set(Some(cancel));
+struct Cancelling(Option<Stop>);
+
+impl Cancelling {
+    fn by(stop: &Stop) -> Cancelling {
+        Cancelling(CANCEL.replace(stop.can_stop().then(|| stop.clone())))
+    }
 }
 
-fn cancellation() -> Option<Arc<AtomicBool>> {
+impl Drop for Cancelling {
+    fn drop(&mut self) {
+        CANCEL.set(self.0.take());
+    }
+}
+
+fn cancellation() -> Option<Stop> {
     CANCEL.with_borrow(Clone::clone)
 }
 
@@ -59,10 +68,10 @@ struct BoundedReads<T> {
 }
 
 impl<T: Transport> BoundedReads<T> {
-    fn await_input_sliced(&mut self, timeout: NextTimeout, cancel: &AtomicBool) -> Result<bool, ureq::Error> {
+    fn await_input_sliced(&mut self, timeout: NextTimeout, cancel: &Stop) -> Result<bool, ureq::Error> {
         let deadline = timeout.not_zero().and_then(|limit| Instant::now().checked_add(*limit));
         loop {
-            if cancel.load(Ordering::SeqCst) {
+            if cancel.stopped() {
                 return Err(cancelled_error());
             }
             let slice = deadline.map_or(WAIT_INTERVAL, |deadline| {
@@ -86,7 +95,7 @@ impl<T: Transport> Transport for BoundedReads<T> {
     }
 
     fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
-        if cancellation().is_some_and(|cancel| cancel.load(Ordering::SeqCst)) {
+        if cancellation().is_some_and(|cancel| cancel.stopped()) {
             return Err(cancelled_error());
         }
         self.inner.transmit_output(amount, timeout)
@@ -212,7 +221,26 @@ fn read_all(body: Body) -> Result<String, ureq::Error> {
     body.into_with_config().limit(u64::MAX).read_to_string()
 }
 
-pub(crate) fn get(agent: &Agent, url: &str, sent: &[(String, String)], read_timeout: Duration) -> Reply<String> {
+pub(crate) struct StreamBody {
+    reader: BodyReader<'static>,
+    stop: Stop,
+}
+
+impl Read for StreamBody {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let _cancelling = Cancelling::by(&self.stop);
+        self.reader.read(buffer)
+    }
+}
+
+pub(crate) fn get(
+    agent: &Agent,
+    url: &str,
+    sent: &[(String, String)],
+    read_timeout: Duration,
+    stop: &Stop,
+) -> Reply<String> {
+    let _cancelling = Cancelling::by(stop);
     let call = Call::start("GET", url);
     let request = headers(agent.get(url), sent)
         .header("Content-Type", ContentType::Json.mime())
@@ -229,7 +257,9 @@ pub(crate) fn post(
     sent: &[(String, String)],
     (content_type, content): (ContentType, &str),
     read_timeout: Duration,
+    stop: &Stop,
 ) -> Reply<String> {
+    let _cancelling = Cancelling::by(stop);
     let call = Call::start("POST", url);
     trace!("POST {url} sends body: {content}");
     let request = headers(agent.post(url), sent)
@@ -247,7 +277,9 @@ pub(crate) fn post_stream(
     sent: &[(String, String)],
     content: &str,
     read_timeout: Duration,
-) -> Reply<BodyReader<'static>> {
+    stop: &Stop,
+) -> Reply<StreamBody> {
+    let _cancelling = Cancelling::by(stop);
     let call = Call::start("POST", url);
     trace!("POST {url} sends body: {content}");
     let request = headers(agent.post(url), sent)
@@ -255,7 +287,7 @@ pub(crate) fn post_stream(
         .config()
         .timeout_recv_response(Some(read_timeout))
         .build();
-    finish(&call, request.send(content), |body| Ok(body.into_reader()))
+    finish(&call, request.send(content), |body| Ok(StreamBody { reader: body.into_reader(), stop: stop.clone() }))
 }
 
 pub(crate) fn post_secret(
@@ -263,7 +295,9 @@ pub(crate) fn post_secret(
     url: &str,
     (content_type, content): (ContentType, &str),
     timeout: Duration,
+    stop: &Stop,
 ) -> Reply<(u16, String)> {
+    let _cancelling = Cancelling::by(stop);
     let call = Call::start("POST", url);
     let request = agent
         .post(url)
