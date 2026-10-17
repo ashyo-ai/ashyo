@@ -817,7 +817,7 @@ impl App {
             return;
         };
         let messages: Vec<Uuid> =
-            (chat.turns.iter()).filter(|turn| turn.message.is_some()).map(|turn| turn.id).collect();
+            (chat.turns.iter()).filter(|turn| turn.active().is_some()).map(|turn| turn.id).collect();
         let turns = match message_numbers(argument, messages.len()) {
             Ok(numbers) => numbers.into_iter().map(|number| messages[number - 1]).collect(),
             Err(Unnumbered::Malformed) => return self.refuse_command(usage_hinted(name)),

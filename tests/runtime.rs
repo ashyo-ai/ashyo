@@ -365,7 +365,7 @@ fn operations_that_save_write_the_chat() {
 
     let tail = runtime.open_chat(&id).unwrap().tail_turn().unwrap().clone();
     let swiped = runtime.branch(&id, &Branching::DeleteSwipe(tail.id, tail.alternates[1].id())).unwrap();
-    assert_eq!((swiped.from, swiped.copies[0].1.message_count), (2, 1));
+    assert_eq!((swiped.from, swiped.copies[0].1.message_count()), (2, 1));
     assert_eq!(saved(&runtime, &id).turns.len(), 7);
 
     let before = scratch::listed(&runtime, &id).unwrap();
@@ -515,7 +515,7 @@ fn editing_a_message_formats_it() {
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("a", &["a1"]))).unwrap();
     let turn = runtime.edit_message(&id, a, a1, "  Hello.\n").unwrap();
     assert_eq!(turn, runtime.turn_view(&id, a).unwrap());
-    assert_eq!(*turn.message.unwrap().content, "Hello.");
+    assert_eq!(turn.active().unwrap().content(), "Hello.");
     let content = runtime.with_chat(&id, |chat| chat.find_message(a1).unwrap().content().to_owned()).unwrap();
     assert_eq!(content, "Hello.");
     assert!(matches!(runtime.edit_message(&id, a, Uuid::nil(), "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
@@ -535,12 +535,13 @@ fn an_added_message_takes_its_role_and_the_formatting() {
     for (role, text, participant, content) in cases {
         let turn = runtime.add_message(&id, role, text).unwrap();
         assert_eq!(turn, runtime.turn_view(&id, turn.id).unwrap());
-        let message = turn.message.unwrap();
+        let message = turn.active().unwrap();
         assert_eq!(
-            (message.role, message.participant.to_string(), message.content.to_string()),
+            (message.role(), message.participant().to_owned(), message.content().to_owned()),
             (role, participant, content.to_owned())
         );
-        assert!(!message.generated && message.content_tokens.is_none(), "{role:?}: written, counted later");
+        let counted = message.current_tokens().content;
+        assert!(message.model().is_none() && counted.is_none(), "{role:?}: written, counted later");
     }
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
     let before = runtime.open_chat(&id).unwrap();
@@ -596,7 +597,7 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     assert_eq!((left.active_message, active(&runtime)), (Some(2), Some(2)));
     let right = runtime.swipe_turn(&id, a, Direction::Right).unwrap();
     assert_eq!(right, runtime.turn_view(&id, a).unwrap());
-    assert_eq!(right.message.unwrap().id, a1);
+    assert_eq!(right.active().unwrap().id(), a1);
 
     runtime.set_turns_enabled(&id, std::slice::from_ref(&a), false).unwrap();
     let b = runtime.open_chat(&id).unwrap().turns[1].id;
@@ -616,7 +617,7 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     let edited = runtime.edit_reasoning(&id, b, b1, "Thought it through.").unwrap();
     assert_eq!(edited.id, b);
     assert_eq!(edited, runtime.turn_view(&id, edited.id).unwrap());
-    let model = edited.message.unwrap().model.unwrap();
+    let model = edited.active().unwrap().model().unwrap();
     assert_eq!(model.reasoning.as_str(), "Thought it through.");
 
     assert_eq!(Bundle::open(&path).unwrap(), saved_before);
@@ -656,13 +657,13 @@ fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
     let seeded = seeded.seeded.unwrap();
     let turn_id = runtime.open_chat(&id).unwrap().turns[0].id;
     assert_eq!(seeded, runtime.turn_view(&id, turn_id).unwrap());
-    assert_eq!((seeded.index, seeded.message_count), (0, 2));
-    assert_eq!(*seeded.message.unwrap().content, "Hi.");
+    assert_eq!((seeded.index, seeded.message_count()), (0, 2));
+    assert_eq!(seeded.active().unwrap().content(), "Hi.");
     assert_eq!(runtime.update_chat_settings(&id, &character("Nyx")).unwrap(), unchanged);
     let change = runtime.update_chat_settings(&id, &character("Hoot")).unwrap();
     assert_eq!(change.removed, Some(turn_id));
     let seeded = change.seeded.unwrap();
-    assert_eq!(*seeded.message.unwrap().content, "Hoo.");
+    assert_eq!(seeded.active().unwrap().content(), "Hoo.");
     let change = runtime.update_chat_settings(&id, &character("Assistant")).unwrap();
     assert_eq!(change.removed, Some(seeded.id));
     assert_eq!(change.seeded, None);

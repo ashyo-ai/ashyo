@@ -205,7 +205,7 @@ impl Entry {
 }
 
 fn entries(chat: &Chat, include: Include) -> Vec<Entry> {
-    let kept = |turn: &&Turn| turn.enabled || include.has(Part::DisabledMessages);
+    let kept = |turn: &&Arc<Turn>| turn.enabled || include.has(Part::DisabledMessages);
     (chat.path().into_iter().filter(kept))
         .filter_map(|turn| {
             let active = usize::from(turn.active_message?);

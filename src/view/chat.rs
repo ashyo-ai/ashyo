@@ -1,9 +1,10 @@
 use std::collections::VecDeque;
+use std::ops::Deref;
 use std::sync::Arc;
 
 use uuid::Uuid;
 
-use crate::chat::{self, Branched, Chat, Message, Role, Text, Timestamp, Timing, TreeViewKind, Turn, authored};
+use crate::chat::{self, Branched, Chat, Message, Role, Text, Timestamp, TreeViewKind, Turn, authored};
 use crate::config::Config;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,13 +68,9 @@ pub struct ContextUsage {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnView {
-    pub id: Uuid,
-    pub was: Option<Uuid>,
+    pub turn: Arc<Turn>,
     pub index: u32,
-    pub enabled: bool,
-    pub active_message: Option<u16>,
-    pub message_count: u16,
-    pub message: Option<MessageView>,
+    pub was: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,86 +85,17 @@ pub struct GreetingChange {
     pub seeded: Option<TurnView>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct MessageView {
-    pub id: Uuid,
-    pub role: Role,
-    pub participant: Arc<str>,
-    pub time_created: Timestamp,
-    pub time_modified: Option<Timestamp>,
-    pub content: Arc<Text>,
-    pub content_tokens: Option<u32>,
-    pub generated: bool,
-    pub model: Option<ModelView>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ModelView {
-    pub provider: Option<Arc<str>>,
-    pub model: Option<Arc<str>>,
-    pub reasoning: Arc<Text>,
-    pub completion_tokens: Option<u32>,
-    pub reasoning_tokens: Option<u32>,
-    pub timing: Timing,
-}
-
-fn current(count: Option<u32>, current: bool) -> Option<u32> {
-    count.filter(|_| current)
-}
-
-impl MessageView {
-    pub(crate) fn new(message: &Message) -> MessageView {
-        let (content_tokens, _) = message.content_tokens();
-        let content_current = message.content_current();
-        let model = match message {
-            Message::Human(_) => None,
-            Message::Model(message) => {
-                let stored = message.reasoning_hash;
-                Some(ModelView {
-                    provider: message.provider.clone(),
-                    model: message.model.clone(),
-                    reasoning: Arc::clone(&message.reasoning),
-                    completion_tokens: current(Some(message.completion_tokens), content_current),
-                    reasoning_tokens: current(
-                        Some(message.reasoning_tokens),
-                        stored.is_none_or(|stored| message.reasoning.matches(&stored)),
-                    ),
-                    timing: message.timing,
-                })
-            }
-        };
-        let (id, role, participant, time_created, time_modified) = authored!(message, message => (
-            message.id,
-            message.role,
-            &message.participant,
-            message.time_created,
-            message.time_modified,
-        ));
-        MessageView {
-            id,
-            role,
-            participant: Arc::clone(participant),
-            time_created,
-            time_modified,
-            content: Arc::clone(message.text()),
-            content_tokens: current(content_tokens, content_current),
-            generated: model.is_some(),
-            model,
-        }
+impl TurnView {
+    pub(crate) fn new(turn: &Arc<Turn>, index: usize) -> TurnView {
+        TurnView { turn: Arc::clone(turn), index: u32::try_from(index).unwrap_or(u32::MAX), was: None }
     }
 }
 
-impl TurnView {
-    pub(crate) fn new(turn: &Turn, index: usize) -> TurnView {
-        TurnView {
-            id: turn.id,
-            was: None,
-            index: u32::try_from(index).unwrap_or(u32::MAX),
-            enabled: turn.enabled,
-            active_message: turn.active_message,
-            message_count: turn.message_count(),
-            message: turn.active().map(MessageView::new),
-        }
+impl Deref for TurnView {
+    type Target = Turn;
+
+    fn deref(&self) -> &Turn {
+        &self.turn
     }
 }
 

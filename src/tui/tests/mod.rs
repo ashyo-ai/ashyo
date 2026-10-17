@@ -622,6 +622,19 @@ fn add_model_turn(app: &App, id: &str, content: &str, reasoning: &str) -> TurnVi
     })
 }
 
+fn said(turn: &mut TurnView) -> &mut Message {
+    let at = usize::from(turn.active_message.expect("the turn shows a message"));
+    &mut Arc::make_mut(&mut turn.turn).alternates[at]
+}
+
+fn reword(turn: &mut TurnView, content: &str) {
+    let content = Arc::new(content.into());
+    match said(turn) {
+        Message::Human(message) => message.content = content,
+        Message::Model(message) => message.content = content,
+    }
+}
+
 macro_rules! turn_event {
     ($variant:ident, $chat_id:expr, $turn:expr) => {
         StreamEvent::$variant { chat_id: $chat_id.to_owned(), turn: $turn }
@@ -640,7 +653,7 @@ fn delta(chat_id: &str, turn_id: Uuid, content: &str) -> StreamEvent {
 
 fn transcript(app: &App) -> Vec<String> {
     let turns = &shown_chat(app).turns;
-    turns.iter().map(|turn| turn.message.as_ref().map_or_else(String::new, |m| m.content.to_string())).collect()
+    turns.iter().map(|turn| turn.active().map_or_else(String::new, |message| message.content().to_owned())).collect()
 }
 
 fn chat_with_turns(app: &mut App, count: usize) -> String {
@@ -1269,8 +1282,8 @@ fn header(app: &App) -> String {
 }
 
 fn participant_and_time(app: &App) -> (String, String) {
-    let message = shown_chat(app).turns[0].message.clone().unwrap();
-    (message.participant.to_string(), super::format::time(message.time_created))
+    let message = shown_chat(app).turns[0].active().unwrap();
+    (message.participant().to_owned(), super::format::time(message.time_created()))
 }
 
 fn timing_stamp(timestamp: ashyo::chat::Timestamp) -> String {
@@ -1402,7 +1415,7 @@ fn costs(app: &mut App, width: u16, height: u16) -> (usize, usize) {
 
 fn turn_id(app: &App, said: &str) -> Uuid {
     let turns = &shown_chat(app).turns;
-    let turn = turns.iter().find(|turn| turn.message.as_ref().is_some_and(|message| message.content.contains(said)));
+    let turn = turns.iter().find(|turn| turn.active().is_some_and(|message| message.content().contains(said)));
     turn.unwrap_or_else(|| panic!("no turn says {said:?}")).id
 }
 

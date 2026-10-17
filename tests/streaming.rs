@@ -310,25 +310,25 @@ fn a_send_emits_its_turn_events_in_order() {
     assert_eq!(sequence(&events), expected);
     let appended = turn_of(&events, 0, "append");
     assert_eq!(appended.index, 4);
-    let message = appended.message.as_ref().unwrap();
-    assert_eq!((message.content.as_str(), message.content_tokens), ("Hi.", None));
+    let message = appended.active().unwrap();
+    assert_eq!((message.content(), message.current_tokens().content), ("Hi.", None));
     let counted = turn_of(&events, 1, "update");
-    assert_eq!(counted.message.as_ref().unwrap().content_tokens, Some(3));
+    assert_eq!(counted.active().unwrap().current_tokens().content, Some(3));
     let started = turn_of(&events, 2, "start");
-    assert_eq!((started.index, started.message_count), (5, 1));
-    let message = started.message.as_ref().unwrap();
-    assert_eq!(*message.content, "");
-    let model = message.model.as_ref().unwrap();
+    assert_eq!((started.index, started.message_count()), (5, 1));
+    let message = started.active().unwrap();
+    assert_eq!(message.content(), "");
+    let model = message.model().unwrap();
     assert_eq!(model.provider.as_deref(), Some("KoboldCPP"));
     assert_eq!(model.model.as_deref(), Some("stub-model"));
     for (index, &turn) in earlier.iter().enumerate() {
         let updated = turn_of(&events, 3 + index, "update");
         assert_eq!(updated, &runtime.turn_view(&id, turn).unwrap());
-        assert!(updated.message.as_ref().unwrap().content_tokens.is_some());
+        assert!(updated.active().unwrap().current_tokens().content.is_some());
     }
     let finished = turn_of(&events, events.len() - 1, "finished");
     assert_eq!(finished, &runtime.turn_view(&id, reply).unwrap());
-    assert_eq!(*finished.message.as_ref().unwrap().content, "Hello there.");
+    assert_eq!(finished.active().unwrap().content(), "Hello there.");
 }
 
 #[test]
@@ -683,18 +683,18 @@ fn a_swipe_streams_from_its_preview_to_the_swiped_turn() {
     expected.extend([("delta", swiped), ("delta", swiped), ("finished", swiped)]);
     assert_eq!(sequence(&events), expected);
     let preview = turn_of(&events, 0, "start");
-    assert_eq!((preview.index, preview.active_message, preview.message_count), (3, Some(1), 2));
-    let message = preview.message.as_ref().unwrap();
-    assert_eq!(*message.content, "");
-    assert_ne!(message.id, source.message.as_ref().unwrap().id);
+    assert_eq!((preview.index, preview.active_message, preview.message_count()), (3, Some(1), 2));
+    let message = preview.active().unwrap();
+    assert_eq!(message.content(), "");
+    assert_ne!(message.id(), source.active().unwrap().id());
     for (index, &turn) in earlier.iter().enumerate() {
         let updated = turn_of(&events, 1 + index, "update");
         assert_eq!(updated, &runtime.turn_view(&id, turn).unwrap());
     }
     let finished = turn_of(&events, events.len() - 1, "finished");
     assert_eq!(finished, &runtime.turn_view(&id, swiped).unwrap());
-    assert_eq!(finished.message.as_ref().unwrap().id, message.id);
-    assert_eq!(*finished.message.as_ref().unwrap().content, "Another take.");
+    assert_eq!(finished.active().unwrap().id(), message.id());
+    assert_eq!(finished.active().unwrap().content(), "Another take.");
 }
 
 #[test]
@@ -712,7 +712,7 @@ fn a_discarded_swipe_carries_the_swiped_turn_as_it_stands() {
     assert_eq!(sequence.last(), Some(&("discarded", turn.id)));
     let discarded = turn_of(&events, events.len() - 1, "discarded");
     assert_eq!(discarded, &runtime.turn_view(&id, turn.id).unwrap());
-    assert_eq!(discarded.message_count, 1);
+    assert_eq!(discarded.message_count(), 1);
 }
 
 #[test]
@@ -829,8 +829,8 @@ fn a_continue_streams_on_from_the_trimmed_turn() {
     expected.extend([("delta", continued), ("delta", continued), ("finished", continued)]);
     assert_eq!(sequence(&events), expected);
     let started = turn_of(&events, 0, "start");
-    assert_eq!((started.index, started.message_count), (4, 1));
-    let mut shown = started.message.as_ref().unwrap().content.to_string();
+    assert_eq!((started.index, started.message_count()), (4, 1));
+    let mut shown = started.active().unwrap().content().to_owned();
     assert_eq!(shown, "It was late.");
     for (content, _) in deltas(&events) {
         shown.push_str(content);
@@ -838,7 +838,7 @@ fn a_continue_streams_on_from_the_trimmed_turn() {
     assert_eq!(shown, "It was late. The dawn lingered.");
     let finished = turn_of(&events, events.len() - 1, "finished");
     assert_eq!(finished, &runtime.turn_view(&id, continued).unwrap());
-    assert_eq!(*finished.message.as_ref().unwrap().content, *shown);
+    assert_eq!(finished.active().unwrap().content(), shown);
 }
 
 fn moved_chat(name: &str) -> (Runtime, String) {
@@ -853,7 +853,7 @@ fn moved_chat(name: &str) -> (Runtime, String) {
 }
 
 fn path(runtime: &Runtime, id: &str) -> Vec<Turn> {
-    chat(runtime, id).path().into_iter().cloned().collect()
+    chat(runtime, id).path().into_iter().map(|turn| Turn::clone(turn)).collect()
 }
 
 fn saved_marks(runtime: &Runtime, id: &str) -> Vec<(Uuid, bool)> {
@@ -941,7 +941,7 @@ fn a_swipe_or_continue_of_a_shared_turn_changes_only_the_active_branch_s_copy() 
         if continued {
             let at = events.iter().rposition(|event| matches!(event, StreamEvent::Start { .. })).unwrap();
             let StreamEvent::Start { turn: copy, .. } = &events[at] else { unreachable!() };
-            let mut shown = copy.message.clone().unwrap().content.to_string();
+            let mut shown = copy.active().unwrap().content().to_owned();
             for event in &events[at..] {
                 if let StreamEvent::Delta { content, .. } = event {
                     shown.push_str(content);

@@ -238,6 +238,13 @@ pub struct Timing {
     pub reply_received_time: Option<Timestamp>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tokens {
+    pub content: Option<u32>,
+    pub completion: Option<u32>,
+    pub reasoning: Option<u32>,
+}
+
 pub fn default_chats_dir() -> Result<PathBuf> {
     let absolute = |name| env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
     let base = absolute("XDG_DATA_HOME")

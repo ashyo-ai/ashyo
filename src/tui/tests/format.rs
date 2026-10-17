@@ -429,7 +429,7 @@ fn a_rendering_is_cached_until_its_inputs_change() {
     app.ui.highlight_dialogue = false;
     assert_eq!((drawn(&mut app), drawn(&mut app)), (3, 0), "a flag changed, then cached again");
     let turn = shown_chat(&app).turns[0].clone();
-    let message = turn.message.unwrap().id;
+    let message = turn.active().unwrap().id();
     app.perform(Action::EditMessage(turn.id, message, "One.\n\nThree.".to_owned()));
     assert_eq!((drawn(&mut app), drawn(&mut app)), (2, 0), "the content changed");
     app.perform(Action::EditReasoning(turn.id, message, "Thinks more.".to_owned()));
@@ -816,7 +816,7 @@ fn a_change_lays_out_only_what_it_changed_and_leaves_what_a_whole_layout_would()
     let reasoned = shown_chat(&app)
         .turns
         .iter()
-        .filter(|turn| turn.message.as_ref().is_some_and(|m| m.model.as_ref().is_some_and(|m| !m.reasoning.is_empty())))
+        .filter(|turn| turn.active().and_then(Message::model).is_some_and(|model| !model.reasoning.is_empty()))
         .count();
     assert_eq!(step(&mut app, "Ctrl+O", &|app| ctrl(app, 'o')), reasoned, "the blocks with reasoning alone");
     step(&mut app, "a switch back to the leaf", &|app| app.perform(Action::SwitchLeaf(leaf)));
@@ -863,7 +863,7 @@ fn a_delta_rewraps_only_the_live_block_at_any_length() {
         app.handle_event(delta(&id, reply.id, content));
         assert_eq!(costs(&mut app, 80, 24).1, 1, "the live card's body alone after {content:?}");
     }
-    reply.message.as_mut().unwrap().content = Arc::new("Once upon a time.".into());
+    reword(&mut reply, "Once upon a time.");
     app.handle_event(turn_event!(Finished, &id, reply.clone()));
     costs(&mut app, 80, 24);
     set_live(&mut app, Generate::Continue(reply.id));
@@ -1079,7 +1079,7 @@ fn the_window_holds_its_rows_through_height_changes_above_it() {
     let first = shown_chat(&app).turns[1].clone();
     app.perform(Action::EditMessage(
         first.id,
-        first.message.unwrap().id,
+        first.active().unwrap().id(),
         "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.".to_owned(),
     ));
     assert_eq!(top(&mut app, 80), (0, true), "an edit above");

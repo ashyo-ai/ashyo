@@ -219,7 +219,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     new_chat(&mut app);
     settle(&mut app);
     let Session { chat: parked, .. } = app.parked.iter().find(|session| session.chat.id == id).unwrap();
-    let said: Vec<&str> = (parked.turns.iter()).filter_map(|turn| Some(&**turn.message.as_ref()?.content)).collect();
+    let said: Vec<&str> = (parked.turns.iter()).filter_map(|turn| Some(turn.active()?.content())).collect();
     assert_eq!((said, parked.pending.is_none()), (vec!["message 0", "message 2"], true), "a delete lands once parked");
 
     let (mut app, _events) = start("never-blocks-open");

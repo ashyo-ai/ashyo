@@ -109,7 +109,7 @@ fn start_view(chat: &Chat, target: &Target, message: &ModelMessage) -> Result<Tu
     let generated = Message::Model(Box::new(message.clone()));
     let (mut turn, index) = match target {
         Target::New(turn) => (Turn::clone(turn), chat.index_under(turn.parent)),
-        Target::Swipe(id) | Target::Continue(id) => (chat.find_turn(*id)?.clone(), chat.turn_position(*id)?),
+        Target::Swipe(id) | Target::Continue(id) => (Turn::clone(chat.find_turn(*id)?), chat.turn_position(*id)?),
     };
     match target {
         Target::Swipe(_) => turn.append_item(generated),
@@ -119,7 +119,7 @@ fn start_view(chat: &Chat, target: &Target, message: &ModelMessage) -> Result<Tu
             }
         }
     }
-    Ok(TurnView::new(&turn, index))
+    Ok(TurnView::new(&Arc::new(turn), index))
 }
 
 struct Prompt(String);

@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use ashyo::chat::{Role, SYSTEM_NAME, Timestamp, Timing};
+use ashyo::chat::{Message, Role, SYSTEM_NAME, Timestamp, Timing, Tokens};
 use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
 use ashyo::runtime::{self, Branching, Direction, Runtime};
-use ashyo::view::{BranchView, ChatView, ContextUsage, Loading, MessageView, ModelView, TurnView};
+use ashyo::view::{BranchView, ChatView, ContextUsage, Loading, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -809,7 +809,7 @@ impl Batch {
         let mut bodies = Vec::new();
         let laid = (self.turns.iter())
             .map(|turn| {
-                let said = turn.message.as_ref().map_or(Uuid::nil(), |message| message.id);
+                let said = turn.active().map_or(Uuid::nil(), Message::id);
                 spaced(card_size(turn, &look, (shape, open), (None, false), |(_, reasoning), text, indent| {
                     let profile = Arc::new(Profile::new(0, text));
                     let height = profile.estimate(shape.width.saturating_sub(indent));
@@ -842,18 +842,18 @@ fn card_size(
     (edit, swipe): (Option<&Edit>, bool),
     mut body: impl FnMut(Which, &str, usize) -> (usize, Arc<Profile>),
 ) -> Height {
-    let Some(message) = &turn.message else {
+    let Some(message) = turn.active() else {
         return (1, Some(Size { rows: 1, bodies: Vec::new() }));
     };
     let (width, column) = (look.width, shape.column);
-    let model = message.model.as_ref();
+    let model = message.model();
     let timing = model.map_or(Timing::default(), |model| model.timing);
     let mut rows = 1;
     if look.ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured(timing).is_some() {
-        rows += 5 + usize::from(generation_tokens(model).is_some());
+        rows += 5 + usize::from(generation_tokens(message.current_tokens()).is_some());
     }
     let editing_reasoning = edit.filter(|edit| edit.reasoning);
-    let id = Some(message.id);
+    let id = Some(message.id());
     let reasoning = model.map_or("", |model| model.reasoning.as_str());
     let mut height = 0;
     let mut bodies = Vec::new();
@@ -873,7 +873,7 @@ fn card_size(
     }
     match edit.filter(|edit| !edit.reasoning) {
         Some(edit) => rows += field_height(edit, width, column),
-        None if !blank(&message.content) => add((id, false), &message.content, column),
+        None if !blank(message.content()) => add((id, false), message.content(), column),
         None => {}
     }
     if swipe {
@@ -1038,21 +1038,20 @@ fn rendered<'a>(
     rendering
 }
 
-fn same(old: &TurnView, new: &TurnView) -> bool {
-    (old.enabled, old.active_message, old.message_count) == (new.enabled, new.active_message, new.message_count)
-        && old.message == new.message
+fn shown(message: &Message) -> impl PartialEq + '_ {
+    let model = message.model().map(|model| (&model.provider, &model.model, &model.reasoning, model.timing));
+    let said = (message.role(), message.participant(), message.time_created(), message.time_modified(), message.text());
+    (said, message.current_tokens(), model)
 }
 
-fn alike(old: &TurnView, copy: &mut TurnView) -> bool {
-    let name =
-        |turn: &mut TurnView, id: Uuid| turn.message.as_mut().map(|message| std::mem::replace(&mut message.id, id));
-    let original = old.message.as_ref().map_or(Uuid::nil(), |message| message.id);
-    let id = name(copy, original);
-    let alike = same(old, copy);
-    if let Some(id) = id {
-        name(copy, id);
-    }
-    alike
+fn same(old: &TurnView, new: &TurnView) -> bool {
+    alike(old, new) && old.active().map(Message::id) == new.active().map(Message::id)
+}
+
+fn alike(old: &TurnView, copy: &TurnView) -> bool {
+    let swipes = |turn: &TurnView| (turn.enabled, turn.active_message, turn.message_count());
+    Arc::ptr_eq(&old.turn, &copy.turn)
+        || swipes(old) == swipes(copy) && old.active().map(shown) == copy.active().map(shown)
 }
 
 fn field_height(edit: &Edit, width: usize, column: usize) -> usize {
@@ -1158,7 +1157,7 @@ fn blank(text: &str) -> bool {
 }
 
 fn numbered<'a>(turns: impl IntoIterator<Item = &'a TurnView>) -> usize {
-    turns.into_iter().filter(|turn| turn.message.is_some()).count()
+    turns.into_iter().filter(|turn| turn.active().is_some()).count()
 }
 
 impl Chat {
@@ -1413,14 +1412,14 @@ impl Chat {
     fn forget(&mut self, removed: Vec<TurnView>, kept: Range<usize>) {
         let shown = || self.turns.range(kept.clone());
         let turns: HashSet<Uuid> = shown().map(|turn| turn.id).collect();
-        let said: HashSet<Uuid> = shown().filter_map(|turn| Some(turn.message.as_ref()?.id)).collect();
+        let said: HashSet<Uuid> = shown().filter_map(|turn| Some(turn.active()?.id())).collect();
         let bodies = self.bodies.get_mut();
         for turn in removed {
             if !turns.contains(&turn.id) {
                 self.revisions.remove(&turn.id);
             }
-            if let Some(message) = turn.message.filter(|message| !said.contains(&message.id)) {
-                bodies.remove(&message.id);
+            if let Some(message) = turn.active().map(Message::id).filter(|message| !said.contains(message)) {
+                bodies.remove(&message);
             }
         }
     }
@@ -1487,16 +1486,14 @@ impl Chat {
         let at = self.place(was).expect("the replaced turn is shown");
         let id = copy.id;
         let mut renamed = HashMap::from([(was, id)]);
-        let shown = &mut self.turns[at];
-        shown.id = id;
-        if let (Some(said), Some(message)) = (&mut shown.message, &copy.message)
+        let shown = &self.turns[at];
+        if let (Some(said), Some(message)) = (shown.active(), copy.active())
             && shown.active_message == copy.active_message
         {
-            renamed.insert(said.id, message.id);
-            if let Some(body) = self.bodies.get_mut().remove(&said.id) {
-                self.bodies.get_mut().insert(message.id, body);
+            renamed.insert(said.id(), message.id());
+            if let Some(body) = self.bodies.get_mut().remove(&said.id()) {
+                self.bodies.get_mut().insert(message.id(), body);
             }
-            said.id = message.id;
         }
         if let Some(revision) = self.revisions.remove(&was) {
             self.revisions.insert(id, revision);
@@ -1515,7 +1512,7 @@ impl Chat {
         }
         self.places.remove(&was);
         self.places.insert(id, self.base + row(at));
-        self.put_in_place(TurnView { index: row(at), was: None, ..copy });
+        self.put_over(TurnView { index: row(at), was: None, ..copy }, alike);
         renamed
     }
 
@@ -1529,7 +1526,7 @@ impl Chat {
                 if old.as_ref().is_none_or(|old| !same(old, &turn)) {
                     self.revise(turn.id);
                 }
-                let said = |turn: &TurnView| turn.message.as_ref().map(|message| message.id);
+                let said = |turn: &TurnView| turn.active().map(Message::id);
                 if let Some(was) = old.as_ref().and_then(said).filter(|was| said(&turn).as_ref() != Some(was)) {
                     self.bodies.get_mut().remove(&was);
                 }
@@ -1539,12 +1536,16 @@ impl Chat {
     }
 
     fn put_in_place(&mut self, turn: TurnView) {
-        let at = turn.index as usize;
+        self.put_over(turn, same);
+    }
+
+    fn put_over(&mut self, turn: TurnView, kept: fn(&TurnView, &TurnView) -> bool) {
+        let (at, id) = (turn.index as usize, turn.id);
         let old = std::mem::replace(&mut self.turns[at], turn);
         let new = &self.turns[at];
-        let (was, now) = (old.message.as_ref().map(|m| m.id), new.message.as_ref().map(|m| m.id));
-        if !same(&old, new) {
-            self.revise(old.id);
+        let (was, now) = (old.active().map(Message::id), new.active().map(Message::id));
+        if !kept(&old, new) {
+            self.revise(id);
         }
         if let Some(was) = was.as_ref().filter(|&was| now.as_ref() != Some(was)) {
             self.bodies.get_mut().remove(was);
@@ -1560,7 +1561,7 @@ impl Chat {
     fn append(&mut self, turn: TurnView) {
         let at = turn.index as usize;
         let id = turn.id;
-        self.numbered += usize::from(turn.message.is_some());
+        self.numbered += usize::from(turn.active().is_some());
         self.places.insert(id, self.base + row(at));
         self.turns.push_back(turn);
         self.revise(id);
@@ -1636,10 +1637,10 @@ impl Chat {
         let found: Vec<(Option<Uuid>, bool)> = {
             let olds: HashMap<Uuid, &TurnView> =
                 self.turns.range(from..from + gone).map(|turn| (turn.id, turn)).collect();
-            (copies.iter_mut())
+            (copies.iter())
                 .map(|(original, copy)| {
                     let old = olds.get(original);
-                    let said = old.and_then(|old| Some(old.message.as_ref()?.id));
+                    let said = old.and_then(|old| Some(old.active()?.id()));
                     (said, old.is_some_and(|old| alike(old, copy)))
                 })
                 .collect()
@@ -1649,13 +1650,13 @@ impl Chat {
             let body = said.and_then(|said| self.bodies.get_mut().remove(&said));
             let revision = self.revisions.remove(&original);
             if alike {
-                if let (Some(said), Some(message)) = (said, &copy.message)
-                    && said != message.id
+                if let (Some(said), Some(message)) = (said, copy.active())
+                    && said != message.id()
                 {
-                    renamed.insert(said, message.id);
+                    renamed.insert(said, message.id());
                 }
-                if let (Some(body), Some(message)) = (body, &copy.message) {
-                    self.bodies.get_mut().insert(message.id, body);
+                if let (Some(body), Some(message)) = (body, copy.active()) {
+                    self.bodies.get_mut().insert(message.id(), body);
                 }
                 if let Some(revision) = revision {
                     self.revisions.insert(copy.id, revision);
@@ -1692,7 +1693,7 @@ impl Chat {
         for (at, turn) in self.turns.iter().enumerate() {
             #[cfg(test)]
             RENUMBERED_TURNS.with(|count| count.set(count.get() + 1));
-            self.numbered += usize::from(turn.message.is_some());
+            self.numbered += usize::from(turn.active().is_some());
             self.places.insert(turn.id, ORIGIN + row(at));
         }
         self.reshape();
@@ -1726,14 +1727,19 @@ impl Chat {
     }
 
     pub fn append_delta(&mut self, turn_id: Uuid, (content, reasoning): (&str, &str), timing: Timing) {
-        let at = self.place(turn_id);
-        let Some(message) = at.and_then(|at| self.turns[at].message.as_mut()) else {
+        let Some(shown) = self.place(turn_id).map(|at| &mut self.turns[at]) else {
             return;
         };
-        Arc::make_mut(&mut message.content).push_str(content);
-        if let Some(model) = &mut message.model {
-            Arc::make_mut(&mut model.reasoning).push_str(reasoning);
-            model.timing = timing;
+        let Some(active) = shown.active_message else {
+            return;
+        };
+        match &mut Arc::make_mut(&mut shown.turn).alternates[usize::from(active)] {
+            Message::Human(message) => Arc::make_mut(&mut message.content).push_str(content),
+            Message::Model(message) => {
+                Arc::make_mut(&mut message.content).push_str(content);
+                Arc::make_mut(&mut message.reasoning).push_str(reasoning);
+                message.timing = timing;
+            }
         }
     }
 
@@ -1744,13 +1750,13 @@ impl Chat {
     }
 
     fn swipeable(&self) -> Option<&TurnView> {
-        self.turns.back().filter(|turn| turn.message.as_ref().is_some_and(|m| m.role == Role::Assistant))
+        self.turns.back().filter(|turn| turn.active().is_some_and(|message| message.role() == Role::Assistant))
     }
 
     fn continuable(&self, turn: &TurnView) -> bool {
         self.can_continue
             && self.turns.back().is_some_and(|last| last.id == turn.id)
-            && turn.message.as_ref().is_some_and(|message| message.generated && !blank(&message.content))
+            && turn.active().is_some_and(|message| message.model().is_some() && !blank(message.content()))
     }
 
     pub fn generate(&self, generate: Generate) -> Command {
@@ -1761,7 +1767,7 @@ impl Chat {
         let Some(turn) = self.swipeable() else {
             return Command::None;
         };
-        let last = turn.active_message.is_some_and(|active| active + 1 == turn.message_count);
+        let last = turn.active_message.is_some_and(|active| active + 1 == turn.message_count());
         if direction == Direction::Right && last {
             self.generate(Generate::Swipe(turn.id))
         } else {
@@ -1778,8 +1784,8 @@ impl Chat {
         let (Some(&(first, turn)), Some(&(last, _))) = (found.first(), found.last()) else {
             return Vec::new();
         };
-        let single = turn.message.as_ref().filter(|_| found.len() == 1);
-        let itemized = single.is_some_and(|message| message.role == Role::Assistant || message.generated);
+        let single = turn.active().filter(|_| found.len() == 1);
+        let itemized = single.is_some_and(|message| message.role() == Role::Assistant || message.model().is_some());
         let itemized = itemized && !self.loading();
         if self.busy() {
             return if itemized { vec![MessageAction::Itemization] } else { Vec::new() };
@@ -1796,14 +1802,14 @@ impl Chat {
             return actions;
         };
         actions.push(MessageAction::Edit);
-        if message.model.is_some() {
+        if message.model().is_some() {
             actions.push(MessageAction::EditReasoning);
         }
         if itemized {
             actions.push(MessageAction::Itemization);
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
-            if turn.message_count > 1 {
+            if turn.message_count() > 1 {
                 actions.push(MessageAction::DeleteSwipe);
             }
             if self.continuable(turn) {
@@ -1819,7 +1825,7 @@ impl Chat {
             return Command::None;
         };
         let id = turn.id;
-        let message = turn.message.as_ref().map(|message| message.id);
+        let message = turn.active().map(Message::id);
         let ids: Vec<Uuid> = found.iter().map(|(_, turn)| turn.id).collect();
         match action {
             MessageAction::Toggle(enabled) => Command::Do(Action::SetTurnsEnabled(ids, !enabled)),
@@ -1845,7 +1851,7 @@ impl Chat {
     pub fn deletion(&self, turns: &[Uuid], action: MessageAction) -> Option<Action> {
         match (&self.find_all(turns)[..], action) {
             ([(_, turn)], MessageAction::DeleteSwipe) => {
-                (turn.message.as_ref()).map(|message| Action::DeleteMessage(turn.id, message.id))
+                turn.active().map(|message| Action::DeleteMessage(turn.id, message.id()))
             }
             (found @ [_, ..], MessageAction::Delete) => {
                 Some(Action::DeleteTurns(found.iter().map(|(_, turn)| turn.id).collect()))
@@ -1855,15 +1861,15 @@ impl Chat {
     }
 
     fn start_edit(&mut self, turn_id: Uuid, reasoning: bool) {
-        let Some(message) = self.find(turn_id).and_then(|turn| turn.message.as_ref()) else {
+        let Some(message) = self.find(turn_id).and_then(|turn| turn.active()) else {
             return;
         };
         let text = if reasoning {
-            message.model.as_ref().map_or_else(String::new, |model| model.reasoning.to_string())
+            message.model().map_or_else(String::new, |model| model.reasoning.to_string())
         } else {
-            message.content.to_string()
+            message.content().to_owned()
         };
-        self.edit = Some(Edit { turn: turn_id, message: message.id, reasoning, editor: Editor::new(text) });
+        self.edit = Some(Edit { turn: turn_id, message: message.id(), reasoning, editor: Editor::new(text) });
     }
 
     pub fn edit_key(&mut self, key: KeyEvent) -> Option<Command> {
@@ -1906,6 +1912,11 @@ impl Chat {
         self.live.as_ref().filter(|live| matches!(live.generate, Generate::Swipe(id) if id == turn))
     }
 
+    fn counted(&self, turn: Uuid) -> Option<&Message> {
+        let live = self.live.as_ref().filter(|live| live.generate == Generate::Continue(turn))?;
+        live.turn.as_ref()?.active()
+    }
+
     fn streams(&self, turn: Uuid) -> bool {
         self.live.as_ref().is_some_and(|live| match live.generate {
             Generate::Swipe(id) | Generate::Continue(id) => id == turn,
@@ -1923,9 +1934,7 @@ impl Chat {
         let turn = &self.turns[at];
         match self.swiping(turn.id) {
             Some(live) => !live.reasoning.is_empty(),
-            None => (turn.message.as_ref())
-                .and_then(|message| message.model.as_ref())
-                .is_some_and(|model| !model.reasoning.is_empty()),
+            None => turn.active().and_then(Message::model).is_some_and(|model| !model.reasoning.is_empty()),
         }
     }
 
@@ -1977,20 +1986,21 @@ impl Chat {
         for turn in &self.turns {
             #[cfg(test)]
             SEARCHED_TURNS.with(|count| count.set(count.get() + 1));
-            let Some(message) = &turn.message else {
+            let Some(message) = turn.active() else {
                 continue;
             };
             let edited = self.edit.as_ref().is_some_and(|edit| edit.turn == turn.id && !edit.reasoning);
-            if edited || self.swiping(turn.id).is_some() || blank(&message.content) {
+            if edited || self.swiping(turn.id).is_some() || blank(message.content()) {
                 continue;
             }
             let streaming = self.streams(turn.id);
-            let said = Said { which: (Some(message.id), false), text: &message.content, streaming, base: Style::new() };
+            let said =
+                Said { which: (Some(message.id()), false), text: message.content(), streaming, base: Style::new() };
             let revision = self.revisions.get(&turn.id).copied().unwrap_or(0);
             let version = (revision, said.text.len(), flags.markdown, flags.dialogue);
-            let held = bodies.entry(message.id).or_default();
+            let held = bodies.entry(message.id()).or_default();
             for line in held.search(&said, version, flags, (&needle, &bare)) {
-                found.push((turn.id, message.id, line));
+                found.push((turn.id, message.id(), line));
             }
         }
         found
@@ -2077,7 +2087,7 @@ impl Chat {
         let mut number = self.above;
         let laid = (self.turns.range(..count).zip(heights).enumerate())
             .map(|(at, (turn, height))| {
-                number += usize::from(turn.message.is_some());
+                number += usize::from(turn.active().is_some());
                 let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number, last: last == Some(at) };
                 match height.filter(|_| !block.last && !self.remeasured(&block.key)) {
                     Some(height) => (block, height, false),
@@ -2247,7 +2257,7 @@ impl Chat {
         let laid = (splice.from..splice.from + splice.laid)
             .map(|at| {
                 let turn = &turns[at];
-                next += usize::from(turn.message.is_some());
+                next += usize::from(turn.active().is_some());
                 let block =
                     Block { key: Key::Turn(turn.id), at: self.base + row(at), number: next, last: last == Some(at) };
                 self.laid(block, look, column)
@@ -2310,7 +2320,7 @@ impl Chat {
             let Some(turn) = turns.get(at) else {
                 break;
             };
-            number += usize::from(turn.message.is_some());
+            number += usize::from(turn.active().is_some());
             let last = last == Some(at);
             while reused.pop_front_if(|(was, ..)| *was < at).is_some() {}
             let kept = |(was, block, _): &mut (usize, Block, Height)| {
@@ -2366,7 +2376,7 @@ impl Chat {
     }
 
     pub fn message_id(&self, block: &Block) -> Option<Uuid> {
-        Some(self.block_turn(block)?.message.as_ref()?.id)
+        Some(self.block_turn(block)?.active()?.id())
     }
 
     pub fn rendered_line(&self, block: &Block, line: usize) -> Option<String> {
@@ -2532,12 +2542,12 @@ impl Chat {
         let Card { turn, number, swiping, look, last, column } = *card;
         let Look { width, focused, now, ui, .. } = *look;
         let flags = Flags::new(ui);
-        let Some(message) = &turn.message else {
+        let Some(message) = turn.active() else {
             rows.push(Line::styled("(no message)", fg(P.muted)));
             return;
         };
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
-        let role_style = match message.role {
+        let role_style = match message.role() {
             Role::User => bold(P.user),
             Role::Assistant => bold(P.assistant),
             Role::System => bold(P.system),
@@ -2545,14 +2555,14 @@ impl Chat {
         let mut header = Vec::new();
         let apart = |header: &Vec<Span<'static>>| if header.is_empty() { "" } else { " · " };
         header.extend(self.index(ui, number, column));
-        if !message.participant.is_empty() {
-            header.push(Span::styled(message.participant.to_string(), role_style));
+        if !message.participant().is_empty() {
+            header.push(Span::styled(message.participant().to_owned(), role_style));
         }
         if ui.show_message_timestamps {
-            let time = format::time(message.time_modified.unwrap_or(message.time_created));
+            let time = format::time(message.time_modified().unwrap_or(message.time_created()));
             header.push(Span::styled(format!("{}{time}", apart(&header)), fg(P.muted)));
         }
-        if let Some(model) = &message.model
+        if let Some(model) = message.model()
             && let (Some(provider), Some(name)) = (&model.provider, &model.model)
         {
             let piece = format!("{}{provider} · {name}", apart(&header));
@@ -2561,20 +2571,21 @@ impl Chat {
         let (content, reasoning, timing) = match swiping {
             Some(live) => (live_text(live, now), live.reasoning.as_str(), live.timing),
             None => {
-                let model = message.model.as_ref();
+                let model = message.model();
                 (
-                    Cow::Borrowed(message.content.as_str()),
+                    Cow::Borrowed(message.content()),
                     model.map_or("", |model| model.reasoning.as_str()),
                     model.map_or(Timing::default(), |model| model.timing),
                 )
             }
         };
         let measured = measured(timing);
+        let tokens = self.counted(turn.id).unwrap_or(message).current_tokens();
         let mut figures = Vec::new();
         if ui.show_message_token_count
-            && let Some(tokens) = token_count(message)
+            && let Some(count) = token_count(tokens)
         {
-            figures.push(format!("{tokens}t"));
+            figures.push(format!("{count}t"));
         }
         if ui.show_message_duration
             && let Some(seconds) = measured
@@ -2588,12 +2599,12 @@ impl Chat {
         if !turn.enabled {
             header.push(Span::styled(format!("{}Disabled", apart(&header)), fg(P.warning)));
         }
-        if message.time_modified.is_some() {
+        if message.time_modified().is_some() {
             header.push(Span::styled(format!("{}edited", apart(&header)), fg(P.muted)));
         }
         rows.push(Line::from(header));
         if ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured.is_some() {
-            for line in timing_lines(message.time_created, timing, generation_tokens(message.model.as_ref())) {
+            for line in timing_lines(message.time_created(), timing, generation_tokens(tokens)) {
                 rows.push(Line::styled(format!("{}{line}", " ".repeat(column)), fg(P.dim)));
             }
         }
@@ -2602,7 +2613,7 @@ impl Chat {
             Some(live) => live.received,
             None => self.live.as_ref().is_some_and(|live| live.generate == continued),
         };
-        let id = swiping.is_none().then_some(message.id);
+        let id = swiping.is_none().then_some(message.id());
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
         let (shape, open) = self.card_shape(turn.id, last, look, column);
         if !reasoning.is_empty() {
@@ -2641,8 +2652,8 @@ impl Chat {
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
             let (active, count) = match swiping {
-                Some(live) if live.turn.is_none() => (turn.message_count + 1, turn.message_count + 1),
-                _ => (turn.active_message.map_or(0, |a| a + 1), turn.message_count),
+                Some(live) if live.turn.is_none() => (turn.message_count() + 1, turn.message_count() + 1),
+                _ => (turn.active_message.map_or(0, |a| a + 1), turn.message_count()),
             };
             rows.push(Line::styled(format!("{}‹ {active}/{count} ›", " ".repeat(column)), fg(P.muted)));
         }
@@ -2668,17 +2679,15 @@ fn measured(timing: Timing) -> Option<f64> {
     positive(total)
 }
 
-fn generation_tokens(model: Option<&ModelView>) -> Option<u64> {
-    let model = model?;
-    let completion = model.completion_tokens.filter(|&tokens| tokens > 0)?;
-    Some(u64::from(completion) + u64::from(model.reasoning_tokens.unwrap_or(0)))
+fn generation_tokens(tokens: Tokens) -> Option<u64> {
+    let completion = tokens.completion.filter(|&completion| completion > 0)?;
+    Some(u64::from(completion) + u64::from(tokens.reasoning.unwrap_or(0)))
 }
 
-fn token_count(message: &MessageView) -> Option<u64> {
-    let model = message.model.as_ref();
-    match message.content_tokens.filter(|&tokens| tokens > 0) {
-        Some(content) => Some(u64::from(content) + u64::from(model.and_then(|m| m.reasoning_tokens).unwrap_or(0))),
-        None => generation_tokens(model),
+fn token_count(tokens: Tokens) -> Option<u64> {
+    match tokens.content.filter(|&content| content > 0) {
+        Some(content) => Some(u64::from(content) + u64::from(tokens.reasoning.unwrap_or(0))),
+        None => generation_tokens(tokens),
     }
 }
 

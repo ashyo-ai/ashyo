@@ -301,8 +301,8 @@ impl Chat {
         Arc::make_mut(&mut self.turns_mut()[index])
     }
 
-    pub fn path(&self) -> Vec<&Turn> {
-        (self.placed().branch().path.iter()).map(|&index| &*self.turns[index]).collect()
+    pub fn path(&self) -> Vec<&Arc<Turn>> {
+        (self.placed().branch().path.iter()).map(|&index| &self.turns[index]).collect()
     }
 
     pub fn item_count(&self) -> usize {
@@ -326,13 +326,13 @@ impl Chat {
         self.placed_index(id).ok_or(Error::TurnNotFound)
     }
 
-    pub(crate) fn placed_turn(&self, id: Uuid) -> Option<(&Turn, usize)> {
+    pub(crate) fn placed_turn(&self, id: Uuid) -> Option<(&Arc<Turn>, usize)> {
         let index = self.placed_index(id)?;
         let position = self.placed().branch().position(&self.turns, index)?;
         Some((&self.turns[index], position))
     }
 
-    pub fn find_turn(&self, id: Uuid) -> Result<&Turn> {
+    pub fn find_turn(&self, id: Uuid) -> Result<&Arc<Turn>> {
         Ok(&self.turns[self.turn_index(id)?])
     }
 
@@ -345,8 +345,8 @@ impl Chat {
         self.placed().branch().turn_at(position).ok_or(Error::TurnNotFound)
     }
 
-    pub fn path_turn(&self, position: usize) -> Option<&Turn> {
-        self.turn_at(position).ok().map(|index| &*self.turns[index])
+    pub fn path_turn(&self, position: usize) -> Option<&Arc<Turn>> {
+        self.turn_at(position).ok().map(|index| &self.turns[index])
     }
 
     pub fn index_under(&self, parent: Option<Uuid>) -> usize {
@@ -488,7 +488,7 @@ impl Chat {
         Ok(&self.turns[turn])
     }
 
-    pub fn tail_turn(&self) -> Option<&Turn> {
+    pub fn tail_turn(&self) -> Option<&Arc<Turn>> {
         let index = *self.placed().branch().path.last()?;
         Some(&self.turns[index])
     }

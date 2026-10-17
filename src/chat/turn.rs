@@ -5,7 +5,7 @@ use uuid::Uuid;
 use super::container;
 use super::{
     Chat, Hash, HumanMessage, Message, ModelMessage, Role, SWIPE_LIMIT, SYSTEM_NAME, Stretch, Text, Timestamp, Timing,
-    Turn,
+    Tokens, Turn,
 };
 use crate::config::{Config, Kind};
 
@@ -111,8 +111,36 @@ impl Message {
         authored!(self, message => &message.content)
     }
 
-    pub fn content_current(&self) -> bool {
-        authored!(self, message => message.content_hash.is_none_or(|hash| message.content.matches(&hash)))
+    pub fn time_created(&self) -> Timestamp {
+        authored!(self, message => message.time_created)
+    }
+
+    pub fn time_modified(&self) -> Option<Timestamp> {
+        authored!(self, message => message.time_modified)
+    }
+
+    pub fn model(&self) -> Option<&ModelMessage> {
+        match self {
+            Message::Human(_) => None,
+            Message::Model(message) => Some(message),
+        }
+    }
+
+    pub fn current_tokens(&self) -> Tokens {
+        let current =
+            authored!(self, message => message.content_hash.is_none_or(|hash| message.content.matches(&hash)));
+        let content = authored!(self, message => message.content_tokens.filter(|_| current));
+        match self {
+            Message::Human(_) => Tokens { content, completion: None, reasoning: None },
+            Message::Model(message) => {
+                let reasoned = message.reasoning_hash.is_none_or(|hash| message.reasoning.matches(&hash));
+                Tokens {
+                    content,
+                    completion: current.then_some(message.completion_tokens),
+                    reasoning: reasoned.then_some(message.reasoning_tokens),
+                }
+            }
+        }
     }
 
     pub fn content_tokens(&self) -> (Option<u32>, Option<Hash>) {

@@ -337,7 +337,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     let id = runtime.create_chat(None);
     let said = |text: &str| {
         let turn = runtime.add_message(&id, chat::Role::User, text).unwrap();
-        (turn.id, turn.message.unwrap().id)
+        (turn.id, turn.active().unwrap().id())
     };
     let hello = said("Hello.");
     assert!(runtime.flush().is_empty());

@@ -9,8 +9,7 @@ mod settings;
 
 pub use appearance::{AppearanceField, appearance_fields, appearance_values};
 pub use chat::{
-    BranchView, ChatView, ContextUsage, GreetingChange, LoadView, Loading, MessageView, ModelView, TreeLink,
-    TreeTurnView, TreeView, TurnView,
+    BranchView, ChatView, ContextUsage, GreetingChange, LoadView, Loading, TreeLink, TreeTurnView, TreeView, TurnView,
 };
 pub use connection::{ChatValue, ConnectionField, ConnectionFields, LibraryValue};
 pub use field::{Control, EntryAction, Group, LabeledOption, ListEntry, NamedOption, display};

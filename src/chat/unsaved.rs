@@ -173,7 +173,7 @@ impl Chat {
 
     pub(crate) fn release(&mut self) {
         if let Some(before) = self.unsaved.held.take()
-            && self.find_turn(before.id).is_ok_and(|turn| *turn != *before)
+            && self.find_turn(before.id).is_ok_and(|turn| **turn != *before)
         {
             self.unsaved.change(before.id);
         }
@@ -182,7 +182,7 @@ impl Chat {
     pub(super) fn standing(&self, id: Uuid) -> Result<&Turn> {
         match &self.unsaved.held {
             Some(before) if before.id == id => Ok(before),
-            _ => self.find_turn(id),
+            _ => self.find_turn(id).map(Arc::as_ref),
         }
     }
 

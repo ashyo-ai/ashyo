@@ -1,13 +1,13 @@
-use ashyo::chat::{self, Bundle, HumanMessage, Message, Meta, ModelMessage, Role, Spot, State, Timing, Turn};
+use ashyo::chat::{self, Bundle, HumanMessage, Message, Meta, ModelMessage, Role, Spot, State, Timing, Tokens, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Paths, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
     ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption,
-    LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, ModelView, NEW_ENTRY,
-    NEW_EXAMPLE, NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields,
-    display, library_kinds, lore_entry_fields,
+    LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, NEW_ENTRY, NEW_EXAMPLE,
+    NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields, display,
+    library_kinds, lore_entry_fields,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -723,31 +723,30 @@ fn a_chat_view_lists_its_path_s_active_messages() {
     assert_eq!((view.name.as_deref(), view.temporary, view.can_continue), (Some("Tea"), false, false));
     let [first, second] = &Vec::from(view.turns)[..] else { panic!("two turns on the path") };
     assert_eq!(
-        (first.id, first.index, first.enabled, first.active_message, first.message_count),
+        (first.id, first.index, first.enabled, first.active_message, first.message_count()),
         (t1, 0, true, Some(0), 1)
     );
-    let message = first.message.as_ref().unwrap();
-    assert_eq!((message.id, message.role, &*message.participant), (m1, Role::User, "User"));
-    assert_eq!((message.content.as_str(), message.content_tokens, message.generated), ("Hello.", Some(2), false));
-    assert_eq!(message.model, None);
-    assert_eq!((second.id, second.index, second.active_message, second.message_count), (t2, 1, Some(1), 2));
-    let message = second.message.as_ref().unwrap();
-    assert_eq!((message.id, message.role, message.content.as_str()), (m3, Role::Assistant, "Hey."));
-    assert_eq!((message.content_tokens, message.generated), (None, true));
+    let message = first.active().unwrap();
+    assert_eq!((message.id(), message.role(), message.participant()), (m1, Role::User, "User"));
+    let tokens = Tokens { content: Some(2), completion: None, reasoning: None };
+    assert_eq!((message.content(), message.current_tokens(), message.model()), ("Hello.", tokens, None));
+    assert_eq!((second.id, second.index, second.active_message, second.message_count()), (t2, 1, Some(1), 2));
+    let message = second.active().unwrap();
+    assert_eq!((message.id(), message.role(), message.content()), (m3, Role::Assistant, "Hey."));
+    let tokens = Tokens { content: None, completion: Some(3), reasoning: Some(0) };
+    assert_eq!(message.current_tokens(), tokens);
+    let model = message.model().unwrap();
     assert_eq!(
-        message.model,
-        Some(ModelView {
-            provider: Some("KoboldCPP".into()),
-            model: Some("tiny".into()),
-            reasoning: Arc::default(),
-            completion_tokens: Some(3),
-            reasoning_tokens: Some(0),
-            timing: Timing {
-                content_duration: 1.5,
-                reasoning_duration: 0.0,
-                reply_received_time: Some(ts("2026-08-02T10:02:01.500000Z")),
-            },
-        })
+        (model.provider.as_deref(), model.model.as_deref(), model.reasoning.as_str()),
+        (Some("KoboldCPP"), Some("tiny"), "")
+    );
+    assert_eq!(
+        model.timing,
+        Timing {
+            content_duration: 1.5,
+            reasoning_duration: 0.0,
+            reply_received_time: Some(ts("2026-08-02T10:02:01.500000Z")),
+        }
     );
     let turn = runtime.turn_view(&c1, t1).unwrap();
     assert_eq!(turn.index, 0);
@@ -911,8 +910,8 @@ fn the_frontend_view_hides_stale_counts() {
     let runtime = scratch::prepare(paths);
     runtime.open_chat(&c1).unwrap();
     let tokens = || {
-        let model = runtime.turn_view(&c1, t2).unwrap().message.unwrap().model.unwrap();
-        (model.completion_tokens, model.reasoning_tokens)
+        let tokens = runtime.turn_view(&c1, t2).unwrap().active().unwrap().current_tokens();
+        (tokens.completion, tokens.reasoning)
     };
     assert_eq!(tokens(), (Some(7), Some(3)));
     let stamp = |chat: &mut ashyo::chat::Chat| {
@@ -933,8 +932,8 @@ fn the_frontend_view_hides_stale_counts() {
     };
     runtime.with_chat(&c1, edit_reasoning).unwrap().unwrap();
     assert_eq!(tokens(), (None, None));
-    let content = runtime.turn_view(&c1, t2).unwrap().message.unwrap();
-    assert_eq!(content.content_tokens, None);
+    let content = runtime.turn_view(&c1, t2).unwrap().active().unwrap().current_tokens();
+    assert_eq!(content.content, None);
     let chat = runtime.open_chat(&c1).unwrap();
     let Message::Model(kept) = &chat.turns[1].alternates[0] else { unreachable!() };
     assert_eq!((kept.completion_tokens, kept.reasoning_tokens), (7, 3));
@@ -951,7 +950,7 @@ fn a_human_message_hides_its_edited_content_count() {
     runtime.open_chat(&c1).unwrap();
     let count = || {
         let turn: TurnView = runtime.turn_view(&c1, t1).unwrap();
-        turn.message.unwrap().content_tokens
+        turn.active().unwrap().current_tokens().content
     };
     assert_eq!(count(), Some(2));
     runtime.edit_message(&c1, t1, m1, "Goodbye.").unwrap();
