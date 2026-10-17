@@ -7,9 +7,7 @@ use ratatui::layout::Rect;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::app::{
-    Action, App, Capture, Command, Drag, End, Failure, Focus, Generate, Input, Listing, Selection, Surface,
-};
+use super::app::{Action, App, Capture, Command, Drag, End, Failure, Focus, Generate, Input, Listing, Selection};
 use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
@@ -22,6 +20,7 @@ use super::field::Target;
 use super::format::{self, clusters};
 use super::markdown::Fenced;
 use super::scroll::{WHEEL_STEP, moved};
+use super::surface::Surface;
 
 const PAIR_WINDOW: Duration = Duration::from_millis(500);
 
@@ -143,7 +142,7 @@ impl App {
             return self.search_key(key);
         }
         if !self.boxes.is_empty() {
-            if control(&key, 'v') && self.box_takes_text() {
+            if control(&key, 'v') && self.boxes.last().is_some_and(Surface::takes_text) {
                 return self.paste_key();
             }
             return self.box_key(key);
@@ -240,23 +239,14 @@ impl App {
 
     pub fn has_selection(&self) -> bool {
         if !self.boxes.is_empty() {
-            return self.box_text().is_some();
+            return self.boxes.last().and_then(Surface::text).is_some();
         }
         self.selection.on || self.composer.editor.selection().is_some()
     }
 
-    fn box_text(&self) -> Option<&str> {
-        match self.boxes.last() {
-            Some(Surface::Itemization(itemization)) => itemization.selected_text(),
-            Some(Surface::Settings(settings)) => settings.selected_text(),
-            Some(Surface::Library(library)) => library.selected_text(),
-            _ => None,
-        }
-    }
-
     pub fn selected_text(&self) -> Option<String> {
         if !self.boxes.is_empty() {
-            return self.box_text().map(str::to_owned);
+            return self.boxes.last().and_then(Surface::text).map(str::to_owned);
         }
         if self.selection.on {
             return Some(self.transcript_text());
@@ -319,10 +309,7 @@ impl App {
 
     fn clear_selection(&mut self) {
         match self.boxes.last_mut() {
-            Some(Surface::Itemization(itemization)) => itemization.clear(),
-            Some(Surface::Settings(settings)) => settings.clear_selection(),
-            Some(Surface::Library(library)) => library.clear_selection(),
-            Some(_) => {}
+            Some(surface) => surface.clear_selection(),
             None => {
                 self.selection = Selection::default();
                 self.composer.editor.clear_selection();
@@ -345,11 +332,7 @@ impl App {
             self.copy();
             return true;
         }
-        let cut = match self.boxes.last_mut() {
-            Some(Surface::Settings(settings)) if control(key, 'x') => settings.cut(),
-            Some(Surface::Library(library)) if control(key, 'x') => library.cut(),
-            _ => None,
-        };
+        let cut = self.boxes.last_mut().filter(|_| control(key, 'x')).and_then(Surface::cut);
         if let Some(text) = cut {
             self.output.push(clipboard::copy(&text));
             return true;
@@ -375,16 +358,7 @@ impl App {
 
     fn box_key(&mut self, key: KeyEvent) {
         let visible = usize::from(self.box_content().0.height);
-        let command = match self.boxes.last_mut() {
-            Some(Surface::Settings(settings)) => settings.handle_key(key, visible),
-            Some(Surface::Library(library)) => library.handle_key(key, visible),
-            Some(Surface::Inspector(inspector)) => inspector.handle_key(key, visible),
-            Some(Surface::Itemization(itemization)) => itemization.handle_key(key, visible),
-            Some(Surface::Picker(picker)) => picker.handle_key(key, visible),
-            Some(Surface::Tree(tree)) => tree.handle_key(key, visible),
-            Some(Surface::Files(files)) => files.handle_key(key, visible),
-            None => Command::None,
-        };
+        let command = self.boxes.last_mut().map_or(Command::None, |surface| surface.handle_key(key, visible));
         self.run(command);
     }
 
@@ -591,32 +565,15 @@ impl App {
         }
     }
 
-    fn box_takes_text(&self) -> bool {
-        match self.boxes.last() {
-            Some(Surface::Settings(settings)) => settings.takes_text(),
-            Some(Surface::Library(library)) => library.takes_text(),
-            Some(Surface::Picker(picker)) => picker.takes_text(),
-            Some(Surface::Tree(tree)) => tree.takes_text(),
-            Some(Surface::Files(files)) => files.takes_text(),
-            _ => false,
-        }
-    }
-
     pub fn paste(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        match self.boxes.last_mut() {
-            Some(Surface::Settings(settings)) => return settings.paste(text),
-            Some(Surface::Library(library)) => return library.paste(text),
-            Some(Surface::Picker(picker)) => return picker.paste(text),
-            Some(Surface::Tree(tree)) => {
-                tree.paste(text);
-                return self.start_searches();
+        if let Some(surface) = self.boxes.last_mut() {
+            if surface.paste(text) {
+                self.start_searches();
             }
-            Some(Surface::Files(files)) => return files.paste(text),
-            Some(_) => return,
-            None => {}
+            return;
         }
         if let Some(editor) = &mut self.search {
             editor.insert_str(&text.replace(['\r', '\n'], " "));
@@ -885,19 +842,10 @@ impl App {
 
     fn wheel(&mut self, x: u16, y: u16, rows: isize) {
         let window = self.box_content().0;
-        let visible = usize::from(window.height);
         if let Some(surface) = self.boxes.last_mut() {
-            match surface {
-                Surface::Settings(settings) => settings.wheel(x, y, rows, window),
-                Surface::Library(library) => library.wheel(x, y, rows, window),
-                Surface::Picker(picker) => picker.scroll(rows, visible),
-                Surface::Tree(tree) => tree.scroll(rows, visible),
-                Surface::Files(files) => files.scroll(rows, visible),
-                _ => {
-                    let code = if rows < 0 { KeyCode::Up } else { KeyCode::Down };
-                    for _ in 0..rows.unsigned_abs() {
-                        self.box_key(KeyEvent::from(code));
-                    }
+            if let Some(key) = surface.wheel(x, y, rows, window) {
+                for _ in 0..rows.unsigned_abs() {
+                    self.box_key(key);
                 }
             }
             return;
@@ -942,26 +890,8 @@ impl App {
     fn click(&mut self, x: u16, y: u16) {
         let window = self.box_content().0;
         if let Some(surface) = self.boxes.last_mut() {
-            self.drag = None;
-            let tab_row = y == window.y;
-            let command = match surface {
-                Surface::Itemization(itemization) => {
-                    if itemization.select_at(x, y, window) {
-                        self.drag = Some(Drag::Box);
-                    }
-                    if tab_row { itemization.click_tab(x, window) } else { Command::None }
-                }
-                Surface::Tree(tree) if tab_row => tree.click_tab(x, window),
-                Surface::Settings(settings) => {
-                    self.drag = settings.click(x, y).then_some(Drag::Box);
-                    Command::None
-                }
-                Surface::Library(library) => {
-                    self.drag = library.click(x, y).then_some(Drag::Box);
-                    Command::None
-                }
-                _ => Command::None,
-            };
+            let (dragging, command) = surface.click(x, y, window);
+            self.drag = dragging.then_some(Drag::Box);
             return self.run(command);
         }
         self.clear_selection();
@@ -1007,11 +937,8 @@ impl App {
             }
             Some(Drag::Box) => {
                 let window = self.box_content().0;
-                match self.boxes.last_mut() {
-                    Some(Surface::Itemization(itemization)) => itemization.extend_to(x, y, window),
-                    Some(Surface::Settings(settings)) => settings.drag(x, y),
-                    Some(Surface::Library(library)) => library.drag(x, y),
-                    _ => {}
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.drag_to(x, y, window);
                 }
             }
             None => {}

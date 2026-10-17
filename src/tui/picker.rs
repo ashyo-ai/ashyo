@@ -71,8 +71,9 @@ pub struct Picker {
     pub cursor: usize,
     pub offset: usize,
     pub mode: Mode,
-    pub sort_by: ChatSortBy,
-    pub ascending: bool,
+    sort_by: ChatSortBy,
+    ascending: bool,
+    name: String,
 }
 
 fn on(mut popup: Popup, item: &str, step: Step) -> Mode {
@@ -128,6 +129,7 @@ impl Picker {
             mode: Mode::Rows,
             sort_by: ui.chat_sort_by,
             ascending: ui.chat_sort_ascending,
+            name: String::new(),
         };
         picker.refresh(open, disk, ui);
         picker
@@ -137,6 +139,8 @@ impl Picker {
         let was = self.chosen().map(|entry| entry.id.clone());
         (self.open, self.disk) = (open, disk);
         (self.sort_by, self.ascending) = (ui.chat_sort_by, ui.chat_sort_ascending);
+        let arrow = if self.ascending { '↑' } else { '↓' };
+        self.name = format!("Chats — {} {arrow}", <&str>::from(self.sort_by));
         self.place(was.clone());
         if self.chosen().map(|entry| &entry.id) != was.as_ref() {
             self.mode = Mode::Rows;
@@ -347,9 +351,8 @@ impl Picker {
         Command::None
     }
 
-    pub fn name(&self) -> String {
-        let arrow = if self.ascending { '↑' } else { '↓' };
-        format!("Chats — {} {arrow}", <&str>::from(self.sort_by))
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn footer(&self) -> Footer {

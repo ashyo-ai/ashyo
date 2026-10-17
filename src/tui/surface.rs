@@ -1,0 +1,250 @@
+use ashyo::config::{ColorScheme, Ui};
+use ashyo::runtime::{self, Runtime};
+use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+
+use super::app::{Command, tree_view};
+use super::board::Board;
+use super::chat::Chat;
+use super::files::Files;
+use super::frame::Footer;
+use super::inspector::{Inspector, Itemization};
+use super::library::Library;
+use super::picker::{Entry, Picker};
+use super::settings::Settings;
+use super::tree::{Kept, Tree};
+
+pub enum Surface {
+    Settings(Box<Board<Settings>>),
+    Library(Box<Board<Library>>),
+    Inspector(Inspector),
+    Itemization(Box<Itemization>),
+    Picker(Picker),
+    Tree(Box<Tree>),
+    Files(Box<Files>),
+}
+
+impl Surface {
+    pub fn name(&self) -> &str {
+        match self {
+            Surface::Settings(settings) => settings.name(),
+            Surface::Library(library) => library.name(),
+            Surface::Inspector(inspector) => inspector.name(),
+            Surface::Itemization(itemization) => itemization.name(),
+            Surface::Picker(picker) => picker.name(),
+            Surface::Tree(tree) => tree.name(),
+            Surface::Files(files) => files.name(),
+        }
+    }
+
+    pub fn footer(&self) -> Footer {
+        match self {
+            Surface::Settings(settings) => settings.footer(),
+            Surface::Library(library) => library.footer(),
+            Surface::Inspector(inspector) => inspector.footer(),
+            Surface::Itemization(itemization) => itemization.footer(),
+            Surface::Picker(picker) => picker.footer(),
+            Surface::Tree(tree) => tree.footer(),
+            Surface::Files(files) => files.footer(),
+        }
+    }
+
+    pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        match self {
+            Surface::Settings(settings) => settings.render(buffer, window),
+            Surface::Library(library) => library.render(buffer, window),
+            Surface::Inspector(inspector) => inspector.render(buffer, window),
+            Surface::Itemization(itemization) => itemization.render(buffer, window),
+            Surface::Picker(picker) => picker.render(buffer, window),
+            Surface::Tree(tree) => tree.render(buffer, window),
+            Surface::Files(files) => files.render(buffer, window),
+        }
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+        match self {
+            Surface::Settings(settings) => settings.handle_key(key, visible),
+            Surface::Library(library) => library.handle_key(key, visible),
+            Surface::Inspector(inspector) => inspector.handle_key(key, visible),
+            Surface::Itemization(itemization) => itemization.handle_key(key, visible),
+            Surface::Picker(picker) => picker.handle_key(key, visible),
+            Surface::Tree(tree) => tree.handle_key(key, visible),
+            Surface::Files(files) => files.handle_key(key, visible),
+        }
+    }
+
+    pub fn takes_text(&self) -> bool {
+        match self {
+            Surface::Settings(settings) => settings.takes_text(),
+            Surface::Library(library) => library.takes_text(),
+            Surface::Picker(picker) => picker.takes_text(),
+            Surface::Tree(tree) => tree.takes_text(),
+            Surface::Files(files) => files.takes_text(),
+            _ => false,
+        }
+    }
+
+    pub fn takes_input(&self) -> bool {
+        match self {
+            Surface::Settings(settings) => settings.takes_input(),
+            Surface::Library(library) => library.takes_input(),
+            Surface::Tree(tree) => tree.popup().is_some(),
+            _ => false,
+        }
+    }
+
+    pub fn paste(&mut self, text: &str) -> bool {
+        match self {
+            Surface::Settings(settings) => settings.paste(text),
+            Surface::Library(library) => library.paste(text),
+            Surface::Picker(picker) => picker.paste(text),
+            Surface::Tree(tree) => {
+                tree.paste(text);
+                return true;
+            }
+            Surface::Files(files) => files.paste(text),
+            _ => {}
+        }
+        false
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Surface::Itemization(itemization) => itemization.selected_text(),
+            Surface::Settings(settings) => settings.selected_text(),
+            Surface::Library(library) => library.selected_text(),
+            _ => None,
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        match self {
+            Surface::Itemization(itemization) => itemization.clear(),
+            Surface::Settings(settings) => settings.clear_selection(),
+            Surface::Library(library) => library.clear_selection(),
+            _ => {}
+        }
+    }
+
+    pub fn cut(&mut self) -> Option<String> {
+        match self {
+            Surface::Settings(settings) => settings.cut(),
+            Surface::Library(library) => library.cut(),
+            _ => None,
+        }
+    }
+
+    pub fn wheel(&mut self, x: u16, y: u16, rows: isize, window: Rect) -> Option<KeyEvent> {
+        let visible = usize::from(window.height);
+        match self {
+            Surface::Settings(settings) => settings.wheel(x, y, rows, window),
+            Surface::Library(library) => library.wheel(x, y, rows, window),
+            Surface::Picker(picker) => picker.scroll(rows, visible),
+            Surface::Tree(tree) => tree.scroll(rows, visible),
+            Surface::Files(files) => files.scroll(rows, visible),
+            _ => return Some(KeyEvent::from(if rows < 0 { KeyCode::Up } else { KeyCode::Down })),
+        }
+        None
+    }
+
+    pub fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {
+        let tab_row = y == window.y;
+        match self {
+            Surface::Itemization(itemization) => {
+                let dragging = itemization.select_at(x, y, window);
+                (dragging, if tab_row { itemization.click_tab(x, window) } else { Command::None })
+            }
+            Surface::Tree(tree) if tab_row => (false, tree.click_tab(x, window)),
+            Surface::Settings(settings) => (settings.click(x, y), Command::None),
+            Surface::Library(library) => (library.click(x, y), Command::None),
+            _ => (false, Command::None),
+        }
+    }
+
+    pub fn drag_to(&mut self, x: u16, y: u16, window: Rect) {
+        match self {
+            Surface::Itemization(itemization) => itemization.extend_to(x, y, window),
+            Surface::Settings(settings) => settings.drag(x, y),
+            Surface::Library(library) => library.drag(x, y),
+            _ => {}
+        }
+    }
+
+    #[cfg(test)]
+    pub fn popup(&self) -> Option<&super::popup::Popup> {
+        use super::files::Asking;
+        match self {
+            Surface::Settings(settings) => settings.popup(),
+            Surface::Library(library) => library.popup(),
+            Surface::Picker(picker) => picker.popup(),
+            Surface::Tree(tree) => tree.popup(),
+            Surface::Files(files) => match &files.asking {
+                Some(Asking::Name(popup) | Asking::Replace(popup, _)) => Some(popup),
+                None => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn refuse(&mut self, text: &str) -> bool {
+        match self {
+            Surface::Settings(settings) => settings.refuse(text),
+            Surface::Library(library) => library.refuse(text),
+            Surface::Tree(tree) => tree.refuse(text),
+            _ => false,
+        }
+    }
+
+    pub fn tick(&mut self, runtime: &Runtime) {
+        match self {
+            Surface::Settings(settings) => settings.tick(runtime),
+            Surface::Picker(picker) => picker.saving = runtime.saving(),
+            _ => {}
+        }
+    }
+
+    pub fn scheme(&self) -> Option<ColorScheme> {
+        match self {
+            Surface::Settings(settings) => settings.previewed_scheme(),
+            _ => None,
+        }
+    }
+
+    pub fn refresh(
+        &mut self,
+        runtime: &Runtime,
+        chat: Option<&Chat>,
+        entries: Option<&(Vec<Entry>, Vec<Entry>)>,
+        ui: &Ui,
+    ) -> runtime::Result<()> {
+        match self {
+            Surface::Settings(settings) => settings.refresh(runtime),
+            Surface::Library(library) => library.refresh(runtime),
+            Surface::Picker(picker) => {
+                if let Some((open, disk)) = entries {
+                    picker.refresh(open.clone(), disk.clone(), ui);
+                }
+                Ok(())
+            }
+            Surface::Tree(tree) => match chat {
+                Some(chat) => runtime.tree_revision(&chat.id).and_then(|built| {
+                    if built != tree.built {
+                        tree.refresh(tree_view(runtime, &chat.id)?);
+                        tree.built = built;
+                    }
+                    Ok(())
+                }),
+                None => Ok(()),
+            },
+            Surface::Inspector(_) | Surface::Itemization(_) | Surface::Files(_) => Ok(()),
+        }
+    }
+
+    pub fn put_away(self) -> Option<Kept> {
+        match self {
+            Surface::Tree(tree) => Some(tree.kept()),
+            _ => None,
+        }
+    }
+}

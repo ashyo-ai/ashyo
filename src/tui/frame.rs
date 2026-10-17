@@ -8,13 +8,14 @@ use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::app::{App, End, Focus, Report, Surface};
+use super::app::{App, End, Focus, Report};
 use super::chat::Page;
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{spans_width, truncate, width, wrap_words};
 use super::scroll::{draw_lines, draw_list, follow_row, scrollbar};
 use super::status;
+use super::surface::Surface;
 use super::theme::{self, P, band, bold, fg};
 use super::transcript::Point;
 
@@ -181,11 +182,7 @@ fn draw_footer(buffer: &mut Buffer, footer: &Footer, area: Rect) {
 
 impl App {
     pub fn scheme(&self) -> ColorScheme {
-        let previewed = match self.boxes.last() {
-            Some(Surface::Settings(settings)) => settings.previewed_scheme(),
-            _ => None,
-        };
-        previewed.unwrap_or(self.ui.color_scheme)
+        self.boxes.last().and_then(Surface::scheme).unwrap_or(self.ui.color_scheme)
     }
 
     pub fn too_small(&self) -> bool {
@@ -549,21 +546,9 @@ impl App {
         draw_list(buffer, area, &lines, dock.offset, Some(dock.cursor), Some(band()), false);
     }
 
-    fn box_footer(&self) -> Option<Footer> {
-        Some(match self.boxes.last()? {
-            Surface::Settings(settings) => settings.footer(),
-            Surface::Library(library) => library.footer(),
-            Surface::Inspector(inspector) => inspector.footer(),
-            Surface::Itemization(itemization) => itemization.footer(),
-            Surface::Picker(picker) => picker.footer(),
-            Surface::Tree(tree) => tree.footer(),
-            Surface::Files(files) => files.footer(),
-        })
-    }
-
     pub fn box_content(&self) -> (Rect, Rect) {
         let window = self.box_areas().2;
-        match self.box_footer() {
+        match self.boxes.last().map(Surface::footer) {
             Some(footer) => box_window(&footer, window),
             None => (window, Rect { y: window.bottom(), height: 0, ..window }),
         }
@@ -572,7 +557,7 @@ impl App {
     fn render_box(&mut self, frame: &mut Frame) {
         let screen = frame.area();
         let (border, title, window) = self.box_areas();
-        let Some(footer) = self.box_footer() else {
+        let Some(footer) = self.boxes.last().map(Surface::footer) else {
             return;
         };
         let (content, below) = box_window(&footer, window);
@@ -587,40 +572,9 @@ impl App {
         let line = Line::styled(format!("├{}┤", "─".repeat(inner)), fg(P.border_accent));
         put(frame.buffer_mut(), border.x, border.y + 2, &line, border.width);
         let buffer = frame.buffer_mut();
-        let picker_name;
-        let name = match surface {
-            Surface::Settings(settings) => {
-                settings.render(buffer, content);
-                settings.name()
-            }
-            Surface::Library(library) => {
-                library.render(buffer, content);
-                library.name()
-            }
-            Surface::Inspector(inspector) => {
-                inspector.render(buffer, content);
-                inspector.name()
-            }
-            Surface::Itemization(itemization) => {
-                itemization.render(buffer, content);
-                itemization.name()
-            }
-            Surface::Picker(picker) => {
-                picker.render(buffer, content);
-                picker_name = picker.name();
-                picker_name.as_str()
-            }
-            Surface::Tree(tree) => {
-                tree.render(buffer, content);
-                tree.name()
-            }
-            Surface::Files(files) => {
-                files.render(buffer, content);
-                files.name()
-            }
-        };
+        surface.render(buffer, content);
         draw_footer(buffer, &footer, below);
-        let name = truncate(name, title.width.into());
+        let name = truncate(surface.name(), title.width.into());
         let style = bold(P.text).add_modifier(Modifier::BOLD);
         put(buffer, title.x, title.y, &Line::styled(name, style), title.width);
     }

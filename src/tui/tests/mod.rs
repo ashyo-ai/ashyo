@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 use super::app::{
     Action, App, DROPPED_SEARCHES, Failure, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report,
-    Surface, VIEWED_TREES,
+    VIEWED_TREES,
 };
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER, LOG_IN_DEVICE,
@@ -46,7 +46,6 @@ use super::commands::{
 use super::completion::{self, Source};
 use super::editor::Editor;
 use super::field::{Field, Target};
-use super::files::Asking;
 use super::format::{self, width, wrap, wrap_ranges};
 use super::frame::{Layout, QUIT_QUESTION};
 use super::input::{NO_CHAT, OPENING, SAVING};
@@ -57,6 +56,7 @@ use super::picker::{EXPORT, IMPORT, Mode, Row};
 use super::popup::Popup;
 use super::scroll::MARKER_WIDTH;
 use super::settings::{CATEGORIES, Category, NO_ACCOUNT, PendingLogin, Settings};
+use super::surface::Surface;
 use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
 use super::theme::{self, P, palette};
@@ -704,15 +704,8 @@ fn mark_at_top(app: &mut App, index: usize) {
 
 fn popup(app: &App) -> Option<&Popup> {
     match app.boxes.last() {
-        Some(Surface::Settings(settings)) => settings.popup(),
-        Some(Surface::Library(library)) => library.popup(),
-        Some(Surface::Picker(picker)) => picker.popup(),
-        Some(Surface::Tree(tree)) => tree.popup(),
-        Some(Surface::Files(files)) => match &files.asking {
-            Some(Asking::Name(popup) | Asking::Replace(popup, _)) => Some(popup),
-            None => None,
-        },
-        _ => app.menu.as_ref().map(|menu| &menu.popup),
+        Some(surface) => surface.popup(),
+        None => app.menu.as_ref().map(|menu| &menu.popup),
     }
 }
 

@@ -26,22 +26,12 @@ use super::editor::Editor;
 use super::field::{Field, Target};
 use super::files::{self, ChatExport, Files, Listed, Pick, Read, Saved, Transcribed};
 use super::inspector::{Inspector, Itemization};
-use super::library::Library;
 use super::picker::{Entry, Picker};
 use super::popup::Popup;
 use super::settings::{PendingLogin, Settings, login_under_way};
+use super::surface::Surface;
 use super::transcript::Kept;
 use super::tree::Tree;
-
-pub enum Surface {
-    Settings(Box<Board<Settings>>),
-    Library(Box<Board<Library>>),
-    Inspector(Inspector),
-    Itemization(Box<Itemization>),
-    Picker(Picker),
-    Tree(Box<Tree>),
-    Files(Box<Files>),
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Report {
@@ -305,7 +295,7 @@ thread_local! {
     pub static REFRESHED_CHATS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn tree_view(runtime: &Runtime, id: &str) -> runtime::Result<TreeView> {
+pub fn tree_view(runtime: &Runtime, id: &str) -> runtime::Result<TreeView> {
     #[cfg(test)]
     VIEWED_TREES.with(|count| count.set(count.get() + 1));
     runtime.tree_view(id)
@@ -512,8 +502,8 @@ impl App {
     }
 
     fn put_away(&mut self, surface: Surface) {
-        if let (Surface::Tree(tree), Some(chat)) = (surface, &mut self.chat) {
-            chat.tree = Some(tree.kept());
+        if let (Some(kept), Some(chat)) = (surface.put_away(), &mut self.chat) {
+            chat.tree = Some(kept);
         }
     }
 
@@ -551,28 +541,7 @@ impl App {
         let entries =
             self.boxes.iter().any(|surface| matches!(surface, Surface::Picker(_))).then(|| self.picker_entries());
         for surface in &mut self.boxes {
-            let result = match surface {
-                Surface::Settings(settings) => settings.refresh(&runtime),
-                Surface::Library(library) => library.refresh(&runtime),
-                Surface::Picker(picker) => {
-                    if let Some((open, disk)) = entries.clone() {
-                        picker.refresh(open, disk, &self.ui);
-                    }
-                    Ok(())
-                }
-                Surface::Tree(tree) => match self.chat.as_ref() {
-                    Some(chat) => runtime.tree_revision(&chat.id).and_then(|built| {
-                        if built != tree.built {
-                            tree.refresh(tree_view(&runtime, &chat.id)?);
-                            tree.built = built;
-                        }
-                        Ok(())
-                    }),
-                    None => Ok(()),
-                },
-                Surface::Inspector(_) | Surface::Itemization(_) | Surface::Files(_) => Ok(()),
-            };
-            if let Err(e) = result {
+            if let Err(e) = surface.refresh(&runtime, self.chat.as_ref(), entries.as_ref(), &self.ui) {
                 failure.get_or_insert(e);
             }
         }
@@ -613,11 +582,8 @@ impl App {
     }
 
     pub fn tick(&mut self) {
-        let runtime = Arc::clone(&self.runtime);
-        match self.boxes.last_mut() {
-            Some(Surface::Settings(settings)) => settings.tick(&runtime),
-            Some(Surface::Picker(picker)) => picker.saving = runtime.saving(),
-            _ => {}
+        if let Some(surface) = self.boxes.last_mut() {
+            surface.tick(&self.runtime);
         }
     }
 
@@ -641,7 +607,7 @@ impl App {
     }
 
     pub fn perform(&mut self, action: Action) {
-        let input = self.box_input().then_some(Input::Box);
+        let input = self.boxes.last().is_some_and(Surface::takes_input).then_some(Input::Box);
         self.perform_from(action, input);
     }
 
@@ -657,15 +623,6 @@ impl App {
         }
     }
 
-    fn box_input(&self) -> bool {
-        match self.boxes.last() {
-            Some(Surface::Settings(settings)) => settings.takes_input(),
-            Some(Surface::Library(library)) => library.takes_input(),
-            Some(Surface::Tree(tree)) => tree.popup().is_some(),
-            _ => false,
-        }
-    }
-
     pub fn refuse(&mut self, failure: Failure, input: Option<Input>) {
         let shown = failure.refusal
             && match input {
@@ -673,12 +630,7 @@ impl App {
                     self.refusal = Some(failure.text.clone());
                     true
                 }
-                Some(Input::Box) => match self.boxes.last_mut() {
-                    Some(Surface::Settings(settings)) => settings.refuse(&failure.text),
-                    Some(Surface::Library(library)) => library.refuse(&failure.text),
-                    Some(Surface::Tree(tree)) => tree.refuse(&failure.text),
-                    _ => false,
-                },
+                Some(Input::Box) => self.boxes.last_mut().is_some_and(|surface| surface.refuse(&failure.text)),
                 None => false,
             };
         if !shown {

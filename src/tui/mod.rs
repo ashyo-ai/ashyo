@@ -20,6 +20,7 @@ mod scroll;
 mod search;
 mod settings;
 mod status;
+mod surface;
 mod tabs;
 pub mod terminal;
 #[cfg(test)]
