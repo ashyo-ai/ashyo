@@ -1105,7 +1105,10 @@ impl App {
 
     fn start_opening(&mut self, id: String) {
         match self.shown.take() {
-            Some(session) if session.chat.view.temporary => self.temporary = Some(session),
+            Some(session) if session.chat.view.temporary => {
+                self.temporary = Some(session);
+                self.selection = Selection::default();
+            }
             shown => {
                 self.shown = shown;
                 self.leave_chat();
@@ -1320,6 +1323,7 @@ impl App {
         let Some(session) = self.shown.take() else {
             return;
         };
+        self.selection = Selection::default();
         if session.chat.view.temporary {
             if let Err(e) = self.runtime.discard_temporary_chat(&session.chat.id) {
                 self.fail(e.into());

@@ -1173,6 +1173,26 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
 }
 
 #[test]
+fn a_selection_leaves_with_its_chat_while_another_opens() {
+    let (mut app, _events) = start("selection-leaves");
+    for chat in ["/new", "/chat temp"] {
+        let other = saved_chat(&app, "Other");
+        command(&mut app, chat);
+        command(&mut app, "/send The quick brown fox");
+        let left = shown_chat(&app).id.clone();
+        let y = row_of(&draw(&mut app, 40, 20), "The quick");
+        drag(&mut app, (9, y), (14, y));
+        assert!(app.has_selection(), "{chat}");
+        app.perform(Action::OpenChat(other.clone()));
+        ctrl(&mut app, 'c');
+        assert!(app.chat().is_none() && app.output.is_empty(), "{chat}: nothing is copied while Other opens");
+        app.handle_event(StreamEvent::OpenFailed { chat_id: other, error: Error::ChatNotLoaded });
+        assert!(shown_chat(&app).id == left && !app.has_selection(), "{chat}: back without it as Other fails to open");
+        advance(1000);
+    }
+}
+
+#[test]
 fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
     let (mut app, _events) = start("activity-click");
     chat_with_turns(&mut app, 30);
