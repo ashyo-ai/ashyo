@@ -143,14 +143,19 @@ impl Estimator<'_> {
             self.store_content_count(inputs, &items[index], count);
             return Estimate::measured(count, Method::TokenCount);
         }
+        let label = inputs.render_speaker_label(&items[index]);
         let text = render_item(inputs, items, index);
+        let vocabulary = self.vocabulary(inputs);
+        let count = |text: &str| Self::count_text(vocabulary.as_deref(), text);
         if let Some(text) = &text
-            && let Some(count) = Self::count_text(self.vocabulary(inputs).as_deref(), text)
+            && let Some(content) = count(text)
+            && let Some(label) = label.as_deref().map_or(Some(0), count)
         {
-            self.store_content_count(inputs, &items[index], count);
-            return Estimate::measured(count, Method::Tokenizer);
+            self.store_content_count(inputs, &items[index], content);
+            return Estimate::measured(content + label, Method::Tokenizer);
         }
-        estimate_token_weight(text.map_or_else(TokenWeight::default, |text| measure_token_weight(&text)))
+        let weight = |text: Option<&str>| text.map_or_else(TokenWeight::default, measure_token_weight);
+        estimate_token_weight(weight(text.as_deref()) + weight(label.as_deref()))
     }
 
     pub fn estimate_overhead(&self, snapshot: &Snapshot) -> Vec<(Overhead, Estimate)> {

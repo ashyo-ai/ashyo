@@ -88,8 +88,8 @@ impl Inputs {
         Some(format!("{}{newline}", self.render_row_unit(items, &units[position])))
     }
 
-    fn speaker_name<'a>(&'a self, role: Role, item: Option<Speech<'a>>) -> &'a str {
-        match item.and_then(|item| item.participant) {
+    pub(super) fn speaker_name<'a>(&'a self, role: Role, participant: Option<&'a str>) -> &'a str {
+        match participant {
             Some(name) => name,
             None => match role {
                 Role::User => &self.persona,
@@ -176,7 +176,7 @@ impl InstructValues {
     }
 
     fn message_parts(&self, inputs: &Inputs, item: Speech, open: bool) -> (String, String) {
-        let name = inputs.speaker_name(item.role, Some(item));
+        let name = inputs.speaker_name(item.role, item.participant);
         let prefix_sequence = self.prefix(self.prefix_sequence(item));
         let suffix_sequence = self.suffix(self.suffix_sequence(item));
         let mut prefix = String::new();

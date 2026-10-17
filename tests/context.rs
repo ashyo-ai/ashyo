@@ -570,6 +570,12 @@ fn the_provider_count_is_the_first_rung() {
     assert!(snapshot.plan.candidates.iter().all(|item| item.estimate == Estimate::measured(7, Method::TokenCount)));
 }
 
+fn llama_count(text: &str) -> i64 {
+    let model = openrouter::canonicalize_model_name(LLAMA, &ModelSlugs::default()).unwrap();
+    let vocabulary = vocabularies().get(find_canonical_vocabulary(model).unwrap()).unwrap();
+    vocabulary.count(text).unwrap() as i64
+}
+
 #[test]
 fn a_shipped_vocabulary_counts_chat_completions_items() {
     let mut config = config(json!([{"section": "system_prompt"}, {"section": "persona", "prefix": "Persona: "}]));
@@ -578,13 +584,7 @@ fn a_shipped_vocabulary_counts_chat_completions_items() {
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
     estimate_every_item(&estimator, &mut snapshot);
-    let vocabulary = vocabularies()
-        .get(
-            find_canonical_vocabulary(openrouter::canonicalize_model_name(LLAMA, &ModelSlugs::default()).unwrap())
-                .unwrap(),
-        )
-        .unwrap();
-    let count = |text: &str| vocabulary.count(text).unwrap() as i64;
+    let count = llama_count;
     let estimates: Vec<Estimate> = snapshot.plan.candidates.iter().map(|c| c.estimate).collect();
     assert_eq!(
         estimates,
@@ -598,6 +598,40 @@ fn a_shipped_vocabulary_counts_chat_completions_items() {
         sum_tokenized_context_items(&snapshot),
         count("Be brief.") + count("Persona: A curious human.") + count("Hello there.")
     );
+}
+
+#[derive(Default)]
+struct StoringCounts(RefCell<Vec<i64>>);
+
+impl ProviderCounts for StoringCounts {
+    fn tokenizer_vocabulary(&self, inputs: &Inputs) -> Option<&'static str> {
+        NoCounts.tokenizer_vocabulary(inputs)
+    }
+
+    fn store_count(&self, _: &Candidate, count: i64) {
+        self.0.borrow_mut().push(count);
+    }
+}
+
+#[test]
+fn a_single_user_item_is_priced_with_its_speaker_label_and_stores_its_content_count() {
+    let mut config = config(json!([{"section": "system_prompt"}]));
+    stage_context(&mut config, json!({"prompt_post_processing": "single_user"}));
+    let priced = [
+        (LLAMA, Estimate::measured(llama_count("User: ") + llama_count("Hello there."), Method::Tokenizer)),
+        ("test/model-1", estimate_token_weight(measure_token_weight("User: ") + measure_token_weight("Hello there."))),
+    ];
+    for (model, estimate) in priced {
+        let mut chat = openrouter_chat(&mut config, model, Some("Be brief."));
+        add_user_turn(&mut chat, "Hello there.");
+        let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
+        let counts = StoringCounts::default();
+        estimate_every_item(&estimator(&counts), &mut snapshot);
+        let estimates: Vec<Estimate> = snapshot.plan.candidates.iter().map(|c| c.estimate).collect();
+        assert_eq!(estimates[1], estimate, "{model}");
+        let stored = if model == LLAMA { vec![llama_count("Hello there.")] } else { vec![] };
+        assert_eq!(*counts.0.borrow(), stored, "{model}");
+    }
 }
 
 #[test]

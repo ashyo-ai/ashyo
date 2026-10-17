@@ -79,6 +79,15 @@ fn chat_completions_content(inputs: &Inputs, units: &[RowUnit], items: &[Candida
 }
 
 impl Inputs {
+    pub fn render_speaker_label(&self, item: &Candidate) -> Option<String> {
+        if self.prompt_post_processing != PromptPostProcessing::SingleUser || item.role == Role::System {
+            return None;
+        }
+        let name = self.speaker_name(item.role, item.participant.as_deref());
+        let label = format!("{name}: ");
+        (!name.is_empty() && !item.content.starts_with(&label)).then_some(label)
+    }
+
     pub fn render_chat_completions_item(&self, items: &[Candidate], index: usize) -> String {
         let item = &items[index];
         if !item.kind.is_context_row() {
@@ -110,10 +119,9 @@ impl Inputs {
     pub fn build_chat_completions_messages(&self, selected: &[Candidate]) -> Vec<ChatMessage> {
         let units = self.row_units(selected);
         let messages = selected.iter().enumerate().map(|(index, item)| {
-            (
-                self.squashes(item.role, item.kind),
-                message(item.role, chat_completions_content(self, &units, selected, index)),
-            )
+            let mut content = self.render_speaker_label(item).unwrap_or_default();
+            content.push_str(&chat_completions_content(self, &units, selected, index));
+            (self.squashes(item.role, item.kind), message(item.role, content))
         });
         let messages = self.post_process(squash(messages));
         trace!("Rendered the chat-completions messages: {messages:?}");

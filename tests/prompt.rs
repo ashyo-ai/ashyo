@@ -581,18 +581,34 @@ fn strict_inserts_a_leading_user_message() {
 }
 
 #[test]
-fn single_user_collapses_everything_into_one_user_message() {
+fn single_user_collapses_everything_into_one_user_message_labelled_by_speaker() {
     let mut config = config();
-    let mut chat = messages_chat(&mut config, json!([{"section": "system_prompt"}]));
+    let mut chat = messages_chat(&mut config, json!([{"section": "system_prompt"}, {"section": "character"}]));
     stage_context(&mut config, json!({"prompt_post_processing": "single_user"}));
-    add_model_turn(&mut chat, "Welcome, traveler.");
-    add_user_turn(&mut chat, "Hello.");
-    let messages = build_messages(&chat, &config);
-    assert_eq!(
-        messages,
-        [ChatMessage { role: Role::User, content: "Be brief.\n\nWelcome, traveler.\n\nHello.".to_owned() }]
-    );
+    set_examples(&mut chat, &config, &["{{user}}: Any rooms?\n{{char}}: One, upstairs.", NARRATION]);
+    populate_past_participant_transcript(&mut chat);
+    add_system_turn(&mut chat, "Night falls.");
+    add_model_turn(&mut chat, "Assistant: Rest here.");
+    let sysgen =
+        Candidate::new(CandidateKind::SysgenPrompt, Role::System, "Set the scene.".into(), 0, Collector::Sysgen);
+    let items = [candidates(&chat, &config), vec![sysgen]].concat();
     let inputs = Inputs::freeze(&chat, &config).unwrap();
+    let content = [
+        "Be brief.",
+        "The assistant gives helpful, detailed, and polite answers to the human's questions.",
+        "User: Any rooms?",
+        "Assistant: One, upstairs.",
+        NARRATION,
+        "Wanderer: The road forks ahead.",
+        "Nyx: Take the left path, past the old mill.",
+        "User: And after the mill?",
+        "Assistant: A stone bridge, then the village.",
+        "Night falls.",
+        "Assistant: Rest here.",
+        "Set the scene.",
+    ]
+    .join("\n\n");
+    assert_eq!(inputs.build_chat_completions_messages(&items), [ChatMessage { role: Role::User, content }]);
     assert!(inputs.build_chat_completions_messages(&[]).is_empty());
 }
 
