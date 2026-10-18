@@ -6,8 +6,9 @@ use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
     Budget, Category, Collector, Estimate, EvictionPolicy, EvictionStrategy, Itemization, ItemizationStatus,
-    ItemizedPrompt, Method, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType, Snapshot, Transcript,
-    Trigger, Unit, hash_context_content, read_message_itemization,
+    ItemizedPrompt, LoreBudget, Method, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType, Snapshot,
+    Transcript, Trigger, Unit, estimate_token_weight, hash_context_content, measure_token_weight,
+    read_message_itemization,
 };
 use ashyo::prompt::{CandidateKind, Inputs, Macros, Placement, Role};
 use ashyo::provider::koboldcpp;
@@ -1218,7 +1219,7 @@ fn lore_items_and_their_evictions_round_trip_through_the_record() {
     let road = "The road beyond the village climbs past the quarry, the shrine and the burned watchtower.";
     let entries = json!([
         {"comment": "Mill", "keys": ["mill"], "priority": 1, "position": "after_char", "content": "It burned."},
-        {"comment": "Road", "constant": true, "position": "after_char", "content": road}
+        {"comment": "Road", "constant": true, "position": "after_char", "ignore_budget": true, "content": road}
     ]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
     config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
@@ -1242,6 +1243,35 @@ fn lore_items_and_their_evictions_round_trip_through_the_record() {
     assert_eq!(item.presentation.header, "Lore (late) · Mill");
     assert_eq!(item.candidate.provenance.trigger.label(), "Matched “mill”");
     assert_eq!(prompt.snapshot.plan.rejected, snapshot.plan.rejected);
+}
+
+#[test]
+fn the_lore_budget_and_the_entries_it_skipped_reach_the_itemization_through_the_record() {
+    let store = scratch("record-lore-budget");
+    let mut config = config();
+    let rows = json!([{"section": "system_prompt"}, {"section": "lore_early"}]);
+    config.update_item(Kind::ContextTemplate, "Default", &map(json!({"rows": rows}))).unwrap();
+    let entries = json!([
+        {"comment": "Mill", "constant": true, "content": "It burned."},
+        {"comment": "Tower", "constant": true, "content": "It fell."}
+    ]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
+    let used = estimate_token_weight(measure_token_weight("It burned.")).value.unwrap();
+    let cap = used + 1;
+    let settings = map(json!({"lore_budget_cap": cap}));
+    chat.update_settings(&mut config, &ashyo::settings_patch!(lore_settings: settings)).unwrap();
+    add_user_turn(&mut chat, "Tell me about the mill.");
+    let budget = Some(Budget::new(8192, 512, 0));
+    let (message, snapshot) = generate_priced(&store, &config, &mut chat, "A reply.", &NoCounts, budget);
+    let reason = json!({"kind": "over_budget", "budget": cap});
+    let skipped = json!([{"book": "World", "entry": 1, "kind": "lore_early", "label": "Tower", "reason": reason}]);
+    let lore = json!({"budget": {"used": used, "budget": cap}, "skipped": skipped});
+    assert_eq!(read_record(&store, message)["lore"], lore);
+    let prompt = itemized(&store, &chat, message);
+    assert_eq!(prompt.snapshot.lore, snapshot.lore);
+    assert_eq!(prompt.budget.unwrap().lore, Some(LoreBudget { used, budget: cap }));
 }
 
 struct PromptCounter(usize);

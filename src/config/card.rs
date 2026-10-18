@@ -168,6 +168,8 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         Some("before_char") => "before_char",
         _ => "after_char",
     };
+    let extensions = entry.get("extensions").and_then(Value::as_object);
+    let ignore_budget = extensions.is_some_and(|extensions| flag(extensions, "ignore_budget", false));
     json!({
         "comment": field(entry, "comment"),
         "keys": texts(entry, "keys"),
@@ -178,6 +180,7 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         "enabled": flag(entry, "enabled", true),
         "insertion_order": number(entry.get("insertion_order")).unwrap_or(100),
         "priority": number(entry.get("priority")),
+        "ignore_budget": ignore_budget,
         "position": position,
         "content": field(entry, "content"),
     })

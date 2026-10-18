@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use ashyo::context::{self, ItemizedPrompt, Overview};
+use ashyo::context::{self, ItemizedPrompt, Overview, SkipReason};
 use ashyo::runtime::{self, Answer, Preview};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -521,7 +521,12 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     if let Some(budget) = &prompt.budget {
         let rows = budget.rows();
         for (index, budget_row) in rows.iter().enumerate() {
-            let line = row(budget_row.label, thousands(budget_row.value as f64));
+            let value = thousands(budget_row.value as f64);
+            let value = match budget_row.of {
+                Some(of) => format!("{value} of {}", thousands(of as f64)),
+                None => value,
+            };
+            let line = row(budget_row.label, value);
             lines.push(if index + 1 == rows.len() { bolded(line) } else { line });
         }
         if budget.over {
@@ -534,6 +539,18 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         lines.push(Line::styled(format!("  {}", run.strategy.label()), fg(P.muted)));
         for entry in &run.entries {
             lines.push(row(&format!("  {}", entry.header), format!("{} tokens", thousands(entry.estimate as f64))));
+        }
+    }
+    let skipped = &snapshot.lore.skipped;
+    if !skipped.is_empty() {
+        lines.push(Line::styled(format!("Skipped lore entries ({})", skipped.len()), fg(P.muted)));
+        for entry in skipped {
+            let reason = match entry.reason {
+                SkipReason::OverBudget { budget } => {
+                    format!("Over the lore budget ({} tokens)", thousands(budget as f64))
+                }
+            };
+            lines.push(row(&format!("  {}", entry.header()), reason));
         }
     }
     lines

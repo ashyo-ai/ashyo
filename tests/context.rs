@@ -1452,7 +1452,7 @@ fn lore_outlives_the_chat_history_and_drops_lowest_priority_first() {
     let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
     let entry = |comment: &str, priority: Value| {
         let content = format!("{comment} remembers the old mill and the long road beyond the village.");
-        json!({"comment": comment, "constant": true, "priority": priority, "content": content})
+        json!({"comment": comment, "constant": true, "priority": priority, "ignore_budget": true, "content": content})
     };
     let mut matched = entry("Tied", Value::Null);
     matched["constant"] = json!(false);
@@ -1494,7 +1494,7 @@ fn lore_ties_drop_in_reverse_merge_order() {
     let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
     let entry = |comment: &str, order: i64| {
         let content = format!("{comment} remembers the old mill and the long road beyond the village.");
-        json!({"comment": comment, "constant": true, "insertion_order": order, "content": content})
+        json!({"comment": comment, "constant": true, "insertion_order": order, "ignore_budget": true, "content": content})
     };
     for (book, entries) in [
         ("Persona's", json!([entry("Persona", 100)])),
@@ -1533,8 +1533,8 @@ fn an_entry_too_large_for_the_budget_drops_and_leaves_its_room_to_the_history() 
     let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
     let huge = "The old mill turns its wheel through every season of the long valley year. ".repeat(40);
     let entries = json!([
-        {"comment": "Huge", "constant": true, "enabled": false, "content": huge},
-        {"comment": "Small", "constant": true, "priority": 1, "content": "The mill burned."}
+        {"comment": "Huge", "constant": true, "enabled": false, "ignore_budget": true, "content": huge},
+        {"comment": "Small", "constant": true, "priority": 1, "ignore_budget": true, "content": "The mill burned."}
     ]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
     config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();

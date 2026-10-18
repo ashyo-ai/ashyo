@@ -6,7 +6,7 @@ use crate::chat::{Chat, Result, Timestamp};
 use crate::config::{Config, GenerationType};
 use crate::prompt::{Candidate, Inputs, Macros, Role};
 
-use super::{Budget, Estimate, EvictionRun, Transcript, collect_fixed_candidates};
+use super::{Budget, Estimate, EvictionRun, LoreReport, Transcript, collect_fixed_candidates};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -68,6 +68,7 @@ pub struct Snapshot {
     pub plan: Plan,
     pub inputs: Inputs,
     pub budget: Option<Budget>,
+    pub lore: LoreReport,
     pub measured_count: Option<Estimate>,
     pub backend_count: Option<i64>,
     pub served_model: Option<String>,
@@ -90,8 +91,9 @@ impl Snapshot {
         skipped_turn: Option<Uuid>,
     ) -> Result<Snapshot> {
         inputs.expand_row_prefixes(macros);
-        let candidates = collect_fixed_candidates((chat, config), &inputs, (transcript, request_type), macros)?;
-        Ok(Snapshot::from_plan(Plan::new(candidates), inputs, budget, request_type, skipped_turn))
+        let scanned = (transcript, request_type);
+        let (candidates, lore) = collect_fixed_candidates((chat, config), &inputs, scanned, (macros, budget))?;
+        Ok(Snapshot { lore, ..Snapshot::from_plan(Plan::new(candidates), inputs, budget, request_type, skipped_turn) })
     }
 
     pub fn from_plan(
@@ -106,6 +108,7 @@ impl Snapshot {
             plan,
             inputs,
             budget,
+            lore: LoreReport::default(),
             measured_count: None,
             backend_count: None,
             served_model: None,

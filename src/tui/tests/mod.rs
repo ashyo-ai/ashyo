@@ -784,6 +784,13 @@ fn synthetic_prompt() -> ItemizedPrompt {
         ..EvictionRun::default()
     };
     snapshot.plan.rejected = vec![EvictionRun { count: 2, estimate_sum: 1500, ..EvictionRun::default() }, lore];
+    snapshot.lore.skipped = vec![context::SkippedEntry {
+        book: "World".to_owned(),
+        entry: 3,
+        kind: CandidateKind::LoreLate,
+        label: "Wyverns".to_owned(),
+        reason: context::SkipReason::OverBudget { budget: 1920 },
+    }];
     let category = |key, total, count, children| OverviewCategory { key, total, count: Some(count), children };
     ItemizedPrompt {
         snapshot,
@@ -800,7 +807,13 @@ fn synthetic_prompt() -> ItemizedPrompt {
                 ),
             ],
         },
-        budget: Some(PromptBudget { budget: Budget::new(4512, 512, 0), used: 1200, remaining: 2800, over: false }),
+        budget: Some(PromptBudget {
+            budget: Budget::new(4512, 512, 0),
+            used: 1200,
+            remaining: 2800,
+            over: false,
+            lore: Some(context::LoreBudget { used: 340, budget: 1920 }),
+        }),
         items: vec![
             Item {
                 candidate: candidate(CandidateKind::ChatMessage, "Hello there", 4),

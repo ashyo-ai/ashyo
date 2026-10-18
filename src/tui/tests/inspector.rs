@@ -112,11 +112,20 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         "  Evicted oldest-first to fit the context budget.",
         "Evicted lore entries (1): 120 tokens",
         "  Evicted by priority to fit the context budget.",
-        "  Lore (early) · Dragons: 120 tokens",
     ] {
         assert_shows(&mut app, text);
     }
-    let bar = rows(&draw(&mut app, 160, 50)).into_iter().find(|line| line.contains('█')).unwrap();
+    let screen = rows(&draw(&mut app, 160, 50));
+    let at = |text: &str| screen.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("no {text:?}"));
+    let consecutive = |texts: &[&str]| texts.windows(2).all(|pair| at(pair[1]) == at(pair[0]) + 1);
+    assert!(consecutive(&["Effective budget: 4,000", "Lore budget: 340 of 1,920", "Remaining: 2,800"]), "{screen:#?}");
+    let skipped = [
+        "  Lore (early) · Dragons: 120 tokens",
+        "Skipped lore entries (1)",
+        "  Lore (late) · Wyverns: Over the lore budget (1,920 tokens)",
+    ];
+    assert!(consecutive(&skipped), "directly after the evicted lore rows, with no token total: {screen:#?}");
+    let bar = screen.iter().find(|line| line.contains('█')).unwrap();
     assert!(bar.trim_end_matches(['│', ' ']).ends_with(" 30%"), "{bar:?}");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Breakdown, "enter: open, esc: close".to_owned()));

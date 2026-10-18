@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 
 use fancy_regex::{Regex, RegexBuilder};
+use serde::{Deserialize, Serialize};
 
 use crate::config::{
     ContextSection, ContextTemplate, GenerationType, LoreBook, LoreEntry, LorePosition, LoreSettings, REGEX_FLAGS,
@@ -9,12 +10,58 @@ use crate::config::{
 };
 use crate::prompt::{Candidate, CandidateKind, Lore, Macros, Role, apply_context_formatting, trim_whitespace};
 
-use super::{Collector, Provenance, ScanSource, Transcript, Trigger};
+use super::{
+    Budget, Collector, Provenance, ScanSource, Transcript, Trigger, estimate_token_weight, measure_token_weight,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LoreBudget {
+    pub used: i64,
+    pub budget: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SkipReason {
+    OverBudget { budget: i64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SkippedEntry {
+    pub book: String,
+    pub entry: usize,
+    pub kind: CandidateKind,
+    pub label: String,
+    pub reason: SkipReason,
+}
+
+impl SkippedEntry {
+    pub fn header(&self) -> String {
+        match self.label.as_str() {
+            "" => self.kind.label().to_owned(),
+            label => format!("{} · {label}", self.kind.label()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoreReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<LoreBudget>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<SkippedEntry>,
+}
+
+impl LoreReport {
+    pub fn is_empty(&self) -> bool {
+        self.budget.is_none() && self.skipped.is_empty()
+    }
+}
 
 struct Fired<'a> {
     book: &'a LoreBook,
     index: usize,
-    content: &'a str,
+    content: String,
     trigger: Trigger,
 }
 
@@ -27,12 +74,15 @@ impl Fired<'_> {
 pub(super) struct Activated<'a> {
     merged: Vec<Fired<'a>>,
     placed: Vec<usize>,
+    pub(super) report: LoreReport,
 }
 
 pub(super) struct Scene<'a> {
     pub(super) transcript: &'a Transcript<'a>,
+    pub(super) template: &'a ContextTemplate,
     pub(super) macros: &'a Macros,
     pub(super) settings: &'a LoreSettings,
+    pub(super) budget: Option<Budget>,
     pub(super) character: &'a str,
     pub(super) generation: GenerationType,
     pub(super) sources: &'a [(ScanSource, String)],
@@ -277,6 +327,44 @@ fn trigger(entry: &LoreEntry, decorators: &[&str], matching: &Matching) -> Optio
     }
 }
 
+fn kind(position: LorePosition) -> CandidateKind {
+    match position {
+        LorePosition::BeforeChar => CandidateKind::LoreEarly,
+        LorePosition::AfterChar => CandidateKind::LoreLate,
+    }
+}
+
+fn lore_budget(settings: &LoreSettings, budget: Budget) -> i64 {
+    let room = budget.context_size - budget.generation_reserve;
+    let share = (settings.lore_budget_percent * room + 50).div_euclid(100).max(1);
+    match settings.lore_budget_cap {
+        cap if cap > 0 => share.min(cap),
+        _ => share,
+    }
+}
+
+fn fit_lore_budget<'a>(merged: Vec<Fired<'a>>, budget: i64) -> (Vec<Fired<'a>>, LoreReport) {
+    let (mut kept, mut skipped, mut used, mut overflowed) = (Vec::new(), Vec::new(), 0, false);
+    for fired in merged {
+        let tokens = estimate_token_weight(measure_token_weight(&fired.content)).value.unwrap_or(0);
+        let entry = fired.entry();
+        if !entry.ignore_budget && (overflowed || used + tokens >= budget) {
+            overflowed = true;
+            skipped.push(SkippedEntry {
+                book: fired.book.name.clone(),
+                entry: fired.index,
+                kind: kind(entry.position),
+                label: entry.label(),
+                reason: SkipReason::OverBudget { budget },
+            });
+            continue;
+        }
+        used += tokens;
+        kept.push(fired);
+    }
+    (kept, LoreReport { budget: Some(LoreBudget { used, budget }), skipped })
+}
+
 pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene) -> Activated<'a> {
     let settings = scene.settings;
     let deepest = (sources.iter().flatten().flat_map(|book| &book.entries))
@@ -290,41 +378,39 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene) ->
             .map(|(source, text)| (*source, Folded::new(text)))
             .collect(),
     };
+    let render = |content: &str| apply_context_formatting(scene.template, &scene.macros.expand(content), false);
     let mut merged = Vec::new();
     for books in sources {
         let start = merged.len();
         for &book in books {
             let fired = book.entries.iter().enumerate().filter_map(|(index, entry)| {
                 let (decorators, content) = parse_decorators(&entry.content);
-                Some(Fired { book, index, content, trigger: trigger(entry, &decorators, &matching)? })
+                let trigger = trigger(entry, &decorators, &matching)?;
+                Some(Fired { book, index, content: render(content), trigger })
             });
             merged.extend(fired);
         }
         merged[start..].sort_by_key(|fired: &Fired| Reverse(fired.entry().insertion_order));
     }
+    let scanned = sources.iter().any(|books| !books.is_empty());
+    let (merged, report) = match scene.budget.filter(|_| scanned) {
+        Some(budget) => fit_lore_budget(merged, lore_budget(settings, budget)),
+        None => (merged, LoreReport::default()),
+    };
     let mut placed: Vec<usize> = (0..merged.len()).collect();
     placed.sort_by_key(|&at| merged[at].entry().insertion_order);
-    Activated { merged, placed }
+    Activated { merged, placed, report }
 }
 
-pub(super) fn collect_lore_candidates(
-    candidates: &mut Vec<Candidate>,
-    (template, macros): (&ContextTemplate, &Macros),
-    activated: &Activated,
-    section: ContextSection,
-) {
-    let (kind, position) = match section {
-        ContextSection::LoreEarly => (CandidateKind::LoreEarly, LorePosition::BeforeChar),
-        _ => (CandidateKind::LoreLate, LorePosition::AfterChar),
+pub(super) fn collect_lore_candidates(candidates: &mut Vec<Candidate>, activated: &Activated, section: ContextSection) {
+    let position = match section {
+        ContextSection::LoreEarly => LorePosition::BeforeChar,
+        _ => LorePosition::AfterChar,
     };
     for &at in &activated.placed {
         let fired = &activated.merged[at];
         let entry = fired.entry();
-        if entry.position != position {
-            continue;
-        }
-        let content = apply_context_formatting(template, &macros.expand(fired.content), false);
-        if content.is_empty() {
+        if entry.position != position || fired.content.is_empty() {
             continue;
         }
         let priority = entry.priority.unwrap_or(0).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
@@ -332,7 +418,7 @@ pub(super) fn collect_lore_candidates(
             source_id: Some(fired.book.name.clone()),
             lore: Some(Lore { entry: fired.index, label: entry.label(), merge_position: at }),
             provenance: Provenance { collector: Collector::LoreBook, trigger: fired.trigger.clone() },
-            ..Candidate::new(kind, Role::System, content, priority, Collector::LoreBook)
+            ..Candidate::new(kind(position), Role::System, fired.content.clone(), priority, Collector::LoreBook)
         });
     }
 }

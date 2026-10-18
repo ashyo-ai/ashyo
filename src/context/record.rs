@@ -6,7 +6,7 @@ use crate::chat::{Chat, ItemRow, RECORD_VERSION, RecordRows, Records, Result, Ti
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
 use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, Placement, Role};
 
-use super::{Budget, Estimate, EvictionRun, Plan, Provenance, RequestType, Snapshot};
+use super::{Budget, Estimate, EvictionRun, LoreReport, Plan, Provenance, RequestType, Snapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -151,6 +151,8 @@ struct ContextRecord {
     count: Option<Estimate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     budget: Option<Budget>,
+    #[serde(default, skip_serializing_if = "LoreReport::is_empty")]
+    lore: LoreReport,
     preflight_passes: usize,
     overflow_retry: Option<String>,
     backend_count: Option<i64>,
@@ -178,6 +180,7 @@ impl ContextRecord {
             inputs_hash,
             count: snapshot.measured_count,
             budget: snapshot.budget,
+            lore: snapshot.lore.clone(),
             preflight_passes: snapshot.preflight_passes,
             overflow_retry: snapshot.overflow_retry.clone(),
             backend_count: snapshot.backend_count,
@@ -282,6 +285,7 @@ pub(crate) fn decode_context_record(records: &Records, chat: &Chat, record: &Val
         plan: Plan { rejected: record.rejected, ..Plan::new(items) },
         inputs,
         budget: record.budget,
+        lore: record.lore,
         measured_count: record.count,
         backend_count: record.backend_count,
         served_model: record.served_model,

@@ -2,8 +2,11 @@ use std::sync::Arc;
 
 use ashyo::chat::{Chat, HumanMessage, Message, Turn};
 use ashyo::config::{Config, Kind};
-use ashyo::context::{ParityDeltas, RequestType, Snapshot};
-use ashyo::prompt::{Candidate, Inputs, Role};
+use ashyo::context::{
+    Budget, LoreBudget, ParityDeltas, RequestType, SkipReason, Snapshot, Transcript, estimate_token_weight,
+    measure_token_weight,
+};
+use ashyo::prompt::{Candidate, Inputs, Macros, Role};
 use ashyo::provider::{koboldcpp, openrouter};
 use serde_json::{Value, json};
 
@@ -390,4 +393,67 @@ fn leading_decorators_activate_or_suppress_an_entry_and_never_render() {
     );
     let stored = &config.lore_book("World").unwrap().entries[0].content;
     assert_eq!(stored, "@@activate\nActivated.", "the decorators stay in the stored content");
+}
+
+fn framed(chat: &Chat, config: &Config, budget: Option<Budget>) -> Snapshot {
+    let inputs = Inputs::freeze(chat, config).unwrap();
+    let transcript = Transcript::new(chat, None, None);
+    let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+    Snapshot::frame((chat, &transcript, &macros), config, inputs, budget, RequestType::Completion, None).unwrap()
+}
+
+#[test]
+fn entries_past_the_lore_budget_are_skipped_in_merge_order_and_only_those_ignoring_it_follow() {
+    let tokens = |text: &str| estimate_token_weight(measure_token_weight(text)).value.unwrap();
+    let entry = |comment: &str, order: i64, content: &str| json!({"comment": comment, "constant": true, "insertion_order": order, "content": content});
+    let (mill, road, tower) = ("The mill.", "The road.", "The tower fell in the long storm.");
+    let mut wall = entry("Wall", 100, "The {{char}} wall.");
+    wall["ignore_budget"] = json!(true);
+    let entries = json!([
+        wall,
+        entry("Gate", 150, "Gate."),
+        entry("Tower", 200, tower),
+        entry("Road", 300, road),
+        entry("Mill", 400, mill)
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Hello.");
+    let cap = tokens(mill) + tokens(road) + tokens(tower);
+    set_lore(&mut chat, &mut config, json!({"lore_budget_cap": cap}));
+    let snapshot = framed(&chat, &config, Some(Budget::new(8192, 512, 0)));
+    let contents: Vec<String> = lore(&snapshot).into_iter().map(|(content, _)| content).collect();
+    assert_eq!(contents, ["The Assistant wall.", "The road.", "The mill."], "placed lowest insertion order first");
+    let used = tokens(mill) + tokens(road) + tokens("The Assistant wall.");
+    assert_eq!(snapshot.lore.budget, Some(LoreBudget { used, budget: cap }), "counted as rendered");
+    let skipped: Vec<(String, &str, usize, SkipReason)> = (snapshot.lore.skipped.iter())
+        .map(|skipped| (skipped.header(), skipped.book.as_str(), skipped.entry, skipped.reason))
+        .collect();
+    let over = SkipReason::OverBudget { budget: cap };
+    assert_eq!(
+        skipped,
+        [("Lore (early) · Tower".to_owned(), "World", 2, over), ("Lore (early) · Gate".to_owned(), "World", 1, over)],
+        "the entry reaching the budget exactly is skipped, and so is a later one that would fit"
+    );
+}
+
+#[test]
+fn the_lore_budget_is_a_share_of_the_context_less_the_reply_rounded_and_capped() {
+    let mut config = book_config(json!([{"constant": true, "content": "Always."}]));
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Hello.");
+    let mut budget_of = |values: Value, budget: Budget| {
+        set_lore(&mut chat, &mut config, values);
+        framed(&chat, &config, Some(budget)).lore.budget.map(|lore| lore.budget)
+    };
+    let percent = |percent: i64| json!({"lore_budget_percent": percent, "lore_budget_cap": 0});
+    assert_eq!(budget_of(percent(25), Budget::new(8192, 512, 300)), Some(1920), "the margin stays in");
+    assert_eq!(budget_of(percent(25), Budget::new(606, 600, 0)), Some(2), "1.5 rounds up");
+    assert_eq!(budget_of(percent(1), Budget::new(1000, 990, 0)), Some(1), "at least one token");
+    let capped = json!({"lore_budget_percent": 25, "lore_budget_cap": 1000});
+    assert_eq!(budget_of(capped, Budget::new(8192, 512, 0)), Some(1000));
+    let unbudgeted = framed(&chat, &config, None);
+    assert_eq!((unbudgeted.lore.budget, lore(&unbudgeted).len()), (None, 1), "no context size, no lore budget");
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": []}))).unwrap();
+    assert_eq!(framed(&chat, &config, Some(Budget::new(8192, 512, 0))).lore.budget, None, "no book scanned");
 }

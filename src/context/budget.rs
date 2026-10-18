@@ -7,7 +7,7 @@ use crate::chat::{Chat, Error, Result};
 use crate::config::{Config, Kind, Protocol, ProviderKey};
 use crate::prompt::Inputs;
 
-use super::{PromptEstimate, ProviderCounts, Snapshot};
+use super::{LoreBudget, PromptEstimate, ProviderCounts, Snapshot};
 
 pub const COLD_START_ESTIMATOR_MARGIN: i64 = 500;
 
@@ -31,25 +31,31 @@ pub struct PromptBudget {
     pub used: i64,
     pub remaining: i64,
     pub over: bool,
+    pub lore: Option<LoreBudget>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BudgetRow {
     pub label: &'static str,
     pub value: i64,
+    pub of: Option<i64>,
 }
 
 impl PromptBudget {
-    pub fn rows(&self) -> [BudgetRow; 5] {
+    pub fn rows(&self) -> Vec<BudgetRow> {
         let limits = self.budget;
-        let row = |label, value| BudgetRow { label, value };
+        let row = |label, value| BudgetRow { label, value, of: None };
+        let lore = self.lore.map(|lore| BudgetRow { label: "Lore budget", value: lore.used, of: Some(lore.budget) });
         [
             row("Context size", limits.context_size),
             row("Generation reserve", limits.generation_reserve),
             row("Estimator margin", limits.margin),
             row("Effective budget", limits.effective),
-            row("Remaining", self.remaining),
         ]
+        .into_iter()
+        .chain(lore)
+        .chain([row("Remaining", self.remaining)])
+        .collect()
     }
 }
 
@@ -164,5 +170,6 @@ pub fn build_prompt_budget(snapshot: &Snapshot, estimate: &PromptEstimate) -> Op
         Some(count) => count.value.unwrap_or_default(),
         None => estimate.total,
     };
-    Some(PromptBudget { budget, used, remaining: budget.effective - used, over: used > budget.effective })
+    let (remaining, over) = (budget.effective - used, used > budget.effective);
+    Some(PromptBudget { budget, used, remaining, over, lore: snapshot.lore.budget })
 }

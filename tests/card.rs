@@ -237,7 +237,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
     "name": "Border lore", "description": "Dropped.", "scan_depth": 4, "token_budget": 512,
     "recursive_scanning": true, "extensions": {"x": 1},
     "entries": [
-        {"keys": ["pass", "ridge"], "content": "Snow closes the pass.\r\nAlways.", "extensions": {},
+        {"keys": ["pass", "ridge"], "content": "Snow closes the pass.\r\nAlways.", "extensions": {"ignore_budget": true},
          "enabled": false, "insertion_order": 10, "case_sensitive": true, "priority": 3, "id": 7,
          "comment": "Passes", "selective": true, "secondary_keys": ["snow"], "constant": true,
          "position": "before_char"}
@@ -253,6 +253,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
         case_sensitive: Some(true),
         enabled: false,
         priority: Some(3),
+        ignore_budget: true,
         ..entry(&["pass", "ridge"], 10, LorePosition::BeforeChar, "Snow closes the pass.\nAlways.")
     };
     assert_eq!(book.entries, [passes]);
@@ -262,7 +263,8 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
 fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
     let body = json!({"name": "Zed", "character_book": {"scan_depth": "3", "entries": [
         {"keys": ["a", 5, null, "b"], "content": 7, "comment": [], "enabled": "yes", "insertion_order": "15",
-         "priority": "high", "position": "middle", "selective": "true", "secondary_keys": "c"},
+         "priority": "high", "position": "middle", "selective": "true", "secondary_keys": "c",
+         "extensions": {"ignore_budget": "yes"}},
         {},
         "not an entry",
         {"priority": 2.6, "insertion_order": -4.0}

@@ -3,8 +3,8 @@ use serde_json::Value;
 use strum::IntoStaticStr;
 use uuid::Uuid;
 
-use super::RequestType;
-use super::lore::{Scene, activate_lore, collect_lore_candidates};
+use super::lore::{LoreReport, Scene, activate_lore, collect_lore_candidates};
+use super::{Budget, RequestType};
 use crate::chat::{self, Chat, Message, Result, Turn};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LoreInsertionStrategy};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role, apply_context_formatting, trim_whitespace};
@@ -285,8 +285,8 @@ fn collect_context_row_candidates(
     (chat, config): (&Chat, &Config),
     inputs: &Inputs,
     (transcript, request_type): (&Transcript, RequestType),
-    macros: &Macros,
-) -> Result<()> {
+    (macros, budget): (&Macros, Option<Budget>),
+) -> Result<LoreReport> {
     let template = chat.context_template(config)?;
     let fields = scanned_fields((chat, config), (template, macros))?;
     let field = |source: ScanSource| {
@@ -294,8 +294,10 @@ fn collect_context_row_candidates(
     };
     let scene = Scene {
         transcript,
+        template,
         macros,
         settings: &chat.state.lore,
+        budget,
         character: &chat.character(config)?.name,
         generation: request_type.generation_type(),
         sources: &fields,
@@ -329,12 +331,12 @@ fn collect_context_row_candidates(
             }
             ContextSection::Scenario => collect((CandidateKind::Scenario, Collector::Scenario), ScanSource::Scenario),
             ContextSection::LoreEarly | ContextSection::LoreLate => {
-                collect_lore_candidates(candidates, (template, macros), &lore, row.section);
+                collect_lore_candidates(candidates, &lore, row.section);
             }
             ContextSection::SystemPrompt => {}
         }
     }
-    Ok(())
+    Ok(lore.report)
 }
 
 pub struct Transcript<'a> {
@@ -415,10 +417,10 @@ pub(crate) fn collect_fixed_candidates(
     (chat, config): (&Chat, &Config),
     inputs: &Inputs,
     scanned: (&Transcript, RequestType),
-    macros: &Macros,
-) -> Result<Vec<Candidate>> {
+    (macros, budget): (&Macros, Option<Budget>),
+) -> Result<(Vec<Candidate>, LoreReport)> {
     let mut candidates = Vec::new();
     collect_system_prompt_candidate(&mut candidates, chat, config, macros)?;
-    collect_context_row_candidates(&mut candidates, (chat, config), inputs, scanned, macros)?;
-    Ok(candidates)
+    let lore = collect_context_row_candidates(&mut candidates, (chat, config), inputs, scanned, (macros, budget))?;
+    Ok((candidates, lore))
 }
