@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use strum::{IntoStaticStr, VariantArray};
 
 use super::node::{
@@ -95,6 +95,7 @@ pub enum ProviderCategory {
     SelfHosted,
     Subscription,
     OauthSubscription,
+    Compatible,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr, VariantArray)]
@@ -369,6 +370,8 @@ fields! {
         "Endpoint" {
             address: Option<String> => Text,
             port: Option<i64> => Number(1..=65535),
+            #[serde(deserialize_with = "v::base_url")]
+            base_url: Option<String> => Text "Base URL",
         }
         "Authentication" {
             #[serde(deserialize_with = "v::optional_string")]
@@ -377,6 +380,10 @@ fields! {
         "Model" {
             #[serde(deserialize_with = "v::optional_string")]
             model: Option<String> => ModelPicker,
+        }
+        "Request" {
+            #[serde(deserialize_with = "v::json_object")]
+            extra_request_fields: Option<Map<String, Value>> => Json,
         }
         "Routing" {
             model_providers: Vec<String> => ModelProviderPicker,
@@ -398,8 +405,10 @@ impl Default for ConnectionPreset {
             protocol: Protocol::TextCompletions,
             address: None,
             port: None,
+            base_url: None,
             account: None,
             model: None,
+            extra_request_fields: None,
             model_providers: Vec::new(),
             model_quantizations: Vec::new(),
             allow_fallback_providers: true,
@@ -541,19 +550,19 @@ fields! {
     pub struct ChatCompletionsSamplers {
         "Output" {
             max_tokens: i64 => Number(1..),
-            seed: i64 => Number(-1..),
+            seed: Option<i64> => Number(-1..),
         }
         "Sampling" {
-            min_p: f64 => Number(0.0..=1.0) "Min P",
-            temperature: f64 => Number(0.0..=2.0),
-            top_a: f64 => Number(0.0..=1.0) "Top A",
-            top_k: i64 => Number(0..) "Top K",
-            top_p: f64 => Number(0.0..=1.0) "Top P",
+            min_p: Option<f64> => Number(0.0..=1.0) "Min P",
+            temperature: Option<f64> => Number(0.0..=2.0),
+            top_a: Option<f64> => Number(0.0..=1.0) "Top A",
+            top_k: Option<i64> => Number(0..) "Top K",
+            top_p: Option<f64> => Number(0.0..=1.0) "Top P",
         }
         "Penalties" {
-            frequency_penalty: f64 => Number(-2.0..=2.0),
-            presence_penalty: f64 => Number(-2.0..=2.0),
-            repetition_penalty: f64 => Number(0.0..=2.0),
+            frequency_penalty: Option<f64> => Number(-2.0..=2.0),
+            presence_penalty: Option<f64> => Number(-2.0..=2.0),
+            repetition_penalty: Option<f64> => Number(0.0..=2.0),
         }
         "Model behavior" {
             reasoning_effort: Option<ReasoningEffort> => Enum,
@@ -562,7 +571,7 @@ fields! {
         "Misc." {
             #[serde(deserialize_with = "v::logit_bias")]
             logit_bias: Option<BTreeMap<String, f64>> => Json,
-            stop: Vec<String> => Json,
+            stop: Option<Vec<String>> => Json,
         }
     }
 }
@@ -571,19 +580,19 @@ impl Default for ChatCompletionsSamplers {
     fn default() -> Self {
         ChatCompletionsSamplers {
             max_tokens: 1024,
-            seed: -1,
-            min_p: 0.0,
-            temperature: 1.0,
-            top_a: 0.0,
-            top_k: 0,
-            top_p: 1.0,
-            frequency_penalty: 0.0,
-            presence_penalty: 0.0,
-            repetition_penalty: 1.0,
+            seed: Some(-1),
+            min_p: None,
+            temperature: Some(1.0),
+            top_a: None,
+            top_k: None,
+            top_p: Some(1.0),
+            frequency_penalty: Some(0.0),
+            presence_penalty: Some(0.0),
+            repetition_penalty: None,
             reasoning_effort: None,
             verbosity: None,
             logit_bias: None,
-            stop: Vec::new(),
+            stop: Some(Vec::new()),
         }
     }
 }

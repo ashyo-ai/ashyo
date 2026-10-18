@@ -5,7 +5,7 @@ use ashyo::config::{
     self, Config, ContextRow, ContextSection, EndpointIntent, Kind, Protocol, StopSequence, builtin, sampler_active,
 };
 use ashyo::prompt::Inputs;
-use ashyo::provider::{koboldcpp, openrouter};
+use ashyo::provider::{koboldcpp, openai_compatible, openrouter};
 use ashyo::runtime::{self, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::{Control, LabeledOption, LibraryItem, Number, appearance_fields};
@@ -787,12 +787,11 @@ fn inactive_samplers_are_the_empty_and_negative_ones() {
         ("grammar_string", json!(" "), true),
         ("logit_bias", json!({}), false),
         ("logit_bias", json!({"1": 5}), true),
-        ("logit_bias", Value::Null, true),
+        ("logit_bias", Value::Null, false),
         ("logit_bias", json!([]), true),
         ("seed", json!(-1), false),
         ("seed", json!(0), true),
         ("temperature", json!(0), true),
-        ("verbosity", Value::Null, true),
     ];
     for (key, value, active) in cases {
         assert_eq!(sampler_active(key, &value), active, "{key} {value}");
@@ -1068,6 +1067,26 @@ fn every_refusal_uses_its_field_label_through_every_path() {
         for via in ["chat", "defaults", "library"] {
             let written = write(&runtime, &chat, via, (Kind::Connection, "Local"), key, &json!("nope"));
             assert_eq!(written, refusal, "{key} via {via}");
+            checked += 1;
+        }
+    }
+    let compatible = map(json!({"provider": openai_compatible::KEY, "protocol": "chat_completions"}));
+    runtime.save_library_object(Kind::Connection, None, "Compatible", &compatible).unwrap();
+    let select = settings_patch!(connection_preset: Some(name("Compatible")));
+    runtime.update_chat_settings(&chat, &select).unwrap();
+    runtime.update_defaults(&select).unwrap();
+    let object = "Extra request fields must be a JSON object.";
+    for (key, value, refusal) in [
+        ("base_url", json!("localhost:1234/v1"), "Not a valid URL."),
+        ("base_url", json!("ftp://example.com/v1"), "Not a valid URL."),
+        ("base_url", json!(" https://api.example.com/v1 "), ""),
+        ("extra_request_fields", json!([1]), object),
+        ("extra_request_fields", json!("{}"), object),
+        ("extra_request_fields", json!({"thinking": false}), ""),
+    ] {
+        for via in ["chat", "defaults", "library"] {
+            let written = write(&runtime, &chat, via, (Kind::Connection, "Compatible"), key, &value);
+            assert_eq!(written, refusal, "{key} = {value} via {via}");
             checked += 1;
         }
     }

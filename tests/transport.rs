@@ -261,11 +261,14 @@ fn a_stream_hands_back_each_delta_until_done() {
     let runtime = runtime("stream");
     let events = concat!(
         ": comment\n\n",
+        "data: {\"choices\":[],\"prompt_filter_results\":[]}\n\n",
         "data: {\"token\":\"Hel\"}\n\n",
         "data: {\"choices\":[{\"delta\":{\"content\":\"lo\",\"reasoning\":\"hm\"},",
         "\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,",
         "\"completion_tokens_details\":{\"reasoning_tokens\":1}},",
         "\"model\":\"m\",\"provider\":\"p\"}\r\n\r\n",
+        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"so\",\"reasoning\":\"so\"}}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":4}}\n\n",
         "data: [DONE]\n\n",
         "data: {\"token\":\"never\"}\n\n",
     );
@@ -275,6 +278,7 @@ fn a_stream_hands_back_each_delta_until_done() {
     assert_eq!(
         deltas,
         [
+            Delta::default(),
             Delta { content: "Hel".to_owned(), ..Delta::default() },
             Delta {
                 content: "lo".to_owned(),
@@ -286,6 +290,8 @@ fn a_stream_hands_back_each_delta_until_done() {
                 model: Some("m".to_owned()),
                 provider: Some("p".to_owned()),
             },
+            Delta { reasoning: "so".to_owned(), ..Delta::default() },
+            Delta { prompt_tokens: 8, completion_tokens: 4, ..Delta::default() },
         ]
     );
     let request = requests.recv().unwrap();

@@ -1,13 +1,14 @@
 pub mod codex;
 mod fragments;
 pub mod koboldcpp;
+pub mod openai_compatible;
 pub mod openrouter;
 
 use std::fmt;
 
 use log::{trace, warn};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::auth::Method as LoginMethod;
 use crate::chat::{self, Chat, ModelMessage};
@@ -21,7 +22,8 @@ use crate::runtime::{self, Connection, Notify, Runtime, counted, learned};
 use crate::tokenizer::find_canonical_vocabulary;
 use crate::transport::{self, Event};
 
-pub static ADAPTERS: &[&dyn Adapter] = &[&koboldcpp::Koboldcpp, &codex::Codex, &openrouter::Openrouter];
+pub static ADAPTERS: &[&dyn Adapter] =
+    &[&koboldcpp::Koboldcpp, &codex::Codex, &openai_compatible::OpenaiCompatible, &openrouter::Openrouter];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProviderKey(&'static str);
@@ -119,6 +121,10 @@ pub trait Adapter: Sync {
         Ok(())
     }
 
+    fn takes_typed_model(&self) -> bool {
+        false
+    }
+
     fn estimator_margin(&self, _protocol: Protocol) -> i64 {
         COLD_START_ESTIMATOR_MARGIN
     }
@@ -143,7 +149,13 @@ pub trait Adapter: Sync {
         Ok(connection.model())
     }
 
-    fn max_context_size(&self, connection: &Connection) -> Option<i64>;
+    fn max_context_size(&self, connection: &Connection) -> Option<i64> {
+        let model = connection.model()?;
+        let url = connection.url(EndpointIntent::ModelList).ok()??;
+        let body = learned(connection.http_get(&url, "Context window detection failed."), "Fetching the context size")?;
+        let models = self.decode_model_list(connection.runtime, &body);
+        models.into_iter().find(|entry| entry.id == model)?.context_length
+    }
 
     fn count_content_tokens(&self, _connection: &Connection, _text: &str) -> Option<i64> {
         None
@@ -250,14 +262,22 @@ fn place_samplers(body: &mut Map<String, Value>, inputs: &Inputs) {
             body.insert(name, value);
             continue;
         };
-        if value.is_null() {
-            continue;
-        }
         let object = body.entry(object).or_insert_with(|| Value::Object(Map::new()));
         if let Some(object) = object.as_object_mut() {
             object.insert(key.to_owned(), value);
         }
     }
+}
+
+fn names_overflow(text: &str, phrases: &[&str]) -> bool {
+    let text = text.to_lowercase();
+    phrases.iter().any(|phrase| text.contains(phrase))
+}
+
+fn chat_messages(snapshot: &Snapshot) -> Value {
+    let messages = snapshot.inputs.build_chat_completions_messages(&snapshot.plan.selected_items());
+    let messages = messages.into_iter().map(|message| json!({"role": message.role, "content": message.content}));
+    Value::Array(messages.collect())
 }
 
 pub(crate) fn render_text_completions_prompt(snapshot: &Snapshot) -> String {

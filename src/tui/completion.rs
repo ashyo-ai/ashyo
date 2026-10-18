@@ -88,7 +88,7 @@ impl Dock {
                 Row {
                     value: model.id.clone(),
                     label: format!("{}{mark}", model.name),
-                    description: model.id.clone(),
+                    description: if model.name == model.id { String::new() } else { model.id.clone() },
                     tail: (model.context_length).map(|length| format!("{length} context")).unwrap_or_default(),
                 }
             })

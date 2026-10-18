@@ -363,15 +363,7 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
         name: "New".to_owned(),
         provider: koboldcpp::KEY,
         protocol: Protocol::TextCompletions,
-        address: None,
-        account: None,
-        port: None,
-        model: None,
-        context_size: None,
-        context_size_auto_update: false,
-        model_providers: Vec::new(),
-        model_quantizations: Vec::new(),
-        allow_fallback_providers: true,
+        ..ConnectionPreset::default()
     });
     assert_eq!(
         config.to_value()["connection_presets"],

@@ -151,6 +151,7 @@ impl Field {
                 Ok(Value::from(text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>()))
             }
             Control::Keys => Ok(Value::from(split_keys(text))),
+            Control::Json if text.trim().is_empty() => Ok(Value::Null),
             Control::Json | Control::Orderable => {
                 serde_json::from_str(text).map_err(|error| format!("Invalid JSON: {error}."))
             }

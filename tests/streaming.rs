@@ -8,7 +8,7 @@ use std::time::Duration;
 use ashyo::chat::{self, Chat, Message, ModelMessage, Records, Role, Spot, Store, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{Itemization, ItemizationStatus, RequestType};
-use ashyo::provider::koboldcpp;
+use ashyo::provider::{koboldcpp, openai_compatible};
 use ashyo::runtime::{Branching, Connection, Direction, Error, Generation, Previewed, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::TurnView;
@@ -28,10 +28,10 @@ use json::map;
 use port::closed_port;
 use scratch::runtime;
 use staging::{
-    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_KEY, add_model_turn, add_turn, add_user_turn, brief_koboldcpp_chat, fixture,
-    koboldcpp_chat, live_chat, logged_in_codex_chat, loopback_openrouter_config, populate, rain_trigger, roll_rain,
-    set_connection, stage, stage_context, stage_instruct, stage_rain_book, stage_rows, stub_openrouter_chat,
-    wait_refreshed,
+    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_KEY, add_model_turn, add_turn, add_user_turn, brief_koboldcpp_chat,
+    compatible_chat, fixture, koboldcpp_chat, live_chat, logged_in_codex_chat, loopback_openrouter_config, open_chat,
+    populate, rain_trigger, roll_rain, set_connection, stage, stage_context, stage_instruct, stage_rain_book,
+    stage_rows, stub_openrouter_chat, wait_refreshed,
 };
 use transcript::{populate_long_transcript, populate_standard_transcript};
 use uuid::Uuid;
@@ -1488,6 +1488,36 @@ fn a_send_without_a_window_fails() {
     assert!(failure(&events).contains("context window"));
     let size = live_chat(&runtime, &id).setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, Value::Null);
+    assert_idle(&runtime, &id);
+}
+
+#[test]
+fn an_openai_compatible_reply_counts_the_reasoning_its_usage_leaves_out() {
+    let runtime = runtime("openai-compatible-reasoning");
+    stage(&runtime, json!({}));
+    let chunks = [
+        json!({"choices": [{"delta": {"reasoning_content": "A greeting."}}]}),
+        json!({"choices": [{"delta": {"content": "Hi."}, "finish_reason": "stop"}]}),
+        json!({"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 40}}),
+    ];
+    let mut chunks: Vec<String> = chunks.iter().map(|chunk| format!("data: {chunk}\n\n")).collect();
+    chunks.push("data: [DONE]\n\n".to_owned());
+    let (port, _requests) = serve(move |_, _| events(chunks.clone()));
+    let connection = json!({"model": LLAMA, "context_size": 8192});
+    let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{port}/v1"), connection);
+    send(&runtime, &id, "Hello there.");
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!((message.content.as_str(), message.reasoning.as_str()), ("Hi.", "A greeting."));
+    let reasoning = u32::try_from(runtime.vocabulary("llama3").unwrap().count("A greeting.").unwrap()).unwrap();
+    assert_eq!((message.completion_tokens, message.reasoning_tokens), (40 - reasoning, reasoning));
+}
+
+#[test]
+fn a_send_without_a_base_url_fails_before_its_window_is_sought() {
+    let runtime = runtime("base-url-refuses");
+    stage(&runtime, json!({}));
+    let id = open_chat(&runtime, openai_compatible::KEY, None, json!({"model": "m"}));
+    assert_eq!(failure(&send(&runtime, &id, "Hello there.")), "Base URL is required.");
     assert_idle(&runtime, &id);
 }
 

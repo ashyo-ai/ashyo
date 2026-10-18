@@ -202,6 +202,13 @@ fn chat_completions_sampler_fields_are_grouped_and_bounded() {
         (min_p.label.as_str(), min_p.min, min_p.max),
         ("Min P", Some(Number::Real(0.0)), Some(Number::Real(1.0)))
     );
+    let required: Vec<&str> =
+        (fields.sampler_fields.iter()).filter(|field| !field.nullable).map(|field| field.key).collect();
+    assert_eq!(required, ["max_tokens"], "every other sampler can be unset");
+    let unset: Vec<&str> =
+        (fields.sampler_fields.iter()).filter(|field| field.value.display == "Unset").map(|field| field.key).collect();
+    let neutral = ["min_p", "top_a", "top_k", "repetition_penalty"];
+    assert_eq!(unset, [&neutral[..], &["reasoning_effort", "verbosity", "logit_bias"]].concat(), "unset by default");
 }
 
 #[test]

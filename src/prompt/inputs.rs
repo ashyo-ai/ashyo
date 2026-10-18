@@ -4,8 +4,8 @@ use serde_json::Value;
 use super::{Macros, OutletFeed};
 use crate::chat::{Chat, Error, Result};
 use crate::config::{
-    Config, ContextRow, IncludeNames, InstructTemplate, Kind, PromptPostProcessing, Protocol, ProviderKey,
-    sampler_active,
+    Config, ConnectionPreset, ContextRow, IncludeNames, InstructTemplate, Kind, PromptPostProcessing, Protocol,
+    ProviderKey, sampler_active,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,6 +58,8 @@ pub struct Inputs {
     pub protocol: Protocol,
     pub samplers: Vec<(String, Value)>,
     pub routing: Vec<(String, Value)>,
+    pub base_url: Option<String>,
+    pub extra_fields: Vec<(String, Value)>,
     pub instruct_template: Option<String>,
     pub instruct: Option<InstructValues>,
     pub rows: Vec<ContextRow>,
@@ -97,6 +99,13 @@ fn samplers(chat: &Chat, config: &Config, provider: ProviderKey, protocol: Proto
     Ok(samplers)
 }
 
+fn connection_value(chat: &Chat, config: &Config, provider: ProviderKey, key: &str) -> Result<Value> {
+    match ConnectionPreset::persists(key, config.provider(provider)) {
+        true => Ok(chat.setting(config, Kind::Connection, key)?.value),
+        false => Ok(Value::Null),
+    }
+}
+
 impl Inputs {
     pub fn freeze(chat: &Chat, config: &Config) -> Result<Inputs> {
         let provider = chat.provider(config).ok_or(Error::NoProvider)?;
@@ -105,12 +114,18 @@ impl Inputs {
         let context = chat.context_template(config)?;
         let instruct = if text { Some(chat.instruct_template(config)?) } else { None };
         let model = chat.setting(config, Kind::Connection, "model")?.value;
+        let base_url = connection_value(chat, config, provider, "base_url")?;
+        let extra_fields = connection_value(chat, config, provider, "extra_request_fields")?;
         Ok(Inputs {
             provider,
             model: model.as_str().map(str::to_owned),
             protocol,
             samplers: samplers(chat, config, provider, protocol)?,
             routing: provider.adapter().assemble_routing(chat, config)?,
+            base_url: base_url.as_str().map(str::to_owned),
+            extra_fields: (extra_fields.as_object().into_iter().flatten())
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
             instruct_template: instruct.map(|template| template.name.clone()),
             instruct: instruct.map(Into::into),
             rows: context.rows.clone(),

@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, CredentialState, Model, ProviderKey, Recovery, calibrated_overhead, count_chat_prompt,
-    finalize_from_usage, fragments::canonical_fragment, non_empty, parse_answer, place_samplers, value,
+    finalize_from_usage, fragments::canonical_fragment, names_overflow, non_empty, parse_answer, place_samplers, value,
 };
 use crate::auth::{self, Issuer, Method, Oauth, OauthClient, Tokens};
 use crate::chat::ModelMessage;
@@ -103,11 +103,6 @@ fn parse_error(json: &Value) -> String {
     (value(json, "error").and_then(|error| non_empty(error, "message")))
         .or_else(|| non_empty(json, "message"))
         .map_or_else(|| json.to_string(), str::to_owned)
-}
-
-fn names_overflow(body: &str) -> bool {
-    let body = body.to_lowercase();
-    OVERFLOW_PHRASES.iter().any(|phrase| body.contains(phrase))
 }
 
 fn item(role: &str, kind: &str, text: String) -> Value {
@@ -229,7 +224,9 @@ impl Adapter for Codex {
                     Recovery::No
                 }
             },
-            transport::Error::RequestFailed { status: 400, body, .. } if names_overflow(body) => Recovery::Replan,
+            transport::Error::RequestFailed { status: 400, body, .. } if names_overflow(body, OVERFLOW_PHRASES) => {
+                Recovery::Replan
+            }
             _ => Recovery::No,
         }
     }
@@ -265,14 +262,6 @@ impl Adapter for Codex {
 
     fn decode_model_list(&self, _runtime: &Runtime, body: &str) -> Vec<Model> {
         decode_model_list(body)
-    }
-
-    fn max_context_size(&self, connection: &Connection) -> Option<i64> {
-        let model = connection.model()?;
-        let url = connection.url(EndpointIntent::ModelList).ok()??;
-        let body = connection.http_get(&url, "Context window detection failed.");
-        let body = learned(body, "Fetching the context size")?;
-        (decode_model_list(&body).into_iter()).find(|entry| entry.id == model)?.context_length
     }
 
     fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, CountMethod)> {

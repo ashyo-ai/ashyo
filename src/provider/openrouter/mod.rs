@@ -5,14 +5,15 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, CredentialState, Model, ModelProvider, ProviderKey, Recovery, calibrated_overhead, count_chat_prompt,
-    endpoint, finalize_from_usage, key_credential_state, maybe_parse, non_empty, parse_answer, place_samplers, value,
+    Adapter, CredentialState, Model, ModelProvider, ProviderKey, Recovery, calibrated_overhead, chat_messages,
+    count_chat_prompt, endpoint, finalize_from_usage, key_credential_state, maybe_parse, non_empty, parse_answer,
+    place_samplers, value,
 };
 use crate::chat::{Chat, ModelMessage, Result};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderCategory};
 use crate::context::{Estimate, Method, Overhead, Snapshot};
 use crate::prompt::Inputs;
-use crate::runtime::{self, Connection, Runtime, learned};
+use crate::runtime::{self, Connection, Runtime};
 use crate::transport::Error;
 
 pub use models::{ModelSlugs, canonicalize_model_name};
@@ -91,12 +92,7 @@ fn encode_chat_request(snapshot: &Snapshot) -> String {
         body.insert("provider".to_owned(), Value::Object(routing));
     }
     body.insert("plugins".to_owned(), json!([{"id": "context-compression", "enabled": false}]));
-    let messages: Vec<Value> = inputs
-        .build_chat_completions_messages(&snapshot.plan.selected_items())
-        .into_iter()
-        .map(|message| json!({"role": message.role, "content": message.content}))
-        .collect();
-    body.insert("messages".to_owned(), Value::Array(messages));
+    body.insert("messages".to_owned(), chat_messages(snapshot));
     Value::Object(body).to_string()
 }
 
@@ -257,14 +253,6 @@ impl Adapter for Openrouter {
 
     fn decode_model_provider_list(&self, body: &str) -> Vec<ModelProvider> {
         decode_model_provider_list(body)
-    }
-
-    fn max_context_size(&self, connection: &Connection) -> Option<i64> {
-        let model = connection.model()?;
-        let url = connection.url(EndpointIntent::ModelList).ok()??;
-        let body = connection.http_get(&url, "Context window detection failed.");
-        let body = learned(body, "Fetching the context size")?;
-        self.decode_model_list(connection.runtime, &body).into_iter().find(|entry| entry.id == model)?.context_length
     }
 
     fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {

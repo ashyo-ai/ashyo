@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde::de::{self, Deserialize, DeserializeOwned, Deserializer, Error as _};
-use serde_json::Value;
+use serde_json::{Map, Value};
+use ureq::http::Uri;
 
 use super::refusal::{Number, Refusal, refuse};
 use crate::chat::SWIPE_LIMIT;
@@ -42,6 +43,32 @@ pub(crate) fn swipe_list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deseria
 
 pub(crate) fn optional_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     Option::<String>::deserialize(deserializer).map(|value| value.filter(|text| !is_blank(text)))
+}
+
+pub(crate) fn base_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let Some(url) = optional_string(deserializer)? else {
+        return Ok(None);
+    };
+    let url = url.trim();
+    let web = url.parse::<Uri>().is_ok_and(|uri| {
+        matches!(uri.scheme_str(), Some("http" | "https")) && uri.host().is_some_and(|host| !host.is_empty())
+    });
+    if !web {
+        refuse(Refusal::NotUrl);
+        return Err(D::Error::custom("not an http or https URL"));
+    }
+    Ok(Some(url.to_owned()))
+}
+
+pub(crate) fn json_object<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Map<String, Value>>, D::Error> {
+    match Option::<Value>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(Value::Object(object)) => Ok(Some(object)),
+        Some(_) => {
+            refuse(Refusal::NotObject);
+            Err(D::Error::custom("not a JSON object"))
+        }
+    }
 }
 
 pub(crate) fn out_of_range<E: de::Error>(min: Option<Number>, max: Option<Number>) -> E {

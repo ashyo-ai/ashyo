@@ -9,7 +9,7 @@ use std::time::Duration;
 use ashyo::chat::{Chat, Message};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{LoreRolls, Snapshot};
-use ashyo::provider::{codex, koboldcpp, openrouter};
+use ashyo::provider::{codex, koboldcpp, openai_compatible, openrouter};
 use ashyo::runtime::{Runtime, StreamEvent};
 use ashyo::settings_patch;
 use serde_json::{Value, json};
@@ -134,6 +134,10 @@ pub fn openrouter_chat(runtime: &Runtime, model: &str, system_prompt: Option<&st
 
 pub fn test_model_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {
     openrouter_chat(runtime, "test/model-1", system_prompt, connection)
+}
+
+pub fn compatible_chat(runtime: &Runtime, base_url: &str, connection: Value) -> String {
+    open_chat(runtime, openai_compatible::KEY, Some("Be brief."), merged(json!({"base_url": base_url}), connection))
 }
 
 pub fn codex_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {

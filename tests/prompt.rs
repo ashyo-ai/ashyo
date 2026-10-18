@@ -481,7 +481,7 @@ fn koboldcpp_samplers_are_the_active_ones_under_its_names() {
         "max_length": 1024, "temperature": 1, "min_p": 0.01, "top_p": 0.95, "top_k": 0,
         "top_a": 0, "typical": 1, "tfs": 1, "nsigma": 0, "xtc_threshold": 0.1, "xtc_probability": 0,
         "dry_multiplier": 0, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": -1,
-        "dry_sequence_breakers": ["\n", ":", "\"", "*"], "logit_bias": null,
+        "dry_sequence_breakers": ["\n", ":", "\"", "*"],
         "stop_sequence": ["User:", "Assistant:", "System:"], "mirostat": 0, "mirostat_tau": 5,
         "mirostat_eta": 0.1, "rep_pen": 1.1, "rep_pen_range": 0, "rep_pen_slope": 1,
         "presence_penalty": 0, "smoothing_factor": 0, "smoothing_curve": 1, "adaptive_target": -0.01,
@@ -534,11 +534,8 @@ fn openrouter_samplers_are_the_active_ones_it_takes() {
     let mut config = config();
     let chat = chat(&mut config, openrouter::KEY, None);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let expected = json!({
-        "frequency_penalty": 0, "logit_bias": null, "max_tokens": 1024, "min_p": 0,
-        "presence_penalty": 0, "reasoning.effort": null, "repetition_penalty": 1, "temperature": 1, "top_a": 0,
-        "top_k": 0, "top_p": 1, "verbosity": null
-    });
+    let expected =
+        json!({"frequency_penalty": 0, "max_tokens": 1024, "presence_penalty": 0, "temperature": 1, "top_p": 1});
     assert_eq!(sampler_pairs(&inputs), expected);
 }
 

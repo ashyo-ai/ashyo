@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde::de;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use strum::VariantArray;
 
 use super::error;
@@ -172,6 +172,7 @@ impl Shape for Greeting {}
 impl Shape for LoreEntry {}
 impl Shape for CharacterFilter {}
 impl<K, V> Shape for BTreeMap<K, V> {}
+impl Shape for Map<String, Value> {}
 impl Shape for ProviderKey {}
 impl Shape for Protocol {}
 impl Shape for StopSequence {}

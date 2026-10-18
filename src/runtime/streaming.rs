@@ -599,6 +599,7 @@ impl<'a> Connection<'a> {
         frozen: Option<Box<Snapshot>>,
     ) -> Result<Prepared<'a>> {
         self.adapter().headers(self)?;
+        self.request_url()?;
         self.ensure_context_size(chat_id)?;
         let (mut chat, connection) = self.refreshed(chat_id)?;
         if let Some((turn, message)) = continued {

@@ -60,6 +60,13 @@ impl Provider {
     }
 }
 
+impl ProviderEndpoint {
+    pub fn under(&self, base: &str) -> String {
+        let (base, query) = base.split_at(base.find('?').unwrap_or(base.len()));
+        format!("{}/{}{query}", base.trim_end_matches('/'), self.path)
+    }
+}
+
 impl Config {
     pub fn provider(&self, key: ProviderKey) -> &Provider {
         self.providers.iter().find(|provider| provider.key == key).expect("every provider key is shipped")
@@ -110,7 +117,7 @@ impl Config {
 impl ProviderCategory {
     pub fn auth_required(self) -> bool {
         match self {
-            ProviderCategory::SelfHosted | ProviderCategory::OauthSubscription => false,
+            ProviderCategory::SelfHosted | ProviderCategory::OauthSubscription | ProviderCategory::Compatible => false,
             ProviderCategory::Subscription => true,
         }
     }
@@ -126,6 +133,7 @@ pub fn request_sampler_value(protocol: Protocol, key: &str, value: &Value) -> Va
 
 pub fn sampler_active(key: &str, value: &Value) -> bool {
     match (key, value) {
+        (_, Value::Null) => false,
         ("banned_tokens" | "stop", Value::Array(items)) => !items.is_empty(),
         ("grammar_string", Value::String(text)) => !text.is_empty(),
         ("logit_bias", Value::Object(biases)) => !biases.is_empty(),

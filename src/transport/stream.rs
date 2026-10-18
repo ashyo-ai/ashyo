@@ -85,20 +85,20 @@ pub(crate) fn decode(event: Option<&str>) -> Result<Event> {
         delta.content = token.clone();
         return Ok(Event::Delta(delta));
     }
-    let Some(choice) = value(&data, "choices").and_then(Value::as_array).and_then(|choices| choices.first()) else {
-        return Ok(Event::Done);
-    };
-    let choice_delta = value(choice, "delta");
-    let content = value(choice, "text").or_else(|| choice_delta.and_then(|d| value(d, "content")));
-    delta.content = content.and_then(Value::as_str).unwrap_or_default().to_owned();
-    delta.reasoning = choice_delta.and_then(|d| string(d, "reasoning")).unwrap_or_default();
-    delta.finish_reason = string(choice, "finish_reason");
     if let Some(usage) = value(&data, "usage") {
         delta.completion_tokens = count(usage, "completion_tokens");
         delta.prompt_tokens = count(usage, "prompt_tokens");
         delta.reasoning_tokens =
             value(usage, "completion_tokens_details").map_or(0, |details| count(details, "reasoning_tokens"));
     }
+    let choice = value(&data, "choices").and_then(Value::as_array).and_then(|choices| choices.first());
+    let choice_delta = choice.and_then(|choice| value(choice, "delta"));
+    let content =
+        choice.and_then(|choice| value(choice, "text")).or_else(|| choice_delta.and_then(|d| value(d, "content")));
+    delta.content = content.and_then(Value::as_str).unwrap_or_default().to_owned();
+    let reasoning = choice_delta.and_then(|d| non_empty(d, "reasoning_content").or_else(|| non_empty(d, "reasoning")));
+    delta.reasoning = reasoning.unwrap_or_default().to_owned();
+    delta.finish_reason = choice.and_then(|choice| string(choice, "finish_reason"));
     Ok(Event::Delta(delta))
 }
 

@@ -11,7 +11,9 @@ use ashyo::context::{
     Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot,
 };
 use ashyo::provider::openrouter::{self, ModelSlugs, canonicalize_model_name, decode_model_list};
-use ashyo::provider::{ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, render_proxy_prompt};
+use ashyo::provider::{
+    ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, openai_compatible, render_proxy_prompt,
+};
 use ashyo::runtime::{Connection, Error as RuntimeError, Runtime};
 use ashyo::settings_patch;
 use ashyo::tokenizer::find_canonical_vocabulary;
@@ -34,8 +36,8 @@ use json::map;
 use port::closed_port;
 use scratch::{files, runtime};
 use staging::{
-    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, codex_chat, fixture, golden,
-    koboldcpp_chat, live_chat, loopback_openrouter_config, openrouter_chat, populate, rain_trigger, roll_rain,
+    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, codex_chat, compatible_chat, fixture,
+    golden, koboldcpp_chat, live_chat, loopback_openrouter_config, openrouter_chat, populate, rain_trigger, roll_rain,
     set_connection, stage, stage_account, stage_instruct, stage_rain_book, stage_rows, stage_stub_account,
     stub_openrouter_chat, test_model_chat,
 };
@@ -562,6 +564,12 @@ fn each_provider_reads_its_error_message() {
         "Provider returned error\nupstream exploded"
     );
     assert_eq!(raw(Value::Null, r#"{"error":"Inner."}"#), r#"{"error":"Inner."}"#);
+    let compatible = |json: Value| openai_compatible::KEY.adapter().parse_error(&json);
+    assert_eq!(compatible(json!({"error": {"message": "Invalid model.", "code": 404}})), "Invalid model.");
+    assert_eq!(compatible(json!({"error": "Model not loaded."})), "Model not loaded.");
+    assert_eq!(compatible(json!({"object": "error", "message": "Too many tokens."})), "Too many tokens.");
+    assert_eq!(compatible(json!({"detail": "Not Found"})), "Not Found");
+    assert_eq!(compatible(json!({"oops": 1})), r#"{"oops":1}"#);
 }
 
 fn rejecting(status: u16, body: &'static str) -> impl Fn(&str, &str) -> (u16, String) + Send + Sync {
@@ -1323,7 +1331,7 @@ fn a_provider_without_canonicalization_selects_no_vocabulary() {
 #[test]
 fn the_registry_lists_each_provider_once_with_what_it_needs() {
     let keys: Vec<ProviderKey> = ProviderKey::all().collect();
-    assert_eq!(keys, [koboldcpp::KEY, codex::KEY, openrouter::KEY]);
+    assert_eq!(keys, [koboldcpp::KEY, codex::KEY, openai_compatible::KEY, openrouter::KEY]);
     assert_eq!(ADAPTERS.len(), keys.len());
     let unique: HashSet<ProviderKey> = keys.iter().copied().collect();
     assert_eq!(unique.len(), keys.len());
@@ -1362,6 +1370,7 @@ fn a_provider_key_is_its_registered_name() {
     assert_eq!(serde_json::to_value(koboldcpp::KEY).unwrap(), json!("koboldcpp"));
     assert_eq!(serde_json::to_value(openrouter::KEY).unwrap(), json!("openrouter"));
     assert_eq!(serde_json::to_value(codex::KEY).unwrap(), json!("openai-codex"));
+    assert_eq!(serde_json::to_value(openai_compatible::KEY).unwrap(), json!("openai-compatible"));
     assert_eq!(ProviderKey::parse("ollama"), None);
     assert_eq!(ProviderKey::parse("KoboldCPP"), None);
     assert!(serde_json::from_value::<ProviderKey>(json!("ollama")).is_err());
@@ -1759,4 +1768,131 @@ fn codex_usage_calibrates_the_envelope_and_drops_reasoning() {
     let values: Vec<(Option<i64>, Method)> =
         (overhead.iter()).map(|(_, estimate)| (estimate.value, estimate.method)).collect();
     assert_eq!(values, [(Some(20), Method::Calibrated), (Some(10), Method::Calibrated)]);
+}
+
+#[test]
+fn openai_compatible_sends_its_golden_and_merges_its_extra_request_fields_last() {
+    let runtime = runtime("golden-openai-compatible");
+    stage(&runtime, json!({}));
+    let id = compatible_chat(&runtime, "http://127.0.0.1:1/v1", json!({"model": "deepseek-chat"}));
+    populate(&runtime, &id, populate_standard_transcript);
+    assert_eq!(encode(&runtime, &id), golden("28_openai_compatible_chat_baseline_send"));
+    set_samplers(&runtime, &id, json!({"temperature": null, "top_k": 40, "reasoning_effort": "none"}));
+    let extra = json!({"top_k": 20, "stream_options": null, "thinking": {"type": "disabled"}});
+    set_connection(&runtime, &id, json!({"model": null, "extra_request_fields": extra}));
+    let snapshot = freeze(&runtime, &id);
+    let body = decode(&encode_request(&snapshot));
+    let keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+    let samplers = ["max_tokens", "top_k", "top_p", "frequency_penalty", "presence_penalty", "reasoning_effort"];
+    assert_eq!(keys, [&["stream", "messages"][..], &samplers, &["thinking"]].concat());
+    assert_eq!((&body["top_k"], &body["reasoning_effort"]), (&json!(20), &json!("none")));
+    let message = add_model_turn(&runtime, &id, "Done.");
+    runtime.with_chat(&id, |chat| chat.keep_snapshot(message, snapshot.clone())).unwrap();
+    scratch::saved(&runtime, &id);
+    let recorded = runtime.read_message_itemization(&id, message).unwrap().prompt.unwrap().snapshot.inputs;
+    assert_eq!((recorded.base_url, recorded.extra_fields), (snapshot.inputs.base_url, snapshot.inputs.extra_fields));
+}
+
+#[test]
+fn openai_compatible_reaches_its_endpoints_under_the_base_url_with_its_key() {
+    let runtime = runtime("openai-compatible-endpoints");
+    stage(&runtime, json!({}));
+    let models = r#"{"data":[{"id":"a","context_length":4096},{"id":"b","max_model_len":8192},
+        {"id":"c","context_window":16384},{"id":"d","max_context_length":32768},{"id":"e"}]}"#;
+    let (port, requests) = serve_whole(move |path, _| match path {
+        "/v1/models?key=1" => (200, models.to_owned()),
+        _ => (200, "data: [DONE]\n\n".to_owned()),
+    });
+    let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{port}/v1/?key=1"), json!({"model": "c"}));
+    let connection = runtime.connection(&id).unwrap();
+    let listed: Vec<(String, Option<i64>)> =
+        (connection.list_models().unwrap().into_iter()).map(|model| (model.id, model.context_length)).collect();
+    let windows = [("a", Some(4096)), ("b", Some(8192)), ("c", Some(16384)), ("d", Some(32768)), ("e", None)];
+    assert_eq!(listed, windows.map(|(id, window)| (id.to_owned(), window)));
+    stage_account(&runtime, openai_compatible::KEY, "Deep", "deep-key");
+    set_connection(&runtime, &id, json!({"account": "Deep"}));
+    runtime.connection(&id).unwrap().test_connection().unwrap();
+    let sent: Vec<(String, Option<String>)> =
+        (received(&requests).into_iter()).map(|request| (request.path.clone(), request.bearer())).collect();
+    let models = ("/v1/models?key=1".to_owned(), None);
+    let send = ("/v1/chat/completions?key=1".to_owned(), Some("deep-key".to_owned()));
+    assert_eq!(sent, [models, send]);
+}
+
+#[test]
+fn openai_compatible_replans_a_refusal_naming_the_context() {
+    let runtime = runtime("openai-compatible-overflow");
+    stage(&runtime, json!({}));
+    let id = compatible_chat(&runtime, "http://127.0.0.1:1/v1", json!({}));
+    add_user_turn(&runtime, &id, "Hello there.");
+    let snapshot = freeze(&runtime, &id);
+    let refusal = |status, body: &str| TransportError::RequestFailed {
+        message: openai_compatible::KEY.adapter().parse_error(&serde_json::from_str(body).unwrap_or(Value::Null)),
+        status,
+        body: body.to_owned(),
+    };
+    for (error, replans) in [
+        (refusal(400, r#"{"error":{"message":"This model's maximum context length is 8192 tokens."}}"#), true),
+        (refusal(400, r#"{"error":"The request exceeds the available context size."}"#), true),
+        (refusal(413, "Prompt Too Long"), true),
+        (refusal(401, r#"{"error":{"message":"Invalid API key."}}"#), false),
+    ] {
+        assert_eq!(recoverable_overflow(&runtime, &id, &error, &snapshot), replans, "{error}");
+    }
+}
+
+#[test]
+fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and_port() {
+    let runtime = runtime("openai-compatible-calibration");
+    stage(&runtime, json!({}));
+    let id = compatible_chat(&runtime, "http://127.0.0.1:1/v1", json!({"model": LLAMA, "context_size": 8192}));
+    add_user_turn(&runtime, &id, "Hello there.");
+    let adapter = runtime.connection(&id).unwrap();
+    let chat = runtime.open_chat(&id).unwrap();
+    let mut message = ModelMessage::new(&chat, &Config::default());
+    message.content = Arc::new("Hello there, traveler.".into());
+    message.reasoning = Arc::new("A greeting.".into());
+    message.completion_tokens = 3;
+    let llama = runtime.vocabulary("llama3").unwrap();
+    let count = |text: &str| u32::try_from(llama.count(text).unwrap()).unwrap();
+    let streamed =
+        |backend_count, streamed_reasoning| Snapshot { backend_count, streamed_reasoning, ..freeze(&runtime, &id) };
+    finalize(&adapter, &mut message, 0, &streamed(None, true));
+    let counted = (count("Hello there, traveler."), count("A greeting."));
+    assert_eq!((message.completion_tokens, message.reasoning_tokens), counted, "a continued reply recounted");
+    let mut sample = |snapshot: &mut Snapshot, overhead: i64| {
+        snapshot.backend_count = Some(estimated_candidates(snapshot) + overhead);
+        snapshot.streamed_reasoning = true;
+        (message.completion_tokens, message.reasoning_tokens) = (40, 0);
+        finalize(&adapter, &mut message, 0, snapshot);
+        assert_eq!(message.completion_tokens, 40 - counted.1, "the counted reasoning taken out of the usage");
+    };
+    sample(&mut freeze(&runtime, &id), 20);
+    add_model_turn(&runtime, &id, "Hi.");
+    add_user_turn(&runtime, &id, "How are you?");
+    sample(&mut freeze(&runtime, &id), 30);
+    let calibrated = |id: &str| {
+        let overhead = runtime.connection(id).unwrap().estimate_overhead(&freeze(&runtime, id));
+        overhead.map(|overhead| overhead.iter().map(|(_, estimate)| estimate.method).collect::<Vec<_>>())
+    };
+    assert_eq!(calibrated(&id), Some(vec![Method::Calibrated, Method::Calibrated]));
+    let elsewhere = compatible_chat(&runtime, "http://127.0.0.1:2/v1", json!({"model": LLAMA}));
+    add_user_turn(&runtime, &elsewhere, "Hello there.");
+    assert_eq!(calibrated(&elsewhere), None, "a server at another port learned nothing");
+    set_connection(&runtime, &id, json!({"model": "unknown-model"}));
+    (message.completion_tokens, message.reasoning_tokens) = (9, 5);
+    finalize(&adapter, &mut message, 5, &streamed(None, true));
+    assert_eq!((message.completion_tokens, message.reasoning_tokens), (9, 5), "no tokenizer keeps the counts");
+    set_connection(&runtime, &id, json!({"model": LLAMA}));
+    (message.reasoning, message.reasoning_tokens) = (Arc::new("".into()), 500);
+    finalize(&adapter, &mut message, 500, &streamed(None, false));
+    assert_eq!(message.reasoning_tokens, 500, "unseen reasoning keeps its reported count");
+    (message.reasoning, message.completion_tokens) = (Arc::new("A greeting.".into()), 40);
+    finalize(&adapter, &mut message, 500, &streamed(Some(100), false));
+    let kept = (message.completion_tokens, message.reasoning_tokens);
+    assert_eq!(kept, (40, 500), "a continuation adding no reasoning keeps its reported count");
+    (message.completion_tokens, message.reasoning_tokens) = (50, 1);
+    finalize(&adapter, &mut message, 1, &streamed(Some(100), true));
+    let recounted = (message.completion_tokens, message.reasoning_tokens);
+    assert_eq!(recounted, (50 - (counted.1 - 1), counted.1), "a continuation reasoning again counted out of the usage");
 }

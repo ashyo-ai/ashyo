@@ -48,6 +48,8 @@ pub enum Error {
     Config(#[from] config::Error),
     #[error("Choose a connection provider first.")]
     NoProvider,
+    #[error("Base URL is required.")]
+    BaseUrlRequired,
     #[error("A chat keeps no {kind} overrides.")]
     NoOverrides { kind: Kind },
     #[error("No {kind} is selected.")]
@@ -90,6 +92,7 @@ impl Error {
             | Error::LabelTooLong { .. }
             | Error::LabelNotOneLine { .. }
             | Error::NoProvider
+            | Error::BaseUrlRequired
             | Error::NoOverrides { .. }
             | Error::NoSelection { .. }
             | Error::UnknownContextSize
@@ -137,6 +140,7 @@ impl Error {
             | Error::LabelTooLong { .. }
             | Error::LabelNotOneLine { .. }
             | Error::NoProvider
+            | Error::BaseUrlRequired
             | Error::NoOverrides { .. }
             | Error::NoSelection { .. }
             | Error::UnknownContextSize

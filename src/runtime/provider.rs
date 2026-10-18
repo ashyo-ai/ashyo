@@ -157,9 +157,13 @@ impl<'a> Connection<'a> {
         Ok(self.runtime.http_post(url, &headers, body, error_message, &self.stop)?)
     }
 
-    fn request(&self, prompt: String) -> Result<Request> {
+    pub(super) fn request_url(&self) -> Result<String> {
         let protocol = self.chat.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
-        let url = self.url(protocol_intent(protocol))?.expect("a provider has an endpoint for each protocol it speaks");
+        Ok(self.url(protocol_intent(protocol))?.expect("a provider has an endpoint for each protocol it speaks"))
+    }
+
+    fn request(&self, prompt: String) -> Result<Request> {
+        let url = self.request_url()?;
         let adapter = self.adapter();
         let headers = adapter.headers(self)?;
         let backend = &self.config.backend;

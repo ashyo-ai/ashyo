@@ -59,6 +59,8 @@ macro_rules! settings_patch {
 
 const ACCOUNT: &str = "account";
 
+const BASE_URL: &str = "base_url";
+
 const LORE_PATH: &str = "state.lore";
 
 const EXCLUSIVE: [(&str, &str); 2] =
@@ -518,6 +520,10 @@ impl State {
         let value = |key: &str| {
             if fields.contains(&key) { self.value(config, Kind::Connection, key) } else { Ok(provider.field(key)) }
         };
+        if fields.contains(&BASE_URL) {
+            let base = self.value(config, Kind::Connection, BASE_URL)?;
+            return Ok(endpoint.under(base.as_str().ok_or(Error::BaseUrlRequired)?));
+        }
         Ok(provider.url(&value("address")?, &value("port")?, endpoint))
     }
 

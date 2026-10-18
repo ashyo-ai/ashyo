@@ -142,7 +142,7 @@ pub(super) fn library_value(
 
 fn shown(field: &SamplerField<()>, value: &Value) -> String {
     match value {
-        Value::Null if field.unsettable() => UNSET.to_owned(),
+        Value::Null if field.nullable => UNSET.to_owned(),
         _ => display(value, field.control, &[], field.order),
     }
 }

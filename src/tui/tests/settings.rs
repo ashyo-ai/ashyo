@@ -16,6 +16,8 @@ fn field_values_parse_as_their_control_edits_them() {
     let order = Field::new(Target::Sampler("sampler_order"), Control::Orderable, json!([1, 0]));
     assert_eq!(order.parse("[0, 1]"), Ok(json!([0, 1])));
     assert!(order.parse("[0,").is_err());
+    let bias = Field::new(Target::Sampler("logit_bias"), Control::Json, json!({"1": 5}));
+    assert_eq!(bias.parse(" \n"), Ok(json!(null)), "a cleared JSON field is unset");
     let secret = Field::new(Target::Connection("api_key"), Control::Secret, json!(null));
     assert_eq!(secret.text(), "");
     assert_eq!(secret.parse("k"), Ok(json!("k")));
@@ -702,6 +704,37 @@ fn the_model_and_model_provider_rows_list_in_place() {
     press(&mut app, &[KeyCode::Esc]);
     run_act(&mut app, "Reset");
     assert_eq!(value_of(&mut app, "Model providers", 0).0, "Any provider");
+}
+
+#[test]
+fn a_compatible_model_picker_takes_a_typed_id_and_notes_a_failed_listing() {
+    let (mut app, _events) = start("settings-typed-model");
+    let models = r#"{"data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner","context_length":65536}]}"#;
+    let base_url = |port: u16| format!("http://127.0.0.1:{port}/v1");
+    let id = new_chat(&mut app);
+    let connection = json!({"base_url": base_url(serve(200, models.to_owned()))}).as_object().unwrap().clone();
+    let patch =
+        settings_patch!(connection_provider: Some(Some(openai_compatible::KEY)), connection_overrides: connection);
+    app.runtime.update_chat_settings(&id, &patch).unwrap();
+    app.refresh();
+    open_settings(&mut app, Category::Connection);
+    select_row(&mut app, "Model", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["deepseek-chat", "deepseek-reasoner"], "each ID once");
+    type_text(&mut app, "deepseek-chat");
+    assert_eq!(list_labels(&mut app), ["deepseek-chat"], "a listed ID offers no typed row");
+    type_text(&mut app, "-v2");
+    assert_eq!(list_labels(&mut app), ["Use deepseek-chat-v2"]);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Model", 0).0, "deepseek-chat-v2");
+    set_field(&mut app, "Base URL", 0, &base_url(serve(500, String::new())));
+    select_row(&mut app, "Model", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    type_text(&mut app, "local");
+    assert_eq!(list_labels(&mut app), ["Use local"], "the picker opens on a failed listing");
+    let rows = picker_box(&mut app).1;
+    let at = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("no {text:?}"));
+    assert_eq!(at("│❯ Use local"), at("│  Model listing failed.") + 1, "the failure noted above it");
 }
 
 #[test]

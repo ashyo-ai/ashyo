@@ -82,6 +82,10 @@ struct SerializationInputs {
     context_rows: Vec<RecordRow>,
     samplers: Map<String, Value>,
     routing: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    extra_fields: Map<String, Value>,
     instruct_values: Map<String, Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     prefix_outlets: Vec<(usize, Vec<OutletFeed>)>,
@@ -114,6 +118,8 @@ impl SerializationInputs {
                 .collect(),
             samplers: inputs.samplers.iter().cloned().collect(),
             routing: inputs.routing.iter().cloned().collect(),
+            base_url: inputs.base_url.clone(),
+            extra_fields: inputs.extra_fields.iter().cloned().collect(),
             instruct_values,
             prefix_outlets: inputs.prefix_outlets.clone(),
         }
@@ -130,6 +136,8 @@ impl SerializationInputs {
             protocol: self.protocol,
             samplers: self.samplers.into_iter().collect(),
             routing: self.routing.into_iter().collect(),
+            base_url: self.base_url,
+            extra_fields: self.extra_fields.into_iter().collect(),
             instruct_template: self.instruct_template_name,
             instruct,
             rows: (self.context_rows.into_iter())
@@ -304,6 +312,7 @@ pub(crate) fn decode_context_record(records: &Records, chat: &Chat, record: &Val
         backend_count: record.backend_count,
         served_model: record.served_model,
         served_provider: record.served_provider,
+        streamed_reasoning: false,
         preflight_passes: record.preflight_passes,
         overflow_retry: record.overflow_retry,
         resent: false,

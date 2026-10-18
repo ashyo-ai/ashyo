@@ -16,7 +16,7 @@ use ashyo::context::{
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, OutletFeed, Role};
 use ashyo::provider::ModelProvider;
-use ashyo::provider::{codex, koboldcpp, openrouter};
+use ashyo::provider::{codex, koboldcpp, openai_compatible, openrouter};
 use ashyo::runtime::{Answer, Error, Paths, Preview, Previewed, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Request, Status, TransportStatus};
@@ -765,6 +765,8 @@ fn synthetic_prompt() -> ItemizedPrompt {
         protocol: Protocol::TextCompletions,
         samplers: Vec::new(),
         routing: Vec::new(),
+        base_url: None,
+        extra_fields: Vec::new(),
         instruct_template: None,
         instruct: None,
         rows: Vec::new(),

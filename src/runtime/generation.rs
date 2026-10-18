@@ -168,6 +168,7 @@ impl GenerationState {
         if content.is_empty() && reasoning.is_empty() {
             return None;
         }
+        snapshot.streamed_reasoning |= !reasoning.is_empty();
         Arc::make_mut(&mut message.content).push_str(&content);
         Arc::make_mut(&mut message.reasoning).push_str(&reasoning);
         self.time_chunk(message, &content, &reasoning);

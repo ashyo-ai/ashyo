@@ -32,6 +32,8 @@ pub const LOADING: &str = "Loading...";
 
 pub const NAME_REQUIRED: &str = "Name is required.";
 
+pub const USE_MODEL: &str = "Use";
+
 pub const DELETE_ENTRY: &str = "Delete this entry?";
 
 pub const NO_BOOKS: &str = "No lore book matches.";
@@ -322,11 +324,14 @@ pub struct List {
     pub cursor: usize,
     pub offset: usize,
     pub loading: Option<u64>,
+    pub typed: bool,
+    pub note: Option<String>,
 }
 
 impl List {
     fn new(field: Field, choosing: Choosing, choices: Vec<Choice>, cursor: usize) -> List {
-        List { field, choosing, choices, search: Search::default(), cursor, offset: 0, loading: None }
+        let search = Search::default();
+        List { field, choosing, choices, search, cursor, offset: 0, loading: None, typed: false, note: None }
     }
 
     fn options(field: Field) -> List {
@@ -389,7 +394,7 @@ impl List {
         self.choosing == Choosing::Accounts && self.cursor + 1 == self.choices.len()
     }
 
-    fn models(field: Field, models: Vec<Model>) -> List {
+    fn models(field: Field, models: Vec<Model>, typed: bool) -> List {
         let current = field.value.as_str().unwrap_or_default().to_owned();
         let choices: Vec<Choice> = (models.into_iter())
             .map(|model| {
@@ -398,14 +403,14 @@ impl List {
                     label: format!("{}{mark}", model.name),
                     tail: (model.context_length).map(|length| format!("{length} context")).unwrap_or_default(),
                     value: Value::String(model.id.clone()),
-                    description: model.id,
+                    description: if model.name == model.id { String::new() } else { model.id },
                 }
             })
             .collect();
         let cursor = (choices.iter().take(MODEL_ROWS))
             .position(|choice| choice.value == Value::String(current.clone()))
             .unwrap_or(0);
-        List::new(field, Choosing::Models, choices, cursor)
+        List { typed, ..List::new(field, Choosing::Models, choices, cursor) }
     }
 
     fn adding(field: Field, options: impl IntoIterator<Item = (Value, String)>) -> List {
@@ -433,18 +438,24 @@ impl List {
         List::adding(field, options)
     }
 
-    pub fn shown(&self) -> Vec<&Choice> {
+    pub fn shown(&self) -> Vec<Cow<'_, Choice>> {
         if !self.narrows() {
-            return self.choices.iter().collect();
+            return self.choices.iter().map(Cow::Borrowed).collect();
         }
-        let text = self.search.text().trim().to_lowercase();
+        let typed = self.search.text().trim();
+        let text = typed.to_lowercase();
         let rows = if self.choosing == Choosing::Models { MODEL_ROWS } else { usize::MAX };
-        (self.choices.iter())
-            .filter(|choice| {
-                choice.label.to_lowercase().contains(&text) || choice.description.to_lowercase().contains(&text)
-            })
-            .take(rows)
-            .collect()
+        let listed = || self.choices.iter().any(|choice| choice.value == typed);
+        let offered = (self.typed && !typed.is_empty() && !listed()).then(|| Choice {
+            value: Value::from(typed),
+            label: format!("{USE_MODEL} {typed}"),
+            description: String::new(),
+            tail: String::new(),
+        });
+        let matching = (self.choices.iter()).filter(|choice| {
+            choice.label.to_lowercase().contains(&text) || choice.description.to_lowercase().contains(&text)
+        });
+        offered.map(Cow::Owned).into_iter().chain(matching.take(rows).map(Cow::Borrowed)).collect()
     }
 
     fn previews(&self) -> bool {
@@ -452,6 +463,8 @@ impl List {
     }
 
     fn lines(&self, columns: usize) -> (Vec<Line<'static>>, Option<usize>) {
+        let note = self.note.iter().map(|note| Line::styled(format::truncate(note, columns), fg(P.error)));
+        let mut lines: Vec<Line<'static>> = note.collect();
         let shown = self.shown();
         if shown.is_empty() {
             let why = match (self.choosing, self.loading) {
@@ -462,30 +475,31 @@ impl List {
                 (Choosing::Books { .. }, _) => NO_BOOKS,
                 _ => NO_MODELS,
             };
-            return (vec![Line::styled(why, fg(P.muted))], None);
+            if lines.is_empty() {
+                lines.push(Line::styled(why, fg(P.muted)));
+            }
+            return (lines, None);
         }
-        let lines = shown
-            .iter()
-            .map(|choice| {
-                let tail = width(&choice.tail);
-                let room = columns.saturating_sub(if tail > 0 { tail + 2 } else { 0 });
-                let label = format::truncate(&choice.label, room);
-                let mut taken = width(&label);
-                let mut spans = vec![Span::raw(label)];
-                if !choice.description.is_empty() && room > taken + 2 {
-                    let description = format::truncate(&choice.description, room - taken - 2);
-                    taken += 2 + width(&description);
-                    spans.push(Span::raw("  "));
-                    spans.push(Span::styled(description, fg(P.muted)));
-                }
-                if tail > 0 && columns >= taken + tail {
-                    spans.push(Span::raw(" ".repeat(columns - taken - tail)));
-                    spans.push(Span::styled(choice.tail.clone(), fg(P.muted)));
-                }
-                Line::from(spans)
-            })
-            .collect();
-        (lines, Some(self.cursor))
+        let lead = lines.len();
+        lines.extend(shown.iter().map(|choice| {
+            let tail = width(&choice.tail);
+            let room = columns.saturating_sub(if tail > 0 { tail + 2 } else { 0 });
+            let label = format::truncate(&choice.label, room);
+            let mut taken = width(&label);
+            let mut spans = vec![Span::raw(label)];
+            if !choice.description.is_empty() && room > taken + 2 {
+                let description = format::truncate(&choice.description, room - taken - 2);
+                taken += 2 + width(&description);
+                spans.push(Span::raw("  "));
+                spans.push(Span::styled(description, fg(P.muted)));
+            }
+            if tail > 0 && columns >= taken + tail {
+                spans.push(Span::raw(" ".repeat(columns - taken - tail)));
+                spans.push(Span::styled(choice.tail.clone(), fg(P.muted)));
+            }
+            Line::from(spans)
+        }));
+        (lines, Some(lead + self.cursor))
     }
 }
 
@@ -845,19 +859,27 @@ impl Board {
         let Mode::List(list) = std::mem::replace(&mut self.mode, Mode::Rows) else {
             return Ok(());
         };
-        let mut filled = match answer? {
-            runtime::Answer::Models(models) => List::models(list.field, models),
-            runtime::Answer::ModelProviders(providers) => List::providers(list.field, providers),
-            runtime::Answer::ConnectionTested
-            | runtime::Answer::Inspection(_)
-            | runtime::Answer::LoggedIn
-            | runtime::Answer::LoggedOut
-            | runtime::Answer::Branched(_)
-            | runtime::Answer::Listed(_)
-            | runtime::Answer::Saved(_)
-            | runtime::Answer::Transcribed(_)
-            | runtime::Answer::Read(..)
-            | runtime::Answer::Searched(_) => return Ok(()),
+        let typed = list.choosing == Choosing::Models
+            && self.content.provider().is_some_and(|key| key.adapter().takes_typed_model());
+        let mut filled = match answer {
+            Ok(runtime::Answer::Models(models)) => List::models(list.field, models, typed),
+            Ok(runtime::Answer::ModelProviders(providers)) => List::providers(list.field, providers),
+            Ok(
+                runtime::Answer::ConnectionTested
+                | runtime::Answer::Inspection(_)
+                | runtime::Answer::LoggedIn
+                | runtime::Answer::LoggedOut
+                | runtime::Answer::Branched(_)
+                | runtime::Answer::Listed(_)
+                | runtime::Answer::Saved(_)
+                | runtime::Answer::Transcribed(_)
+                | runtime::Answer::Read(..)
+                | runtime::Answer::Searched(_),
+            ) => return Ok(()),
+            Err(error) if typed => {
+                List { note: Some(error.to_string()), ..List::models(list.field, Vec::new(), typed) }
+            }
+            Err(error) => return Err(error),
         };
         if !list.search.is_empty() {
             filled.search = list.search;
