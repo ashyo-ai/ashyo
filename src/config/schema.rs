@@ -828,6 +828,17 @@ pub enum LorePosition {
     AfterChar,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+pub enum LoreInsertionStrategy {
+    #[strum(serialize = "Character lore first")]
+    CharacterFirst,
+    #[strum(serialize = "Chat lore first")]
+    ChatFirst,
+    #[strum(serialize = "Sorted evenly")]
+    Evenly,
+}
+
 fields! {
     #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct LoreEntry {
@@ -867,20 +878,56 @@ impl Default for LoreEntry {
 
 fields! {
     #[derive(Debug, Clone, PartialEq, Serialize)]
+    pub struct LoreSettings {
+        _ {
+            books: Vec<String> => LoreBooks "Lore books",
+        }
+        "Activation" {
+            lore_scan_depth: i64 => Number(0..=1000) "Lore scan depth",
+            lore_budget_percent: i64 => Number(1..=100) "Lore budget (%)",
+            lore_budget_cap: i64 => Number(0..=65536) "Lore budget cap",
+            lore_min_activations: i64 => Number(0..=100) "Minimum activations",
+            lore_min_activations_depth: i64 => Number(0..=100) "Minimum activations depth",
+            lore_recursive: bool => Boolean "Recursive scan",
+            lore_max_recursion_steps: i64 => Number(0..=10) "Maximum recursion steps",
+            lore_insertion_strategy: LoreInsertionStrategy => Enum "Lore insertion strategy",
+            lore_include_names: bool => Boolean "Scan with names",
+            lore_case_sensitive: bool => Boolean "Case-sensitive keys",
+            lore_match_whole_words: bool => Boolean "Match whole words",
+            lore_group_scoring: bool => Boolean "Group scoring",
+        }
+    }
+}
+
+impl Default for LoreSettings {
+    fn default() -> Self {
+        LoreSettings {
+            books: Vec::new(),
+            lore_scan_depth: 2,
+            lore_budget_percent: 25,
+            lore_budget_cap: 0,
+            lore_min_activations: 0,
+            lore_min_activations_depth: 0,
+            lore_recursive: true,
+            lore_max_recursion_steps: 0,
+            lore_insertion_strategy: LoreInsertionStrategy::CharacterFirst,
+            lore_include_names: true,
+            lore_case_sensitive: false,
+            lore_match_whole_words: true,
+            lore_group_scoring: false,
+        }
+    }
+}
+
+fields! {
+    #[derive(Debug, Clone, Default, PartialEq, Serialize)]
     pub struct LoreBook {
         _ {
             name: String => Text,
         }
         "Lore book" {
-            scan_depth: i64 => Number(0..),
             entries: Vec<LoreEntry> => CheckboxList,
         }
-    }
-}
-
-impl Default for LoreBook {
-    fn default() -> Self {
-        LoreBook { name: String::new(), scan_depth: 2, entries: Vec::new() }
     }
 }
 
@@ -902,6 +949,7 @@ impl Node for LoreBook {
 
 nodes! {
     Ui;
+    LoreSettings;
     Backend;
     ConnectionPreset ["name", "provider", "protocol"];
     SamplerGlobals;

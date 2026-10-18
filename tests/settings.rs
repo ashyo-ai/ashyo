@@ -8,7 +8,7 @@ use ashyo::prompt::Inputs;
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{self, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::view::{LabeledOption, LibraryItem, Number, appearance_fields};
+use ashyo::view::{Control, LabeledOption, LibraryItem, Number, appearance_fields};
 use serde_json::{Map, Value, json};
 use strum::IntoEnumIterator;
 
@@ -1081,6 +1081,24 @@ fn every_refusal_uses_its_field_label_through_every_path() {
             }
         }
     }
+    for field in runtime.chat_settings(&chat).unwrap().lore_fields {
+        let mut cases = cases(&field.label, field.min, field.max, &field.options);
+        if field.control == Control::Boolean {
+            cases.push((json!("yes"), format!("{} must be true or false.", field.label)));
+        }
+        for via in ["chat", "defaults"] {
+            for (value, refusal) in &cases {
+                let patch = settings_patch!(lore_settings: Map::from_iter([(field.key.to_owned(), value.clone())]));
+                let result = match via {
+                    "chat" => runtime.update_chat_settings(&chat, &patch).map(drop),
+                    _ => runtime.update_defaults(&patch),
+                };
+                let error = result.err().map(|error| error.to_string()).unwrap_or_default();
+                assert_eq!(&error, refusal, "{} = {value} via {via}", field.key);
+                checked += 1;
+            }
+        }
+    }
     for field in appearance_fields() {
         let mut cases = cases(&field.label, None, None, &field.options);
         if field.options.is_empty() {
@@ -1506,11 +1524,14 @@ fn a_new_chat_shows_the_default_settings_view() {
         sampler_overrides: map(json!({"top_k": 10})),
         persona: Some("Ada".to_owned()),
         lore_books: Some(vec!["World".to_owned()]),
+        lore_settings: map(json!({"lore_scan_depth": 6})),
     );
     runtime.update_defaults(&patch).unwrap();
     let view = runtime.default_settings().unwrap();
     assert_ne!(view, runtime.chat_settings(&id).unwrap());
     assert_eq!(view.lore_books.value, json!(["World"]), "a new chat copies the defaults' books");
+    let depth = view.lore_fields.iter().find(|field| field.key == "lore_scan_depth").unwrap();
+    assert_eq!(depth.value.display, "6", "and their lore settings");
     assert_eq!(view.connection_preset.as_deref(), Some("Local"));
     assert_eq!(view.connection_protocol, Some(Protocol::TextCompletions));
     assert_eq!(view.sampler_preset.as_deref(), Some("Precise"));
@@ -1707,6 +1728,24 @@ fn a_book_rename_and_delete_reach_every_chat_list_naming_it() {
     Chat::from_bundle(lazy).save(&loaded).unwrap();
     let normalized = Chat::load(&loaded, &runtime.config()).unwrap().state;
     assert_eq!(normalized.lore.books, ["Realm"], "a load drops a book no longer in the library");
+}
+
+#[test]
+fn setting_minimum_activations_or_maximum_recursion_steps_above_0_turns_the_other_off() {
+    let mut config = config();
+    let mut chat = Chat::new(None);
+    let mut set = |key: &str, value: i64| {
+        let patch = settings_patch!(lore_settings: Map::from_iter([(key.to_owned(), json!(value))]));
+        chat.update_settings(&mut config, &patch).unwrap();
+        (chat.state.lore.lore_min_activations, chat.state.lore.lore_max_recursion_steps)
+    };
+    assert_eq!(set("lore_max_recursion_steps", 3), (0, 3));
+    assert_eq!(set("lore_min_activations", 2), (2, 0));
+    assert_eq!(set("lore_max_recursion_steps", 1), (0, 1));
+    assert_eq!(set("lore_min_activations", 0), (0, 1), "0 leaves the other as it is");
+    let books = settings_patch!(lore_settings: map(json!({"books": ["World"]})));
+    let error = chat.update_settings(&mut config, &books).unwrap_err();
+    assert!(matches!(error, chat::Error::UnknownKey { ref path } if path == "state.lore.books"), "{error}");
 }
 
 #[test]

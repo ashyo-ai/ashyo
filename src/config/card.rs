@@ -194,11 +194,7 @@ fn lore_book(content: &Map<String, Value>, character: &str) -> Option<(String, M
         "" => character.to_owned(),
         name => name.to_owned(),
     };
-    let scan_depth = number(book.get("scan_depth")).filter(|depth| *depth >= 0).unwrap_or(2);
-    let mut values = Map::new();
-    values.insert("scan_depth".to_owned(), Value::from(scan_depth));
-    values.insert("entries".to_owned(), Value::Array(entries));
-    Some((name, values))
+    Some((name, Map::from_iter([("entries".to_owned(), Value::Array(entries))])))
 }
 
 type Card = (String, Map<String, Value>, Option<(String, Map<String, Value>)>);

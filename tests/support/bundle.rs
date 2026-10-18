@@ -4,9 +4,10 @@ use std::fs;
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Bundle, HumanMessage, LoreSettings, Message, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
-    SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
+    Bundle, HumanMessage, Message, ModelMessage, ParticipantSelection, Participants, Prompt, Role, SamplerSelection,
+    Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
 };
+use ashyo::config::LoreSettings;
 use ashyo::runtime::Paths;
 use serde_json::Map;
 use uuid::Uuid;

@@ -8,6 +8,7 @@ use super::refusal::Refusal;
 pub enum Field {
     Item(Kind, String),
     Ui(String),
+    Lore(String),
 }
 
 #[derive(Debug, thiserror::Error)]

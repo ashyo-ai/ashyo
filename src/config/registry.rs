@@ -98,6 +98,9 @@ pub(crate) fn field_label(field: &error::Field) -> Option<String> {
     let (kind, key) = match field {
         error::Field::Item(kind, key) => (Some(*kind), key.as_str()),
         error::Field::Ui(key) => (None, key.as_str()),
+        error::Field::Lore(key) => {
+            return LoreSettings::FIELDS.iter().filter(|row| row.shown()).find(|row| row.key == key).map(Field::label);
+        }
     };
     let entries = if kind == Some(Kind::LoreBook) { LoreEntry::FIELDS } else { &[] };
     let labeled = |row: &&Field| row.shown() || (kind == Some(Kind::Connection) && row.key != "name");
@@ -188,6 +191,7 @@ choices! {
     ReadingFormat,
     ChatSortBy,
     LorePosition,
+    LoreInsertionStrategy,
 }
 
 pub(crate) const fn bound(integer: bool, value: f64) -> Number {

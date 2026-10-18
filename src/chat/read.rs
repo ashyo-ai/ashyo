@@ -6,12 +6,12 @@ use super::{
     Error, LoreSettings, Overrides, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers,
     Selection, State, TemplateSelection, TreeViewKind,
 };
-use crate::config::Refusal;
+use crate::config::node::load_fields;
+use crate::config::{self, Refusal};
 
 const SELECTION_KEYS: &[&str] = &["preset", "overrides"];
 const TEMPLATE_SELECTION_KEYS: &[&str] = &["preset"];
 const LORE: &str = "lore";
-const LORE_KEYS: &[&str] = &["books"];
 
 fn slot_keys(group: Option<&str>) -> Vec<&'static str> {
     let below = |path: &'static str| match group {
@@ -118,13 +118,20 @@ fn participant_selection(object: &Object<'_>, key: &str) -> Result<ParticipantSe
     })
 }
 
-fn names(value: &Value) -> Option<Vec<String>> {
-    value.as_array()?.iter().map(string).collect()
-}
-
 fn lore(object: &Object<'_>) -> Result<LoreSettings> {
-    let object = object.object(LORE, LORE_KEYS)?;
-    Ok(LoreSettings { books: object.decode("books", names)? })
+    let keys: Vec<&str> = LoreSettings::FIELDS.iter().map(|field| field.key).collect();
+    let object = object.object(LORE, &keys)?;
+    for key in &keys {
+        object.get(key)?;
+    }
+    let lore = load_fields::<LoreSettings>(object.map, None, &object.path).map_err(|error| match error {
+        config::Error::InvalidValue { path, reason, .. } => Error::InvalidValue { path, reason },
+        _ => invalid(object.path.clone()),
+    })?;
+    if lore.lore_min_activations > 0 && lore.lore_max_recursion_steps > 0 {
+        return Err(invalid(object.path("lore_max_recursion_steps")));
+    }
+    Ok(lore)
 }
 
 fn tree_view(value: &Value) -> Option<TreeViewKind> {

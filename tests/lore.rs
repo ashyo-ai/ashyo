@@ -19,7 +19,7 @@ use json::map;
 use transcript::{add_model_turn, add_user_turn, tail_turn_id};
 use uuid::Uuid;
 
-fn book_config(scan_depth: i64, entries: Value) -> Config {
+fn book_config(entries: Value) -> Config {
     let rows = json!([
         {"section": "system_prompt"},
         {"section": "lore_early", "prefix": "Lore: "},
@@ -27,8 +27,7 @@ fn book_config(scan_depth: i64, entries: Value) -> Config {
         {"section": "lore_late", "prefix": "Late: "}
     ]);
     let mut config = chats::config(rows);
-    let book = json!({"scan_depth": scan_depth, "entries": entries});
-    config.create_item(Kind::LoreBook, None, "World", &map(book)).unwrap();
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
     config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     config
 }
@@ -44,6 +43,10 @@ fn fired(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: 
 
 fn keyed(content: &str, keys: &[&str]) -> Value {
     json!({"keys": keys, "content": content})
+}
+
+fn set_lore(chat: &mut Chat, config: &mut Config, values: Value) {
+    chat.update_settings(config, &settings_patch!(lore_settings: map(values))).unwrap();
 }
 
 #[test]
@@ -62,7 +65,7 @@ fn keys_match_as_sillytavern_s_defaults_do() {
         {"constant": true, "enabled": false, "content": "Disabled."},
         keyed("A slash left unescaped.", &["/a/b/"])
     ]);
-    let mut config = book_config(2, entries);
+    let mut config = book_config(entries);
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
     add_user_turn(&mut chat, "The Old Mill stands by the RIVER, where a catalog-keeper waits.");
     let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
@@ -79,17 +82,29 @@ fn keys_match_as_sillytavern_s_defaults_do() {
             fired("Always.", "Constant"),
         ]
     );
+    set_lore(&mut chat, &mut config, json!({"lore_include_names": false, "lore_match_whole_words": false}));
+    let contents: Vec<String> = lore(&full_snapshot(&chat, &config, RequestType::Completion, None))
+        .into_iter()
+        .map(|(content, _)| content)
+        .collect();
+    assert!(contents.contains(&"Part of a word.".to_owned()), "one-word keys match inside words");
+    assert!(!contents.contains(&"A name and its message.".to_owned()), "messages are scanned without names");
 }
 
 #[test]
 fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
-    let mut config = book_config(2, json!([keyed("Dragons.", &["dragon"]), {"constant": true, "content": "Always."}]));
+    let mut config = book_config(json!([keyed("Dragons.", &["dragon"]), {"constant": true, "content": "Always."}]));
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
     add_user_turn(&mut chat, "A dragon circles the tower.");
     add_model_turn(&mut chat, "It lands on the wall.");
     add_user_turn(&mut chat, "Then?");
     let completion = RequestType::Completion;
     assert_eq!(fired(&chat, &config, completion, None), ["Always."], "the oldest message is past the window");
+    set_lore(&mut chat, &mut config, json!({"lore_scan_depth": 3}));
+    assert_eq!(fired(&chat, &config, completion, None), ["Dragons.", "Always."], "the chat's depth sets the window");
+    set_lore(&mut chat, &mut config, json!({"lore_scan_depth": 0}));
+    assert_eq!(fired(&chat, &config, completion, None), ["Always."], "a depth of 0 fires only constants");
+    set_lore(&mut chat, &mut config, json!({"lore_scan_depth": 2}));
     Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).enabled = false;
     assert_eq!(fired(&chat, &config, completion, None), ["Dragons.", "Always."], "a disabled turn is skipped");
     Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).enabled = true;
@@ -107,8 +122,6 @@ fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
         .freeze_prompt_snapshot((&chat, Some(&draft), None), &config, &ParityDeltas::default(), completion, None, false)
         .unwrap();
     assert_eq!(lore(&planned).len(), 2, "the new user message is scanned");
-    config.update_item(Kind::LoreBook, "World", &map(json!({"scan_depth": 0}))).unwrap();
-    assert_eq!(fired(&chat, &config, completion, None), ["Always."], "a depth of 0 fires only constants");
 }
 
 fn rendered_book() -> Value {
@@ -123,7 +136,7 @@ fn rendered_book() -> Value {
 
 #[test]
 fn entries_render_under_their_row_in_order_with_the_prefix_once() {
-    let mut config = book_config(2, rendered_book());
+    let mut config = book_config(rendered_book());
     let rows = json!([
         {"section": "lore_early", "prefix": "Lore: ", "enabled": false},
         {"section": "lore_late", "prefix": "Late: ", "enabled": false}
@@ -145,7 +158,7 @@ fn messages(config: &Config, chat: &Chat) -> Vec<(Role, String)> {
 
 #[test]
 fn chat_completions_sends_each_entry_as_a_system_message() {
-    let mut config = book_config(2, rendered_book());
+    let mut config = book_config(rendered_book());
     stage_context(&mut config, json!({"rows": [{"section": "lore_early", "prefix": "Lore: "}]}));
     let mut chat = chat(&mut config, openrouter::KEY, None);
     add_user_turn(&mut chat, "Hello.");
@@ -185,4 +198,36 @@ fn the_persona_s_the_character_s_and_the_chat_s_books_merge_with_each_book_once(
         [("Earliest.", "World"), ("Persona.", "Persona's"), ("World.", "World"), ("Chat.", "Chat's")],
         "lowest insertion order first, ties in merge order, each book once"
     );
+}
+
+#[test]
+fn the_insertion_strategy_merges_the_chat_s_list_after_before_or_among_the_character_s_books() {
+    let mut config = chats::config(json!([{"section": "lore_early"}]));
+    let constant = |order: i64, content: &str| json!({"constant": true, "insertion_order": order, "content": content});
+    for (book, entries) in [
+        ("Persona's", json!([constant(100, "Persona.")])),
+        ("Character's", json!([constant(100, "Character."), constant(300, "Character high.")])),
+        ("Chat's", json!([constant(100, "Chat."), constant(200, "Chat high.")])),
+    ] {
+        config.create_item(Kind::LoreBook, None, book, &map(json!({"entries": entries}))).unwrap();
+    }
+    config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["Persona's"]}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["Character's"]}))).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    chat.update_settings(&mut config, &settings_patch!(lore_books: Some(vec!["Chat's".to_owned()]))).unwrap();
+    add_user_turn(&mut chat, "Hello.");
+    let mut merged = |strategy: &str| {
+        set_lore(&mut chat, &mut config, json!({"lore_insertion_strategy": strategy}));
+        let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+        let mut items: Vec<(usize, String)> = (snapshot.plan.candidates.into_iter())
+            .filter_map(|item| Some((item.lore?.merge_position, item.content)))
+            .collect();
+        items.sort();
+        items.into_iter().map(|(_, content)| content).collect::<Vec<_>>()
+    };
+    let character_first = ["Persona.", "Character high.", "Character.", "Chat high.", "Chat."];
+    assert_eq!(merged("character_first"), character_first);
+    assert_eq!(merged("chat_first"), ["Persona.", "Chat high.", "Chat.", "Character high.", "Character."]);
+    let evenly = ["Persona.", "Character high.", "Chat high.", "Chat.", "Character."];
+    assert_eq!(merged("evenly"), evenly, "one order, ties keeping the chat's list first as SillyTavern does");
 }

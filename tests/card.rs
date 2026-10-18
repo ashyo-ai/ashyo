@@ -245,7 +245,6 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
     let (config, name) = import(body.to_string().as_bytes());
     assert_eq!(character(&config, &name).lore_books, ["Border lore"]);
     let book = config.lore_book("Border lore").unwrap();
-    assert_eq!(book.scan_depth, 4);
     let passes = LoreEntry {
         comment: "Passes".to_owned(),
         secondary_keys: strings(&["snow"]),
@@ -270,7 +269,6 @@ fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
     ]}});
     let (config, _) = import(body.to_string().as_bytes());
     let book = config.lore_book("Zed").unwrap();
-    assert_eq!(book.scan_depth, 3, "a number written as text");
     let blank = entry(&[], 100, LorePosition::AfterChar, "");
     let wrong = LoreEntry { insertion_order: 15, ..entry(&["a", "b"], 100, LorePosition::AfterChar, "") };
     let real = LoreEntry { priority: Some(3), ..entry(&[], -4, LorePosition::AfterChar, "") };

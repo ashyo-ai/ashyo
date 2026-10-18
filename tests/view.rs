@@ -5,9 +5,9 @@ use ashyo::runtime::{Branching, Error, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
     ADD_LORE_BOOK, ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue,
-    LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, NEW_ENTRY,
-    NEW_EXAMPLE, NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields,
-    display, library_kinds, lore_entry_fields,
+    LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, LoreField,
+    NEW_ENTRY, NEW_EXAMPLE, NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView,
+    appearance_fields, display, library_kinds, lore_entry_fields,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -69,6 +69,12 @@ impl<V> Keyed for SamplerField<V> {
 }
 
 impl<V> Keyed for LibraryField<V> {
+    fn key(&self) -> &str {
+        self.key
+    }
+}
+
+impl<V> Keyed for LoreField<V> {
     fn key(&self) -> &str {
         self.key
     }
@@ -322,12 +328,7 @@ fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
     let entries = json!([{"comment": "The mill", "keys": ["mill"]}, {"keys": ["road", "/x,y/"], "enabled": false}]);
     runtime.save_library_object(Kind::LoreBook, None, "Mill", &map(json!({"entries": entries}))).unwrap();
     let book = fields_item(&runtime, Kind::LoreBook, Some("Mill"));
-    assert_eq!(keys(&book.fields), ["scan_depth", "entries"]);
-    let depth = find(&book.fields, "scan_depth");
-    assert_eq!(
-        (depth.label.as_str(), depth.control, depth.min, depth.value.display.as_str()),
-        ("Scan depth", Control::Number, Some(Number::Integer(0)), "2")
-    );
+    assert_eq!(keys(&book.fields), ["entries"], "the depth is the chat's");
     let list = find(&book.fields, "entries");
     assert_eq!((list.label.as_str(), list.value.display.as_str()), ("Entries", "1 of 2 enabled"));
     let rows: Vec<(Option<usize>, &str, &str, &[EntryAction])> = (list.value.entries.iter())
@@ -1053,6 +1054,39 @@ fn a_saved_routing_preset_shows_its_routing() {
     assert_eq!(providers.value.value, json!(["chutes"]));
     assert_eq!(providers.value.display, "chutes");
     assert!(item.fields.connection_groups.iter().any(|group| group.title == "Routing"));
+}
+
+#[test]
+fn the_lore_settings_are_one_group_of_labelled_fields_at_sillytavern_s_defaults() {
+    let (_, runtime) = seeded("lore-settings", &config_value());
+    let settings = runtime.chat_settings(&runtime.create_chat(None)).unwrap();
+    let fields = &settings.lore_fields;
+    assert_eq!(settings.lore_groups.iter().map(|group| group.title).collect::<Vec<_>>(), ["Activation"]);
+    assert_eq!(group_keys(&settings.lore_groups), keys(fields));
+    let shown: Vec<(&str, &str)> =
+        fields.iter().map(|field| (field.label.as_str(), field.value.display.as_str())).collect();
+    assert_eq!(
+        shown,
+        [
+            ("Lore scan depth", "2"),
+            ("Lore budget (%)", "25"),
+            ("Lore budget cap", "0"),
+            ("Minimum activations", "0"),
+            ("Minimum activations depth", "0"),
+            ("Recursive scan", "[x]"),
+            ("Maximum recursion steps", "0"),
+            ("Lore insertion strategy", "Character lore first"),
+            ("Scan with names", "[x]"),
+            ("Case-sensitive keys", "[ ]"),
+            ("Match whole words", "[x]"),
+            ("Group scoring", "[ ]"),
+        ]
+    );
+    let depth = find(fields, "lore_scan_depth");
+    let range = (Some(Number::Integer(0)), Some(Number::Integer(1000)), Some(Number::Integer(1)));
+    assert_eq!((depth.control, depth.integer, (depth.min, depth.max, depth.step)), (Control::Number, true, range));
+    let strategies: Vec<&str> = find(fields, "lore_insertion_strategy").options.iter().map(|o| o.label).collect();
+    assert_eq!(strategies, ["Character lore first", "Chat lore first", "Sorted evenly"]);
 }
 
 #[test]

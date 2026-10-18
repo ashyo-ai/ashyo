@@ -3,11 +3,11 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{Chat, Error, HumanMessage, Message, Overrides, Result, Role, SWIPE_LIMIT, State, Turn};
-use crate::config::node::{DISPLAY_NAME, Item};
+use crate::config::node::{self, DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
-    self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, Persona, Protocol, Provider,
-    ProviderEndpoint, ProviderKey, Refusal, StopSequence,
+    self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, LoreSettings, Persona, Protocol,
+    Provider, ProviderEndpoint, ProviderKey, Refusal, StopSequence,
 };
 use crate::prompt::{Macros, apply_context_formatting};
 use crate::text::is_blank;
@@ -43,6 +43,7 @@ pub struct SettingsPatch {
     pub persona_overrides: Overrides,
     pub character_overrides: Overrides,
     pub lore_books: Option<Vec<String>>,
+    pub lore_settings: Overrides,
 }
 
 #[macro_export]
@@ -56,6 +57,11 @@ macro_rules! settings_patch {
 }
 
 const ACCOUNT: &str = "account";
+
+const LORE_PATH: &str = "state.lore";
+
+const EXCLUSIVE: [(&str, &str); 2] =
+    [("lore_min_activations", "lore_max_recursion_steps"), ("lore_max_recursion_steps", "lore_min_activations")];
 
 pub(super) const SLOTS: [(Kind, &str); 8] = [
     (Kind::Connection, "connection"),
@@ -566,6 +572,24 @@ impl State {
             }
             self.lore.books.clone_from(books);
         }
+        self.update_lore(&patch.lore_settings)
+    }
+
+    fn update_lore(&mut self, values: &Overrides) -> Result<()> {
+        let mut lore = node::fields(&self.lore);
+        for (key, value) in values {
+            let shown = LoreSettings::FIELDS.iter().any(|field| field.key == key && field.shown());
+            let decoded = (shown.then(|| node::decode_field::<LoreSettings>(key, value, LORE_PATH)).flatten())
+                .ok_or_else(|| Error::UnknownKey { path: format!("{LORE_PATH}.{key}") })?
+                .map_err(|error| error.at_field(config::Field::Lore(key.clone())))?;
+            if let Some((_, other)) = EXCLUSIVE.iter().find(|(set, _)| set == key)
+                && decoded.as_i64().is_some_and(|count| count > 0)
+            {
+                lore.insert((*other).to_owned(), Value::from(0));
+            }
+            lore.insert(key.clone(), decoded);
+        }
+        self.lore = node::load_fields(&lore, None, LORE_PATH)?;
         Ok(())
     }
 

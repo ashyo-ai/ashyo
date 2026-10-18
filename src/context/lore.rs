@@ -3,7 +3,7 @@ use std::cmp::Reverse;
 
 use fancy_regex::{Regex, RegexBuilder};
 
-use crate::config::{ContextSection, ContextTemplate, LoreBook, LoreEntry, LorePosition, REGEX_FLAGS};
+use crate::config::{ContextSection, ContextTemplate, LoreBook, LoreEntry, LorePosition, LoreSettings, REGEX_FLAGS};
 use crate::prompt::{Candidate, CandidateKind, Lore, Macros, Role, apply_context_formatting, trim_whitespace};
 
 use super::{Collector, Provenance, Transcript, Trigger};
@@ -73,56 +73,70 @@ struct Scan {
     folded: String,
 }
 
-fn matches(scan: &Scan, key: &str, case_sensitive: bool) -> bool {
+struct Matching<'a> {
+    scan: Option<Scan>,
+    macros: &'a Macros,
+    settings: &'a LoreSettings,
+}
+
+fn matches(scan: &Scan, key: &str, case_sensitive: bool, whole_words: bool) -> bool {
     if let Some(regex) = parse_regex(key) {
         return regex.is_match(&scan.text).unwrap_or(false);
     }
     let (haystack, key): (&str, Cow<str>) =
         if case_sensitive { (&scan.text, key.into()) } else { (&scan.folded, key.to_lowercase().into()) };
-    if key.split_whitespace().nth(1).is_some() { haystack.contains(key.as_ref()) } else { stands_alone(haystack, &key) }
+    if !whole_words || key.split_whitespace().nth(1).is_some() {
+        haystack.contains(key.as_ref())
+    } else {
+        stands_alone(haystack, &key)
+    }
 }
 
-fn scan_text(transcript: &Transcript, depth: usize) -> String {
+fn scan_text(transcript: &Transcript, depth: usize, names: bool) -> String {
     let count = transcript.len();
     (count.saturating_sub(depth)..count)
         .rev()
         .map(|index| {
             let message = transcript.message(index);
-            format!("{}: {}", message.participant(), message.content())
+            match names {
+                true => format!("{}: {}", message.participant(), message.content()),
+                false => message.content().to_owned(),
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-fn matched_key<'a>(keys: &'a [String], haystack: &Scan, entry: &LoreEntry, macros: &Macros) -> Option<&'a str> {
+fn matched_key<'a>(keys: &'a [String], scan: &Scan, entry: &LoreEntry, matching: &Matching) -> Option<&'a str> {
+    let whole_words = matching.settings.lore_match_whole_words;
     keys.iter().map(|key| trim_whitespace(key)).find(|key| {
-        let expanded = macros.expand(key);
+        let expanded = matching.macros.expand(key);
         let expanded = trim_whitespace(&expanded);
-        !expanded.is_empty() && matches(haystack, expanded, entry.case_sensitive)
+        !expanded.is_empty() && matches(scan, expanded, entry.case_sensitive, whole_words)
     })
 }
 
-fn trigger(entry: &LoreEntry, haystack: Option<&Scan>, macros: &Macros) -> Option<Trigger> {
+fn trigger(entry: &LoreEntry, matching: &Matching) -> Option<Trigger> {
     if !entry.enabled {
         return None;
     }
     if entry.constant {
         return Some(Trigger::Constant);
     }
-    let haystack = haystack?;
-    let key = matched_key(&entry.keys, haystack, entry, macros)?.to_owned();
+    let scan = matching.scan.as_ref()?;
+    let key = matched_key(&entry.keys, scan, entry, matching)?.to_owned();
     let selective = entry.selective && entry.secondary_keys.iter().any(|key| !trim_whitespace(key).is_empty());
     if !selective {
         return Some(Trigger::Matched { key });
     }
-    let secondary = matched_key(&entry.secondary_keys, haystack, entry, macros)?.to_owned();
+    let secondary = matched_key(&entry.secondary_keys, scan, entry, matching)?.to_owned();
     Some(Trigger::MatchedWith { key, secondary })
 }
 
-fn scan(transcript: &Transcript, depth: i64) -> Option<Scan> {
-    let depth = usize::try_from(depth).unwrap_or(0);
+fn scan(transcript: &Transcript, settings: &LoreSettings) -> Option<Scan> {
+    let depth = usize::try_from(settings.lore_scan_depth).unwrap_or(0);
     (depth > 0 && !transcript.is_empty()).then(|| {
-        let text = scan_text(transcript, depth);
+        let text = scan_text(transcript, depth, settings.lore_include_names);
         Scan { folded: text.to_lowercase(), text }
     })
 }
@@ -131,15 +145,15 @@ pub(super) fn activate_lore<'a>(
     sources: &[Vec<&'a LoreBook>],
     transcript: &Transcript,
     macros: &Macros,
+    settings: &LoreSettings,
 ) -> Activated<'a> {
+    let matching = Matching { scan: scan(transcript, settings), macros, settings };
     let mut merged = Vec::new();
     for books in sources {
         let start = merged.len();
         for &book in books {
-            let scan = scan(transcript, book.scan_depth);
-            let fired = (book.entries.iter().enumerate()).filter_map(|(index, entry)| {
-                Some(Fired { book, index, trigger: trigger(entry, scan.as_ref(), macros)? })
-            });
+            let fired = (book.entries.iter().enumerate())
+                .filter_map(|(index, entry)| Some(Fired { book, index, trigger: trigger(entry, &matching)? }));
             merged.extend(fired);
         }
         merged[start..].sort_by_key(|fired: &Fired| Reverse(fired.entry().insertion_order));

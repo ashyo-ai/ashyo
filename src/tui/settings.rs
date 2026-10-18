@@ -3,8 +3,8 @@ use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::{self, Runtime};
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
-    AppearanceField, ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, SamplerChatValue,
-    SamplerField, appearance_values, setting_value,
+    AppearanceField, ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, LoreField,
+    SamplerChatValue, SamplerField, appearance_values, setting_value,
 };
 use ratatui::style::Color;
 use ratatui::text::Line;
@@ -178,7 +178,7 @@ impl Content for Settings {
             Category::Samplers => self.sampler_sections(),
             Category::Prompt => self.prompt_sections(),
             Category::Participants => self.participant_sections(),
-            Category::Lore => vec![Section::top(self.lore_rows())],
+            Category::Lore => self.lore_sections(),
         }
     }
 
@@ -644,11 +644,18 @@ impl Settings {
         sections
     }
 
-    fn lore_rows(&self) -> Vec<Row> {
-        let books = &self.settings.lore_books;
+    fn lore_sections(&self) -> Vec<Section> {
+        let s = &self.settings;
+        let books = &s.lore_books;
         let options = books.choices.iter().flatten().map(|name| (Value::String(name.clone()), name.clone())).collect();
         let edit = Field::new(Target::LoreBooks, Control::LoreBooks, books.value.clone()).options(options);
-        Row::field("Lore books", books.display.clone(), edit).with_entries(&books.entries)
+        let mut sections =
+            vec![Section::top(Row::field("Lore books", books.display.clone(), edit).with_entries(&books.entries))];
+        for group in &s.lore_groups {
+            let rows = (s.lore_fields.iter()).filter(|field| group.keys.contains(&field.key)).map(lore_row).collect();
+            sections.push(Section::new(group.title, rows));
+        }
+        sections
     }
 
     fn participant_sections(&self) -> Vec<Section> {
@@ -702,6 +709,13 @@ fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
         .options(field::sampler_options(field));
     let row = Row::field(field.label.clone(), value.display.clone(), edit).kind(kind).overridden(value.overridden);
     row.note_if(notes([default, limits(field.min, field.max, field.step), order]))
+}
+
+fn lore_row(field: &LoreField<ItemValue>) -> Row {
+    let edit = Field::new(Target::LoreSetting(field.key), field.control, field.value.value.clone())
+        .integer(field.integer, field.min, field.max, field.step)
+        .options(field::choices(&field.options));
+    Row::field(field.label.clone(), field.value.display.clone(), edit).note_if(limits(field.min, field.max, field.step))
 }
 
 fn template_row(kind: Kind, name: &str, spec: &LibraryField<ItemValue>) -> Row {

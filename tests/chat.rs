@@ -2,10 +2,11 @@ use std::fs;
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Bundle, Chat, Error, HumanMessage, LoreSettings, Message, Meta, ModelMessage, ParticipantSelection, Participants,
-    Prompt, Role, SWIPE_LIMIT, SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp,
-    Timing, TreeViewKind, Turn, parse_state, state_to_string,
+    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
+    SWIPE_LIMIT, SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing,
+    TreeViewKind, Turn, parse_state, state_to_string,
 };
+use ashyo::config::{LoreInsertionStrategy, LoreSettings};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -62,7 +63,12 @@ fn state() -> State {
                 overrides: map(json!({"description": "Kind."})),
             },
         },
-        lore: LoreSettings { books: vec!["World".to_owned(), "Kingdoms".to_owned()] },
+        lore: LoreSettings {
+            books: vec!["World".to_owned(), "Kingdoms".to_owned()],
+            lore_scan_depth: 4,
+            lore_insertion_strategy: LoreInsertionStrategy::ChatFirst,
+            ..LoreSettings::default()
+        },
         leaf: None,
         tree_view: TreeViewKind::All,
     }
@@ -341,7 +347,19 @@ const STATE_TEXT: &str = r#"{
     "books": [
       "World",
       "Kingdoms"
-    ]
+    ],
+    "lore_scan_depth": 4,
+    "lore_budget_percent": 25,
+    "lore_budget_cap": 0,
+    "lore_min_activations": 0,
+    "lore_min_activations_depth": 0,
+    "lore_recursive": true,
+    "lore_max_recursion_steps": 0,
+    "lore_insertion_strategy": "chat_first",
+    "lore_include_names": true,
+    "lore_case_sensitive": false,
+    "lore_match_whole_words": true,
+    "lore_group_scoring": false
   }
 }"#;
 
@@ -508,6 +526,18 @@ fn a_bad_key_or_value_is_rejected_with_its_path() {
         (&|v| v["lore"]["extra"] = json!(1), UnknownKey, "state.lore.extra"),
         (&|v| v["lore"]["books"] = json!("World"), InvalidValue, "state.lore.books"),
         (&|v| v["lore"]["books"] = json!(["World", 1]), InvalidValue, "state.lore.books"),
+        (&|v| remove(&mut v["lore"], "lore_group_scoring"), MissingKey, "state.lore.lore_group_scoring"),
+        (&|v| v["lore"]["lore_scan_depth"] = json!(1001), InvalidValue, "state.lore.lore_scan_depth"),
+        (
+            &|v| v["lore"]["lore_insertion_strategy"] = json!("global_first"),
+            InvalidValue,
+            "state.lore.lore_insertion_strategy",
+        ),
+        (
+            &|v| (v["lore"]["lore_min_activations"], v["lore"]["lore_max_recursion_steps"]) = (json!(1), json!(2)),
+            InvalidValue,
+            "state.lore.lore_max_recursion_steps",
+        ),
         (&|v| v["tree_view"] = json!("labels-only"), InvalidValue, "state.tree_view"),
         (&|v| v["tree_view"] = json!(null), InvalidValue, "state.tree_view"),
     ];

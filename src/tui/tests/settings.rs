@@ -766,19 +766,35 @@ fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
 }
 
 #[test]
-fn the_lore_tab_after_participants_edits_the_lore_book_list() {
+fn the_lore_tab_after_participants_edits_the_lore_book_list_then_the_activation_settings() {
     let (mut app, _events) = start("settings-lore");
     for name in ["World", "Kingdoms"] {
         app.runtime.save_library_object(Kind::LoreBook, None, name, &Map::new()).unwrap();
     }
     open_settings(&mut app, Category::Lore);
     assert_eq!(CATEGORIES[CATEGORIES.len() - 2..], [Category::Participants, Category::Lore], "after Participants");
-    assert_eq!(board(&mut app).rows.iter().filter(|row| row.entry.is_none()).count(), 1, "the list alone");
+    let labels: Vec<String> = (board(&mut app).rows.iter())
+        .filter(|row| row.entry.is_none() && !row.label.is_empty())
+        .map(|row| row.label.clone())
+        .collect();
+    assert_eq!(labels[..3], ["Lore books", "Activation", "Lore scan depth"], "the list first, the settings under it");
+    assert_eq!(labels.len(), 14);
     assert_eq!(settings(&mut app).changes_in(Category::Lore), None, "no preset, so no unsaved changes");
     select_row(&mut app, "Lore books", 0);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     choose(&mut app, "World");
     assert_eq!(app.runtime.config().defaults.lore.books, ["World"], "with no chat open, the defaults' list");
+    assert_eq!(
+        with_row(&mut app, "Lore scan depth", 0, |row| row.note.clone()).as_deref(),
+        Some("min 0 · max 1000 · step 1")
+    );
+    set_field(&mut app, "Lore scan depth", 0, "5");
+    select_row(&mut app, "Scan with names", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    pick(&mut app, "Lore insertion strategy", 0, "Sorted evenly");
+    let lore = app.runtime.config().defaults.lore;
+    let read = (lore.lore_scan_depth, lore.lore_include_names, lore.lore_insertion_strategy);
+    assert_eq!(read, (5, false, ashyo::config::LoreInsertionStrategy::Evenly));
 }
 
 #[test]

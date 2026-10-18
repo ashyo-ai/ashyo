@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::lore::{activate_lore, collect_lore_candidates};
 use crate::chat::{self, Chat, Message, Result, Turn};
-use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook};
+use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LoreInsertionStrategy};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role, apply_context_formatting, trim_whitespace};
 
 const SYSTEM_PROMPT_PRIORITY: i32 = 1000;
@@ -181,12 +181,19 @@ fn collect_example_message_candidates(
 }
 
 fn lore_sources<'a>(chat: &'a Chat, config: &'a Config) -> Result<Vec<Vec<&'a LoreBook>>> {
-    let lists = [&chat.persona(config)?.lore_books, &chat.character(config)?.lore_books, &chat.state.lore.books];
+    let persona = &chat.persona(config)?.lore_books;
+    let character = &chat.character(config)?.lore_books;
+    let own = &chat.state.lore.books;
+    let lists = match chat.state.lore.lore_insertion_strategy {
+        LoreInsertionStrategy::CharacterFirst => vec![vec![persona], vec![character], vec![own]],
+        LoreInsertionStrategy::ChatFirst => vec![vec![persona], vec![own], vec![character]],
+        LoreInsertionStrategy::Evenly => vec![vec![persona], vec![own, character]],
+    };
     let mut seen: Vec<&str> = Vec::new();
     let mut sources = Vec::new();
     for names in lists {
         let mut books = Vec::new();
-        for name in names.iter().map(String::as_str) {
+        for name in names.into_iter().flatten().map(String::as_str) {
             if !seen.contains(&name) {
                 seen.push(name);
                 books.extend(config.lore_book(name));
@@ -205,7 +212,7 @@ fn collect_context_row_candidates(
     macros: &Macros,
 ) -> Result<()> {
     let template = chat.context_template(config)?;
-    let lore = activate_lore(&lore_sources(chat, config)?, transcript, macros);
+    let lore = activate_lore(&lore_sources(chat, config)?, transcript, macros, &chat.state.lore);
     let mut seen = Vec::new();
     for row in inputs.rows.iter().filter(|row| row.is_on()) {
         if seen.contains(&row.section) {

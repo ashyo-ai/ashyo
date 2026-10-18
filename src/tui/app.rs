@@ -1375,6 +1375,7 @@ impl App {
             }
             Target::Participant(_, key) => settings_patch!(character_overrides: one(key, value)),
             Target::LoreBooks => settings_patch!(lore_books: Some(decode(value)?)),
+            Target::LoreSetting(key) => settings_patch!(lore_settings: one(key, value)),
             Target::Shown(kind) => {
                 if let Some(surface) = self.boxes.last_mut() {
                     surface.show(kind, decode(value)?);

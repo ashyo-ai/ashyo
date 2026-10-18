@@ -19,7 +19,7 @@ pub use library::{
 };
 pub use sampler::{SamplerChatValue, SamplerField, SamplerFields, SamplerLibraryValue, UNSET};
 pub use settings::{
-    ChatSettings, ChatStatus, ConnectionPresetOption, CredentialRow, ParticipantOption, SystemPromptOption,
+    ChatSettings, ChatStatus, ConnectionPresetOption, CredentialRow, LoreField, ParticipantOption, SystemPromptOption,
     setting_value,
 };
 

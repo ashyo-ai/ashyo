@@ -1,12 +1,13 @@
 use serde_json::{Map, Value};
 
 use super::connection::{self, ChatValue, ConnectionFields};
-use super::field::{Control, NamedOption, Valued, display};
+use super::field::{Control, Group, LabeledOption, NamedOption, Valued, display, grouped, sections, step, valued};
 use super::library::{self, ItemValue, LibraryField};
 use super::sampler::{self, SamplerChatValue, SamplerFields};
 use crate::chat::{Result, Setting, State};
 use crate::config::node::fields;
-use crate::config::{Config, ConnectionPreset, Kind, Protocol, ProviderKey};
+use crate::config::registry::{Field, Lookup};
+use crate::config::{Config, ConnectionPreset, Kind, LoreSettings, Number, Protocol, ProviderKey};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParticipantOption {
@@ -25,6 +26,35 @@ pub struct ConnectionPresetOption {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemPromptOption {
     pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoreField<V> {
+    pub key: &'static str,
+    pub label: String,
+    pub control: Control,
+    pub integer: bool,
+    pub min: Option<Number>,
+    pub max: Option<Number>,
+    pub step: Option<Number>,
+    pub options: Vec<LabeledOption>,
+    pub value: V,
+}
+
+valued! { LoreField { key, label, control, integer, min, max, step, options } }
+
+fn lore_field(field: &Field) -> LoreField<()> {
+    LoreField {
+        key: field.key,
+        label: field.label(),
+        control: field.control,
+        integer: field.integer,
+        min: field.min,
+        max: field.max,
+        step: step(field),
+        options: field.options(),
+        value: (),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +95,8 @@ pub struct ChatSettings {
     pub sampler_presets: Vec<String>,
     pub samplers: SamplerFields<SamplerChatValue>,
     pub lore_books: ItemValue,
+    pub lore_groups: Vec<Group>,
+    pub lore_fields: Vec<LoreField<ItemValue>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +161,15 @@ impl ChatSettings {
             }
             None => (None, Vec::new(), SamplerFields { sampler_groups: Vec::new(), sampler_fields: Vec::new() }),
         };
+        let (lore_groups, lore_fields) = grouped(
+            sections(LoreSettings::FIELDS, lore_field),
+            |_| true,
+            |field| {
+                let value = state.lore.lookup(field.key).unwrap_or(Value::Null);
+                let display = display(&value, field.control, &field.options, &[]);
+                Ok(ItemValue { value, display, entries: Vec::new(), choices: None })
+            },
+        )?;
         Ok(ChatSettings {
             connection_preset: state
                 .selection(Kind::Connection)
@@ -184,6 +225,8 @@ impl ChatSettings {
             sampler_presets,
             samplers,
             lore_books: library::lore_books_value(config, &state.lore.books),
+            lore_groups,
+            lore_fields,
         })
     }
 }

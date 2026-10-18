@@ -595,12 +595,11 @@ fn invalid_values_name_their_path() {
 }
 
 #[test]
-fn the_backend_timeouts_and_a_lore_books_scan_depth_refuse_a_value_under_their_minimum() {
+fn the_backend_timeouts_refuse_a_value_under_their_minimum() {
     let under = |min| Refusal::OutOfRange { min: Some(Number::Integer(min)), max: None };
     for (file, expected, refusal) in [
         (json!({"backend": {"connect_timeout": 0}}), "config.backend.connect_timeout", under(1)),
         (json!({"backend": {"read_timeout": 0}}), "config.backend.read_timeout", under(1)),
-        (json!({"lore_books": [{"name": "World", "scan_depth": -1}]}), "config.lore_books[0].scan_depth", under(0)),
     ] {
         let (error, path) = error_path(file);
         assert_eq!(path, expected);
@@ -710,7 +709,7 @@ fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
     assert_eq!(round_trip(value.clone()), value);
     let config = load(value).unwrap();
     let world = config.lore_book("World").unwrap();
-    assert_eq!((world.scan_depth, world.entries[1].insertion_order, world.entries[1].enabled), (2, 100, true));
+    assert_eq!((world.entries[1].insertion_order, world.entries[1].enabled), (100, true));
     assert_eq!(config.defaults.lore.books, ["World"]);
     let only = json!([{"name": "Kingdoms"}]);
     for (value, at) in [

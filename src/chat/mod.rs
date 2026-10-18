@@ -32,6 +32,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use crate::config::LoreSettings;
+
 pub use content::Text;
 pub(crate) use database::{Reader, file_name, hex};
 pub use database::{Records, Store, hash};
@@ -149,11 +151,6 @@ pub struct Participants {
 pub struct ParticipantSelection {
     pub preset: String,
     pub overrides: Overrides,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-pub struct LoreSettings {
-    pub books: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
