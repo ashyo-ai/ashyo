@@ -2,6 +2,7 @@ use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::{self, Runtime};
 use ashyo::view::{
     Control, ItemValue, LibraryField, LibraryItem, LibraryKind, Number, library_kinds, lore_entry_fields,
+    tristate_options,
 };
 use ratatui::text::Line;
 use serde_json::{Value, json};
@@ -119,7 +120,8 @@ impl Content for Library {
             && let (Some(name), Some(entry)) = (&self.shown[index], self.entry)
             && let Some(value) = self.entries.get(entry)
         {
-            return entry_sections(name, entry, value);
+            let characters = self.reveal(Kind::Character).map_or(&[][..], |at| &self.names[at]);
+            return entry_sections(name, entry, value, characters);
         }
         let Some(name) = &self.shown[index] else {
             return vec![
@@ -229,23 +231,27 @@ impl Content for Library {
     }
 }
 
-fn number_field(field: Field, min: Option<Number>) -> (Field, Option<String>) {
+fn number_field(field: Field, (min, max): (Option<Number>, Option<Number>)) -> (Field, Option<String>) {
     let step = Some(Number::Integer(1));
-    (field.integer(true, min, None, step), limits(min, None, step))
+    (field.integer(true, min, max, step), limits(min, max, step))
 }
 
 fn field_rows(target: Target, field: &LibraryField<ItemValue>) -> Vec<Row> {
-    let options = match &field.value.choices {
-        None => field::choices(&field.options),
-        Some(choices) => choices.iter().map(|name| (Value::String(name.clone()), name.clone())).collect(),
+    let options = match (&field.value.choices, field.control) {
+        (Some(choices), _) => choices.iter().map(|name| (Value::String(name.clone()), name.clone())).collect(),
+        (None, Control::Tristate) => tristate_options().map(|(value, label)| (value, label.to_owned())).to_vec(),
+        (None, _) => field::choices(&field.options),
     };
     let edit = Field::new(target, field.control, field.value.value.clone()).options(options);
-    let (edit, note) = if field.control == Control::Number { number_field(edit, field.min) } else { (edit, None) };
+    let (edit, note) = match field.control {
+        Control::Number => number_field(edit, (field.min, field.max)),
+        _ => (edit, None),
+    };
     Row::field(field.label.clone(), field.value.display.clone(), edit).note_if(note).with_entries(&field.value.entries)
 }
 
-fn entry_sections(book: &str, index: usize, entry: &Value) -> Vec<Section> {
-    let fields = lore_entry_fields(entry);
+fn entry_sections(book: &str, index: usize, entry: &Value, characters: &[String]) -> Vec<Section> {
+    let fields = lore_entry_fields(entry, characters);
     let rows = fields.iter().flat_map(|field| field_rows(Target::LoreEntry(book.to_owned(), index, field.key), field));
     vec![Section::new(format!("Entry {}", index + 1), rows.collect())]
 }

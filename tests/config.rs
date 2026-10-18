@@ -786,7 +786,25 @@ fn an_entry_edit_changes_that_entry_and_refuses_a_bad_value_by_its_label() {
         refusal(&mut config, 0, json!({"position": "middle"})),
         "Position must be one of: before_char, after_char."
     );
+    assert_eq!(refusal(&mut config, 0, json!({"scan_depth": 1001})), "Scan depth must be between 0 and 1000.");
     assert_eq!(refusal(&mut config, 2, json!({"priority": 1})), "This lore book has no entry 3.");
+}
+
+#[test]
+fn an_entry_s_character_filter_changes_by_part_and_follows_a_rename_but_not_a_delete() {
+    let mut config = Config::default();
+    config.create_item(Kind::Character, None, "Aria", &Map::new()).unwrap();
+    let entries = json!([{"character_filter": {"names": ["Aria", "Assistant"]}}]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    let filter = |config: &Config| config.lore_book("World").unwrap().entries[0].character_filter.clone();
+    config.update_lore_entry("World", 0, &map(json!({"character_filter.exclude": true}))).unwrap();
+    assert_eq!((filter(&config).names, filter(&config).exclude), (vec!["Aria".into(), "Assistant".into()], true));
+    config.update_lore_entry("World", 0, &map(json!({"character_filter.names": ["Aria"]}))).unwrap();
+    assert_eq!((filter(&config).names, filter(&config).exclude), (vec!["Aria".to_owned()], true), "one part at a time");
+    config.rename_item(Kind::Character, "Aria", "Ari").unwrap();
+    assert_eq!(filter(&config).names, ["Ari"]);
+    config.delete_item(Kind::Character, "Ari").unwrap();
+    assert_eq!(filter(&config).names, ["Ari"], "a deleted character's name stays listed");
 }
 
 #[test]

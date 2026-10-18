@@ -3,7 +3,8 @@ use serde_json::Value;
 use strum::IntoStaticStr;
 use uuid::Uuid;
 
-use super::lore::{activate_lore, collect_lore_candidates};
+use super::RequestType;
+use super::lore::{Scene, activate_lore, collect_lore_candidates};
 use crate::chat::{self, Chat, Message, Result, Turn};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LoreInsertionStrategy};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role, apply_context_formatting, trim_whitespace};
@@ -47,19 +48,68 @@ impl Collector {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanSource {
+    #[strum(serialize = "the persona description")]
+    PersonaDescription,
+    #[strum(serialize = "the character description")]
+    CharacterDescription,
+    #[strum(serialize = "the character personality")]
+    CharacterPersonality,
+    #[strum(serialize = "the scenario")]
+    Scenario,
+}
+
+impl ScanSource {
+    pub fn label(self) -> &'static str {
+        self.into()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Trigger {
     #[default]
     Always,
     Constant,
+    Decorator,
     Matched {
         key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        found_in: Option<ScanSource>,
     },
     MatchedWith {
         key: String,
         secondary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        found_in: Option<ScanSource>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        secondary_found_in: Option<ScanSource>,
     },
+    MatchedEvery {
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        found_in: Option<ScanSource>,
+    },
+    MatchedNone {
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        found_in: Option<ScanSource>,
+    },
+    MatchedWithout {
+        key: String,
+        secondary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        found_in: Option<ScanSource>,
+    },
+}
+
+fn found(key: &str, found_in: Option<ScanSource>) -> String {
+    match found_in {
+        Some(source) => format!("“{key}” in {}", source.label()),
+        None => format!("“{key}”"),
+    }
 }
 
 impl Trigger {
@@ -67,8 +117,18 @@ impl Trigger {
         match self {
             Trigger::Always => "Always included".to_owned(),
             Trigger::Constant => "Constant".to_owned(),
-            Trigger::Matched { key } => format!("Matched “{key}”"),
-            Trigger::MatchedWith { key, secondary } => format!("Matched “{key}” and “{secondary}”"),
+            Trigger::Decorator => "Decorator @@activate".to_owned(),
+            Trigger::Matched { key, found_in } => format!("Matched {}", found(key, *found_in)),
+            Trigger::MatchedWith { key, secondary, found_in, secondary_found_in } => {
+                format!("Matched {} and {}", found(key, *found_in), found(secondary, *secondary_found_in))
+            }
+            Trigger::MatchedEvery { key, found_in } => {
+                format!("Matched {} and every secondary key", found(key, *found_in))
+            }
+            Trigger::MatchedNone { key, found_in } => format!("Matched {} and no secondary key", found(key, *found_in)),
+            Trigger::MatchedWithout { key, secondary, found_in } => {
+                format!("Matched {} without “{secondary}”", found(key, *found_in))
+            }
         }
     }
 }
@@ -90,16 +150,13 @@ fn text_setting(chat: &Chat, config: &Config, kind: Kind, key: &str) -> Result<S
     Ok(value.as_str().unwrap_or_default().to_owned())
 }
 
-fn collect_system_candidate(
+fn push_system_candidate(
     candidates: &mut Vec<Candidate>,
-    (template, macros): (&ContextTemplate, &Macros),
-    kind: CandidateKind,
+    (kind, collector): (CandidateKind, Collector),
     priority: i32,
-    collector: Collector,
     source_id: &str,
-    content: &str,
+    content: String,
 ) {
-    let content = apply_context_formatting(template, &macros.expand(content), false);
     if !content.is_empty() {
         candidates.push(Candidate {
             source_id: Some(source_id.to_owned()),
@@ -204,55 +261,73 @@ fn lore_sources<'a>(chat: &'a Chat, config: &'a Config) -> Result<Vec<Vec<&'a Lo
     Ok(sources)
 }
 
+const SCANNED_FIELDS: [(ScanSource, Kind, &str); 4] = [
+    (ScanSource::PersonaDescription, Kind::Persona, "description"),
+    (ScanSource::CharacterDescription, Kind::Character, "description"),
+    (ScanSource::CharacterPersonality, Kind::Character, "personality"),
+    (ScanSource::Scenario, Kind::Character, "scenario"),
+];
+
+fn scanned_fields(
+    (chat, config): (&Chat, &Config),
+    (template, macros): (&ContextTemplate, &Macros),
+) -> Result<Vec<(ScanSource, String)>> {
+    (SCANNED_FIELDS.iter())
+        .map(|&(source, kind, key)| {
+            let text = text_setting(chat, config, kind, key)?;
+            Ok((source, apply_context_formatting(template, &macros.expand(&text), false)))
+        })
+        .collect()
+}
+
 fn collect_context_row_candidates(
     candidates: &mut Vec<Candidate>,
     (chat, config): (&Chat, &Config),
     inputs: &Inputs,
-    transcript: &Transcript,
+    (transcript, request_type): (&Transcript, RequestType),
     macros: &Macros,
 ) -> Result<()> {
     let template = chat.context_template(config)?;
-    let lore = activate_lore(&lore_sources(chat, config)?, transcript, macros, &chat.state.lore);
+    let fields = scanned_fields((chat, config), (template, macros))?;
+    let field = |source: ScanSource| {
+        fields.iter().find(|(scanned, _)| *scanned == source).map(|(_, text)| text.clone()).unwrap_or_default()
+    };
+    let scene = Scene {
+        transcript,
+        macros,
+        settings: &chat.state.lore,
+        character: &chat.character(config)?.name,
+        generation: request_type.generation_type(),
+        sources: &fields,
+    };
+    let lore = activate_lore(&lore_sources(chat, config)?, &scene);
     let mut seen = Vec::new();
     for row in inputs.rows.iter().filter(|row| row.is_on()) {
         if seen.contains(&row.section) {
             continue;
         }
         seen.push(row.section);
-        let mut collect = |kind, collector, participant, key| -> Result<()> {
-            let content = text_setting(chat, config, participant, key)?;
-            let source_id = match participant {
-                Kind::Persona => &inputs.persona,
+        let mut collect = |sorts, source| {
+            let source_id = match source {
+                ScanSource::PersonaDescription => &inputs.persona,
                 _ => &inputs.character,
             };
-            let formats = (template, macros);
-            collect_system_candidate(candidates, formats, kind, CONTEXT_ROW_PRIORITY, collector, source_id, &content);
-            Ok(())
+            push_system_candidate(candidates, sorts, CONTEXT_ROW_PRIORITY, source_id, field(source));
         };
         match row.section {
             ContextSection::Persona => {
-                collect(CandidateKind::Persona, Collector::Persona, Kind::Persona, "description")?
+                collect((CandidateKind::Persona, Collector::Persona), ScanSource::PersonaDescription);
             }
             ContextSection::Character => {
-                collect(
-                    CandidateKind::CharacterDescription,
-                    Collector::CharacterDescription,
-                    Kind::Character,
-                    "description",
-                )?;
-                collect(
-                    CandidateKind::CharacterPersonality,
-                    Collector::CharacterPersonality,
-                    Kind::Character,
-                    "personality",
-                )?;
+                let description = (CandidateKind::CharacterDescription, Collector::CharacterDescription);
+                collect(description, ScanSource::CharacterDescription);
+                let personality = (CandidateKind::CharacterPersonality, Collector::CharacterPersonality);
+                collect(personality, ScanSource::CharacterPersonality);
                 let blocks = chat.setting(config, Kind::Character, "example_messages")?.value;
                 let formats = (template, macros);
                 collect_example_message_candidates(candidates, formats, &blocks, &inputs.persona, &inputs.character);
             }
-            ContextSection::Scenario => {
-                collect(CandidateKind::Scenario, Collector::Scenario, Kind::Character, "scenario")?
-            }
+            ContextSection::Scenario => collect((CandidateKind::Scenario, Collector::Scenario), ScanSource::Scenario),
             ContextSection::LoreEarly | ContextSection::LoreLate => {
                 collect_lore_candidates(candidates, (template, macros), &lore, row.section);
             }
@@ -320,15 +395,9 @@ pub(crate) fn collect_system_prompt_candidate(
     macros: &Macros,
 ) -> Result<()> {
     let system_prompt = text_setting(chat, config, Kind::SystemPrompt, "content")?;
-    collect_system_candidate(
-        candidates,
-        (chat.context_template(config)?, macros),
-        CandidateKind::SystemPrompt,
-        SYSTEM_PROMPT_PRIORITY,
-        Collector::SystemPrompt,
-        &chat.id,
-        &system_prompt,
-    );
+    let content = apply_context_formatting(chat.context_template(config)?, &macros.expand(&system_prompt), false);
+    let sorts = (CandidateKind::SystemPrompt, Collector::SystemPrompt);
+    push_system_candidate(candidates, sorts, SYSTEM_PROMPT_PRIORITY, &chat.id, content);
     Ok(())
 }
 
@@ -345,11 +414,11 @@ pub(crate) fn collect_sysgen_candidate(
 pub(crate) fn collect_fixed_candidates(
     (chat, config): (&Chat, &Config),
     inputs: &Inputs,
-    transcript: &Transcript,
+    scanned: (&Transcript, RequestType),
     macros: &Macros,
 ) -> Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
     collect_system_prompt_candidate(&mut candidates, chat, config, macros)?;
-    collect_context_row_candidates(&mut candidates, (chat, config), inputs, transcript, macros)?;
+    collect_context_row_candidates(&mut candidates, (chat, config), inputs, scanned, macros)?;
     Ok(candidates)
 }

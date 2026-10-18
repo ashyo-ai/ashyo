@@ -1,4 +1,4 @@
-use ashyo::config::{LoreEntry, LorePosition};
+use ashyo::config::{CharacterFilter, GenerationType, LoreEntry, LorePosition, SelectiveLogic};
 use ashyo::view::{ADD_LORE_BOOK, NEW_EXAMPLE};
 
 use super::*;
@@ -332,6 +332,50 @@ fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
     assert_eq!(value_of(&mut app, "Comment", 0).0, "Dragons", "the moved entry's board");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty());
+}
+
+#[test]
+fn an_entry_s_matching_rows_pick_check_and_list_its_options() {
+    let (mut app, _events) = start("lore-matching");
+    let entries = json!({"entries": [{"keys": ["mill"]}]});
+    app.runtime.save_library_object(Kind::LoreBook, None, "World", entries.as_object().unwrap()).unwrap();
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::LoreBook);
+    select_row(&mut app, "Entries", 0);
+    press(&mut app, &[KeyCode::Down]);
+    run_act(&mut app, "Edit");
+    let entry = |app: &mut App| app.runtime.config().lore_book("World").unwrap().entries[0].clone();
+    select_row(&mut app, "Selective", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    pick(&mut app, "Secondary logic", 0, "Not all secondary keys");
+    select_row(&mut app, "Match whole words", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["Default", "Yes", "No"]);
+    choose(&mut app, "No");
+    set_field(&mut app, "Scan depth", 0, "4");
+    assert_eq!(
+        with_row(&mut app, "Scan depth", 0, |row| row.note.clone()).as_deref(),
+        Some("min 0 · max 1000 · step 1")
+    );
+    select_row(&mut app, "Characters", 0);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["Aria", "Assistant"], "every character");
+    choose(&mut app, "Aria");
+    select_row(&mut app, "Exclude listed characters", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    select_row(&mut app, "Generation types", 0);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
+    let matching = LoreEntry {
+        keys: vec!["mill".to_owned()],
+        selective: true,
+        selective_logic: SelectiveLogic::NotAll,
+        match_whole_words: Some(false),
+        scan_depth: Some(4),
+        character_filter: CharacterFilter { names: vec!["Aria".to_owned()], exclude: true },
+        triggers: vec![GenerationType::Send, GenerationType::Sysgen],
+        ..LoreEntry::default()
+    };
+    assert_eq!(entry(&mut app), matching);
 }
 
 #[test]

@@ -351,8 +351,10 @@ impl Config {
 
     pub fn rename_item(&mut self, kind: Kind, name: &str, new_name: &str) -> Result<String> {
         let renamed = with_items!(self, kind, &mut items => rename(items, kind, name, new_name))?;
-        if kind == Kind::LoreBook {
-            self.repoint_lore_book(name, Some(&renamed));
+        match kind {
+            Kind::LoreBook => self.repoint_lore_book(name, Some(&renamed)),
+            Kind::Character => self.repoint_character_filters(name, &renamed),
+            _ => {}
         }
         Ok(renamed)
     }

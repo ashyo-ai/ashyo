@@ -124,6 +124,24 @@ pub(super) fn grouped<F: Valued, V>(
     Ok((groups, valued))
 }
 
+pub(super) const DEFAULT: &str = "Default";
+
+const ALL_CHARACTERS: &str = "All characters";
+
+const ALL_GENERATION_TYPES: &str = "All";
+
+pub fn tristate_options() -> [(Value, &'static str); 3] {
+    [(Value::Null, DEFAULT), (Value::Bool(true), "Yes"), (Value::Bool(false), "No")]
+}
+
+fn counted(value: &Value, none: &str, one: &str, many: &str) -> String {
+    match value.as_array().map_or(0, Vec::len) {
+        0 => none.to_owned(),
+        1 => format!("1 {one}"),
+        count => format!("{count} {many}"),
+    }
+}
+
 pub fn display(value: &Value, control: Control, options: &[LabeledOption], order: &[&str]) -> String {
     let labels = || -> Vec<&str> {
         let indices = value.as_array().into_iter().flatten();
@@ -134,16 +152,21 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
             .iter()
             .find(|option| value.as_str() == Some(option.value.as_str()))
             .map_or_else(|| plain(value), |option| option.label.to_owned()),
-        (Control::TextList, _) => match value.as_array().map_or(0, Vec::len) {
-            0 => "None".to_owned(),
-            1 => "1 entry".to_owned(),
-            count => format!("{count} entries"),
-        },
-        (Control::LoreBooks, _) => match value.as_array().map_or(0, Vec::len) {
-            0 => "None".to_owned(),
-            1 => "1 book".to_owned(),
-            count => format!("{count} books"),
-        },
+        (Control::TextList, _) => counted(value, "None", "entry", "entries"),
+        (Control::LoreBooks, _) => counted(value, "None", "book", "books"),
+        (Control::Tristate, _) => (tristate_options().into_iter())
+            .find(|(option, _)| option == value)
+            .map_or_else(|| plain(value), |(_, label)| label.to_owned()),
+        (Control::Characters, _) => counted(value, ALL_CHARACTERS, "character", "characters"),
+        (Control::Checkboxes, _) => {
+            let listed = value.as_array().map_or(&[][..], Vec::as_slice);
+            let checked =
+                options.iter().filter(|option| listed.iter().any(|item| item.as_str() == Some(&option.value)));
+            match checked.map(|option| option.label).collect::<Vec<_>>() {
+                labels if labels.is_empty() => ALL_GENERATION_TYPES.to_owned(),
+                labels => labels.join(", "),
+            }
+        }
         (Control::CheckboxList, Value::Array(entries)) => {
             let enabled = entries.iter().filter(|entry| entry["enabled"] == Value::Bool(true)).count();
             format!("{enabled} of {} enabled", entries.len())

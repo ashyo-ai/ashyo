@@ -18,7 +18,9 @@ pub enum Control {
     Account,
     BannedTokens,
     Boolean,
+    Characters,
     CheckboxList,
+    Checkboxes,
     Enum,
     Json,
     Keys,
@@ -33,6 +35,7 @@ pub enum Control {
     Text,
     TextArea,
     TextList,
+    Tristate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,9 +157,18 @@ impl<T: Shape> Shape for Option<T> {
     }
 }
 
+impl<T: Shape> Shape for Vec<T> {
+    fn options() -> Vec<LabeledOption> {
+        T::options()
+    }
+}
+
 impl Shape for bool {}
 impl Shape for String {}
-impl<T> Shape for Vec<T> {}
+impl Shape for ContextRow {}
+impl Shape for Greeting {}
+impl Shape for LoreEntry {}
+impl Shape for CharacterFilter {}
 impl<K, V> Shape for BTreeMap<K, V> {}
 impl Shape for ProviderKey {}
 impl Shape for Protocol {}
@@ -192,6 +204,8 @@ choices! {
     ChatSortBy,
     LorePosition,
     LoreInsertionStrategy,
+    SelectiveLogic,
+    GenerationType,
 }
 
 pub(crate) const fn bound(integer: bool, value: f64) -> Number {

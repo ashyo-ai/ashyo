@@ -231,3 +231,163 @@ fn the_insertion_strategy_merges_the_chat_s_list_after_before_or_among_the_chara
     let evenly = ["Persona.", "Character high.", "Chat high.", "Chat.", "Character."];
     assert_eq!(merged("evenly"), evenly, "one order, ties keeping the chat's list first as SillyTavern does");
 }
+
+#[test]
+fn secondary_keys_combine_by_the_entry_s_logic() {
+    let selective = |logic: &str, secondary: &[&str], content: &str| {
+        json!({"keys": ["mill"], "selective": true, "selective_logic": logic, "secondary_keys": secondary,
+               "content": content})
+    };
+    let entries = json!([
+        selective("and_all", &["river", "road"], "All."),
+        selective("and_all", &["river", "dragon"], "All missed."),
+        selective("not_any", &["dragon", "wolf"], "None."),
+        selective("not_any", &["dragon", "river"], "None missed."),
+        selective("not_all", &["river", "dragon", "wolf"], "Not all."),
+        selective("not_all", &["river", "road"], "Not all missed."),
+        {"keys": ["mill"], "selective_logic": "not_any", "secondary_keys": ["river"], "content": "Not selective."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "The old mill stands by the river road.");
+    let fired = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    assert_eq!(
+        lore(&full_snapshot(&chat, &config, RequestType::Completion, None)),
+        [
+            fired("All.", "Matched “mill” and every secondary key"),
+            fired("None.", "Matched “mill” and no secondary key"),
+            fired("Not all.", "Matched “mill” without “dragon”"),
+            fired("Not selective.", "Matched “mill”"),
+        ],
+        "not all names the first secondary key that failed"
+    );
+}
+
+#[test]
+fn an_entry_s_depth_case_and_whole_word_switches_override_the_chat_s() {
+    let entries = json!([
+        keyed("Chat's depth.", &["dragon"]),
+        {"keys": ["dragon"], "scan_depth": 3, "content": "Own depth."},
+        {"keys": ["tower"], "scan_depth": 0, "content": "No messages."},
+        keyed("Chat's case.", &["tower"]),
+        {"keys": ["tower"], "case_sensitive": false, "content": "Never case-sensitive."},
+        keyed("Chat's words.", &["tow"]),
+        {"keys": ["tow"], "match_whole_words": true, "content": "Always whole words."},
+        {"keys": ["/Tow/"], "match_whole_words": true, "content": "A pattern inside a word."},
+        {"keys": ["/tower/"], "case_sensitive": false, "content": "A pattern's own case."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "A dragon circles.");
+    add_model_turn(&mut chat, "It lands.");
+    add_user_turn(&mut chat, "Then the Tower?");
+    let completion = RequestType::Completion;
+    let both = ["Own depth.", "Never case-sensitive.", "A pattern inside a word."];
+    let defaults = ["Own depth.", "Chat's case.", "Never case-sensitive.", "A pattern inside a word."];
+    assert_eq!(fired(&chat, &config, completion, None), defaults, "Default reads the chat's settings");
+    set_lore(&mut chat, &mut config, json!({"lore_case_sensitive": true}));
+    assert_eq!(fired(&chat, &config, completion, None), both);
+    set_lore(&mut chat, &mut config, json!({"lore_case_sensitive": false, "lore_match_whole_words": false}));
+    let parts = ["Own depth.", "Chat's case.", "Never case-sensitive.", "Chat's words.", "A pattern inside a word."];
+    assert_eq!(fired(&chat, &config, completion, None), parts);
+}
+
+#[test]
+fn an_entry_fires_only_for_its_characters_and_generation_types() {
+    let filtered = |names: &[&str], exclude: bool, content: &str| json!({"constant": true, "character_filter": {"names": names, "exclude": exclude}, "content": content});
+    let entries = json!([
+        filtered(&["Bram", "Assistant"], false, "Listed."),
+        filtered(&["Assistant"], true, "Excluded."),
+        filtered(&["Bram"], false, "Someone else's."),
+        filtered(&["Bram"], true, "Not someone else's."),
+        filtered(&[], true, "Every character."),
+        {"constant": true, "triggers": ["swipe", "sysgen"], "content": "Swipes and /sysgen."},
+        {"constant": true, "triggers": ["continue"], "content": "Continues."},
+        {"constant": true, "triggers": ["send"], "content": "Sends."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Hello.");
+    let shared = ["Listed.", "Not someone else's.", "Every character."];
+    let kinds = [
+        (RequestType::Completion, "Sends."),
+        (RequestType::CompletionSwipe, "Swipes and /sysgen."),
+        (RequestType::CompletionContinue, "Continues."),
+        (RequestType::Sysgen, "Swipes and /sysgen."),
+    ];
+    for (request_type, own) in kinds {
+        assert_eq!(fired(&chat, &config, request_type, None), [&shared[..], &[own]].concat(), "{request_type:?}");
+    }
+}
+
+#[test]
+fn an_entry_matches_the_fields_it_names_as_the_prompt_carries_them() {
+    let entries = json!([
+        {"keys": ["User keeps"], "match_scenario": true, "content": "Scenario."},
+        keyed("Messages only.", &["User keeps"]),
+        {"keys": ["gull"], "match_character_personality": true, "content": "Personality."},
+        {"keys": ["keeper"], "match_persona_description": true, "content": "Persona."},
+        {"keys": ["beacon"], "match_character_description": true, "content": "Description."},
+        {"keys": ["/turns[\\s\\S]*beacon/"], "match_character_description": true, "content": "Across."},
+        {"keys": ["/^The beacon/m"], "match_character_description": true, "content": "Not at a field's start."},
+        {"keys": ["tide"], "match_scenario": true, "content": "Both."},
+        {"keys": ["tide"], "selective": true, "secondary_keys": ["gull"], "match_character_personality": true,
+         "content": "Secondary."},
+        {"keys": ["User keeps"], "match_scenario": true, "scan_depth": 0, "content": "Depth 0."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    let character = map(json!({"scenario": "{{user}} keeps the light at high tide.", "personality": "A gull.",
+                                "description": "The beacon."}));
+    let persona = map(json!({"description": "A keeper."}));
+    let patch = settings_patch!(character_overrides: character, persona_overrides: persona);
+    chat.update_settings(&mut config, &patch).unwrap();
+    add_user_turn(&mut chat, "The tide turns.");
+    let fired = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    assert_eq!(
+        lore(&full_snapshot(&chat, &config, RequestType::Completion, None)),
+        [
+            fired("Scenario.", "Matched “User keeps” in the scenario"),
+            fired("Personality.", "Matched “gull” in the character personality"),
+            fired("Persona.", "Matched “keeper” in the persona description"),
+            fired("Description.", "Matched “beacon” in the character description"),
+            fired("Across.", "Matched “/turns[\\s\\S]*beacon/”"),
+            fired("Both.", "Matched “tide”"),
+            fired("Secondary.", "Matched “tide” and “gull” in the character personality"),
+        ],
+        "the chat's overrides with macros expanded, joined after the messages as SillyTavern joins them; a match \
+         starting in the messages names no field; depth 0 scans none"
+    );
+}
+
+#[test]
+fn leading_decorators_activate_or_suppress_an_entry_and_never_render() {
+    let entries = json!([
+        keyed("@@activate\nActivated.", &["absent"]),
+        {"constant": true, "content": "@@dont_activate\nNever constant."},
+        keyed("@@dont_activate\nNot by keys.", &["mill"]),
+        keyed("@@activate\n@@dont_activate\nActivate first.", &["absent"]),
+        keyed("@@unknown\n@@@activate\nA stand-in.", &["absent"]),
+        keyed("@@@activate\nNo stand-in without an unknown line.", &["absent"]),
+        {"constant": true, "content": "@@@activate\n@@note\nStripped."},
+        {"constant": true, "content": " @@dont_activate\nNot leading."},
+        {"enabled": false, "content": "@@activate\nDisabled."},
+        {"triggers": ["swipe"], "content": "@@activate\nFiltered."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "The mill.");
+    let fired = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    assert_eq!(
+        lore(&full_snapshot(&chat, &config, RequestType::Completion, None)),
+        [
+            fired("Activated.", "Decorator @@activate"),
+            fired("Activate first.", "Decorator @@activate"),
+            fired("A stand-in.", "Decorator @@activate"),
+            fired("Stripped.", "Constant"),
+            fired(" @@dont_activate\nNot leading.", "Constant"),
+        ]
+    );
+    let stored = &config.lore_book("World").unwrap().entries[0].content;
+    assert_eq!(stored, "@@activate\nActivated.", "the decorators stay in the stored content");
+}

@@ -250,7 +250,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
         secondary_keys: strings(&["snow"]),
         selective: true,
         constant: true,
-        case_sensitive: true,
+        case_sensitive: Some(true),
         enabled: false,
         priority: Some(3),
         ..entry(&["pass", "ridge"], 10, LorePosition::BeforeChar, "Snow closes the pass.\nAlways.")

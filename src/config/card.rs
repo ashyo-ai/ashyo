@@ -174,7 +174,7 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         "secondary_keys": texts(entry, "secondary_keys"),
         "selective": flag(entry, "selective", false),
         "constant": flag(entry, "constant", false),
-        "case_sensitive": flag(entry, "case_sensitive", false),
+        "case_sensitive": entry.get("case_sensitive").and_then(Value::as_bool),
         "enabled": flag(entry, "enabled", true),
         "insertion_order": number(entry.get("insertion_order")).unwrap_or(100),
         "priority": number(entry.get("priority")),

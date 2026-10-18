@@ -511,7 +511,22 @@ fn name_spans(row: &Row, name: String) -> Vec<Span<'static>> {
 }
 
 fn lists(control: Control) -> bool {
-    matches!(control, Control::CheckboxList | Control::TextList | Control::LoreBooks)
+    matches!(control, Control::CheckboxList | Control::Checkboxes | Control::TextList) || adds_names(control)
+}
+
+fn adds_names(control: Control) -> bool {
+    matches!(control, Control::LoreBooks | Control::Characters)
+}
+
+fn toggle(field: &Field, index: usize) -> Option<Action> {
+    let (toggled, _) = field.options.get(index)?;
+    let listed = field.value.as_array().map_or(&[][..], Vec::as_slice);
+    let checked = (field.options.iter())
+        .map(|(option, _)| option)
+        .filter(|&option| listed.contains(option) != (option == toggled))
+        .cloned()
+        .collect();
+    Some(Action::Set(field.target.clone(), Value::Array(checked)))
 }
 
 fn put(item: &mut Value, key: &str, text: String) {
@@ -978,7 +993,10 @@ impl Board {
         let Some((entry, field)) = self.entry() else {
             return Command::None;
         };
-        if field.control == Control::LoreBooks {
+        if field.control == Control::Checkboxes {
+            return entry.index.and_then(|index| toggle(field, index)).map_or(Command::None, Command::Do);
+        }
+        if adds_names(field.control) {
             self.mode = match entry.index {
                 Some(_) => self.menu(0),
                 None => Mode::List(List::adding(field.clone(), field.options.clone())),

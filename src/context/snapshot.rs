@@ -3,7 +3,7 @@ use strum::IntoStaticStr;
 use uuid::Uuid;
 
 use crate::chat::{Chat, Result, Timestamp};
-use crate::config::Config;
+use crate::config::{Config, GenerationType};
 use crate::prompt::{Candidate, Inputs, Macros, Role};
 
 use super::{Budget, Estimate, EvictionRun, Transcript, collect_fixed_candidates};
@@ -24,6 +24,15 @@ pub enum RequestType {
 impl RequestType {
     pub fn label(self) -> &'static str {
         self.into()
+    }
+
+    pub fn generation_type(self) -> GenerationType {
+        match self {
+            RequestType::Completion => GenerationType::Send,
+            RequestType::CompletionSwipe => GenerationType::Swipe,
+            RequestType::CompletionContinue => GenerationType::Continue,
+            RequestType::Sysgen => GenerationType::Sysgen,
+        }
     }
 
     pub fn speaker(self) -> Option<Role> {
@@ -81,7 +90,7 @@ impl Snapshot {
         skipped_turn: Option<Uuid>,
     ) -> Result<Snapshot> {
         inputs.expand_row_prefixes(macros);
-        let candidates = collect_fixed_candidates((chat, config), &inputs, transcript, macros)?;
+        let candidates = collect_fixed_candidates((chat, config), &inputs, (transcript, request_type), macros)?;
         Ok(Snapshot::from_plan(Plan::new(candidates), inputs, budget, request_type, skipped_turn))
     }
 

@@ -4,10 +4,10 @@ use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
-    ADD_LORE_BOOK, ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue,
-    LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, LoreField,
-    NEW_ENTRY, NEW_EXAMPLE, NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView,
-    appearance_fields, display, library_kinds, lore_entry_fields,
+    ADD_CHARACTER, ADD_LORE_BOOK, ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group,
+    ItemValue, LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry,
+    LoreField, NEW_ENTRY, NEW_EXAMPLE, NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption,
+    TurnView, appearance_fields, display, library_kinds, lore_entry_fields,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -209,7 +209,7 @@ fn every_control_displays_a_value_as_its_one_text() {
     let names = [LabeledOption { value: "always".to_owned(), label: "Always" }];
     let order = ["Top K", "Top A", "Temperature"];
     let rows = json!([{"section": "persona", "enabled": true}, {"section": "character", "enabled": false}]);
-    let cases: [(Control, Value, &str); 28] = [
+    let cases: [(Control, Value, &str); 32] = [
         (Enum, json!("always"), "Always"),
         (Enum, json!("never"), "never"),
         (Boolean, json!(false), "[ ]"),
@@ -238,6 +238,10 @@ fn every_control_displays_a_value_as_its_one_text() {
         (Json, json!([[1, -1]]), "1, -1"),
         (Json, json!({"1": -1}), "{\"1\":-1}"),
         (Login, json!("logged_in"), "logged_in"),
+        (Tristate, json!(true), "Yes"),
+        (Tristate, json!(false), "No"),
+        (Characters, json!(["Aria"]), "1 character"),
+        (Characters, json!(["Aria", "Bram"]), "2 characters"),
     ];
     for (control, value, shown) in cases {
         assert_eq!(display(&value, control, &names, &order), shown, "{control:?} {value}");
@@ -341,31 +345,70 @@ fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
         [(Some(0), "[x]", "The mill", first), (Some(1), "[ ]", "road, /x,y/", last), (None, "", NEW_ENTRY, &[][..])],
         "the comment, or the keys when there is none"
     );
-    let entry = lore_entry_fields(&list.value.value[1]);
-    let labels: Vec<(&str, Control)> = entry.iter().map(|field| (field.label.as_str(), field.control)).collect();
+    let entry = lore_entry_fields(&list.value.value[1], &[]);
+    let rows: Vec<(&str, Control, &str)> =
+        entry.iter().map(|field| (field.label.as_str(), field.control, field.value.display.as_str())).collect();
     assert_eq!(
-        labels,
+        rows,
         [
-            ("Comment", Control::Text),
-            ("Keys", Control::Keys),
-            ("Secondary keys", Control::Keys),
-            ("Selective", Control::Boolean),
-            ("Constant", Control::Boolean),
-            ("Case-sensitive", Control::Boolean),
-            ("Enabled", Control::Boolean),
-            ("Insertion order", Control::Number),
-            ("Priority", Control::Number),
-            ("Position", Control::Enum),
-            ("Content", Control::TextArea),
-        ]
-    );
-    let shown: Vec<&str> = entry.iter().map(|field| field.value.display.as_str()).collect();
-    assert_eq!(
-        shown,
-        ["None", "road, /x,y/", "None", "[ ]", "[ ]", "[ ]", "[ ]", "100", "None", "Before character", "None"]
+            ("Comment", Control::Text, "None"),
+            ("Keys", Control::Keys, "road, /x,y/"),
+            ("Secondary keys", Control::Keys, "None"),
+            ("Selective", Control::Boolean, "[ ]"),
+            ("Constant", Control::Boolean, "[ ]"),
+            ("Enabled", Control::Boolean, "[ ]"),
+            ("Insertion order", Control::Number, "100"),
+            ("Priority", Control::Number, "None"),
+            ("Position", Control::Enum, "Before character"),
+            ("Scan depth", Control::Number, "Default"),
+            ("Case-sensitive", Control::Tristate, "Default"),
+            ("Match whole words", Control::Tristate, "Default"),
+            ("Group scoring", Control::Tristate, "Default"),
+            ("Match character description", Control::Boolean, "[ ]"),
+            ("Match character personality", Control::Boolean, "[ ]"),
+            ("Match scenario", Control::Boolean, "[ ]"),
+            ("Match persona description", Control::Boolean, "[ ]"),
+            ("Characters", Control::Characters, "All characters"),
+            ("Exclude listed characters", Control::Boolean, "[ ]"),
+            ("Generation types", Control::Checkboxes, "All"),
+            ("Automation ID", Control::Text, "None"),
+            ("Content", Control::TextArea, "None"),
+        ],
+        "secondary logic shows only while selective is on"
     );
     let options: Vec<&str> = find(&entry, "position").options.iter().map(|option| option.label).collect();
     assert_eq!(options, ["Before character", "After character"]);
+}
+
+#[test]
+fn an_entry_s_matching_options_read_as_their_board_rows() {
+    use EntryAction::Remove;
+    let value = json!({
+        "selective": true, "selective_logic": "not_all", "scan_depth": 4, "case_sensitive": false,
+        "match_whole_words": true, "character_filter": {"names": ["Aria"], "exclude": true},
+        "triggers": ["sysgen", "send"]
+    });
+    let entry = lore_entry_fields(&value, &["Aria".to_owned(), "Bram".to_owned()]);
+    let shown = |key: &str| find(&entry, key).value.display.clone();
+    let logic = find(&entry, "selective_logic");
+    assert_eq!(
+        (logic.label.as_str(), shown("selective_logic")),
+        ("Secondary logic", "Not all secondary keys".to_owned())
+    );
+    let labels: Vec<&str> = logic.options.iter().map(|option| option.label).collect();
+    assert_eq!(labels, ["Any secondary key", "All secondary keys", "No secondary key", "Not all secondary keys"]);
+    let names = find(&entry, "character_filter.names");
+    assert_eq!(names.value.value, json!(["Aria"]));
+    let rows: Vec<(Option<usize>, &str, &str, &[EntryAction])> = (names.value.entries.iter())
+        .map(|row| (row.index, row.text.as_str(), row.title.as_str(), row.actions.as_slice()))
+        .collect();
+    assert_eq!(rows, [(Some(0), "Aria", "Character 1", &[Remove][..]), (None, ADD_CHARACTER, "Character 2", &[])]);
+    assert_eq!(shown("character_filter.exclude"), "[x]");
+    let kinds = find(&entry, "triggers");
+    assert_eq!(kinds.value.display, "Send, /sysgen", "in the options' order");
+    let boxes: Vec<(&str, &str)> =
+        kinds.value.entries.iter().map(|row| (row.checkbox.as_str(), row.text.as_str())).collect();
+    assert_eq!(boxes, [("[x]", "Send"), ("[ ]", "Swipe"), ("[ ]", "Continue"), ("[x]", "/sysgen")]);
 }
 
 #[test]
@@ -619,6 +662,7 @@ fn chat_settings_list_the_choices() {
             chat_only: false,
             options: Vec::new(),
             min: None,
+            max: None,
             value: ItemValue { value: json!(""), display: "None".to_owned(), entries: Vec::new(), choices: None },
         }
     );

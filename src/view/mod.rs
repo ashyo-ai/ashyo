@@ -12,9 +12,9 @@ pub use chat::{
     BranchView, ChatView, ContextUsage, GreetingChange, LoadView, Loading, TreeLink, TreeTurnView, TreeView, TurnView,
 };
 pub use connection::{ChatValue, ConnectionField, ConnectionFields, LibraryValue};
-pub use field::{Control, EntryAction, Group, LabeledOption, ListEntry, NamedOption, display};
+pub use field::{Control, EntryAction, Group, LabeledOption, ListEntry, NamedOption, display, tristate_options};
 pub use library::{
-    ADD_LORE_BOOK, ItemValue, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibraryKind,
+    ADD_CHARACTER, ADD_LORE_BOOK, ItemValue, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibraryKind,
     LibrarySamplers, NEW_ENTRY, NEW_EXAMPLE, library_kinds, lore_entry_fields,
 };
 pub use sampler::{SamplerChatValue, SamplerField, SamplerFields, SamplerLibraryValue, UNSET};

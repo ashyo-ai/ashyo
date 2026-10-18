@@ -830,6 +830,42 @@ pub enum LorePosition {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
+pub enum SelectiveLogic {
+    #[strum(serialize = "Any secondary key")]
+    AndAny,
+    #[strum(serialize = "All secondary keys")]
+    AndAll,
+    #[strum(serialize = "No secondary key")]
+    NotAny,
+    #[strum(serialize = "Not all secondary keys")]
+    NotAll,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerationType {
+    Send,
+    Swipe,
+    Continue,
+    #[strum(serialize = "/sysgen")]
+    Sysgen,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CharacterFilter {
+    pub names: Vec<String>,
+    pub exclude: bool,
+}
+
+impl CharacterFilter {
+    pub fn admits(&self, character: &str) -> bool {
+        self.names.is_empty() || self.names.iter().any(|name| name == character) != self.exclude
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
 pub enum LoreInsertionStrategy {
     #[strum(serialize = "Character lore first")]
     CharacterFirst,
@@ -847,12 +883,23 @@ fields! {
             keys: Vec<String> => Keys,
             secondary_keys: Vec<String> => Keys,
             selective: bool => Boolean,
+            selective_logic: SelectiveLogic => Enum "Secondary logic",
             constant: bool => Boolean,
-            case_sensitive: bool => Boolean "Case-sensitive",
             enabled: bool => Boolean,
             insertion_order: i64 => Number,
             priority: Option<i64> => Number,
             position: LorePosition => Enum,
+            scan_depth: Option<i64> => Number(0..=1000),
+            case_sensitive: Option<bool> => Tristate "Case-sensitive",
+            match_whole_words: Option<bool> => Tristate,
+            use_group_scoring: Option<bool> => Tristate "Group scoring",
+            match_character_description: bool => Boolean,
+            match_character_personality: bool => Boolean,
+            match_scenario: bool => Boolean,
+            match_persona_description: bool => Boolean,
+            character_filter: CharacterFilter => Characters "Characters",
+            triggers: Vec<GenerationType> => Checkboxes "Generation types",
+            automation_id: String => Text "Automation ID",
             content: String => TextArea,
         }
     }
@@ -865,12 +912,23 @@ impl Default for LoreEntry {
             keys: Vec::new(),
             secondary_keys: Vec::new(),
             selective: false,
+            selective_logic: SelectiveLogic::AndAny,
             constant: false,
-            case_sensitive: false,
             enabled: true,
             insertion_order: 100,
             priority: None,
             position: LorePosition::BeforeChar,
+            scan_depth: None,
+            case_sensitive: None,
+            match_whole_words: None,
+            use_group_scoring: None,
+            match_character_description: false,
+            match_character_personality: false,
+            match_scenario: false,
+            match_persona_description: false,
+            character_filter: CharacterFilter::default(),
+            triggers: Vec::new(),
+            automation_id: String::new(),
             content: String::new(),
         }
     }

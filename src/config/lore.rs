@@ -69,6 +69,22 @@ pub(crate) fn repoint(books: &mut Vec<String>, name: &str, to: Option<&str>) {
     }
 }
 
+fn nest_parts(entry: &Map<String, Value>, values: &Map<String, Value>) -> Map<String, Value> {
+    let mut nested = Map::new();
+    for (key, value) in values {
+        let part = key.split_once('.').filter(|(field, _)| entry.get(*field).is_some_and(Value::is_object));
+        let Some((field, part)) = part else {
+            nested.insert(key.clone(), value.clone());
+            continue;
+        };
+        let object = nested.entry(field).or_insert_with(|| entry[field].clone());
+        if let Value::Object(object) = object {
+            object.insert(part.to_owned(), value.clone());
+        }
+    }
+    nested
+}
+
 pub fn join_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> String {
     keys.into_iter().collect::<Vec<_>>().join(", ")
 }
@@ -98,12 +114,19 @@ impl Config {
         }
     }
 
+    pub(super) fn repoint_character_filters(&mut self, name: &str, to: &str) {
+        for entry in self.lore_books.iter_mut().flat_map(|book| &mut book.entries) {
+            repoint(&mut entry.character_filter.names, name, Some(to));
+        }
+    }
+
     pub fn update_lore_entry(&mut self, book: &str, index: usize, values: &Map<String, Value>) -> Result<()> {
         let at = index_of(&self.lore_books, Kind::LoreBook, book)?;
         let entries = &self.lore_books[at].entries;
         let mut entry = entries.get(index).map(fields).ok_or(Error::UnknownLoreEntry { index })?;
         let path = format!("{}[{at}].entries[{index}]", Kind::LoreBook.path());
-        entry.extend(decode_values(entries, Kind::LoreBook, values, &path)?);
+        let values = nest_parts(&entry, values);
+        entry.extend(decode_values(entries, Kind::LoreBook, &values, &path)?);
         let entry = node::load_fields::<LoreEntry>(&entry, None, &path)?;
         self.lore_books[at].entries[index] = entry;
         Ok(())
