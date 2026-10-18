@@ -176,15 +176,11 @@ impl Surface {
 
     #[cfg(test)]
     pub fn popup(&self) -> Option<&super::popup::Popup> {
-        use super::files::Asking;
         match self {
             Surface::Board(board) => board.popup(),
             Surface::Picker(picker) => picker.popup(),
             Surface::Tree(tree) => tree.popup(),
-            Surface::Files(files) => match &files.asking {
-                Some(Asking::Name(popup) | Asking::Replace(popup, _)) => Some(popup),
-                None => None,
-            },
+            Surface::Files(files) => files.asking.as_ref().map(super::files::Asking::popup),
             _ => None,
         }
     }
@@ -354,6 +350,13 @@ impl Surface {
     pub fn save(&mut self, runtime: &Runtime, path: PathBuf, replace: bool) -> Option<(u64, runtime::Result<()>)> {
         match self {
             Surface::Files(files) => Some(files.save(runtime, path, replace)),
+            _ => None,
+        }
+    }
+
+    pub fn import(&mut self, runtime: &Runtime, stem: &str, body: &[u8], keep_scripts: bool) -> Option<Answered> {
+        match self {
+            Surface::Files(files) => Some(files.import(runtime, stem, body, keep_scripts)),
             _ => None,
         }
     }

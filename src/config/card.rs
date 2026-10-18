@@ -1,10 +1,12 @@
 use serde_json::{Map, Value, json};
 
 use super::item::free_name;
-use super::node::DISPLAY_NAME;
+use super::node::{DISPLAY_NAME, fields};
+use super::regex::card_scripts;
 use super::world_info::{Dropped, book_entries, card_source, notice};
-use super::{Config, Error, ImportedItem, Kind, LORE_BOOKS, Result};
-use crate::text::{example_blocks, trim_whitespace};
+use super::{Config, Error, ImportedItem, Kind, LORE_BOOKS, REGEX_SCRIPTS, RegexScript, Result};
+use crate::rules::check_pattern;
+use crate::text::{example_blocks, series, trim_whitespace};
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
@@ -143,7 +145,12 @@ fn lore_book(
     Some((name, Map::from_iter([("entries".to_owned(), Value::Array(entries))])))
 }
 
-type Card = (String, Map<String, Value>, Option<(String, Map<String, Value>)>);
+struct Card {
+    name: String,
+    values: Map<String, Value>,
+    book: Option<(String, Map<String, Value>)>,
+    scripts: Vec<RegexScript>,
+}
 
 fn read_card(body: &[u8], dropped: &mut Dropped) -> Result<Card> {
     let text = resolve_payload(body)?;
@@ -167,13 +174,34 @@ fn read_card(body: &[u8], dropped: &mut Dropped) -> Result<Card> {
     values.insert("example_messages".to_owned(), Value::Array(examples));
     values.insert("greetings".to_owned(), Value::Array(greetings(content)));
     let book = lore_book(content, &name, dropped);
-    Ok((name, values, book))
+    let scripts = card_scripts(content, &name);
+    Ok(Card { name, values, book, scripts })
+}
+
+pub(super) fn script_names(body: &[u8]) -> Vec<String> {
+    let scripts = read_card(body, &mut Dropped::default()).map(|card| card.scripts).unwrap_or_default();
+    scripts.into_iter().map(|script| script.name).collect()
 }
 
 impl Config {
-    pub fn import_character_card(&mut self, body: &[u8]) -> Result<ImportedItem> {
+    fn import_card_scripts(&mut self, scripts: Vec<RegexScript>) -> Result<(Vec<Value>, Vec<String>)> {
+        let (mut kept, mut left_out) = (Vec::new(), Vec::new());
+        for script in scripts {
+            if script.applies_to.is_empty() || check_pattern(&script).is_err() {
+                left_out.push(script.name);
+                continue;
+            }
+            let free = free_name(&self.regex_scripts, &script.name);
+            let mut values = fields(&script);
+            values.shift_remove("name");
+            kept.push(Value::String(self.create_item(Kind::RegexScript, None, &free, &values)?));
+        }
+        Ok((kept, left_out))
+    }
+
+    pub fn import_character_card(&mut self, body: &[u8], keep_scripts: bool) -> Result<ImportedItem> {
         let mut dropped = Dropped::default();
-        let (name, mut values, book) = read_card(body, &mut dropped)?;
+        let Card { name, mut values, book, scripts } = read_card(body, &mut dropped)?;
         values.insert(DISPLAY_NAME.to_owned(), Value::String(name.clone()));
         let books = match book {
             Some((book, book_values)) => {
@@ -183,9 +211,14 @@ impl Config {
             None => Vec::new(),
         };
         values.insert(LORE_BOOKS.to_owned(), Value::Array(books));
+        let (kept, left_out) = if keep_scripts { self.import_card_scripts(scripts)? } else { Default::default() };
+        values.insert(REGEX_SCRIPTS.to_owned(), Value::Array(kept));
         let free = free_name(&self.characters, &name);
         let name = self.create_item(Kind::Character, None, &free, &values)?;
-        let sentences = dropped.sentences();
+        let mut sentences = dropped.sentences();
+        if !left_out.is_empty() {
+            sentences.push(format!("Left out regex scripts the card carries: {}.", series(&left_out)));
+        }
         let notice = (!sentences.is_empty()).then(|| notice(Kind::Character, &name, sentences));
         Ok(ImportedItem { kind: Kind::Character, name, notice })
     }

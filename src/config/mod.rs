@@ -24,7 +24,7 @@ use crate::chat::State;
 pub use error::{Error, Field, Result};
 pub use helpers::{request_sampler_value, sampler_active};
 pub use item::Kind;
-pub use item_file::ImportedItem;
+pub use item_file::{ImportedItem, carried_scripts};
 pub use lore::{LORE_BOOKS, join_keys, split_keys};
 pub(crate) use lore::{REGEX_FLAGS, repoint};
 pub use refusal::{Number, Refusal};

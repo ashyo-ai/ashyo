@@ -167,6 +167,7 @@ pub enum Action {
     Browse(PathBuf, bool),
     Pick(PathBuf),
     Save(PathBuf, bool),
+    ImportCard(String, Vec<u8>, bool),
     AddEntry(Target, Value),
     SendLoreEntry { book: String, index: usize, to: String, moving: bool },
     ImportTranscript,
@@ -1001,6 +1002,14 @@ impl App {
                 if let Some((request, remembered)) = saving {
                     self.pending.insert(request, Awaiting::Box);
                     remembered?;
+                }
+            }
+            Action::ImportCard(stem, body, keep_scripts) => {
+                let at = self.boxes.len().saturating_sub(1);
+                let surface = self.boxes.last_mut();
+                if let Some(answered) = surface.and_then(|surface| surface.import(&runtime, &stem, &body, keep_scripts))
+                {
+                    self.box_answered(at, answered);
                 }
             }
             Action::ImportTranscript => {

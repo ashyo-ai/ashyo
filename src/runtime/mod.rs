@@ -952,8 +952,8 @@ impl Runtime {
         Ok(label)
     }
 
-    pub fn import_item(&self, stem: &str, body: &[u8]) -> Result<ImportedItem> {
-        let imported = self.change_config(|config| config.import_item(stem, body))?;
+    pub fn import_item(&self, stem: &str, body: &[u8], keep_scripts: bool) -> Result<ImportedItem> {
+        let imported = self.change_config(|config| config.import_item(stem, body, keep_scripts))?;
         let ImportedItem { kind, name, notice } = &imported;
         match notice {
             Some(notice) => info!("Imported library item {kind:?} {name:?}: {notice}"),

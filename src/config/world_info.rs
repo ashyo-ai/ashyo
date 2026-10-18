@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use super::card::field;
 use super::item::free_name;
 use super::{Config, ImportedItem, Kind, LoreEntry, Number, Result};
-use crate::text::trim_whitespace;
+use crate::text::{series, trim_whitespace};
 
 const FILE_KEYS: [&str; 2] = ["entries", "originalData"];
 
@@ -129,13 +129,6 @@ pub(super) struct Dropped {
 
 fn entries(count: usize) -> String {
     if count == 1 { "1 entry".to_owned() } else { format!("{count} entries") }
-}
-
-fn series(parts: &[String]) -> String {
-    match parts {
-        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => parts.concat(),
-    }
 }
 
 fn counted(counts: &[(usize, &str)], phrase: impl Fn(String, &str) -> String) -> Vec<String> {

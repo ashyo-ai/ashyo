@@ -146,6 +146,36 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     assert_eq!(listing(&mut app)[0], format!("  {}", home.display()), "home when the start cannot be listed");
 }
 
+#[test]
+fn a_card_carrying_regex_scripts_asks_whether_to_keep_them_and_esc_returns_to_the_listing() {
+    let (mut app, _events) = start("file-scripts");
+    let cards = cards_in(&app, "file-scripts");
+    let scripts =
+        json!([{"scriptName": "Hide", "findRegex": "x", "placement": [2]}, {"findRegex": "y", "placement": [1]}]);
+    fs::write(cards.join("Nova.JSON"), json!({"name": "Nova", "extensions": {"regex_scripts": scripts}}).to_string())
+        .unwrap();
+    import_card(&mut app);
+    let detail = "This card carries 2 regex scripts: Hide and Nova regex 1.".to_owned();
+    let asking = (Some("Regex scripts".to_owned()), Some(detail), vec!["Leave out".to_owned(), "Keep".to_owned()]);
+    let listed = |app: &App, name| app.runtime.config().current_fields(Kind::Character, Some(name)).unwrap();
+    for (choice, name, rules) in
+        [(None, "Nova", json!([])), (Some(KeyCode::Down), "Nova (2)", json!(["Hide", "Nova regex 1"]))]
+    {
+        settle(&mut app);
+        press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+        settle(&mut app);
+        assert_eq!((asked(&app), highlighted(&app).as_deref()), (asking.clone(), Some("Leave out")));
+        press(&mut app, &[KeyCode::Esc]);
+        assert_eq!(listing(&mut app)[3], "❯ Nova.JSON", "esc returns to the listing");
+        assert!(popup(&app).is_none() && !app.runtime.config().item_exists(Kind::Character, name), "nothing imported");
+        press(&mut app, &[KeyCode::Enter]);
+        settle(&mut app);
+        press(&mut app, &choice.into_iter().chain([KeyCode::Enter]).collect::<Vec<_>>());
+        assert_eq!((shown(&mut app), &listed(&app, name)["regex_scripts"]), (name.to_owned(), &rules));
+        run_act(&mut app, "Import");
+    }
+}
+
 fn exports_in(app: &App, directory: &str) -> PathBuf {
     let exports = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui").join(directory).join("exports");
     fs::create_dir_all(exports.join("old")).unwrap();

@@ -2,8 +2,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ashyo::config::Kind;
+use ashyo::config::{Kind, carried_scripts};
 use ashyo::runtime::{self, Answer, DialogState, Runtime, Saved};
+use ashyo::text::series;
 use ashyo::transcript::{Format, Include};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -34,6 +35,8 @@ pub const NO_DOTS: &str = "A file name cannot be \".\" or \"..\".";
 const PARENT: &str = "../";
 
 const REPLACE: usize = 1;
+
+const KEEP_SCRIPTS: usize = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatExport {
@@ -97,14 +100,27 @@ fn lists(extensions: &[&str], file: &File) -> bool {
 pub enum Asking {
     Name(Popup),
     Replace(Popup, PathBuf),
+    Scripts(Popup, String, Vec<u8>),
 }
 
 impl Asking {
-    fn popup(&mut self) -> &mut Popup {
+    pub fn popup(&self) -> &Popup {
         match self {
-            Asking::Name(popup) | Asking::Replace(popup, _) => popup,
+            Asking::Name(popup) | Asking::Replace(popup, _) | Asking::Scripts(popup, ..) => popup,
         }
     }
+
+    fn popup_mut(&mut self) -> &mut Popup {
+        match self {
+            Asking::Name(popup) | Asking::Replace(popup, _) | Asking::Scripts(popup, ..) => popup,
+        }
+    }
+}
+
+fn asking_scripts(names: &[String]) -> Popup {
+    let noun = if names.len() == 1 { "script" } else { "scripts" };
+    let detail = format!("This card carries {} regex {noun}: {}.", names.len(), series(names));
+    Popup::choice("Regex scripts", Some(detail), vec!["Leave out".to_owned(), "Keep".to_owned()])
 }
 
 fn file_name(path: &Path) -> String {
@@ -245,12 +261,25 @@ impl Files {
             }
             Ok(Answer::Saved(saved)) => self.saved(saved).map_or(Answered::Kept, Answered::Exported),
             Ok(Answer::Transcribed(imported)) => imported.map_or_else(|e| self.refused(e), Answered::Transcribed),
-            Ok(Answer::Read(stem, body)) => match body.and_then(|body| runtime.import_item(&stem, &body)) {
-                Ok(imported) => Answered::Imported(imported),
+            Ok(Answer::Read(stem, body)) => match body {
+                Ok(body) => match carried_scripts(&body) {
+                    names if names.is_empty() => self.import(runtime, &stem, &body, false),
+                    names => {
+                        self.asking = Some(Asking::Scripts(asking_scripts(&names), stem, body));
+                        Answered::Kept
+                    }
+                },
                 Err(e) => self.refused(e),
             },
             Ok(_) => Answered::Kept,
             Err(e) => Answered::Failed(e),
+        }
+    }
+
+    pub fn import(&mut self, runtime: &Runtime, stem: &str, body: &[u8], keep_scripts: bool) -> Answered {
+        match runtime.import_item(stem, body, keep_scripts) {
+            Ok(imported) => Answered::Imported(imported),
+            Err(e) => self.refused(e),
         }
     }
 
@@ -397,6 +426,14 @@ impl Files {
                     Command::None
                 }
             },
+            Asking::Scripts(mut popup, stem, body) => match popup.handle_key(key) {
+                Outcome::Chose(choice) => Command::Do(Action::ImportCard(stem, body, choice == KEEP_SCRIPTS)),
+                Outcome::Back => Command::None,
+                Outcome::None | Outcome::Gave(_) => {
+                    self.asking = Some(Asking::Scripts(popup, stem, body));
+                    Command::None
+                }
+            },
         }
     }
 
@@ -466,7 +503,7 @@ impl Files {
     pub fn footer(&self) -> Footer {
         let note = self.note.as_ref().map(|note| Line::styled(note.clone(), fg(P.error)));
         let keys = match &self.asking {
-            Some(Asking::Name(popup) | Asking::Replace(popup, _)) => popup.keys(),
+            Some(asking) => asking.popup().keys(),
             None if self.pick.exports() => EXPORT_KEYS,
             None => IMPORT_KEYS,
         };
@@ -476,7 +513,7 @@ impl Files {
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let row = self.render_listing(buffer, window);
         if let Some(asking) = &mut self.asking {
-            asking.popup().draw(buffer, window, (window.x + MARKER_WIDTH, row));
+            asking.popup_mut().draw(buffer, window, (window.x + MARKER_WIDTH, row));
         }
     }
 

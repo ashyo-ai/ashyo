@@ -1,6 +1,6 @@
 use ashyo::config::{
     Character, Config, Error, GenerationType, Greeting, ImportedItem, Kind, LoreEntry, LorePosition, LoreRole,
-    SelectiveLogic,
+    PatternMacros, RegexMode, RegexScript, RegexTarget, SelectiveLogic, carried_scripts,
 };
 use ashyo::runtime::{self};
 use serde_json::{Map, Value, json};
@@ -15,12 +15,12 @@ fn character<'a>(config: &'a Config, name: &str) -> &'a Character {
 
 fn import(body: &[u8]) -> (Config, String) {
     let mut config = Config::default();
-    let name = config.import_character_card(body).unwrap().name;
+    let name = config.import_character_card(body, false).unwrap().name;
     (config, name)
 }
 
 fn import_error(body: &[u8]) -> Error {
-    Config::default().import_character_card(body).unwrap_err()
+    Config::default().import_character_card(body, false).unwrap_err()
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -228,8 +228,8 @@ fn a_nameless_card_is_an_error() {
 fn a_card_whose_name_is_taken_gets_a_suffix_and_keeps_its_display_name() {
     let (mut config, _) = import(fixture("cards/v2.json").as_bytes());
     assert_eq!(character(&config, "Nyx").display_name, "Nyx", "both names from the card");
-    assert_eq!(config.import_character_card(fixture("cards/v2.json").as_bytes()).unwrap().name, "Nyx (2)");
-    assert_eq!(config.import_character_card(fixture("cards/v2.json").as_bytes()).unwrap().name, "Nyx (3)");
+    assert_eq!(config.import_character_card(fixture("cards/v2.json").as_bytes(), false).unwrap().name, "Nyx (2)");
+    assert_eq!(config.import_character_card(fixture("cards/v2.json").as_bytes(), false).unwrap().name, "Nyx (3)");
     assert_eq!(character(&config, "Nyx (3)").display_name, "Nyx");
 }
 
@@ -315,7 +315,7 @@ fn a_card_reports_what_its_book_dropped_after_the_character() {
         {"extensions": {"vectorized": true, "match_character_depth_prompt": true, "triggers": ["impersonate"]}},
         {"extensions": {"match_creator_notes": true, "triggers": ["impersonate", "continue"]}}
     ]}});
-    let imported = Config::default().import_character_card(body.to_string().as_bytes()).unwrap();
+    let imported = Config::default().import_character_card(body.to_string().as_bytes(), false).unwrap();
     let notice = "Imported character Nyx. Dropped vectorized matching on 1 entry, Character's Note matching on 1 \
                   entry, creator's notes matching on 1 entry and impersonate triggers on 2 entries. Disabled 1 entry \
                   that fired only on impersonate.";
@@ -385,20 +385,99 @@ fn a_card_s_book_is_named_after_its_character_unless_it_has_a_name_and_takes_a_f
     config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
     config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     let empty = card(json!({"name": "Lore", "entries": [], "scan_depth": 4}));
-    assert_eq!(config.import_character_card(empty.as_bytes()).unwrap().name, "Nyx");
+    assert_eq!(config.import_character_card(empty.as_bytes(), false).unwrap().name, "Nyx");
     assert_eq!(config.item_names(Kind::LoreBook), ["World"], "a book with no entries creates no item");
     assert!(character(&config, "Nyx").lore_books.is_empty(), "nor takes the default character's books");
     for (book, name) in [(json!({"name": " ", "entries": entries}), "Nyx"), (json!({"entries": entries}), "Nyx (2)")] {
-        let imported = config.import_character_card(card(book).as_bytes()).unwrap().name;
+        let imported = config.import_character_card(card(book).as_bytes(), false).unwrap().name;
         assert_eq!(character(&config, &imported).lore_books, [name]);
     }
     assert_eq!(config.item_names(Kind::LoreBook), ["Nyx", "Nyx (2)", "World"]);
 }
 
 #[test]
+fn a_card_s_kept_regex_scripts_become_rules_its_character_lists_in_the_card_s_order() {
+    let mut config = Config::default();
+    config.create_item(Kind::RegexScript, None, "Hide", &Map::new()).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"regex_scripts": ["Hide"]}))).unwrap();
+    let scripts = json!([
+        {"id": "a1", "scriptName": " Hide ", "findRegex": r"/<b>.*\<\/b>/g", "replaceString": "x\r\ny",
+         "trimStrings": ["{{char}}", 5], "placement": [2, 6, 0, 3, 4, "1"], "disabled": true, "markdownOnly": true,
+         "promptOnly": false, "runOnEdit": true, "substituteRegex": 2, "minDepth": "1", "maxDepth": 3},
+        {"findRegex": "a", "placement": [5, 1.0], "promptOnly": true, "substituteRegex": true, "minDepth": -1,
+         "maxDepth": "x"},
+        "not a script",
+        {"scriptName": " ", "findRegex": "b", "placement": [1], "markdownOnly": true, "promptOnly": true,
+         "substituteRegex": "3"},
+        {"scriptName": "Hide", "findRegex": "c", "placement": [2]}
+    ]);
+    let body = json!({"spec": "chara_card_v2", "data": {"name": "Nyx", "extensions": {"regex_scripts": scripts}}});
+    let body = body.to_string();
+    let names = ["Hide", "Nyx regex 1", "Nyx regex 2", "Hide"];
+    assert_eq!(carried_scripts(body.as_bytes()), names, "the card's names, before its import");
+    let imported = config.import_character_card(body.as_bytes(), true).unwrap();
+    let listed = ["Hide (2)", "Nyx regex 1", "Nyx regex 2", "Hide (3)"];
+    assert_eq!((imported.notice, &character(&config, "Nyx").regex_scripts), (None, &strings(&listed)));
+    let rule = |name: &str, pattern: &str, applies_to: Vec<RegexTarget>| RegexScript {
+        name: name.to_owned(),
+        pattern: pattern.to_owned(),
+        applies_to,
+        ..RegexScript::default()
+    };
+    let hide = RegexScript {
+        enabled: false,
+        replacement: "x\ny".to_owned(),
+        trim_strings: strings(&["{{char}}"]),
+        mode: RegexMode::DisplayOnly,
+        min_depth: Some(1),
+        max_depth: Some(3),
+        run_on_edit: true,
+        macros_in_pattern: PatternMacros::Escaped,
+        ..rule("Hide (2)", r"/<b>.*\<\/b>/g", vec![RegexTarget::Replies, RegexTarget::Reasoning])
+    };
+    let lore = RegexScript {
+        mode: RegexMode::PromptOnly,
+        macros_in_pattern: PatternMacros::Raw,
+        ..rule("Nyx regex 1", "a", vec![RegexTarget::YourMessages, RegexTarget::LoreContent])
+    };
+    let both =
+        RegexScript { mode: RegexMode::DisplayAndPrompt, ..rule("Nyx regex 2", "b", vec![RegexTarget::YourMessages]) };
+    let plain = rule("Hide (3)", "c", vec![RegexTarget::Replies]);
+    for expected in [hide, lore, both, plain] {
+        assert_eq!(config.regex_script(&expected.name), Some(&expected));
+    }
+}
+
+#[test]
+fn a_card_s_regex_scripts_that_cannot_run_are_left_out_and_named_only_when_kept() {
+    let scripts = json!([
+        {"scriptName": "Broken", "findRegex": "/(/g", "placement": [2]},
+        {"scriptName": "Commands", "findRegex": "/x/", "placement": [3, 0]},
+        {"scriptName": "Fine", "findRegex": "/x/", "placement": [2]}
+    ]);
+    let body = json!({"name": "Nyx", "extensions": {"regex_scripts": scripts}}).to_string();
+    let mut config = Config::default();
+    let kept = config.import_character_card(body.as_bytes(), true).unwrap();
+    let notice = "Imported character Nyx. Left out regex scripts the card carries: Broken and Commands.";
+    assert_eq!((kept.notice.as_deref(), config.item_names(Kind::RegexScript)), (Some(notice), strings(&["Fine"])));
+    config.update_item(Kind::Character, "Assistant", &map(json!({"regex_scripts": ["Fine"]}))).unwrap();
+    let left = config.import_character_card(body.as_bytes(), false).unwrap();
+    let read = "leaving them out adds no rule, no sentence and none of the default character's rules";
+    assert_eq!((left.notice, config.item_names(Kind::RegexScript)), (None, strings(&["Fine"])), "{read}");
+    assert!(character(&config, &left.name).regex_scripts.is_empty(), "{read}");
+    for body in [
+        json!({"description": "x", "extensions": {"regex_scripts": scripts}}),
+        json!({"kind": "character", "name": "Nyx", "extensions": {"regex_scripts": scripts}}),
+    ] {
+        assert!(carried_scripts(body.to_string().as_bytes()).is_empty(), "only a card that imports carries them");
+    }
+}
+
+#[test]
 fn the_runtime_saves_an_imported_character_in_the_config() {
     let (paths, runtime) = scratch::prepared("import");
-    let imported = runtime.import_item("card", &png_card(&[("chara", fixture("cards/v2.json").as_bytes())])).unwrap();
+    let imported =
+        runtime.import_item("card", &png_card(&[("chara", fixture("cards/v2.json").as_bytes())]), false).unwrap();
     assert_eq!(imported, ImportedItem { kind: Kind::Character, name: "Nyx".to_owned(), notice: None });
     let (expected, _) = import(fixture("cards/v2.json").as_bytes());
     assert_eq!(runtime.config(), expected);
@@ -408,7 +487,7 @@ fn the_runtime_saves_an_imported_character_in_the_config() {
 #[test]
 fn a_failed_runtime_import_changes_nothing() {
     let (paths, runtime) = scratch::prepared("failed");
-    let error = runtime.import_item("card", br#"{"description":"x"}"#).unwrap_err();
+    let error = runtime.import_item("card", br#"{"description":"x"}"#, false).unwrap_err();
     assert!(matches!(error, runtime::Error::Config(Error::CardWithoutName)));
     assert_eq!(runtime.config(), Config::default());
     assert!(!paths.config_file.exists());
@@ -417,7 +496,7 @@ fn a_failed_runtime_import_changes_nothing() {
 #[test]
 fn a_library_save_round_trips_the_greetings() {
     let (paths, runtime) = scratch::prepared("save-greetings");
-    let name = runtime.import_item("v2", fixture("cards/v2.json").as_bytes()).unwrap().name;
+    let name = runtime.import_item("v2", fixture("cards/v2.json").as_bytes(), false).unwrap().name;
     let values = serde_json::json!({"greetings": ["Well met."]});
     let saved =
         runtime.save_library_object(Kind::Character, Some(&name), "Nyx 2", values.as_object().unwrap()).unwrap();

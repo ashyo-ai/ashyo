@@ -40,6 +40,13 @@ pub(crate) fn example_blocks(text: &str) -> Vec<&str> {
     }
 }
 
+pub fn series(parts: &[String]) -> String {
+    match parts {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => parts.concat(),
+    }
+}
+
 pub fn set_locale(name: Option<&str>) {
     let _ = LOCALE.set(name.and_then(|name| Locale::try_from_str(name).ok()));
 }
