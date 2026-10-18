@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
@@ -7,6 +8,7 @@ use std::time::Duration;
 
 use ashyo::chat::{Chat, Message};
 use ashyo::config::{Config, Kind, ProviderKey};
+use ashyo::context::{LoreRolls, Snapshot};
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Runtime, StreamEvent};
 use ashyo::settings_patch;
@@ -76,6 +78,22 @@ pub fn stage_context(runtime: &Runtime, values: Value) {
 
 pub fn stage_rows(runtime: &Runtime, rows: Value) {
     stage_context(runtime, json!({"rows": rows, "trim_spaces": false, "names_as_stop_strings": false}));
+}
+
+pub fn stage_rain_book(runtime: &Runtime) {
+    stage_rows(runtime, json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
+    let rain = json!([{"constant": true, "probability": 30, "content": "Rain falls."}]);
+    runtime.save_library_object(Kind::LoreBook, None, "World", &map(json!({"entries": rain}))).unwrap();
+    let books = map(json!({"lore_books": ["World"]}));
+    runtime.save_library_object(Kind::Character, Some("Assistant"), "Assistant", &books).unwrap();
+}
+
+pub fn roll_rain(snapshot: &mut Snapshot, roll: i64) {
+    snapshot.lore.rolls = LoreRolls(BTreeMap::from([(("World".to_owned(), 0), roll)]));
+}
+
+pub fn rain_trigger(snapshot: &Snapshot) -> String {
+    snapshot.plan.candidates.iter().find(|item| item.kind.is_lore()).unwrap().provenance.trigger_label()
 }
 
 pub fn stage(runtime: &Runtime, values: Value) {

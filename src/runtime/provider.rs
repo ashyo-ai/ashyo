@@ -10,8 +10,8 @@ use uuid::Uuid;
 use crate::chat::{self, Chat, Message, token_count};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
-    Calibration, Collector, Estimate, Estimator, Method, Overhead, ParityDeltas, Plan, ProviderCounts, RequestType,
-    Snapshot, collect_system_prompt_candidate, fetch_chat_connection_context_size, stamped_content_tokens,
+    Calibration, Collector, Estimate, Estimator, Method, Overhead, ParityDeltas, Plan, ProviderCounts, Replan,
+    RequestType, Snapshot, collect_system_prompt_candidate, fetch_chat_connection_context_size, stamped_content_tokens,
 };
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
 use crate::provider::{self, Adapter, Model, ModelProvider, Recovery};
@@ -175,7 +175,7 @@ impl<'a> Connection<'a> {
         request_type: RequestType,
         source_turn: Option<Uuid>,
         prompt: Option<&str>,
-        overflow_retry: bool,
+        replan: Option<Replan>,
     ) -> Result<Snapshot> {
         let parity = self.runtime.providers(|state| state.parity.clone());
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
@@ -185,7 +185,7 @@ impl<'a> Connection<'a> {
             &parity,
             request_type,
             source_turn,
-            overflow_retry,
+            replan,
         )?;
         Ok(snapshot)
     }
@@ -206,9 +206,9 @@ impl<'a> Connection<'a> {
         request_type: RequestType,
         source_turn: Option<Uuid>,
         prompt: Option<&str>,
-        overflow_retry: bool,
+        replan: Option<Replan>,
     ) -> Result<(Request, Snapshot)> {
-        let snapshot = self.freeze_prompt_snapshot(chat, request_type, source_turn, prompt, overflow_retry)?;
+        let snapshot = self.freeze_prompt_snapshot(chat, request_type, source_turn, prompt, replan)?;
         self.encode_snapshot(snapshot)
     }
 
@@ -231,8 +231,9 @@ impl<'a> Connection<'a> {
                 Ok(Some((request, retry)))
             }
             Recovery::Replan if !replanned => {
+                let replan = Some(Replan::Overflowed(snapshot));
                 let (request, mut retry) =
-                    self.build_provider_request(chat, snapshot.request_type, source_turn, prompt, true)?;
+                    self.build_provider_request(chat, snapshot.request_type, source_turn, prompt, replan)?;
                 retry.overflow_retry = Some(error.to_string());
                 retry.resent = snapshot.resent;
                 Ok(Some((request, retry)))

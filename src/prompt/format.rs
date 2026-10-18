@@ -278,6 +278,10 @@ impl Macros {
         mix(state)
     }
 
+    pub(crate) fn percent(&self) -> i64 {
+        below(self.next(), 100) as i64 + 1
+    }
+
     fn roll(&self, formula: &str) -> String {
         let digits = !formula.is_empty() && formula.bytes().all(|byte| byte.is_ascii_digit());
         let formula = if digits { format!("1d{formula}") } else { formula.to_owned() };
@@ -334,7 +338,7 @@ impl Macros {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{BTreeSet, HashSet};
 
     use super::*;
     use crate::chat::HumanMessage;
@@ -441,6 +445,13 @@ mod tests {
         let en = macros(locale!("en-US"), &history);
         assert_eq!(en.expand("{{idle_duration}} {{idleDuration}}"), "32 minutes 32 minutes");
         assert_eq!(macros(locale!("en-US"), &history[1..]).expand("{{idle_duration}}"), "just now");
+    }
+
+    #[test]
+    fn a_percent_is_a_whole_number_from_1_to_100() {
+        let en = macros(locale!("en-US"), &[]);
+        let percents: BTreeSet<i64> = (0..10_000).map(|_| en.percent()).collect();
+        assert_eq!(percents, (1..=100).collect());
     }
 
     #[test]

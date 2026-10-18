@@ -307,7 +307,7 @@ mod tests {
     use super::*;
     use crate::chat::{HumanMessage, Message, ModelMessage, SettingsPatch, Store, Turn};
     use crate::config::Config;
-    use crate::context::{EvictionPolicy, EvictionStrategy, Method, Transcript};
+    use crate::context::{EvictionPolicy, EvictionStrategy, LoreRolls, Method, Transcript};
     use crate::prompt::Macros;
 
     #[test]
@@ -326,7 +326,9 @@ mod tests {
         let transcript = Transcript::new(&chat, None, None);
         let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
         let framed = (&chat, &transcript, &macros);
-        let mut snapshot = Snapshot::frame(framed, &config, inputs, budget, RequestType::Completion, None).unwrap();
+        let rolls = LoreRolls::default();
+        let mut snapshot =
+            Snapshot::frame(framed, &config, inputs, budget, RequestType::Completion, None, rolls).unwrap();
         snapshot.plan.rejected = vec![EvictionRun::new(&[], EvictionPolicy::Budget, EvictionStrategy::Priority)];
         snapshot.measured_count = Some(Estimate::measured(42, Method::TokenCount));
         let message = ModelMessage::new(&chat, &config);

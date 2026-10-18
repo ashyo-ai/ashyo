@@ -157,7 +157,7 @@ mod tests {
     use super::*;
     use crate::chat::{HumanMessage, ModelMessage, SettingsPatch, Store};
     use crate::config::{Config, Kind, Protocol, ProviderKey};
-    use crate::context::{ParityDeltas, ProviderCounts, RequestType, Transcript};
+    use crate::context::{LoreRolls, ParityDeltas, ProviderCounts, RequestType, Transcript};
     use crate::prompt::{Inputs, Macros};
     use crate::tokenizer::Vocabularies;
 
@@ -203,7 +203,7 @@ mod tests {
                     &parity,
                     RequestType::Completion,
                     None,
-                    false,
+                    None,
                 );
                 ItemizedPrompt::new(&snapshot.unwrap(), chat, draft, &estimator)
             };
@@ -220,8 +220,9 @@ mod tests {
         let inputs = Inputs::freeze(chat, config).unwrap();
         let transcript = Transcript::new(chat, None, None);
         let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
-        let mut snapshot =
-            Snapshot::frame((chat, &transcript, &macros), config, inputs, None, request_type, None).unwrap();
+        let framed = (chat, &transcript, &macros);
+        let rolls = LoreRolls::default();
+        let mut snapshot = Snapshot::frame(framed, config, inputs, None, request_type, None, rolls).unwrap();
         let vocabularies = Vocabularies::new(PathBuf::new());
         let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
         estimator.plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();

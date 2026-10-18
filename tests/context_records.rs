@@ -6,8 +6,8 @@ use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
     Budget, Category, Collector, Estimate, EvictionPolicy, EvictionStrategy, Itemization, ItemizationStatus,
-    ItemizedPrompt, LoreBudget, Method, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType, Snapshot,
-    Transcript, Trigger, Unit, estimate_token_weight, hash_context_content, measure_token_weight,
+    ItemizedPrompt, LoreBudget, LoreRolls, Method, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType,
+    Snapshot, Transcript, Trigger, Unit, estimate_token_weight, hash_context_content, measure_token_weight,
     read_message_itemization,
 };
 use ashyo::prompt::{CandidateKind, Inputs, Macros, Placement, Role};
@@ -50,7 +50,8 @@ fn planned(
     let transcript = Transcript::new(chat, skipped_turn, None);
     let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
     let framed = (chat, &transcript, &macros);
-    let mut snapshot = Snapshot::frame(framed, config, inputs, budget, request_type, skipped_turn).unwrap();
+    let rolls = LoreRolls::default();
+    let mut snapshot = Snapshot::frame(framed, config, inputs, budget, request_type, skipped_turn, rolls).unwrap();
     estimator(provider).plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();
     snapshot
 }
@@ -1058,7 +1059,7 @@ fn provenance_labels_its_collector_and_trigger() {
     let items = itemization.prompt.unwrap().items;
     let system = &items[0].candidate.provenance;
     let transcript = &items[1].candidate.provenance;
-    assert_eq!(*system, Provenance { collector: Collector::SystemPrompt, trigger: Trigger::Always });
+    assert_eq!(*system, Provenance { collector: Collector::SystemPrompt, trigger: Trigger::Always, roll: None });
     assert_eq!(system.collector.label(), "System prompt");
     assert_eq!(system.trigger.label(), "Always included");
     assert_eq!(transcript.collector, Collector::Transcript);

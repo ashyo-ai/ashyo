@@ -450,7 +450,7 @@ impl Itemization {
                         "  {} · {} · {}",
                         item.origin(),
                         presentation.eviction.label(),
-                        item.candidate.provenance.trigger.label(),
+                        item.candidate.provenance.trigger_label(),
                     ),
                     fg(P.muted),
                 ));
@@ -551,6 +551,7 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
                 }
                 SkipReason::DelayedUntilRecursion { level: ..=1 } => "Delayed until recursion".to_owned(),
                 SkipReason::DelayedUntilRecursion { level } => format!("Delayed until recursion level {level}"),
+                SkipReason::FailedRoll(roll) => format!("Failed its roll: {}", roll.label()),
             };
             lines.push(row(&format!("  {}", entry.header()), reason));
         }

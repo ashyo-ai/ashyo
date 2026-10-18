@@ -2,7 +2,7 @@
 
 use ashyo::chat::Chat;
 use ashyo::config::Config;
-use ashyo::context::{Collector, Estimator, Plan, ProviderCounts, RequestType, Snapshot, Transcript};
+use ashyo::context::{Collector, Estimator, LoreRolls, Plan, ProviderCounts, RequestType, Snapshot, Transcript};
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, Placement, Role};
 use ashyo::provider::openrouter::{self, ModelSlugs};
 use ashyo::tokenizer::find_canonical_vocabulary;
@@ -35,7 +35,8 @@ pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, sk
     let transcript = Transcript::new(chat, skipped_turn, None);
     let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
     let framed = (chat, &transcript, &macros);
-    let mut snapshot = Snapshot::frame(framed, config, inputs, None, request_type, skipped_turn).unwrap();
+    let rolls = LoreRolls::default();
+    let mut snapshot = Snapshot::frame(framed, config, inputs, None, request_type, skipped_turn, rolls).unwrap();
     let mut candidates = snapshot.plan.candidates;
     candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
     snapshot.plan = Plan::new(candidates);

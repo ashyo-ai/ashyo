@@ -29,8 +29,8 @@ use port::closed_port;
 use scratch::runtime;
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, STUB_KEY, add_model_turn, add_turn, add_user_turn, brief_koboldcpp_chat, fixture,
-    koboldcpp_chat, live_chat, logged_in_codex_chat, loopback_openrouter_config, populate, set_connection, stage,
-    stage_context, stage_instruct, stub_openrouter_chat, wait_refreshed,
+    koboldcpp_chat, live_chat, logged_in_codex_chat, loopback_openrouter_config, populate, rain_trigger, roll_rain,
+    set_connection, stage, stage_context, stage_instruct, stage_rain_book, stub_openrouter_chat, wait_refreshed,
 };
 use transcript::{populate_long_transcript, populate_standard_transcript};
 use uuid::Uuid;
@@ -374,7 +374,7 @@ fn a_sysgen_replies_as_the_system_to_a_prompt_it_does_not_keep() {
 }
 
 #[test]
-fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_window() {
+fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_window_keeping_its_lore_rolls() {
     let runtime = runtime("preview-send");
     stage(&runtime, json!({}));
     let (port, requests) = koboldcpp_tokens(&["OK."]);
@@ -395,13 +395,16 @@ fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_wind
     let reply = tail_model_message(&runtime, &id);
     assert_eq!(itemize(&runtime, &id, reply.id).prompt.unwrap().snapshot.id, preview.prompt.snapshot.id);
 
+    stage_rain_book(&runtime);
     let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
-    let preview = runtime.inspect_chat_send(&id, "Hi.").unwrap();
+    let mut preview = runtime.inspect_chat_send(&id, "Hi.").unwrap();
     assert_eq!(preview.prompt.snapshot.budget, None);
+    roll_rain(&mut preview.prompt.snapshot, 7);
     let events = run(&runtime, runtime.prepare_preview(&id, preview.clone()).unwrap());
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
     let sent = itemize(&runtime, &id, tail_model_message(&runtime, &id).id).prompt.unwrap().snapshot;
     assert!(sent.id != preview.prompt.snapshot.id && sent.budget.is_some(), "planned again within the window");
+    assert_eq!(rain_trigger(&sent), "Constant, rolled 7 of 30%", "keeping the preview's lore rolls");
 }
 
 #[test]
@@ -1576,7 +1579,7 @@ fn a_codex_generation_streams_and_learns_from_the_usage() {
     let margin = |runtime: &Runtime| {
         let connection = runtime.connection(&id).unwrap();
         let snapshot =
-            connection.freeze_prompt_snapshot(&live_chat(runtime, &id), RequestType::Completion, None, None, false);
+            connection.freeze_prompt_snapshot(&live_chat(runtime, &id), RequestType::Completion, None, None, None);
         let snapshot = snapshot.unwrap();
         snapshot.budget.unwrap().margin
     };

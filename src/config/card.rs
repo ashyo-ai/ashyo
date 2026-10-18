@@ -174,6 +174,10 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         Some(Value::Bool(true)) => 1,
         level => number(level).filter(|&level| level > 0).unwrap_or(0),
     };
+    let probability = match flag(extensions, "useProbability", true) {
+        true => number(extensions.get("probability")).map_or(100, |percent| percent.clamp(0, 100)),
+        false => 100,
+    };
     json!({
         "comment": field(entry, "comment"),
         "keys": texts(entry, "keys"),
@@ -184,6 +188,7 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         "enabled": flag(entry, "enabled", true),
         "insertion_order": number(entry.get("insertion_order")).unwrap_or(100),
         "priority": number(entry.get("priority")),
+        "probability": probability,
         "exclude_recursion": flag(extensions, "exclude_recursion", false),
         "prevent_recursion": flag(extensions, "prevent_recursion", false),
         "delay_until_recursion": delay,

@@ -3,8 +3,8 @@ use std::sync::Arc;
 use ashyo::chat::{Chat, HumanMessage, Message, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, LoreBudget, ParityDeltas, RequestType, SkipReason, Snapshot, Transcript, Trigger, estimate_token_weight,
-    measure_token_weight,
+    Budget, LoreBudget, LoreRolls, ParityDeltas, RequestType, Roll, SkipReason, Snapshot, Transcript, Trigger,
+    estimate_token_weight, measure_token_weight,
 };
 use ashyo::prompt::{Candidate, Inputs, Macros, Role};
 use ashyo::provider::{koboldcpp, openrouter};
@@ -37,7 +37,7 @@ fn book_config(entries: Value) -> Config {
 
 fn lore(snapshot: &Snapshot) -> Vec<(String, String)> {
     let items = snapshot.plan.candidates.iter().filter(|item| item.kind.is_lore());
-    items.map(|item| (item.content.clone(), item.provenance.trigger.label())).collect()
+    items.map(|item| (item.content.clone(), item.provenance.trigger_label())).collect()
 }
 
 fn fired(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<Uuid>) -> Vec<String> {
@@ -122,7 +122,7 @@ fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
     };
     Arc::make_mut(&mut chat.turns).pop();
     let planned = estimator(&NoCounts)
-        .freeze_prompt_snapshot((&chat, Some(&draft), None), &config, &ParityDeltas::default(), completion, None, false)
+        .freeze_prompt_snapshot((&chat, Some(&draft), None), &config, &ParityDeltas::default(), completion, None, None)
         .unwrap();
     assert_eq!(lore(&planned).len(), 2, "the new user message is scanned");
 }
@@ -395,11 +395,16 @@ fn leading_decorators_activate_or_suppress_an_entry_and_never_render() {
     assert_eq!(stored, "@@activate\nActivated.", "the decorators stay in the stored content");
 }
 
-fn framed(chat: &Chat, config: &Config, budget: Option<Budget>) -> Snapshot {
+fn rolled(chat: &Chat, config: &Config, budget: Option<Budget>, rolls: LoreRolls) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
     let transcript = Transcript::new(chat, None, None);
     let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
-    Snapshot::frame((chat, &transcript, &macros), config, inputs, budget, RequestType::Completion, None).unwrap()
+    let framed = (chat, &transcript, &macros);
+    Snapshot::frame(framed, config, inputs, budget, RequestType::Completion, None, rolls).unwrap()
+}
+
+fn framed(chat: &Chat, config: &Config, budget: Option<Budget>) -> Snapshot {
+    rolled(chat, config, budget, LoreRolls::default())
 }
 
 #[test]
@@ -518,8 +523,7 @@ fn delay_levels_open_in_ascending_order_and_held_entries_that_never_fire_are_lis
     let mut scan = |values: Value| {
         set_lore(&mut chat, &mut config, values);
         let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
-        let skipped = snapshot.lore.skipped.iter().map(|skipped| (skipped.label.clone(), skipped.reason)).collect();
-        (lore(&snapshot), skipped)
+        (lore(&snapshot), skips(&snapshot))
     };
     let fired = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
     let (bell, bells) =
@@ -534,4 +538,62 @@ fn delay_levels_open_in_ascending_order_and_held_entries_that_never_fire_are_lis
     let off = scan(json!({"lore_max_recursion_steps": 0, "lore_recursive": false}));
     let held = vec![delayed("Ships", 2), delayed("Late", 3), delayed("Probe", 1)];
     assert_eq!(off, (vec![bell], held), "no recursion pass, no delayed entry");
+}
+
+fn preset(rolls: &[(usize, i64)]) -> LoreRolls {
+    LoreRolls(rolls.iter().map(|&(entry, roll)| (("World".to_owned(), entry), roll)).collect())
+}
+
+fn skips(snapshot: &Snapshot) -> Vec<(String, SkipReason)> {
+    snapshot.lore.skipped.iter().map(|skipped| (skipped.label.clone(), skipped.reason)).collect()
+}
+
+fn failed(label: &str, roll: i64, probability: i64) -> (String, SkipReason) {
+    (label.to_owned(), SkipReason::FailedRoll(Roll { roll, probability }))
+}
+
+#[test]
+fn an_entry_fires_when_its_roll_lands_at_or_under_its_trigger_percentage() {
+    let entries = json!([
+        {"comment": "Rain", "keys": ["rain"], "probability": 30, "content": "Rain falls."},
+        {"comment": "Fog", "keys": ["rain"], "probability": 30, "content": "Fog."},
+        {"comment": "Sun", "constant": true, "probability": 30, "content": "Sun."},
+        {"comment": "Never", "constant": true, "probability": 0, "content": "Never."},
+        {"constant": true, "content": "Always."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Will the rain stop?");
+    let rolls = preset(&[(0, 23), (1, 71), (2, 30), (3, 1)]);
+    let snapshot = rolled(&chat, &config, None, rolls.clone());
+    let fired = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let placed = [
+        fired("Rain falls.", "Matched “rain”, rolled 23 of 30%"),
+        fired("Sun.", "Constant, rolled 30 of 30%"),
+        fired("Always.", "Constant"),
+    ];
+    assert_eq!(lore(&snapshot), placed);
+    let once = "listed once, though the recursion pass scans its key again";
+    assert_eq!(skips(&snapshot), [failed("Fog", 71, 30), failed("Never", 1, 0)], "{once}");
+    assert_eq!(snapshot.lore.rolls, rolls, "no roll at 100%");
+}
+
+#[test]
+fn an_entry_rolls_before_the_lore_budget_and_not_once_the_budget_has_overflowed() {
+    let tokens = |text: &str| estimate_token_weight(measure_token_weight(text)).value.unwrap();
+    let (small, huge) = ("Small.", "A tower of stone stood over the long road for a thousand years.");
+    let entry = |comment: &str, probability: i64, content: &str| json!({"comment": comment, "constant": true, "probability": probability, "content": content});
+    let entries =
+        json!([entry("Big", 50, huge), entry("Small", 100, small), entry("Huge", 100, huge), entry("Late", 50, small)]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Hello.");
+    let cap = tokens(small) + 1;
+    set_lore(&mut chat, &mut config, json!({"lore_budget_cap": cap}));
+    let rolls = preset(&[(0, 90)]);
+    let snapshot = rolled(&chat, &config, Some(Budget::new(8192, 512, 0)), rolls.clone());
+    assert_eq!(lore(&snapshot), [(small.to_owned(), "Constant".to_owned())], "the failed roll spent none of it");
+    let over = |label: &str| (label.to_owned(), SkipReason::OverBudget { budget: cap });
+    assert_eq!(skips(&snapshot), [failed("Big", 90, 50), over("Huge"), over("Late")]);
+    assert_eq!(snapshot.lore.rolls, rolls, "no roll once the budget overflowed");
 }

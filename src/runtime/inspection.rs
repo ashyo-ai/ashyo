@@ -46,7 +46,7 @@ impl Connection<'_> {
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
         let planned = (&chat, draft, prompt);
         let snapshot =
-            estimator.freeze_prompt_snapshot(planned, &self.config, &parity, request_type, source_turn, false);
+            estimator.freeze_prompt_snapshot(planned, &self.config, &parity, request_type, source_turn, None);
         let itemized = snapshot.map(|snapshot| ItemizedPrompt::new(&snapshot, &chat, draft, &estimator));
         drop(chat);
         self.stamp_counted();

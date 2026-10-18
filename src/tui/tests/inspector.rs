@@ -121,10 +121,11 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert!(consecutive(&["Effective budget: 4,000", "Lore budget: 340 of 1,920", "Remaining: 2,800"]), "{screen:#?}");
     let skipped = [
         "  Lore (early) · Dragons: 120 tokens",
-        "Skipped lore entries (3)",
+        "Skipped lore entries (4)",
         "  Lore (late) · Wyverns: Over the lore budget (1,920 tokens)",
         "  Lore (late) · Bells: Delayed until recursion",
         "  Lore (late) · Ships: Delayed until recursion level 2",
+        "  Lore (late) · Fog: Failed its roll: 71 of 30%",
     ];
     assert!(consecutive(&skipped), "directly after the evicted lore rows, with no token total: {screen:#?}");
     let bar = screen.iter().find(|line| line.contains('█')).unwrap();
@@ -136,6 +137,8 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_shows(&mut app, "Context Template · Eviction: Never · Always included");
     assert_shows(&mut app, "  Be kind.");
+    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
+    assert_shows(&mut app, "Lore book “World” · Eviction: On overflow · Matched “rain”, rolled 23 of 30%");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Prompt, "esc: close".to_owned()));
     assert_shows(&mut app, "the prompt");

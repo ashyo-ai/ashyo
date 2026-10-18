@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fancy_regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use crate::config::{
 use crate::prompt::{Candidate, CandidateKind, Lore, Macros, Role, apply_context_formatting, trim_whitespace};
 
 use super::{
-    Budget, Collector, FoundIn, Provenance, ScanSource, Transcript, Trigger, estimate_token_weight,
+    Budget, Collector, FoundIn, Provenance, Roll, ScanSource, Transcript, Trigger, estimate_token_weight,
     measure_token_weight,
 };
 
@@ -27,6 +27,7 @@ pub struct LoreBudget {
 pub enum SkipReason {
     OverBudget { budget: i64 },
     DelayedUntilRecursion { level: i64 },
+    FailedRoll(Roll),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -47,12 +48,23 @@ impl SkippedEntry {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoreRolls(pub BTreeMap<(String, usize), i64>);
+
+impl LoreRolls {
+    fn roll(&mut self, book: &str, entry: usize, macros: &Macros) -> i64 {
+        *self.0.entry((book.to_owned(), entry)).or_insert_with(|| macros.percent())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoreReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<LoreBudget>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<SkippedEntry>,
+    #[serde(skip)]
+    pub rolls: LoreRolls,
 }
 
 impl LoreReport {
@@ -91,6 +103,7 @@ struct Fired<'a> {
     position: usize,
     content: String,
     trigger: Trigger,
+    roll: Option<Roll>,
 }
 
 impl Fired<'_> {
@@ -444,6 +457,7 @@ fn list_entries<'a>(sources: &[Vec<&'a LoreBook>]) -> Vec<Listed<'a>> {
 enum Standing {
     Waiting,
     Held,
+    Failed,
     Fired,
 }
 
@@ -454,6 +468,10 @@ struct Spent {
 }
 
 impl Spent {
+    fn closed(&self, entry: &LoreEntry) -> bool {
+        self.overflowed && !entry.ignore_budget
+    }
+
     fn spend(&mut self, entry: &LoreEntry, content: &str) -> Result<(), SkipReason> {
         let Some(budget) = self.budget else {
             return Ok(());
@@ -468,7 +486,7 @@ impl Spent {
     }
 }
 
-pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene) -> Activated<'a> {
+pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mut rolls: LoreRolls) -> Activated<'a> {
     let settings = scene.settings;
     let deepest = (sources.iter().flatten().flat_map(|book| &book.entries))
         .filter_map(|entry| entry.scan_depth)
@@ -507,7 +525,7 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene) ->
             let open = match standing[position] {
                 Standing::Waiting => true,
                 Standing::Held => !delayed,
-                Standing::Fired => false,
+                Standing::Failed | Standing::Fired => false,
             };
             if !open || (!delayed && recursion && entry.exclude_recursion) {
                 continue;
@@ -522,13 +540,22 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene) ->
                 standing[position] = Standing::Held;
                 continue;
             }
+            let roll = (entry.probability < 100 && !spent.closed(entry)).then(|| Roll {
+                roll: rolls.roll(&listed.book.name, listed.index, scene.macros),
+                probability: entry.probability,
+            });
+            if let Some(roll) = roll.filter(|roll| roll.roll > roll.probability) {
+                standing[position] = Standing::Failed;
+                skipped.push(listed.skipped(SkipReason::FailedRoll(roll)));
+                continue;
+            }
             let content = render(listed.content);
             if let Err(reason) = spent.spend(entry, &content) {
                 skipped.push(listed.skipped(reason));
                 continue;
             }
             standing[position] = Standing::Fired;
-            merged.push(Fired { book: listed.book, index: listed.index, position, content, trigger });
+            merged.push(Fired { book: listed.book, index: listed.index, position, content, trigger, roll });
         }
         if !settings.lore_recursive || spent.overflowed {
             break;
@@ -546,7 +573,7 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene) ->
     skipped.extend(held.map(|(listed, _)| {
         listed.skipped(SkipReason::DelayedUntilRecursion { level: listed.entry().delay_until_recursion })
     }));
-    let report = LoreReport { budget: budget.map(|budget| LoreBudget { used: spent.used, budget }), skipped };
+    let report = LoreReport { budget: budget.map(|budget| LoreBudget { used: spent.used, budget }), skipped, rolls };
     let mut placed: Vec<usize> = (0..merged.len()).collect();
     placed.sort_by_key(|&at| (merged[at].entry().insertion_order, merged[at].position));
     Activated { merged, placed, report }
@@ -567,7 +594,7 @@ pub(super) fn collect_lore_candidates(candidates: &mut Vec<Candidate>, activated
         candidates.push(Candidate {
             source_id: Some(fired.book.name.clone()),
             lore: Some(Lore { entry: fired.index, label: entry.label(), merge_position: fired.position }),
-            provenance: Provenance { collector: Collector::LoreBook, trigger: fired.trigger.clone() },
+            provenance: Provenance { collector: Collector::LoreBook, trigger: fired.trigger.clone(), roll: fired.roll },
             ..Candidate::new(kind(position), Role::System, fired.content.clone(), priority, Collector::LoreBook)
         });
     }

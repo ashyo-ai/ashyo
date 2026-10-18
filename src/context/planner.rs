@@ -9,9 +9,9 @@ use crate::config::{Config, PromptPostProcessing};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
 
 use super::{
-    Budget, Collector, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, Method, Overhead, ParityDeltas,
-    RejectionKind, RequestType, Snapshot, Transcript, collect_sysgen_candidate, estimate_token_weight,
-    freeze_context_budget, measure_token_weight,
+    Budget, Collector, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, LoreRolls, Method, Overhead,
+    ParityDeltas, RejectionKind, Replan, RequestType, Snapshot, Transcript, collect_sysgen_candidate,
+    estimate_token_weight, freeze_context_budget, measure_token_weight,
 };
 
 pub const MAX_PREFLIGHT_PASSES: usize = 8;
@@ -453,7 +453,7 @@ impl Estimator<'_> {
         parity: &ParityDeltas,
         request_type: RequestType,
         source_turn: Option<Uuid>,
-        overflow_retry: bool,
+        replan: Option<Replan>,
     ) -> Result<Snapshot> {
         let skipped_turn = match request_type {
             RequestType::CompletionSwipe => source_turn,
@@ -465,7 +465,12 @@ impl Estimator<'_> {
         let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
         let prompt = prompt.map(|prompt| collect_sysgen_candidate(chat, config, &macros, prompt)).transpose()?;
         let framed = (chat, &transcript, &macros);
-        let mut snapshot = Snapshot::frame(framed, config, inputs, budget, request_type, skipped_turn)?;
+        let (rolls, overflow_retry) = match replan {
+            Some(Replan::Overflowed(refused)) => (refused.lore.rolls.clone(), true),
+            Some(Replan::Unbudgeted(frozen)) => (frozen.lore.rolls.clone(), false),
+            None => (LoreRolls::default(), false),
+        };
+        let mut snapshot = Snapshot::frame(framed, config, inputs, budget, request_type, skipped_turn, rolls)?;
         self.plan_prompt_snapshot(&mut snapshot, &transcript, prompt, overflow_retry)?;
         Ok(snapshot)
     }

@@ -359,6 +359,7 @@ fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
             ("Enabled", Control::Boolean, "[ ]"),
             ("Insertion order", Control::Number, "100"),
             ("Priority", Control::Number, "None"),
+            ("Trigger %", Control::Number, "100"),
             ("Non-recursable", Control::Boolean, "[ ]"),
             ("Prevent further recursion", Control::Boolean, "[ ]"),
             ("Delay until recursion", Control::Number, "0"),

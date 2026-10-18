@@ -7,8 +7,8 @@ use ashyo::config::{Config, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Estimator, Eviction,
     EvictionPolicy, EvictionRun, EvictionStrategy, Item, Method, Numbers, Origin, Overhead, Overview, OverviewKey,
-    ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RejectionKind, RequestType, Snapshot, Trigger, Unit,
-    build_prompt_budget, build_prompt_overview, collect_context_item_groups, effective_context_size,
+    ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RejectionKind, Replan, RequestType, Snapshot, Trigger,
+    Unit, build_prompt_budget, build_prompt_overview, collect_context_item_groups, effective_context_size,
     ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget,
     measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
     update_chat_connection_context_size,
@@ -1064,7 +1064,7 @@ fn an_impossible_window_is_reported_as_negative() {
     set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
     assert_eq!(measure_budget(capture_budget(&chat, &config, &ParityDeltas::default())), Some((100, 256, 0, -156)));
     let estimator = estimator(&NoCounts);
-    let snapshot = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, false).unwrap();
+    let snapshot = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, None).unwrap();
     let estimate = estimator.build_prompt_estimate(&snapshot);
     let budget = build_prompt_budget(&snapshot, &estimate).unwrap();
     assert!(budget.over);
@@ -1078,13 +1078,13 @@ fn a_measured_count_is_what_the_prompt_uses() {
     let mut config = baseline_config();
     let mut chat = greeting_chat(&mut config);
     let counts = StubCounts { item: None, prompt: Some((1234, Method::TokenCount)) };
-    let unbudgeted = plan_snapshot(&chat, &config, &counts, RequestType::Completion, false).unwrap();
+    let unbudgeted = plan_snapshot(&chat, &config, &counts, RequestType::Completion, None).unwrap();
     let estimator = estimator(&counts);
     let estimate = estimator.build_prompt_estimate(&unbudgeted);
     assert_eq!(build_prompt_budget(&unbudgeted, &estimate), None);
     set_context_size(&mut chat, &config, 4096);
     set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
-    let snapshot = plan_snapshot(&chat, &config, &counts, RequestType::Completion, false).unwrap();
+    let snapshot = plan_snapshot(&chat, &config, &counts, RequestType::Completion, None).unwrap();
     let budget = build_prompt_budget(&snapshot, &estimate).unwrap();
     assert_eq!((budget.used, budget.remaining, budget.over), (1234, 2606, false));
 }
@@ -1135,7 +1135,7 @@ fn plan_snapshot(
     config: &Config,
     provider: &dyn ProviderCounts,
     request_type: RequestType,
-    overflow_retry: bool,
+    replan: Option<Replan>,
 ) -> ashyo::chat::Result<Snapshot> {
     estimator(provider).freeze_prompt_snapshot(
         (chat, None, None),
@@ -1143,16 +1143,16 @@ fn plan_snapshot(
         &ParityDeltas::default(),
         request_type,
         None,
-        overflow_retry,
+        replan,
     )
 }
 
 fn plan(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Snapshot {
-    plan_snapshot(chat, config, provider, RequestType::Completion, false).unwrap()
+    plan_snapshot(chat, config, provider, RequestType::Completion, None).unwrap()
 }
 
 fn plan_failure_message(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> String {
-    match plan_snapshot(chat, config, provider, RequestType::Completion, false) {
+    match plan_snapshot(chat, config, provider, RequestType::Completion, None) {
         Ok(_) => "<no error>".to_owned(),
         Err(error) => error.to_string(),
     }
@@ -1264,7 +1264,7 @@ fn eviction_pins_the_system_prompt_and_the_last_user_message() {
     stage_context(&mut config, json!({"normalize_whitespace": true, "trim_spaces": true}));
     let planned = (&chat, None, Some("Describe {{char}}'s night.\n\n\n\nBriefly.  "));
     let snapshot = estimator(&NoCounts)
-        .freeze_prompt_snapshot(planned, &config, &ParityDeltas::default(), RequestType::Sysgen, None, false)
+        .freeze_prompt_snapshot(planned, &config, &ParityDeltas::default(), RequestType::Sysgen, None, None)
         .unwrap();
     let sysgen = "Describe Assistant's night.\n\nBriefly.";
     assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, LAST_QUESTION, sysgen], "the /sysgen prompt, last");
@@ -1275,7 +1275,7 @@ fn eviction_pins_the_continued_message() {
     let mut config = baseline_config();
     let mut chat = long_chat(&mut config, Some(1030));
     add_model_turn(&mut chat, "The road runs on beyond the village.");
-    let snapshot = plan_snapshot(&chat, &config, &NoCounts, RequestType::CompletionContinue, false).unwrap();
+    let snapshot = plan_snapshot(&chat, &config, &NoCounts, RequestType::CompletionContinue, None).unwrap();
     assert_eq!(
         selected_kinds(&snapshot),
         [CandidateKind::SystemPrompt, CandidateKind::ChatMessage, CandidateKind::ChatMessage]
@@ -1370,8 +1370,9 @@ fn an_overflow_retry_evicts_one_margin_deeper() {
     set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 1024);
     let total = estimate_total(&chat, &config);
     set_context_size(&mut chat, &config, total + 1024 + 500 + 250);
-    let normal = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, false).unwrap();
-    let retry = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, true).unwrap();
+    let normal = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, None).unwrap();
+    let retry =
+        plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, Some(Replan::Overflowed(&normal))).unwrap();
     assert!(normal.plan.rejected.is_empty());
     assert!(!retry.plan.rejected.is_empty());
 }

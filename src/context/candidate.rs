@@ -3,7 +3,7 @@ use serde_json::Value;
 use strum::IntoStaticStr;
 use uuid::Uuid;
 
-use super::lore::{LoreReport, Scene, activate_lore, collect_lore_candidates};
+use super::lore::{LoreReport, LoreRolls, Scene, activate_lore, collect_lore_candidates};
 use super::{Budget, RequestType};
 use crate::chat::{self, Chat, Message, Result, Turn};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LoreInsertionStrategy};
@@ -141,15 +141,36 @@ impl Trigger {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Roll {
+    pub roll: i64,
+    pub probability: i64,
+}
+
+impl Roll {
+    pub fn label(self) -> String {
+        format!("{} of {}%", self.roll, self.probability)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Provenance {
     pub collector: Collector,
     pub trigger: Trigger,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll: Option<Roll>,
 }
 
 impl Provenance {
     pub fn new(collector: Collector) -> Provenance {
-        Provenance { collector, trigger: Trigger::default() }
+        Provenance { collector, trigger: Trigger::default(), roll: None }
+    }
+
+    pub fn trigger_label(&self) -> String {
+        match self.roll {
+            Some(roll) => format!("{}, rolled {}", self.trigger.label(), roll.label()),
+            None => self.trigger.label(),
+        }
     }
 }
 
@@ -294,6 +315,7 @@ fn collect_context_row_candidates(
     inputs: &Inputs,
     (transcript, request_type): (&Transcript, RequestType),
     (macros, budget): (&Macros, Option<Budget>),
+    rolls: LoreRolls,
 ) -> Result<LoreReport> {
     let template = chat.context_template(config)?;
     let fields = scanned_fields((chat, config), (template, macros))?;
@@ -310,7 +332,7 @@ fn collect_context_row_candidates(
         generation: request_type.generation_type(),
         sources: &fields,
     };
-    let lore = activate_lore(&lore_sources(chat, config)?, &scene);
+    let lore = activate_lore(&lore_sources(chat, config)?, &scene, rolls);
     let mut seen = Vec::new();
     for row in inputs.rows.iter().filter(|row| row.is_on()) {
         if seen.contains(&row.section) {
@@ -426,9 +448,11 @@ pub(crate) fn collect_fixed_candidates(
     inputs: &Inputs,
     scanned: (&Transcript, RequestType),
     (macros, budget): (&Macros, Option<Budget>),
+    rolls: LoreRolls,
 ) -> Result<(Vec<Candidate>, LoreReport)> {
     let mut candidates = Vec::new();
     collect_system_prompt_candidate(&mut candidates, chat, config, macros)?;
-    let lore = collect_context_row_candidates(&mut candidates, (chat, config), inputs, scanned, (macros, budget))?;
+    let lore =
+        collect_context_row_candidates(&mut candidates, (chat, config), inputs, scanned, (macros, budget), rolls)?;
     Ok((candidates, lore))
 }

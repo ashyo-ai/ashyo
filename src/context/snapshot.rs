@@ -6,7 +6,7 @@ use crate::chat::{Chat, Result, Timestamp};
 use crate::config::{Config, GenerationType};
 use crate::prompt::{Candidate, Inputs, Macros, Role};
 
-use super::{Budget, Estimate, EvictionRun, LoreReport, Transcript, collect_fixed_candidates};
+use super::{Budget, Estimate, EvictionRun, LoreReport, LoreRolls, Transcript, collect_fixed_candidates};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +42,12 @@ impl RequestType {
             RequestType::CompletionContinue => None,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub enum Replan<'a> {
+    Overflowed(&'a Snapshot),
+    Unbudgeted(&'a Snapshot),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -89,10 +95,11 @@ impl Snapshot {
         budget: Option<Budget>,
         request_type: RequestType,
         skipped_turn: Option<Uuid>,
+        rolls: LoreRolls,
     ) -> Result<Snapshot> {
         inputs.expand_row_prefixes(macros);
         let scanned = (transcript, request_type);
-        let (candidates, lore) = collect_fixed_candidates((chat, config), &inputs, scanned, (macros, budget))?;
+        let (candidates, lore) = collect_fixed_candidates((chat, config), &inputs, scanned, (macros, budget), rolls)?;
         Ok(Snapshot { lore, ..Snapshot::from_plan(Plan::new(candidates), inputs, budget, request_type, skipped_turn) })
     }
 

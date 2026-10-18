@@ -18,7 +18,7 @@ pub use budget::{
     update_chat_connection_context_size,
 };
 pub use calibration::{Calibration, Envelope, Fit, Ratio, Sample, sum_tokenized_context_items};
-pub use candidate::{Collector, FoundIn, Provenance, ScanSource, Transcript, Trigger};
+pub use candidate::{Collector, FoundIn, Provenance, Roll, ScanSource, Transcript, Trigger};
 pub(crate) use candidate::{collect_fixed_candidates, collect_sysgen_candidate, collect_system_prompt_candidate};
 pub use estimate::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Estimate, Method, TokenWeight, Unit, estimate_token_weight, measure_token_weight,
@@ -31,7 +31,7 @@ pub use estimator::{
 pub use eviction::{EvictedEntry, EvictionPolicy, EvictionRun, EvictionStrategy, RejectionKind};
 pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_message_itemization};
 pub use kind::{Category, Eviction, Group, GroupChild, Numbers, Origin, Presentation, collect_context_item_groups};
-pub use lore::{LoreBudget, LoreReport, SkipReason, SkippedEntry};
+pub use lore::{LoreBudget, LoreReport, LoreRolls, SkipReason, SkippedEntry};
 pub(crate) use record::decode_context_record;
-pub use snapshot::{Plan, RequestType, Snapshot};
+pub use snapshot::{Plan, Replan, RequestType, Snapshot};
 pub use store::{hash_context_content, stamped_content_tokens};

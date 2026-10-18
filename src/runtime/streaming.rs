@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Text, Timing, Turn};
 use crate::config::Kind;
-use crate::context::{RequestType, Snapshot, effective_context_size, ensure_chat_context_size};
+use crate::context::{Replan, RequestType, Snapshot, effective_context_size, ensure_chat_context_size};
 use crate::prompt::{apply_context_formatting, trim_whitespace};
 use crate::report::Chain;
 use crate::transport::{self, Request, Stop};
@@ -603,16 +603,15 @@ impl<'a> Connection<'a> {
             chat.put_message(turn, Message::Model(Box::new(message.clone())))?;
         }
         connection.ensure_model_provider_names();
-        let frozen = frozen.filter(|snapshot| {
-            let budgeted = snapshot.budget.is_some();
-            if !budgeted {
-                debug!("The preview of chat {chat_id} was frozen without a context size; planning it again");
-            }
-            budgeted
-        });
         let built = match frozen {
-            Some(snapshot) => connection.encode_snapshot(*snapshot),
-            None => connection.build_provider_request(&chat, request_type, source_turn, prompt, false),
+            Some(snapshot) if snapshot.budget.is_some() => connection.encode_snapshot(*snapshot),
+            frozen => {
+                if frozen.is_some() {
+                    debug!("The preview of chat {chat_id} was frozen without a context size; planning it again");
+                }
+                let replan = frozen.as_deref().map(Replan::Unbudgeted);
+                connection.build_provider_request(&chat, request_type, source_turn, prompt, replan)
+            }
         };
         drop(chat);
         connection.stamp_counted();
