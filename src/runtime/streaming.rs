@@ -387,7 +387,7 @@ impl Runtime {
         chat_id: &str,
         target: Target,
         mut message: ModelMessage,
-        request: &Request,
+        stopped: bool,
         snapshot: &Snapshot,
     ) -> Result<StreamEvent> {
         let (chat_id, turn_id) = (chat_id.to_owned(), target.turn_id());
@@ -404,7 +404,6 @@ impl Runtime {
             };
             return Ok(StreamEvent::Discarded { chat_id, turn });
         }
-        let stopped = request.stop_requested();
         if stopped {
             message.finish_reason = Some("stop".to_owned());
         }
@@ -663,8 +662,9 @@ impl<'a> Connection<'a> {
             shared.publish(StreamEvent::Discarded { chat_id: chat_id.to_owned(), turn: None });
             return;
         }
+        let stopped = request.stop_requested() && !state.ended();
         let event = generated
-            .and_then(|()| runtime.keep_message(&mut shared, chat_id, target, message, &request, &snapshot))
+            .and_then(|()| runtime.keep_message(&mut shared, chat_id, target, message, stopped, &snapshot))
             .unwrap_or_else(|error| StreamEvent::Failed { chat_id: chat_id.to_owned(), error });
         match &event {
             StreamEvent::Finished { turn, .. } => {
@@ -819,6 +819,11 @@ impl<'a> Connection<'a> {
         runtime.run_request_stream(request, |delta| {
             if let Some(text) = state.apply_delta(message, snapshot, delta) {
                 runtime.publish_delta(chat_id, target, message, text);
+            }
+            if state.ended() && !request.stop_requested() {
+                info!("Generation in chat {chat_id} reached a line where the persona speaks; the reply ends there");
+                request.cancel();
+                runtime.start_abort(self);
             }
         })?;
         if let Some(text) = state.flush(message, snapshot) {

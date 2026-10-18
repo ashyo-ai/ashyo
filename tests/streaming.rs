@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ashyo::chat::{self, Chat, Message, ModelMessage, Records, Role, Spot, Store, Turn};
 use ashyo::config::{Config, Kind};
@@ -1152,6 +1152,23 @@ fn stopping_keeps_the_partial_reply_and_aborts_the_backend() {
 }
 
 #[test]
+fn a_reply_reaching_a_line_the_persona_speaks_ends_there_finished_and_aborts_the_backend() {
+    let runtime = runtime("persona-line");
+    stage(&runtime, json!({}));
+    let (port, requests) = koboldcpp_holding(&["Hi.", "\nUser", ": More.", " Even more."]);
+    let id = brief_koboldcpp_chat(&runtime, port);
+    let started = Instant::now();
+    let events = send(&runtime, &id, "Hello there.");
+    assert!(started.elapsed() < WAIT, "the held stream was let go");
+    assert_eq!(deltas(&events), [("Hi.", "")]);
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!((message.content.as_str(), message.finish_reason.as_deref()), ("Hi.", Some("stop")));
+    assert!(asked_to_abort(&requests));
+    assert_idle(&runtime, &id);
+}
+
+#[test]
 fn a_switch_or_restart_mid_reply_is_refused_and_the_reply_lands_at_the_leaf() {
     let runtime = Arc::new(runtime("switch-streaming"));
     stage(&runtime, json!({}));
@@ -1560,6 +1577,26 @@ fn an_openai_compatible_text_reply_counts_the_reasoning_its_stream_held_to_the_e
     let held = u32::try_from(runtime.vocabulary("llama3").unwrap().count("</th").unwrap()).unwrap();
     assert_eq!(tail_model_message(&runtime, &id).reasoning_tokens, held);
     assert_eq!(paths(&requests), ["/v1/completions"]);
+}
+
+#[test]
+fn a_chat_reply_loses_the_characters_leading_name_and_the_personas_line_unless_switched_off() {
+    let runtime = runtime("reply-cleanup");
+    stage(&runtime, json!({}));
+    let (port, _requests) = serve(|_, _| {
+        compatible_events(&[
+            json!({"choices": [{"delta": {"content": "Assistant: Hi."}}]}),
+            json!({"choices": [{"delta": {"content": "\nUser: Bye."}, "finish_reason": "stop"}]}),
+        ])
+    });
+    let connection = json!({"model": LLAMA, "context_size": 8192});
+    let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{port}/v1"), connection);
+    let events = send(&runtime, &id, "Hello there.");
+    assert_eq!(deltas(&events), [("Hi.", "")]);
+    assert_eq!(*tail_model_message(&runtime, &id).content, "Hi.");
+    stage_context(&runtime, json!({"strip_character_name": false, "end_at_persona_line": false}));
+    send(&runtime, &id, "Again.");
+    assert_eq!(*tail_model_message(&runtime, &id).content, "Assistant: Hi.\nUser: Bye.");
 }
 
 #[test]

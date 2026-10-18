@@ -668,6 +668,10 @@ fields! {
             chat_start: String => Text,
             separators_as_stop_strings: bool => Boolean,
             names_as_stop_strings: bool => Boolean,
+            strip_character_name: bool => Boolean "Strip the character's name from replies"
+                "Remove a leading “Name:” from the character's replies.",
+            end_at_persona_line: bool => Boolean "End replies where the persona speaks"
+                "Cut a reply at a line that starts with the persona's name.",
             normalize_whitespace: bool => Boolean,
             trim_spaces: bool => Boolean,
             trim_incomplete_sentences: bool => Boolean,
@@ -686,6 +690,8 @@ impl Default for ContextTemplate {
             chat_start: String::new(),
             separators_as_stop_strings: false,
             names_as_stop_strings: true,
+            strip_character_name: true,
+            end_at_persona_line: true,
             normalize_whitespace: false,
             trim_spaces: true,
             trim_incomplete_sentences: false,

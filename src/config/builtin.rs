@@ -33,6 +33,8 @@ pub fn context_templates() -> Vec<ContextTemplate> {
         chat_start: String::new(),
         separators_as_stop_strings: false,
         names_as_stop_strings: true,
+        strip_character_name: true,
+        end_at_persona_line: true,
         normalize_whitespace: false,
         trim_spaces: true,
         trim_incomplete_sentences: false,

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::chat::{Chat, ModelMessage, Result, Timestamp, token_count};
-use crate::config::{Config, Protocol};
+use crate::config::{Config, Kind, Protocol};
 use crate::context::Snapshot;
 use crate::transport::Delta;
 
@@ -54,12 +54,129 @@ impl ReasoningParser {
         }
     }
 
-    fn flush(&mut self) -> Option<(String, String)> {
-        if self.partial_delimiter.is_empty() {
-            return None;
-        }
+    fn flush(&mut self) -> (String, String) {
         let held = std::mem::take(&mut self.partial_delimiter);
-        Some(if self.in_reasoning { (String::new(), held) } else { (held, String::new()) })
+        if self.in_reasoning { (String::new(), held) } else { (held, String::new()) }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Strip {
+    Pending(String),
+    Spacing,
+    Done,
+}
+
+#[derive(Debug)]
+struct ReplyCleanup {
+    strip: Strip,
+    lead: String,
+    persona: Option<String>,
+    held: String,
+    line_start: bool,
+    ended: bool,
+}
+
+impl ReplyCleanup {
+    fn new(chat: &Chat, config: &Config) -> Result<ReplyCleanup> {
+        let template = chat.context_template(config)?;
+        let colon = |on: bool, kind| {
+            let name = chat.state.speaker(config, kind);
+            (on && !name.is_empty()).then(|| format!("{name}:"))
+        };
+        Ok(ReplyCleanup::named(
+            colon(template.strip_character_name, Kind::Character),
+            colon(template.end_at_persona_line, Kind::Persona),
+        ))
+    }
+
+    fn named(character: Option<String>, persona: Option<String>) -> ReplyCleanup {
+        ReplyCleanup {
+            strip: character.map_or(Strip::Done, Strip::Pending),
+            lead: String::new(),
+            persona,
+            held: String::new(),
+            line_start: true,
+            ended: false,
+        }
+    }
+
+    fn continuing(&mut self) {
+        self.strip = Strip::Done;
+        self.line_start = false;
+    }
+
+    fn end(&mut self, text: &str) -> String {
+        let mut buffer = std::mem::take(&mut self.held) + text;
+        let Some(name) = &self.persona else {
+            return buffer;
+        };
+        let lines = buffer.match_indices('\n').map(|(at, _)| at + 1);
+        let decided = (self.line_start.then_some(0).into_iter().chain(lines)).find_map(|start| {
+            let line = &buffer[start..];
+            let ended = line.starts_with(name.as_str());
+            (ended || name.starts_with(line)).then_some((start, ended))
+        });
+        let Some((start, ended)) = decided else {
+            self.line_start = false;
+            return buffer;
+        };
+        let cut = start.saturating_sub(1);
+        if ended {
+            self.ended = true;
+            buffer.truncate(cut);
+        } else {
+            self.line_start = start == 0;
+            self.held = buffer.split_off(cut);
+        }
+        buffer
+    }
+
+    fn strip(&mut self, text: &str) -> String {
+        let mut lead = std::mem::take(&mut self.lead) + text;
+        let mut out = String::new();
+        if let Strip::Pending(name) = &self.strip {
+            let body = lead.trim_start();
+            if let Some(rest) = body.strip_prefix(name.as_str()) {
+                let rest = rest.to_owned();
+                lead.truncate(lead.len() - body.len());
+                out = std::mem::replace(&mut lead, rest);
+                self.strip = Strip::Spacing;
+            } else if name.starts_with(body) {
+                self.lead = lead;
+                return String::new();
+            } else {
+                self.strip = Strip::Done;
+            }
+        }
+        if self.strip == Strip::Spacing {
+            lead.drain(..lead.len() - lead.trim_start().len());
+            if lead.is_empty() {
+                return out;
+            }
+            self.strip = Strip::Done;
+        }
+        out + &lead
+    }
+
+    fn release(&mut self) -> String {
+        self.strip = Strip::Done;
+        std::mem::take(&mut self.lead)
+    }
+
+    fn push(&mut self, text: &str) -> String {
+        if self.ended {
+            return String::new();
+        }
+        let text = self.end(text);
+        let out = self.strip(&text);
+        if self.ended { out + &self.release() } else { out }
+    }
+
+    fn flush(&mut self, text: &str) -> String {
+        let out = self.push(text);
+        let held = std::mem::take(&mut self.held);
+        out + &self.strip(&held) + &self.release()
     }
 }
 
@@ -77,6 +194,7 @@ pub(super) struct GenerationState {
     reasoning_end: Option<Timestamp>,
     seen_reasoning: bool,
     parser: ReasoningParser,
+    cleanup: ReplyCleanup,
 }
 
 impl GenerationState {
@@ -90,6 +208,7 @@ impl GenerationState {
             reasoning_end: None,
             seen_reasoning: false,
             parser: ReasoningParser::new(chat, config)?,
+            cleanup: ReplyCleanup::new(chat, config)?,
         })
     }
 
@@ -98,6 +217,11 @@ impl GenerationState {
         self.reasoning_duration_base = message.timing.reasoning_duration;
         self.completion_tokens_base = message.completion_tokens;
         self.reasoning_tokens_base = message.reasoning_tokens;
+        self.cleanup.continuing();
+    }
+
+    pub(super) fn ended(&self) -> bool {
+        self.cleanup.ended
     }
 
     fn update_durations(&self, message: &mut ModelMessage, now: Timestamp) {
@@ -168,15 +292,23 @@ impl GenerationState {
         if content.is_empty() && reasoning.is_empty() {
             return None;
         }
+        self.time_chunk(message, &content, &reasoning);
+        let content = self.cleanup.push(&content);
+        if content.is_empty() && reasoning.is_empty() {
+            return None;
+        }
         snapshot.streamed_reasoning |= !reasoning.is_empty();
         Arc::make_mut(&mut message.content).push_str(&content);
         Arc::make_mut(&mut message.reasoning).push_str(&reasoning);
-        self.time_chunk(message, &content, &reasoning);
         Some((content, reasoning))
     }
 
     pub(super) fn flush(&mut self, message: &mut ModelMessage, snapshot: &mut Snapshot) -> Option<(String, String)> {
-        let (content, reasoning) = self.parser.flush()?;
+        let (content, reasoning) = self.parser.flush();
+        let content = self.cleanup.flush(&content);
+        if content.is_empty() && reasoning.is_empty() {
+            return None;
+        }
         snapshot.streamed_reasoning |= !reasoning.is_empty();
         Arc::make_mut(&mut message.content).push_str(&content);
         Arc::make_mut(&mut message.reasoning).push_str(&reasoning);
@@ -187,6 +319,63 @@ impl GenerationState {
         if message.timing.reply_received_time.is_none() {
             message.timing.reply_received_time = self.generation_start;
         }
+        if self.cleanup.ended {
+            message.finish_reason = Some("stop".to_owned());
+        }
         self.update_durations(message, Timestamp::now());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cleanup(character: Option<&str>, persona: Option<&str>) -> ReplyCleanup {
+        let colon = |name: Option<&str>| name.map(|name| format!("{name}:"));
+        ReplyCleanup::named(colon(character), colon(persona))
+    }
+
+    fn streamed(cleanup: &mut ReplyCleanup, chunks: &[&str]) -> Vec<String> {
+        let mut shown: Vec<String> = chunks.iter().map(|chunk| cleanup.push(chunk)).collect();
+        shown.push(cleanup.flush(""));
+        shown
+    }
+
+    #[test]
+    fn a_leading_character_name_is_stripped_before_any_of_it_shows() {
+        for (chunks, shown) in [
+            (&["  Sera", "phina", ":", " ", " Hi."][..], &["", "", "  ", "", "Hi.", ""][..]),
+            (&["Seraphina:\n", "Hi."], &["", "Hi.", ""]),
+            (&["Sera", "phim waves."], &["", "Seraphim waves.", ""]),
+            (&["Sera"], &["", "Sera"]),
+            (&["seraphina: Hi."], &["seraphina: Hi.", ""]),
+            (&["Hi.", " Seraphina: Bye."], &["Hi.", " Seraphina: Bye.", ""]),
+        ] {
+            assert_eq!(streamed(&mut cleanup(Some("Seraphina"), None), chunks), shown, "{chunks:?}");
+        }
+    }
+
+    #[test]
+    fn a_reply_ends_before_a_line_that_opens_with_the_persona_name() {
+        for (chunks, shown, ended) in [
+            (&["Hi.", "\n", "Ada", ": Bye.", " More."][..], &["Hi.", "", "", "", "", ""][..], true),
+            (&["Ada: Hi."], &["", ""], true),
+            (&["Hi.\n", "There."], &["Hi.", "\nThere.", ""], false),
+            (&["Hi.\nAda", "m: Bye."], &["Hi.", "\nAdam: Bye.", ""], false),
+            (&["Hi.\n ada: Bye.\n Ada: Bye."], &["Hi.\n ada: Bye.\n Ada: Bye.", ""], false),
+            (&["Sera", "\nAda: Bye."], &["", "Sera", ""], true),
+        ] {
+            let mut ending = cleanup(Some("Seraphina"), Some("Ada"));
+            assert_eq!(streamed(&mut ending, chunks), shown, "{chunks:?}");
+            assert_eq!(ending.ended, ended, "{chunks:?}");
+        }
+    }
+
+    #[test]
+    fn a_continuation_keeps_its_start_and_still_ends_at_the_persona() {
+        let mut continuing = cleanup(Some("Seraphina"), Some("Ada"));
+        continuing.continuing();
+        assert_eq!(streamed(&mut continuing, &["Seraphina: Ada: Hi.", "\nAda: Bye."]), ["Seraphina: Ada: Hi.", "", ""]);
+        assert!(continuing.ended);
     }
 }
