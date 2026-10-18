@@ -53,6 +53,8 @@ pub fn apply_context_formatting(template: &ContextTemplate, text: &str, output: 
 
 const TRIM: &str = "{{trim}}";
 
+const ORIGINAL: &str = "original";
+
 const OUTLET_OPEN: char = '\u{FDD0}';
 
 const OUTLET_CLOSE: char = '\u{FDD1}';
@@ -167,6 +169,15 @@ fn plain_spaces(text: String) -> String {
     text.replace(['\u{202F}', '\u{A0}'], " ")
 }
 
+pub(crate) fn holds_original(text: &str) -> bool {
+    let opened = text.char_indices().filter_map(|(at, _)| text[at..].strip_prefix("{{"));
+    opened.filter(|rest| !rest.starts_with('{')).any(|rest| {
+        let rest = rest.trim_start();
+        let named = rest.get(..ORIGINAL.len()).is_some_and(|name| name.eq_ignore_ascii_case(ORIGINAL));
+        named && rest[ORIGINAL.len()..].trim_start().starts_with("}}")
+    })
+}
+
 fn trimmed(text: String) -> String {
     if !text.contains(TRIM) {
         return text;
@@ -209,14 +220,18 @@ impl Macros {
     }
 
     pub fn expand(&self, text: &str) -> String {
-        self.expand_with(text, false)
+        self.expand_with(text, false, None)
     }
 
     pub(crate) fn expand_deferring_outlets(&self, text: &str) -> String {
-        self.expand_with(text, true)
+        self.expand_with(text, true, None)
     }
 
-    fn expand_with(&self, text: &str, outlets: bool) -> String {
+    pub(crate) fn expand_with_original(&self, text: &str, original: &str) -> String {
+        self.expand_with(text, true, Some(original))
+    }
+
+    fn expand_with(&self, text: &str, outlets: bool, mut original: Option<&str>) -> String {
         if !text.contains("{{") {
             return text.to_owned();
         }
@@ -231,7 +246,7 @@ impl Macros {
             } else if rest.starts_with("}}")
                 && let Some(frame) = frames.pop()
             {
-                let value = self.call(&frame, hash, outlets);
+                let value = self.call(&frame, hash, outlets, &mut original);
                 frames.last_mut().map_or(&mut out, |parent| &mut parent.text).push_str(&value);
                 2
             } else if rest.starts_with("::")
@@ -253,7 +268,7 @@ impl Macros {
         trimmed(out)
     }
 
-    fn call(&self, frame: &Frame, hash: u64, outlets: bool) -> String {
+    fn call(&self, frame: &Frame, hash: u64, outlets: bool, original: &mut Option<&str>) -> String {
         let inner = frame.text.as_str();
         let body = inner.trim_start();
         if body.starts_with("//") {
@@ -294,11 +309,13 @@ impl Macros {
                 Some(format!("{OUTLET_OPEN}{}{OUTLET_CLOSE}", name.replace(',', &OUTLET_COMMA.to_string())))
             }
             ("outlet", [_]) => Some(String::new()),
+            (ORIGINAL, []) => Some(original.take().map(|raw| self.expand_with(raw, outlets, None)).unwrap_or_default()),
             (_, []) if legacy.and_then(utc_offset).is_some() => Some(self.time(legacy)),
             _ => None,
         };
         value.unwrap_or_else(|| {
-            let known = "user char random pick roll time date weekday idle_duration idleduration newline trim outlet";
+            let known =
+                "user char random pick roll time date weekday idle_duration idleduration newline trim outlet original";
             if known.split(' ').any(|known| known == name) {
                 warn!("Left the macro {{{{{inner}}}}} as written: {name} does not take those arguments");
             }
@@ -499,6 +516,17 @@ mod tests {
         let text = "{{outlet:: Notes }}, {{random::{{outlet::Gold, Silver}}}}, {{pick:{{outlet::A,B}}}}, {{outlet}}";
         let deferred = en.expand_deferring_outlets(text);
         assert_eq!(fill_outlets(&deferred, |name| format!("<{name}>")), "<Notes>, <Gold, Silver>, <A,B>, {{outlet}}");
+    }
+
+    #[test]
+    fn original_inserts_its_expanded_text_at_its_first_use_and_nothing_anywhere_else() {
+        let en = macros(locale!("en-US"), &[]);
+        let card = "{{ORIGINAL}} then {{original}}, {{original::x}}";
+        assert_eq!(en.expand_with_original(card, "Hi {{user}}."), "Hi Ada. then , {{original::x}}");
+        assert_eq!(en.expand("a{{original}}b"), "ab");
+        assert_eq!(en.expand_with_original("{{{original}}}", "Hi."), "{Hi.}", "a third brace is text");
+        assert!(holds_original("Lead. {{ Original }}") && holds_original("{{{original}}}"));
+        assert!(!holds_original("{{original::x}} {{originals}} original"));
     }
 
     #[test]

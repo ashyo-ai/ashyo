@@ -11,7 +11,8 @@ use super::{Budget, RequestType};
 use crate::chat::{self, Chat, Message, Result, Turn};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LoreInsertionStrategy, LorePosition};
 use crate::prompt::{
-    Candidate, CandidateKind, Inputs, Macros, OutletFeed, Role, apply_context_formatting, fill_outlets, trim_whitespace,
+    Candidate, CandidateKind, Inputs, Macros, OutletFeed, Placement, Role, apply_context_formatting, fill_outlets,
+    trim_whitespace,
 };
 use crate::text::example_blocks;
 
@@ -46,6 +47,8 @@ pub enum Collector {
     Sysgen,
     #[strum(serialize = "Lore book")]
     LoreBook,
+    #[strum(serialize = "Character card")]
+    CharacterCard,
 }
 
 impl Collector {
@@ -521,9 +524,29 @@ fn push_system_prompt(
     config: &Config,
     filling: &mut Filling,
 ) -> Result<()> {
-    let system_prompt = text_setting(chat, config, Kind::SystemPrompt, "content")?;
-    let sorts = (CandidateKind::SystemPrompt, Collector::SystemPrompt);
-    push_system_candidate(candidates, sorts, SYSTEM_PROMPT_PRIORITY, &chat.id, filling.expand(&system_prompt));
+    let own = text_setting(chat, config, Kind::SystemPrompt, "content")?;
+    let (raw, collector) = match chat.state.preferred_card_text(config, "system_prompt")? {
+        Some(card) => (filling.macros.expand_with_original(&card, &own), Collector::CharacterCard),
+        None => (filling.macros.expand_deferring_outlets(&own), Collector::SystemPrompt),
+    };
+    let sorts = (CandidateKind::SystemPrompt, collector);
+    push_system_candidate(candidates, sorts, SYSTEM_PROMPT_PRIORITY, &chat.id, filling.fill(&raw));
+    Ok(())
+}
+
+fn push_post_history_instructions(
+    candidates: &mut Vec<Candidate>,
+    (chat, config): (&Chat, &Config),
+    filling: &mut Filling,
+    character: &str,
+) -> Result<()> {
+    let Some(text) = chat.state.preferred_card_text(config, "post_history_instructions")? else {
+        return Ok(());
+    };
+    let mut placed = Vec::new();
+    let sorts = (CandidateKind::PostHistoryInstructions, Collector::CharacterCard);
+    push_system_candidate(&mut placed, sorts, SYSTEM_PROMPT_PRIORITY, character, filling.expand(&text));
+    candidates.extend(placed.into_iter().map(|item| Candidate { placement: Placement::AfterHistory, ..item }));
     Ok(())
 }
 
@@ -571,6 +594,7 @@ pub(crate) fn collect_fixed_candidates(
     push_system_prompt(&mut candidates, chat, config, &mut filling)?;
     let collecting = (&mut filling, &activated);
     let examples = collect_context_row_candidates(&mut candidates, (chat, config), inputs, collecting, &fields)?;
+    push_post_history_instructions(&mut candidates, (chat, config), &mut filling, &inputs.character)?;
     let unplaced = if examples { Vec::new() } else { activated.unplaced_examples() };
     fill_row_prefixes(inputs, &candidates, &mut filling);
     let prompt = prompt.map(|prompt| {

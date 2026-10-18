@@ -465,6 +465,21 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
     write_field(&mut app, "Description", 1, "Her, today.");
     assert_eq!(value_of(&mut app, "Description", 1), ("Her, today.".to_owned(), true));
     assert_shows(&mut app, "Preset: Her.");
+    let prefer = "Prefer the card's system prompt";
+    select_row(&mut app, prefer, 0);
+    assert_eq!(
+        note_row(&mut app),
+        "Use the card's system prompt instead of the chat's; {{original}} inserts the chat's."
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, prefer, 0), ("[x]".to_owned(), true));
+    assert_shows(&mut app, "2 unsaved changes.");
+    let card = |app: &mut App, text: &str| {
+        let values = json!({"system_prompt": text}).as_object().unwrap().clone();
+        app.runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", &values).unwrap();
+        app.refresh();
+    };
+    card(&mut app, "Card.");
     select_row(&mut app, "Preset", 1);
     assert_eq!(acts(&mut app), ["Save", "Save as", "Rename", "Delete"]);
     run_act(&mut app, "Delete");
@@ -476,10 +491,20 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
     open_category(&mut app, Category::Prompt);
     assert_shows(&mut app, "Context template");
     assert_hides(&mut app, "Instruct template");
+    let note = |app: &mut App| with_row(app, "System prompt", 0, |row| row.note.clone());
+    assert_eq!(note(&mut app).as_deref(), Some(CARD_REPLACES_SYSTEM_PROMPT));
     write_field(&mut app, "System prompt", 0, "Be terse.");
     assert_shows(&mut app, "1 unsaved change.");
+    card(&mut app, "Card. {{original}}");
+    assert_eq!(note(&mut app), Some(format!("Preset: None · {CARD_INSERTS_SYSTEM_PROMPT}")));
     run_act(&mut app, "Reset");
     assert_hides(&mut app, "Be terse.");
+    open_category(&mut app, Category::Participants);
+    select_row(&mut app, prefer, 0);
+    run_act(&mut app, "Reset");
+    assert_eq!(value_of(&mut app, prefer, 0), ("[ ]".to_owned(), false));
+    open_category(&mut app, Category::Prompt);
+    assert_eq!(note(&mut app), None, "no note once the chat's own system prompt is sent");
     select_row(&mut app, "Preset", 1);
     assert_eq!(acts(&mut app), ["Save as", "Rename", "Delete"], "a template is never saved in place");
     select_row(&mut app, "Trim spaces", 0);

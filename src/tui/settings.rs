@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
 use ashyo::chat::{Chat, Setting};
+use ashyo::config::registry::Field as ConfigField;
 use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::{self, Runtime};
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
@@ -53,6 +54,22 @@ pub const CREDENTIAL: &str = "Credential";
 
 pub const NO_ACCOUNT: &str = "No account is chosen; choose or add one to hold a credential.";
 
+pub const CARD_INSERTS_SYSTEM_PROMPT: &str =
+    "The character's card supplies the system prompt; this one is used only where the card writes {{original}}.";
+
+pub const CARD_REPLACES_SYSTEM_PROMPT: &str = "The character's card supplies the system prompt; this one is not used.";
+
+const PARTICIPANT_FIELDS: [(Kind, &str); 4] = [
+    (Kind::Persona, "description"),
+    (Kind::Character, "description"),
+    (Kind::Character, "prefer_system_prompt"),
+    (Kind::Character, "prefer_post_history_instructions"),
+];
+
+fn participant_field(kind: Kind, key: &str) -> &'static ConfigField {
+    kind.fields().iter().find(|field| field.key == key).expect("a participant field is declared")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum Category {
     Appearance,
@@ -89,7 +106,7 @@ pub struct Login {
 pub struct Settings {
     pub chat_id: Option<String>,
     pub settings: ChatSettings,
-    pub descriptions: [ChatValue; 2],
+    pub participants: Vec<ChatValue>,
     pub transport: TransportStatus,
     pub ui: Vec<(AppearanceField, ItemValue)>,
     pub endpoint: Option<String>,
@@ -100,7 +117,7 @@ pub struct Settings {
     pub logging_out: Option<u64>,
 }
 
-type Read = (ChatSettings, [ChatValue; 2], Vec<(AppearanceField, ItemValue)>, Option<String>);
+type Read = (ChatSettings, Vec<ChatValue>, Vec<(AppearanceField, ItemValue)>, Option<String>);
 
 fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
     let config = runtime.config();
@@ -108,14 +125,14 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
         Some(id) => runtime.chat_settings(id),
         None => runtime.default_settings(),
     }?;
-    let description = |kind: Kind| -> runtime::Result<ChatValue> {
+    let participant = |&(kind, key): &(Kind, &str)| -> runtime::Result<ChatValue> {
         let setting: Setting = match chat_id {
-            Some(id) => runtime.with_chat(id, |chat| chat.setting(&config, kind, "description"))??,
-            None => (config.defaults).setting(&config, kind, "description")?,
+            Some(id) => runtime.with_chat(id, |chat| chat.setting(&config, kind, key))??,
+            None => (config.defaults).setting(&config, kind, key)?,
         };
-        Ok(setting_value(setting, Control::TextArea))
+        Ok(setting_value(setting, participant_field(kind, key).control))
     };
-    let descriptions = [description(Kind::Persona)?, description(Kind::Character)?];
+    let participants = PARTICIPANT_FIELDS.iter().map(participant).collect::<runtime::Result<_>>()?;
     let endpoint = match chat_id {
         Some(id) => runtime.with_chat(id, |chat| runtime::endpoint_label(chat, &config)).ok().flatten(),
         None => {
@@ -124,7 +141,7 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
             runtime::endpoint_label(&chat, &config)
         }
     };
-    Ok((settings, descriptions, appearance_values(&config.ui.values()), endpoint))
+    Ok((settings, participants, appearance_values(&config.ui.values()), endpoint))
 }
 
 fn without_learned(settings: &ChatSettings) -> ChatSettings {
@@ -143,11 +160,11 @@ fn status_line(changes: usize) -> Line<'static> {
 
 impl Board {
     pub fn settings(runtime: &Runtime, chat_id: Option<String>) -> runtime::Result<Self> {
-        let (settings, descriptions, ui, endpoint) = read(runtime, chat_id.as_deref())?;
+        let (settings, participants, ui, endpoint) = read(runtime, chat_id.as_deref())?;
         Ok(Board::new(Settings {
             chat_id,
             settings,
-            descriptions,
+            participants,
             transport: runtime.transport_status(),
             ui,
             endpoint,
@@ -265,7 +282,7 @@ impl Content for Settings {
     }
 
     fn refresh(&mut self, runtime: &Runtime) -> Reread {
-        let (settings, descriptions, ui, endpoint) = match read(runtime, self.chat_id.as_deref()) {
+        let (settings, participants, ui, endpoint) = match read(runtime, self.chat_id.as_deref()) {
             Ok(read) => read,
             Err(error) => return Reread::Nothing(error),
         };
@@ -276,7 +293,7 @@ impl Content for Settings {
             }
         }
         self.settings = settings;
-        self.descriptions = descriptions;
+        self.participants = participants;
         self.ui = ui;
         self.endpoint = endpoint;
         self.observe(runtime.transport_status());
@@ -420,8 +437,9 @@ impl Settings {
             }
             Kind::SystemPrompt => usize::from(s.system_prompt.is_some()),
             Kind::ContextTemplate | Kind::InstructTemplate | Kind::LoreBook => 0,
-            Kind::Persona => usize::from(self.descriptions[0].overridden),
-            Kind::Character => usize::from(self.descriptions[1].overridden),
+            Kind::Persona | Kind::Character => (PARTICIPANT_FIELDS.iter().zip(&self.participants))
+                .filter(|((owner, _), value)| *owner == kind && value.overridden)
+                .count(),
         }
     }
 
@@ -621,11 +639,13 @@ impl Settings {
             Row::field("System prompt", preview, Field::new(Target::SystemPrompt, Control::TextArea, json!(content)))
                 .kind(Kind::SystemPrompt)
                 .overridden(s.system_prompt.is_some());
-        if s.system_prompt.is_some() {
-            let count = s.system_prompt_default.chars().count();
-            let preset = if count == 0 { "None".to_owned() } else { format!("{count} characters") };
-            row = row.note(format!("Preset: {preset}"));
-        }
+        let preset = s.system_prompt.is_some().then(|| match s.system_prompt_default.chars().count() {
+            0 => "Preset: None".to_owned(),
+            count => format!("Preset: {count} characters"),
+        });
+        let card = (s.card_system_prompt_inserts_own)
+            .map(|inserts| if inserts { CARD_INSERTS_SYSTEM_PROMPT } else { CARD_REPLACES_SYSTEM_PROMPT }.to_owned());
+        row = row.note_if(notes([preset, card]));
         let mut sections = vec![Section::new("System prompt", vec![selector, row])];
         let templates = (s.context_templates.iter()).map(|name| (name.clone(), name.clone())).collect();
         let mut rows = vec![self.selector(Kind::ContextTemplate, templates, None)];
@@ -663,25 +683,21 @@ impl Settings {
     fn participant_sections(&self) -> Vec<Section> {
         let s = &self.settings;
         let mut sections = Vec::new();
-        for (index, (kind, title, options)) in
+        for (kind, title, options) in
             [(Kind::Persona, "Persona", &s.personas), (Kind::Character, "Character", &s.characters)]
-                .into_iter()
-                .enumerate()
         {
             let names = options.iter().map(|o| (o.name.clone(), o.name.clone())).collect();
-            let selector = self.selector(kind, names, None);
-            let setting = &self.descriptions[index];
-            let mut row = Row::field(
-                "Description",
-                setting.display.clone(),
-                Field::new(Target::Participant(kind, "description"), Control::TextArea, setting.value.clone()),
-            )
-            .kind(kind)
-            .overridden(setting.overridden);
-            if setting.overridden {
-                row = row.note(format!("Preset: {}", truncate(&setting.inherited_display)));
+            let mut rows = vec![self.selector(kind, names, None)];
+            let owned = (PARTICIPANT_FIELDS.iter().zip(&self.participants)).filter(|((owner, _), _)| *owner == kind);
+            for (&(_, key), setting) in owned {
+                let field = participant_field(kind, key);
+                let preset = setting.overridden.then(|| format!("Preset: {}", truncate(&setting.inherited_display)));
+                let edit = Field::new(Target::Participant(kind, key), field.control, setting.value.clone());
+                let row =
+                    Row::field(field.label(), setting.display.clone(), edit).kind(kind).overridden(setting.overridden);
+                rows.push(row.note_if(notes([field.description.map(str::to_owned), preset])));
             }
-            sections.push(Section::new(title, vec![selector, row]));
+            sections.push(Section::new(title, rows));
         }
         sections
     }

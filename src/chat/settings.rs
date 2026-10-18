@@ -540,6 +540,14 @@ impl State {
         self.current(&config.characters, Kind::Character)
     }
 
+    pub(crate) fn preferred_card_text(&self, config: &Config, key: &str) -> Result<Option<String>> {
+        let prefers = self.value(config, Kind::Character, &format!("prefer_{key}"))?;
+        Ok(match (prefers, self.value(config, Kind::Character, key)?) {
+            (Value::Bool(true), Value::String(text)) if !is_blank(&text) => Some(text),
+            _ => None,
+        })
+    }
+
     pub fn speaker(&self, config: &Config, kind: Kind) -> String {
         let name = self.selection(kind).unwrap_or_default();
         let display = (config.item_exists(kind, name)).then(|| self.value(config, kind, DISPLAY_NAME).ok()).flatten();

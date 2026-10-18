@@ -735,6 +735,7 @@ fn chat_settings_list_the_choices() {
         LibraryField {
             key: "chat_start",
             label: "Chat start".to_owned(),
+            description: None,
             control: Control::Text,
             text_only: true,
             chat_only: false,

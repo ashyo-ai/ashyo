@@ -254,6 +254,23 @@ fn a_character_s_greetings_are_checkboxes_edited_in_place() {
 }
 
 #[test]
+fn a_character_s_card_texts_follow_the_scenario_each_followed_by_its_described_switch() {
+    let (mut app, _events) = start("card-texts");
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::Character);
+    press(&mut app, &[KeyCode::Right]);
+    let labels: Vec<String> = board(&mut app).rows.iter().map(|row| row.label.clone()).collect();
+    let at = labels.iter().position(|label| label == "Scenario").unwrap() + 1;
+    let texts = ["System prompt", "Prefer the card's system prompt"];
+    let instructions = ["Post-history instructions", "Prefer the card's post-history instructions"];
+    assert_eq!(labels[at..at + 4], [texts, instructions].concat());
+    let note = with_row(&mut app, instructions[1], 0, |row| row.note.clone());
+    let described =
+        "Send the card's post-history instructions after the chat history; {{original}} inserts nothing here.";
+    assert_eq!(note.as_deref(), Some(described));
+}
+
+#[test]
 fn a_character_s_examples_are_entries_each_edited_whole_in_the_text_editor() {
     let (mut app, _events) = start("example-entries");
     let examples = json!({"example_messages": ["A: One.\nB: Two."]});

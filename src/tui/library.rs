@@ -14,7 +14,7 @@ use super::board::{
     Act, Ask, Board, Content, Reread, Run, account_actions, account_deletion, account_named, account_run, removal,
     removals,
 };
-use super::field::{self, Field, Row, Section, Target, limits};
+use super::field::{self, Field, Row, Section, Target, limits, notes};
 use super::files::Pick;
 use super::search::Search;
 use super::theme::P;
@@ -330,10 +330,11 @@ fn field_rows(target: Target, field: &LibraryField<ItemValue>) -> Vec<Row> {
         (None, _) => field::choices(&field.options),
     };
     let edit = Field::new(target, field.control, field.value.value.clone()).options(options);
-    let (edit, note) = match field.control {
+    let (edit, limits) = match field.control {
         Control::Number => number_field(edit, (field.min, field.max)),
         _ => (edit, None),
     };
+    let note = notes([field.description.map(str::to_owned), limits]);
     Row::field(field.label.clone(), field.value.display.clone(), edit).note_if(note).with_entries(&field.value.entries)
 }
 

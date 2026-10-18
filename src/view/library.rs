@@ -60,6 +60,7 @@ impl ContextSection {
 pub struct LibraryField<V> {
     pub key: &'static str,
     pub label: String,
+    pub description: Option<&'static str>,
     pub control: Control,
     pub text_only: bool,
     pub chat_only: bool,
@@ -86,6 +87,7 @@ fn shown(fields: &[Field]) -> Vec<LibraryField<()>> {
         .map(|field| LibraryField {
             key: field.key,
             label: field.label(),
+            description: field.description,
             control: field.control,
             text_only: TEXT_ONLY.contains(&field.key),
             chat_only: CHAT_ONLY.contains(&field.key),
@@ -104,7 +106,7 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
     }
 }
 
-valued! { LibraryField { key, label, control, text_only, chat_only, options, min, max } }
+valued! { LibraryField { key, label, description, control, text_only, chat_only, options, min, max } }
 
 pub(super) fn item_value(config: &Config, fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
     let value = fields.get(field.key).cloned().unwrap_or(Value::Null);

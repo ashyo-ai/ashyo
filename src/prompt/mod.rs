@@ -5,8 +5,8 @@ mod placement;
 mod text;
 
 pub(crate) use crate::text::trim_whitespace;
-pub(crate) use format::fill_outlets;
 pub use format::{Macros, apply_context_formatting};
+pub(crate) use format::{fill_outlets, holds_original};
 pub use inputs::{Inputs, InstructValues};
 pub use messages::ChatMessage;
 pub use placement::Placement;
@@ -74,6 +74,8 @@ pub enum CandidateKind {
     UserFillerMessage,
     #[strum(serialize = "/sysgen prompt", props(overview = "/sysgen prompt"))]
     SysgenPrompt,
+    #[strum(serialize = "Post-history instructions", props(overview = "Post-history instructions"))]
+    PostHistoryInstructions,
 }
 
 impl CandidateKind {

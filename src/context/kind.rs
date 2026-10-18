@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use strum::{EnumProperty, IntoStaticStr};
 use uuid::Uuid;
 
+use super::Collector;
 use crate::chat::{Chat, Turn};
 use crate::prompt::{Candidate, CandidateKind, Placement};
 
@@ -29,6 +30,8 @@ pub enum Origin {
     ChatHistory,
     #[strum(serialize = "Lore book")]
     LoreBook,
+    #[strum(serialize = "Character card")]
+    CharacterCard,
 }
 
 impl Origin {
@@ -163,6 +166,7 @@ const CATEGORIES: &[CategoryEntry] = &[
             lore(CandidateKind::LoreEarly, LORE_HEADER),
             lore(CandidateKind::LoreLate, LORE_HEADER),
             lore(CandidateKind::LoreAtDepth, &[Fact::Label, Fact::Depth, Fact::Entry]),
+            kind(CandidateKind::PostHistoryInstructions),
         ],
     },
     CategoryEntry {
@@ -261,7 +265,8 @@ impl Candidate {
 
     pub fn presentation(&self, numbers: Numbers) -> Presentation {
         let category = category_entry(self.kind);
-        let origin = find_kind(self.kind).and_then(|(_, entry)| entry.origin);
+        let card = (self.provenance.collector == Collector::CharacterCard).then_some(Origin::CharacterCard);
+        let origin = card.or_else(|| find_kind(self.kind).and_then(|(_, entry)| entry.origin));
         Presentation {
             category: category.category,
             origin: origin.unwrap_or(category.origin),
