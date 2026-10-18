@@ -129,6 +129,16 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         "  Lore (late) · Mist: Lost group “Weather” to “Rain”",
     ];
     assert!(consecutive(&skipped), "directly after the evicted lore rows, with no token total: {screen:#?}");
+    let exact = draw(&mut app, 59, 50);
+    let whole = (row_of(&exact, "│ Chat history (3):"), row_of(&exact, "1,000 tokens (83%) "));
+    assert_eq!(whole.0, whole.1, "a row exactly as wide as the box stays on one line");
+    let narrow = draw(&mut app, 64, 50);
+    for (first, next) in [
+        ("  Lore (late) · Wyverns: Over the lore", "    budget (1,920 tokens)"),
+        ("  Evicted oldest-first to fit the", "    context budget."),
+    ] {
+        assert_eq!(row_of(&narrow, next), row_of(&narrow, first) + 1, "{first:?} wraps under a hanging indent");
+    }
     let bar = screen.iter().find(|line| line.contains('█')).unwrap();
     assert!(bar.trim_end_matches(['│', ' ']).ends_with(" 30%"), "{bar:?}");
     press(&mut app, &[KeyCode::Tab]);

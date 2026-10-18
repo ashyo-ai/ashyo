@@ -459,10 +459,23 @@ impl Itemization {
     }
 }
 
+fn hanging(text: &str, muted: usize, width: usize) -> Vec<Line<'static>> {
+    let hang = text.len() - text.trim_start_matches(' ').len() + 2;
+    let first = wrap_ranges(text, width).swap_remove(0);
+    let rest = text.len() - text[first.end..].trim_start_matches(' ').len();
+    let more = wrap_ranges(&text[rest..], width.saturating_sub(hang)).into_iter().filter(|range| !range.is_empty());
+    (std::iter::once(first).chain(more.map(|range| range.start + rest..range.end + rest)).enumerate())
+        .map(|(index, range)| {
+            let cut = muted.clamp(range.start, range.end);
+            let indent = " ".repeat(if index == 0 { 0 } else { hang });
+            let label = Span::styled(text[range.start..cut].to_owned(), fg(P.muted));
+            Line::from(vec![Span::raw(indent), label, Span::raw(text[cut..range.end].to_owned())])
+        })
+        .collect()
+}
+
 fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
-    let row = |label: &str, value: String| {
-        Line::from(vec![Span::styled(format!("{label}: "), fg(P.muted)), Span::raw(value)])
-    };
+    let row = |label: &str, value: String| hanging(&format!("{label}: {value}"), label.len() + 2, width);
     let snapshot = &prompt.snapshot;
     let inputs = &snapshot.inputs;
     let mut lines = Vec::new();
@@ -482,7 +495,7 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     ];
     for (label, value) in meta {
         if !value.is_empty() {
-            lines.push(row(label, value));
+            lines.extend(row(label, value));
         }
     }
     let overview = &prompt.overview;
@@ -495,9 +508,9 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         };
         let value = category.total as f64;
         let share = if total > 0.0 { value / total * 100.0 } else { 0.0 };
-        lines.push(row(&label, format!("{} tokens ({share:.0}%)", thousands(value))));
+        lines.extend(row(&label, format!("{} tokens ({share:.0}%)", thousands(value))));
         for child in &category.children {
-            lines.push(row(&format!("  {}", child.kind.overview_label()), thousands(child.total as f64)));
+            lines.extend(row(&format!("  {}", child.kind.overview_label()), thousands(child.total as f64)));
         }
     }
     lines.push(Line::default());
@@ -513,7 +526,7 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         spans.push(Span::raw(label));
         lines.push(Line::from(spans));
     }
-    lines.push(bolded(row(Overview::LABEL, thousands(total))));
+    lines.extend(row(Overview::LABEL, thousands(total)).into_iter().map(bolded));
     if let Some(budget) = &prompt.budget {
         let rows = budget.rows();
         for (index, budget_row) in rows.iter().enumerate() {
@@ -522,8 +535,8 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
                 Some(of) => format!("{value} of {}", thousands(of as f64)),
                 None => value,
             };
-            let line = row(budget_row.label, value);
-            lines.push(if index + 1 == rows.len() { bolded(line) } else { line });
+            let last = index + 1 == rows.len();
+            lines.extend(row(budget_row.label, value).into_iter().map(|line| if last { bolded(line) } else { line }));
         }
         if budget.over {
             lines.push(Line::styled("Over budget", bold(P.error)));
@@ -531,10 +544,10 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     }
     for run in &snapshot.plan.rejected {
         let label = format!("{} ({})", run.kind.label(), run.count);
-        lines.push(row(&label, format!("{} tokens", thousands(run.estimate_sum as f64))));
-        lines.push(Line::styled(format!("  {}", run.strategy.label()), fg(P.muted)));
+        lines.extend(row(&label, format!("{} tokens", thousands(run.estimate_sum as f64))));
+        lines.extend(hanging(&format!("  {}", run.strategy.label()), usize::MAX, width));
         for entry in &run.entries {
-            lines.push(row(&format!("  {}", entry.header), format!("{} tokens", thousands(entry.estimate as f64))));
+            lines.extend(row(&format!("  {}", entry.header), format!("{} tokens", thousands(entry.estimate as f64))));
         }
     }
     let skipped = &snapshot.lore.skipped;
@@ -550,7 +563,7 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
                 SkipReason::FailedRoll(roll) => format!("Failed its roll: {}", roll.label()),
                 SkipReason::LostGroup { group, winner } => format!("Lost group “{group}” to “{winner}”"),
             };
-            lines.push(row(&format!("  {}", entry.header()), reason));
+            lines.extend(row(&format!("  {}", entry.header()), reason));
         }
     }
     lines
