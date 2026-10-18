@@ -41,3 +41,4 @@ mod tokenizer;
 mod transcript_file;
 mod transport;
 mod view;
+mod world_info;

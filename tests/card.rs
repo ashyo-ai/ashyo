@@ -1,4 +1,7 @@
-use ashyo::config::{Character, Config, Error, Greeting, Kind, LoreEntry, LorePosition};
+use ashyo::config::{
+    Character, Config, Error, GenerationType, Greeting, ImportedItem, Kind, LoreEntry, LorePosition, LoreRole,
+    SelectiveLogic,
+};
 use ashyo::runtime::{self};
 use serde_json::{Map, Value, json};
 
@@ -12,7 +15,7 @@ fn character<'a>(config: &'a Config, name: &str) -> &'a Character {
 
 fn import(body: &[u8]) -> (Config, String) {
     let mut config = Config::default();
-    let name = config.import_character_card(body).unwrap();
+    let name = config.import_character_card(body).unwrap().name;
     (config, name)
 }
 
@@ -64,7 +67,7 @@ fn png_card(cards: &[(&str, &[u8])]) -> Vec<u8> {
     png_with_text(&chunks)
 }
 
-fn strings(values: &[&str]) -> Vec<String> {
+pub(crate) fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()
 }
 
@@ -222,13 +225,21 @@ fn a_nameless_card_is_an_error() {
 fn a_card_whose_name_is_taken_gets_a_suffix_and_keeps_its_display_name() {
     let (mut config, _) = import(fixture("cards/v2.json").as_bytes());
     assert_eq!(character(&config, "Nyx").display_name, "Nyx", "both names from the card");
-    assert_eq!(config.import_character_card(fixture("cards/v2.json").as_bytes()).unwrap(), "Nyx (2)");
-    assert_eq!(config.import_character_card(fixture("cards/v2.json").as_bytes()).unwrap(), "Nyx (3)");
+    assert_eq!(config.import_character_card(fixture("cards/v2.json").as_bytes()).unwrap().name, "Nyx (2)");
+    assert_eq!(config.import_character_card(fixture("cards/v2.json").as_bytes()).unwrap().name, "Nyx (3)");
     assert_eq!(character(&config, "Nyx (3)").display_name, "Nyx");
 }
 
 fn entry(keys: &[&str], insertion_order: i64, position: LorePosition, content: &str) -> LoreEntry {
-    LoreEntry { keys: strings(keys), insertion_order, position, content: content.to_owned(), ..LoreEntry::default() }
+    let priority = Some(insertion_order);
+    LoreEntry {
+        keys: strings(keys),
+        insertion_order,
+        priority,
+        position,
+        content: content.to_owned(),
+        ..LoreEntry::default()
+    }
 }
 
 #[test]
@@ -237,10 +248,18 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
     "name": "Border lore", "description": "Dropped.", "scan_depth": 4, "token_budget": 512,
     "recursive_scanning": true, "extensions": {"x": 1},
     "entries": [
-        {"keys": ["pass", "ridge"], "content": "Snow closes the pass.\r\nAlways.", "extensions": {"ignore_budget": true, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": true, "probability": 30, "useProbability": true, "group": "Passes, Snow", "group_override": true, "group_weight": 300, "use_group_scoring": false, "sticky": 2, "cooldown": 3, "delay": 4},
+        {"keys": ["pass", "ridge"], "content": "Snow closes the pass.\r\nAlways.", "extensions": {"ignore_budget": true, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": true, "probability": 30, "useProbability": true, "group": "Passes, Snow", "group_override": true, "group_weight": 300, "use_group_scoring": false, "sticky": 2, "cooldown": 3, "delay": 4,
+                        "selectiveLogic": 3, "position": 4, "display_index": 1, "depth": 7, "role": 2, "scan_depth": 5,
+                        "case_sensitive": false, "match_whole_words": true, "automation_id": "pass-snow",
+                        "triggers": ["normal", "regenerate"], "outlet_name": "weather",
+                        "match_character_description": true, "match_character_personality": true,
+                        "match_scenario": true, "match_persona_description": true},
          "enabled": false, "insertion_order": 10, "case_sensitive": true, "priority": 3, "id": 7,
          "comment": "Passes", "selective": true, "secondary_keys": ["snow"], "constant": true,
-         "position": "before_char"}
+         "position": "before_char"},
+        {"keys": ["gate"], "case_sensitive": true, "id": 3, "extensions": {"display_index": 1}},
+        {"keys": ["inn"], "case_sensitive": true, "id": 2, "position": "before_char",
+         "extensions": {"display_index": 0, "case_sensitive": null}}
     ]}}});
     let (config, name) = import(body.to_string().as_bytes());
     assert_eq!(character(&config, &name).lore_books, ["Border lore"]);
@@ -250,8 +269,9 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
         comment: "Passes".to_owned(),
         secondary_keys: strings(&["snow"]),
         selective: true,
+        selective_logic: SelectiveLogic::AndAll,
         constant: true,
-        case_sensitive: Some(true),
+        case_sensitive: Some(false),
         enabled: false,
         priority: Some(3),
         probability: 30,
@@ -266,9 +286,37 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
         cooldown: 3,
         delay: 4,
         ignore_budget: true,
-        ..entry(&["pass", "ridge"], 10, LorePosition::BeforeChar, "Snow closes the pass.\nAlways.")
+        depth: 7,
+        role: LoreRole::Assistant,
+        outlet_name: "weather".to_owned(),
+        scan_depth: Some(5),
+        match_whole_words: Some(true),
+        match_character_description: true,
+        match_character_personality: true,
+        match_scenario: true,
+        match_persona_description: true,
+        triggers: vec![GenerationType::Send, GenerationType::Swipe],
+        automation_id: "pass-snow".to_owned(),
+        ..entry(&["pass", "ridge"], 10, LorePosition::AtDepth, "Snow closes the pass.\nAlways.")
     };
-    assert_eq!(book.entries, [passes]);
+    let gate = LoreEntry { uid: 3, case_sensitive: Some(true), ..entry(&["gate"], 100, LorePosition::AfterChar, "") };
+    let inn = LoreEntry { uid: 2, ..entry(&["inn"], 100, LorePosition::BeforeChar, "") };
+    let read = "extensions win over the card's own fields, a null case sensitivity reading as Default, and the \
+                entries ordered by display index, then id";
+    assert_eq!(book.entries, [inn, gate, passes], "{read}");
+}
+
+#[test]
+fn a_card_reports_what_its_book_dropped_after_the_character() {
+    let body = json!({"name": "Nyx", "character_book": {"entries": [
+        {"extensions": {"vectorized": true, "match_character_depth_prompt": true, "triggers": ["impersonate"]}},
+        {"extensions": {"match_creator_notes": true, "triggers": ["impersonate", "continue"]}}
+    ]}});
+    let imported = Config::default().import_character_card(body.to_string().as_bytes()).unwrap();
+    let notice = "Imported character Nyx. Dropped vectorized matching on 1 entry, Character's Note matching on 1 \
+                  entry, creator's notes matching on 1 entry and impersonate triggers on 2 entries. Disabled 1 entry \
+                  that fired only on impersonate.";
+    assert_eq!(imported.notice.as_deref(), Some(notice));
 }
 
 #[test]
@@ -289,12 +337,11 @@ fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
     let book = config.lore_book("Zed").unwrap();
     let blank = entry(&[], 100, LorePosition::AfterChar, "");
     let wrong = LoreEntry {
-        insertion_order: 15,
         probability: 0,
         group_weight: 1,
         sticky: 2,
         delay: 3,
-        ..entry(&["a", "b"], 100, LorePosition::AfterChar, "")
+        ..entry(&["a", "b"], 15, LorePosition::AfterChar, "")
     };
     let real = LoreEntry { priority: Some(3), group_weight: 10_000, ..entry(&[], -4, LorePosition::AfterChar, "") };
     let rounded = LoreEntry { probability: 3, ..blank.clone() };
@@ -304,7 +351,8 @@ fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
         .zip(0..)
         .map(|(entry, uid)| LoreEntry { uid, ..entry });
     let read: Vec<LoreEntry> = read.collect();
-    assert_eq!(book.entries, read, "each wrong or missing field at its new-entry value; {probability}");
+    let read_as = "each wrong or missing field at its new-entry value, a missing priority taking the insertion order";
+    assert_eq!(book.entries, read, "{read_as}; {probability}");
 }
 
 #[test]
@@ -334,11 +382,11 @@ fn a_card_s_book_is_named_after_its_character_unless_it_has_a_name_and_takes_a_f
     config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
     config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     let empty = card(json!({"name": "Lore", "entries": [], "scan_depth": 4}));
-    assert_eq!(config.import_character_card(empty.as_bytes()).unwrap(), "Nyx");
+    assert_eq!(config.import_character_card(empty.as_bytes()).unwrap().name, "Nyx");
     assert_eq!(config.item_names(Kind::LoreBook), ["World"], "a book with no entries creates no item");
     assert!(character(&config, "Nyx").lore_books.is_empty(), "nor takes the default character's books");
     for (book, name) in [(json!({"name": " ", "entries": entries}), "Nyx"), (json!({"entries": entries}), "Nyx (2)")] {
-        let imported = config.import_character_card(card(book).as_bytes()).unwrap();
+        let imported = config.import_character_card(card(book).as_bytes()).unwrap().name;
         assert_eq!(character(&config, &imported).lore_books, [name]);
     }
     assert_eq!(config.item_names(Kind::LoreBook), ["Nyx", "Nyx (2)", "World"]);
@@ -347,8 +395,8 @@ fn a_card_s_book_is_named_after_its_character_unless_it_has_a_name_and_takes_a_f
 #[test]
 fn the_runtime_saves_an_imported_character_in_the_config() {
     let (paths, runtime) = scratch::prepared("import");
-    let imported = runtime.import_item(&png_card(&[("chara", fixture("cards/v2.json").as_bytes())])).unwrap();
-    assert_eq!(imported, (Kind::Character, "Nyx".to_owned()));
+    let imported = runtime.import_item("card", &png_card(&[("chara", fixture("cards/v2.json").as_bytes())])).unwrap();
+    assert_eq!(imported, ImportedItem { kind: Kind::Character, name: "Nyx".to_owned(), notice: None });
     let (expected, _) = import(fixture("cards/v2.json").as_bytes());
     assert_eq!(runtime.config(), expected);
     assert_eq!(Config::load(&paths.config_file).unwrap(), expected);
@@ -357,7 +405,7 @@ fn the_runtime_saves_an_imported_character_in_the_config() {
 #[test]
 fn a_failed_runtime_import_changes_nothing() {
     let (paths, runtime) = scratch::prepared("failed");
-    let error = runtime.import_item(br#"{"description":"x"}"#).unwrap_err();
+    let error = runtime.import_item("card", br#"{"description":"x"}"#).unwrap_err();
     assert!(matches!(error, runtime::Error::Config(Error::CardWithoutName)));
     assert_eq!(runtime.config(), Config::default());
     assert!(!paths.config_file.exists());
@@ -366,7 +414,7 @@ fn a_failed_runtime_import_changes_nothing() {
 #[test]
 fn a_library_save_round_trips_the_greetings() {
     let (paths, runtime) = scratch::prepared("save-greetings");
-    let (_, name) = runtime.import_item(fixture("cards/v2.json").as_bytes()).unwrap();
+    let name = runtime.import_item("v2", fixture("cards/v2.json").as_bytes()).unwrap().name;
     let values = serde_json::json!({"greetings": ["Well met."]});
     let saved =
         runtime.save_library_object(Kind::Character, Some(&name), "Nyx 2", values.as_object().unwrap()).unwrap();

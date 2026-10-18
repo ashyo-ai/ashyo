@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use ashyo::config::{ColorScheme, Kind, Ui};
+use ashyo::config::{ColorScheme, ImportedItem, Kind, Ui};
 use ashyo::runtime::{self, Answer, Runtime};
 use ashyo::transcript::Include;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -33,7 +33,7 @@ pub enum Answered {
     Closed(runtime::Error),
     Exported(PathBuf),
     Transcribed(runtime::Imported),
-    Imported(Kind, String),
+    Imported(ImportedItem),
 }
 
 fn kept(result: runtime::Result<()>) -> Answered {

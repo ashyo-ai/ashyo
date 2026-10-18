@@ -1,10 +1,9 @@
-use std::collections::HashSet;
-
 use serde_json::{Map, Value, json};
 
 use super::item::free_name;
 use super::node::DISPLAY_NAME;
-use super::{Config, Error, Kind, LORE_BOOKS, LoreEntry, Number, Result};
+use super::world_info::{Dropped, book_entries, card_source, notice};
+use super::{Config, Error, ImportedItem, Kind, LORE_BOOKS, Result};
 use crate::text::{example_blocks, trim_whitespace};
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -98,7 +97,7 @@ fn normalize_text(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-fn field(content: &Map<String, Value>, key: &str) -> String {
+pub(super) fn field(content: &Map<String, Value>, key: &str) -> String {
     match content.get(key) {
         Some(Value::String(text)) => normalize_text(text),
         _ => String::new(),
@@ -123,91 +122,17 @@ fn greetings(content: &Map<String, Value>) -> Vec<Value> {
         .collect()
 }
 
-fn number(value: Option<&Value>) -> Option<i64> {
-    let real = match value? {
-        Value::Number(number) => return number.as_i64().or_else(|| number.as_f64().map(|real| real.round() as i64)),
-        Value::String(text) => trim_whitespace(text).parse::<f64>().ok()?,
-        _ => return None,
-    };
-    real.is_finite().then(|| real.round() as i64)
-}
-
-fn entry_id(value: Option<&Value>, limit: f64) -> Option<i64> {
-    let real = match value? {
-        Value::Number(number) => number.as_f64()?,
-        Value::String(text) => trim_whitespace(text).parse::<f64>().ok()?,
-        _ => return None,
-    };
-    (real.fract() == 0.0 && (0.0..=limit).contains(&real)).then_some(real as i64)
-}
-
-fn flag(entry: &Map<String, Value>, key: &str, default: bool) -> bool {
-    entry.get(key).and_then(Value::as_bool).unwrap_or(default)
-}
-
-fn texts(entry: &Map<String, Value>, key: &str) -> Vec<Value> {
-    let keys = entry.get(key).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    keys.iter().filter(|key| key.is_string()).cloned().collect()
-}
-
-fn lore_entry(entry: &Map<String, Value>) -> Value {
-    let position = match entry.get("position").and_then(Value::as_str) {
-        Some("before_char") => "before_char",
-        _ => "after_char",
-    };
-    let empty = Map::new();
-    let extensions = entry.get("extensions").and_then(Value::as_object).unwrap_or(&empty);
-    let delay = match extensions.get("delay_until_recursion") {
-        Some(Value::Bool(true)) => 1,
-        level => number(level).filter(|&level| level > 0).unwrap_or(0),
-    };
-    let messages = |key: &str| number(extensions.get(key)).map_or(0, |count| count.max(0));
-    let probability = match flag(extensions, "useProbability", true) {
-        true => number(extensions.get("probability")).map_or(100, |percent| percent.clamp(0, 100)),
-        false => 100,
-    };
-    json!({
-        "comment": field(entry, "comment"),
-        "keys": texts(entry, "keys"),
-        "secondary_keys": texts(entry, "secondary_keys"),
-        "selective": flag(entry, "selective", false),
-        "constant": flag(entry, "constant", false),
-        "case_sensitive": entry.get("case_sensitive").and_then(Value::as_bool),
-        "enabled": flag(entry, "enabled", true),
-        "insertion_order": number(entry.get("insertion_order")).unwrap_or(100),
-        "priority": number(entry.get("priority")),
-        "probability": probability,
-        "exclude_recursion": flag(extensions, "exclude_recursion", false),
-        "prevent_recursion": flag(extensions, "prevent_recursion", false),
-        "delay_until_recursion": delay,
-        "group": field(extensions, "group"),
-        "group_override": flag(extensions, "group_override", false),
-        "group_weight": number(extensions.get("group_weight")).map_or(100, |weight| weight.clamp(1, 10_000)),
-        "use_group_scoring": extensions.get("use_group_scoring").and_then(Value::as_bool),
-        "sticky": messages("sticky"),
-        "cooldown": messages("cooldown"),
-        "delay": messages("delay"),
-        "ignore_budget": flag(extensions, "ignore_budget", false),
-        "position": position,
-        "content": field(entry, "content"),
-    })
-}
-
-fn lore_book(content: &Map<String, Value>, character: &str) -> Option<(String, Map<String, Value>)> {
+fn lore_book(
+    content: &Map<String, Value>,
+    character: &str,
+    dropped: &mut Dropped,
+) -> Option<(String, Map<String, Value>)> {
     let book = content.get("character_book")?.as_object()?;
     let entries = book.get("entries").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    let uid = LoreEntry::FIELDS.iter().find(|field| field.key == "uid");
-    let room = uid.and_then(|field| field.max).map_or(0.0, Number::as_f64) - entries.len() as f64;
-    let mut kept = HashSet::new();
-    let entries: Vec<Value> = (entries.iter().filter_map(Value::as_object))
-        .map(|entry| {
-            let mut read = lore_entry(entry);
-            if let Some(id) = entry_id(entry.get("id"), room).filter(|&id| kept.insert(id)) {
-                read["uid"] = Value::from(id);
-            }
-            read
-        })
+    let sources = (entries.iter().enumerate())
+        .filter_map(|(index, entry)| Some(card_source(entry.as_object()?, index)))
         .collect();
+    let entries = book_entries(sources, dropped);
     if entries.is_empty() {
         return None;
     }
@@ -220,7 +145,7 @@ fn lore_book(content: &Map<String, Value>, character: &str) -> Option<(String, M
 
 type Card = (String, Map<String, Value>, Option<(String, Map<String, Value>)>);
 
-fn read_card(body: &[u8]) -> Result<Card> {
+fn read_card(body: &[u8], dropped: &mut Dropped) -> Result<Card> {
     let text = resolve_payload(body)?;
     let card = match serde_json::from_str(&text) {
         Ok(Value::Object(card)) => card,
@@ -241,13 +166,14 @@ fn read_card(body: &[u8]) -> Result<Card> {
     let examples = example_blocks(&field(content, "mes_example")).into_iter().map(Value::from).collect();
     values.insert("example_messages".to_owned(), Value::Array(examples));
     values.insert("greetings".to_owned(), Value::Array(greetings(content)));
-    let book = lore_book(content, &name);
+    let book = lore_book(content, &name, dropped);
     Ok((name, values, book))
 }
 
 impl Config {
-    pub fn import_character_card(&mut self, body: &[u8]) -> Result<String> {
-        let (name, mut values, book) = read_card(body)?;
+    pub fn import_character_card(&mut self, body: &[u8]) -> Result<ImportedItem> {
+        let mut dropped = Dropped::default();
+        let (name, mut values, book) = read_card(body, &mut dropped)?;
         values.insert(DISPLAY_NAME.to_owned(), Value::String(name.clone()));
         let books = match book {
             Some((book, book_values)) => {
@@ -258,6 +184,9 @@ impl Config {
         };
         values.insert(LORE_BOOKS.to_owned(), Value::Array(books));
         let free = free_name(&self.characters, &name);
-        self.create_item(Kind::Character, None, &free, &values)
+        let name = self.create_item(Kind::Character, None, &free, &values)?;
+        let sentences = dropped.sentences();
+        let notice = (!sentences.is_empty()).then(|| notice(Kind::Character, &name, sentences));
+        Ok(ImportedItem { kind: Kind::Character, name, notice })
     }
 }

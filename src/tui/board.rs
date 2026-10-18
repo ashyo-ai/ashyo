@@ -807,7 +807,7 @@ impl Board {
             | runtime::Answer::Listed(_)
             | runtime::Answer::Saved(_)
             | runtime::Answer::Transcribed(_)
-            | runtime::Answer::Read(_)
+            | runtime::Answer::Read(..)
             | runtime::Answer::Searched(_) => return Ok(()),
         };
         if !list.search.is_empty() {

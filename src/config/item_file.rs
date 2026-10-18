@@ -5,6 +5,7 @@ use super::item::{free_name, index_of, with_items};
 use super::load::check_preset_keys;
 use super::lore::{holds_lore_books, number_entries};
 use super::node::{DISPLAY_NAME, Item, field_path, fields, is_known, load_fields, sort_by_name};
+use super::world_info::is_world_info;
 use super::{Config, ConnectionPreset, Error, Field, Kind, LORE_BOOKS, Provider, Result, VERSION};
 use crate::json::plain;
 use crate::text::{is_blank, trim_whitespace};
@@ -12,6 +13,13 @@ use crate::text::{is_blank, trim_whitespace};
 const ROOT: &str = "item";
 
 const ACCOUNT: &str = "account";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedItem {
+    pub kind: Kind,
+    pub name: String,
+    pub notice: Option<String>,
+}
 
 fn top_key(path: &str) -> &str {
     let rest = path.strip_prefix(ROOT).and_then(|rest| rest.strip_prefix('.')).unwrap_or(path);
@@ -58,16 +66,17 @@ fn import<T: Item>(items: &mut Vec<T>, mut object: Map<String, Value>) -> Result
 }
 
 impl Config {
-    pub fn import_item(&mut self, body: &[u8]) -> Result<(Kind, String)> {
+    pub fn import_item(&mut self, stem: &str, body: &[u8]) -> Result<ImportedItem> {
         if is_png(body) {
-            return Ok((Kind::Character, self.import_character_card(body)?));
+            return self.import_character_card(body);
         }
         let Ok(value) = serde_json::from_slice::<Value>(body) else {
             return Err(Error::NotItemFile);
         };
         let mut object = match value {
             Value::Object(object) if object.contains_key("kind") => object,
-            _ => return Ok((Kind::Character, self.import_character_card(body)?)),
+            Value::Object(file) if is_world_info(&file) => return self.import_world_info(stem, &file),
+            _ => return self.import_character_card(body),
         };
         let named = object.shift_remove("kind").unwrap_or_default();
         let kind = named.as_str().and_then(Kind::from_file_kind);
@@ -76,7 +85,7 @@ impl Config {
             return Err(Error::UnsupportedVersion { version: version.to_string() });
         }
         let name = self.import_fields(kind, object).map_err(|error| item_error(kind, error))?;
-        Ok((kind, name))
+        Ok(ImportedItem { kind, name, notice: None })
     }
 
     fn import_fields(&mut self, kind: Kind, mut object: Map<String, Value>) -> Result<String> {

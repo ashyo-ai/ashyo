@@ -31,7 +31,7 @@ use serde_json::{Map, Value};
 
 use crate::auth;
 use crate::chat::{self, Chat, HumanMessage, Message, Records, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
-use crate::config::{self, Config, Kind};
+use crate::config::{self, Config, ImportedItem, Kind};
 use crate::context::Transcript;
 use crate::files::{io_error, write_atomic_unique};
 use crate::prompt::{Macros, apply_context_formatting};
@@ -945,10 +945,14 @@ impl Runtime {
         Ok(())
     }
 
-    pub fn import_item(&self, body: &[u8]) -> Result<(Kind, String)> {
-        let (kind, name) = self.change_config(|config| config.import_item(body))?;
-        info!("Imported library item {kind:?} {name:?}");
-        Ok((kind, name))
+    pub fn import_item(&self, stem: &str, body: &[u8]) -> Result<ImportedItem> {
+        let imported = self.change_config(|config| config.import_item(stem, body))?;
+        let ImportedItem { kind, name, notice } = &imported;
+        match notice {
+            Some(notice) => info!("Imported library item {kind:?} {name:?}: {notice}"),
+            None => info!("Imported library item {kind:?} {name:?}"),
+        }
+        Ok(imported)
     }
 
     pub fn export_item(&self, kind: Kind, name: &str, path: &Path) -> Result<()> {

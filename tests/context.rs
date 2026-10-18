@@ -386,7 +386,7 @@ fn an_imported_card_renders_through_the_character_rows() {
         {"section": "character", "prefix": "About {{char}}:\n"},
         {"section": "scenario", "prefix": "Scenario: "}
     ]));
-    let name = config.import_character_card(fixture("cards/v2.json").as_bytes()).unwrap();
+    let name = config.import_character_card(fixture("cards/v2.json").as_bytes()).unwrap().name;
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("Stay in character."));
     let patch = settings_patch!(character: Some(name));
     chat.update_settings(&mut config, &patch).unwrap();

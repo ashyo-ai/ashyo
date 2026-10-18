@@ -145,14 +145,17 @@ fn body(path: &Path) -> runtime::Result<Vec<u8>> {
     }
 }
 
+fn stem(path: &Path) -> String {
+    path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 fn read(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
-    move |_| Ok(Answer::Read(body(&path)))
+    move |_| Ok(Answer::Read(stem(&path), body(&path)))
 }
 
 fn import_transcript(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
     move |runtime| {
-        let name = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
-        let imported = body(&path).and_then(|body| runtime.import_transcript(&name, &body));
+        let imported = body(&path).and_then(|body| runtime.import_transcript(&stem(&path), &body));
         Ok(Answer::Transcribed(imported))
     }
 }
@@ -242,8 +245,8 @@ impl Files {
             }
             Ok(Answer::Saved(saved)) => self.saved(saved).map_or(Answered::Kept, Answered::Exported),
             Ok(Answer::Transcribed(imported)) => imported.map_or_else(|e| self.refused(e), Answered::Transcribed),
-            Ok(Answer::Read(body)) => match body.and_then(|body| runtime.import_item(&body)) {
-                Ok((kind, name)) => Answered::Imported(kind, name),
+            Ok(Answer::Read(stem, body)) => match body.and_then(|body| runtime.import_item(&stem, &body)) {
+                Ok(imported) => Answered::Imported(imported),
                 Err(e) => self.refused(e),
             },
             Ok(_) => Answered::Kept,

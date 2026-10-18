@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use ashyo::auth::Method;
 use ashyo::chat::{Role, SettingsPatch, Spot, Timing, TreeViewKind};
-use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
+use ashyo::config::{ImportedItem, Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
@@ -1655,12 +1655,15 @@ impl App {
                 self.report(Report::Notice(format!("Exported to {}.", path.display())));
             }
             Answered::Transcribed(imported) => self.transcribed(at, imported),
-            Answered::Imported(kind, name) => {
+            Answered::Imported(ImportedItem { kind, name, notice }) => {
                 self.boxes.remove(at);
                 if let Some(surface) = self.boxes.last_mut() {
                     surface.reveal(kind, name);
                 }
                 self.refresh();
+                if let Some(notice) = notice {
+                    self.report(Report::Notice(notice));
+                }
             }
         }
     }

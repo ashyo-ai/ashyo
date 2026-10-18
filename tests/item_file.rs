@@ -13,7 +13,7 @@ fn without(mut fields: Map<String, Value>, keys: &[&str]) -> Map<String, Value> 
 }
 
 fn import(config: &mut Config, file: Value) -> Result<(Kind, String), Error> {
-    config.import_item(file.to_string().as_bytes())
+    config.import_item("item", file.to_string().as_bytes()).map(|imported| (imported.kind, imported.name))
 }
 
 fn refusal(file: Value) -> String {
@@ -57,9 +57,9 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
         if kind != Kind::Connection {
             assert_eq!(file, head, "every field of the {kind}");
         }
-        let imported = config.import_item(text.as_bytes()).unwrap();
-        assert_eq!(imported, (kind, format!("{name} (2)")));
-        let copy = config.current_fields(kind, Some(&imported.1)).unwrap();
+        let imported = config.import_item(name, text.as_bytes()).unwrap();
+        assert_eq!((imported.kind, &imported.name), (kind, &format!("{name} (2)")));
+        let copy = config.current_fields(kind, Some(&imported.name)).unwrap();
         assert_eq!(without(copy, &["name", "account"]), without(fields, &["name", "account"]), "{kind}");
     }
     let preset = serde_json::from_str::<Value>(&config.export_item(Kind::Connection, "Local").unwrap()).unwrap();
@@ -89,7 +89,7 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
 fn an_imported_book_numbers_its_entries_without_a_uid_past_its_highest() {
     let mut config = Config::default();
     let file = json!({"version": 0, "kind": "lore_book", "name": "World", "entries": [{}, {"uid": 4}, {}]});
-    config.import_item(file.to_string().as_bytes()).unwrap();
+    config.import_item("World", file.to_string().as_bytes()).unwrap();
     let book = config.lore_book("World").unwrap();
     let uids: Vec<i64> = book.entries.iter().map(|entry| entry.uid).collect();
     assert_eq!((uids, book.next_uid), (vec![5, 4, 6], 7));
@@ -97,7 +97,7 @@ fn an_imported_book_numbers_its_entries_without_a_uid_past_its_highest() {
 
 #[test]
 fn an_item_file_is_refused_for_anything_its_export_would_not_write() {
-    let invalid = Config::default().import_item(b"{\"kind\": ").unwrap_err();
+    let invalid = Config::default().import_item("item", b"{\"kind\": ").unwrap_err();
     assert_eq!(invalid.to_string(), "Not a valid item file.");
     assert_eq!(refusal(json!({"kind": "lorebook", "name": "Lore"})), "Unknown item kind \"lorebook\".");
     for (version, named) in [(json!(1), "1"), (json!("0"), "\"0\"")] {
