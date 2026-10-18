@@ -1,6 +1,7 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use fancy_regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -228,42 +229,48 @@ impl Folded {
     }
 }
 
+#[derive(Default)]
 struct Window {
     lines: Folded,
     ends: Vec<(usize, usize)>,
 }
 
 impl Window {
-    fn new(transcript: &Transcript, depth: usize, names: bool) -> Window {
-        let mut window = Window { lines: Folded::new(""), ends: Vec::new() };
+    fn reach(&mut self, transcript: &Transcript, depth: usize, names: bool) {
         let count = transcript.len();
-        for index in (count.saturating_sub(depth)..count).rev() {
-            let message = transcript.message(index);
+        while self.ends.len() < depth.min(count) {
+            let message = transcript.message(count - 1 - self.ends.len());
             let line = match names {
                 true => format!("{}: {}", message.participant(), message.content()),
                 false => message.content().to_owned(),
             };
-            let lines = &mut window.lines;
-            if !window.ends.is_empty() {
+            let lines = &mut self.lines;
+            if !self.ends.is_empty() {
                 lines.text.push('\n');
                 lines.folded.push('\n');
             }
             lines.folded.push_str(&line.to_lowercase());
             lines.text.push_str(&line);
-            window.ends.push((lines.text.len(), lines.folded.len()));
+            self.ends.push((lines.text.len(), lines.folded.len()));
         }
-        window
     }
 
-    fn scan(&self, depth: usize) -> (&str, &str) {
-        let last = depth.min(self.ends.len()).checked_sub(1);
-        let (text, folded) = last.map_or((0, 0), |last| self.ends[last]);
-        (&self.lines.text[..text], &self.lines.folded[..folded])
+    fn scan(&self, depth: usize) -> (&str, &str, &[(usize, usize)]) {
+        let ends = &self.ends[..depth.min(self.ends.len())];
+        let (text, folded) = ends.last().copied().unwrap_or((0, 0));
+        (&self.lines.text[..text], &self.lines.folded[..folded], ends)
     }
 }
 
-fn locate(key: &str, (text, folded): (&str, &str), case_sensitive: bool, whole_words: bool) -> Option<(usize, bool)> {
-    if let Some(regex) = parse_regex(key) {
+type Regexes = RefCell<HashMap<String, Option<Regex>>>;
+
+fn locate(
+    (key, regex): (&str, Option<&Regex>),
+    (text, folded): (&str, &str),
+    case_sensitive: bool,
+    whole_words: bool,
+) -> Option<(usize, bool)> {
+    if let Some(regex) = regex {
         return Some((regex.find(text).ok()??.start(), false));
     }
     let (haystack, key): (&str, Cow<str>) =
@@ -313,6 +320,9 @@ struct Haystack<'a> {
     text: Cow<'a, str>,
     folded: Cow<'a, str>,
     parts: Vec<(Part<'a>, usize, usize)>,
+    ends: &'a [(usize, usize)],
+    base: usize,
+    regexes: &'a Regexes,
     macros: &'a Macros,
     case_sensitive: bool,
     whole_words: bool,
@@ -325,31 +335,74 @@ impl Haystack<'_> {
         if expanded.is_empty() {
             return None;
         }
-        let (at, folded) = locate(expanded, (&self.text, &self.folded), self.case_sensitive, self.whole_words)?;
+        let mut regexes = self.regexes.borrow_mut();
+        let regex = match expanded.starts_with('/') {
+            true => regexes.entry(expanded.to_owned()).or_insert_with(|| parse_regex(expanded)).as_ref(),
+            false => None,
+        };
+        let haystack = (self.text.as_ref(), self.folded.as_ref());
+        let (at, folded) = locate((expanded, regex), haystack, self.case_sensitive, self.whole_words)?;
         let start = |&(_, text, folded_at): &(Part, usize, usize)| if folded { folded_at } else { text };
         let part = self.parts.iter().rev().find(|part| start(part) <= at).map(|&(part, ..)| part);
-        Some(part.map(|part| match part {
-            Part::Field(source) => FoundIn::Field(source),
-            Part::Entry(label) => FoundIn::Entry { entry: label.to_owned() },
-        }))
+        Some(match part {
+            Some(Part::Field(source)) => Some(FoundIn::Field(source)),
+            Some(Part::Entry(label)) => Some(FoundIn::Entry { entry: label.to_owned() }),
+            None => {
+                let end = |&(text, folded_at): &(usize, usize)| if folded { folded_at } else { text };
+                let depth = (self.ends.partition_point(|line| end(line) <= at) + 1).min(self.ends.len());
+                (depth > self.base).then_some(FoundIn::Widened { depth })
+            }
+        })
     }
 }
 
 struct Matching<'a> {
     scene: &'a Scene<'a>,
     window: Window,
+    depth: usize,
+    widening: bool,
     sources: Vec<(ScanSource, Folded)>,
     recursed: Recursed,
+    regexes: Regexes,
 }
+
+const DEEPEST_SCAN: usize = 1000;
 
 fn depth(depth: i64) -> usize {
     usize::try_from(depth).unwrap_or(0)
 }
 
 impl Matching<'_> {
+    fn widen(&mut self, limit: usize) -> bool {
+        if self.depth >= limit {
+            return false;
+        }
+        self.depth += 1;
+        let scene = self.scene;
+        self.window.reach(scene.transcript, self.depth, scene.settings.lore_include_names);
+        true
+    }
+
+    fn may_match_anew(&self, entry: &LoreEntry) -> bool {
+        let (text, folded, ends) = self.window.scan(self.depth);
+        let [.., before, _] = ends else {
+            return true;
+        };
+        let settings = self.scene.settings;
+        let message = (&text[before.0 + 1..], &folded[before.1 + 1..]);
+        let case_sensitive = entry.case_sensitive.unwrap_or(settings.lore_case_sensitive);
+        let whole_words = entry.match_whole_words.unwrap_or(settings.lore_match_whole_words);
+        let opaque = |key: &str| key.starts_with('/') || key.contains("{{") || key.contains('\n');
+        let found = |key: &str| locate((key, None), message, case_sensitive, whole_words).is_some();
+        keys(&entry.keys).chain(keys(&entry.secondary_keys)).any(|key| opaque(key) || found(key))
+    }
+
     fn haystack(&self, entry: &LoreEntry) -> Option<Haystack<'_>> {
         let settings = self.scene.settings;
-        let depth = depth(entry.scan_depth.unwrap_or(settings.lore_scan_depth));
+        let (depth, base) = match entry.scan_depth.map(depth) {
+            Some(own) => (own, own),
+            None => (self.depth, depth(settings.lore_scan_depth)),
+        };
         if depth == 0 {
             return None;
         }
@@ -359,7 +412,7 @@ impl Matching<'_> {
             ScanSource::CharacterPersonality => entry.match_character_personality,
             ScanSource::Scenario => entry.match_scenario,
         };
-        let (text, folded) = self.window.scan(depth);
+        let (text, folded, ends) = self.window.scan(depth);
         let (mut text, mut folded) = (Cow::Borrowed(text), Cow::Borrowed(folded));
         let mut parts = Vec::new();
         for (source, field) in self.sources.iter().filter(|(source, _)| wanted(*source)) {
@@ -371,7 +424,7 @@ impl Matching<'_> {
             folded.push_str(&field.folded);
         }
         let recursed = &self.recursed;
-        if !recursed.lines.text.is_empty() {
+        if !self.widening && !recursed.lines.text.is_empty() {
             let (text, folded) = (text.to_mut(), folded.to_mut());
             let (text_at, folded_at) = (text.len(), folded.len());
             let labels = recursed.labels.iter();
@@ -383,6 +436,9 @@ impl Matching<'_> {
             text,
             folded,
             parts,
+            ends,
+            base,
+            regexes: &self.regexes,
             macros: self.scene.macros,
             case_sensitive: entry.case_sensitive.unwrap_or(settings.lore_case_sensitive),
             whole_words: entry.match_whole_words.unwrap_or(settings.lore_match_whole_words),
@@ -627,13 +683,17 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
         .fold(settings.lore_scan_depth, i64::max);
     let mut matching = Matching {
         scene,
-        window: Window::new(scene.transcript, depth(deepest), settings.lore_include_names),
+        window: Window::default(),
+        depth: depth(settings.lore_scan_depth),
+        widening: false,
         sources: (scene.sources.iter())
             .filter(|(_, text)| !text.is_empty())
             .map(|(source, text)| (*source, Folded::new(text)))
             .collect(),
         recursed: Recursed::default(),
+        regexes: Regexes::default(),
     };
+    matching.window.reach(scene.transcript, depth(deepest), settings.lore_include_names);
     let render = |content: &str| apply_context_formatting(scene.template, &scene.macros.expand(content), false);
     let listed = list_entries(sources);
     let levels = listed.iter().map(|listed| listed.entry().delay_until_recursion).filter(|&level| level > 0);
@@ -645,13 +705,18 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
     let mut standing = vec![Standing::Waiting; listed.len()];
     let (mut merged, mut skipped) = (Vec::new(), Vec::new());
     let mut taken: BTreeMap<&str, String> = BTreeMap::new();
-    let mut passes = 0;
+    let wanted = depth(settings.lore_min_activations).min(listed.len());
+    let limit = match depth(settings.lore_min_activations_depth) {
+        0 => DEEPEST_SCAN,
+        cap => cap,
+    }
+    .min(scene.transcript.len());
+    let (mut passes, mut recursion, mut rescan) = (0, false, false);
     loop {
         if settings.lore_max_recursion_steps > 0 && passes >= settings.lore_max_recursion_steps {
             break;
         }
         passes += 1;
-        let recursion = passes > 1;
         let start = merged.len();
         let mut matched = Vec::new();
         for (position, listed) in listed.iter().enumerate() {
@@ -664,6 +729,10 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
                 Standing::Failed | Standing::Fired => false,
             };
             if !open || (!delayed && recursion && entry.exclude_recursion) {
+                continue;
+            }
+            let filtered = (matching.widening || rescan) && !delayed && standing[position] != Standing::Held;
+            if filtered && !matching.may_match_anew(entry) {
                 continue;
             }
             if !delayed {
@@ -708,13 +777,17 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
             }
             merged.push(Fired { book: listed.book, index: listed.index, position, content, trigger, groups, roll });
         }
-        if !settings.lore_recursive || spent.overflowed {
+        if spent.overflowed {
             break;
         }
         let recursable: Vec<&Fired> = merged[start..].iter().filter(|fired| !fired.entry().prevent_recursion).collect();
-        if recursable.is_empty() {
-            match levels.next() {
-                Some(next) => level = next,
+        let widened = matching.widening && !matching.recursed.lines.text.is_empty();
+        recursion = settings.lore_recursive && (!recursable.is_empty() || widened);
+        rescan = recursion && recursable.is_empty();
+        matching.widening = !recursion && merged.len() < wanted && matching.widen(limit);
+        if !recursion && !matching.widening {
+            match levels.next().filter(|_| settings.lore_recursive) {
+                Some(next) => (level, recursion) = (next, true),
                 None => break,
             }
         }

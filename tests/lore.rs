@@ -757,3 +757,116 @@ fn when_two_kept_members_meet_the_later_group_chooses_and_leaves_the_loser_s_gro
     assert_eq!(lore(&snapshot), [("Xeno.".to_owned(), trigger)]);
     assert_eq!(skips(&snapshot), [lost("Vane", "Sky", "Wren"), lost("Wren", "Coast", "Xeno")]);
 }
+
+fn scan(chat: &mut Chat, config: &mut Config, values: Value) -> Vec<(String, String)> {
+    set_lore(chat, config, values);
+    lore(&full_snapshot(chat, config, RequestType::Completion, None))
+}
+
+#[test]
+fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
+    let entries = json!([
+        {"constant": true, "content": "Always."},
+        keyed("Mara.", &["Mara"]),
+        keyed("Bell.", &["/bel+/"]),
+        keyed("Harbor.", &["harbor"]),
+        {"keys": ["gulls"], "scan_depth": 2, "content": "Gulls."},
+        {"keys": ["beacon"], "match_character_description": true, "content": "Beacon."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    for line in ["The harbor sleeps.", "A bell rings.", "Gulls cry.", "Mara waves.", "Hello.", "Hi."] {
+        add_user_turn(&mut chat, line);
+    }
+    let item = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let always = item("Always.", "Constant");
+    let mara = item("Mara.", "Matched “Mara” at depth 3 (minimum activations)");
+    let bell = item("Bell.", "Matched “/bel+/” at depth 5 (minimum activations)");
+    let harbor = item("Harbor.", "Matched “harbor” at depth 6 (minimum activations)");
+    let three = vec![always.clone(), mara.clone(), bell.clone()];
+    assert_eq!(
+        scan(&mut chat, &mut config, json!({"lore_min_activations": 3})),
+        three,
+        "the constant counts, and Harbor is not needed"
+    );
+    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let found = snapshot.plan.candidates.iter().find(|item| item.content == "Bell.").unwrap();
+    let stored = json!({"kind": "matched", "key": "/bel+/", "found_in": {"depth": 5}});
+    let trigger = &found.provenance.trigger;
+    assert_eq!(serde_json::to_value(trigger).unwrap(), stored);
+    assert_eq!(&serde_json::from_value::<Trigger>(stored).unwrap(), trigger, "read back from a record");
+    let capped = scan(&mut chat, &mut config, json!({"lore_min_activations_depth": 4}));
+    assert_eq!(capped, [always.clone(), mara.clone()], "the window stops at the minimum activations depth");
+    let whole = json!({"lore_min_activations": 10, "lore_min_activations_depth": 0, "lore_recursive": false});
+    let all = vec![always.clone(), mara, bell, harbor];
+    assert_eq!(
+        scan(&mut chat, &mut config, whole),
+        all,
+        "the whole chat, recursion off, and Gulls keeping its own depth"
+    );
+    let tokens = |text: &str| estimate_token_weight(measure_token_weight(text)).value.unwrap();
+    let cap = tokens("Always.") + 1;
+    set_lore(&mut chat, &mut config, json!({"lore_budget_cap": cap}));
+    let over = framed(&chat, &config, Some(Budget::new(8192, 512, 0)));
+    let skipped = [("Mara".to_owned(), SkipReason::OverBudget { budget: cap })];
+    assert_eq!(skips(&over), skipped, "no wider pass after the budget overflowed");
+    set_lore(&mut chat, &mut config, json!({"lore_budget_cap": 0}));
+    for _ in 0..995 {
+        add_model_turn(&mut chat, "Waves.");
+    }
+    let deepest = fired(&chat, &config, RequestType::Completion, None);
+    assert_eq!(deepest, ["Always.", "Mara.", "Bell."], "the bell at depth 1,000 is reached and the harbor past it not");
+    let character = map(json!({"description": "The beacon."}));
+    chat.update_settings(&mut config, &settings_patch!(character_overrides: character)).unwrap();
+    let beacon = item("Beacon.", "Matched “beacon” in the character description");
+    let from_zero = scan(&mut chat, &mut config, json!({"lore_min_activations": 2, "lore_scan_depth": 0}));
+    assert_eq!(from_zero, [always, beacon], "a depth of 0 widens to one message and the fields it scans with them");
+}
+
+#[test]
+fn a_widened_pass_scans_messages_alone_and_a_recursion_pass_follows_it() {
+    let entries = json!([
+        {"comment": "Keeper", "constant": true, "content": "Mara keeps the harbor lights."},
+        {"comment": "Gulls", "keys": ["Mara"], "selective": true, "secondary_keys": ["gulls"],
+         "content": "Gulls cry over the quay."},
+        {"comment": "Calm", "keys": ["bell"], "selective": true, "selective_logic": "not_any",
+         "secondary_keys": ["lights"], "content": "Calm."},
+        keyed("Quay.", &["quay"])
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    for line in ["The harbor bell tolls.", "Gulls circle.", "Hello.", "Hi."] {
+        add_user_turn(&mut chat, line);
+    }
+    let item = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let keeper = item("Mara keeps the harbor lights.", "Constant");
+    let gulls =
+        item("Gulls cry over the quay.", "Matched “Mara” in “Keeper” and “gulls” at depth 3 (minimum activations)");
+    let quay = item("Quay.", "Matched “quay” in “Gulls”");
+    let two = scan(&mut chat, &mut config, json!({"lore_min_activations": 2}));
+    let found = [keeper.clone(), gulls.clone(), quay.clone()];
+    assert_eq!(two, found, "Gulls needs Keeper and the third message, so a recursion pass, and brings in Quay");
+    let calm = item("Calm.", "Matched “bell” at depth 4 (minimum activations) and no secondary key");
+    let four = scan(&mut chat, &mut config, json!({"lore_min_activations": 4}));
+    assert_eq!(four, [keeper, gulls, calm, quay], "the widened pass leaves out the “lights” in Keeper's content");
+}
+
+#[test]
+fn a_widened_pass_with_no_activated_content_to_rescan_runs_no_recursion_pass() {
+    let entries = json!([
+        {"comment": "Docks", "keys": ["harbor"], "delay_until_recursion": 1, "content": "Docks."},
+        keyed("Mara sails.", &["Mara"])
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    for line in ["Mara waves.", "The harbor.", "Hello.", "Hi."] {
+        add_user_turn(&mut chat, line);
+    }
+    let item = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let placed = [
+        item("Docks.", "Matched “harbor” at depth 3 (minimum activations)"),
+        item("Mara sails.", "Matched “Mara” at depth 4 (minimum activations)"),
+    ];
+    let scanned = scan(&mut chat, &mut config, json!({"lore_min_activations": 1}));
+    assert_eq!(scanned, placed, "Docks waits at depth 3 until Mara's content starts a recursion pass, as SillyTavern");
+}

@@ -72,6 +72,7 @@ impl ScanSource {
 pub enum FoundIn {
     Field(ScanSource),
     Entry { entry: String },
+    Widened { depth: usize },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -116,6 +117,7 @@ fn found(key: &str, found_in: &Option<FoundIn>) -> String {
     match found_in {
         Some(FoundIn::Field(source)) => format!("“{key}” in {}", source.label()),
         Some(FoundIn::Entry { entry }) => format!("“{key}” in “{entry}”"),
+        Some(FoundIn::Widened { depth }) => format!("“{key}” at depth {depth} (minimum activations)"),
         None => format!("“{key}”"),
     }
 }
