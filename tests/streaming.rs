@@ -1491,18 +1491,23 @@ fn a_send_without_a_window_fails() {
     assert_idle(&runtime, &id);
 }
 
+fn compatible_events(chunks: &[Value]) -> Answer {
+    let mut chunks: Vec<String> = chunks.iter().map(|chunk| format!("data: {chunk}\n\n")).collect();
+    chunks.push("data: [DONE]\n\n".to_owned());
+    events(chunks)
+}
+
 #[test]
 fn an_openai_compatible_reply_counts_the_reasoning_its_usage_leaves_out() {
     let runtime = runtime("openai-compatible-reasoning");
     stage(&runtime, json!({}));
-    let chunks = [
-        json!({"choices": [{"delta": {"reasoning_content": "A greeting."}}]}),
-        json!({"choices": [{"delta": {"content": "Hi."}, "finish_reason": "stop"}]}),
-        json!({"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 40}}),
-    ];
-    let mut chunks: Vec<String> = chunks.iter().map(|chunk| format!("data: {chunk}\n\n")).collect();
-    chunks.push("data: [DONE]\n\n".to_owned());
-    let (port, _requests) = serve(move |_, _| events(chunks.clone()));
+    let (port, _requests) = serve(|_, _| {
+        compatible_events(&[
+            json!({"choices": [{"delta": {"reasoning_content": "A greeting."}}]}),
+            json!({"choices": [{"delta": {"content": "Hi."}, "finish_reason": "stop"}]}),
+            json!({"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 40}}),
+        ])
+    });
     let connection = json!({"model": LLAMA, "context_size": 8192});
     let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{port}/v1"), connection);
     send(&runtime, &id, "Hello there.");
@@ -1510,6 +1515,22 @@ fn an_openai_compatible_reply_counts_the_reasoning_its_usage_leaves_out() {
     assert_eq!((message.content.as_str(), message.reasoning.as_str()), ("Hi.", "A greeting."));
     let reasoning = u32::try_from(runtime.vocabulary("llama3").unwrap().count("A greeting.").unwrap()).unwrap();
     assert_eq!((message.completion_tokens, message.reasoning_tokens), (40 - reasoning, reasoning));
+}
+
+#[test]
+fn an_openai_compatible_text_reply_counts_the_reasoning_its_stream_held_to_the_end() {
+    let runtime = runtime("openai-compatible-text");
+    stage(&runtime, json!({}));
+    stage_instruct(&runtime, json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}));
+    let (port, requests) = serve(|_, _| {
+        compatible_events(&[json!({"choices": [{"text": "<think>"}]}), json!({"choices": [{"text": "</th"}]})])
+    });
+    let connection = json!({"protocol": "text_completions", "model": LLAMA, "context_size": 8192});
+    let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{port}/v1"), connection);
+    send(&runtime, &id, "Think it over.");
+    let held = u32::try_from(runtime.vocabulary("llama3").unwrap().count("</th").unwrap()).unwrap();
+    assert_eq!(tail_model_message(&runtime, &id).reasoning_tokens, held);
+    assert_eq!(paths(&requests), ["/v1/completions"]);
 }
 
 #[test]

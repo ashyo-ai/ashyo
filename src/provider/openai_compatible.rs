@@ -3,11 +3,12 @@ use serde_json::{Map, Value, json};
 use super::{
     Adapter, CredentialState, Model, ProviderKey, Recovery, calibrated_overhead, chat_messages, count_chat_prompt,
     endpoint, finalize_from_usage, fragments::canonical_fragment, key_credential_state, names_overflow, non_empty,
-    parse_answer, place_samplers, select_tokenizer_vocabulary, value,
+    parse_answer, place_samplers, render_text_completions_prompt, request_samplers, select_tokenizer_vocabulary, value,
 };
 use crate::chat::{ModelMessage, token_count};
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
 use crate::context::{Estimate, Method, Overhead, Snapshot};
+use crate::prompt::Inputs;
 use crate::runtime::{Connection, Result, Runtime, counted};
 use crate::transport::{self, Error};
 
@@ -15,7 +16,7 @@ pub const KEY: ProviderKey = ProviderKey("openai-compatible");
 
 const FIELDS: &[&str] = &["base_url", "model", "extra_request_fields"];
 
-const SAMPLERS: &[(&str, &str)] = &[
+const CHAT_SAMPLERS: &[(&str, &str)] = &[
     ("frequency_penalty", "frequency_penalty"),
     ("logit_bias", "logit_bias"),
     ("max_tokens", "max_tokens"),
@@ -30,6 +31,51 @@ const SAMPLERS: &[(&str, &str)] = &[
     ("top_k", "top_k"),
     ("top_p", "top_p"),
     ("verbosity", "verbosity"),
+];
+
+const TEXT_SAMPLERS: &[(&str, &str)] = &[
+    ("adaptive_decay", "adaptive_decay"),
+    ("adaptive_target", "adaptive_target"),
+    ("ban_eos_token", "ban_eos_token"),
+    ("banned_tokens", "banned_strings"),
+    ("dry_allowed_length", "dry_allowed_length"),
+    ("dry_base", "dry_base"),
+    ("dry_multiplier", "dry_multiplier"),
+    ("dry_penalty_last_n", "dry_penalty_last_n"),
+    ("dry_sequence_breakers", "dry_sequence_breakers"),
+    ("dynamic_temperature_exponent", "dynatemp_exponent"),
+    ("dynamic_temperature_range", "dynatemp_range"),
+    ("grammar_string", "grammar"),
+    ("ignore_eos_token", "ignore_eos"),
+    ("logit_bias", "logit_bias"),
+    ("max_tokens", "max_tokens"),
+    ("min_p", "min_p"),
+    ("mirostat_eta", "mirostat_eta"),
+    ("mirostat_mode", "mirostat_mode"),
+    ("mirostat_tau", "mirostat_tau"),
+    ("presence_penalty", "presence_penalty"),
+    ("repetition_penalty", "repetition_penalty"),
+    ("repetition_penalty_range", "repetition_penalty_range"),
+    ("seed", "seed"),
+    ("smoothing_curve", "smoothing_curve"),
+    ("smoothing_factor", "smoothing_factor"),
+    ("stop", "stop"),
+    ("temperature", "temperature"),
+    ("tfs", "tfs"),
+    ("top_a", "top_a"),
+    ("top_k", "top_k"),
+    ("top_n_sigma", "top_n_sigma"),
+    ("top_p", "top_p"),
+    ("typical_p", "typical_p"),
+    ("xtc_probability", "xtc_probability"),
+    ("xtc_threshold", "xtc_threshold"),
+];
+
+const TEXT_ALIASES: &[(&str, &str)] = &[
+    ("grammar", "grammar_string"),
+    ("mirostat_mode", "mirostat"),
+    ("repetition_penalty", "repeat_penalty"),
+    ("repetition_penalty_range", "repeat_last_n"),
 ];
 
 const CONTEXT_KEYS: &[&str] = &["context_length", "max_model_len", "context_window", "max_context_length"];
@@ -47,7 +93,33 @@ fn parse_error(json: &Value) -> String {
         .map_or_else(|| json.to_string(), str::to_owned)
 }
 
-fn encode_chat_request(snapshot: &Snapshot) -> String {
+fn text_samplers(inputs: &Inputs) -> Map<String, Value> {
+    let samplers = request_samplers(inputs);
+    let number = |name: &str| samplers.get(name).and_then(Value::as_f64).unwrap_or_default();
+    let on = |name: &str| samplers.get(name).and_then(Value::as_bool) == Some(true);
+    let (range, temperature) = (number("dynatemp_range"), number("temperature"));
+    let mut body = Map::new();
+    for (name, value) in &samplers {
+        let value = match name.as_str() {
+            "dry_sequence_breakers" if number("dry_multiplier") <= 0.0 => continue,
+            "adaptive_target" | "adaptive_decay" if number("adaptive_target") < 0.0 => continue,
+            "ignore_eos" => Value::Bool(on("ban_eos_token") || on("ignore_eos")),
+            _ => value.clone(),
+        };
+        body.insert(name.clone(), value.clone());
+        if let Some((_, alias)) = TEXT_ALIASES.iter().find(|(primary, _)| primary == name) {
+            body.insert((*alias).to_owned(), value);
+        }
+        if name == "dynatemp_range" && range > 0.0 {
+            body.insert("dynamic_temperature".to_owned(), Value::Bool(true));
+            body.insert("dynatemp_low".to_owned(), json!((temperature - range).max(0.0)));
+            body.insert("dynatemp_high".to_owned(), json!(temperature + range));
+        }
+    }
+    body
+}
+
+fn encode_request(snapshot: &Snapshot) -> String {
     let inputs = &snapshot.inputs;
     let mut body = Map::new();
     body.insert("stream".to_owned(), Value::Bool(true));
@@ -55,8 +127,16 @@ fn encode_chat_request(snapshot: &Snapshot) -> String {
     if let Some(model) = &inputs.model {
         body.insert("model".to_owned(), json!(model));
     }
-    body.insert("messages".to_owned(), chat_messages(snapshot));
-    place_samplers(&mut body, inputs);
+    match inputs.protocol {
+        Protocol::ChatCompletions => {
+            body.insert("messages".to_owned(), chat_messages(snapshot));
+            place_samplers(&mut body, inputs);
+        }
+        Protocol::TextCompletions => {
+            body.insert("prompt".to_owned(), Value::String(render_text_completions_prompt(snapshot)));
+            body.extend(text_samplers(inputs));
+        }
+    }
     for (key, extra) in &inputs.extra_fields {
         if extra.is_null() {
             body.shift_remove(key);
@@ -84,13 +164,17 @@ fn served(snapshot: &Snapshot) -> [String; 1] {
     [address.map(|(host, port)| transport::label(&host, port)).unwrap_or_default()]
 }
 
+fn count_tokens(connection: &Connection, inputs: &Inputs, text: &str, what: &str) -> Option<usize> {
+    let name = select_tokenizer_vocabulary(&OpenaiCompatible, connection.runtime, inputs)?;
+    let vocabulary = counted(connection.runtime.vocabulary(name), what)?;
+    counted(vocabulary.count(text), what)
+}
+
 fn reply_tokens(connection: &Connection, snapshot: &Snapshot, text: &str) -> Option<u32> {
     if text.is_empty() {
         return Some(0);
     }
-    let name = select_tokenizer_vocabulary(&OpenaiCompatible, connection.runtime, &snapshot.inputs)?;
-    let vocabulary = counted(connection.runtime.vocabulary(name), "Counting the reply")?;
-    let count = counted(vocabulary.count(text), "Counting the reply")?;
+    let count = count_tokens(connection, &snapshot.inputs, text, "Counting the reply")?;
     Some(token_count(count as u64))
 }
 
@@ -111,7 +195,11 @@ impl Adapter for OpenaiCompatible {
             address: String::new(),
             port: None,
             ssl: false,
-            endpoints: vec![endpoint(ChatCompletions, "chat/completions"), endpoint(ModelList, "models")],
+            endpoints: vec![
+                endpoint(ChatCompletions, "chat/completions"),
+                endpoint(TextCompletions, "completions"),
+                endpoint(ModelList, "models"),
+            ],
         }
     }
 
@@ -125,13 +213,13 @@ impl Adapter for OpenaiCompatible {
 
     fn supported_samplers(&self, protocol: Protocol) -> &'static [(&'static str, &'static str)] {
         match protocol {
-            Protocol::ChatCompletions => SAMPLERS,
-            Protocol::TextCompletions => &[],
+            Protocol::ChatCompletions => CHAT_SAMPLERS,
+            Protocol::TextCompletions => TEXT_SAMPLERS,
         }
     }
 
     fn encode_request(&self, snapshot: &Snapshot) -> String {
-        encode_chat_request(snapshot)
+        encode_request(snapshot)
     }
 
     fn parse_error(&self, json: &Value) -> String {
@@ -154,7 +242,10 @@ impl Adapter for OpenaiCompatible {
     }
 
     fn estimate_overhead(&self, runtime: &Runtime, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        calibrated_overhead(runtime, snapshot, &served(snapshot))
+        match snapshot.inputs.protocol {
+            Protocol::ChatCompletions => calibrated_overhead(runtime, snapshot, &served(snapshot)),
+            Protocol::TextCompletions => None,
+        }
     }
 
     fn decode_model_list(&self, _runtime: &Runtime, body: &str) -> Vec<Model> {
@@ -162,7 +253,14 @@ impl Adapter for OpenaiCompatible {
     }
 
     fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        count_chat_prompt(connection, snapshot, &served(snapshot))
+        match snapshot.inputs.protocol {
+            Protocol::ChatCompletions => count_chat_prompt(connection, snapshot, &served(snapshot)),
+            Protocol::TextCompletions => {
+                let prompt = render_text_completions_prompt(snapshot);
+                let count = count_tokens(connection, &snapshot.inputs, &prompt, "Counting the prompt")?;
+                Some((i64::try_from(count).ok()?, Method::Tokenizer))
+            }
+        }
     }
 
     fn finalize(
@@ -180,7 +278,8 @@ impl Adapter for OpenaiCompatible {
             message.reasoning_tokens = reasoning;
         }
         let [host] = served(snapshot);
-        let served = Snapshot { served_provider: Some(host), ..snapshot.clone() };
+        let calibrated = snapshot.inputs.protocol == Protocol::ChatCompletions;
+        let served = Snapshot { served_provider: calibrated.then_some(host), ..snapshot.clone() };
         finalize_from_usage(connection.runtime, message, reasoning_tokens_base, &served);
         if snapshot.backend_count.is_none()
             && let Some(content) = count(&message.content)

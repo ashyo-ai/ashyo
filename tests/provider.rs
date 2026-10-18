@@ -1896,3 +1896,58 @@ fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and
     let recounted = (message.completion_tokens, message.reasoning_tokens);
     assert_eq!(recounted, (50 - (counted.1 - 1), counted.1), "a continuation reasoning again counted out of the usage");
 }
+
+#[test]
+fn openai_compatible_sends_its_text_golden_with_each_sampler_under_its_shared_names() {
+    let runtime = runtime("golden-openai-compatible-text");
+    stage(&runtime, json!({}));
+    let connection = json!({"protocol": "text_completions", "model": "local-model"});
+    let id = compatible_chat(&runtime, "http://127.0.0.1:1/v1", connection);
+    populate(&runtime, &id, populate_standard_transcript);
+    assert_eq!(encode(&runtime, &id), golden("29_openai_compatible_text_baseline_send"));
+    set_samplers(
+        &runtime,
+        &id,
+        json!({
+            "seed": 7, "temperature": 0.75, "dry_multiplier": 0.8, "adaptive_target": 0.5,
+            "dynamic_temperature_range": 1.0, "ignore_eos_token": true, "grammar_string": "root ::= \"x\"",
+            "banned_tokens": ["PresetBan"],
+        }),
+    );
+    let body = decode(&encode(&runtime, &id));
+    let expected = json!({
+        "seed": 7, "dry_sequence_breakers": ["\n", ":", "\"", "*"], "banned_strings": ["PresetBan"],
+        "adaptive_target": 0.5, "adaptive_decay": 0.9, "dynatemp_range": 1.0, "dynamic_temperature": true,
+        "dynatemp_low": 0.0, "dynatemp_high": 1.75, "ban_eos_token": false, "ignore_eos": true,
+        "grammar": "root ::= \"x\"", "grammar_string": "root ::= \"x\"",
+    });
+    let sent: Map<String, Value> =
+        (expected.as_object().unwrap().keys()).map(|key| (key.clone(), body[key].clone())).collect();
+    assert_eq!(Value::Object(sent), expected);
+}
+
+#[test]
+fn openai_compatible_counts_a_text_prompt_whole_and_calibrates_only_from_chat_replies() {
+    let runtime = runtime("openai-compatible-text-count");
+    stage(&runtime, json!({}));
+    let connection = json!({"protocol": "text_completions", "model": LLAMA, "context_size": 8192});
+    let id = compatible_chat(&runtime, "http://127.0.0.1:1/v1", connection);
+    add_user_turn(&runtime, &id, "Hello there.");
+    let snapshot = freeze(&runtime, &id);
+    let prompt = decode(&encode_request(&snapshot))["prompt"].as_str().unwrap().to_owned();
+    let count = i64::try_from(runtime.vocabulary("llama3").unwrap().count(&prompt).unwrap()).unwrap();
+    assert_eq!(snapshot.measured_count, Some(Estimate::measured(count, Method::Tokenizer)));
+    assert_eq!(snapshot.budget.unwrap().margin, 500);
+    let adapter = runtime.connection(&id).unwrap();
+    let mut message = ModelMessage::new(&runtime.open_chat(&id).unwrap(), &Config::default());
+    for overhead in [20, 30] {
+        let mut snapshot = freeze(&runtime, &id);
+        snapshot.backend_count = Some(estimated_candidates(&snapshot) + overhead);
+        finalize(&adapter, &mut message, 0, &snapshot);
+        add_model_turn(&runtime, &id, "Hi.");
+        add_user_turn(&runtime, &id, "How are you?");
+    }
+    set_connection(&runtime, &id, json!({"protocol": "chat_completions"}));
+    let overhead = runtime.connection(&id).unwrap().estimate_overhead(&freeze(&runtime, &id));
+    assert_eq!(overhead, None, "a text reply taught the chat calibration nothing");
+}

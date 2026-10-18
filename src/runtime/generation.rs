@@ -175,8 +175,9 @@ impl GenerationState {
         Some((content, reasoning))
     }
 
-    pub(super) fn flush(&mut self, message: &mut ModelMessage) -> Option<(String, String)> {
+    pub(super) fn flush(&mut self, message: &mut ModelMessage, snapshot: &mut Snapshot) -> Option<(String, String)> {
         let (content, reasoning) = self.parser.flush()?;
+        snapshot.streamed_reasoning |= !reasoning.is_empty();
         Arc::make_mut(&mut message.content).push_str(&content);
         Arc::make_mut(&mut message.reasoning).push_str(&reasoning);
         Some((content, reasoning))

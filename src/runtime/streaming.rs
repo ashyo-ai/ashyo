@@ -818,7 +818,7 @@ impl<'a> Connection<'a> {
                 runtime.publish_delta(chat_id, target, message, text);
             }
         })?;
-        if let Some(text) = state.flush(message) {
+        if let Some(text) = state.flush(message, snapshot) {
             runtime.publish_delta(chat_id, target, message, text);
         }
         Ok(())
