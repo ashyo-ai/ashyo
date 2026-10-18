@@ -8,7 +8,7 @@ use crate::card::strings;
 use crate::logs;
 use crate::scratch;
 
-fn import(config: &mut Config, stem: &str, file: &Value) -> ImportedItem {
+pub(crate) fn import(config: &mut Config, stem: &str, file: &Value) -> ImportedItem {
     config.import_item(stem, file.to_string().as_bytes(), false).unwrap()
 }
 

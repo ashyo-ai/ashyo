@@ -36,6 +36,7 @@ mod prompt;
 mod provider;
 mod runtime;
 mod settings;
+mod sillytavern;
 mod streaming;
 mod tokenizer;
 mod transcript_file;

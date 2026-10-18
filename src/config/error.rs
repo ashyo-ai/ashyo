@@ -65,6 +65,16 @@ pub enum Error {
     UnknownLoreEntry { index: usize },
     #[error("Not a valid pattern: {reason}.")]
     InvalidPattern { path: String, reason: String },
+    #[error("SillyTavern context templates can't be imported: Ashyo's context template is a list of rows.")]
+    SillyTavernContextTemplate,
+    #[error(
+        "A SillyTavern reasoning template has no Ashyo kind; its prefix and suffix import with an instruct template in a master file."
+    )]
+    SillyTavernReasoningTemplate,
+    #[error("SillyTavern Chat Completion presets can't be imported.")]
+    SillyTavernChatCompletionPreset,
+    #[error("This SillyTavern file holds nothing Ashyo imports.")]
+    SillyTavernNothingImportable,
 }
 
 impl Error {
@@ -101,7 +111,11 @@ impl Error {
             | Error::UnknownItemKey { .. }
             | Error::MissingItemKey { .. }
             | Error::UnknownLoreEntry { .. }
-            | Error::InvalidPattern { .. } => true,
+            | Error::InvalidPattern { .. }
+            | Error::SillyTavernContextTemplate
+            | Error::SillyTavernReasoningTemplate
+            | Error::SillyTavernChatCompletionPreset
+            | Error::SillyTavernNothingImportable => true,
             Error::Io { .. }
             | Error::Parse(_)
             | Error::NoConfigDir
@@ -139,7 +153,11 @@ impl Error {
             | Error::UnsupportedVersion { .. }
             | Error::UnknownItemKey { .. }
             | Error::MissingItemKey { .. }
-            | Error::UnknownLoreEntry { .. } => None,
+            | Error::UnknownLoreEntry { .. }
+            | Error::SillyTavernContextTemplate
+            | Error::SillyTavernReasoningTemplate
+            | Error::SillyTavernChatCompletionPreset
+            | Error::SillyTavernNothingImportable => None,
         }
     }
 }

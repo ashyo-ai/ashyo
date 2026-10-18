@@ -13,6 +13,7 @@ mod regex;
 pub mod registry;
 mod save;
 mod schema;
+mod sillytavern;
 pub(crate) mod value;
 mod world_info;
 

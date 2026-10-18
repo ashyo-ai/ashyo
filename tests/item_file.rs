@@ -16,7 +16,7 @@ fn import(config: &mut Config, file: Value) -> Result<(Kind, String), Error> {
     config.import_item("item", file.to_string().as_bytes(), false).map(|imported| (imported.kind, imported.name))
 }
 
-fn refusal(file: Value) -> String {
+pub(crate) fn refusal(file: Value) -> String {
     let mut config = Config::default();
     let error = import(&mut config, file).unwrap_err();
     assert!(error.is_refusal(), "{error}");

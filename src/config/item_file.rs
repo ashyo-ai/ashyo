@@ -5,12 +5,13 @@ use super::item::{free_name, index_of, with_items};
 use super::load::check_preset_keys;
 use super::lore::number_entries;
 use super::node::{DISPLAY_NAME, Item, field_path, fields, is_known, load_fields, sort_by_name};
+use super::sillytavern::is_sillytavern;
 use super::world_info::is_world_info;
 use super::{Config, ConnectionPreset, Error, Field, Kind, Provider, Result, VERSION};
 use crate::json::plain;
 use crate::text::{is_blank, trim_whitespace};
 
-const ROOT: &str = "item";
+pub(super) const ROOT: &str = "item";
 
 const ACCOUNT: &str = "account";
 
@@ -49,7 +50,7 @@ fn travels(key: &str, provider: &Provider) -> bool {
     key != ACCOUNT && ConnectionPreset::persists(key, provider)
 }
 
-fn import<T: Item>(items: &mut Vec<T>, mut object: Map<String, Value>) -> Result<String> {
+pub(super) fn import<T: Item>(items: &mut Vec<T>, mut object: Map<String, Value>) -> Result<String> {
     let name = match object.get("name") {
         None => return Err(Error::MissingKey { path: field_path(ROOT, "name") }),
         Some(Value::String(name)) if !is_blank(name) => trim_whitespace(name).to_owned(),
@@ -68,6 +69,7 @@ fn import<T: Item>(items: &mut Vec<T>, mut object: Map<String, Value>) -> Result
 enum Read {
     Card,
     WorldInfo(Map<String, Value>),
+    SillyTavern(Map<String, Value>),
     Item(Map<String, Value>),
 }
 
@@ -81,6 +83,7 @@ fn read(body: &[u8]) -> Result<Read> {
     Ok(match value {
         Value::Object(object) if object.contains_key("kind") => Read::Item(object),
         Value::Object(file) if is_world_info(&file) => Read::WorldInfo(file),
+        Value::Object(file) if is_sillytavern(&file) => Read::SillyTavern(file),
         _ => Read::Card,
     })
 }
@@ -97,6 +100,7 @@ impl Config {
         let mut object = match read(body)? {
             Read::Card => return self.import_character_card(body, keep_scripts),
             Read::WorldInfo(file) => return self.import_world_info(stem, &file),
+            Read::SillyTavern(file) => return self.import_sillytavern(stem, &file),
             Read::Item(object) => object,
         };
         let named = object.shift_remove("kind").unwrap_or_default();
