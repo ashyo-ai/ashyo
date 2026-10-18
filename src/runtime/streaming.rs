@@ -761,6 +761,9 @@ impl<'a> Connection<'a> {
                 );
             }
             *state = GenerationState::new(&connection.chat, &connection.config)?;
+            if let Target::Continue(_) = target {
+                state.seed(message);
+            }
             *request = Arc::new(Request { stop: request.stop.clone(), ..retry });
             *snapshot = retry_snapshot;
             let mut shared = self.runtime.lock();

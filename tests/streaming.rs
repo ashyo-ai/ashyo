@@ -883,6 +883,35 @@ fn a_continue_trims_the_message_and_grows_its_usage() {
 }
 
 #[test]
+fn a_continue_retried_after_an_overflow_still_grows_its_usage() {
+    let runtime = runtime("continue-overflow");
+    stage(&runtime, json!({}));
+    let calls = AtomicUsize::new(0);
+    let (port, _requests) = serve(move |_, _| match calls.fetch_add(1, Ordering::SeqCst) {
+        0 => rejection("Maximum context length exceeded.", 400),
+        _ => compatible_events(&[
+            json!({"choices": [{"text": " More."}]}),
+            json!({"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 3}}),
+        ]),
+    });
+    let connection = json!({"protocol": "text_completions", "model": LLAMA, "context_size": 8192});
+    let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{port}/v1"), connection);
+    add_user_turn(&runtime, &id, "Hello there.");
+    add_turn(&runtime, &id, |chat| {
+        let mut message = ModelMessage::new(chat, &Config::default());
+        message.content = Arc::new("Some.".into());
+        message.timing.content_duration = 5.0;
+        message.completion_tokens = 7;
+        Message::Model(Box::new(message))
+    });
+    run(&runtime, runtime.prepare_chat_continue(&id, tail_turn(&runtime, &id).id).unwrap());
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(*message.content, "Some. More.");
+    assert_eq!(message.completion_tokens, 10);
+    assert!(message.timing.content_duration >= 5.0);
+}
+
+#[test]
 fn a_continue_streams_on_from_the_trimmed_turn() {
     let runtime = runtime("continue-events");
     stage(&runtime, json!({}));
