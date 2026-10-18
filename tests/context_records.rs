@@ -1059,7 +1059,7 @@ fn provenance_labels_its_collector_and_trigger() {
     let items = itemization.prompt.unwrap().items;
     let system = &items[0].candidate.provenance;
     let transcript = &items[1].candidate.provenance;
-    assert_eq!(*system, Provenance { collector: Collector::SystemPrompt, trigger: Trigger::Always, roll: None });
+    assert_eq!(*system, Provenance::new(Collector::SystemPrompt));
     assert_eq!(system.collector.label(), "System prompt");
     assert_eq!(system.trigger.label(), "Always included");
     assert_eq!(transcript.collector, Collector::Transcript);

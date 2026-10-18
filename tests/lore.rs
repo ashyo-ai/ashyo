@@ -3,8 +3,8 @@ use std::sync::Arc;
 use ashyo::chat::{Chat, HumanMessage, Message, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, LoreBudget, LoreRolls, ParityDeltas, RequestType, Roll, SkipReason, Snapshot, Transcript, Trigger,
-    estimate_token_weight, measure_token_weight,
+    Budget, GroupWin, LoreBudget, LoreRolls, ParityDeltas, RequestType, Roll, SkipReason, Snapshot, Transcript,
+    Trigger, estimate_token_weight, measure_token_weight,
 };
 use ashyo::prompt::{Candidate, Inputs, Macros, Role};
 use ashyo::provider::{koboldcpp, openrouter};
@@ -434,12 +434,15 @@ fn entries_past_the_lore_budget_are_skipped_in_merge_order_and_only_those_ignori
     let used = tokens(mill) + tokens(road) + tokens("The Assistant wall.");
     assert_eq!(snapshot.lore.budget, Some(LoreBudget { used, budget: cap }), "counted as rendered");
     let skipped: Vec<(String, &str, usize, SkipReason)> = (snapshot.lore.skipped.iter())
-        .map(|skipped| (skipped.header(), skipped.book.as_str(), skipped.entry, skipped.reason))
+        .map(|skipped| (skipped.header(), skipped.book.as_str(), skipped.entry, skipped.reason.clone()))
         .collect();
     let over = SkipReason::OverBudget { budget: cap };
     assert_eq!(
         skipped,
-        [("Lore (early) · Tower".to_owned(), "World", 2, over), ("Lore (early) · Gate".to_owned(), "World", 1, over)],
+        [
+            ("Lore (early) · Tower".to_owned(), "World", 2, over.clone()),
+            ("Lore (early) · Gate".to_owned(), "World", 1, over)
+        ],
         "the entry reaching the budget exactly is skipped, and so is a later one that would fit"
     );
 }
@@ -541,11 +544,12 @@ fn delay_levels_open_in_ascending_order_and_held_entries_that_never_fire_are_lis
 }
 
 fn preset(rolls: &[(usize, i64)]) -> LoreRolls {
-    LoreRolls(rolls.iter().map(|&(entry, roll)| (("World".to_owned(), entry), roll)).collect())
+    let rolls = rolls.iter().map(|&(entry, roll)| (("World".to_owned(), entry), roll)).collect();
+    LoreRolls { rolls, ..LoreRolls::default() }
 }
 
 fn skips(snapshot: &Snapshot) -> Vec<(String, SkipReason)> {
-    snapshot.lore.skipped.iter().map(|skipped| (skipped.label.clone(), skipped.reason)).collect()
+    snapshot.lore.skipped.iter().map(|skipped| (skipped.label.clone(), skipped.reason.clone())).collect()
 }
 
 fn failed(label: &str, roll: i64, probability: i64) -> (String, SkipReason) {
@@ -596,4 +600,160 @@ fn an_entry_rolls_before_the_lore_budget_and_not_once_the_budget_has_overflowed(
     let over = |label: &str| (label.to_owned(), SkipReason::OverBudget { budget: cap });
     assert_eq!(skips(&snapshot), [failed("Big", 90, 50), over("Huge"), over("Late")]);
     assert_eq!(snapshot.lore.rolls, rolls, "no roll once the budget overflowed");
+}
+
+fn member(comment: &str, key: &str, group: &str, extra: Value) -> Value {
+    let mut entry = json!({"comment": comment, "keys": [key], "group": group, "content": format!("{comment}.")});
+    entry.as_object_mut().unwrap().extend(map(extra));
+    entry
+}
+
+fn picked(picks: &[(&str, i64, usize)]) -> LoreRolls {
+    let picks = picks.iter().map(|&(group, pass, entry)| ((group.to_owned(), pass), ("World".to_owned(), entry)));
+    LoreRolls { picks: picks.collect(), ..LoreRolls::default() }
+}
+
+fn lost(label: &str, group: &str, winner: &str) -> (String, SkipReason) {
+    (label.to_owned(), SkipReason::LostGroup { group: group.to_owned(), winner: winner.to_owned() })
+}
+
+#[test]
+fn one_member_of_a_group_fires_as_prioritized_or_by_weighted_pick_and_wins_its_other_groups() {
+    let prioritized = |order: i64| json!({"group_override": true, "insertion_order": order});
+    let entries = json!([
+        member("Inn", "tavern", "Tavern", json!({})),
+        member("Brawl", "tavern", "Tavern,Noise", json!({})),
+        member("Bard", "tavern", " Noise , Noise ", json!({})),
+        member("Lone", "tavern", "Lone", json!({})),
+        member("Hall", "tavern", "Hall", prioritized(50)),
+        member("Great hall", "tavern", "Hall", prioritized(200)),
+        member("Hall too", "tavern", "Hall", prioritized(200)),
+        member("Plain hall", "tavern", "Hall", json!({}))
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "The tavern.");
+    let brawl = rolled(&chat, &config, None, picked(&[("Tavern", 1, 1)]));
+    let item = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let won = "Matched “tavern”, won group “Tavern” by weighted pick";
+    let placed = [
+        item("Brawl.", &format!("{won}, won group “Noise” as kept by group “Tavern”")),
+        item("Lone.", "Matched “tavern”"),
+        item("Great hall.", "Matched “tavern”, won group “Hall” as prioritized"),
+    ];
+    assert_eq!(lore(&brawl), placed, "the highest insertion order prioritized, first in merge order on ties");
+    let hall = |label: &str| lost(label, "Hall", "Great hall");
+    let losers = [
+        hall("Hall too"),
+        lost("Inn", "Tavern", "Brawl"),
+        lost("Bard", "Noise", "Brawl"),
+        hall("Plain hall"),
+        hall("Hall"),
+    ];
+    assert_eq!(skips(&brawl), losers);
+    let groups = &brawl.plan.candidates.iter().find(|item| item.content == "Brawl.").unwrap().provenance.groups;
+    let stored = json!([{"weighted_pick": "Tavern"}, {"kept": {"group": "Noise", "by": "Tavern"}}]);
+    assert_eq!(serde_json::to_value(groups).unwrap(), stored);
+    assert_eq!(&serde_json::from_value::<Vec<GroupWin>>(stored).unwrap(), groups, "read back from a record");
+    let inn = rolled(&chat, &config, None, picked(&[("Tavern", 1, 0)]));
+    let dropped = [item("Inn.", won), item("Bard.", "Matched “tavern”")];
+    assert_eq!(lore(&inn)[..2], dropped, "a member the Tavern group dropped no longer competes for Noise");
+    let drawn = rolled(&chat, &config, None, LoreRolls::default());
+    let (_, entry) = &drawn.lore.rolls.picks[&("Tavern".to_owned(), 1)];
+    assert_eq!(lore(&drawn)[0].0, ["Inn.", "Brawl."][*entry], "the build keeps the pick it drew");
+}
+
+#[test]
+fn with_group_scoring_a_member_drops_when_another_matched_more_keys() {
+    let entries = json!([
+        member("Two keys", "mill", "Mill", json!({"keys": ["mill", "river"]})),
+        member("Any", "mill", "Mill", json!({"selective": true, "secondary_keys": ["river", "road"]})),
+        member(
+            "Not all",
+            "mill",
+            "Mill",
+            json!({"keys": ["mill", "river"], "selective": true,
+               "selective_logic": "not_all", "secondary_keys": ["road", "wolf"]})
+        ),
+        member(
+            "Partial",
+            "mill",
+            "Mill",
+            json!({"selective_logic": "and_all", "secondary_keys": ["river", "road", "wolf"]})
+        ),
+        member(
+            "All",
+            "road",
+            "Road",
+            json!({"selective": true, "selective_logic": "and_all",
+               "secondary_keys": ["river", "mill"]})
+        ),
+        member("Pair", "road", "Road", json!({"keys": ["road", "river"], "use_group_scoring": true})),
+        member("Unscored", "road", "Road", json!({"use_group_scoring": false}))
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "The old mill by the river road.");
+    set_lore(&mut chat, &mut config, json!({"lore_group_scoring": true}));
+    let scored = rolled(&chat, &config, None, picked(&[("Road", 1, 6)]));
+    let item = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let placed = [
+        item("Any.", "Matched “mill” and “river”, won group “Mill” by most keys"),
+        item("Unscored.", "Matched “road”, won group “Road” by weighted pick"),
+    ];
+    assert_eq!(lore(&scored), placed, "secondary keys count only under any, or all when every one matched");
+    let (mill, road) = (|label: &str| lost(label, "Mill", "Any"), |label: &str| lost(label, "Road", "Unscored"));
+    let losers = [mill("Two keys"), mill("Not all"), mill("Partial"), road("All"), road("Pair")];
+    assert_eq!(skips(&scored), losers, "a member with scoring off never drops");
+    set_lore(&mut chat, &mut config, json!({"lore_group_scoring": false}));
+    let unscored = lore(&rolled(&chat, &config, None, picked(&[("Mill", 1, 0), ("Road", 1, 5)])));
+    assert_eq!(unscored[0], item("Two keys.", "Matched “mill”, won group “Mill” by weighted pick"));
+    assert!(!unscored.iter().any(|(content, _)| content == "Pair."), "Pair's own Yes drops it: {unscored:?}");
+}
+
+#[test]
+fn a_group_with_a_member_activated_in_an_earlier_pass_drops_its_new_members_first() {
+    let entries = json!([
+        {"comment": "Mara", "keys": ["Mara"], "content": "Mara walks to the harbor."},
+        member("Rain", "Mara", "Weather", json!({})),
+        member("Docks", "Mara", "Place", json!({})),
+        member("Pier", "Mara", "Place", json!({"probability": 50})),
+        member("Harbor", "harbor", "Place", json!({})),
+        member("Gale", "harbor", "Sea, Weather", json!({})),
+        member("Tide", "harbor", "Sea", json!({}))
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Mara arrives.");
+    let rolls = LoreRolls { picks: picked(&[("Place", 1, 3)]).picks, ..preset(&[(3, 90)]) };
+    let snapshot = rolled(&chat, &config, None, rolls);
+    let item = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let placed = [
+        item("Mara walks to the harbor.", "Matched “Mara”"),
+        item("Rain.", "Matched “Mara”"),
+        item("Harbor.", "Matched “harbor” in “Mara”"),
+        item("Tide.", "Matched “harbor” in “Mara”"),
+    ];
+    let open = "a winner that failed its roll leaves the group to a later pass, its loser staying out";
+    assert_eq!(lore(&snapshot), placed, "{open}; Gale drops out of Sea before Sea competes");
+    assert_eq!(
+        skips(&snapshot),
+        [lost("Docks", "Place", "Pier"), failed("Pier", 90, 50), lost("Gale", "Weather", "Rain")]
+    );
+}
+
+#[test]
+fn when_two_kept_members_meet_the_later_group_chooses_and_leaves_the_loser_s_group_empty() {
+    let entries = json!([
+        member("Vane", "bell", "Sky", json!({})),
+        member("Xeno", "bell", "Sea, Coast", json!({})),
+        member("Wren", "bell", "Sky, Coast", json!({}))
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "The bell.");
+    let snapshot = rolled(&chat, &config, None, picked(&[("Sky", 1, 2), ("Coast", 1, 1)]));
+    let trigger = "Matched “bell”, won group “Coast” by weighted pick".to_owned();
+    assert_eq!(lore(&snapshot), [("Xeno.".to_owned(), trigger)]);
+    assert_eq!(skips(&snapshot), [lost("Vane", "Sky", "Wren"), lost("Wren", "Coast", "Xeno")]);
 }

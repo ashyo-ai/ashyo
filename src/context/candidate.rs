@@ -154,23 +154,44 @@ impl Roll {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupWin {
+    MostKeys(String),
+    Prioritized(String),
+    WeightedPick(String),
+    Kept { group: String, by: String },
+}
+
+impl GroupWin {
+    pub fn label(&self) -> String {
+        match self {
+            GroupWin::MostKeys(group) => format!("won group “{group}” by most keys"),
+            GroupWin::Prioritized(group) => format!("won group “{group}” as prioritized"),
+            GroupWin::WeightedPick(group) => format!("won group “{group}” by weighted pick"),
+            GroupWin::Kept { group, by } => format!("won group “{group}” as kept by group “{by}”"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Provenance {
     pub collector: Collector,
     pub trigger: Trigger,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<GroupWin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roll: Option<Roll>,
 }
 
 impl Provenance {
     pub fn new(collector: Collector) -> Provenance {
-        Provenance { collector, trigger: Trigger::default(), roll: None }
+        Provenance { collector, trigger: Trigger::default(), groups: Vec::new(), roll: None }
     }
 
     pub fn trigger_label(&self) -> String {
-        match self.roll {
-            Some(roll) => format!("{}, rolled {}", self.trigger.label(), roll.label()),
-            None => self.trigger.label(),
-        }
+        let clauses =
+            self.groups.iter().map(GroupWin::label).chain(self.roll.map(|roll| format!("rolled {}", roll.label())));
+        clauses.fold(self.trigger.label(), |label, clause| format!("{label}, {clause}"))
     }
 }
 

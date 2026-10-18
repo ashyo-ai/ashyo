@@ -796,12 +796,14 @@ fn synthetic_prompt() -> ItemizedPrompt {
         skipped("Bells", context::SkipReason::DelayedUntilRecursion { level: 1 }),
         skipped("Ships", context::SkipReason::DelayedUntilRecursion { level: 2 }),
         skipped("Fog", context::SkipReason::FailedRoll(context::Roll { roll: 71, probability: 30 })),
+        skipped("Mist", context::SkipReason::LostGroup { group: "Weather".to_owned(), winner: "Rain".to_owned() }),
     ];
     let rain = Candidate {
         source_id: Some("World".to_owned()),
         provenance: context::Provenance {
             collector: Collector::LoreBook,
             trigger: context::Trigger::Matched { key: "rain".to_owned(), found_in: None },
+            groups: Vec::new(),
             roll: Some(context::Roll { roll: 23, probability: 30 }),
         },
         ..candidate(CandidateKind::LoreLate, "Rain falls.", 3)

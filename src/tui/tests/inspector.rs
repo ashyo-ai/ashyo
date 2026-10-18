@@ -121,11 +121,12 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert!(consecutive(&["Effective budget: 4,000", "Lore budget: 340 of 1,920", "Remaining: 2,800"]), "{screen:#?}");
     let skipped = [
         "  Lore (early) · Dragons: 120 tokens",
-        "Skipped lore entries (4)",
+        "Skipped lore entries (5)",
         "  Lore (late) · Wyverns: Over the lore budget (1,920 tokens)",
         "  Lore (late) · Bells: Delayed until recursion",
         "  Lore (late) · Ships: Delayed until recursion level 2",
         "  Lore (late) · Fog: Failed its roll: 71 of 30%",
+        "  Lore (late) · Mist: Lost group “Weather” to “Rain”",
     ];
     assert!(consecutive(&skipped), "directly after the evicted lore rows, with no token total: {screen:#?}");
     let bar = screen.iter().find(|line| line.contains('█')).unwrap();

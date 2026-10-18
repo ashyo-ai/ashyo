@@ -278,8 +278,12 @@ impl Macros {
         mix(state)
     }
 
+    pub(crate) fn draw(&self, bound: u64) -> u64 {
+        below(self.next(), bound)
+    }
+
     pub(crate) fn percent(&self) -> i64 {
-        below(self.next(), 100) as i64 + 1
+        self.draw(100) as i64 + 1
     }
 
     fn roll(&self, formula: &str) -> String {

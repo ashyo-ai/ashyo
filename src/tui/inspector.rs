@@ -541,13 +541,14 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     if !skipped.is_empty() {
         lines.push(Line::styled(format!("Skipped lore entries ({})", skipped.len()), fg(P.muted)));
         for entry in skipped {
-            let reason = match entry.reason {
+            let reason = match &entry.reason {
                 SkipReason::OverBudget { budget } => {
-                    format!("Over the lore budget ({} tokens)", thousands(budget as f64))
+                    format!("Over the lore budget ({} tokens)", thousands(*budget as f64))
                 }
                 SkipReason::DelayedUntilRecursion { level: ..=1 } => "Delayed until recursion".to_owned(),
                 SkipReason::DelayedUntilRecursion { level } => format!("Delayed until recursion level {level}"),
                 SkipReason::FailedRoll(roll) => format!("Failed its roll: {}", roll.label()),
+                SkipReason::LostGroup { group, winner } => format!("Lost group “{group}” to “{winner}”"),
             };
             lines.push(row(&format!("  {}", entry.header()), reason));
         }

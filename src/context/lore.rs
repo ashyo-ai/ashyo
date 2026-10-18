@@ -12,7 +12,7 @@ use crate::config::{
 use crate::prompt::{Candidate, CandidateKind, Lore, Macros, Role, apply_context_formatting, trim_whitespace};
 
 use super::{
-    Budget, Collector, FoundIn, Provenance, Roll, ScanSource, Transcript, Trigger, estimate_token_weight,
+    Budget, Collector, FoundIn, GroupWin, Provenance, Roll, ScanSource, Transcript, Trigger, estimate_token_weight,
     measure_token_weight,
 };
 
@@ -22,12 +22,13 @@ pub struct LoreBudget {
     pub budget: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SkipReason {
     OverBudget { budget: i64 },
     DelayedUntilRecursion { level: i64 },
     FailedRoll(Roll),
+    LostGroup { group: String, winner: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -49,11 +50,14 @@ impl SkippedEntry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LoreRolls(pub BTreeMap<(String, usize), i64>);
+pub struct LoreRolls {
+    pub rolls: BTreeMap<(String, usize), i64>,
+    pub picks: BTreeMap<(String, i64), (String, usize)>,
+}
 
 impl LoreRolls {
     fn roll(&mut self, book: &str, entry: usize, macros: &Macros) -> i64 {
-        *self.0.entry((book.to_owned(), entry)).or_insert_with(|| macros.percent())
+        *self.rolls.entry((book.to_owned(), entry)).or_insert_with(|| macros.percent())
     }
 }
 
@@ -80,9 +84,24 @@ struct Listed<'a> {
     content: &'a str,
 }
 
+fn source_label(book: &LoreBook, index: usize) -> String {
+    match book.entries[index].label() {
+        label if label.is_empty() => format!("Entry {}", index + 1),
+        label => label,
+    }
+}
+
 impl<'a> Listed<'a> {
     fn entry(&self) -> &'a LoreEntry {
         &self.book.entries[self.index]
+    }
+
+    fn source_label(&self) -> String {
+        source_label(self.book, self.index)
+    }
+
+    fn identity(&self) -> (String, usize) {
+        (self.book.name.clone(), self.index)
     }
 
     fn skipped(&self, reason: SkipReason) -> SkippedEntry {
@@ -103,19 +122,13 @@ struct Fired<'a> {
     position: usize,
     content: String,
     trigger: Trigger,
+    groups: Vec<GroupWin>,
     roll: Option<Roll>,
 }
 
 impl Fired<'_> {
     fn entry(&self) -> &LoreEntry {
         &self.book.entries[self.index]
-    }
-
-    fn source_label(&self) -> String {
-        match self.entry().label() {
-            label if label.is_empty() => format!("Entry {}", self.index + 1),
-            label => label,
-        }
     }
 }
 
@@ -289,7 +302,7 @@ impl Recursed {
                 lines.text.push('\n');
                 lines.folded.push('\n');
             }
-            self.labels.push((fired.source_label(), lines.text.len(), lines.folded.len()));
+            self.labels.push((source_label(fired.book, fired.index), lines.text.len(), lines.folded.len()));
             lines.text.push_str(&fired.content);
             lines.folded.push_str(&fired.content.to_lowercase());
         }
@@ -422,6 +435,127 @@ fn trigger(entry: &LoreEntry, decorators: &[&str], matching: &Matching) -> Optio
     }
 }
 
+fn group_labels(entry: &LoreEntry) -> Vec<&str> {
+    let mut labels = Vec::new();
+    for label in entry.group.split(',').map(trim_whitespace).filter(|label| !label.is_empty()) {
+        if !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    labels
+}
+
+fn score(entry: &LoreEntry, matching: &Matching) -> usize {
+    let Some(haystack) = matching.haystack(entry) else {
+        return 0;
+    };
+    let found = |list: &[String]| {
+        let all: Vec<&str> = keys(list).collect();
+        (all.iter().filter(|key| haystack.find(key).is_some()).count(), all.len())
+    };
+    let ((primary, primaries), (secondary, secondaries)) = (found(&entry.keys), found(&entry.secondary_keys));
+    let counted = match entry.selective_logic {
+        SelectiveLogic::AndAny => secondary,
+        SelectiveLogic::AndAll if secondary == secondaries => secondary,
+        _ => 0,
+    };
+    if primaries == 0 { 0 } else { primary + counted }
+}
+
+fn weighted(weights: &[u64], mut draw: u64) -> usize {
+    weights.iter().position(|&weight| draw.checked_sub(weight).map(|rest| draw = rest).is_none()).unwrap_or(0)
+}
+
+struct Matched {
+    position: usize,
+    trigger: Trigger,
+    groups: Vec<GroupWin>,
+    lost: Option<SkipReason>,
+}
+
+struct Contest<'c, 'a> {
+    listed: &'c [Listed<'a>],
+    matching: &'c Matching<'c>,
+    rolls: &'c mut LoreRolls,
+    pass: i64,
+}
+
+impl<'a> Contest<'_, 'a> {
+    fn compete(&mut self, group: &str, mut pool: Vec<(usize, &Listed<'a>)>) -> (usize, GroupWin) {
+        let settings = self.matching.scene.settings;
+        let scored = |listed: &Listed| listed.entry().use_group_scoring.unwrap_or(settings.lore_group_scoring);
+        if pool.iter().any(|(_, listed)| scored(listed)) {
+            let scores: Vec<usize> = pool.iter().map(|(_, listed)| score(listed.entry(), self.matching)).collect();
+            let best = scores.iter().copied().max().unwrap_or(0);
+            let mut scores = scores.into_iter();
+            pool.retain(|(_, listed)| scores.next() == Some(best) || !scored(listed));
+            if let [(only, _)] = pool[..] {
+                return (only, GroupWin::MostKeys(group.to_owned()));
+            }
+        }
+        let prioritized = pool.iter().filter(|(_, listed)| listed.entry().group_override);
+        if let Some(&(at, _)) = prioritized.min_by_key(|(_, listed)| Reverse(listed.entry().insertion_order)) {
+            return (at, GroupWin::Prioritized(group.to_owned()));
+        }
+        let key = (group.to_owned(), self.pass);
+        let chosen = self.rolls.picks.get(&key);
+        let chosen = chosen.and_then(|chosen| pool.iter().find(|(_, listed)| listed.identity() == *chosen));
+        let &(winner, listed) = chosen.unwrap_or_else(|| {
+            let weights = pool.iter().map(|(_, listed)| listed.entry().group_weight as u64);
+            let weights: Vec<u64> = weights.collect();
+            &pool[weighted(&weights, self.matching.scene.macros.draw(weights.iter().sum()))]
+        });
+        self.rolls.picks.insert(key, listed.identity());
+        (winner, GroupWin::WeightedPick(group.to_owned()))
+    }
+
+    fn resolve(&mut self, matched: &mut [Matched], taken: &BTreeMap<&str, String>) {
+        let mut groups: Vec<(&'a str, Vec<usize>)> = Vec::new();
+        for (at, candidate) in matched.iter().enumerate() {
+            for label in group_labels(self.listed[candidate.position].entry()) {
+                match groups.iter_mut().find(|(group, _)| *group == label) {
+                    Some((_, members)) => members.push(at),
+                    None => groups.push((label, vec![at])),
+                }
+            }
+        }
+        let lost =
+            |group: &str, winner: &str| SkipReason::LostGroup { group: group.to_owned(), winner: winner.to_owned() };
+        for (group, members) in &groups {
+            let Some(winner) = taken.get(group) else {
+                continue;
+            };
+            for &at in members {
+                matched[at].lost.get_or_insert_with(|| lost(group, winner));
+            }
+        }
+        let mut kept: Vec<Option<&str>> = vec![None; matched.len()];
+        for (group, members) in &groups {
+            let alive: Vec<usize> = members.iter().copied().filter(|&at| matched[at].lost.is_none()).collect();
+            let held: Vec<usize> = alive.iter().copied().filter(|&at| kept[at].is_some()).collect();
+            let (winner, won) = match (&held[..], &alive[..]) {
+                (_, []) => continue,
+                (_, [only]) => (*only, None),
+                ([only], _) => {
+                    (*only, kept[*only].map(|by| GroupWin::Kept { group: (*group).to_owned(), by: by.to_owned() }))
+                }
+                ([], members) | (members, _) => {
+                    let listed = self.listed;
+                    let pool = members.iter().map(|&at| (at, &listed[matched[at].position])).collect();
+                    let (winner, won) = self.compete(group, pool);
+                    (winner, Some(won))
+                }
+            };
+            kept[winner].get_or_insert(group);
+            matched[winner].groups.extend(won);
+            let label = self.listed[matched[winner].position].source_label();
+            for &at in alive.iter().filter(|&&at| at != winner) {
+                matched[at].lost = Some(lost(group, &label));
+            }
+        }
+    }
+}
+
 fn kind(position: LorePosition) -> CandidateKind {
     match position {
         LorePosition::BeforeChar => CandidateKind::LoreEarly,
@@ -510,6 +644,7 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
     let mut spent = Spent { budget, used: 0, overflowed: false };
     let mut standing = vec![Standing::Waiting; listed.len()];
     let (mut merged, mut skipped) = (Vec::new(), Vec::new());
+    let mut taken: BTreeMap<&str, String> = BTreeMap::new();
     let mut passes = 0;
     loop {
         if settings.lore_max_recursion_steps > 0 && passes >= settings.lore_max_recursion_steps {
@@ -518,6 +653,7 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
         passes += 1;
         let recursion = passes > 1;
         let start = merged.len();
+        let mut matched = Vec::new();
         for (position, listed) in listed.iter().enumerate() {
             let entry = listed.entry();
             let delay = entry.delay_until_recursion;
@@ -540,6 +676,18 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
                 standing[position] = Standing::Held;
                 continue;
             }
+            matched.push(Matched { position, trigger, groups: Vec::new(), lost: None });
+        }
+        let mut contest = Contest { listed: &listed, matching: &matching, rolls: &mut rolls, pass: passes };
+        contest.resolve(&mut matched, &taken);
+        for Matched { position, trigger, groups, lost } in matched {
+            let listed = &listed[position];
+            if let Some(reason) = lost {
+                standing[position] = Standing::Failed;
+                skipped.push(listed.skipped(reason));
+                continue;
+            }
+            let entry = listed.entry();
             let roll = (entry.probability < 100 && !spent.closed(entry)).then(|| Roll {
                 roll: rolls.roll(&listed.book.name, listed.index, scene.macros),
                 probability: entry.probability,
@@ -555,7 +703,10 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
                 continue;
             }
             standing[position] = Standing::Fired;
-            merged.push(Fired { book: listed.book, index: listed.index, position, content, trigger, roll });
+            for label in group_labels(entry) {
+                taken.entry(label).or_insert_with(|| listed.source_label());
+            }
+            merged.push(Fired { book: listed.book, index: listed.index, position, content, trigger, groups, roll });
         }
         if !settings.lore_recursive || spent.overflowed {
             break;
@@ -594,8 +745,25 @@ pub(super) fn collect_lore_candidates(candidates: &mut Vec<Candidate>, activated
         candidates.push(Candidate {
             source_id: Some(fired.book.name.clone()),
             lore: Some(Lore { entry: fired.index, label: entry.label(), merge_position: fired.position }),
-            provenance: Provenance { collector: Collector::LoreBook, trigger: fired.trigger.clone(), roll: fired.roll },
+            provenance: Provenance {
+                collector: Collector::LoreBook,
+                trigger: fired.trigger.clone(),
+                groups: fired.groups.clone(),
+                roll: fired.roll,
+            },
             ..Candidate::new(kind(position), Role::System, fired.content.clone(), priority, Collector::LoreBook)
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::weighted;
+
+    #[test]
+    fn a_weighted_pick_gives_each_member_its_weight_s_share_of_the_draws() {
+        let picks: Vec<usize> = (0..160).map(|draw| weighted(&[100, 50, 10], draw)).collect();
+        let shares = [0, 1, 2].map(|member| picks.iter().filter(|&&picked| picked == member).count());
+        assert_eq!(shares, [100, 50, 10]);
     }
 }

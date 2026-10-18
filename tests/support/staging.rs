@@ -89,7 +89,8 @@ pub fn stage_rain_book(runtime: &Runtime) {
 }
 
 pub fn roll_rain(snapshot: &mut Snapshot, roll: i64) {
-    snapshot.lore.rolls = LoreRolls(BTreeMap::from([(("World".to_owned(), 0), roll)]));
+    snapshot.lore.rolls =
+        LoreRolls { rolls: BTreeMap::from([(("World".to_owned(), 0), roll)]), ..LoreRolls::default() };
 }
 
 pub fn rain_trigger(snapshot: &Snapshot) -> String {

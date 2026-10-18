@@ -237,7 +237,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
     "name": "Border lore", "description": "Dropped.", "scan_depth": 4, "token_budget": 512,
     "recursive_scanning": true, "extensions": {"x": 1},
     "entries": [
-        {"keys": ["pass", "ridge"], "content": "Snow closes the pass.\r\nAlways.", "extensions": {"ignore_budget": true, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": true, "probability": 30, "useProbability": true},
+        {"keys": ["pass", "ridge"], "content": "Snow closes the pass.\r\nAlways.", "extensions": {"ignore_budget": true, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": true, "probability": 30, "useProbability": true, "group": "Passes, Snow", "group_override": true, "group_weight": 300, "use_group_scoring": false},
          "enabled": false, "insertion_order": 10, "case_sensitive": true, "priority": 3, "id": 7,
          "comment": "Passes", "selective": true, "secondary_keys": ["snow"], "constant": true,
          "position": "before_char"}
@@ -257,6 +257,10 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
         exclude_recursion: true,
         prevent_recursion: true,
         delay_until_recursion: 1,
+        group: "Passes, Snow".to_owned(),
+        group_override: true,
+        group_weight: 300,
+        use_group_scoring: Some(false),
         ignore_budget: true,
         ..entry(&["pass", "ridge"], 10, LorePosition::BeforeChar, "Snow closes the pass.\nAlways.")
     };
@@ -268,21 +272,26 @@ fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
     let body = json!({"name": "Zed", "character_book": {"scan_depth": "3", "entries": [
         {"keys": ["a", 5, null, "b"], "content": 7, "comment": [], "enabled": "yes", "insertion_order": "15",
          "priority": "high", "position": "middle", "selective": "true", "secondary_keys": "c",
-         "extensions": {"ignore_budget": "yes", "delay_until_recursion": -2, "probability": "-20"}},
+         "extensions": {"ignore_budget": "yes", "delay_until_recursion": -2, "probability": "-20", "group": 5,
+                        "group_override": "yes", "group_weight": "0", "use_group_scoring": "yes"}},
         {},
         "not an entry",
-        {"priority": 2.6, "insertion_order": -4.0, "extensions": {"probability": 150.4}},
+        {"priority": 2.6, "insertion_order": -4.0, "extensions": {"probability": 150.4, "group_weight": 20000.4}},
         {"extensions": {"probability": 2.6}},
         {"extensions": {"probability": 30, "useProbability": false}}
     ]}});
     let (config, _) = import(body.to_string().as_bytes());
     let book = config.lore_book("Zed").unwrap();
     let blank = entry(&[], 100, LorePosition::AfterChar, "");
-    let wrong =
-        LoreEntry { insertion_order: 15, probability: 0, ..entry(&["a", "b"], 100, LorePosition::AfterChar, "") };
-    let real = LoreEntry { priority: Some(3), ..entry(&[], -4, LorePosition::AfterChar, "") };
+    let wrong = LoreEntry {
+        insertion_order: 15,
+        probability: 0,
+        group_weight: 1,
+        ..entry(&["a", "b"], 100, LorePosition::AfterChar, "")
+    };
+    let real = LoreEntry { priority: Some(3), group_weight: 10_000, ..entry(&[], -4, LorePosition::AfterChar, "") };
     let rounded = LoreEntry { probability: 3, ..blank.clone() };
-    let probability = "a probability clamped and rounded, and 100 with useProbability off";
+    let probability = "a probability and a group weight clamped and rounded, and 100 with useProbability off";
     let read = [wrong, blank.clone(), real, rounded, blank];
     assert_eq!(book.entries, read, "each wrong or missing field at its new-entry value; {probability}");
 }
