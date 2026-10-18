@@ -19,8 +19,8 @@ pub use budget::{
     update_chat_connection_context_size,
 };
 pub use calibration::{Calibration, Envelope, Fit, Ratio, Sample, sum_tokenized_context_items};
+pub(crate) use candidate::{Collected, collect_fixed_candidates, collect_system_prompt_candidate};
 pub use candidate::{Collector, FoundIn, GroupWin, Provenance, Roll, ScanSource, Transcript, Trigger};
-pub(crate) use candidate::{collect_fixed_candidates, collect_sysgen_candidate, collect_system_prompt_candidate};
 pub use estimate::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Estimate, Method, TokenWeight, Unit, estimate_token_weight, measure_token_weight,
     sum_context_estimates,

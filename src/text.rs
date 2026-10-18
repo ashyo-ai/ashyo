@@ -16,6 +16,30 @@ pub(crate) fn is_blank(text: &str) -> bool {
     trim_whitespace(text).is_empty()
 }
 
+const EXAMPLE_MARKER: &str = "<START>";
+
+fn find_example_marker(text: &str) -> Option<usize> {
+    text.as_bytes()
+        .windows(EXAMPLE_MARKER.len())
+        .position(|window| window.eq_ignore_ascii_case(EXAMPLE_MARKER.as_bytes()))
+}
+
+pub(crate) fn example_blocks(text: &str) -> Vec<&str> {
+    let mut blocks = Vec::new();
+    let mut rest = text;
+    loop {
+        let index = find_example_marker(rest);
+        let block = trim_whitespace(&rest[..index.unwrap_or(rest.len())]);
+        if !block.is_empty() {
+            blocks.push(block);
+        }
+        match index {
+            Some(index) => rest = &rest[index + EXAMPLE_MARKER.len()..],
+            None => return blocks,
+        }
+    }
+}
+
 pub fn set_locale(name: Option<&str>) {
     let _ = LOCALE.set(name.and_then(|name| Locale::try_from_str(name).ok()));
 }

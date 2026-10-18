@@ -7,10 +7,13 @@ use fancy_regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{
-    ContextSection, ContextTemplate, GenerationType, LoreBook, LoreEntry, LorePosition, LoreSettings, REGEX_FLAGS,
-    SelectiveLogic,
+    ContextSection, ContextTemplate, GenerationType, LoreBook, LoreEntry, LorePosition, LoreRole, LoreSettings,
+    REGEX_FLAGS, SelectiveLogic,
 };
-use crate::prompt::{Candidate, CandidateKind, Lore, Macros, Role, apply_context_formatting, trim_whitespace};
+use crate::prompt::{
+    Candidate, CandidateKind, Lore, Macros, OutletFeed, Placement, Role, apply_context_formatting, fill_outlets,
+    trim_whitespace,
+};
 
 use super::timed::Clock;
 use super::{
@@ -33,6 +36,9 @@ pub enum SkipReason {
     LostGroup { group: String, winner: String },
     OnCooldown { remaining: i64 },
     Delayed { messages: i64 },
+    OutletUnused { name: String },
+    NoOutletName,
+    ExamplesNotInPrompt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -45,6 +51,21 @@ pub struct SkippedEntry {
 }
 
 impl SkippedEntry {
+    fn of(book: &LoreBook, index: usize, reason: SkipReason) -> SkippedEntry {
+        let entry = &book.entries[index];
+        SkippedEntry { book: book.name.clone(), entry: index, kind: kind(entry.position), label: entry.label(), reason }
+    }
+
+    pub(super) fn lost(feed: &OutletFeed) -> SkippedEntry {
+        SkippedEntry {
+            book: feed.book.clone(),
+            entry: feed.entry,
+            kind: CandidateKind::LoreOutlet,
+            label: feed.label.clone(),
+            reason: SkipReason::OutletUnused { name: feed.name.clone() },
+        }
+    }
+
     pub fn header(&self) -> String {
         match self.label.as_str() {
             "" => self.kind.label().to_owned(),
@@ -112,22 +133,15 @@ impl<'a> Listed<'a> {
     }
 
     fn skipped(&self, reason: SkipReason) -> SkippedEntry {
-        let entry = self.entry();
-        SkippedEntry {
-            book: self.book.name.clone(),
-            entry: self.index,
-            kind: kind(entry.position),
-            label: entry.label(),
-            reason,
-        }
+        SkippedEntry::of(self.book, self.index, reason)
     }
 }
 
-struct Fired<'a> {
+pub(super) struct Fired<'a> {
     book: &'a LoreBook,
     index: usize,
     position: usize,
-    content: String,
+    pub(super) content: String,
     trigger: Trigger,
     groups: Vec<GroupWin>,
     roll: Option<Roll>,
@@ -137,12 +151,54 @@ impl Fired<'_> {
     fn entry(&self) -> &LoreEntry {
         &self.book.entries[self.index]
     }
+
+    pub(super) fn candidate(&self, kind: CandidateKind, role: Role, content: String, priority: i32) -> Candidate {
+        let entry = self.entry();
+        Candidate {
+            source_id: Some(self.book.name.clone()),
+            lore: Some(Lore { entry: self.index, label: entry.label(), merge_position: self.position }),
+            provenance: Provenance {
+                collector: Collector::LoreBook,
+                trigger: self.trigger.clone(),
+                groups: self.groups.clone(),
+                roll: self.roll,
+            },
+            ..Candidate::new(kind, role, content, priority, Collector::LoreBook)
+        }
+    }
 }
 
 pub(super) struct Activated<'a> {
     merged: Vec<Fired<'a>>,
     placed: Vec<usize>,
     pub(super) report: LoreReport,
+}
+
+impl Activated<'_> {
+    fn placed(&self, position: LorePosition) -> impl Iterator<Item = &Fired<'_>> {
+        let placed = self.placed.iter().map(|&at| &self.merged[at]);
+        placed.filter(move |fired| fired.entry().position == position)
+    }
+
+    fn reversed(&self, position: LorePosition) -> Vec<&Fired<'_>> {
+        let mut fired: Vec<&Fired> = self.merged.iter().filter(|fired| fired.entry().position == position).collect();
+        fired.sort_by_key(|fired| (Reverse(fired.entry().insertion_order), fired.position));
+        fired
+    }
+
+    pub(super) fn unplaced_examples(&self) -> Vec<SkippedEntry> {
+        let beside = [LorePosition::BeforeExamples, LorePosition::AfterExamples];
+        let fired =
+            self.placed.iter().map(|&at| &self.merged[at]).filter(|fired| beside.contains(&fired.entry().position));
+        fired.map(|fired| SkippedEntry::of(fired.book, fired.index, SkipReason::ExamplesNotInPrompt)).collect()
+    }
+
+    pub(super) fn examples(&self, position: LorePosition) -> Vec<&Fired<'_>> {
+        match position {
+            LorePosition::BeforeExamples => self.reversed(position),
+            _ => self.placed(position).collect(),
+        }
+    }
 }
 
 pub(super) struct Scene<'a> {
@@ -644,10 +700,14 @@ fn lost_group(group: &str, winner: &str) -> SkipReason {
     SkipReason::LostGroup { group: group.to_owned(), winner: winner.to_owned() }
 }
 
-fn kind(position: LorePosition) -> CandidateKind {
+pub(super) fn kind(position: LorePosition) -> CandidateKind {
     match position {
         LorePosition::BeforeChar => CandidateKind::LoreEarly,
         LorePosition::AfterChar => CandidateKind::LoreLate,
+        LorePosition::BeforeExamples => CandidateKind::LoreBeforeExamples,
+        LorePosition::AfterExamples => CandidateKind::LoreAfterExamples,
+        LorePosition::AtDepth => CandidateKind::LoreAtDepth,
+        LorePosition::Outlet => CandidateKind::LoreOutlet,
     }
 }
 
@@ -863,29 +923,91 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
     Activated { merged, placed, report }
 }
 
+fn priority(entry: &LoreEntry) -> i32 {
+    entry.priority.unwrap_or(0).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 pub(super) fn collect_lore_candidates(candidates: &mut Vec<Candidate>, activated: &Activated, section: ContextSection) {
     let position = match section {
         ContextSection::LoreEarly => LorePosition::BeforeChar,
         _ => LorePosition::AfterChar,
     };
-    for &at in &activated.placed {
-        let fired = &activated.merged[at];
+    for fired in activated.placed(position).filter(|fired| !fired.content.is_empty()) {
+        let content = fired.content.clone();
+        candidates.push(fired.candidate(kind(position), Role::System, content, priority(fired.entry())));
+    }
+}
+
+pub(super) fn collect_depth_lore_candidates(candidates: &mut Vec<Candidate>, activated: &Activated) {
+    for fired in activated.placed(LorePosition::AtDepth).filter(|fired| !fired.content.is_empty()) {
         let entry = fired.entry();
-        if entry.position != position || fired.content.is_empty() {
-            continue;
-        }
-        let priority = entry.priority.unwrap_or(0).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        let role = match entry.role {
+            LoreRole::System => Role::System,
+            LoreRole::User => Role::User,
+            LoreRole::Assistant => Role::Assistant,
+        };
+        let content = fired.content.clone();
+        let placement = Placement::Depth(usize::try_from(entry.depth).unwrap_or(0));
         candidates.push(Candidate {
-            source_id: Some(fired.book.name.clone()),
-            lore: Some(Lore { entry: fired.index, label: entry.label(), merge_position: fired.position }),
-            provenance: Provenance {
-                collector: Collector::LoreBook,
-                trigger: fired.trigger.clone(),
-                groups: fired.groups.clone(),
-                roll: fired.roll,
-            },
-            ..Candidate::new(kind(position), Role::System, fired.content.clone(), priority, Collector::LoreBook)
+            placement,
+            ..fired.candidate(CandidateKind::LoreAtDepth, role, content, priority(entry))
         });
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Outlets {
+    fed: BTreeMap<String, (String, Vec<OutletFeed>)>,
+    entries: Vec<SkippedEntry>,
+    used: BTreeSet<String>,
+}
+
+impl Outlets {
+    pub(super) fn new(activated: &Activated) -> Outlets {
+        let mut outlets = Outlets::default();
+        for fired in activated.reversed(LorePosition::Outlet) {
+            let entry = fired.entry();
+            let name = entry.outlet_name.trim().to_owned();
+            let reason = match name.is_empty() {
+                true => SkipReason::NoOutletName,
+                false => SkipReason::OutletUnused { name: name.clone() },
+            };
+            outlets.entries.push(SkippedEntry::of(fired.book, fired.index, reason));
+            if name.is_empty() || fired.content.is_empty() {
+                continue;
+            }
+            let (book, index, label) = (fired.book.name.clone(), fired.index, entry.label());
+            let (content, feeds) = outlets.fed.entry(name.clone()).or_default();
+            if !content.is_empty() {
+                content.push('\n');
+            }
+            content.push_str(&fired.content);
+            feeds.push(OutletFeed { name, book, entry: index, label });
+        }
+        outlets
+    }
+
+    pub(super) fn fill(&mut self, text: &str) -> (String, Vec<OutletFeed>) {
+        let mut feeds: Vec<OutletFeed> = Vec::new();
+        let filled = fill_outlets(text, |name| {
+            self.used.insert(name.to_owned());
+            let Some((content, fed)) = self.fed.get(name) else {
+                return String::new();
+            };
+            for feed in fed {
+                if !feeds.contains(feed) {
+                    feeds.push(feed.clone());
+                }
+            }
+            content.clone()
+        });
+        (filled, feeds)
+    }
+
+    pub(super) fn unused(self) -> Vec<SkippedEntry> {
+        let used =
+            |reason: &SkipReason| matches!(reason, SkipReason::OutletUnused { name } if self.used.contains(name));
+        self.entries.into_iter().filter(|entry| !used(&entry.reason)).collect()
     }
 }
 

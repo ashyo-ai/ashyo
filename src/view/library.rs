@@ -181,11 +181,14 @@ fn checkbox_entries(value: &Value, options: &[LabeledOption]) -> Vec<ListEntry> 
 
 pub fn lore_entry_fields(entry: &Value, characters: &[String]) -> Vec<LibraryField<ItemValue>> {
     let selective = entry["selective"] == Value::Bool(true);
+    let position = entry.get("position").and_then(Value::as_str).unwrap_or_default();
     let mut fields = Vec::new();
     for field in shown(LoreEntry::FIELDS) {
         let value = entry.get(field.key).cloned().unwrap_or(Value::Null);
         match (field.key, field.control) {
             ("selective_logic", _) if !selective => {}
+            ("depth" | "role", _) if position != "at_depth" => {}
+            ("outlet_name", _) if position != "outlet" => {}
             (_, Control::Characters) => fields.extend(character_filter_fields(field, &value, characters)),
             (key, control) => {
                 let display = match (key, &value) {

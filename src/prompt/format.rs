@@ -53,6 +53,28 @@ pub fn apply_context_formatting(template: &ContextTemplate, text: &str, output: 
 
 const TRIM: &str = "{{trim}}";
 
+const OUTLET_OPEN: char = '\u{FDD0}';
+
+const OUTLET_CLOSE: char = '\u{FDD1}';
+
+const OUTLET_COMMA: char = '\u{FDD2}';
+
+pub(crate) fn fill_outlets(text: &str, mut fill: impl FnMut(&str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find(OUTLET_OPEN) {
+        let after = &rest[open + OUTLET_OPEN.len_utf8()..];
+        let Some(close) = after.find(OUTLET_CLOSE) else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        out.push_str(&fill(&after[..close].replace(OUTLET_COMMA, ",")));
+        rest = &after[close + OUTLET_CLOSE.len_utf8()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 struct Frame {
     start: usize,
     text: String,
@@ -187,6 +209,14 @@ impl Macros {
     }
 
     pub fn expand(&self, text: &str) -> String {
+        self.expand_with(text, false)
+    }
+
+    pub(crate) fn expand_deferring_outlets(&self, text: &str) -> String {
+        self.expand_with(text, true)
+    }
+
+    fn expand_with(&self, text: &str, outlets: bool) -> String {
         if !text.contains("{{") {
             return text.to_owned();
         }
@@ -201,7 +231,7 @@ impl Macros {
             } else if rest.starts_with("}}")
                 && let Some(frame) = frames.pop()
             {
-                let value = self.call(&frame, hash);
+                let value = self.call(&frame, hash, outlets);
                 frames.last_mut().map_or(&mut out, |parent| &mut parent.text).push_str(&value);
                 2
             } else if rest.starts_with("::")
@@ -223,7 +253,7 @@ impl Macros {
         trimmed(out)
     }
 
-    fn call(&self, frame: &Frame, hash: u64) -> String {
+    fn call(&self, frame: &Frame, hash: u64, outlets: bool) -> String {
         let inner = frame.text.as_str();
         let body = inner.trim_start();
         if body.starts_with("//") {
@@ -260,11 +290,15 @@ impl Macros {
             ("newline", []) => Some("\n".to_owned()),
             ("newline", [count]) => count.parse().ok().map(|count: u16| "\n".repeat(count.into())),
             ("trim", [] | [_]) => Some(TRIM.to_owned()),
+            ("outlet", [name]) if outlets && !name.is_empty() => {
+                Some(format!("{OUTLET_OPEN}{}{OUTLET_CLOSE}", name.replace(',', &OUTLET_COMMA.to_string())))
+            }
+            ("outlet", [_]) => Some(String::new()),
             (_, []) if legacy.and_then(utc_offset).is_some() => Some(self.time(legacy)),
             _ => None,
         };
         value.unwrap_or_else(|| {
-            let known = "user char random pick roll time date weekday idle_duration idleduration newline trim";
+            let known = "user char random pick roll time date weekday idle_duration idleduration newline trim outlet";
             if known.split(' ').any(|known| known == name) {
                 warn!("Left the macro {{{{{inner}}}}} as written: {name} does not take those arguments");
             }
@@ -456,6 +490,15 @@ mod tests {
         let en = macros(locale!("en-US"), &[]);
         let percents: BTreeSet<i64> = (0..10_000).map(|_| en.percent()).collect();
         assert_eq!(percents, (1..=100).collect());
+    }
+
+    #[test]
+    fn an_outlet_gives_nothing_unless_deferred_and_a_deferred_one_fills_by_its_trimmed_name() {
+        let en = macros(locale!("en-US"), &[]);
+        assert_eq!(en.expand("a{{outlet::Notes}}b{{outlet:: }}c"), "abc");
+        let text = "{{outlet:: Notes }}, {{random::{{outlet::Gold, Silver}}}}, {{pick:{{outlet::A,B}}}}, {{outlet}}";
+        let deferred = en.expand_deferring_outlets(text);
+        assert_eq!(fill_outlets(&deferred, |name| format!("<{name}>")), "<Notes>, <Gold, Silver>, <A,B>, {{outlet}}");
     }
 
     #[test]

@@ -6,12 +6,12 @@ use uuid::Uuid;
 
 use crate::chat::{Chat, Error, Message, Records, Result, Turn};
 use crate::config::{Config, PromptPostProcessing};
-use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
+use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, OutletFeed, Role};
 
 use super::{
     Budget, Collector, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, LoreRolls, Method, Overhead,
-    ParityDeltas, RejectionKind, Replan, RequestType, Snapshot, Transcript, collect_sysgen_candidate,
-    estimate_token_weight, freeze_context_budget, measure_token_weight, read_timed_effects,
+    ParityDeltas, RejectionKind, Replan, RequestType, SkippedEntry, Snapshot, Transcript, estimate_token_weight,
+    freeze_context_budget, measure_token_weight, read_timed_effects,
 };
 
 pub const MAX_PREFLIGHT_PASSES: usize = 8;
@@ -67,7 +67,24 @@ fn collect_droppable_context_items(snapshot: &Snapshot) -> Vec<usize> {
 
 fn drop_order(item: &Candidate) -> (bool, i32, Reverse<usize>) {
     let merged = item.lore.as_ref().map_or(0, |lore| lore.merge_position);
-    (item.kind.is_lore(), item.priority, Reverse(merged))
+    (item.kind.outlives_history(), item.priority, Reverse(merged))
+}
+
+fn record_lost_outlets(snapshot: &mut Snapshot) {
+    let selected = snapshot.plan.selected_items();
+    let inputs = &snapshot.inputs;
+    let mut kept: Vec<&OutletFeed> = selected.iter().flat_map(|item| &item.outlets).collect();
+    kept.extend(inputs.head_outlets(&selected).into_iter().map(|(_, feed)| feed));
+    let fed = (snapshot.plan.candidates.iter().flat_map(|item| &item.outlets))
+        .chain(inputs.prefix_outlets.iter().flat_map(|(_, feeds)| feeds));
+    let mut lost: Vec<&OutletFeed> = Vec::new();
+    for feed in fed {
+        if !kept.contains(&feed) && !lost.contains(&feed) {
+            lost.push(feed);
+        }
+    }
+    let lost: Vec<SkippedEntry> = lost.into_iter().map(SkippedEntry::lost).collect();
+    snapshot.lore.skipped.extend(lost);
 }
 
 fn estimate_of(snapshot: &Snapshot, position: usize) -> i64 {
@@ -269,7 +286,7 @@ impl Estimator<'_> {
         effective: i64,
     ) -> (Vec<usize>, usize) {
         let droppable = collect_droppable_context_items(snapshot);
-        let lore = |snapshot: &Snapshot, index: usize| snapshot.plan.candidates[index].kind.is_lore();
+        let lore = |snapshot: &Snapshot, index: usize| snapshot.plan.candidates[index].kind.outlives_history();
         let history = droppable.iter().take_while(|&&index| !lore(snapshot, index)).count();
         let cut = self.search_drop_count(snapshot, &droppable, history..droppable.len(), effective);
         let doomed = droppable[history..cut].to_vec();
@@ -429,6 +446,7 @@ impl Estimator<'_> {
         let (drop_count, passes) = self.verify_context_plan(snapshot, &droppable, seeded, effective);
         snapshot.preflight_passes = passes;
         self.record_context_evictions(snapshot, transcript, &window, &droppable[..drop_count]);
+        record_lost_outlets(snapshot);
         if log_enabled!(Level::Debug) {
             let evicted: usize = snapshot.plan.rejected.iter().map(|run| run.count).sum();
             debug!(
@@ -463,7 +481,6 @@ impl Estimator<'_> {
         let budget = freeze_context_budget(chat, config, &inputs, parity)?;
         let transcript = Transcript::new(chat, skipped_turn, draft);
         let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
-        let prompt = prompt.map(|prompt| collect_sysgen_candidate(chat, config, &macros, prompt)).transpose()?;
         let framed = (chat, &transcript, &macros);
         let (rolls, overflow_retry) = match replan {
             Some(Replan::Overflowed(refused)) => (refused.lore.rolls.clone(), true),
@@ -472,7 +489,8 @@ impl Estimator<'_> {
                 (LoreRolls { effects: read_timed_effects(records, chat, skipped_turn)?, ..LoreRolls::default() }, false)
             }
         };
-        let mut snapshot = Snapshot::frame(framed, config, inputs, budget, request_type, skipped_turn, rolls)?;
+        let generation = (request_type, skipped_turn);
+        let (mut snapshot, prompt) = Snapshot::frame(framed, config, inputs, budget, generation, rolls, prompt)?;
         self.plan_prompt_snapshot(&mut snapshot, &transcript, prompt, overflow_retry)?;
         Ok(snapshot)
     }

@@ -1491,6 +1491,41 @@ fn lore_outlives_the_chat_history_and_drops_lowest_priority_first() {
 }
 
 #[test]
+fn lore_beside_the_examples_drops_with_them_before_the_history_and_lore_at_depth_after_it() {
+    let mut config = character_config();
+    let content = "User: Any news from the pass?\nAssistant: The caravan turned back at the ridge before the snow.";
+    let deep = "Snow has closed the pass above the quiet village since the last full moon.";
+    let entries = json!([
+        {"comment": "Beside", "constant": true, "position": "after_examples", "ignore_budget": true, "content": content},
+        {"comment": "Deep", "constant": true, "position": "at_depth", "ignore_budget": true, "content": deep}
+    ]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    set_character(&mut chat, &config, "example_messages", json!(["User: Any rooms left?\nAssistant: One, upstairs."]));
+    populate_long_transcript(&mut chat, 4);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
+    let total = estimate_total(&chat, &config);
+    let (mut examples_gone_alone, mut history_drained, mut deep_gone) = (false, false, false);
+    for size in (1024..=total + 1024).rev() {
+        set_context_size(&mut chat, &config, size);
+        let kinds = selected_kinds(&plan(&chat, &config, &NoCounts));
+        let count = |kind: CandidateKind| kinds.iter().filter(|&&found| found == kind).count();
+        let (messages, beside) = (count(CandidateKind::ChatMessage), count(CandidateKind::LoreAfterExamples));
+        if messages < 9 {
+            assert_eq!(beside + count(CandidateKind::CharacterExampleMessages), 0, "examples first, at {size}");
+        }
+        examples_gone_alone |= beside < 2 && messages == 9;
+        history_drained |= messages == 1;
+        if count(CandidateKind::LoreAtDepth) == 0 {
+            assert!(history_drained, "every message but the pinned one goes before lore at depth, at {size}");
+            deep_gone = true;
+        }
+    }
+    assert!(examples_gone_alone && deep_gone);
+}
+
+#[test]
 fn lore_ties_drop_in_reverse_merge_order() {
     let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
     let entry = |comment: &str, order: i64| {

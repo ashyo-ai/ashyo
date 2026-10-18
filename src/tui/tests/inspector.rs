@@ -115,13 +115,13 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     ] {
         assert_shows(&mut app, text);
     }
-    let screen = rows(&draw(&mut app, 160, 50));
+    let screen = rows(&draw(&mut app, 160, 60));
     let at = |text: &str| screen.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("no {text:?}"));
     let consecutive = |texts: &[&str]| texts.windows(2).all(|pair| at(pair[1]) == at(pair[0]) + 1);
     assert!(consecutive(&["Effective budget: 4,000", "Lore budget: 340 of 1,920", "Remaining: 2,800"]), "{screen:#?}");
     let skipped = [
         "  Lore (early) · Dragons: 120 tokens",
-        "Skipped lore entries (7)",
+        "Skipped lore entries (10)",
         "  Lore (late) · Wyverns: Over the lore budget (1,920 tokens)",
         "  Lore (late) · Bells: Delayed until recursion",
         "  Lore (late) · Ships: Delayed until recursion level 2",
@@ -129,6 +129,9 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         "  Lore (late) · Mist: Lost group “Weather” to “Rain”",
         "  Lore (late) · Ember: On cooldown, 3 more messages",
         "  Lore (late) · Gale: Delayed until the chat holds 10 messages",
+        "  Lore outlet · Lost: Outlet “Nowhere” is not used in the prompt",
+        "  Lore outlet · Nameless: No outlet name",
+        "  Lore after examples · Duel: The example messages are not in the prompt",
     ];
     assert!(consecutive(&skipped), "directly after the evicted lore rows, with no token total: {screen:#?}");
     let exact = draw(&mut app, 59, 50);
@@ -148,8 +151,10 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert_shows(&mut app, "▶ System prompt Be kind. ");
     assert_shows(&mut app, "A long reply. A long r");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert_shows(&mut app, "Context Template · Eviction: Never · Always included");
-    assert_shows(&mut app, "  Be kind.");
+    let open = draw(&mut app, 160, 50);
+    let source = row_of(&open, "Context Template · Eviction: Never · Always included");
+    assert_eq!(row_of(&open, "  Outlet “Trophies” · Medal"), source + 1, "the entries that fed it, under its source");
+    assert_eq!(row_of(&open, "  Be kind."), source + 2);
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
     assert_shows(&mut app, "Lore book “World” · Eviction: On overflow · Matched “rain”, rolled 23 of 30%");
     let narrow = draw(&mut app, 80, 50);
@@ -254,7 +259,7 @@ fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
     open(&mut app, false);
     assert_hides(&mut app, "Moved after it was generated.");
     open(&mut app, true);
-    let buffer = draw(&mut app, 160, 50);
+    let buffer = draw(&mut app, 160, 60);
     let (_, _, window) = app.box_areas();
     let note = row_of(&buffer, NOTE);
     assert!(row(&buffer, note - 1).contains(ItemizationStatus::Recorded.description()), "under the status description");

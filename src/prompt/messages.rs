@@ -98,7 +98,7 @@ impl Inputs {
     }
 
     fn squashes(&self, role: Role, kind: CandidateKind) -> bool {
-        self.squash_system_messages && role == Role::System && kind != CandidateKind::CharacterExampleMessages
+        self.squash_system_messages && role == Role::System && !kind.is_example()
     }
 
     fn post_process(&self, messages: Vec<ChatMessage>) -> Vec<ChatMessage> {

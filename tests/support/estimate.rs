@@ -36,7 +36,8 @@ pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, sk
     let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
     let framed = (chat, &transcript, &macros);
     let rolls = LoreRolls::default();
-    let mut snapshot = Snapshot::frame(framed, config, inputs, None, request_type, skipped_turn, rolls).unwrap();
+    let generation = (request_type, skipped_turn);
+    let (mut snapshot, _) = Snapshot::frame(framed, config, inputs, None, generation, rolls, None).unwrap();
     let mut candidates = snapshot.plan.candidates;
     candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
     snapshot.plan = Plan::new(candidates);

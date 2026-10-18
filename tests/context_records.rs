@@ -7,7 +7,7 @@ use ashyo::config::{Config, Kind};
 use ashyo::context::{
     Budget, Category, Collector, Estimate, EvictionPolicy, EvictionStrategy, Itemization, ItemizationStatus,
     ItemizedPrompt, LoreBudget, LoreRolls, Method, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType,
-    Snapshot, Transcript, Trigger, Unit, estimate_token_weight, hash_context_content, measure_token_weight,
+    SkipReason, Snapshot, Transcript, Trigger, Unit, estimate_token_weight, hash_context_content, measure_token_weight,
     read_message_itemization,
 };
 use ashyo::prompt::{CandidateKind, Inputs, Macros, Placement, Role};
@@ -51,7 +51,8 @@ fn planned(
     let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
     let framed = (chat, &transcript, &macros);
     let rolls = LoreRolls::default();
-    let mut snapshot = Snapshot::frame(framed, config, inputs, budget, request_type, skipped_turn, rolls).unwrap();
+    let generation = (request_type, skipped_turn);
+    let (mut snapshot, _) = Snapshot::frame(framed, config, inputs, budget, generation, rolls, None).unwrap();
     estimator(provider).plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();
     snapshot
 }
@@ -1273,6 +1274,74 @@ fn the_lore_budget_and_the_entries_it_skipped_reach_the_itemization_through_the_
     let prompt = itemized(&store, &chat, message);
     assert_eq!(prompt.snapshot.lore, snapshot.lore);
     assert_eq!(prompt.budget.unwrap().lore, Some(LoreBudget { used, budget: cap }));
+}
+
+#[test]
+fn an_outlet_s_feeds_reach_the_itemization_through_the_record() {
+    let store = scratch("record-outlet-feeds");
+    let mut config = config();
+    let entries = json!([{"comment": "Cup", "constant": true, "position": "outlet", "outlet_name": "Trophies", "content": "A cup."}]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("Rules. {{outlet::Trophies}}"));
+    add_user_turn(&mut chat, "Hello there.");
+    let (message, _) = generate_priced(&store, &config, &mut chat, "A reply.", &NoCounts, None);
+    let record = read_record(&store, message);
+    let items = record_items(&store, &record);
+    let system = items.iter().find(|item| item["kind"] == "system_prompt").unwrap();
+    let feed = json!([{"name": "Trophies", "book": "World", "entry": 0, "label": "Cup"}]);
+    assert_eq!(system["outlets"], feed, "{record}");
+    let prompt = itemized(&store, &chat, message);
+    let system = prompt.items.iter().find(|item| item.candidate.kind == CandidateKind::SystemPrompt).unwrap();
+    let feeds: Vec<String> = system.candidate.outlets.iter().map(|feed| feed.header()).collect();
+    assert_eq!(
+        (system.candidate.content.as_str(), feeds),
+        ("Rules. A cup.", vec!["Outlet “Trophies” · Cup".to_owned()])
+    );
+}
+
+#[test]
+fn a_lore_row_prefix_s_outlet_entries_follow_the_prefix_through_eviction_and_are_listed_unused_once_the_row_is_gone() {
+    let store = scratch("record-prefix-outlet");
+    let mut config = config();
+    let rows = json!([{"section": "system_prompt"}, {"section": "lore_early", "prefix": "{{outlet::Trophies}} "}]);
+    config.update_item(Kind::ContextTemplate, "Default", &map(json!({"rows": rows}))).unwrap();
+    let long = "The mill by the river burned twice, once in the long war and once in the dry summer after it.";
+    let entries = json!([
+        {"comment": "Mill", "constant": true, "priority": -1, "ignore_budget": true, "content": long},
+        {"comment": "Road", "constant": true, "priority": 5, "insertion_order": 200, "ignore_budget": true, "content": "The road is old."},
+        {"comment": "Cup", "constant": true, "position": "outlet", "outlet_name": "Trophies", "ignore_budget": true, "content": "A cup."}
+    ]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
+    add_user_turn(&mut chat, "Tell me about the mill.");
+    let total = estimate_total(&freeze_priced(&chat, &config, &NoCounts, None));
+    let budget = Budget::new(total + 1024 - 5, 1024, 0);
+    let (message, snapshot) = generate_priced(&store, &config, &mut chat, "A reply.", &NoCounts, Some(budget));
+    let evicted: Vec<&str> = snapshot.plan.rejected[0].entries.iter().map(|entry| entry.header.as_str()).collect();
+    assert_eq!(evicted, ["Lore (early) · Mill"], "the row's first entry");
+    let prompt = itemized(&store, &chat, message);
+    let headed: Vec<(String, Vec<String>)> = (prompt.items.iter())
+        .filter(|item| item.candidate.kind == CandidateKind::LoreEarly)
+        .map(|item| {
+            (item.presentation.header.clone(), item.candidate.outlets.iter().map(|feed| feed.header()).collect())
+        })
+        .collect();
+    assert_eq!(headed, [("Lore (early) · Road".to_owned(), vec!["Outlet “Trophies” · Cup".to_owned()])]);
+    assert!(prompt.artifact.contains("A cup. The road is old."), "{}", prompt.artifact);
+    assert!(prompt.snapshot.lore.skipped.is_empty(), "the outlet still reaches the prompt");
+    let early =
+        |snapshot: &Snapshot| snapshot.plan.selected_items().iter().any(|item| item.kind == CandidateKind::LoreEarly);
+    let emptied = (1024..total + 1024)
+        .rev()
+        .map(|size| freeze_priced(&chat, &config, &NoCounts, Some(Budget::new(size, 1024, 0))))
+        .find(|snapshot| !early(snapshot))
+        .unwrap();
+    let skipped: Vec<(String, SkipReason)> =
+        emptied.lore.skipped.iter().map(|skipped| (skipped.header(), skipped.reason.clone())).collect();
+    let unused = SkipReason::OutletUnused { name: "Trophies".to_owned() };
+    assert_eq!(skipped, [("Lore outlet · Cup".to_owned(), unused)], "evicted with every item that held it");
 }
 
 struct PromptCounter(usize);

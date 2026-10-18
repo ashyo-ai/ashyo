@@ -85,7 +85,13 @@ impl ItemizedPrompt {
 
     fn numbered(snapshot: &Snapshot, numbers: Numbers, estimator: &Estimator<'_>) -> ItemizedPrompt {
         let estimate = estimator.build_prompt_estimate(snapshot);
-        let items = (snapshot.plan.selected_items().into_iter())
+        let mut selected = snapshot.plan.selected_items();
+        for (head, feed) in snapshot.inputs.head_outlets(&selected) {
+            if !selected[head].outlets.contains(feed) {
+                selected[head].outlets.push(feed.clone());
+            }
+        }
+        let items = (selected.into_iter())
             .map(|candidate| Item { presentation: candidate.presentation(numbers), candidate })
             .collect();
         ItemizedPrompt {
@@ -222,7 +228,8 @@ mod tests {
         let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
         let framed = (chat, &transcript, &macros);
         let rolls = LoreRolls::default();
-        let mut snapshot = Snapshot::frame(framed, config, inputs, None, request_type, None, rolls).unwrap();
+        let (mut snapshot, _) =
+            Snapshot::frame(framed, config, inputs, None, (request_type, None), rolls, None).unwrap();
         let vocabularies = Vocabularies::new(PathBuf::new());
         let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
         estimator.plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();

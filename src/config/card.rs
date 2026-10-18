@@ -5,13 +5,11 @@ use serde_json::{Map, Value, json};
 use super::item::free_name;
 use super::node::DISPLAY_NAME;
 use super::{Config, Error, Kind, LORE_BOOKS, LoreEntry, Number, Result};
-use crate::text::trim_whitespace;
+use crate::text::{example_blocks, trim_whitespace};
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
 const PNG_CARD_KEYWORDS: [&str; 2] = ["ccv3", "chara"];
-
-const EXAMPLE_MARKER: &str = "<START>";
 
 pub(super) fn is_png(body: &[u8]) -> bool {
     body.len() > PNG_SIGNATURE.len() && body.starts_with(&PNG_SIGNATURE)
@@ -104,28 +102,6 @@ fn field(content: &Map<String, Value>, key: &str) -> String {
     match content.get(key) {
         Some(Value::String(text)) => normalize_text(text),
         _ => String::new(),
-    }
-}
-
-fn find_example_marker(text: &str) -> Option<usize> {
-    text.as_bytes()
-        .windows(EXAMPLE_MARKER.len())
-        .position(|window| window.eq_ignore_ascii_case(EXAMPLE_MARKER.as_bytes()))
-}
-
-fn example_blocks(text: &str) -> Vec<Value> {
-    let mut blocks = Vec::new();
-    let mut rest = text;
-    loop {
-        let index = find_example_marker(rest);
-        let block = trim_whitespace(&rest[..index.unwrap_or(rest.len())]);
-        if !block.is_empty() {
-            blocks.push(Value::String(block.to_owned()));
-        }
-        match index {
-            Some(index) => rest = &rest[index + EXAMPLE_MARKER.len()..],
-            None => return blocks,
-        }
     }
 }
 
@@ -262,7 +238,7 @@ fn read_card(body: &[u8]) -> Result<Card> {
     for key in ["description", "personality", "scenario"] {
         values.insert(key.to_owned(), Value::String(field(content, key)));
     }
-    let examples = example_blocks(&field(content, "mes_example"));
+    let examples = example_blocks(&field(content, "mes_example")).into_iter().map(Value::from).collect();
     values.insert("example_messages".to_owned(), Value::Array(examples));
     values.insert("greetings".to_owned(), Value::Array(greetings(content)));
     let book = lore_book(content, &name);

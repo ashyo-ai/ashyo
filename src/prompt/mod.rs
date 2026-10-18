@@ -5,6 +5,7 @@ mod placement;
 mod text;
 
 pub(crate) use crate::text::trim_whitespace;
+pub(crate) use format::fill_outlets;
 pub use format::{Macros, apply_context_formatting};
 pub use inputs::{Inputs, InstructValues};
 pub use messages::ChatMessage;
@@ -59,6 +60,14 @@ pub enum CandidateKind {
     LoreEarly,
     #[strum(serialize = "Lore (late)", props(overview = "Lore (late)"))]
     LoreLate,
+    #[strum(serialize = "Lore before examples", props(overview = "Lore before examples"))]
+    LoreBeforeExamples,
+    #[strum(serialize = "Lore after examples", props(overview = "Lore after examples"))]
+    LoreAfterExamples,
+    #[strum(serialize = "Lore at depth", props(overview = "Lore at depth"))]
+    LoreAtDepth,
+    #[strum(serialize = "Lore outlet", props(overview = "Lore outlet"))]
+    LoreOutlet,
     #[strum(serialize = "Turn", props(overview = "Chat Message"))]
     ChatMessage,
     #[strum(serialize = "User Filler Message", props(overview = "User Filler Message"))]
@@ -82,7 +91,28 @@ impl CandidateKind {
     }
 
     pub fn is_lore(self) -> bool {
-        matches!(self, CandidateKind::LoreEarly | CandidateKind::LoreLate)
+        matches!(
+            self,
+            CandidateKind::LoreEarly
+                | CandidateKind::LoreLate
+                | CandidateKind::LoreBeforeExamples
+                | CandidateKind::LoreAfterExamples
+                | CandidateKind::LoreAtDepth
+                | CandidateKind::LoreOutlet
+        )
+    }
+
+    pub fn is_example(self) -> bool {
+        matches!(
+            self,
+            CandidateKind::CharacterExampleMessages
+                | CandidateKind::LoreBeforeExamples
+                | CandidateKind::LoreAfterExamples
+        )
+    }
+
+    pub fn outlives_history(self) -> bool {
+        self.is_lore() && !self.is_example()
     }
 }
 
@@ -92,6 +122,23 @@ pub struct Lore {
     pub label: String,
     #[serde(skip)]
     pub merge_position: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OutletFeed {
+    pub name: String,
+    pub book: String,
+    pub entry: usize,
+    pub label: String,
+}
+
+impl OutletFeed {
+    pub fn header(&self) -> String {
+        match self.label.as_str() {
+            "" => format!("Outlet “{}”", self.name),
+            label => format!("Outlet “{}” · {label}", self.name),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,6 +153,7 @@ pub struct Candidate {
     pub priority: i32,
     pub source_message: Option<chat::Message>,
     pub lore: Option<Lore>,
+    pub outlets: Vec<OutletFeed>,
     pub estimate: Estimate,
     pub provenance: Provenance,
 }
@@ -123,6 +171,7 @@ impl Candidate {
             priority,
             source_message: None,
             lore: None,
+            outlets: Vec::new(),
             estimate: Estimate::default(),
             provenance: Provenance::new(collector),
         }

@@ -6,7 +6,7 @@ use crate::chat::{Chat, Result, Timestamp};
 use crate::config::{Config, GenerationType};
 use crate::prompt::{Candidate, Inputs, Macros, Role};
 
-use super::{Budget, Estimate, EvictionRun, LoreReport, LoreRolls, Transcript, collect_fixed_candidates};
+use super::{Budget, Collected, Estimate, EvictionRun, LoreReport, LoreRolls, Transcript, collect_fixed_candidates};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -93,14 +93,15 @@ impl Snapshot {
         config: &Config,
         mut inputs: Inputs,
         budget: Option<Budget>,
-        request_type: RequestType,
-        skipped_turn: Option<Uuid>,
+        (request_type, skipped_turn): (RequestType, Option<Uuid>),
         rolls: LoreRolls,
-    ) -> Result<Snapshot> {
-        inputs.expand_row_prefixes(macros);
-        let scanned = (transcript, request_type);
-        let (candidates, lore) = collect_fixed_candidates((chat, config), &inputs, scanned, (macros, budget), rolls)?;
-        Ok(Snapshot { lore, ..Snapshot::from_plan(Plan::new(candidates), inputs, budget, request_type, skipped_turn) })
+        prompt: Option<&str>,
+    ) -> Result<(Snapshot, Option<Candidate>)> {
+        let scanned = (transcript, request_type, prompt);
+        let Collected { candidates, lore, prompt } =
+            collect_fixed_candidates((chat, config), &mut inputs, scanned, (macros, budget), rolls)?;
+        let plan = Plan::new(candidates);
+        Ok((Snapshot { lore, ..Snapshot::from_plan(plan, inputs, budget, request_type, skipped_turn) }, prompt))
     }
 
     pub fn from_plan(

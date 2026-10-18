@@ -14,7 +14,7 @@ use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
     Overview, OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
 };
-use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
+use ashyo::prompt::{Candidate, CandidateKind, Inputs, OutletFeed, Role};
 use ashyo::provider::ModelProvider;
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Answer, Error, Paths, Preview, Previewed, Runtime, StreamEvent};
@@ -772,6 +772,7 @@ fn synthetic_prompt() -> ItemizedPrompt {
         prompt_post_processing: PromptPostProcessing::None,
         persona: String::new(),
         character: String::new(),
+        prefix_outlets: Vec::new(),
     };
     let mut snapshot = Snapshot::from_plan(Plan::new(Vec::new()), inputs, None, RequestType::Completion, None);
     let dragons = context::EvictedEntry { header: "Lore (early) · Dragons".to_owned(), estimate: 120 };
@@ -799,6 +800,18 @@ fn synthetic_prompt() -> ItemizedPrompt {
         skipped("Mist", context::SkipReason::LostGroup { group: "Weather".to_owned(), winner: "Rain".to_owned() }),
         skipped("Ember", context::SkipReason::OnCooldown { remaining: 3 }),
         skipped("Gale", context::SkipReason::Delayed { messages: 10 }),
+        context::SkippedEntry {
+            kind: CandidateKind::LoreOutlet,
+            ..skipped("Lost", context::SkipReason::OutletUnused { name: "Nowhere".to_owned() })
+        },
+        context::SkippedEntry {
+            kind: CandidateKind::LoreOutlet,
+            ..skipped("Nameless", context::SkipReason::NoOutletName)
+        },
+        context::SkippedEntry {
+            kind: CandidateKind::LoreAfterExamples,
+            ..skipped("Duel", context::SkipReason::ExamplesNotInPrompt)
+        },
     ];
     let rain = Candidate {
         source_id: Some("World".to_owned()),
@@ -839,7 +852,15 @@ fn synthetic_prompt() -> ItemizedPrompt {
                 presentation: presentation("Chat Message", Origin::ChatHistory, Eviction::Overflow),
             },
             Item {
-                candidate: candidate(CandidateKind::SystemPrompt, "Be kind.", 3),
+                candidate: Candidate {
+                    outlets: vec![OutletFeed {
+                        name: "Trophies".to_owned(),
+                        book: "World".to_owned(),
+                        entry: 5,
+                        label: "Medal".to_owned(),
+                    }],
+                    ..candidate(CandidateKind::SystemPrompt, "Be kind.", 3)
+                },
                 presentation: presentation("System prompt", Origin::ContextTemplate, Eviction::Never),
             },
             Item {

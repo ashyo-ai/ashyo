@@ -4,7 +4,7 @@ use strum::{EnumProperty, IntoStaticStr};
 use uuid::Uuid;
 
 use crate::chat::{Chat, Turn};
-use crate::prompt::{Candidate, CandidateKind};
+use crate::prompt::{Candidate, CandidateKind, Placement};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
 pub enum Category {
@@ -61,6 +61,7 @@ pub enum Numbers<'a> {
 enum Fact {
     Label,
     Placement,
+    Depth,
     Ordinal,
     Participant,
     Entry,
@@ -70,7 +71,7 @@ impl Fact {
     fn separator(self) -> &'static str {
         match self {
             Fact::Label => "",
-            Fact::Ordinal => " ",
+            Fact::Depth | Fact::Ordinal => " ",
             Fact::Placement | Fact::Participant | Fact::Entry => " · ",
         }
     }
@@ -79,6 +80,10 @@ impl Fact {
         match self {
             Fact::Label => Some(item.kind.label().to_owned()),
             Fact::Placement => item.placement.label(item.role),
+            Fact::Depth => match item.placement {
+                Placement::Depth(depth) => Some(format!("{depth} ({})", item.role.label().to_lowercase())),
+                Placement::Top | Placement::AfterHistory => None,
+            },
             Fact::Ordinal => {
                 let parent = Uuid::try_parse(item.parent_id.as_deref()?).ok()?;
                 let number = match numbers {
@@ -121,13 +126,10 @@ const fn kind(kind: CandidateKind) -> KindEntry {
     KindEntry { kind, evictable: false, header: LABEL_HEADER, origin: None }
 }
 
-const fn lore(kind: CandidateKind) -> KindEntry {
-    KindEntry {
-        kind,
-        evictable: true,
-        header: &[Fact::Label, Fact::Placement, Fact::Entry],
-        origin: Some(Origin::LoreBook),
-    }
+const LORE_HEADER: &[Fact] = &[Fact::Label, Fact::Placement, Fact::Entry];
+
+const fn lore(kind: CandidateKind, header: &'static [Fact]) -> KindEntry {
+    KindEntry { kind, evictable: true, header, origin: Some(Origin::LoreBook) }
 }
 
 const CATEGORIES: &[CategoryEntry] = &[
@@ -154,10 +156,13 @@ const CATEGORIES: &[CategoryEntry] = &[
                 header: &[Fact::Label, Fact::Placement, Fact::Participant],
                 origin: None,
             },
+            lore(CandidateKind::LoreBeforeExamples, &[Fact::Label, Fact::Entry, Fact::Participant]),
+            lore(CandidateKind::LoreAfterExamples, &[Fact::Label, Fact::Entry, Fact::Participant]),
             kind(CandidateKind::Scenario),
             kind(CandidateKind::Persona),
-            lore(CandidateKind::LoreEarly),
-            lore(CandidateKind::LoreLate),
+            lore(CandidateKind::LoreEarly, LORE_HEADER),
+            lore(CandidateKind::LoreLate, LORE_HEADER),
+            lore(CandidateKind::LoreAtDepth, &[Fact::Label, Fact::Depth, Fact::Entry]),
         ],
     },
     CategoryEntry {

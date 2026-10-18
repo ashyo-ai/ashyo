@@ -388,7 +388,29 @@ fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
         "secondary logic shows only while selective is on"
     );
     let options: Vec<&str> = find(&entry, "position").options.iter().map(|option| option.label).collect();
-    assert_eq!(options, ["Before character", "After character"]);
+    assert_eq!(
+        options,
+        ["Before character", "After character", "Before examples", "After examples", "At depth", "Outlet"]
+    );
+}
+
+#[test]
+fn an_entry_s_depth_and_role_show_only_at_depth_and_its_outlet_name_only_for_an_outlet() {
+    let after_position = |position: &str| {
+        let value = json!({"position": position, "depth": 2, "role": "user", "outlet_name": "Trophies"});
+        let entry = lore_entry_fields(&value, &[]);
+        let at = entry.iter().position(|field| field.key == "position").unwrap();
+        let rows = entry[at + 1..].iter().take_while(|field| field.key != "scan_depth");
+        rows.map(|field| (field.label.clone(), field.control, field.value.display.clone())).collect::<Vec<_>>()
+    };
+    let row = |label: &str, control, display: &str| (label.to_owned(), control, display.to_owned());
+    assert_eq!(after_position("at_depth"), [row("Depth", Control::Number, "2"), row("Role", Control::Enum, "User")]);
+    assert_eq!(after_position("outlet"), [row("Outlet name", Control::Text, "Trophies")]);
+    assert_eq!(after_position("before_examples"), []);
+    let value = json!({"position": "at_depth"});
+    let roles: Vec<&str> =
+        find(&lore_entry_fields(&value, &[]), "role").options.iter().map(|option| option.label).collect();
+    assert_eq!(roles, ["System", "User", "Assistant"]);
 }
 
 #[test]

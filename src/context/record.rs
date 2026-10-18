@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::chat::{Chat, ItemRow, Message, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
-use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, Placement, Role};
+use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, OutletFeed, Placement, Role};
 
 use super::{Budget, Estimate, EvictionRun, LoreReport, Plan, Provenance, RequestType, Snapshot, TimedEffects};
 
@@ -31,6 +31,8 @@ struct ItemEntry {
     provenance: Provenance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lore: Option<Lore>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outlets: Vec<OutletFeed>,
     estimate: Estimate,
 }
 
@@ -47,6 +49,7 @@ impl ItemEntry {
             content_hash,
             provenance: item.provenance.clone(),
             lore: item.lore.clone(),
+            outlets: item.outlets.clone(),
             estimate: item.estimate,
         }
     }
@@ -77,6 +80,8 @@ struct SerializationInputs {
     samplers: Map<String, Value>,
     routing: Map<String, Value>,
     instruct_values: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prefix_outlets: Vec<(usize, Vec<OutletFeed>)>,
 }
 
 impl SerializationInputs {
@@ -107,6 +112,7 @@ impl SerializationInputs {
             samplers: inputs.samplers.iter().cloned().collect(),
             routing: inputs.routing.iter().cloned().collect(),
             instruct_values,
+            prefix_outlets: inputs.prefix_outlets.clone(),
         }
     }
 
@@ -132,6 +138,7 @@ impl SerializationInputs {
             prompt_post_processing: self.prompt_post_processing,
             persona: self.persona_name,
             character: self.character_name,
+            prefix_outlets: self.prefix_outlets,
         })
     }
 }
@@ -249,6 +256,7 @@ fn decode_context_item(records: &Records, chat: &Chat, entry: ItemEntry) -> Resu
         participant: entry.participant,
         parent_id: entry.parent_id,
         lore: entry.lore,
+        outlets: entry.outlets,
         estimate: entry.estimate,
         provenance: entry.provenance,
         ..Candidate::new(entry.kind, entry.role, content, entry.priority, collector)
@@ -371,7 +379,7 @@ mod tests {
         let framed = (&chat, &transcript, &macros);
         let rolls = LoreRolls::default();
         let mut snapshot =
-            Snapshot::frame(framed, &config, inputs, budget, RequestType::Completion, None, rolls).unwrap();
+            Snapshot::frame(framed, &config, inputs, budget, (RequestType::Completion, None), rolls, None).unwrap().0;
         snapshot.plan.rejected = vec![EvictionRun::new(&[], EvictionPolicy::Budget, EvictionStrategy::Priority)];
         snapshot.measured_count = Some(Estimate::measured(42, Method::TokenCount));
         let message = ModelMessage::new(&chat, &config);
@@ -412,7 +420,7 @@ mod tests {
         let framed = (&chat, &transcript, &macros);
         let completion = RequestType::Completion;
         let mut snapshot =
-            Snapshot::frame(framed, &config, inputs, None, completion, None, LoreRolls::default()).unwrap();
+            Snapshot::frame(framed, &config, inputs, None, (completion, None), LoreRolls::default(), None).unwrap().0;
         let sticky = TimedEffect { book: "World".to_owned(), uid: 0, start: 1, end: 5, protected: false };
         snapshot.lore.timed = TimedEffects { sticky: vec![sticky], cooldown: Vec::new() };
         let message = ModelMessage::new(&chat, &config);

@@ -826,6 +826,21 @@ pub enum LorePosition {
     BeforeChar,
     #[strum(serialize = "After character")]
     AfterChar,
+    #[strum(serialize = "Before examples")]
+    BeforeExamples,
+    #[strum(serialize = "After examples")]
+    AfterExamples,
+    #[strum(serialize = "At depth")]
+    AtDepth,
+    Outlet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+pub enum LoreRole {
+    System,
+    User,
+    Assistant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
@@ -904,6 +919,9 @@ fields! {
             delay: i64 => Number(0..),
             ignore_budget: bool => Boolean,
             position: LorePosition => Enum,
+            depth: i64 => Number(0..=9999),
+            role: LoreRole => Enum,
+            outlet_name: String => Text,
             scan_depth: Option<i64> => Number(0..=1000),
             case_sensitive: Option<bool> => Tristate "Case-sensitive",
             match_whole_words: Option<bool> => Tristate,
@@ -945,6 +963,9 @@ impl Default for LoreEntry {
             delay: 0,
             ignore_budget: false,
             position: LorePosition::BeforeChar,
+            depth: 4,
+            role: LoreRole::System,
+            outlet_name: String::new(),
             scan_depth: None,
             case_sensitive: None,
             match_whole_words: None,

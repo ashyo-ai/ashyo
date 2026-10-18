@@ -203,6 +203,7 @@ choices! {
     ReadingFormat,
     ChatSortBy,
     LorePosition,
+    LoreRole,
     LoreInsertionStrategy,
     SelectiveLogic,
     GenerationType,

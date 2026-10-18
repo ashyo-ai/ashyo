@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use log::trace;
 
 use super::placement::arrange_items;
-use super::{Candidate, CandidateKind, Inputs, InstructValues, Role};
+use super::{Candidate, CandidateKind, Inputs, InstructValues, OutletFeed, Role};
 use crate::chat::SYSTEM_NAME;
 use crate::config::{ContextSection, IncludeNames};
 use crate::context::RequestType;
@@ -47,24 +47,44 @@ enum Sequence {
 }
 
 impl Inputs {
-    pub(super) fn row_units(&self, items: &[Candidate]) -> Vec<RowUnit<'_>> {
+    fn row_items(&self, items: &[Candidate]) -> Vec<(usize, Vec<usize>)> {
         let found: Vec<(usize, CandidateKind)> = (items.iter().enumerate())
             .filter(|(_, item)| item.is_context_row())
             .map(|(at, item)| (at, item.kind))
             .collect();
-        let mut units = Vec::new();
+        let mut rows = Vec::new();
         let mut seen = Vec::new();
-        for row in self.rows.iter().filter(|row| row.is_on()) {
+        for (at, row) in self.rows.iter().enumerate().filter(|(_, row)| row.is_on()) {
             if seen.contains(&row.section) {
                 continue;
             }
             seen.push(row.section);
-            let mut prefix = row.prefix.as_str();
-            for &kind in section_kinds(row.section) {
-                for &(index, _) in found.iter().filter(|(_, found)| *found == kind) {
-                    units.push(RowUnit { index, prefix });
-                    prefix = "";
-                }
+            let kinds = section_kinds(row.section).iter();
+            let indexes = kinds.flat_map(|&kind| found.iter().filter(move |(_, found)| *found == kind));
+            rows.push((at, indexes.map(|&(index, _)| index).collect()));
+        }
+        rows
+    }
+
+    pub(crate) fn row_heads(&self, items: &[Candidate]) -> Vec<(usize, usize)> {
+        self.row_items(items).into_iter().filter_map(|(row, indexes)| Some((row, *indexes.first()?))).collect()
+    }
+
+    pub(crate) fn head_outlets(&self, items: &[Candidate]) -> Vec<(usize, &OutletFeed)> {
+        let heads = self.row_heads(items).into_iter();
+        let fed = |(row, head)| {
+            (self.prefix_outlets.iter().filter(move |(at, _)| *at == row)).map(move |(_, feeds)| (head, feeds))
+        };
+        heads.flat_map(fed).flat_map(|(head, feeds)| feeds.iter().map(move |feed| (head, feed))).collect()
+    }
+
+    pub(super) fn row_units(&self, items: &[Candidate]) -> Vec<RowUnit<'_>> {
+        let mut units = Vec::new();
+        for (row, indexes) in self.row_items(items) {
+            let mut prefix = self.rows[row].prefix.as_str();
+            for index in indexes {
+                units.push(RowUnit { index, prefix });
+                prefix = "";
             }
         }
         units
@@ -235,7 +255,7 @@ impl InstructValues {
                 history_seen = true;
                 self.write_filler_message(out, inputs);
             }
-            if item.kind == CandidateKind::CharacterExampleMessages {
+            if item.kind.is_example() {
                 if !inputs.example_separator.is_empty() && item.parent_id.as_deref() != previous_example_parent {
                     out.push_str(&inputs.example_separator);
                     out.push('\n');

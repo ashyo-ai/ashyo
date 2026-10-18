@@ -3,10 +3,10 @@ use std::sync::Arc;
 use ashyo::chat::{Chat, HumanMessage, Message, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, GroupWin, LoreBudget, LoreRolls, ParityDeltas, RequestType, Roll, SkipReason, Snapshot, TimedEffect,
-    TimedEffects, Transcript, Trigger, estimate_token_weight, measure_token_weight,
+    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, ParityDeltas, RequestType, Roll, SkipReason, Snapshot,
+    TimedEffect, TimedEffects, Transcript, Trigger, estimate_token_weight, measure_token_weight,
 };
-use ashyo::prompt::{Candidate, Inputs, Macros, Role};
+use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, OutletFeed, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
 use serde_json::{Value, json};
 
@@ -407,7 +407,7 @@ fn rolled(chat: &Chat, config: &Config, budget: Option<Budget>, rolls: LoreRolls
     let transcript = Transcript::new(chat, None, None);
     let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
     let framed = (chat, &transcript, &macros);
-    Snapshot::frame(framed, config, inputs, budget, RequestType::Completion, None, rolls).unwrap()
+    Snapshot::frame(framed, config, inputs, budget, (RequestType::Completion, None), rolls, None).unwrap().0
 }
 
 fn framed(chat: &Chat, config: &Config, budget: Option<Budget>) -> Snapshot {
@@ -1064,4 +1064,173 @@ fn a_build_reads_the_state_recorded_by_the_nearest_reply_up_its_path() {
     let sticky = [item("Dragon.", "Sticky, 1 more message")];
     assert_eq!(lore(&continued), sticky, "a continue reads the reply it continues, and counts it");
     assert_eq!(skips(&continued), [("Bell".to_owned(), SkipReason::OnCooldown { remaining: 8 })]);
+}
+
+#[test]
+fn an_entry_at_depth_goes_into_the_history_as_its_role() {
+    let entries = json!([
+        {"comment": "Rain", "constant": true, "position": "at_depth", "insertion_order": 200, "content": "Rain falls."},
+        {"comment": "Fog", "constant": true, "position": "at_depth", "content": "Fog rolls in."},
+        {"comment": "Wave", "constant": true, "position": "at_depth", "depth": 0, "role": "user", "content": "{{user}} waves."},
+        {"comment": "Empty", "constant": true, "position": "at_depth", "content": ""}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    for turn in ["One.", "Two.", "Three.", "Four.", "Five."] {
+        add_user_turn(&mut chat, turn);
+    }
+    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let placed: Vec<(String, Placement, Role, String)> = (snapshot.plan.candidates.iter())
+        .filter(|item| item.kind == CandidateKind::LoreAtDepth)
+        .map(|item| (item.header(Numbers::Live(None, None)), item.placement, item.role, item.content.clone()))
+        .collect();
+    let at = |header: &str, depth, role, content: &str| {
+        (header.to_owned(), Placement::Depth(depth), role, content.to_owned())
+    };
+    assert_eq!(
+        placed,
+        [
+            at("Lore at depth 4 (system) · Fog", 4, Role::System, "Fog rolls in."),
+            at("Lore at depth 0 (user) · Wave", 0, Role::User, "User waves."),
+            at("Lore at depth 4 (system) · Rain", 4, Role::System, "Rain falls."),
+        ],
+        "lowest insertion order first, at depth 4 as system by default, and an empty entry emits nothing"
+    );
+}
+
+#[test]
+fn entries_beside_the_examples_split_into_blocks_around_the_character_s_own_in_sillytavern_s_order() {
+    let beside = |comment: &str, position: &str, order: i64, content: &str| json!({"comment": comment, "constant": true, "position": position, "insertion_order": order, "content": content});
+    let entries = json!([
+        beside("Early", "before_examples", 100, "{{user}}: Hi\n{{char}}: Hello"),
+        beside("Earliest", "before_examples", 200, "<START>\n{{user}}: First?<start>Narration only."),
+        beside("Last", "after_examples", 300, "{{char}}: Last."),
+        beside("Late", "after_examples", 100, "{{char}}: Late.")
+    ]);
+    let mut config = book_config(entries);
+    stage_context(&mut config, json!({"example_separator": "***"}));
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    chat.set_setting(&config, Kind::Character, "example_messages", &json!(["{{user}}: Own?\n{{char}}: Own."])).unwrap();
+    add_user_turn(&mut chat, "Hello.");
+    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let examples: Vec<(String, Role, String, i32)> = (snapshot.plan.candidates.iter())
+        .filter(|item| item.kind.is_example())
+        .map(|item| (item.header(Numbers::Live(None, None)), item.role, item.content.clone(), item.priority))
+        .collect();
+    let example = |header: &str, role, content: &str| (header.to_owned(), role, content.to_owned(), -100);
+    assert_eq!(
+        examples,
+        [
+            example("Lore before examples · Earliest · User", Role::User, "First?"),
+            example("Lore before examples · Earliest", Role::System, "Narration only."),
+            example("Lore before examples · Early · User", Role::User, "Hi"),
+            example("Lore before examples · Early · Assistant", Role::Assistant, "Hello"),
+            example("Character · Example Messages · User", Role::User, "Own?"),
+            example("Character · Example Messages · Assistant", Role::Assistant, "Own."),
+            example("Lore after examples · Late · Assistant", Role::Assistant, "Late."),
+            example("Lore after examples · Last · Assistant", Role::Assistant, "Last."),
+        ],
+        "before them highest insertion order first, after them lowest first, at the examples' priority"
+    );
+    let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates, RequestType::Completion);
+    let blocks = "***\nUser:\nFirst?\n\n***\nSystem:\nNarration only.\n\n***\nUser:\nHi\n\nAssistant:\nHello\n\n\
+                  ***\nUser:\nOwn?\n\nAssistant:\nOwn.\n\n***\nAssistant:\nLate.\n\n***\nAssistant:\nLast.\n\n\
+                  User:\nHello.";
+    assert!(prompt.as_deref().unwrap().contains(blocks), "each block under its own separator: {prompt:?}");
+    stage_context(&mut config, json!({"rows": [{"section": "system_prompt"}]}));
+    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    assert!(!snapshot.plan.candidates.iter().any(|item| item.kind.is_example()), "dropped with the Character row");
+    let skipped: Vec<(String, SkipReason)> =
+        snapshot.lore.skipped.iter().map(|skipped| (skipped.header(), skipped.reason.clone())).collect();
+    let unplaced = |header: &str| (header.to_owned(), SkipReason::ExamplesNotInPrompt);
+    assert_eq!(
+        skipped,
+        [
+            unplaced("Lore before examples · Early"),
+            unplaced("Lore after examples · Late"),
+            unplaced("Lore before examples · Earliest"),
+            unplaced("Lore after examples · Last"),
+        ],
+        "but still fired, so they are listed"
+    );
+}
+
+fn outlet(comment: &str, name: &str, order: i64, content: &str) -> Value {
+    json!({"comment": comment, "constant": true, "position": "outlet", "outlet_name": name, "insertion_order": order, "content": content})
+}
+
+fn fed(item: &Candidate) -> (String, Vec<String>) {
+    (item.content.clone(), item.outlets.iter().map(OutletFeed::header).collect())
+}
+
+#[test]
+fn an_outlet_fills_each_prompt_text_naming_it_and_lists_the_entries_that_fed_it() {
+    let entries = json!([
+        outlet("Trophy", "\u{a0}Trophies ", 100, "A silver cup."),
+        outlet("Medal", "Trophies", 200, "A bronze medal."),
+        outlet("Badge", "Prefix", 100, "A badge."),
+        outlet("Lost", "Nowhere", 100, "Lost."),
+        outlet("Nameless", "", 100, "Unnamed."),
+        {"comment": "Echo", "keys": ["bronze"], "match_persona_description": true, "exclude_recursion": true, "content": "Echoed."},
+        {"comment": "Inner", "constant": true, "content": "Inside {{outlet::Trophies}} lore."}
+    ]);
+    let mut config = book_config(entries);
+    let rows = json!([
+        {"section": "system_prompt"},
+        {"section": "lore_early"},
+        {"section": "persona", "prefix": "[{{outlet::Prefix}}] "},
+        {"section": "character"},
+        {"section": "scenario", "prefix": "{{outlet::Nowhere}}"}
+    ]);
+    stage_context(&mut config, json!({"rows": rows, "normalize_whitespace": true}));
+    config.update_item(Kind::Persona, "User", &map(json!({"description": "Ada keeps {{outlet::Trophies}}"}))).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("Rules. {{outlet::Trophies}}{{outlet::Empty}}"));
+    let examples =
+        json!(["{{char}}: See {{outlet::Trophies}}\n\n{{outlet::Empty}}\n\nNow.\n{{user}}: {{outlet::Empty}}"]);
+    chat.set_setting(&config, Kind::Character, "example_messages", &examples).unwrap();
+    add_user_turn(&mut chat, "Hello.");
+    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let item = |kind| snapshot.plan.candidates.iter().find(|item| item.kind == kind).unwrap();
+    let trophies = "A bronze medal.\nA silver cup.";
+    let feeds = |labels: &[&str]| labels.iter().map(|label| (*label).to_owned()).collect::<Vec<_>>();
+    let (medal, trophy) = ("Outlet “Trophies” · Medal", "Outlet “Trophies” · Trophy");
+    assert_eq!(
+        fed(item(CandidateKind::SystemPrompt)),
+        (format!("Rules. {trophies}"), feeds(&[medal, trophy])),
+        "highest insertion order first, the names trimmed"
+    );
+    assert_eq!(fed(item(CandidateKind::Persona)), (format!("Ada keeps {trophies}"), feeds(&[medal, trophy])));
+    assert_eq!(snapshot.inputs.rows[2].prefix, "[A badge.] ");
+    let prefixed: Vec<(usize, Vec<String>)> = (snapshot.inputs.prefix_outlets.iter())
+        .map(|(row, fed)| (*row, fed.iter().map(OutletFeed::header).collect()))
+        .collect();
+    assert_eq!(prefixed, [(2, feeds(&["Outlet “Prefix” · Badge"]))], "kept with the row, for the item heading it");
+    assert_eq!(snapshot.inputs.rows[4].prefix, "", "a row with no item renders no prefix");
+    let examples: Vec<(String, Vec<String>)> =
+        snapshot.plan.candidates.iter().filter(|item| item.kind.is_example()).map(fed).collect();
+    let example = (format!("See {trophies}\n\nNow."), feeds(&[medal, trophy]));
+    assert_eq!(examples, [example], "an outlet nothing fed is empty, and the text formats once it is filled");
+    let lore: Vec<String> = lore(&snapshot).into_iter().map(|(content, _)| content).collect();
+    assert_eq!(lore, ["Inside  lore."], "lore content and scanned fields see an outlet as nothing");
+    let skipped: Vec<(String, SkipReason)> =
+        snapshot.lore.skipped.iter().map(|skipped| (skipped.header(), skipped.reason.clone())).collect();
+    let unused = SkipReason::OutletUnused { name: "Nowhere".to_owned() };
+    assert_eq!(
+        skipped,
+        [("Lore outlet · Lost".to_owned(), unused), ("Lore outlet · Nameless".to_owned(), SkipReason::NoOutletName)]
+    );
+    let sysgen = estimator(&NoCounts)
+        .freeze_prompt_snapshot(
+            (&chat, None, Some("Describe {{outlet::Nowhere}}")),
+            &config,
+            &ParityDeltas::default(),
+            (RequestType::Sysgen, None),
+            None,
+            None,
+        )
+        .unwrap();
+    let prompt = sysgen.plan.candidates.iter().find(|item| item.kind == CandidateKind::SysgenPrompt).unwrap();
+    assert_eq!(fed(prompt), ("Describe Lost.".to_owned(), feeds(&["Outlet “Nowhere” · Lost"])));
+    let skipped: Vec<String> = sysgen.lore.skipped.iter().map(|skipped| skipped.header()).collect();
+    assert_eq!(skipped, ["Lore outlet · Nameless"], "the /sysgen prompt uses the outlet");
 }
