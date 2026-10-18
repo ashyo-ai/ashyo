@@ -1641,9 +1641,9 @@ mod tests {
         saved(&mut chat, &store, "a token stamp", (false, NOTHING));
         let turn = |chat: &Chat, message: Uuid| chat.message_turn(message).unwrap().id;
         let (answered, added) = (turn(&chat, answer), turn(&chat, more));
-        chat.edit_reasoning(answered, answer, "Hmm.".to_owned()).unwrap();
+        chat.edit_reasoning(&config, answered, answer, "Hmm.").unwrap();
         saved(&mut chat, &store, "reasoning where there was none", (false, NOTHING));
-        chat.edit_reasoning(answered, answer, "Aha.".to_owned()).unwrap();
+        chat.edit_reasoning(&config, answered, answer, "Aha.").unwrap();
         saved(&mut chat, &store, "reasoning replaced", (true, ONE_TEXT));
         chat.edit_message(&config, added, more, "Less.").unwrap();
         saved(&mut chat, &store, "a saved message edited", (true, ONE_TEXT));

@@ -60,10 +60,6 @@ pub fn split_keys(text: &str) -> Vec<String> {
     }
 }
 
-pub(crate) fn holds_lore_books(kind: Kind) -> bool {
-    matches!(kind, Kind::Persona | Kind::Character)
-}
-
 pub(crate) fn repoint(books: &mut Vec<String>, name: &str, to: Option<&str>) {
     match to {
         Some(to) => (books.iter_mut().filter(|book| *book == name)).for_each(|book| to.clone_into(book)),
@@ -144,18 +140,6 @@ impl Config {
         let mut values = values.clone();
         number_entries(&mut values, book.and_then(|name| self.lore_book(name)).map_or(0, |book| book.next_uid));
         Cow::Owned(values)
-    }
-
-    pub(super) fn check_lore_books(&self, kind: Kind, values: &Map<String, Value>) -> Result<()> {
-        if !holds_lore_books(kind) {
-            return Ok(());
-        }
-        let mut names =
-            values.get(LORE_BOOKS).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-        match names.find(|name| self.lore_book(name).is_none()) {
-            Some(name) => Err(Error::unknown_item(Kind::LoreBook, name)),
-            None => Ok(()),
-        }
     }
 
     pub(super) fn repoint_character_filters(&mut self, name: &str, to: &str) {

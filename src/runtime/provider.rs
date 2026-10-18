@@ -314,6 +314,7 @@ impl ProviderCounts for Connection<'_> {
 
     fn store_count(&self, item: &Candidate, count: i64) {
         if let Some(message) = &item.source_message
+            && !item.rewritten()
             && stamped_content_tokens(message).map(i64::from) != Some(count)
         {
             self.stamp(item, message, count);

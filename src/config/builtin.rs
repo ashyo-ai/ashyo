@@ -273,5 +273,6 @@ pub fn characters() -> Vec<Character> {
         example_messages: Vec::new(),
         greetings: Vec::new(),
         lore_books: Vec::new(),
+        regex_scripts: Vec::new(),
     }]
 }

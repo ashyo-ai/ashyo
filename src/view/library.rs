@@ -2,7 +2,9 @@ use log::warn;
 use serde_json::{Map, Value, json};
 
 use super::connection::{self, ConnectionFields, LibraryValue};
-use super::field::{Control, DEFAULT, EntryAction, LabeledOption, ListEntry, NamedOption, Valued, display, valued};
+use super::field::{
+    ALL_GENERATION_TYPES, Control, DEFAULT, EntryAction, LabeledOption, ListEntry, NamedOption, Valued, display, valued,
+};
 use super::listing::folded;
 use super::sampler::{self, SamplerFields, SamplerLibraryValue};
 use crate::chat::Result;
@@ -21,6 +23,10 @@ pub const NEW_ENTRY: &str = "New entry";
 pub const ADD_LORE_BOOK: &str = "Add lore book";
 
 pub const ADD_CHARACTER: &str = "Add character";
+
+pub const ADD_REGEX_SCRIPT: &str = "Add regex script";
+
+pub const NEW_TRIM_STRING: &str = "New trim string";
 
 const EXCLUDE_LISTED_CHARACTERS: &str = "Exclude listed characters";
 
@@ -43,6 +49,7 @@ pub fn library_kinds() -> Vec<LibraryKind> {
         kind(Kind::Persona, "Personas", "Persona"),
         kind(Kind::Character, "Characters", "Character"),
         kind(Kind::LoreBook, "Lore books", "Lore book"),
+        kind(Kind::RegexScript, "Regex scripts", "Regex script"),
     ]
 }
 
@@ -117,13 +124,19 @@ pub(super) fn item_value(config: &Config, fields: &Map<String, Value>, field: &L
             return lore_entries(config, book, &value);
         }
         (Control::CheckboxList, _) => greeting_entries(&value),
-        (Control::TextList, _) => example_entries(&value),
-        (Control::LoreBooks, _) => {
-            let books: Vec<String> = serde_json::from_value(value).unwrap_or_else(|error| {
-                warn!("Showing no lore books: they do not load: {error}");
+        (Control::TextList, "trim_strings") => text_entries(&value, ("Trim string", NEW_TRIM_STRING)),
+        (Control::TextList, _) => text_entries(&value, ("Example", NEW_EXAMPLE)),
+        (Control::LoreBooks | Control::RegexScripts, _) => {
+            let names: Vec<String> = serde_json::from_value(value).unwrap_or_else(|error| {
+                warn!("Showing no {}: they do not load: {error}", field.label.to_lowercase());
                 Vec::new()
             });
-            return lore_books_value(config, &books);
+            let kind = if field.control == Control::LoreBooks { Kind::LoreBook } else { Kind::RegexScript };
+            return names_value(field.control, &names, config.item_names(kind));
+        }
+        (Control::Checkboxes, _) => {
+            let entries = checkbox_entries(&value, &field.options);
+            (value, entries)
         }
         _ => (value, Vec::new()),
     };
@@ -139,6 +152,7 @@ fn moves(index: usize, last: usize) -> impl Iterator<Item = EntryAction> {
 fn names_value(control: Control, names: &[String], choices: Vec<String>) -> ItemValue {
     let (title, add, ordered) = match control {
         Control::LoreBooks => ("Lore book", ADD_LORE_BOOK, true),
+        Control::RegexScripts => ("Regex script", ADD_REGEX_SCRIPT, true),
         _ => ("Character", ADD_CHARACTER, false),
     };
     let last = names.len().saturating_sub(1);
@@ -200,6 +214,7 @@ pub fn lore_entry_fields(entry: &Value, characters: &[String]) -> Vec<LibraryFie
             (key, control) => {
                 let display = match (key, &value) {
                     ("scan_depth", Value::Null) => DEFAULT.to_owned(),
+                    ("triggers", Value::Array(types)) if types.is_empty() => ALL_GENERATION_TYPES.to_owned(),
                     _ => display(&value, control, &field.options, &[]),
                 };
                 let entries =
@@ -294,18 +309,18 @@ fn greeting_entries(value: &Value) -> (Value, Vec<ListEntry>) {
     (value, entries)
 }
 
-fn example_entries(value: &Value) -> (Value, Vec<ListEntry>) {
-    let examples: Vec<String> = serde_json::from_value(value.clone()).unwrap_or_else(|error| {
-        warn!("Showing no example messages: they do not load: {error}");
+fn text_entries(value: &Value, (title, new): (&str, &str)) -> (Value, Vec<ListEntry>) {
+    let texts: Vec<String> = serde_json::from_value(value.clone()).unwrap_or_else(|error| {
+        warn!("Showing no {} entries: they do not load: {error}", title.to_lowercase());
         Vec::new()
     });
     let actions = vec![EntryAction::EditText, EntryAction::Delete];
-    let title = |index: usize| format!("Example {}", index + 1);
-    let mut entries: Vec<ListEntry> = (examples.iter().enumerate())
-        .map(|(index, example)| ListEntry::new(Some(index), example.clone(), title(index), actions.clone()))
+    let title = |index: usize| format!("{title} {}", index + 1);
+    let mut entries: Vec<ListEntry> = (texts.iter().enumerate())
+        .map(|(index, text)| ListEntry::new(Some(index), text.clone(), title(index), actions.clone()))
         .collect();
-    entries.push(ListEntry::new(None, NEW_EXAMPLE.to_owned(), title(examples.len()), Vec::new()));
-    (json!(examples), entries)
+    entries.push(ListEntry::new(None, new.to_owned(), title(texts.len()), Vec::new()));
+    (json!(texts), entries)
 }
 
 #[derive(Debug, Clone, PartialEq)]

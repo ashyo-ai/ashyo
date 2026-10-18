@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::chat::{self, Chat};
 use crate::config::{Kind, Protocol, ProviderKey};
+use crate::rules::Shown;
 use crate::view::{self, ChatSettings, ChatStatus, ChatView, LibraryItem, LoadView, TreeView, TurnView};
 
 use super::{CatalogEntry, Error, Result, Runtime};
@@ -106,6 +107,12 @@ impl Runtime {
         let (chats, temporary) = (&shared.registered_chats, &shared.temporary_chat);
         shared.checked.retain(|id, _| chats.contains_key(id) || temporary.as_ref().is_some_and(|chat| chat.id == *id));
         status
+    }
+
+    pub fn shown_rules(&self, id: &str) -> Result<Shown> {
+        let shared = self.lock();
+        let chat = shared.chat(id).ok_or(Error::ChatNotLoaded)?;
+        Ok(Shown::new(chat, &shared.config)?)
     }
 
     pub fn participants(&self, id: &str) -> Result<String> {

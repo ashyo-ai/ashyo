@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
@@ -10,10 +11,11 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Text, Timing, Turn};
-use crate::config::Kind;
+use crate::config::{Kind, RegexTarget};
 use crate::context::{Replan, RequestType, Snapshot, effective_context_size, ensure_chat_context_size};
 use crate::prompt::{apply_context_formatting, trim_whitespace};
 use crate::report::Chain;
+use crate::rules::{self, Rules, chat_macros};
 use crate::transport::{self, Request, Stop};
 use crate::view::{ChatView, TurnView};
 
@@ -214,7 +216,7 @@ impl Runtime {
         let mut shared = self.lock();
         let config = shared.config.clone();
         let chat = Runtime::streamable_chat(&mut shared, chat_id)?;
-        let content = typed(chat, &config, content)?;
+        let content = typed(chat, &config, content, Role::User)?;
         let draft = (!content.is_empty()).then(|| Turn::new(Message::Human(HumanMessage::new(chat, &config, content))));
         Runtime::send_draft(&mut shared, chat_id, draft)
     }
@@ -712,6 +714,10 @@ impl<'a> Connection<'a> {
         (request, snapshot, state): (&mut Arc<Request>, &mut Snapshot, &mut GenerationState),
         message: &mut ModelMessage,
     ) -> Result<()> {
+        let kept = match target {
+            Target::Continue(_) => (message.content.len(), message.reasoning.len()),
+            Target::New(_) | Target::Swipe(_) => (0, 0),
+        };
         message.provider = Some(self.key.label().into());
         if let Some(model) = self.adapter().provider_model(&self)? {
             message.model = Some(model.into());
@@ -772,7 +778,20 @@ impl<'a> Connection<'a> {
             finalized?;
         }
         let template = self.chat.context_template(&self.config)?;
-        message.content = Arc::new(Text::new(apply_context_formatting(template, &message.content, true)));
+        let rules = Rules::of(&self.chat.state, &self.config)?;
+        let content = match rules::target(message.role).filter(|_| !rules.is_empty()) {
+            Some(said) => {
+                let macros = chat_macros(&self.chat, &self.config);
+                if let Cow::Owned(reasoning) = rules.added(&message.reasoning, kept.1, RegexTarget::Reasoning, &macros)
+                {
+                    message.reasoning = Arc::new(Text::new(reasoning));
+                }
+                rules.added(&message.content, kept.0, said, &macros)
+            }
+            None => Cow::Borrowed(message.content.as_str()),
+        };
+        let content = apply_context_formatting(template, &content, true);
+        message.content = Arc::new(Text::new(content));
         message.content_tokens = (self.adapter()).count_content_tokens(&self, &message.content).map(stored_count);
         if message.content_tokens.is_some() || message.completion_tokens > 0 {
             message.content_hash = Some(message.content.hash());

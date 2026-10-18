@@ -32,10 +32,10 @@ use serde_json::{Map, Value};
 use crate::auth;
 use crate::chat::{self, Chat, HumanMessage, Message, Records, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
 use crate::config::{self, Config, ImportedItem, Kind};
-use crate::context::Transcript;
 use crate::files::{io_error, write_atomic_unique};
-use crate::prompt::{Macros, apply_context_formatting};
+use crate::prompt::apply_context_formatting;
 use crate::report::Chain;
+use crate::rules::{self, Rules, chat_macros};
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
 use crate::transport::Stop;
 use crate::view::{BranchView, ChatView, GreetingChange, TurnView};
@@ -62,11 +62,10 @@ const PASS_INTERVAL: Duration = Duration::from_millis(100);
 const SAVING_POLL: Duration = Duration::from_millis(5);
 const BATCH: (usize, usize) = (256, 8192);
 
-fn typed(chat: &Chat, config: &Config, content: &str) -> chat::Result<String> {
-    let transcript = Transcript::new(chat, None, None);
-    let speaker = |kind| chat.state.speaker(config, kind);
-    let macros = Macros::new(&speaker(Kind::Persona), &speaker(Kind::Character), &chat.id, transcript.messages());
-    Ok(apply_context_formatting(chat.context_template(config)?, &macros.expand(content), false))
+fn typed(chat: &Chat, config: &Config, content: &str, role: Role) -> chat::Result<String> {
+    let macros = chat_macros(chat, config);
+    let content = Rules::of(&chat.state, config)?.stored(content, rules::target(role), false, &macros);
+    Ok(apply_context_formatting(chat.context_template(config)?, &macros.expand(&content), false))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -829,7 +828,7 @@ impl Runtime {
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.check_streamable()?;
-        let content = typed(chat, &config, content)?;
+        let content = typed(chat, &config, content, role)?;
         let message = HumanMessage::with_participant(role, chat::participant(chat, &config, role), content);
         let turn = Turn::new(Message::Human(message));
         let turn_id = turn.id;
@@ -845,9 +844,10 @@ impl Runtime {
     }
 
     pub fn edit_reasoning(&self, chat_id: &str, turn_id: Uuid, message_id: Uuid, reasoning: &str) -> Result<TurnView> {
-        self.change_chat(chat_id, |chat| {
-            Ok(changed(chat, turn_id, |chat| chat.edit_reasoning(turn_id, message_id, reasoning.to_owned()))?.1)
-        })
+        let mut shared = self.lock();
+        let config = shared.config.clone();
+        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+        Ok(changed(chat, turn_id, |chat| chat.edit_reasoning(&config, turn_id, message_id, reasoning))?.1)
     }
 
     pub fn set_turns_enabled(&self, chat_id: &str, turn_ids: &[Uuid], enabled: bool) -> Result<Vec<TurnView>> {

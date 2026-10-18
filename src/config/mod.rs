@@ -9,6 +9,7 @@ mod load;
 mod lore;
 pub(crate) mod node;
 mod refusal;
+mod regex;
 pub mod registry;
 mod save;
 mod schema;
@@ -27,6 +28,7 @@ pub use item_file::ImportedItem;
 pub use lore::{LORE_BOOKS, join_keys, split_keys};
 pub(crate) use lore::{REGEX_FLAGS, repoint};
 pub use refusal::{Number, Refusal};
+pub use regex::REGEX_SCRIPTS;
 pub(crate) use registry::field_label;
 pub use schema::*;
 
@@ -50,6 +52,7 @@ pub struct Config {
     pub personas: Vec<Persona>,
     pub characters: Vec<Character>,
     pub lore_books: Vec<LoreBook>,
+    pub regex_scripts: Vec<RegexScript>,
     pub defaults: State,
 }
 
@@ -70,6 +73,7 @@ impl Default for Config {
             personas: sorted_builtins(),
             characters: sorted_builtins(),
             lore_books: Vec::new(),
+            regex_scripts: Vec::new(),
             defaults: State::default(),
         }
     }

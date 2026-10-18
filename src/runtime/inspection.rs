@@ -1,7 +1,7 @@
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, HumanMessage, Message, Store, Timestamp, Turn};
+use crate::chat::{self, Chat, HumanMessage, Message, Role, Store, Timestamp, Turn};
 use crate::config::Config;
 use crate::context::{
     self, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType, Snapshot,
@@ -65,7 +65,7 @@ impl Runtime {
 
     pub fn inspect_chat_send(&self, chat_id: &str, content: &str) -> Result<Preview> {
         let (chat, config) = self.streamable_copy(chat_id)?;
-        let content = typed(&chat, &config, content)?;
+        let content = typed(&chat, &config, content, Role::User)?;
         let draft = (!content.is_empty()).then(|| Turn {
             parent: chat.leaf(),
             ..Turn::new(Message::Human(HumanMessage::new(&chat, &config, content)))

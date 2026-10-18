@@ -34,10 +34,12 @@ struct ItemEntry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outlets: Vec<OutletFeed>,
     estimate: Estimate,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    rewritten: bool,
 }
 
 impl ItemEntry {
-    fn of(item: &Candidate, content_hash: String) -> ItemEntry {
+    fn of(item: &Candidate, content_hash: String, rewritten: bool) -> ItemEntry {
         ItemEntry {
             kind: item.kind,
             role: item.role,
@@ -51,6 +53,7 @@ impl ItemEntry {
             lore: item.lore.clone(),
             outlets: item.outlets.clone(),
             estimate: item.estimate,
+            rewritten,
         }
     }
 }
@@ -206,10 +209,11 @@ impl Snapshot {
         let items = (self.plan.selected_items().into_iter())
             .map(|item| {
                 let key = hash(&item.content);
-                let entry = ItemEntry::of(&item, hex(&key));
+                let rewritten = item.rewritten();
+                let entry = ItemEntry::of(&item, hex(&key), rewritten);
                 ItemRow {
                     entry: serde_json::to_string(&entry).expect("an item entry encodes as JSON"),
-                    held: item.kind != CandidateKind::ChatMessage,
+                    held: item.kind != CandidateKind::ChatMessage || rewritten,
                     key,
                     content: item.content,
                 }

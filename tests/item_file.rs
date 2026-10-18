@@ -36,6 +36,9 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
                        "character_filter": {"names": ["Aria"], "exclude": true}, "triggers": ["swipe"]});
     let world = json!({"entries": [entry]});
     config.create_item(Kind::LoreBook, None, "World", &map(world)).unwrap();
+    let hide = json!({"global": true, "pattern": "/\\[stats\\]/g", "trim_strings": ["{{char}}"],
+                      "applies_to": ["replies", "reasoning"], "mode": "display_only", "max_depth": 2});
+    config.create_item(Kind::RegexScript, None, "Hide", &map(hide)).unwrap();
     let items = [
         (Kind::Connection, "Local"),
         (Kind::ChatCompletions, "Warm"),
@@ -46,6 +49,7 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
         (Kind::Persona, "User"),
         (Kind::Character, "Assistant"),
         (Kind::LoreBook, "World"),
+        (Kind::RegexScript, "Hide"),
     ];
     for (kind, name) in items {
         let text = config.export_item(kind, name).unwrap();
@@ -150,19 +154,21 @@ fn an_absent_field_takes_its_type_s_default_and_a_display_name_the_file_s_own_na
 }
 
 #[test]
-fn a_book_list_travels_by_name_and_drops_a_name_no_book_has() {
+fn a_book_or_script_list_travels_by_name_and_drops_a_name_nothing_has() {
     let mut config = Config::default();
     config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
-    for (kind, file_kind) in [(Kind::Character, "character"), (Kind::Persona, "persona")] {
-        let file = |books: Value| json!({"kind": file_kind, "name": "Nyx", "description": "", "lore_books": books});
-        let books = |config: &Config, name: &str| -> Vec<String> {
+    config.create_item(Kind::RegexScript, None, "World", &Map::new()).unwrap();
+    let lists = [(Kind::Character, "lore_books"), (Kind::Persona, "lore_books"), (Kind::Character, "regex_scripts")];
+    for (kind, list) in lists {
+        let file = |names: Value| json!({"kind": kind.file_kind(), "name": "Nyx", "description": "", list: names});
+        let names = |config: &Config, name: &str| -> Vec<String> {
             let fields = config.current_fields(kind, Some(name)).unwrap();
-            serde_json::from_value(fields["lore_books"].clone()).unwrap()
+            serde_json::from_value(fields[list].clone()).unwrap()
         };
         let (_, name) = import(&mut config, file(json!(["World"]))).unwrap();
-        assert_eq!(books(&config, &name), ["World"]);
+        assert_eq!(names(&config, &name), ["World"]);
         let (_, name) = import(&mut config, file(json!(["Elsewhere", "World"]))).unwrap();
-        assert_eq!(books(&config, &name), ["World"], "the {kind:?} arrives without the book it names alone");
+        assert_eq!(names(&config, &name), ["World"], "the {kind:?} arrives without the {list} it names alone");
     }
 }
 

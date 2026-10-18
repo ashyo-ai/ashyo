@@ -616,6 +616,36 @@ fn reasoning_is_not_split_without_both_delimiters() {
 }
 
 #[test]
+fn rewrite_rules_change_the_finished_reply_and_its_reasoning_once_while_the_stream_stays_raw() {
+    let runtime = runtime("regex-reply");
+    stage(&runtime, json!({}));
+    stage_instruct(&runtime, json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}));
+    for (name, rule) in [
+        ("Mood", json!({"pattern": "/ \\[mood\\]/g", "applies_to": ["replies"]})),
+        ("Shout", json!({"pattern": "/^Answer/", "replacement": "Answer!", "applies_to": ["replies"]})),
+        ("Plan", json!({"pattern": "/^Plan/", "replacement": "Plan!", "applies_to": ["reasoning"]})),
+    ] {
+        let mut values = map(rule);
+        values.insert("global".to_owned(), json!(true));
+        runtime.save_library_object(Kind::RegexScript, None, name, &values).unwrap();
+    }
+    let (port, _requests) = koboldcpp_tokens(&["<think>Plan it.</think>Answer [mood]."]);
+    let id = brief_koboldcpp_chat(&runtime, port);
+    let events = send(&runtime, &id, "Hello [mood] there.");
+    assert_eq!(deltas(&events), [("Answer [mood].", "Plan it.")], "streamed raw");
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!((message.content.as_str(), message.reasoning.as_str()), ("Answer!.", "Plan! it."));
+    run(&runtime, runtime.prepare_chat_continue(&id, tail_turn(&runtime, &id).id).unwrap());
+    let message = tail_model_message(&runtime, &id);
+    let continued = (message.content.as_str(), message.reasoning.as_str());
+    assert_eq!(
+        continued,
+        ("Answer!.Answer.", "Plan! it.Plan it."),
+        "the kept text is not rewritten again and anchors see the whole text"
+    );
+}
+
+#[test]
 fn a_failed_write_keeps_the_reply_and_retries() {
     let runtime = runtime("write-failure");
     stage(&runtime, json!({}));

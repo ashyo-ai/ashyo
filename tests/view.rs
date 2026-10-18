@@ -4,10 +4,11 @@ use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
-    ADD_CHARACTER, ADD_LORE_BOOK, ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group,
-    ItemValue, LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry,
-    LoreField, NEW_ENTRY, NEW_EXAMPLE, NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption,
-    TurnView, appearance_fields, display, library_kinds, lore_entry_fields,
+    ADD_CHARACTER, ADD_LORE_BOOK, ADD_REGEX_SCRIPT, ConnectionField, ConnectionPresetOption, Control, CredentialRow,
+    EntryAction, Group, ItemValue, LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem,
+    LibrarySamplers, ListEntry, LoreField, NEW_ENTRY, NEW_EXAMPLE, NEW_TRIM_STRING, NamedOption, Number,
+    ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields, display, library_kinds,
+    lore_entry_fields,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -209,7 +210,7 @@ fn every_control_displays_a_value_as_its_one_text() {
     let names = [LabeledOption { value: "always".to_owned(), label: "Always" }];
     let order = ["Top K", "Top A", "Temperature"];
     let rows = json!([{"section": "persona", "enabled": true}, {"section": "character", "enabled": false}]);
-    let cases: [(Control, Value, &str); 32] = [
+    let cases: [(Control, Value, &str); 35] = [
         (Enum, json!("always"), "Always"),
         (Enum, json!("never"), "never"),
         (Boolean, json!(false), "[ ]"),
@@ -242,6 +243,9 @@ fn every_control_displays_a_value_as_its_one_text() {
         (Tristate, json!(false), "No"),
         (Characters, json!(["Aria"]), "1 character"),
         (Characters, json!(["Aria", "Bram"]), "2 characters"),
+        (RegexScripts, json!(["Hide"]), "1 script"),
+        (RegexScripts, json!([]), "None"),
+        (Checkboxes, json!([]), "None"),
     ];
     for (control, value, shown) in cases {
         assert_eq!(display(&value, control, &names, &order), shown, "{control:?} {value}");
@@ -323,6 +327,57 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
             entry(None, None, (ADD_LORE_BOOK, "Lore book 3"), false, &[]),
         ]
     );
+
+    for name in ["Hide", "Trim"] {
+        runtime.save_library_object(Kind::RegexScript, None, name, &map(json!({}))).unwrap();
+    }
+    let scripts = json!({"regex_scripts": ["Trim", "Hide"]});
+    runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", &map(scripts)).unwrap();
+    let item = fields_item(&runtime, Kind::Character, Some("Aria"));
+    let scripts = find(&item.fields, "regex_scripts");
+    let shown = (scripts.label.as_str(), scripts.control, scripts.value.display.as_str());
+    assert_eq!(shown, ("Regex scripts", Control::RegexScripts, "2 scripts"));
+    assert_eq!(
+        scripts.value.entries,
+        [
+            entry(Some(0), None, ("Trim", "Regex script 1"), false, &[MoveDown, Remove]),
+            entry(Some(1), None, ("Hide", "Regex script 2"), false, &[MoveUp, Remove]),
+            entry(None, None, (ADD_REGEX_SCRIPT, "Regex script 3"), false, &[]),
+        ]
+    );
+    let hide = json!({"trim_strings": ["{{char}}"], "applies_to": ["reasoning"]});
+    runtime.save_library_object(Kind::RegexScript, Some("Hide"), "Hide", &map(hide)).unwrap();
+    let rule = fields_item(&runtime, Kind::RegexScript, Some("Hide"));
+    let rows: Vec<(&str, Control, &str)> =
+        rule.fields.iter().map(|field| (field.label.as_str(), field.control, field.value.display.as_str())).collect();
+    use Control::{Boolean, Checkboxes, Enum, Number, Text, TextArea, TextList};
+    assert_eq!(
+        rows,
+        [
+            ("Enabled", Boolean, "[x]"),
+            ("Global", Boolean, "[ ]"),
+            ("Pattern", Text, "None"),
+            ("Replacement", TextArea, "None"),
+            ("Trim strings", TextList, "1 entry"),
+            ("Applies to", Checkboxes, "Reasoning"),
+            ("Mode", Enum, "Rewrite"),
+            ("Min depth", Number, "None"),
+            ("Max depth", Number, "None"),
+            ("Run on edit", Boolean, "[ ]"),
+            ("Macros in pattern", Enum, "None"),
+        ]
+    );
+    assert_eq!(
+        find(&rule.fields, "trim_strings").value.entries,
+        [
+            entry(Some(0), None, ("{{char}}", "Trim string 1"), false, &[EditText, Delete]),
+            entry(None, None, (NEW_TRIM_STRING, "Trim string 2"), false, &[]),
+        ]
+    );
+    let applies = &find(&rule.fields, "applies_to").value.entries;
+    let checked: Vec<(&str, &str)> =
+        applies.iter().map(|entry| (entry.checkbox.as_str(), entry.text.as_str())).collect();
+    assert_eq!(checked, [("[ ]", "Your messages"), ("[ ]", "Replies"), ("[ ]", "Lore content"), ("[x]", "Reasoning")]);
 }
 
 #[test]
@@ -503,6 +558,7 @@ fn the_library_kinds_name_their_items() {
             (Kind::Persona, "Personas", "Persona"),
             (Kind::Character, "Characters", "Character"),
             (Kind::LoreBook, "Lore books", "Lore book"),
+            (Kind::RegexScript, "Regex scripts", "Regex script"),
         ]
     );
 }

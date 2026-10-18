@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use ashyo::chat::{Message, Role, SYSTEM_NAME, Timestamp, Timing, Tokens};
+use ashyo::chat::{Hash, Message, Role, SYSTEM_NAME, Timestamp, Timing, Tokens};
 use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
+use ashyo::rules::Shown;
 use ashyo::runtime::{self, Branching, Direction, Runtime};
 use ashyo::view::{BranchView, ChatView, ContextUsage, Loading, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
@@ -797,6 +798,7 @@ pub struct Batch {
     turns: Vec<TurnView>,
     loading: Option<Loading>,
     sizing: Sizing,
+    shown: Option<(Shown, usize)>,
     laid: Vec<Height>,
     bodies: Vec<Profiled>,
 }
@@ -807,10 +809,24 @@ impl Batch {
         let (shape, open) = (*shape, opened(*open, false, ui));
         let look = Look { width: shape.width, page: shape.page, focused: false, now: Instant::now(), ui };
         let mut bodies = Vec::new();
+        let mut depth = self.shown.as_ref().map_or(0, |&(_, below)| below) + counted(&self.turns);
         let laid = (self.turns.iter())
             .map(|turn| {
+                depth -= usize::from(counts(turn));
                 let said = turn.active().map_or(Uuid::nil(), Message::id);
-                spaced(card_size(turn, &look, (shape, open), (None, false), |(_, reasoning), text, indent| {
+                let shown = turn.active().map(|message| {
+                    let reasoning = message.model().map_or("", |model| model.reasoning.as_str());
+                    match &self.shown {
+                        Some((shown, _)) => (
+                            shown.text(message.content(), message.role(), false, depth),
+                            shown.text(reasoning, message.role(), true, depth),
+                        ),
+                        None => (Cow::Borrowed(message.content()), Cow::Borrowed(reasoning)),
+                    }
+                });
+                let texts =
+                    shown.as_ref().map_or(("", ""), |(content, reasoning)| (content.as_ref(), reasoning.as_ref()));
+                spaced(card_size(turn, &look, (shape, open), (None, false), texts, |(_, reasoning), text, indent| {
                     let profile = Arc::new(Profile::new(0, text));
                     let height = profile.estimate(shape.width.saturating_sub(indent));
                     bodies.push((said, reasoning, height, Arc::clone(&profile)));
@@ -840,6 +856,7 @@ fn card_size(
     look: &Look,
     (shape, open): (Shape, bool),
     (edit, swipe): (Option<&Edit>, bool),
+    (content, reasoning): (&str, &str),
     mut body: impl FnMut(Which, &str, usize) -> (usize, Arc<Profile>),
 ) -> Height {
     let Some(message) = turn.active() else {
@@ -854,7 +871,6 @@ fn card_size(
     }
     let editing_reasoning = edit.filter(|edit| edit.reasoning);
     let id = Some(message.id());
-    let reasoning = model.map_or("", |model| model.reasoning.as_str());
     let mut height = 0;
     let mut bodies = Vec::new();
     let mut add = |which: Which, text: &str, indent: usize| {
@@ -873,7 +889,7 @@ fn card_size(
     }
     match edit.filter(|edit| !edit.reasoning) {
         Some(edit) => rows += field_height(edit, width, column),
-        None if !blank(message.content()) => add((id, false), message.content(), column),
+        None if !blank(content) => add((id, false), content, column),
         None => {}
     }
     if swipe {
@@ -1054,6 +1070,12 @@ fn alike(old: &TurnView, copy: &TurnView) -> bool {
         || swipes(old) == swipes(copy) && old.active().map(shown) == copy.active().map(shown)
 }
 
+struct Rewrite {
+    hash: Hash,
+    class: Vec<bool>,
+    text: Option<String>,
+}
+
 fn field_height(edit: &Edit, width: usize, column: usize) -> usize {
     edit.editor.layout(width.saturating_sub(edit.indent(column)).max(1)).len() + 1
 }
@@ -1147,13 +1169,24 @@ pub struct Chat {
     numbered: usize,
     places: HashMap<Uuid, u32>,
     base: u32,
-    sent: VecDeque<(u64, Option<Uuid>)>,
+    sent: VecDeque<(u64, Option<Uuid>, usize)>,
     prepared: RefCell<Vec<(u64, Sizing, Vec<Height>)>>,
     pub tree: Option<Kept>,
+    shown: Option<Shown>,
+    depths: HashMap<Uuid, usize>,
+    rewrites: RefCell<HashMap<(Uuid, bool), Rewrite>>,
 }
 
 fn blank(text: &str) -> bool {
     text.trim().is_empty()
+}
+
+fn counts(turn: &TurnView) -> bool {
+    turn.enabled && turn.active().is_some()
+}
+
+fn counted<'a>(turns: impl IntoIterator<Item = &'a TurnView>) -> usize {
+    turns.into_iter().filter(|turn| counts(turn)).count()
 }
 
 fn numbered<'a>(turns: impl IntoIterator<Item = &'a TurnView>) -> usize {
@@ -1202,6 +1235,9 @@ impl Chat {
             sent: VecDeque::new(),
             prepared: RefCell::default(),
             tree: None,
+            shown: None,
+            depths: HashMap::new(),
+            rewrites: RefCell::default(),
         };
         chat.reindex();
         chat.refresh(runtime)?;
@@ -1220,7 +1256,71 @@ impl Chat {
         };
         self.character = status.character;
         self.can_continue = status.can_continue;
+        let shown = Some(runtime.shown_rules(&self.id)?).filter(|shown| !shown.is_empty());
+        if self.shown != shown {
+            self.shown = shown;
+            self.rewrites.get_mut().clear();
+            self.bodies.get_mut().clear();
+            self.depths.clear();
+            self.reshape();
+            self.reclass();
+        }
         Ok(())
+    }
+
+    fn reclass(&mut self) {
+        let Some((shown, horizon)) = self.shown.as_ref().and_then(|shown| Some((shown, shown.horizon()?))) else {
+            self.depths.clear();
+            return;
+        };
+        let mut depths = HashMap::new();
+        let mut depth = 0;
+        for turn in self.turns.iter().rev() {
+            if depth > horizon {
+                break;
+            }
+            depths.insert(turn.id, depth);
+            depth += usize::from(counts(turn));
+        }
+        let deep = horizon + 1;
+        let moved = |id: &Uuid, was: usize, now: usize| (shown.class(was) != shown.class(now)).then_some(*id);
+        let mut changed: Vec<Uuid> = (depths.iter())
+            .filter_map(|(id, &now)| moved(id, self.depths.get(id).copied().unwrap_or(deep), now))
+            .collect();
+        let gone = self.depths.iter().filter(|(id, _)| !depths.contains_key(*id));
+        changed.extend(gone.filter_map(|(id, &was)| moved(id, was, deep)));
+        self.depths = depths;
+        for id in changed {
+            if let Some(at) = self.place(id) {
+                self.revise(id);
+                self.change(Change::Turn(at));
+            }
+        }
+    }
+
+    fn shown_text<'m>(&self, turn: Uuid, message: &'m Message, reasoning: bool) -> Cow<'m, str> {
+        let text = match (reasoning, message.model()) {
+            (false, _) => message.text(),
+            (true, Some(model)) => &model.reasoning,
+            (true, None) => return Cow::Borrowed(""),
+        };
+        let Some(shown) = self.shown.as_ref().filter(|_| !self.streams(turn)) else {
+            return Cow::Borrowed(text.as_str());
+        };
+        let depth = self.depths.get(&turn).copied().unwrap_or_else(|| shown.horizon().map_or(0, |horizon| horizon + 1));
+        let (key, hash, class) = ((message.id(), reasoning), text.hash(), shown.class(depth));
+        let kept = self.rewrites.borrow();
+        if let Some(kept) = kept.get(&key).filter(|kept| kept.hash == hash && kept.class == class) {
+            return kept.text.clone().map_or(Cow::Borrowed(text.as_str()), Cow::Owned);
+        }
+        drop(kept);
+        let said = shown.text(text.as_str(), message.role(), reasoning, depth);
+        let changed = match &said {
+            Cow::Owned(said) => Some(said.clone()),
+            Cow::Borrowed(_) => None,
+        };
+        self.rewrites.borrow_mut().insert(key, Rewrite { hash, class, text: changed });
+        said
     }
 
     pub fn name(&self) -> &str {
@@ -1229,7 +1329,7 @@ impl Chat {
 
     pub fn sync(&mut self, runtime: &Runtime, look: &Look) -> Option<Batch> {
         let top = match self.sent.back() {
-            Some(&(_, top)) => top,
+            Some(&(_, top, _)) => top,
             None => self.turns.front().map(|turn| turn.id),
         };
         let loaded = runtime.load_view(&self.id, top)?;
@@ -1238,39 +1338,43 @@ impl Chat {
             return None;
         }
         let job = JOBS.fetch_add(1, Ordering::Relaxed);
-        self.sent.push_back((job, loaded.turns.first().map(|turn| turn.id).or(top)));
+        let below = counted(&self.turns) + self.sent.iter().map(|&(.., counted)| counted).sum::<usize>();
+        self.sent.push_back((job, loaded.turns.first().map(|turn| turn.id).or(top), counted(&loaded.turns)));
         Some(Batch {
             chat: self.id.clone(),
             job,
             turns: loaded.turns,
             loading: loaded.loading,
             sizing: Sizing::new(look, self.column(look.ui), self.open),
+            shown: self.shown.clone().map(|shown| (shown, below)),
             laid: Vec::new(),
             bodies: Vec::new(),
         })
     }
 
     pub fn merge(&mut self, batch: Batch) -> bool {
-        if self.sent.front().is_none_or(|&(job, _)| job != batch.job) {
+        if self.sent.front().is_none_or(|&(job, ..)| job != batch.job) {
             return false;
         }
         self.sent.pop_front();
-        let Batch { turns, loading, sizing, laid, bodies, .. } = batch;
+        let Batch { turns, loading, sizing, shown, laid, bodies, .. } = batch;
         let room = turns.len() + if let Some(Loading::Path(read, total)) = loading { total - read } else { 0 };
         self.turns.reserve(room);
         self.places.reserve(room);
         let shape = sizing.shape;
+        let fits = shown.map(|(shown, _)| shown) == self.shown;
         let held = self.bodies.get_mut();
         held.reserve(room);
-        for (said, reasoning, height, profile) in bodies {
+        for (said, reasoning, height, profile) in bodies.into_iter().filter(|_| fits) {
             let slot = &mut held.entry(said).or_default().slots[usize::from(reasoning)];
             if slot.is_none() {
                 *slot = Some(Body { shape, height, rendering: None, rows: None, profile: Some(profile) });
             }
         }
         if !turns.is_empty() {
-            let prepared = (laid.len() == turns.len()).then_some((sizing, laid));
+            let prepared = (fits && laid.len() == turns.len()).then_some((sizing, laid));
             self.raise(turns, prepared);
+            self.reclass();
         }
         self.loaded(loading);
         true
@@ -1376,6 +1480,7 @@ impl Chat {
             self.reshape();
         }
         self.bound_notes();
+        self.reclass();
         Ok(())
     }
 
@@ -1420,6 +1525,9 @@ impl Chat {
             }
             if let Some(message) = turn.active().map(Message::id).filter(|message| !said.contains(message)) {
                 bodies.remove(&message);
+                let rewrites = self.rewrites.get_mut();
+                rewrites.remove(&(message, false));
+                rewrites.remove(&(message, true));
             }
         }
     }
@@ -1475,11 +1583,15 @@ impl Chat {
     }
 
     pub fn put(&mut self, turn: TurnView) -> HashMap<Uuid, Uuid> {
-        if let Some(was) = turn.was.filter(|&was| was != turn.id && self.place(was).is_some()) {
-            return self.put_copy(was, turn);
-        }
-        self.put_view(turn);
-        HashMap::new()
+        let renamed = match turn.was.filter(|&was| was != turn.id && self.place(was).is_some()) {
+            Some(was) => self.put_copy(was, turn),
+            None => {
+                self.put_view(turn);
+                HashMap::new()
+            }
+        };
+        self.reclass();
+        renamed
     }
 
     fn put_copy(&mut self, was: Uuid, copy: TurnView) -> HashMap<Uuid, Uuid> {
@@ -1616,6 +1728,7 @@ impl Chat {
         if let Some(at) = self.place(id) {
             let removed = self.splice(at, 1, Vec::new());
             self.forget(removed, 0..0);
+            self.reclass();
         }
         if self.edit.as_ref().is_some_and(|edit| edit.turn == id) {
             self.edit = None;
@@ -1684,6 +1797,7 @@ impl Chat {
             (_, Some(None)) | (Some(None), _) => (self.anchor, self.mark) = (None, first),
             _ => {}
         }
+        self.reclass();
         renamed
     }
 
@@ -1990,12 +2104,12 @@ impl Chat {
                 continue;
             };
             let edited = self.edit.as_ref().is_some_and(|edit| edit.turn == turn.id && !edit.reasoning);
-            if edited || self.swiping(turn.id).is_some() || blank(message.content()) {
+            let text = self.shown_text(turn.id, message, false);
+            if edited || self.swiping(turn.id).is_some() || blank(&text) {
                 continue;
             }
             let streaming = self.streams(turn.id);
-            let said =
-                Said { which: (Some(message.id()), false), text: message.content(), streaming, base: Style::new() };
+            let said = Said { which: (Some(message.id()), false), text: &text, streaming, base: Style::new() };
             let revision = self.revisions.get(&turn.id).copied().unwrap_or(0);
             let version = (revision, said.text.len(), flags.markdown, flags.dialogue);
             let held = bodies.entry(message.id()).or_default();
@@ -2503,7 +2617,11 @@ impl Chat {
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
         let swipe = self.swipeable().is_some_and(|tail| tail.id == turn.id);
         let (shape, open) = self.card_shape(turn.id, last, look, column);
-        card_size(turn, look, (shape, open), (edit, swipe), |which, text, indent| {
+        let said = turn
+            .active()
+            .map(|message| (self.shown_text(turn.id, message, false), self.shown_text(turn.id, message, true)));
+        let texts = said.as_ref().map_or(("", ""), |(content, reasoning)| (content.as_ref(), reasoning.as_ref()));
+        card_size(turn, look, (shape, open), (edit, swipe), texts, |which, text, indent| {
             self.body_height(which, shape, text, indent)
         })
     }
@@ -2569,15 +2687,12 @@ impl Chat {
             header.push(Span::styled(piece, fg(P.muted)));
         }
         let (content, reasoning, timing) = match swiping {
-            Some(live) => (live_text(live, now), live.reasoning.as_str(), live.timing),
-            None => {
-                let model = message.model();
-                (
-                    Cow::Borrowed(message.content()),
-                    model.map_or("", |model| model.reasoning.as_str()),
-                    model.map_or(Timing::default(), |model| model.timing),
-                )
-            }
+            Some(live) => (live_text(live, now), Cow::Borrowed(live.reasoning.as_str()), live.timing),
+            None => (
+                self.shown_text(turn.id, message, false),
+                self.shown_text(turn.id, message, true),
+                message.model().map_or(Timing::default(), |model| model.timing),
+            ),
         };
         let measured = measured(timing);
         let tokens = self.counted(turn.id).unwrap_or(message).current_tokens();
@@ -2633,7 +2748,7 @@ impl Chat {
             if open && editing_reasoning.is_none() {
                 let said = Said {
                     which: (id, true),
-                    text: reasoning,
+                    text: &reasoning,
                     streaming: swiping.is_some() || streaming,
                     base: fg(P.muted),
                 };

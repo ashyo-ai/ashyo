@@ -713,6 +713,26 @@ fn itemized_contents(store: &Store, chat: &Chat, message_id: Uuid) -> Vec<String
 }
 
 #[test]
+fn a_message_a_prompt_rule_rewrote_keeps_its_rewritten_text_in_the_record_through_a_sweep() {
+    let store = scratch("rewritten-content");
+    let mut config = config();
+    let rule =
+        json!({"global": true, "pattern": "/ \\[mood\\]/g", "mode": "prompt_only", "applies_to": ["your_messages"]});
+    config.create_item(Kind::RegexScript, None, "Mood", &map(rule)).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
+    add_user_turn(&mut chat, "Hello [mood].");
+    let generation = (RequestType::Completion, None);
+    let parity = ashyo::context::ParityDeltas::default();
+    let planned =
+        estimator(&NoCounts).freeze_prompt_snapshot((&chat, None, None), &config, &parity, generation, None, None);
+    let reply = record_reply(&store, &mut chat, "Hi.", &planned.unwrap());
+    sweep(&store, &mut chat);
+    let chat = Chat::load(&store, &config).unwrap();
+    assert_eq!(itemized_contents(&store, &chat, reply), ["Be brief.", "Hello."]);
+    assert_eq!(chat.turns[0].alternates[0].content(), "Hello [mood].", "the stored message keeps its text");
+}
+
+#[test]
 fn itemization_reads_the_record_back_after_a_settings_change() {
     let store = scratch("itemization-settings-change");
     let mut config = config();

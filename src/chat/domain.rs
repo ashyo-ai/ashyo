@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::Ref;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -12,9 +13,10 @@ use super::{
     Error, Hash, LoreSettings, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers,
     Selection, Spot, State, Stretch, TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
 };
-use crate::config::{Config, Protocol, builtin};
+use crate::config::{Config, Protocol, RegexTarget, builtin};
 use crate::context::Snapshot;
 use crate::prompt::apply_context_formatting;
+use crate::rules::{self, Rules, chat_macros};
 use crate::text::{WHITESPACE, trim_whitespace, width};
 use crate::transport::Request;
 
@@ -1143,15 +1145,28 @@ impl Chat {
         Ok(result)
     }
 
+    fn edited<'t>(&self, config: &Config, text: &'t str, target: Option<RegexTarget>) -> Result<Cow<'t, str>> {
+        let rules = Rules::of(&self.state, config)?;
+        if rules.is_empty() {
+            return Ok(Cow::Borrowed(text));
+        }
+        Ok(rules.stored(text, target, true, &chat_macros(self, config)))
+    }
+
     pub fn edit_message(&mut self, config: &Config, turn: Uuid, id: Uuid, content: &str) -> Result<()> {
-        let content = apply_context_formatting(self.context_template(config)?, content, false);
+        let target = rules::target(self.turn_message(turn, id)?.role());
+        let content =
+            apply_context_formatting(self.context_template(config)?, &self.edited(config, content, target)?, false);
         self.change_message(turn, id, |message| message.edit(content))
     }
 
-    pub fn edit_reasoning(&mut self, turn: Uuid, id: Uuid, reasoning: String) -> Result<()> {
-        if !matches!(self.turn_message(turn, id)?, Message::Model(_)) {
+    pub fn edit_reasoning(&mut self, config: &Config, turn: Uuid, id: Uuid, reasoning: &str) -> Result<()> {
+        let message = self.turn_message(turn, id)?;
+        if !matches!(message, Message::Model(_)) {
             return Err(Error::ReasoningNotModel);
         }
+        let target = rules::target(message.role()).map(|_| RegexTarget::Reasoning);
+        let reasoning = self.edited(config, reasoning, target)?.into_owned();
         self.change_message(turn, id, |message| {
             if let Message::Model(message) = message {
                 message.edit_reasoning(reasoning);

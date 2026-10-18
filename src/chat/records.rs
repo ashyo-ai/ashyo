@@ -137,8 +137,10 @@ pub(super) fn sweep(connection: &Connection) -> Done<Swept> {
                 continue;
             }
             let entry: Value = serde_json::from_str(&entry).unwrap_or_default();
+            let held = entry.get("kind").and_then(Value::as_str) != Some("chat_message")
+                || entry.get("rewritten") == Some(&Value::Bool(true));
             if let Some(hash) = entry.get("content_hash").and_then(Value::as_str)
-                && entry.get("kind").and_then(Value::as_str) != Some("chat_message")
+                && held
             {
                 hashes.insert(hash.to_owned());
             }

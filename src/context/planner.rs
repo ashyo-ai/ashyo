@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::chat::{Chat, Error, Message, Records, Result, Turn};
 use crate::config::{Config, PromptPostProcessing};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, OutletFeed, Role};
+use crate::rules::Rules;
 
 use super::{
     Budget, Collector, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, LoreRolls, Method, Overhead,
@@ -481,6 +482,8 @@ impl Estimator<'_> {
         let budget = freeze_context_budget(chat, config, &inputs, parity)?;
         let transcript = Transcript::new(chat, skipped_turn, draft);
         let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+        let rules = Rules::of(&chat.state, config)?;
+        let transcript = transcript.with_rules(&rules, &macros, request_type == RequestType::CompletionContinue);
         let framed = (chat, &transcript, &macros);
         let (rolls, overflow_retry) = match replan {
             Some(Replan::Overflowed(refused)) => (refused.lore.rolls.clone(), true),

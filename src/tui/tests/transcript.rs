@@ -2498,3 +2498,54 @@ fn a_chat_whose_other_branches_fail_closes_once_its_reply_and_edit_end() {
     failed(&mut app, &shown);
     assert_eq!(app.open_chats_named(&shown), 0, "nothing in progress, closed straight away");
 }
+
+#[test]
+fn display_rules_change_what_the_transcript_shows_and_finds_within_their_depths_as_new_messages_arrive() {
+    let (mut app, _events) = start("regex-display");
+    let rule = json!({"global": true, "pattern": "/HP \\d+/g", "replacement": "HP ?", "mode": "display_only",
+                      "min_depth": 1, "applies_to": ["your_messages", "replies", "reasoning"]});
+    app.runtime.save_library_object(Kind::RegexScript, None, "Status", rule.as_object().unwrap()).unwrap();
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "Ready, HP 10.");
+    add_model_turn(&app, &id, "Hit, HP 7.", "Aim, HP 7.");
+    open_chat(&mut app, &id);
+    ctrl(&mut app, 'o');
+    assert_shows(&mut app, "Ready, HP ?.");
+    assert_shows(&mut app, "Hit, HP 7.");
+    assert_shows(&mut app, "Aim, HP 7.");
+    to_transcript(&mut app);
+    let found = |app: &mut App, query: &str| {
+        find(app, query);
+        shown_transcript(app).matches.len()
+    };
+    assert_eq!((found(&mut app, "HP 10"), found(&mut app, "HP ?")), (0, 1), "a search matches what is shown");
+    command(&mut app, "/send Run, HP 10.");
+    assert_shows(&mut app, "Hit, HP ?.");
+    assert_shows(&mut app, "Aim, HP ?.");
+    assert_shows(&mut app, "Run, HP 10.");
+}
+
+#[test]
+fn a_display_rule_sizes_cards_loaded_in_batches_by_the_text_they_show() {
+    let (mut app, _events) = start("regex-display-batches");
+    let rule = json!({"global": true, "pattern": "/ \\[status\\][\\s\\S]*\\[\\/status\\]/", "mode": "display_only",
+                      "applies_to": ["your_messages"]});
+    app.runtime.save_library_object(Kind::RegexScript, None, "Status", rule.as_object().unwrap()).unwrap();
+    let id = app.runtime.create_chat(None);
+    for n in 0..100 {
+        add_user_turn(&app, &id, &format!("Turn {n}. [status]\nOne.\n\nTwo.\n\nThree.\n[/status]"));
+    }
+    app.runtime.close_chat(&id).unwrap();
+    app.runtime.flush();
+    open_chat(&mut app, &id);
+    wait_until(&mut app, |app| shown_chat(app).turns.len() == 100 && !shown_chat(app).loading());
+    let total = |app: &mut App| {
+        draw(app, 80, 24);
+        shown_transcript(app).blocks.total()
+    };
+    let opened = total(&mut app);
+    app.ui.highlight_dialogue = !app.ui.highlight_dialogue;
+    assert_eq!(total(&mut app), opened, "each card is as tall as its shown text, loaded in a batch or not");
+    assert_shows(&mut app, "Turn 99.");
+    assert_hides(&mut app, "Three.");
+}

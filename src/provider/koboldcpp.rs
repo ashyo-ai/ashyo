@@ -232,7 +232,10 @@ impl Adapter for Koboldcpp {
         let instruct = inputs.instruct.as_ref()?;
         let item = &items[index];
         if item.kind == CandidateKind::ChatMessage {
-            let content = connection.resolve_content_tokens(item)?;
+            let content = match item.rewritten() {
+                true => count_fragment_tokens(connection, &item.content)?,
+                false => connection.resolve_content_tokens(item)?,
+            };
             Some(content + self.count_envelope(connection, inputs, item)?)
         } else if item.is_context_row() {
             count_fragment_tokens(connection, &inputs.render_context_row_item(items, index)?)

@@ -1763,6 +1763,7 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
             settings_patch!(character: Some(name.ok_or(Failure::refusal("A character is always selected."))?))
         }
         Kind::LoreBook => return Err(Failure::refusal("A chat's lore books are listed in its Lore settings.")),
+        Kind::RegexScript => return Err(Failure::refusal("A chat runs the global regex scripts and its character's.")),
     })
 }
 

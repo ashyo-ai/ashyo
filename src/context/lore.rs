@@ -3,12 +3,12 @@ use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use fancy_regex::{Regex, RegexBuilder};
+use fancy_regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{
     ContextSection, ContextTemplate, GenerationType, LoreBook, LoreEntry, LorePosition, LoreRole, LoreSettings,
-    REGEX_FLAGS, SelectiveLogic,
+    RegexTarget, SelectiveLogic,
 };
 use crate::prompt::{
     Candidate, CandidateKind, Lore, Macros, OutletFeed, Placement, Role, apply_context_formatting, fill_outlets,
@@ -20,6 +20,7 @@ use super::{
     Budget, Collector, FoundIn, GroupWin, Provenance, Roll, ScanSource, TimedEffects, Transcript, Trigger,
     estimate_token_weight, measure_token_weight,
 };
+use crate::rules::{Stage, build, valid_flags};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LoreBudget {
@@ -244,21 +245,10 @@ fn parse_regex(key: &str) -> Option<Regex> {
     let rest = key.strip_prefix('/')?;
     let close = rest.rfind('/')?;
     let (pattern, flags) = (&rest[..close], &rest[close + 1..]);
-    let repeated = flags.char_indices().any(|(at, flag)| flags[..at].contains(flag));
-    if pattern.is_empty() || !flags.chars().all(|flag| REGEX_FLAGS.contains(flag)) || repeated {
+    if pattern.is_empty() || !valid_flags(flags) || has_unescaped_slash(pattern) {
         return None;
     }
-    if has_unescaped_slash(pattern) {
-        return None;
-    }
-    let pattern = pattern.replace("\\/", "/");
-    let pattern = if flags.contains('y') { format!("\\A(?:{pattern})") } else { pattern };
-    RegexBuilder::new(&pattern)
-        .case_insensitive(flags.contains('i'))
-        .multi_line(flags.contains('m'))
-        .dot_matches_new_line(flags.contains('s'))
-        .build()
-        .ok()
+    build(&pattern.replace("\\/", "/"), flags).ok()
 }
 
 fn is_word(char: char) -> bool {
@@ -301,10 +291,11 @@ impl Window {
     fn reach(&mut self, transcript: &Transcript, depth: usize, names: bool) {
         let count = transcript.len();
         while self.ends.len() < depth.min(count) {
-            let message = transcript.message(count - 1 - self.ends.len());
+            let index = count - 1 - self.ends.len();
+            let content = transcript.content(index);
             let line = match names {
-                true => format!("{}: {}", message.participant(), message.content()),
-                false => message.content().to_owned(),
+                true => format!("{}: {content}", transcript.message(index).participant()),
+                false => content.into_owned(),
             };
             let lines = &mut self.lines;
             if !self.ends.is_empty() {
@@ -787,7 +778,15 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
         regexes: Regexes::default(),
     };
     matching.window.reach(scene.transcript, depth(deepest), settings.lore_include_names);
-    let render = |content: &str| apply_context_formatting(scene.template, &scene.macros.expand(content), false);
+    let render = |content: &str| {
+        let rendered = apply_context_formatting(scene.template, &scene.macros.expand(content), false);
+        match scene.transcript.rules() {
+            Some((rules, macros)) => {
+                rules.apply(&rendered, (RegexTarget::LoreContent, Stage::Sent), None, macros).into_owned()
+            }
+            None => rendered,
+        }
+    };
     let listed = list_entries(sources);
     let count = i64::try_from(scene.transcript.len()).unwrap_or(i64::MAX);
     let entries: HashMap<(&str, i64), &LoreEntry> =

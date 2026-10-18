@@ -1635,7 +1635,7 @@ fn reselect(state: &mut chat::State, kind: Kind, name: Option<&str>) {
         Kind::InstructTemplate => prompt.instruct_template.preset = name,
         Kind::Persona => participants.persona.preset = name.unwrap(),
         Kind::Character => participants.character.preset = name.unwrap(),
-        Kind::LoreBook => {}
+        Kind::LoreBook | Kind::RegexScript => {}
     }
 }
 
@@ -1645,7 +1645,7 @@ fn clear_overrides(state: &mut chat::State, kind: Kind) {
         Kind::ChatCompletions => state.samplers.chat_completions.overrides.clear(),
         Kind::TextCompletions => state.samplers.text_completions.overrides.clear(),
         Kind::SystemPrompt => state.prompt.system_prompt.overrides.clear(),
-        Kind::ContextTemplate | Kind::InstructTemplate | Kind::LoreBook => {}
+        Kind::ContextTemplate | Kind::InstructTemplate | Kind::LoreBook | Kind::RegexScript => {}
         Kind::Persona => state.participants.persona.overrides.clear(),
         Kind::Character => state.participants.character.overrides.clear(),
     }

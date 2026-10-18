@@ -7,9 +7,10 @@ use crate::config::node::{self, DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
     self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, LoreSettings, Persona, Protocol,
-    Provider, ProviderEndpoint, ProviderKey, Refusal, StopSequence,
+    Provider, ProviderEndpoint, ProviderKey, Refusal, RegexTarget, StopSequence,
 };
 use crate::prompt::{Macros, apply_context_formatting};
+use crate::rules::Rules;
 use crate::text::is_blank;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,7 +120,7 @@ macro_rules! slot {
             Kind::InstructTemplate => slot!(@ [$($mut)?] Optional $state.prompt.instruct_template),
             Kind::Persona => slot!(@ [$($mut)?] Required $state.participants.persona, overrides),
             Kind::Character => slot!(@ [$($mut)?] Required $state.participants.character, overrides),
-            Kind::LoreBook => None,
+            Kind::LoreBook | Kind::RegexScript => None,
         }
     };
     (@ [$($mut:tt)?] $preset:ident $selection:expr, overrides) => {
@@ -760,12 +761,14 @@ impl Chat {
         let speaker = self.state.speaker(config, Kind::Character);
         let template = self.context_template(config)?;
         let macros = Macros::new(&persona, &speaker, &self.id, std::iter::empty());
+        let rules = Rules::new(config, character);
         let seeded = character.greetings.iter().filter(|greeting| greeting.enabled && !is_blank(&greeting.text));
         if seeded.clone().count() > SWIPE_LIMIT {
             return Err(Error::SwipesFull);
         }
         let mut messages = seeded.map(|greeting| {
-            let content = apply_context_formatting(template, &macros.expand(&greeting.text), false);
+            let text = rules.stored(&greeting.text, Some(RegexTarget::Replies), false, &macros);
+            let content = apply_context_formatting(template, &macros.expand(&text), false);
             Message::Human(HumanMessage::with_participant(Role::Assistant, speaker.clone(), content))
         });
         let Some(first) = messages.next() else {

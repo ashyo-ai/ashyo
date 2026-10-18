@@ -31,6 +31,7 @@ pub enum Control {
     MultiSelect,
     Number,
     Orderable,
+    RegexScripts,
     Secret,
     Text,
     TextArea,
@@ -93,6 +94,7 @@ impl Kind {
             Kind::Persona => Persona::FIELDS,
             Kind::Character => Character::FIELDS,
             Kind::LoreBook => LoreBook::FIELDS,
+            Kind::RegexScript => RegexScript::FIELDS,
         }
     }
 }
@@ -208,6 +210,9 @@ choices! {
     LoreInsertionStrategy,
     SelectiveLogic,
     GenerationType,
+    RegexTarget,
+    RegexMode,
+    PatternMacros,
 }
 
 pub(crate) const fn bound(integer: bool, value: f64) -> Number {
