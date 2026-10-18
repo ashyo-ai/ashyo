@@ -168,8 +168,12 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         Some("before_char") => "before_char",
         _ => "after_char",
     };
-    let extensions = entry.get("extensions").and_then(Value::as_object);
-    let ignore_budget = extensions.is_some_and(|extensions| flag(extensions, "ignore_budget", false));
+    let empty = Map::new();
+    let extensions = entry.get("extensions").and_then(Value::as_object).unwrap_or(&empty);
+    let delay = match extensions.get("delay_until_recursion") {
+        Some(Value::Bool(true)) => 1,
+        level => number(level).filter(|&level| level > 0).unwrap_or(0),
+    };
     json!({
         "comment": field(entry, "comment"),
         "keys": texts(entry, "keys"),
@@ -180,7 +184,10 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         "enabled": flag(entry, "enabled", true),
         "insertion_order": number(entry.get("insertion_order")).unwrap_or(100),
         "priority": number(entry.get("priority")),
-        "ignore_budget": ignore_budget,
+        "exclude_recursion": flag(extensions, "exclude_recursion", false),
+        "prevent_recursion": flag(extensions, "prevent_recursion", false),
+        "delay_until_recursion": delay,
+        "ignore_budget": flag(extensions, "ignore_budget", false),
         "position": position,
         "content": field(entry, "content"),
     })

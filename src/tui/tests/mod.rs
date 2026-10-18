@@ -784,13 +784,18 @@ fn synthetic_prompt() -> ItemizedPrompt {
         ..EvictionRun::default()
     };
     snapshot.plan.rejected = vec![EvictionRun { count: 2, estimate_sum: 1500, ..EvictionRun::default() }, lore];
-    snapshot.lore.skipped = vec![context::SkippedEntry {
+    let skipped = |label: &str, reason| context::SkippedEntry {
         book: "World".to_owned(),
         entry: 3,
         kind: CandidateKind::LoreLate,
-        label: "Wyverns".to_owned(),
-        reason: context::SkipReason::OverBudget { budget: 1920 },
-    }];
+        label: label.to_owned(),
+        reason,
+    };
+    snapshot.lore.skipped = vec![
+        skipped("Wyverns", context::SkipReason::OverBudget { budget: 1920 }),
+        skipped("Bells", context::SkipReason::DelayedUntilRecursion { level: 1 }),
+        skipped("Ships", context::SkipReason::DelayedUntilRecursion { level: 2 }),
+    ];
     let category = |key, total, count, children| OverviewCategory { key, total, count: Some(count), children };
     ItemizedPrompt {
         snapshot,

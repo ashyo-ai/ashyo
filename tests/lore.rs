@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ashyo::chat::{Chat, HumanMessage, Message, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, LoreBudget, ParityDeltas, RequestType, SkipReason, Snapshot, Transcript, estimate_token_weight,
+    Budget, LoreBudget, ParityDeltas, RequestType, SkipReason, Snapshot, Transcript, Trigger, estimate_token_weight,
     measure_token_weight,
 };
 use ashyo::prompt::{Candidate, Inputs, Macros, Role};
@@ -414,7 +414,8 @@ fn entries_past_the_lore_budget_are_skipped_in_merge_order_and_only_those_ignori
         entry("Gate", 150, "Gate."),
         entry("Tower", 200, tower),
         entry("Road", 300, road),
-        entry("Mill", 400, mill)
+        entry("Mill", 400, mill),
+        {"keys": ["mill"], "ignore_budget": true, "content": "Recursed."}
     ]);
     let mut config = book_config(entries);
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
@@ -423,7 +424,8 @@ fn entries_past_the_lore_budget_are_skipped_in_merge_order_and_only_those_ignori
     set_lore(&mut chat, &mut config, json!({"lore_budget_cap": cap}));
     let snapshot = framed(&chat, &config, Some(Budget::new(8192, 512, 0)));
     let contents: Vec<String> = lore(&snapshot).into_iter().map(|(content, _)| content).collect();
-    assert_eq!(contents, ["The Assistant wall.", "The road.", "The mill."], "placed lowest insertion order first");
+    let placed = ["The Assistant wall.", "The road.", "The mill."];
+    assert_eq!(contents, placed, "placed lowest insertion order first, and no recursion pass after the overflow");
     let used = tokens(mill) + tokens(road) + tokens("The Assistant wall.");
     assert_eq!(snapshot.lore.budget, Some(LoreBudget { used, budget: cap }), "counted as rendered");
     let skipped: Vec<(String, &str, usize, SkipReason)> = (snapshot.lore.skipped.iter())
@@ -456,4 +458,80 @@ fn the_lore_budget_is_a_share_of_the_context_less_the_reply_rounded_and_capped()
     assert_eq!((unbudgeted.lore.budget, lore(&unbudgeted).len()), (None, 1), "no context size, no lore budget");
     config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": []}))).unwrap();
     assert_eq!(framed(&chat, &config, Some(Budget::new(8192, 512, 0))).lore.budget, None, "no book scanned");
+}
+
+#[test]
+fn an_activated_entry_s_content_brings_in_others_until_a_pass_activates_nothing_that_may_recurse() {
+    let entries = json!([
+        {"comment": "Mara", "keys": ["Mara"], "content": "Mara grew up in Rivertown."},
+        {"comment": "Harbor", "keys": ["Mara"], "selective": true, "secondary_keys": ["harbor"],
+         "content": "The harbor freezes."},
+        {"comment": "Rivertown", "keys": ["rivertown"], "content": "Rivertown sits on the harbor."},
+        {"comment": "Boats", "keys": ["rivertown"], "prevent_recursion": true, "content": "Boats leave at dawn."},
+        keyed("Dawn is cold.", &["dawn"]),
+        {"keys": ["harbor"], "exclude_recursion": true, "content": "Docks."},
+        {"keys": ["rivertown"], "scan_depth": 0, "content": "Depth 0."},
+        keyed("Across.", &["/Mara\\?[\\s\\S]*Rivertown sits/"])
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Where is Mara?");
+    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let item = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    assert_eq!(
+        lore(&snapshot),
+        [
+            item("Mara grew up in Rivertown.", "Matched “Mara”"),
+            item("The harbor freezes.", "Matched “Mara” and “harbor” in “Rivertown”"),
+            item("Rivertown sits on the harbor.", "Matched “rivertown” in “Mara”"),
+            item("Boats leave at dawn.", "Matched “rivertown” in “Mara”"),
+            item("Across.", "Matched “/Mara\\?[\\s\\S]*Rivertown sits/”"),
+        ],
+        "keys are looked for in the messages first, the content joined after them; prevented content, a \
+         non-recursable entry and depth 0 stay out"
+    );
+    let harbor = snapshot.plan.candidates.iter().find(|item| item.content == "The harbor freezes.").unwrap();
+    let stored = json!({"kind": "matched_with", "key": "Mara", "secondary": "harbor",
+                        "secondary_found_in": {"entry": "Rivertown"}});
+    let trigger = &harbor.provenance.trigger;
+    assert_eq!(serde_json::to_value(trigger).unwrap(), stored);
+    assert_eq!(&serde_json::from_value::<Trigger>(stored).unwrap(), trigger, "read back from a record");
+    set_lore(&mut chat, &mut config, json!({"lore_max_recursion_steps": 2}));
+    let two = ["Mara grew up in Rivertown.", "Rivertown sits on the harbor.", "Boats leave at dawn."];
+    assert_eq!(fired(&chat, &config, RequestType::Completion, None), two, "the first pass and one recursion pass");
+}
+
+#[test]
+fn delay_levels_open_in_ascending_order_and_held_entries_that_never_fire_are_listed() {
+    let entries = json!([
+        {"constant": true, "content": "The bell rings."},
+        {"comment": "Bell", "keys": ["bell"], "delay_until_recursion": 1, "content": "Bells mean ships."},
+        {"comment": "Ships", "keys": ["ships"], "delay_until_recursion": 2, "content": "Ships bring news."},
+        {"comment": "Late", "constant": true, "delay_until_recursion": 3, "content": "Late."},
+        {"comment": "Quiet", "keys": ["absent"], "delay_until_recursion": 1, "content": "Quiet."},
+        {"comment": "Probe", "keys": ["ships"], "selective": true, "selective_logic": "not_any",
+         "secondary_keys": ["bell"], "delay_until_recursion": 1, "content": "Probe."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Any ships?");
+    let mut scan = |values: Value| {
+        set_lore(&mut chat, &mut config, values);
+        let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+        let skipped = snapshot.lore.skipped.iter().map(|skipped| (skipped.label.clone(), skipped.reason)).collect();
+        (lore(&snapshot), skipped)
+    };
+    let fired = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let (bell, bells) =
+        (fired("The bell rings.", "Constant"), fired("Bells mean ships.", "Matched “bell” in “Entry 1”"));
+    let ships = fired("Ships bring news.", "Matched “ships”");
+    let all = vec![bell.clone(), bells.clone(), ships.clone(), fired("Late.", "Constant")];
+    let delayed = |label: &str, level: i64| (label.to_owned(), SkipReason::DelayedUntilRecursion { level });
+    let unlisted = "neither an entry named nowhere nor one its keys fail once its level opens is listed";
+    assert_eq!(scan(json!({})), (all, vec![]), "{unlisted}");
+    let four = scan(json!({"lore_max_recursion_steps": 4}));
+    assert_eq!(four, (vec![bell.clone(), bells, ships], vec![delayed("Late", 3)]));
+    let off = scan(json!({"lore_max_recursion_steps": 0, "lore_recursive": false}));
+    let held = vec![delayed("Ships", 2), delayed("Late", 3), delayed("Probe", 1)];
+    assert_eq!(off, (vec![bell], held), "no recursion pass, no delayed entry");
 }

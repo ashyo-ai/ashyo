@@ -67,6 +67,13 @@ impl ScanSource {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FoundIn {
+    Field(ScanSource),
+    Entry { entry: String },
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Trigger {
@@ -77,37 +84,38 @@ pub enum Trigger {
     Matched {
         key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        found_in: Option<ScanSource>,
+        found_in: Option<FoundIn>,
     },
     MatchedWith {
         key: String,
         secondary: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        found_in: Option<ScanSource>,
+        found_in: Option<FoundIn>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        secondary_found_in: Option<ScanSource>,
+        secondary_found_in: Option<FoundIn>,
     },
     MatchedEvery {
         key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        found_in: Option<ScanSource>,
+        found_in: Option<FoundIn>,
     },
     MatchedNone {
         key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        found_in: Option<ScanSource>,
+        found_in: Option<FoundIn>,
     },
     MatchedWithout {
         key: String,
         secondary: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        found_in: Option<ScanSource>,
+        found_in: Option<FoundIn>,
     },
 }
 
-fn found(key: &str, found_in: Option<ScanSource>) -> String {
+fn found(key: &str, found_in: &Option<FoundIn>) -> String {
     match found_in {
-        Some(source) => format!("“{key}” in {}", source.label()),
+        Some(FoundIn::Field(source)) => format!("“{key}” in {}", source.label()),
+        Some(FoundIn::Entry { entry }) => format!("“{key}” in “{entry}”"),
         None => format!("“{key}”"),
     }
 }
@@ -118,16 +126,16 @@ impl Trigger {
             Trigger::Always => "Always included".to_owned(),
             Trigger::Constant => "Constant".to_owned(),
             Trigger::Decorator => "Decorator @@activate".to_owned(),
-            Trigger::Matched { key, found_in } => format!("Matched {}", found(key, *found_in)),
+            Trigger::Matched { key, found_in } => format!("Matched {}", found(key, found_in)),
             Trigger::MatchedWith { key, secondary, found_in, secondary_found_in } => {
-                format!("Matched {} and {}", found(key, *found_in), found(secondary, *secondary_found_in))
+                format!("Matched {} and {}", found(key, found_in), found(secondary, secondary_found_in))
             }
             Trigger::MatchedEvery { key, found_in } => {
-                format!("Matched {} and every secondary key", found(key, *found_in))
+                format!("Matched {} and every secondary key", found(key, found_in))
             }
-            Trigger::MatchedNone { key, found_in } => format!("Matched {} and no secondary key", found(key, *found_in)),
+            Trigger::MatchedNone { key, found_in } => format!("Matched {} and no secondary key", found(key, found_in)),
             Trigger::MatchedWithout { key, secondary, found_in } => {
-                format!("Matched {} without “{secondary}”", found(key, *found_in))
+                format!("Matched {} without “{secondary}”", found(key, found_in))
             }
         }
     }

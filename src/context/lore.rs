@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 
 use fancy_regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -11,7 +12,8 @@ use crate::config::{
 use crate::prompt::{Candidate, CandidateKind, Lore, Macros, Role, apply_context_formatting, trim_whitespace};
 
 use super::{
-    Budget, Collector, Provenance, ScanSource, Transcript, Trigger, estimate_token_weight, measure_token_weight,
+    Budget, Collector, FoundIn, Provenance, ScanSource, Transcript, Trigger, estimate_token_weight,
+    measure_token_weight,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -24,6 +26,7 @@ pub struct LoreBudget {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SkipReason {
     OverBudget { budget: i64 },
+    DelayedUntilRecursion { level: i64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -58,9 +61,34 @@ impl LoreReport {
     }
 }
 
+struct Listed<'a> {
+    book: &'a LoreBook,
+    index: usize,
+    decorators: Vec<&'a str>,
+    content: &'a str,
+}
+
+impl<'a> Listed<'a> {
+    fn entry(&self) -> &'a LoreEntry {
+        &self.book.entries[self.index]
+    }
+
+    fn skipped(&self, reason: SkipReason) -> SkippedEntry {
+        let entry = self.entry();
+        SkippedEntry {
+            book: self.book.name.clone(),
+            entry: self.index,
+            kind: kind(entry.position),
+            label: entry.label(),
+            reason,
+        }
+    }
+}
+
 struct Fired<'a> {
     book: &'a LoreBook,
     index: usize,
+    position: usize,
     content: String,
     trigger: Trigger,
 }
@@ -68,6 +96,13 @@ struct Fired<'a> {
 impl Fired<'_> {
     fn entry(&self) -> &LoreEntry {
         &self.book.entries[self.index]
+    }
+
+    fn source_label(&self) -> String {
+        match self.entry().label() {
+            label if label.is_empty() => format!("Entry {}", self.index + 1),
+            label => label,
+        }
     }
 }
 
@@ -155,6 +190,7 @@ fn standalone(haystack: &str, key: &str) -> Option<usize> {
     None
 }
 
+#[derive(Default)]
 struct Folded {
     text: String,
     folded: String,
@@ -215,25 +251,61 @@ fn locate(key: &str, (text, folded): (&str, &str), case_sensitive: bool, whole_w
 
 const FIELD_JOINER: &str = "\n\u{1}";
 
+#[derive(Clone, Copy)]
+enum Part<'a> {
+    Field(ScanSource),
+    Entry(&'a str),
+}
+
+#[derive(Default)]
+struct Recursed {
+    lines: Folded,
+    labels: Vec<(String, usize, usize)>,
+}
+
+impl Recursed {
+    fn push(&mut self, pass: &[&Fired]) {
+        if pass.len() < 2 && pass.iter().all(|fired| fired.content.is_empty()) {
+            return;
+        }
+        let lines = &mut self.lines;
+        lines.text.push_str(FIELD_JOINER);
+        lines.folded.push_str(FIELD_JOINER);
+        for (at, fired) in pass.iter().enumerate() {
+            if at > 0 {
+                lines.text.push('\n');
+                lines.folded.push('\n');
+            }
+            self.labels.push((fired.source_label(), lines.text.len(), lines.folded.len()));
+            lines.text.push_str(&fired.content);
+            lines.folded.push_str(&fired.content.to_lowercase());
+        }
+    }
+}
+
 struct Haystack<'a> {
     text: Cow<'a, str>,
     folded: Cow<'a, str>,
-    fields: Vec<(ScanSource, usize, usize)>,
+    parts: Vec<(Part<'a>, usize, usize)>,
     macros: &'a Macros,
     case_sensitive: bool,
     whole_words: bool,
 }
 
 impl Haystack<'_> {
-    fn find(&self, key: &str) -> Option<Option<ScanSource>> {
+    fn find(&self, key: &str) -> Option<Option<FoundIn>> {
         let expanded = self.macros.expand(key);
         let expanded = trim_whitespace(&expanded);
         if expanded.is_empty() {
             return None;
         }
         let (at, folded) = locate(expanded, (&self.text, &self.folded), self.case_sensitive, self.whole_words)?;
-        let start = |&(_, text, folded_at): &(ScanSource, usize, usize)| if folded { folded_at } else { text };
-        Some(self.fields.iter().rev().find(|field| start(field) <= at).map(|&(source, ..)| source))
+        let start = |&(_, text, folded_at): &(Part, usize, usize)| if folded { folded_at } else { text };
+        let part = self.parts.iter().rev().find(|part| start(part) <= at).map(|&(part, ..)| part);
+        Some(part.map(|part| match part {
+            Part::Field(source) => FoundIn::Field(source),
+            Part::Entry(label) => FoundIn::Entry { entry: label.to_owned() },
+        }))
     }
 }
 
@@ -241,6 +313,7 @@ struct Matching<'a> {
     scene: &'a Scene<'a>,
     window: Window,
     sources: Vec<(ScanSource, Folded)>,
+    recursed: Recursed,
 }
 
 fn depth(depth: i64) -> usize {
@@ -262,19 +335,28 @@ impl Matching<'_> {
         };
         let (text, folded) = self.window.scan(depth);
         let (mut text, mut folded) = (Cow::Borrowed(text), Cow::Borrowed(folded));
-        let mut fields = Vec::new();
+        let mut parts = Vec::new();
         for (source, field) in self.sources.iter().filter(|(source, _)| wanted(*source)) {
             let (text, folded) = (text.to_mut(), folded.to_mut());
             text.push_str(FIELD_JOINER);
             folded.push_str(FIELD_JOINER);
-            fields.push((*source, text.len(), folded.len()));
+            parts.push((Part::Field(*source), text.len(), folded.len()));
             text.push_str(&field.text);
             folded.push_str(&field.folded);
+        }
+        let recursed = &self.recursed;
+        if !recursed.lines.text.is_empty() {
+            let (text, folded) = (text.to_mut(), folded.to_mut());
+            let (text_at, folded_at) = (text.len(), folded.len());
+            let labels = recursed.labels.iter();
+            parts.extend(labels.map(|(label, text, folded)| (Part::Entry(label), text_at + text, folded_at + folded)));
+            text.push_str(&recursed.lines.text);
+            folded.push_str(&recursed.lines.folded);
         }
         (!text.is_empty()).then_some(Haystack {
             text,
             folded,
-            fields,
+            parts,
             macros: self.scene.macros,
             case_sensitive: entry.case_sensitive.unwrap_or(settings.lore_case_sensitive),
             whole_words: entry.match_whole_words.unwrap_or(settings.lore_match_whole_words),
@@ -343,26 +425,47 @@ fn lore_budget(settings: &LoreSettings, budget: Budget) -> i64 {
     }
 }
 
-fn fit_lore_budget<'a>(merged: Vec<Fired<'a>>, budget: i64) -> (Vec<Fired<'a>>, LoreReport) {
-    let (mut kept, mut skipped, mut used, mut overflowed) = (Vec::new(), Vec::new(), 0, false);
-    for fired in merged {
-        let tokens = estimate_token_weight(measure_token_weight(&fired.content)).value.unwrap_or(0);
-        let entry = fired.entry();
-        if !entry.ignore_budget && (overflowed || used + tokens >= budget) {
-            overflowed = true;
-            skipped.push(SkippedEntry {
-                book: fired.book.name.clone(),
-                entry: fired.index,
-                kind: kind(entry.position),
-                label: entry.label(),
-                reason: SkipReason::OverBudget { budget },
-            });
-            continue;
+fn list_entries<'a>(sources: &[Vec<&'a LoreBook>]) -> Vec<Listed<'a>> {
+    let mut listed = Vec::new();
+    for books in sources {
+        let start = listed.len();
+        for &book in books {
+            listed.extend(book.entries.iter().enumerate().map(|(index, entry)| {
+                let (decorators, content) = parse_decorators(&entry.content);
+                Listed { book, index, decorators, content }
+            }));
         }
-        used += tokens;
-        kept.push(fired);
+        listed[start..].sort_by_key(|listed: &Listed| Reverse(listed.entry().insertion_order));
     }
-    (kept, LoreReport { budget: Some(LoreBudget { used, budget }), skipped })
+    listed
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    Waiting,
+    Held,
+    Fired,
+}
+
+struct Spent {
+    budget: Option<i64>,
+    used: i64,
+    overflowed: bool,
+}
+
+impl Spent {
+    fn spend(&mut self, entry: &LoreEntry, content: &str) -> Result<(), SkipReason> {
+        let Some(budget) = self.budget else {
+            return Ok(());
+        };
+        let tokens = estimate_token_weight(measure_token_weight(content)).value.unwrap_or(0);
+        if !entry.ignore_budget && (self.overflowed || self.used + tokens >= budget) {
+            self.overflowed = true;
+            return Err(SkipReason::OverBudget { budget });
+        }
+        self.used += tokens;
+        Ok(())
+    }
 }
 
 pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene) -> Activated<'a> {
@@ -370,35 +473,82 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene) ->
     let deepest = (sources.iter().flatten().flat_map(|book| &book.entries))
         .filter_map(|entry| entry.scan_depth)
         .fold(settings.lore_scan_depth, i64::max);
-    let matching = Matching {
+    let mut matching = Matching {
         scene,
         window: Window::new(scene.transcript, depth(deepest), settings.lore_include_names),
         sources: (scene.sources.iter())
             .filter(|(_, text)| !text.is_empty())
             .map(|(source, text)| (*source, Folded::new(text)))
             .collect(),
+        recursed: Recursed::default(),
     };
     let render = |content: &str| apply_context_formatting(scene.template, &scene.macros.expand(content), false);
-    let mut merged = Vec::new();
-    for books in sources {
-        let start = merged.len();
-        for &book in books {
-            let fired = book.entries.iter().enumerate().filter_map(|(index, entry)| {
-                let (decorators, content) = parse_decorators(&entry.content);
-                let trigger = trigger(entry, &decorators, &matching)?;
-                Some(Fired { book, index, content: render(content), trigger })
-            });
-            merged.extend(fired);
-        }
-        merged[start..].sort_by_key(|fired: &Fired| Reverse(fired.entry().insertion_order));
-    }
+    let listed = list_entries(sources);
+    let levels = listed.iter().map(|listed| listed.entry().delay_until_recursion).filter(|&level| level > 0);
+    let mut levels = levels.collect::<BTreeSet<i64>>().into_iter();
+    let mut level = levels.next().unwrap_or(0);
     let scanned = sources.iter().any(|books| !books.is_empty());
-    let (merged, report) = match scene.budget.filter(|_| scanned) {
-        Some(budget) => fit_lore_budget(merged, lore_budget(settings, budget)),
-        None => (merged, LoreReport::default()),
-    };
+    let budget = scene.budget.filter(|_| scanned).map(|budget| lore_budget(settings, budget));
+    let mut spent = Spent { budget, used: 0, overflowed: false };
+    let mut standing = vec![Standing::Waiting; listed.len()];
+    let (mut merged, mut skipped) = (Vec::new(), Vec::new());
+    let mut passes = 0;
+    loop {
+        if settings.lore_max_recursion_steps > 0 && passes >= settings.lore_max_recursion_steps {
+            break;
+        }
+        passes += 1;
+        let recursion = passes > 1;
+        let start = merged.len();
+        for (position, listed) in listed.iter().enumerate() {
+            let entry = listed.entry();
+            let delay = entry.delay_until_recursion;
+            let delayed = delay > 0 && (!recursion || delay > level);
+            let open = match standing[position] {
+                Standing::Waiting => true,
+                Standing::Held => !delayed,
+                Standing::Fired => false,
+            };
+            if !open || (!delayed && recursion && entry.exclude_recursion) {
+                continue;
+            }
+            if !delayed {
+                standing[position] = Standing::Waiting;
+            }
+            let Some(trigger) = trigger(entry, &listed.decorators, &matching) else {
+                continue;
+            };
+            if delayed {
+                standing[position] = Standing::Held;
+                continue;
+            }
+            let content = render(listed.content);
+            if let Err(reason) = spent.spend(entry, &content) {
+                skipped.push(listed.skipped(reason));
+                continue;
+            }
+            standing[position] = Standing::Fired;
+            merged.push(Fired { book: listed.book, index: listed.index, position, content, trigger });
+        }
+        if !settings.lore_recursive || spent.overflowed {
+            break;
+        }
+        let recursable: Vec<&Fired> = merged[start..].iter().filter(|fired| !fired.entry().prevent_recursion).collect();
+        if recursable.is_empty() {
+            match levels.next() {
+                Some(next) => level = next,
+                None => break,
+            }
+        }
+        matching.recursed.push(&recursable);
+    }
+    let held = listed.iter().zip(&standing).filter(|(_, standing)| **standing == Standing::Held);
+    skipped.extend(held.map(|(listed, _)| {
+        listed.skipped(SkipReason::DelayedUntilRecursion { level: listed.entry().delay_until_recursion })
+    }));
+    let report = LoreReport { budget: budget.map(|budget| LoreBudget { used: spent.used, budget }), skipped };
     let mut placed: Vec<usize> = (0..merged.len()).collect();
-    placed.sort_by_key(|&at| merged[at].entry().insertion_order);
+    placed.sort_by_key(|&at| (merged[at].entry().insertion_order, merged[at].position));
     Activated { merged, placed, report }
 }
 
@@ -416,7 +566,7 @@ pub(super) fn collect_lore_candidates(candidates: &mut Vec<Candidate>, activated
         let priority = entry.priority.unwrap_or(0).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         candidates.push(Candidate {
             source_id: Some(fired.book.name.clone()),
-            lore: Some(Lore { entry: fired.index, label: entry.label(), merge_position: at }),
+            lore: Some(Lore { entry: fired.index, label: entry.label(), merge_position: fired.position }),
             provenance: Provenance { collector: Collector::LoreBook, trigger: fired.trigger.clone() },
             ..Candidate::new(kind(position), Role::System, fired.content.clone(), priority, Collector::LoreBook)
         });

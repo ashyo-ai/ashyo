@@ -549,6 +549,8 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
                 SkipReason::OverBudget { budget } => {
                     format!("Over the lore budget ({} tokens)", thousands(budget as f64))
                 }
+                SkipReason::DelayedUntilRecursion { level: ..=1 } => "Delayed until recursion".to_owned(),
+                SkipReason::DelayedUntilRecursion { level } => format!("Delayed until recursion level {level}"),
             };
             lines.push(row(&format!("  {}", entry.header()), reason));
         }
