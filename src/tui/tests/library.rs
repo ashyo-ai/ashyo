@@ -1,5 +1,5 @@
-use ashyo::config::{CharacterFilter, GenerationType, LoreEntry, LorePosition, SelectiveLogic};
-use ashyo::view::{ADD_LORE_BOOK, NEW_EXAMPLE};
+use ashyo::config::{CharacterFilter, GenerationType, LoreEntry, LoreEntrySortBy, LorePosition, SelectiveLogic};
+use ashyo::view::{ADD_LORE_BOOK, NEW_ENTRY, NEW_EXAMPLE};
 
 use super::*;
 
@@ -334,6 +334,186 @@ fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
     assert_eq!(value_of(&mut app, "Comment", 0).0, "Dragons", "the moved entry's board");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty());
+}
+
+fn save_books(app: &App, books: Value) {
+    for (name, entries) in books.as_object().unwrap() {
+        let values = json!({"entries": entries});
+        app.runtime.save_library_object(Kind::LoreBook, None, name, values.as_object().unwrap()).unwrap();
+    }
+}
+
+fn entries(app: &App, book: &str) -> Vec<LoreEntry> {
+    app.runtime.config().lore_book(book).unwrap().entries.clone()
+}
+
+fn open_book(app: &mut App, name: &str) {
+    command(app, "/library");
+    highlight_kind(app, Kind::LoreBook);
+    board(app).show(Kind::LoreBook, name.to_owned());
+    app.refresh();
+    select_row(app, "Entries", 0);
+}
+
+fn listed_entries(app: &mut App) -> Vec<String> {
+    (board(app).rows.iter()).filter_map(|row| Some(row.entry.as_ref()?.text.clone())).collect()
+}
+
+fn filter_text(app: &mut App) -> String {
+    library(app).filter().map(|filter| filter.text().to_owned()).unwrap_or_default()
+}
+
+#[test]
+fn an_entry_duplicates_below_itself_and_moves_or_copies_to_another_book() {
+    let (mut app, _events) = start("lore-entry-tools");
+    save_books(
+        &app,
+        json!({"World": [{"comment": "Mill", "keys": ["mill"], "priority": 3}, {"comment": "Road"}],
+               "Kingdoms": [], "Realm": []}),
+    );
+    open_book(&mut app, "World");
+    press(&mut app, &[KeyCode::Down]);
+    let mill = entries(&app, "World")[0].clone();
+    run_act(&mut app, "Duplicate");
+    assert_eq!(entries(&app, "World")[1], LoreEntry { uid: 2, ..mill }, "every field, a new uid");
+    let on = |app: &mut App| board(app).current().and_then(|row| row.entry.as_ref()?.index);
+    assert_eq!(on(&mut app), Some(1), "the cursor on the copy");
+    run_act(&mut app, "Copy to book");
+    assert_eq!(list_labels(&mut app), ["Kingdoms", "Realm"], "the other books");
+    assert_eq!(footer(&mut app), "enter: choose, esc: back");
+    type_text(&mut app, "rE");
+    assert_eq!(
+        (list_labels(&mut app), footer(&mut app)),
+        (vec!["Realm".to_owned()], "enter: choose, esc: clear".into())
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(list_labels(&mut app), ["Kingdoms", "Realm"], "esc clears the typed text first");
+    backs_to_menu(&mut app, "Copy to book");
+    choose(&mut app, "Kingdoms");
+    assert_eq!(take_report(&mut app), Some(Report::Notice("Copied “Mill” to Kingdoms.".to_owned())));
+    assert_eq!((entries(&app, "World").len(), on(&mut app), on_rows(&mut app)), (3, Some(1), true));
+    run_act(&mut app, "Move to book");
+    choose(&mut app, "Realm");
+    assert_eq!(take_report(&mut app), Some(Report::Notice("Moved “Mill” to Realm.".to_owned())));
+    let world: Vec<i64> = entries(&app, "World").iter().map(|entry| entry.uid).collect();
+    assert_eq!((world, entry_text(&mut app)), (vec![0, 1], Some("Road".to_owned())), "on the row in its place");
+    run_act(&mut app, "Move to book");
+    app.runtime.delete_preset(Kind::LoreBook, "Realm").unwrap();
+    choose(&mut app, "Realm");
+    assert_eq!(refused(&mut app).as_deref(), Some("No lore book is named \"Realm\"."), "on the note line");
+    assert_eq!(entries(&app, "World").len(), 2);
+}
+
+#[test]
+fn typing_on_a_book_s_entry_list_filters_it_until_esc_another_book_tab_or_box() {
+    let (mut app, _events) = start("lore-entry-filter");
+    save_books(
+        &app,
+        json!({"World": [{"comment": "Mill", "content": "Flour."}, {"keys": ["road"], "secondary_keys": ["Bridge"]},
+                         {"comment": "Inn", "content": "The old MILL road."}],
+               "Kingdoms": []}),
+    );
+    open_book(&mut app, "World");
+    assert!(!drawn_rows(&mut app)[0].contains('🔍'), "no filter line while it is empty");
+    type_text(&mut app, "mill");
+    assert_eq!(listed_entries(&mut app), ["Mill", "Inn", NEW_ENTRY], "the comment or content, any case");
+    assert!(drawn_rows(&mut app)[0].contains("🔍 mill"), "the filter line over the list");
+    assert_eq!(value_of(&mut app, "Entries", 0).0, "3 of 3 enabled", "the whole book counted");
+    assert_eq!(footer(&mut app), "← →: switch pane, esc: clear");
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(acts(&mut app), ["Edit", "Duplicate", "Move to book", "Copy to book", "Delete"], "no moves");
+    press(&mut app, &[KeyCode::Left, KeyCode::Right]);
+    assert_eq!((filter_text(&mut app), on_rows(&mut app)), ("mill".to_owned(), true), "left and right switch panes");
+    for _ in 0..4 {
+        press(&mut app, &[KeyCode::Backspace]);
+    }
+    type_text(&mut app, "BRIDGE");
+    assert_eq!(listed_entries(&mut app), ["road", NEW_ENTRY], "a secondary key");
+    assert_eq!(entry_text(&mut app).as_deref(), Some("road"), "the highlight on the first left");
+    run_act(&mut app, "Edit");
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(
+        (listed_entries(&mut app), entry_text(&mut app)),
+        (vec!["road".into(), NEW_ENTRY.into()], Some("road".into()))
+    );
+    select_row(&mut app, "Lore book", 0);
+    type_text(&mut app, "x");
+    assert_eq!(filter_text(&mut app), "BRIDGE", "typing counts on the list's rows alone");
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!((filter_text(&mut app), listed_entries(&mut app).len()), (String::new(), 4), "esc clears it first");
+    assert!(app.boxes.last().and_then(content::<Library>).is_some(), "and leaves the library open");
+    let filtered = |app: &mut App| {
+        select_row(app, "Entries", 0);
+        type_text(app, "zzz");
+        assert_eq!(listed_entries(app), [NEW_ENTRY], "the new entry row stays");
+    };
+    filtered(&mut app);
+    select_row(&mut app, "Lore book", 0);
+    run_act(&mut app, "Rename");
+    erase(&mut app);
+    type_text(&mut app, "Realm");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!((shown(&mut app), filter_text(&mut app)), ("Realm".to_owned(), "zzz".to_owned()), "a rename keeps it");
+    highlight_kind(&mut app, Kind::Character);
+    highlight_kind(&mut app, Kind::LoreBook);
+    assert_eq!(filter_text(&mut app), "", "another tab clears it");
+    filtered(&mut app);
+    pick(&mut app, "Lore book", 0, "Kingdoms");
+    assert_eq!(filter_text(&mut app), "", "another book clears it");
+    pick(&mut app, "Lore book", 0, "Realm");
+    filtered(&mut app);
+    select_row(&mut app, "Lore book", 0);
+    run_act(&mut app, "Import");
+    assert!(matches!(app.boxes.last(), Some(Surface::Files(_))));
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!((filter_text(&mut app), listed_entries(&mut app).len()), (String::new(), 4), "another box clears it");
+    let long: Vec<Value> = (0..40).map(|at| json!({"comment": format!("Entry {at}")})).collect();
+    save_books(&app, json!({"Long": long}));
+    app.refresh();
+    pick(&mut app, "Lore book", 0, "Long");
+    select_row(&mut app, "Entries", 0);
+    type_text(&mut app, "entry");
+    draw(&mut app, 120, 30);
+    press(&mut app, &[KeyCode::PageDown]);
+    let rows = usize::from(app.box_content().0.height) - 1;
+    assert_eq!(board(&mut app).offset, rows, "a page is the rows under the filter line");
+}
+
+#[test]
+fn ctrl_o_and_ctrl_t_sort_a_book_s_entries_in_view_and_save_the_choice() {
+    let (mut app, _events) = start("lore-entry-sort");
+    save_books(
+        &app,
+        json!({"World": [{"comment": "beta", "priority": 1}, {"comment": "Alpha"}, {"comment": "gamma", "priority": 5}]}),
+    );
+    command(&mut app, "/library");
+    assert_eq!(box_title(&mut app), "Library");
+    highlight_kind(&mut app, Kind::LoreBook);
+    assert_eq!(box_title(&mut app), "Library — Book order ↑");
+    select_row(&mut app, "Entries", 0);
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    ctrl(&mut app, 'o');
+    assert_eq!(box_title(&mut app), "Library — Comment ↑");
+    assert_eq!(listed_entries(&mut app), ["Alpha", "beta", "gamma", NEW_ENTRY], "ignoring case");
+    assert_eq!(entry_text(&mut app).as_deref(), Some("Alpha"), "the highlight stays on its entry");
+    for sort in ["Insertion order ↑", "Priority ↑"] {
+        ctrl(&mut app, 'o');
+        assert_eq!(box_title(&mut app), format!("Library — {sort}"));
+    }
+    ctrl(&mut app, 't');
+    assert_eq!(box_title(&mut app), "Library — Priority ↓");
+    assert!(app.ui.lore_entry_sort_by == LoreEntrySortBy::Priority && !app.ui.lore_entry_sort_ascending, "saved");
+    let comments = |app: &mut App| entries(app, "World").iter().map(|entry| entry.comment.clone()).collect::<Vec<_>>();
+    assert_eq!(comments(&mut app), ["beta", "Alpha", "gamma"], "the book keeps its order");
+    press(&mut app, &[KeyCode::Up]);
+    run_act(&mut app, "Duplicate");
+    assert_eq!(listed_entries(&mut app), ["gamma", "beta", "beta", "Alpha", NEW_ENTRY]);
+    assert_eq!(board(&mut app).current().and_then(|row| row.entry.as_ref()?.index), Some(1), "on the copy");
+    ctrl(&mut app, 'o');
+    assert_eq!(box_title(&mut app), "Library — Book order ↓");
+    ctrl(&mut app, 't');
+    run_act(&mut app, "Edit");
+    assert_eq!(box_title(&mut app), "Library", "an entry's board shows no order");
 }
 
 #[test]

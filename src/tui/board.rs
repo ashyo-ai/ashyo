@@ -1,11 +1,12 @@
 use std::any::Any;
+use std::borrow::Cow;
 
 use ashyo::auth::Method;
 use ashyo::config::{ColorScheme, Kind, ProviderKey};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Runtime};
 use ashyo::view::{Control, EntryAction, ListEntry};
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -33,6 +34,8 @@ pub const NAME_REQUIRED: &str = "Name is required.";
 
 pub const DELETE_ENTRY: &str = "Delete this entry?";
 
+pub const NO_BOOKS: &str = "No lore book matches.";
+
 const INDENT: &str = "  ";
 
 const CHANGED: &str = "∗ ";
@@ -59,7 +62,7 @@ thread_local! {
 }
 
 pub trait Content: Any {
-    fn name(&self) -> &'static str;
+    fn name(&self, index: usize) -> Cow<'static, str>;
 
     fn categories(&self) -> Vec<&'static str>;
 
@@ -105,6 +108,10 @@ pub trait Content: Any {
         false
     }
 
+    fn renamed(&mut self, kind: Kind, new_name: String) -> bool {
+        self.show(kind, new_name)
+    }
+
     fn reveal(&self, _kind: Kind) -> Option<usize> {
         None
     }
@@ -130,6 +137,22 @@ pub trait Content: Any {
     }
 
     fn judge(&mut self, _verdict: Result<(), String>) {}
+
+    fn sort(&self, _index: usize, _reverse: bool) -> Option<Action> {
+        None
+    }
+
+    fn filter(&self) -> Option<&Search> {
+        None
+    }
+
+    fn filter_mut(&mut self) -> Option<&mut Search> {
+        None
+    }
+
+    fn filters(&self, _field: &Field) -> bool {
+        false
+    }
 }
 
 pub enum Reread {
@@ -279,6 +302,7 @@ pub enum Choosing {
     Additions,
     Accounts,
     Login,
+    Books { index: usize, moving: bool, back: Option<usize> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -353,6 +377,14 @@ impl List {
         List::new(field, Choosing::Login, choices, 0)
     }
 
+    fn books(field: Field, choosing: Choosing) -> List {
+        List { choosing, cursor: 0, ..List::options(field) }
+    }
+
+    pub fn narrows(&self) -> bool {
+        matches!(self.choosing, Choosing::Models | Choosing::Books { .. })
+    }
+
     fn adds_account(&self) -> bool {
         self.choosing == Choosing::Accounts && self.cursor + 1 == self.choices.len()
     }
@@ -402,15 +434,16 @@ impl List {
     }
 
     pub fn shown(&self) -> Vec<&Choice> {
-        if self.choosing != Choosing::Models {
+        if !self.narrows() {
             return self.choices.iter().collect();
         }
         let text = self.search.text().trim().to_lowercase();
+        let rows = if self.choosing == Choosing::Models { MODEL_ROWS } else { usize::MAX };
         (self.choices.iter())
             .filter(|choice| {
                 choice.label.to_lowercase().contains(&text) || choice.description.to_lowercase().contains(&text)
             })
-            .take(MODEL_ROWS)
+            .take(rows)
             .collect()
     }
 
@@ -426,6 +459,7 @@ impl List {
                 (_, Some(_)) => LOADING_MODELS,
                 (Choosing::Additions, None) => NOTHING_TO_ADD,
                 (Choosing::Login, None) => NOTHING_TO_START,
+                (Choosing::Books { .. }, _) => NO_BOOKS,
                 _ => NO_MODELS,
             };
             return (vec![Line::styled(why, fg(P.muted))], None);
@@ -479,6 +513,7 @@ pub struct Board {
     follow: bool,
     pub mode: Mode,
     pub refusal: Option<String>,
+    landing: Option<usize>,
 }
 
 fn lay_out(sections: Vec<Section>) -> (Vec<Row>, Vec<bool>) {
@@ -606,6 +641,7 @@ impl Board {
             follow: true,
             mode: Mode::Rows,
             refusal: None,
+            landing: None,
         };
         this.rebuild();
         this.cursor = this.first();
@@ -614,6 +650,10 @@ impl Board {
 
     pub fn rebuild(&mut self) {
         (self.rows, self.nested) = lay_out(self.content.sections(self.category));
+        if let Some(row) = self.landing.take().and_then(|index| self.entry_row(Some(index))) {
+            self.cursor = row;
+            self.follow = true;
+        }
         if self.rows.get(self.cursor).is_none_or(Row::is_heading) {
             let last = self.rows.len().saturating_sub(1);
             self.cursor = field::step(&self.rows, self.cursor.min(last), false);
@@ -625,6 +665,9 @@ impl Board {
 
     pub fn highlight(&mut self, index: usize) {
         self.content.back();
+        if let Some(filter) = self.content.filter_mut() {
+            filter.clear();
+        }
         self.category = index;
         self.cursor = 0;
         self.offset = 0;
@@ -655,6 +698,12 @@ impl Board {
 
     pub fn show(&mut self, kind: Kind, name: String) {
         if self.content.show(kind, name) {
+            self.cursor = 0;
+        }
+    }
+
+    pub fn renamed(&mut self, kind: Kind, new_name: String) {
+        if self.content.renamed(kind, new_name) {
             self.cursor = 0;
         }
     }
@@ -850,12 +899,16 @@ impl Board {
     }
 
     pub fn takes_input(&self) -> bool {
-        matches!(self.mode, Mode::Edit(_) | Mode::Name { .. } | Mode::Text(_))
+        match &self.mode {
+            Mode::Edit(_) | Mode::Name { .. } | Mode::Text(_) => true,
+            Mode::List(list) => matches!(list.choosing, Choosing::Books { .. }),
+            _ => false,
+        }
     }
 
     pub fn refuse(&mut self, text: &str) -> bool {
         match &mut self.mode {
-            Mode::Edit(_) | Mode::Text(_) => self.refusal = Some(text.to_owned()),
+            Mode::Edit(_) | Mode::Text(_) | Mode::List(_) => self.refusal = Some(text.to_owned()),
             Mode::Name { popup, .. } => popup.error = Some(text.to_owned()),
             _ => return false,
         }
@@ -864,9 +917,10 @@ impl Board {
 
     pub fn takes_text(&self) -> bool {
         match &self.mode {
+            Mode::Rows => self.filtering(),
             Mode::Edit(_) => self.field().is_some_and(Field::pastes),
             Mode::Name { popup, .. } => popup.takes_text(),
-            Mode::List(list) => list.choosing == Choosing::Models,
+            Mode::List(list) => list.narrows(),
             Mode::Text(text) => text.asking.is_none(),
             _ => false,
         }
@@ -875,10 +929,16 @@ impl Board {
     pub fn paste(&mut self, text: &str) {
         let pastes = self.takes_text();
         match &mut self.mode {
+            Mode::Rows if pastes => {
+                if let Some(filter) = self.content.filter_mut() {
+                    filter.paste(text);
+                    self.refilter();
+                }
+            }
             Mode::Edit(editor) if pastes => editor.insert_str(&line_breaks(text)),
             Mode::Text(written) if pastes => written.paste(text),
             Mode::Name { popup, .. } => popup.paste(text),
-            Mode::List(list) if list.choosing == Choosing::Models => {
+            Mode::List(list) if list.narrows() => {
                 list.search.paste(text);
                 list.cursor = 0;
                 list.offset = 0;
@@ -923,15 +983,71 @@ impl Board {
             return false;
         };
         self.rebuild();
-        let row = self.rows.iter().position(|row| row.entry.as_ref().is_some_and(|entry| entry.index == Some(index)));
+        let row = self.entry_row(Some(index)).or_else(|| self.rows.iter().position(|row| row.entry.is_some()));
         self.cursor = row.unwrap_or_else(|| self.first());
         self.follow = true;
         true
     }
 
+    fn entry_row(&self, index: Option<usize>) -> Option<usize> {
+        self.rows.iter().position(|row| row.entry.as_ref().is_some_and(|entry| entry.index == index))
+    }
+
+    fn filtering(&self) -> bool {
+        self.on_rows && self.content.opened().is_none() && self.field().is_some_and(|field| self.content.filters(field))
+    }
+
+    fn filter_text(&self) -> Option<&str> {
+        if self.content.opened().is_some() {
+            return None;
+        }
+        self.content.filter().map(Search::text).filter(|text| !text.is_empty())
+    }
+
+    fn refilter(&mut self) {
+        let was = self.entry().map(|(entry, _)| entry.index);
+        self.rebuild();
+        if let Some(was) = was {
+            let row = self.entry_row(was).or_else(|| self.rows.iter().position(|row| row.entry.is_some()));
+            self.cursor = row.unwrap_or(self.cursor);
+        }
+        self.follow = true;
+    }
+
+    fn clear_filter(&mut self) -> bool {
+        if self.filter_text().is_none() {
+            return false;
+        }
+        if let Some(filter) = self.content.filter_mut() {
+            filter.clear();
+        }
+        self.refilter();
+        true
+    }
+
+    pub fn cover(&mut self) {
+        if let Some(filter) = self.content.filter_mut().filter(|filter| !filter.is_empty()) {
+            filter.clear();
+            self.rebuild();
+        }
+    }
+
+    fn sort(&mut self, reverse: bool) -> Command {
+        let Some(action) = self.content.sort(self.category, reverse) else {
+            return Command::None;
+        };
+        self.landing = self.entry().and_then(|(entry, _)| entry.index);
+        Command::Do(action)
+    }
+
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+        let chord = key.modifiers == KeyModifiers::CONTROL;
+        let visible = visible.saturating_sub(usize::from(self.filter_text().is_some())).max(1);
         match key.code {
+            KeyCode::Char('o') if chord => return self.sort(false),
+            KeyCode::Char('t') if chord => return self.sort(true),
             KeyCode::Esc if self.close_entry() => {}
+            KeyCode::Esc if self.clear_filter() => {}
             KeyCode::Esc => return Command::Back,
             KeyCode::Left => self.on_rows = false,
             KeyCode::Right => self.on_rows = true,
@@ -941,6 +1057,12 @@ impl Board {
             KeyCode::PageDown => self.page(visible as isize),
             KeyCode::Enter if self.on_rows => return self.change(),
             KeyCode::Tab if self.on_rows && key.modifiers.is_empty() => self.mode = self.menu(0),
+            _ if self.filtering() => {
+                let typed = self.content.filter_mut().is_some_and(|filter| filter.handle_key(key) == Some(true));
+                if typed {
+                    self.refilter();
+                }
+            }
             _ => {}
         }
         Command::None
@@ -1041,6 +1163,29 @@ impl Board {
             EntryAction::Edit => {
                 if let Some(index) = self.entry().and_then(|(entry, _)| entry.index) {
                     self.open_entry(index);
+                }
+            }
+            EntryAction::Duplicate => {
+                let duplicated = self.set_entry(|list, index| {
+                    let mut copy = list[index].clone();
+                    if let Value::Object(fields) = &mut copy {
+                        fields.shift_remove("uid");
+                    }
+                    list.insert(index + 1, copy);
+                });
+                let Some(action) = duplicated else {
+                    return Command::None;
+                };
+                self.landing = self.entry().and_then(|(entry, _)| entry.index).map(|index| index + 1);
+                return Command::Do(action);
+            }
+            EntryAction::MoveToBook | EntryAction::CopyToBook => {
+                if let Some((entry, field)) = self.entry()
+                    && let Some(index) = entry.index
+                {
+                    let moving = action == EntryAction::MoveToBook;
+                    self.mode = Mode::List(List::books(field.clone(), Choosing::Books { index, moving, back }));
+                    self.follow = true;
                 }
             }
             EntryAction::MoveUp | EntryAction::MoveDown => {
@@ -1250,7 +1395,7 @@ impl Board {
     fn list_key(&mut self, key: KeyEvent, mut list: List, visible: usize) -> Command {
         let visible = list.search.listed(visible).max(1);
         let shown = list.shown().len();
-        let narrows = list.choosing == Choosing::Models;
+        let narrows = list.narrows();
         match key.code {
             KeyCode::Up => list.cursor = list.cursor.saturating_sub(1),
             KeyCode::Down => list.cursor = (list.cursor + 1).min(shown.saturating_sub(1)),
@@ -1268,6 +1413,11 @@ impl Board {
                 if list.choosing == Choosing::Login {
                     return login(list.field, &choice);
                 }
+                if let Choosing::Books { index, moving, .. } = list.choosing {
+                    let command = send(&list.field, index, &choice, moving);
+                    self.mode = Mode::List(list);
+                    return command;
+                }
                 return choose(list.field, choice);
             }
             KeyCode::Esc if narrows && !list.search.is_empty() => {
@@ -1275,7 +1425,12 @@ impl Board {
                 list.cursor = 0;
                 list.offset = 0;
             }
-            KeyCode::Esc => return Command::None,
+            KeyCode::Esc => {
+                if let Choosing::Books { back, .. } = list.choosing {
+                    self.back(back);
+                }
+                return Command::None;
+            }
             _ if narrows && list.search.handle_key(key) == Some(true) => {
                 list.cursor = 0;
                 list.offset = 0;
@@ -1358,10 +1513,10 @@ impl Board {
         wanted.clamp(LIST_CHROME + 1, (columns / 2).max(LIST_CHROME + 1))
     }
 
-    pub fn name(&self) -> &str {
+    pub fn name(&self) -> Cow<'_, str> {
         match &self.mode {
-            Mode::Text(text) => &text.title,
-            _ => self.content.name(),
+            Mode::Text(text) => Cow::Borrowed(&text.title),
+            _ => self.content.name(self.category),
         }
     }
 
@@ -1381,7 +1536,13 @@ impl Board {
                 } else {
                     "← →: switch pane"
                 };
-                let escape = if self.content.opened().is_some() { "back" } else { "close" };
+                let escape = if self.content.opened().is_some() {
+                    "back"
+                } else if self.filter_text().is_some() {
+                    "clear"
+                } else {
+                    "close"
+                };
                 return Footer { note: self.note(), keys: format!("{keys}, esc: {escape}") };
             }
             Mode::Act(popup) | Mode::Name { popup, .. } | Mode::Delete { popup, .. } | Mode::Switch { popup, .. } => {
@@ -1392,7 +1553,10 @@ impl Board {
                 Choosing::Models if !list.search.is_empty() => "enter: set, esc: clear",
                 Choosing::Models => "enter: set, esc: back",
                 Choosing::Additions => "enter: add, esc: back",
-                Choosing::Options | Choosing::Accounts | Choosing::Login => "enter: choose, esc: back",
+                Choosing::Books { .. } if !list.search.is_empty() => "enter: choose, esc: clear",
+                Choosing::Options | Choosing::Accounts | Choosing::Login | Choosing::Books { .. } => {
+                    "enter: choose, esc: back"
+                }
             },
             Mode::Edit(_) => "enter: save, esc: cancel",
             Mode::Text(text) => text.keys(),
@@ -1473,7 +1637,8 @@ impl Board {
         }
         let right = match &mut self.mode {
             Mode::List(list) => list.search.draw(buffer, right),
-            _ => right,
+            _ if self.content.opened().is_some() => right,
+            _ => self.content.filter_mut().map_or(right, |filter| filter.draw(buffer, right)),
         };
         let visible = usize::from(right.height);
         let (lines, marked, followed, banded) = if matches!(self.mode, Mode::Edit(_) | Mode::List(_)) {
@@ -1528,6 +1693,15 @@ fn login(field: Field, choice: &Value) -> Command {
         Some("cancel") => Action::CancelLogin,
         _ => return Command::None,
     })
+}
+
+fn send(field: &Field, index: usize, to: &Value, moving: bool) -> Command {
+    match (&field.target, to.as_str()) {
+        (Target::Item(Kind::LoreBook, book, _), Some(to)) => {
+            Command::Do(Action::SendLoreEntry { book: book.clone(), index, to: to.to_owned(), moving })
+        }
+        _ => Command::None,
+    }
 }
 
 fn choose(field: Field, value: Value) -> Command {

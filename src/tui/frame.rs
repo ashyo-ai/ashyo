@@ -570,7 +570,7 @@ impl App {
         let buffer = frame.buffer_mut();
         surface.render(buffer, content);
         draw_footer(buffer, &footer, below);
-        let name = truncate(surface.name(), title.width.into());
+        let name = truncate(&surface.name(), title.width.into());
         let style = bold(P.text).add_modifier(Modifier::BOLD);
         put(buffer, title.x, title.y, &Line::styled(name, style), title.width);
     }

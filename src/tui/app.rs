@@ -168,6 +168,7 @@ pub enum Action {
     Pick(PathBuf),
     Save(PathBuf, bool),
     AddEntry(Target, Value),
+    SendLoreEntry { book: String, index: usize, to: String, moving: bool },
     ImportTranscript,
     StartExport,
     ExportTranscript(ChatExport),
@@ -495,7 +496,7 @@ impl App {
 
     pub fn open_picker(&mut self) {
         let (open, disk) = self.picker_entries();
-        self.boxes.push(Surface::Picker(Picker::new(open, disk, &self.ui)));
+        self.open_box(Surface::Picker(Picker::new(open, disk, &self.ui)));
         self.runtime.start_rescan();
     }
 
@@ -508,9 +509,16 @@ impl App {
             _ => Ok(Tree::new(tree_view(&self.runtime, &chat.id)?, built)),
         });
         match opened {
-            Ok(tree) => self.boxes.push(Surface::Tree(Box::new(tree))),
+            Ok(tree) => self.open_box(Surface::Tree(Box::new(tree))),
             Err(e) => self.fail(e.into()),
         }
+    }
+
+    fn open_box(&mut self, surface: Surface) {
+        if let Some(Surface::Board(board)) = self.boxes.last_mut() {
+            board.cover();
+        }
+        self.boxes.push(surface);
     }
 
     fn close_tree(&mut self) {
@@ -737,7 +745,7 @@ impl App {
                 });
                 self.pending.insert(request, Awaiting::Box);
                 let inspector = Inspector::loading(generate, request);
-                self.boxes.push(Surface::Inspector(inspector));
+                self.open_box(Surface::Inspector(inspector));
             }
             Action::Stop => runtime.stop_streaming(&self.chat_id()?)?,
             Action::EditMessage(turn, message, content) => {
@@ -762,7 +770,7 @@ impl App {
             }
             Action::Itemization(message) => {
                 let itemization = runtime.read_message_itemization(&self.chat_id()?, message)?;
-                self.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+                self.open_box(Surface::Itemization(Box::new(Itemization::new(itemization))));
             }
             Action::SwitchLeaf(spot) => {
                 self.close_tree();
@@ -799,7 +807,7 @@ impl App {
                 let chat = self.chat().map(|chat| chat.id.clone());
                 let mut settings = Surface::Board(Box::new(Board::settings(&runtime, chat)?));
                 settings.show_login(self.login());
-                self.boxes.push(settings);
+                self.open_box(settings);
             }
             Action::Set(target, value) => {
                 self.set(target, value)?;
@@ -812,6 +820,12 @@ impl App {
                 if let Some(surface) = self.boxes.last_mut() {
                     surface.open_entry(added, lore);
                 }
+            }
+            Action::SendLoreEntry { book, index, to, moving } => {
+                let label = runtime.send_lore_entry(&book, index, &to, moving)?;
+                self.answered(|mode| matches!(mode, Mode::List(_)));
+                let sent = if moving { "Moved" } else { "Copied" };
+                self.report(Report::Notice(format!("{sent} “{label}” to {to}.")));
             }
             Action::Reset(target) => self.reset(target)?,
             Action::Select(kind, name, discard) => {
@@ -847,7 +861,7 @@ impl App {
                 runtime.rename_preset(kind, &name, &new_name)?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
                 if let Some(surface) = self.boxes.last_mut() {
-                    surface.show(kind, new_name);
+                    surface.renamed(kind, new_name);
                 }
             }
             Action::DeletePreset(kind, name) => {
@@ -950,7 +964,7 @@ impl App {
             Action::ResetSamplers => self.patch(settings_patch!(discard_sampler_overrides: true))?,
             Action::Neutralize => self.patch(settings_patch!(use_sampler_defaults: true))?,
             Action::OpenLibrary => {
-                self.boxes.push(Surface::Board(Box::new(Board::library(&runtime))));
+                self.open_box(Surface::Board(Box::new(Board::library(&runtime))));
             }
             Action::NewItem(kind, name) => {
                 let name = runtime.save_library_object(kind, None, &name, &Map::new())?;
@@ -968,7 +982,7 @@ impl App {
                 let listing = files::list(dir, fallback, state.hidden, pick.extensions());
                 let request = runtime.start_request("directory listing", listing);
                 self.pending.insert(request, Awaiting::Box);
-                self.boxes.push(Surface::Files(Box::new(Files::new(pick, state, request))));
+                self.open_box(Surface::Files(Box::new(Files::new(pick, state, request))));
             }
             Action::Browse(dir, hidden) => {
                 if let Some(request) = self.boxes.last_mut().and_then(|surface| surface.browse(&runtime, dir, hidden)) {

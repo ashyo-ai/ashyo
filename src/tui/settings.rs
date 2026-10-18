@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use ashyo::chat::{Chat, Setting};
 use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::{self, Runtime};
@@ -159,8 +161,8 @@ impl Board {
 }
 
 impl Content for Settings {
-    fn name(&self) -> &'static str {
-        "Settings"
+    fn name(&self, _: usize) -> Cow<'static, str> {
+        Cow::Borrowed("Settings")
     }
 
     fn categories(&self) -> Vec<&'static str> {

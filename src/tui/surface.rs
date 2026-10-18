@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use ashyo::config::{ColorScheme, ImportedItem, Kind, Ui};
@@ -41,14 +42,14 @@ fn kept(result: runtime::Result<()>) -> Answered {
 }
 
 impl Surface {
-    pub fn name(&self) -> &str {
+    pub fn name(&self) -> Cow<'_, str> {
         match self {
             Surface::Board(board) => board.name(),
-            Surface::Inspector(inspector) => inspector.name(),
-            Surface::Itemization(itemization) => itemization.name(),
-            Surface::Picker(picker) => picker.name(),
-            Surface::Tree(tree) => tree.name(),
-            Surface::Files(files) => files.name(),
+            Surface::Inspector(inspector) => Cow::Borrowed(inspector.name()),
+            Surface::Itemization(itemization) => Cow::Borrowed(itemization.name()),
+            Surface::Picker(picker) => Cow::Borrowed(picker.name()),
+            Surface::Tree(tree) => Cow::Borrowed(tree.name()),
+            Surface::Files(files) => Cow::Borrowed(files.name()),
         }
     }
 
@@ -315,6 +316,12 @@ impl Surface {
     pub fn show(&mut self, kind: Kind, name: String) {
         if let Surface::Board(board) = self {
             board.show(kind, name);
+        }
+    }
+
+    pub fn renamed(&mut self, kind: Kind, new_name: String) {
+        if let Surface::Board(board) = self {
+            board.renamed(kind, new_name);
         }
     }
 

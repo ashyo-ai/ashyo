@@ -327,7 +327,7 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
 
 #[test]
 fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
-    use EntryAction::{Delete, Edit, MoveDown, MoveUp};
+    use EntryAction::{CopyToBook, Delete, Duplicate, Edit, MoveDown, MoveToBook, MoveUp};
     let (_, runtime) = seeded("lore-book", &config_value());
     let entries = json!([{"comment": "The mill", "keys": ["mill"]}, {"keys": ["road", "/x,y/"], "enabled": false}]);
     runtime.save_library_object(Kind::LoreBook, None, "Mill", &map(json!({"entries": entries}))).unwrap();
@@ -338,13 +338,20 @@ fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
     let rows: Vec<(Option<usize>, &str, &str, &[EntryAction])> = (list.value.entries.iter())
         .map(|entry| (entry.index, entry.checkbox.as_str(), entry.text.as_str(), entry.actions.as_slice()))
         .collect();
-    let first: &[EntryAction] = &[Edit, MoveDown, Delete];
-    let last: &[EntryAction] = &[Edit, MoveUp, Delete];
+    let first: &[EntryAction] = &[Edit, Duplicate, MoveDown, MoveToBook, CopyToBook, Delete];
+    let last: &[EntryAction] = &[Edit, Duplicate, MoveUp, MoveToBook, CopyToBook, Delete];
     assert_eq!(
         rows,
         [(Some(0), "[x]", "The mill", first), (Some(1), "[ ]", "road, /x,y/", last), (None, "", NEW_ENTRY, &[][..])],
         "the comment, or the keys when there is none"
     );
+    let others = ["Kingdoms".to_owned(), "World".to_owned()];
+    assert_eq!(list.value.choices.as_deref(), Some(&others[..]), "the books an entry can go to");
+    for book in others {
+        runtime.delete_preset(Kind::LoreBook, &book).unwrap();
+    }
+    let alone = find(&fields_item(&runtime, Kind::LoreBook, Some("Mill")).fields, "entries").value.entries[0].clone();
+    assert_eq!(alone.actions, [Edit, Duplicate, MoveDown, Delete], "no other book to send an entry to");
     let entry = lore_entry_fields(&list.value.value[1], &[]);
     let rows: Vec<(&str, Control, &str)> =
         entry.iter().map(|field| (field.label.as_str(), field.control, field.value.display.as_str())).collect();
@@ -392,6 +399,42 @@ fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
         options,
         ["Before character", "After character", "Before examples", "After examples", "At depth", "Outlet"]
     );
+}
+
+#[test]
+fn a_lore_book_s_entries_follow_the_chosen_sort_ties_keeping_book_order() {
+    use EntryAction::{CopyToBook, Delete, Duplicate, Edit, MoveToBook};
+    let (_, runtime) = seeded("lore-sort", &config_value());
+    let entries = json!([
+        {"comment": "beta", "insertion_order": 5, "priority": 2},
+        {"keys": ["Alpha"], "insertion_order": 1},
+        {"comment": "alpha", "insertion_order": 5, "priority": 0},
+        {"comment": "Gamma", "insertion_order": 3, "priority": -1}
+    ]);
+    runtime.save_library_object(Kind::LoreBook, None, "Mill", &map(json!({"entries": entries}))).unwrap();
+    let listed = || find(&fields_item(&runtime, Kind::LoreBook, Some("Mill")).fields, "entries").value.clone();
+    let order = |rows: &[ListEntry]| rows.iter().map(|row| row.index).collect::<Vec<_>>();
+    assert_eq!(order(&listed().entries), [Some(0), Some(1), Some(2), Some(3), None], "book order by default");
+    for (by, ascending, sorted) in [
+        ("book_order", false, [3, 2, 1, 0]),
+        ("comment", true, [1, 2, 0, 3]),
+        ("comment", false, [3, 0, 1, 2]),
+        ("insertion_order", true, [1, 3, 0, 2]),
+        ("insertion_order", false, [0, 2, 3, 1]),
+        ("priority", true, [3, 1, 2, 0]),
+        ("priority", false, [0, 1, 2, 3]),
+    ] {
+        runtime.update_ui(&map(json!({"lore_entry_sort_by": by, "lore_entry_sort_ascending": ascending}))).unwrap();
+        let list = listed();
+        let expected: Vec<Option<usize>> = sorted.into_iter().map(Some).chain([None]).collect();
+        assert_eq!(order(&list.entries), expected, "{by}, ascending {ascending}");
+        assert_eq!(
+            list.entries[0].actions,
+            [Edit, Duplicate, MoveToBook, CopyToBook, Delete],
+            "no moves off book order"
+        );
+        assert_eq!(list.value[1]["keys"], json!(["Alpha"]), "the list itself keeps book order");
+    }
 }
 
 #[test]
@@ -493,6 +536,8 @@ fn the_appearance_fields_offer_each_preference_with_its_options() {
                 vec!["display_name", "time_created", "time_modified", "turn_count", "duration", "file_size"],
             ),
             ("chat_sort_ascending", Boolean, vec![]),
+            ("lore_entry_sort_by", Enum, vec!["book_order", "comment", "insertion_order", "priority"]),
+            ("lore_entry_sort_ascending", Boolean, vec![]),
             ("reading_format", Enum, vec!["full_width", "narrow", "classic", "accessible", "fast"]),
             ("show_message_timestamps", Boolean, vec![]),
             ("show_message_indices", Boolean, vec![]),

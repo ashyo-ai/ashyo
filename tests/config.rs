@@ -3,8 +3,8 @@ use std::fs;
 use ashyo::chat::Chat;
 use ashyo::config::{
     ChatCompletionsPreset, ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind,
-    MessageTimingDisplay, Number, Persona, Protocol, ReadingFormat, ReasoningDisplay, Refusal, StopSequence, Ui,
-    builtin, join_keys, split_keys,
+    LoreEntry, LoreEntrySortBy, LorePosition, MessageTimingDisplay, Number, Persona, Protocol, ReadingFormat,
+    ReasoningDisplay, Refusal, StopSequence, Ui, builtin, join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
 use ashyo::view::appearance_fields;
@@ -79,6 +79,8 @@ fn the_ui_preferences_defaults() {
             export_swipes: false,
             highlight_code_syntax: true,
             highlight_dialogue: true,
+            lore_entry_sort_ascending: true,
+            lore_entry_sort_by: LoreEntrySortBy::BookOrder,
             message_timing_display: MessageTimingDisplay::Hidden,
             reading_format: ReadingFormat::FullWidth,
             reasoning_display: ReasoningDisplay::AlwaysCollapsed,
@@ -160,6 +162,8 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
             "color_scheme": "violet_mist",
             "highlight_code_syntax": false,
             "highlight_dialogue": false,
+            "lore_entry_sort_ascending": false,
+            "lore_entry_sort_by": "insertion_order",
             "message_timing_display": "under_header",
             "reading_format": "classic",
             "reasoning_display": "last_expanded",
@@ -172,6 +176,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     });
     let config = load(every.clone()).unwrap();
     assert_eq!(config.ui.chat_sort_by, ChatSortBy::FileSize);
+    assert_eq!(config.ui.lore_entry_sort_by, LoreEntrySortBy::InsertionOrder);
     assert_eq!(config.ui.color_scheme, ColorScheme::VioletMist);
     assert_eq!(config.ui.reasoning_display, ReasoningDisplay::LastExpanded);
     assert_eq!(config.ui.message_timing_display, MessageTimingDisplay::UnderHeader);
@@ -829,6 +834,33 @@ fn an_entry_edit_changes_that_entry_and_refuses_a_bad_value_by_its_label() {
     assert_eq!(refusal(&mut config, 0, json!({"depth": 10_000})), "Depth must be between 0 and 9999.");
     assert_eq!(refusal(&mut config, 0, json!({"role": "narrator"})), "Role must be one of: system, user, assistant.");
     assert_eq!(refusal(&mut config, 2, json!({"priority": 1})), "This lore book has no entry 3.");
+}
+
+#[test]
+fn an_entry_sent_to_another_book_lands_last_there_whole_under_that_book_s_next_uid() {
+    let mut config = Config::default();
+    let entries = json!([{"comment": "Mill", "keys": ["mill"], "priority": 3, "position": "after_char"}, {}]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    let held = json!([{"uid": 4, "content": "Held."}]);
+    config.create_item(Kind::LoreBook, None, "Kingdoms", &map(json!({"next_uid": 9, "entries": held}))).unwrap();
+    let book = |config: &Config, name: &str| config.lore_book(name).unwrap().clone();
+    let mill = book(&config, "World").entries[0].clone();
+    assert_eq!(config.send_lore_entry("World", 0, "Kingdoms", false).unwrap(), "Mill", "the label, for the notice");
+    let kingdoms = book(&config, "Kingdoms");
+    assert_eq!(kingdoms.entries[1], LoreEntry { uid: 9, ..mill.clone() }, "every field, the next uid, last");
+    assert_eq!((kingdoms.next_uid, book(&config, "World").entries.len()), (10, 2), "a copy leaves the original");
+    config.send_lore_entry("World", 0, "Kingdoms", true).unwrap();
+    let (world, kingdoms) = (book(&config, "World"), book(&config, "Kingdoms"));
+    assert_eq!(kingdoms.entries.iter().map(|entry| entry.uid).collect::<Vec<_>>(), [4, 9, 10]);
+    assert_eq!((kingdoms.entries[2].position, kingdoms.entries[2].priority), (LorePosition::AfterChar, Some(3)));
+    assert_eq!((world.entries.len(), world.entries[0].uid), (1, 1), "a move takes it out of its book");
+    let refusal = |config: &mut Config, index: usize, to: &str| {
+        let error = config.send_lore_entry("World", index, to, true).unwrap_err();
+        assert!(error.is_refusal());
+        error.to_string()
+    };
+    assert_eq!(refusal(&mut config, 0, "Realm"), "No lore book is named \"Realm\".");
+    assert_eq!(refusal(&mut config, 3, "Kingdoms"), "This lore book has no entry 4.");
 }
 
 #[test]

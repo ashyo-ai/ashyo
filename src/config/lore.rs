@@ -175,4 +175,21 @@ impl Config {
         self.lore_books[at].entries[index] = entry;
         Ok(())
     }
+
+    pub fn send_lore_entry(&mut self, book: &str, index: usize, to: &str, moving: bool) -> Result<String> {
+        let from = index_of(&self.lore_books, Kind::LoreBook, book)?;
+        let into = index_of(&self.lore_books, Kind::LoreBook, to)?;
+        let entry = self.lore_books[from].entries.get(index).ok_or(Error::UnknownLoreEntry { index })?;
+        let label = entry.label();
+        let mut sent = fields(entry);
+        sent.shift_remove("uid");
+        if moving {
+            self.lore_books[from].entries.remove(index);
+        }
+        let mut entries: Vec<Value> =
+            self.lore_books[into].entries.iter().map(|entry| Value::Object(fields(entry))).collect();
+        entries.push(Value::Object(sent));
+        self.update_item(Kind::LoreBook, to, &Map::from_iter([("entries".to_owned(), Value::Array(entries))]))?;
+        Ok(label)
+    }
 }

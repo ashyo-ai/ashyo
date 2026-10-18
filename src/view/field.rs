@@ -10,10 +10,15 @@ use crate::json::plain;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum EntryAction {
     Edit,
+    Duplicate,
     #[strum(serialize = "Move up")]
     MoveUp,
     #[strum(serialize = "Move down")]
     MoveDown,
+    #[strum(serialize = "Move to book")]
+    MoveToBook,
+    #[strum(serialize = "Copy to book")]
+    CopyToBook,
     #[strum(serialize = "Edit prefix")]
     EditPrefix,
     #[strum(serialize = "Edit text")]

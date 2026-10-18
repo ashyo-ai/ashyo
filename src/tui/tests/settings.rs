@@ -810,6 +810,8 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
             "Theme colors",
             "Chat sort criteria",
             "Sort chats ascending",
+            "Lore entry sort criteria",
+            "Sort lore entries ascending",
             "Reading format",
             "Show message timestamps",
             "Show message indices",

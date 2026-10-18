@@ -1,7 +1,9 @@
-use ashyo::config::{Kind, ProviderKey};
+use std::borrow::Cow;
+
+use ashyo::config::{Kind, LoreEntrySortBy, ProviderKey, join_keys};
 use ashyo::runtime::{self, Runtime};
 use ashyo::view::{
-    Control, ItemValue, LibraryField, LibraryItem, LibraryKind, Number, library_kinds, lore_entry_fields,
+    Control, EntryAction, ItemValue, LibraryField, LibraryItem, LibraryKind, Number, library_kinds, lore_entry_fields,
     tristate_options,
 };
 use ratatui::text::Line;
@@ -14,6 +16,7 @@ use super::board::{
 };
 use super::field::{self, Field, Row, Section, Target, limits};
 use super::files::Pick;
+use super::search::Search;
 use super::theme::P;
 
 pub const DELETE_ITEM: &str = "Delete this item?";
@@ -21,6 +24,10 @@ pub const DELETE_ITEM: &str = "Delete this item?";
 pub const EMPTY: &str = "This collection is empty.";
 
 pub const NEW_ITEM: &str = "New item";
+
+const LORE_SORT_BY: &str = "lore_entry_sort_by";
+
+const LORE_ASCENDING: &str = "lore_entry_sort_ascending";
 
 pub struct Library {
     pub kinds: Vec<LibraryKind>,
@@ -30,6 +37,8 @@ pub struct Library {
     items: Vec<Vec<Section>>,
     entries: Vec<Value>,
     entry: Option<usize>,
+    filter: Search,
+    sort: (LoreEntrySortBy, bool),
 }
 
 impl Board {
@@ -44,6 +53,8 @@ impl Board {
             items: vec![Vec::new(); count],
             entries: Vec::new(),
             entry: None,
+            filter: Search::default(),
+            sort: (LoreEntrySortBy::BookOrder, true),
         };
         let _ = library.load(runtime);
         Board::new(library)
@@ -56,10 +67,14 @@ impl Library {
         let mut failure = None;
         self.provider = None;
         self.entries = Vec::new();
+        self.sort = (config.ui.lore_entry_sort_by, config.ui.lore_entry_sort_ascending);
         for (index, kind) in self.kinds.iter().enumerate() {
             let names = config.item_names(kind.key);
-            let shown =
-                (self.shown[index].take()).filter(|name| names.contains(name)).or_else(|| names.first().cloned());
+            let was = self.shown[index].take();
+            let shown = was.clone().filter(|name| names.contains(name)).or_else(|| names.first().cloned());
+            if kind.key == Kind::LoreBook && shown != was {
+                self.filter.clear();
+            }
             self.items[index] = match &shown {
                 None => Vec::new(),
                 Some(name) => match runtime.library_item(kind.key, Some(name), None, None) {
@@ -91,6 +106,33 @@ impl Library {
     fn singular(&self, kind: Kind) -> &'static str {
         (self.kinds.iter()).find(|k| k.key == kind).map_or("item", |k| k.singular)
     }
+
+    fn lists_entries(&self, index: usize) -> bool {
+        self.kinds[index].key == Kind::LoreBook && self.shown[index].is_some() && self.entry.is_none()
+    }
+
+    fn filtered(&self, mut sections: Vec<Section>) -> Vec<Section> {
+        let needle = self.filter.text().to_lowercase();
+        if needle.is_empty() {
+            return sections;
+        }
+        let kept =
+            |index: Option<usize>| index.is_none_or(|at| self.entries.get(at).is_some_and(|e| mentions(e, &needle)));
+        for section in &mut sections {
+            section.rows.retain(|row| row.entry.as_ref().is_none_or(|entry| kept(entry.index)));
+            for entry in section.rows.iter_mut().filter_map(|row| row.entry.as_mut()) {
+                entry.actions.retain(|action| !matches!(action, EntryAction::MoveUp | EntryAction::MoveDown));
+            }
+        }
+        sections
+    }
+}
+
+fn mentions(entry: &Value, needle: &str) -> bool {
+    let text = |key: &str| entry[key].as_str().unwrap_or_default().to_lowercase();
+    let keys = |key: &str| join_keys(entry[key].as_array().into_iter().flatten().filter_map(Value::as_str));
+    let fields = [text("comment"), keys("keys").to_lowercase(), keys("secondary_keys").to_lowercase(), text("content")];
+    fields.iter().any(|field| field.contains(needle))
 }
 
 fn naming(row: &Row) -> Option<(Kind, String)> {
@@ -102,8 +144,13 @@ fn naming(row: &Row) -> Option<(Kind, String)> {
 }
 
 impl Content for Library {
-    fn name(&self) -> &'static str {
-        "Library"
+    fn name(&self, index: usize) -> Cow<'static, str> {
+        if !self.lists_entries(index) {
+            return Cow::Borrowed("Library");
+        }
+        let (by, ascending) = self.sort;
+        let arrow = if ascending { '↑' } else { '↓' };
+        Cow::Owned(format!("Library — {} {arrow}", <&str>::from(by)))
     }
 
     fn categories(&self) -> Vec<&'static str> {
@@ -139,7 +186,12 @@ impl Content for Library {
             Field::new(Target::Shown(kind.key), Control::Enum, Value::String(name.clone())).options(options),
         )
         .kind(kind.key);
-        [vec![Section::top(vec![item])], self.items[index].clone()].concat()
+        let rows = if kind.key == Kind::LoreBook {
+            self.filtered(self.items[index].clone())
+        } else {
+            self.items[index].clone()
+        };
+        [vec![Section::top(vec![item])], rows].concat()
     }
 
     fn status(&self, _: usize) -> Option<Line<'static>> {
@@ -221,13 +273,48 @@ impl Content for Library {
         let Some(index) = self.reveal(kind) else {
             return false;
         };
+        if kind == Kind::LoreBook && self.shown[index].as_ref() != Some(&name) {
+            self.filter.clear();
+        }
         self.shown[index] = Some(name);
+        self.entry = None;
+        true
+    }
+
+    fn renamed(&mut self, kind: Kind, new_name: String) -> bool {
+        let Some(index) = self.reveal(kind) else {
+            return false;
+        };
+        self.shown[index] = Some(new_name);
         self.entry = None;
         true
     }
 
     fn reveal(&self, kind: Kind) -> Option<usize> {
         self.kinds.iter().position(|k| k.key == kind)
+    }
+
+    fn sort(&self, index: usize, reverse: bool) -> Option<Action> {
+        if !self.lists_entries(index) {
+            return None;
+        }
+        let (by, ascending) = self.sort;
+        Some(match reverse {
+            false => Action::Set(Target::Ui(LORE_SORT_BY), json!(by.next())),
+            true => Action::Set(Target::Ui(LORE_ASCENDING), Value::Bool(!ascending)),
+        })
+    }
+
+    fn filter(&self) -> Option<&Search> {
+        Some(&self.filter)
+    }
+
+    fn filter_mut(&mut self) -> Option<&mut Search> {
+        Some(&mut self.filter)
+    }
+
+    fn filters(&self, field: &Field) -> bool {
+        matches!(&field.target, Target::Item(Kind::LoreBook, _, key) if key == "entries")
     }
 }
 

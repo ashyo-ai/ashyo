@@ -202,6 +202,7 @@ choices! {
     MessageTimingDisplay,
     ReadingFormat,
     ChatSortBy,
+    LoreEntrySortBy,
     LorePosition,
     LoreRole,
     LoreInsertionStrategy,

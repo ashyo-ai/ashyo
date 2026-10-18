@@ -4,7 +4,7 @@ use crate::chat::Meta;
 use crate::config::{ChatSortBy, Ui};
 use crate::runtime::{Catalog, CatalogEntry};
 
-fn folded(name: &str) -> impl Iterator<Item = char> + '_ {
+pub(super) fn folded(name: &str) -> impl Iterator<Item = char> + '_ {
     name.chars().flat_map(char::to_lowercase)
 }
 

@@ -3,13 +3,15 @@ use serde_json::{Map, Value, json};
 
 use super::connection::{self, ConnectionFields, LibraryValue};
 use super::field::{Control, DEFAULT, EntryAction, LabeledOption, ListEntry, NamedOption, Valued, display, valued};
+use super::listing::folded;
 use super::sampler::{self, SamplerFields, SamplerLibraryValue};
 use crate::chat::Result;
 use crate::config::node::{fields, load_vec};
 use crate::config::registry::Field;
 use crate::config::value as v;
 use crate::config::{
-    Config, ContextRow, ContextSection, Greeting, Kind, LoreEntry, Number, Protocol, Provider, ProviderKey,
+    Config, ContextRow, ContextSection, Greeting, Kind, LoreEntry, LoreEntrySortBy, Number, Protocol, Provider,
+    ProviderKey, Ui,
 };
 
 pub const NEW_EXAMPLE: &str = "New example";
@@ -108,7 +110,10 @@ pub(super) fn item_value(config: &Config, fields: &Map<String, Value>, field: &L
     let value = fields.get(field.key).cloned().unwrap_or(Value::Null);
     let (value, entries) = match (field.control, field.key) {
         (Control::CheckboxList, "rows") => context_row_entries(&value),
-        (Control::CheckboxList, "entries") => lore_entries(&value),
+        (Control::CheckboxList, "entries") => {
+            let book = fields.get("name").and_then(Value::as_str).unwrap_or_default();
+            return lore_entries(config, book, &value);
+        }
         (Control::CheckboxList, _) => greeting_entries(&value),
         (Control::TextList, _) => example_entries(&value),
         (Control::LoreBooks, _) => {
@@ -226,24 +231,47 @@ fn context_row_entries(value: &Value) -> (Value, Vec<ListEntry>) {
     (value, entries)
 }
 
-fn lore_entries(value: &Value) -> (Value, Vec<ListEntry>) {
+fn lore_order(entries: &[LoreEntry], ui: &Ui) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (x, y) = (&entries[a], &entries[b]);
+        let order = match ui.lore_entry_sort_by {
+            LoreEntrySortBy::BookOrder => a.cmp(&b),
+            LoreEntrySortBy::Comment => folded(&x.label()).cmp(folded(&y.label())),
+            LoreEntrySortBy::InsertionOrder => x.insertion_order.cmp(&y.insertion_order),
+            LoreEntrySortBy::Priority => x.priority.unwrap_or(0).cmp(&y.priority.unwrap_or(0)),
+        };
+        if ui.lore_entry_sort_ascending { order } else { order.reverse() }
+    });
+    order
+}
+
+fn lore_entries(config: &Config, book: &str, value: &Value) -> ItemValue {
     let entries: Vec<LoreEntry> = load_vec(value, "entries").unwrap_or_else(|error| {
         warn!("Showing no lore entries: they do not load: {error}");
         Vec::new()
     });
+    let others: Vec<String> = (config.item_names(Kind::LoreBook).into_iter()).filter(|name| name != book).collect();
+    let ui = &config.ui;
+    let ordered = ui.lore_entry_sort_by == LoreEntrySortBy::BookOrder && ui.lore_entry_sort_ascending;
     let last = entries.len().saturating_sub(1);
     let title = |index: usize| format!("Entry {}", index + 1);
-    let mut rows: Vec<ListEntry> = (entries.iter().enumerate())
-        .map(|(index, entry)| {
-            let mut actions = vec![EntryAction::Edit];
-            actions.extend(moves(index, last));
+    let mut rows: Vec<ListEntry> = (lore_order(&entries, ui).into_iter())
+        .map(|index| {
+            let entry = &entries[index];
+            let mut actions = vec![EntryAction::Edit, EntryAction::Duplicate];
+            actions.extend(moves(index, last).filter(|_| ordered));
+            if !others.is_empty() {
+                actions.extend([EntryAction::MoveToBook, EntryAction::CopyToBook]);
+            }
             actions.push(EntryAction::Delete);
             ListEntry::new(Some(index), entry.label(), title(index), actions).checked(entry.enabled)
         })
         .collect();
     rows.push(ListEntry::new(None, NEW_ENTRY.to_owned(), title(entries.len()), Vec::new()));
     let value = entries.iter().map(|entry| Value::Object(fields(entry))).collect();
-    (value, rows)
+    let display = display(&value, Control::CheckboxList, &[], &[]);
+    ItemValue { value, display, entries: rows, choices: Some(others) }
 }
 
 fn greeting_entries(value: &Value) -> (Value, Vec<ListEntry>) {

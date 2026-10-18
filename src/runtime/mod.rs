@@ -945,6 +945,13 @@ impl Runtime {
         Ok(())
     }
 
+    pub fn send_lore_entry(&self, book: &str, index: usize, to: &str, moving: bool) -> Result<String> {
+        let label = self.change_config(|config| config.send_lore_entry(book, index, to, moving))?;
+        let sent = if moving { "Moved" } else { "Copied" };
+        info!("{sent} entry {index} of lore book {book:?} to lore book {to:?}");
+        Ok(label)
+    }
+
     pub fn import_item(&self, stem: &str, body: &[u8]) -> Result<ImportedItem> {
         let imported = self.change_config(|config| config.import_item(stem, body))?;
         let ImportedItem { kind, name, notice } = &imported;

@@ -223,6 +223,28 @@ impl ChatSortBy {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+pub enum LoreEntrySortBy {
+    #[strum(serialize = "Book order")]
+    BookOrder,
+    Comment,
+    #[strum(serialize = "Insertion order")]
+    InsertionOrder,
+    Priority,
+}
+
+impl LoreEntrySortBy {
+    pub fn next(self) -> LoreEntrySortBy {
+        match self {
+            LoreEntrySortBy::BookOrder => LoreEntrySortBy::Comment,
+            LoreEntrySortBy::Comment => LoreEntrySortBy::InsertionOrder,
+            LoreEntrySortBy::InsertionOrder => LoreEntrySortBy::Priority,
+            LoreEntrySortBy::Priority => LoreEntrySortBy::BookOrder,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StopSequence {
@@ -242,6 +264,10 @@ fields! {
             chat_sort_by: ChatSortBy => Enum "Chat sort criteria" "Choose the default ordering for the chat picker.",
             chat_sort_ascending: bool => Boolean "Sort chats ascending"
                 "Choose the default sort direction for the chat picker.",
+            lore_entry_sort_by: LoreEntrySortBy => Enum "Lore entry sort criteria"
+                "Choose the ordering for a lore book's entry list.",
+            lore_entry_sort_ascending: bool => Boolean "Sort lore entries ascending"
+                "Choose the sort direction for a lore book's entry list.",
             reading_format: ReadingFormat => Enum "Reading format"
                 "Center the transcript at a line length from typography and accessibility standards.",
             show_message_timestamps: bool => Boolean "Show message timestamps"
@@ -278,6 +304,8 @@ impl Default for Ui {
             color_scheme: ColorScheme::AshyoDark,
             chat_sort_by: ChatSortBy::TimeModified,
             chat_sort_ascending: false,
+            lore_entry_sort_by: LoreEntrySortBy::BookOrder,
+            lore_entry_sort_ascending: true,
             reading_format: ReadingFormat::FullWidth,
             show_message_timestamps: true,
             show_message_indices: true,
