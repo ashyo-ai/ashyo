@@ -562,6 +562,12 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
                 SkipReason::DelayedUntilRecursion { level } => format!("Delayed until recursion level {level}"),
                 SkipReason::FailedRoll(roll) => format!("Failed its roll: {}", roll.label()),
                 SkipReason::LostGroup { group, winner } => format!("Lost group “{group}” to “{winner}”"),
+                SkipReason::OnCooldown { remaining: 1 } => "On cooldown, 1 more message".to_owned(),
+                SkipReason::OnCooldown { remaining } => format!("On cooldown, {remaining} more messages"),
+                SkipReason::Delayed { messages: 1 } => "Delayed until the chat holds 1 message".to_owned(),
+                SkipReason::Delayed { messages } => {
+                    format!("Delayed until the chat holds {} messages", thousands(*messages as f64))
+                }
             };
             lines.extend(row(&format!("  {}", entry.header()), reason));
         }

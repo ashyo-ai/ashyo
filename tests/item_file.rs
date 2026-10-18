@@ -86,6 +86,16 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
 }
 
 #[test]
+fn an_imported_book_numbers_its_entries_without_a_uid_past_its_highest() {
+    let mut config = Config::default();
+    let file = json!({"version": 0, "kind": "lore_book", "name": "World", "entries": [{}, {"uid": 4}, {}]});
+    config.import_item(file.to_string().as_bytes()).unwrap();
+    let book = config.lore_book("World").unwrap();
+    let uids: Vec<i64> = book.entries.iter().map(|entry| entry.uid).collect();
+    assert_eq!((uids, book.next_uid), (vec![5, 4, 6], 7));
+}
+
+#[test]
 fn an_item_file_is_refused_for_anything_its_export_would_not_write() {
     let invalid = Config::default().import_item(b"{\"kind\": ").unwrap_err();
     assert_eq!(invalid.to_string(), "Not a valid item file.");

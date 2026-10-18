@@ -1,8 +1,10 @@
+use std::collections::HashSet;
+
 use serde_json::{Map, Value, json};
 
 use super::item::free_name;
 use super::node::DISPLAY_NAME;
-use super::{Config, Error, Kind, LORE_BOOKS, Result};
+use super::{Config, Error, Kind, LORE_BOOKS, LoreEntry, Number, Result};
 use crate::text::trim_whitespace;
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -154,6 +156,15 @@ fn number(value: Option<&Value>) -> Option<i64> {
     real.is_finite().then(|| real.round() as i64)
 }
 
+fn entry_id(value: Option<&Value>, limit: f64) -> Option<i64> {
+    let real = match value? {
+        Value::Number(number) => number.as_f64()?,
+        Value::String(text) => trim_whitespace(text).parse::<f64>().ok()?,
+        _ => return None,
+    };
+    (real.fract() == 0.0 && (0.0..=limit).contains(&real)).then_some(real as i64)
+}
+
 fn flag(entry: &Map<String, Value>, key: &str, default: bool) -> bool {
     entry.get(key).and_then(Value::as_bool).unwrap_or(default)
 }
@@ -174,6 +185,7 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         Some(Value::Bool(true)) => 1,
         level => number(level).filter(|&level| level > 0).unwrap_or(0),
     };
+    let messages = |key: &str| number(extensions.get(key)).map_or(0, |count| count.max(0));
     let probability = match flag(extensions, "useProbability", true) {
         true => number(extensions.get("probability")).map_or(100, |percent| percent.clamp(0, 100)),
         false => 100,
@@ -196,6 +208,9 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         "group_override": flag(extensions, "group_override", false),
         "group_weight": number(extensions.get("group_weight")).map_or(100, |weight| weight.clamp(1, 10_000)),
         "use_group_scoring": extensions.get("use_group_scoring").and_then(Value::as_bool),
+        "sticky": messages("sticky"),
+        "cooldown": messages("cooldown"),
+        "delay": messages("delay"),
         "ignore_budget": flag(extensions, "ignore_budget", false),
         "position": position,
         "content": field(entry, "content"),
@@ -205,7 +220,18 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
 fn lore_book(content: &Map<String, Value>, character: &str) -> Option<(String, Map<String, Value>)> {
     let book = content.get("character_book")?.as_object()?;
     let entries = book.get("entries").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    let entries: Vec<Value> = entries.iter().filter_map(Value::as_object).map(lore_entry).collect();
+    let uid = LoreEntry::FIELDS.iter().find(|field| field.key == "uid");
+    let room = uid.and_then(|field| field.max).map_or(0.0, Number::as_f64) - entries.len() as f64;
+    let mut kept = HashSet::new();
+    let entries: Vec<Value> = (entries.iter().filter_map(Value::as_object))
+        .map(|entry| {
+            let mut read = lore_entry(entry);
+            if let Some(id) = entry_id(entry.get("id"), room).filter(|&id| kept.insert(id)) {
+                read["uid"] = Value::from(id);
+            }
+            read
+        })
+        .collect();
     if entries.is_empty() {
         return None;
     }

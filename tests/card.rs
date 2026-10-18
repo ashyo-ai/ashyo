@@ -237,7 +237,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
     "name": "Border lore", "description": "Dropped.", "scan_depth": 4, "token_budget": 512,
     "recursive_scanning": true, "extensions": {"x": 1},
     "entries": [
-        {"keys": ["pass", "ridge"], "content": "Snow closes the pass.\r\nAlways.", "extensions": {"ignore_budget": true, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": true, "probability": 30, "useProbability": true, "group": "Passes, Snow", "group_override": true, "group_weight": 300, "use_group_scoring": false},
+        {"keys": ["pass", "ridge"], "content": "Snow closes the pass.\r\nAlways.", "extensions": {"ignore_budget": true, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": true, "probability": 30, "useProbability": true, "group": "Passes, Snow", "group_override": true, "group_weight": 300, "use_group_scoring": false, "sticky": 2, "cooldown": 3, "delay": 4},
          "enabled": false, "insertion_order": 10, "case_sensitive": true, "priority": 3, "id": 7,
          "comment": "Passes", "selective": true, "secondary_keys": ["snow"], "constant": true,
          "position": "before_char"}
@@ -246,6 +246,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
     assert_eq!(character(&config, &name).lore_books, ["Border lore"]);
     let book = config.lore_book("Border lore").unwrap();
     let passes = LoreEntry {
+        uid: 7,
         comment: "Passes".to_owned(),
         secondary_keys: strings(&["snow"]),
         selective: true,
@@ -261,6 +262,9 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
         group_override: true,
         group_weight: 300,
         use_group_scoring: Some(false),
+        sticky: 2,
+        cooldown: 3,
+        delay: 4,
         ignore_budget: true,
         ..entry(&["pass", "ridge"], 10, LorePosition::BeforeChar, "Snow closes the pass.\nAlways.")
     };
@@ -273,12 +277,13 @@ fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
         {"keys": ["a", 5, null, "b"], "content": 7, "comment": [], "enabled": "yes", "insertion_order": "15",
          "priority": "high", "position": "middle", "selective": "true", "secondary_keys": "c",
          "extensions": {"ignore_budget": "yes", "delay_until_recursion": -2, "probability": "-20", "group": 5,
-                        "group_override": "yes", "group_weight": "0", "use_group_scoring": "yes"}},
+                        "group_override": "yes", "group_weight": "0", "use_group_scoring": "yes",
+                        "sticky": "2", "cooldown": -3, "delay": 2.6}},
         {},
         "not an entry",
         {"priority": 2.6, "insertion_order": -4.0, "extensions": {"probability": 150.4, "group_weight": 20000.4}},
         {"extensions": {"probability": 2.6}},
-        {"extensions": {"probability": 30, "useProbability": false}}
+        {"extensions": {"probability": 30, "useProbability": false, "sticky": null}}
     ]}});
     let (config, _) = import(body.to_string().as_bytes());
     let book = config.lore_book("Zed").unwrap();
@@ -287,13 +292,38 @@ fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
         insertion_order: 15,
         probability: 0,
         group_weight: 1,
+        sticky: 2,
+        delay: 3,
         ..entry(&["a", "b"], 100, LorePosition::AfterChar, "")
     };
     let real = LoreEntry { priority: Some(3), group_weight: 10_000, ..entry(&[], -4, LorePosition::AfterChar, "") };
     let rounded = LoreEntry { probability: 3, ..blank.clone() };
     let probability = "a probability and a group weight clamped and rounded, and 100 with useProbability off";
-    let read = [wrong, blank.clone(), real, rounded, blank];
+    let read = [wrong, blank.clone(), real, rounded, blank]
+        .into_iter()
+        .zip(0..)
+        .map(|(entry, uid)| LoreEntry { uid, ..entry });
+    let read: Vec<LoreEntry> = read.collect();
     assert_eq!(book.entries, read, "each wrong or missing field at its new-entry value; {probability}");
+}
+
+#[test]
+fn a_card_book_entry_keeps_its_id_as_its_uid_when_it_is_a_whole_number_not_yet_taken() {
+    let ids = json!([3, "1", 3, -1, 2.5, null, "x", 6.0, 2_147_483_637i64, 1_000_000]);
+    let entries: Vec<Value> = ids.as_array().unwrap().iter().map(|id| json!({"id": id})).collect();
+    let (config, _) = import(json!({"name": "Ids", "character_book": {"entries": entries}}).to_string().as_bytes());
+    let book = config.lore_book("Ids").unwrap();
+    let uids: Vec<i64> = book.entries.iter().map(|entry| entry.uid).collect();
+    let rest = "the rest, and an id leaving the book's entries no room under the uid bound of 2,147,483,646, take \
+                the book's next uid, raised past the highest kept, in order";
+    let numbered = [3, 1, 1_000_001, 1_000_002, 1_000_003, 1_000_004, 1_000_005, 6, 1_000_006, 1_000_000];
+    assert_eq!((uids, book.next_uid), (numbered.to_vec(), 1_000_007), "{rest}");
+    let edge = json!({"name": "Edge", "character_book": {"entries": [{"id": 2_147_483_644i64}, {}]}});
+    let (config, _) = import(edge.to_string().as_bytes());
+    let book = config.lore_book("Edge").unwrap();
+    let uids: Vec<i64> = book.entries.iter().map(|entry| entry.uid).collect();
+    let room = "an id leaving just enough room is kept, and the import never numbers past the bound";
+    assert_eq!((uids, book.next_uid), (vec![2_147_483_644, 2_147_483_645], 2_147_483_646), "{room}");
 }
 
 #[test]

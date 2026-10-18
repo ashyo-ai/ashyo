@@ -1521,6 +1521,18 @@ impl Records {
         Ok(data.and_then(|data| serde_json::from_str(&data).ok()))
     }
 
+    pub fn recorded_messages(&self) -> Result<HashSet<Uuid>> {
+        self.store.done((|| {
+            let mut statement = self.connection.prepare("SELECT id FROM message WHERE record IS NOT NULL")?;
+            let mut rows = statement.query([])?;
+            let mut recorded = HashSet::new();
+            while let Some(row) = rows.next()? {
+                recorded.insert(required_id(row, 0, "a message id")?);
+            }
+            Ok(recorded)
+        })())
+    }
+
     pub fn records(&self) -> Result<Vec<(i64, Value)>> {
         self.store.done((|| {
             let mut statement = self.connection.prepare("SELECT id, data FROM record ORDER BY id")?;

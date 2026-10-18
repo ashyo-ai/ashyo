@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::mem;
 use std::sync::Arc;
+use std::{iter, mem};
 
 use uuid::Uuid;
 
@@ -19,6 +19,7 @@ pub struct Unsaved {
     fresh: bool,
     held: Option<Arc<Turn>>,
     landing: Vec<Uuid>,
+    landing_copies: HashMap<Uuid, Uuid>,
 }
 
 impl Unsaved {
@@ -87,6 +88,10 @@ impl Unsaved {
         self.records.iter().chain(&self.landing).any(|&id| id == message_id)
     }
 
+    pub(crate) fn origins(&self, copy: Uuid) -> impl Iterator<Item = Uuid> + '_ {
+        iter::successors(Some(copy), |at| self.copies.get(at).or_else(|| self.landing_copies.get(at)).copied())
+    }
+
     pub(super) fn copy(&mut self, copy: Uuid, original: Uuid) {
         if self.holds_record(original) {
             self.records.push(copy);
@@ -110,11 +115,13 @@ impl Unsaved {
         let taken = mem::take(self);
         self.held = held;
         self.landing.clone_from(&taken.records);
+        self.landing_copies.clone_from(&taken.copies);
         taken
     }
 
     fn landed(&mut self, written: &Unsaved) {
         self.landing.retain(|id| !written.records.contains(id));
+        self.landing_copies.retain(|copy, _| !written.copies.contains_key(copy));
     }
 
     fn restore(&mut self, failed: Unsaved) {

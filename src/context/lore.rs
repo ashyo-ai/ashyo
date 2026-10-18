@@ -12,9 +12,10 @@ use crate::config::{
 };
 use crate::prompt::{Candidate, CandidateKind, Lore, Macros, Role, apply_context_formatting, trim_whitespace};
 
+use super::timed::Clock;
 use super::{
-    Budget, Collector, FoundIn, GroupWin, Provenance, Roll, ScanSource, Transcript, Trigger, estimate_token_weight,
-    measure_token_weight,
+    Budget, Collector, FoundIn, GroupWin, Provenance, Roll, ScanSource, TimedEffects, Transcript, Trigger,
+    estimate_token_weight, measure_token_weight,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -30,6 +31,8 @@ pub enum SkipReason {
     DelayedUntilRecursion { level: i64 },
     FailedRoll(Roll),
     LostGroup { group: String, winner: String },
+    OnCooldown { remaining: i64 },
+    Delayed { messages: i64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -54,6 +57,7 @@ impl SkippedEntry {
 pub struct LoreRolls {
     pub rolls: BTreeMap<(String, usize), i64>,
     pub picks: BTreeMap<(String, i64), (String, usize)>,
+    pub effects: TimedEffects,
 }
 
 impl LoreRolls {
@@ -68,13 +72,15 @@ pub struct LoreReport {
     pub budget: Option<LoreBudget>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<SkippedEntry>,
+    #[serde(default, skip_serializing_if = "TimedEffects::is_empty")]
+    pub timed: TimedEffects,
     #[serde(skip)]
     pub rolls: LoreRolls,
 }
 
 impl LoreReport {
     pub fn is_empty(&self) -> bool {
-        self.budget.is_none() && self.skipped.is_empty()
+        self.budget.is_none() && self.skipped.is_empty() && self.timed.is_empty()
     }
 }
 
@@ -450,7 +456,7 @@ fn keys(keys: &[String]) -> impl Iterator<Item = &str> {
     keys.iter().map(|key| trim_whitespace(key)).filter(|key| !key.is_empty())
 }
 
-fn trigger(entry: &LoreEntry, decorators: &[&str], matching: &Matching) -> Option<Trigger> {
+fn trigger(entry: &LoreEntry, decorators: &[&str], sticky: Option<i64>, matching: &Matching) -> Option<Trigger> {
     let scene = matching.scene;
     if !entry.enabled {
         return None;
@@ -469,6 +475,9 @@ fn trigger(entry: &LoreEntry, decorators: &[&str], matching: &Matching) -> Optio
     }
     if entry.constant {
         return Some(Trigger::Constant);
+    }
+    if let Some(remaining) = sticky {
+        return Some(Trigger::Sticky { remaining });
     }
     let haystack = matching.haystack(entry)?;
     let (key, found_in) = keys(&entry.keys).find_map(|key| Some((key.to_owned(), haystack.find(key)?)))?;
@@ -525,6 +534,7 @@ fn weighted(weights: &[u64], mut draw: u64) -> usize {
 struct Matched {
     position: usize,
     trigger: Trigger,
+    sticky: bool,
     groups: Vec<GroupWin>,
     lost: Option<SkipReason>,
 }
@@ -575,23 +585,38 @@ impl<'a> Contest<'_, 'a> {
                 }
             }
         }
-        let lost =
-            |group: &str, winner: &str| SkipReason::LostGroup { group: group.to_owned(), winner: winner.to_owned() };
+        let mut kept: Vec<Option<&str>> = vec![None; matched.len()];
+        let mut winners: Vec<Option<usize>> = vec![None; groups.len()];
+        self.settle(&groups, matched, (&mut kept, &mut winners), true);
         for (group, members) in &groups {
             let Some(winner) = taken.get(group) else {
                 continue;
             };
             for &at in members {
-                matched[at].lost.get_or_insert_with(|| lost(group, winner));
+                matched[at].lost.get_or_insert_with(|| lost_group(group, winner));
             }
         }
-        let mut kept: Vec<Option<&str>> = vec![None; matched.len()];
-        for (group, members) in &groups {
-            let alive: Vec<usize> = members.iter().copied().filter(|&at| matched[at].lost.is_none()).collect();
+        self.settle(&groups, matched, (&mut kept, &mut winners), false);
+    }
+
+    fn settle(
+        &mut self,
+        groups: &[(&'a str, Vec<usize>)],
+        matched: &mut [Matched],
+        (kept, winners): (&mut [Option<&'a str>], &mut [Option<usize>]),
+        sticky: bool,
+    ) {
+        for (index, (group, members)) in groups.iter().enumerate() {
+            if winners[index].is_some() {
+                continue;
+            }
+            let competing = |at: &usize| matched[*at].sticky == sticky && matched[*at].lost.is_none();
+            let alive: Vec<usize> = members.iter().copied().filter(competing).collect();
             let held: Vec<usize> = alive.iter().copied().filter(|&at| kept[at].is_some()).collect();
+            let sweeps = sticky && members.iter().any(|&at| !matched[at].sticky);
             let (winner, won) = match (&held[..], &alive[..]) {
                 (_, []) => continue,
-                (_, [only]) => (*only, None),
+                (_, [only]) => (*only, sweeps.then(|| GroupWin::Sticky((*group).to_owned()))),
                 ([only], _) => {
                     (*only, kept[*only].map(|by| GroupWin::Kept { group: (*group).to_owned(), by: by.to_owned() }))
                 }
@@ -605,11 +630,18 @@ impl<'a> Contest<'_, 'a> {
             kept[winner].get_or_insert(group);
             matched[winner].groups.extend(won);
             let label = self.listed[matched[winner].position].source_label();
-            for &at in alive.iter().filter(|&&at| at != winner) {
-                matched[at].lost = Some(lost(group, &label));
+            for &at in members {
+                if at != winner && matched[at].lost.is_none() {
+                    matched[at].lost = Some(lost_group(group, &label));
+                }
             }
+            winners[index] = Some(winner);
         }
     }
+}
+
+fn lost_group(group: &str, winner: &str) -> SkipReason {
+    SkipReason::LostGroup { group: group.to_owned(), winner: winner.to_owned() }
 }
 
 fn kind(position: LorePosition) -> CandidateKind {
@@ -647,6 +679,7 @@ fn list_entries<'a>(sources: &[Vec<&'a LoreBook>]) -> Vec<Listed<'a>> {
 enum Standing {
     Waiting,
     Held,
+    Blocked,
     Failed,
     Fired,
 }
@@ -696,6 +729,14 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
     matching.window.reach(scene.transcript, depth(deepest), settings.lore_include_names);
     let render = |content: &str| apply_context_formatting(scene.template, &scene.macros.expand(content), false);
     let listed = list_entries(sources);
+    let count = i64::try_from(scene.transcript.len()).unwrap_or(i64::MAX);
+    let entries: HashMap<(&str, i64), &LoreEntry> =
+        listed.iter().map(|listed| ((listed.book.name.as_str(), listed.entry().uid), listed.entry())).collect();
+    let mut clock = Clock::new(&rolls.effects, count, |book, uid| entries.get(&(book, uid)).copied());
+    let sticky: Vec<Option<i64>> =
+        listed.iter().map(|listed| clock.sticky(&listed.book.name, listed.entry())).collect();
+    let holds: Vec<Option<SkipReason>> =
+        listed.iter().map(|listed| clock.hold(&listed.book.name, listed.entry())).collect();
     let levels = listed.iter().map(|listed| listed.entry().delay_until_recursion).filter(|&level| level > 0);
     let mut levels = levels.collect::<BTreeSet<i64>>().into_iter();
     let mut level = levels.next().unwrap_or(0);
@@ -722,11 +763,11 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
         for (position, listed) in listed.iter().enumerate() {
             let entry = listed.entry();
             let delay = entry.delay_until_recursion;
-            let delayed = delay > 0 && (!recursion || delay > level);
+            let delayed = sticky[position].is_none() && delay > 0 && (!recursion || delay > level);
             let open = match standing[position] {
                 Standing::Waiting => true,
                 Standing::Held => !delayed,
-                Standing::Failed | Standing::Fired => false,
+                Standing::Blocked | Standing::Failed | Standing::Fired => false,
             };
             if !open || (!delayed && recursion && entry.exclude_recursion) {
                 continue;
@@ -738,18 +779,29 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
             if !delayed {
                 standing[position] = Standing::Waiting;
             }
-            let Some(trigger) = trigger(entry, &listed.decorators, &matching) else {
+            let Some(trigger) = trigger(entry, &listed.decorators, sticky[position], &matching) else {
                 continue;
             };
+            if holds[position].is_some() {
+                standing[position] = Standing::Blocked;
+                continue;
+            }
             if delayed {
                 standing[position] = Standing::Held;
                 continue;
             }
-            matched.push(Matched { position, trigger, groups: Vec::new(), lost: None });
+            matched.push(Matched {
+                position,
+                trigger,
+                sticky: sticky[position].is_some(),
+                groups: Vec::new(),
+                lost: None,
+            });
         }
         let mut contest = Contest { listed: &listed, matching: &matching, rolls: &mut rolls, pass: passes };
         contest.resolve(&mut matched, &taken);
-        for Matched { position, trigger, groups, lost } in matched {
+        matched.sort_by_key(|matched| !matched.sticky);
+        for Matched { position, trigger, sticky, groups, lost } in matched {
             let listed = &listed[position];
             if let Some(reason) = lost {
                 standing[position] = Standing::Failed;
@@ -757,7 +809,7 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
                 continue;
             }
             let entry = listed.entry();
-            let roll = (entry.probability < 100 && !spent.closed(entry)).then(|| Roll {
+            let roll = (entry.probability < 100 && !sticky && !spent.closed(entry)).then(|| Roll {
                 roll: rolls.roll(&listed.book.name, listed.index, scene.macros),
                 probability: entry.probability,
             });
@@ -793,11 +845,19 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
         }
         matching.recursed.push(&recursable);
     }
-    let held = listed.iter().zip(&standing).filter(|(_, standing)| **standing == Standing::Held);
-    skipped.extend(held.map(|(listed, _)| {
-        listed.skipped(SkipReason::DelayedUntilRecursion { level: listed.entry().delay_until_recursion })
-    }));
-    let report = LoreReport { budget: budget.map(|budget| LoreBudget { used: spent.used, budget }), skipped, rolls };
+    for ((listed, standing), hold) in listed.iter().zip(&standing).zip(holds) {
+        let reason = match (standing, hold) {
+            (Standing::Held, _) => SkipReason::DelayedUntilRecursion { level: listed.entry().delay_until_recursion },
+            (Standing::Blocked, Some(hold)) => hold,
+            _ => continue,
+        };
+        skipped.push(listed.skipped(reason));
+    }
+    for fired in &merged {
+        clock.start(&fired.book.name, fired.entry());
+    }
+    let budget = budget.map(|budget| LoreBudget { used: spent.used, budget });
+    let report = LoreReport { budget, skipped, timed: clock.effects, rolls };
     let mut placed: Vec<usize> = (0..merged.len()).collect();
     placed.sort_by_key(|&at| (merged[at].entry().insertion_order, merged[at].position));
     Activated { merged, placed, report }

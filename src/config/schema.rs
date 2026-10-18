@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -878,6 +878,9 @@ pub enum LoreInsertionStrategy {
 fields! {
     #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct LoreEntry {
+        _ {
+            uid: i64 => Number(0..=2147483646),
+        }
         "Lore entry" {
             comment: String => Text,
             keys: Vec<String> => Keys,
@@ -896,6 +899,9 @@ fields! {
             group_override: bool => Boolean "Prioritize",
             group_weight: i64 => Number(1..=10000) "Group weight",
             use_group_scoring: Option<bool> => Tristate "Group scoring",
+            sticky: i64 => Number(0..),
+            cooldown: i64 => Number(0..),
+            delay: i64 => Number(0..),
             ignore_budget: bool => Boolean,
             position: LorePosition => Enum,
             scan_depth: Option<i64> => Number(0..=1000),
@@ -916,6 +922,7 @@ fields! {
 impl Default for LoreEntry {
     fn default() -> Self {
         LoreEntry {
+            uid: 0,
             comment: String::new(),
             keys: Vec::new(),
             secondary_keys: Vec::new(),
@@ -933,6 +940,9 @@ impl Default for LoreEntry {
             group_override: false,
             group_weight: 100,
             use_group_scoring: None,
+            sticky: 0,
+            cooldown: 0,
+            delay: 0,
             ignore_budget: false,
             position: LorePosition::BeforeChar,
             scan_depth: None,
@@ -998,6 +1008,7 @@ fields! {
     pub struct LoreBook {
         _ {
             name: String => Text,
+            next_uid: i64 => Number(0..=2147483647),
         }
         "Lore book" {
             entries: Vec<LoreEntry> => CheckboxList,
@@ -1012,7 +1023,13 @@ impl Node for LoreBook {
         if key != "entries" {
             return Ok(value.clone());
         }
-        let entries = load_vec::<LoreEntry>(value, &field_path(path, key))?;
+        let path = field_path(path, key);
+        let entries = load_vec::<LoreEntry>(value, &path)?;
+        let mut seen = HashSet::new();
+        if let Some(at) = entries.iter().position(|entry| !seen.insert(entry.uid)) {
+            let uid = entries[at].uid;
+            return Err(super::Error::DuplicateUid { uid, path: field_path(&format!("{path}[{at}]"), "uid") });
+        }
         Ok(Value::Array(entries.iter().map(|entry| Value::Object(fields(entry))).collect()))
     }
 
@@ -1035,7 +1052,7 @@ nodes! {
     InstructTemplate ["name"];
     SystemPrompt ["name"];
     Greeting ["text"];
-    LoreEntry;
+    LoreEntry ["uid"];
 }
 
 impl ConnectionPreset {

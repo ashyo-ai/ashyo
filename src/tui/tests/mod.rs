@@ -797,6 +797,8 @@ fn synthetic_prompt() -> ItemizedPrompt {
         skipped("Ships", context::SkipReason::DelayedUntilRecursion { level: 2 }),
         skipped("Fog", context::SkipReason::FailedRoll(context::Roll { roll: 71, probability: 30 })),
         skipped("Mist", context::SkipReason::LostGroup { group: "Weather".to_owned(), winner: "Rain".to_owned() }),
+        skipped("Ember", context::SkipReason::OnCooldown { remaining: 3 }),
+        skipped("Gale", context::SkipReason::Delayed { messages: 10 }),
     ];
     let rain = Candidate {
         source_id: Some("World".to_owned()),

@@ -1,12 +1,14 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::chat::{Chat, ItemRow, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
+use crate::chat::{Chat, ItemRow, Message, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
 use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, Placement, Role};
 
-use super::{Budget, Estimate, EvictionRun, LoreReport, Plan, Provenance, RequestType, Snapshot};
+use super::{Budget, Estimate, EvictionRun, LoreReport, Plan, Provenance, RequestType, Snapshot, TimedEffects};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -299,6 +301,47 @@ pub(crate) fn decode_context_record(records: &Records, chat: &Chat, record: &Val
     }))
 }
 
+#[derive(Deserialize)]
+struct LoreRecord {
+    version: u64,
+    #[serde(default)]
+    lore: LoreReport,
+}
+
+fn recorded_timed_effects(record: &Value) -> TimedEffects {
+    match LoreRecord::deserialize(record) {
+        Ok(LoreRecord { version: RECORD_VERSION, lore }) => lore.timed,
+        _ => TimedEffects::default(),
+    }
+}
+
+pub fn read_timed_effects(records: Option<&Records>, chat: &Chat, skipped_turn: Option<Uuid>) -> Result<TimedEffects> {
+    let mut recorded: Option<HashSet<Uuid>> = None;
+    for turn in chat.path().into_iter().rev().filter(|turn| Some(turn.id) != skipped_turn) {
+        let Some(message @ Message::Model(_)) = turn.active() else {
+            continue;
+        };
+        let id = message.id();
+        if let Some(snapshot) = chat.prompt_snapshots.get(&id) {
+            return Ok(snapshot.lore.timed.clone());
+        }
+        let Some(records) = records else {
+            continue;
+        };
+        for source in chat.unsaved.origins(id) {
+            if recorded.as_ref().is_none_or(|recorded| recorded.contains(&source))
+                && let Some(record) = records.record(source)?
+            {
+                return Ok(recorded_timed_effects(&record));
+            }
+        }
+        if recorded.is_none() {
+            recorded = Some(records.recorded_messages()?);
+        }
+    }
+    Ok(TimedEffects::default())
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -307,7 +350,7 @@ mod tests {
     use super::*;
     use crate::chat::{HumanMessage, Message, ModelMessage, SettingsPatch, Store, Turn};
     use crate::config::Config;
-    use crate::context::{EvictionPolicy, EvictionStrategy, LoreRolls, Method, Transcript};
+    use crate::context::{EvictionPolicy, EvictionStrategy, LoreRolls, Method, TimedEffect, Transcript};
     use crate::prompt::Macros;
 
     #[test]
@@ -350,5 +393,54 @@ mod tests {
             let decoded = ItemEntry::deserialize(&entry).unwrap();
             assert_eq!(serde_json::to_value(&decoded).unwrap(), entry);
         }
+    }
+
+    #[test]
+    fn the_nearest_recorded_reply_is_read_and_one_copied_since_the_last_save_reads_its_origin_s_record() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp").join("record-timed-copy");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut config = Config::default();
+        let mut chat = Chat::new(None);
+        let provider = Some(ProviderKey::all().next());
+        chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
+            .unwrap();
+        chat.register_turn(Turn::new(Message::Human(HumanMessage::new(&chat, &config, "One.".to_owned()))));
+        let inputs = Inputs::freeze(&chat, &config).unwrap();
+        let transcript = Transcript::new(&chat, None, None);
+        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+        let framed = (&chat, &transcript, &macros);
+        let completion = RequestType::Completion;
+        let mut snapshot =
+            Snapshot::frame(framed, &config, inputs, None, completion, None, LoreRolls::default()).unwrap();
+        let sticky = TimedEffect { book: "World".to_owned(), uid: 0, start: 1, end: 5, protected: false };
+        snapshot.lore.timed = TimedEffects { sticky: vec![sticky], cooldown: Vec::new() };
+        let message = ModelMessage::new(&chat, &config);
+        let reply = message.id;
+        chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+        chat.keep_snapshot(reply, snapshot.clone());
+        chat.register_turn(Turn::new(Message::Human(HumanMessage::new(&chat, &config, "Two.".to_owned()))));
+        chat.register_turn(Turn::new(Message::Model(Box::new(ModelMessage::new(&chat, &config)))));
+        let store = Store::new(dir.join("chat.db"));
+        chat.save(&store).unwrap();
+        let mut chat = Chat::from_bundle(store.open().unwrap());
+        let turn = chat.message_turn(reply).unwrap().id;
+        chat.move_turns(&[turn], 0).unwrap();
+        assert_ne!(chat.path()[0].alternates[0].id(), reply, "a copy");
+        let records = store.records().unwrap();
+        let read = |chat: &Chat| read_timed_effects(records.as_ref(), chat, None).unwrap();
+        assert_eq!(read(&chat), snapshot.lore.timed, "before its save");
+        let commit = chat.take_commit(&store);
+        assert_eq!(read(&chat), snapshot.lore.timed, "while its save is under way");
+        let copy = chat.path()[0].alternates[0].id();
+        chat.move_turns(&[chat.path()[0].id], 1).unwrap();
+        let again = chat.path()[1].alternates[0].id();
+        assert!(![reply, copy].contains(&again), "a copy of the copy");
+        assert_eq!(read(&chat), snapshot.lore.timed, "and a copy of it made meanwhile");
+        store.commit(&commit).unwrap();
+        chat.land_commit(&commit);
+        assert_eq!(read(&chat), snapshot.lore.timed, "once the first save landed");
+        chat.save(&store).unwrap();
+        assert_eq!(read(&chat), snapshot.lore.timed, "and once the second did");
     }
 }

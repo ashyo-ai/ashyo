@@ -699,7 +699,8 @@ fn parse_errors_and_non_object_roots_are_reported() {
 
 #[test]
 fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
-    let book = json!({"name": "World", "entries": [{"keys": ["mill"], "content": "It burned."}, {}]});
+    let entries = json!([{"uid": 0, "keys": ["mill"], "content": "It burned."}, {"uid": 1}]);
+    let book = json!({"name": "World", "next_uid": 2, "entries": entries});
     let nyx = json!({"name": "Nyx", "description": "A courier.", "lore_books": ["World", "Kingdoms"]});
     let ada = json!({"name": "Ada", "description": "A cartographer.", "lore_books": ["Kingdoms"]});
     let books = json!([{"name": "Kingdoms"}, book]);
@@ -727,6 +728,44 @@ fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
         assert!(matches!(error, Error::InvalidValue { reason: Refusal::WrongType, .. }));
         assert_eq!(path, at, "a list naming a missing book is refused");
     }
+}
+
+#[test]
+fn every_entry_of_a_book_holds_a_uid_of_its_own_and_a_new_one_takes_the_book_s_next() {
+    let book = |entries: Value| json!({"lore_books": [{"name": "World", "entries": entries}]});
+    let (error, path) = error_path(book(json!([{"uid": 0}, {"content": "No uid."}])));
+    assert!(matches!(error, Error::MissingKey { .. }));
+    assert_eq!(path, "config.lore_books[0].entries[1].uid", "the loader requires one");
+    let (error, path) = error_path(book(json!([{"uid": 4}, {"uid": 2}, {"uid": 4}])));
+    assert!(matches!(error, Error::DuplicateUid { uid: 4, .. }));
+    assert_eq!(path, "config.lore_books[0].entries[2].uid", "and refuses a repeat");
+    let highest = json!({"lore_books": [{"name": "World", "next_uid": 1, "entries": [{"uid": 2_147_483_646i64}]}]});
+    let raised = "a mark below an entry's uid is raised past it, the highest uid leaving it room";
+    assert_eq!(load(highest).unwrap().lore_book("World").unwrap().next_uid, 2_147_483_647, "{raised}");
+    let (error, path) = error_path(json!({"lore_books": [{"name": "World", "next_uid": 2_147_483_648i64}]}));
+    assert!(matches!(error, Error::InvalidValue { .. }));
+    assert_eq!(path, "config.lore_books[0].next_uid", "a mark past the bound is refused, so numbering never overflows");
+    let mut config = Config::default();
+    let entries = json!([{"uid": 5}, {}, {"uid": 2}, {}]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    let book = |config: &Config| {
+        let book = config.lore_book("World").unwrap();
+        (book.entries.iter().map(|entry| entry.uid).collect::<Vec<i64>>(), book.next_uid)
+    };
+    assert_eq!(book(&config), (vec![5, 6, 2, 7], 8), "past the highest given, in order");
+    let mut entries = config.current_fields(Kind::LoreBook, Some("World")).unwrap()["entries"].clone();
+    let list = entries.as_array_mut().unwrap();
+    list.swap(0, 3);
+    list.retain(|entry| entry["uid"] != 5);
+    list.push(json!({}));
+    config.update_item(Kind::LoreBook, "World", &map(json!({"entries": entries}))).unwrap();
+    assert_eq!(book(&config), (vec![7, 6, 2, 8], 9), "a move keeps them and a new entry takes the next");
+    let mut entries = config.current_fields(Kind::LoreBook, Some("World")).unwrap()["entries"].clone();
+    let list = entries.as_array_mut().unwrap();
+    list.pop();
+    list.push(json!({}));
+    config.update_item(Kind::LoreBook, "World", &map(json!({"entries": entries}))).unwrap();
+    assert_eq!(book(&config), (vec![7, 6, 2, 9], 10), "a deleted entry's uid is never given again");
 }
 
 #[test]

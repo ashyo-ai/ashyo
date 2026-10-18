@@ -25,6 +25,8 @@ pub enum Error {
     MissingKey { path: String },
     #[error("duplicate config name {name:?} at {path}")]
     DuplicateName { name: String, path: String },
+    #[error("duplicate lore entry uid {uid} at {path}")]
+    DuplicateUid { uid: i64, path: String },
     #[error("unknown config key at {path}")]
     UnknownKey { path: String },
     #[error("No {kind} is named {name:?}.")]
@@ -102,6 +104,7 @@ impl Error {
             | Error::NoConfigDir
             | Error::MissingKey { .. }
             | Error::DuplicateName { .. }
+            | Error::DuplicateUid { .. }
             | Error::UnknownKey { .. } => false,
         }
     }
@@ -111,6 +114,7 @@ impl Error {
             Error::InvalidValue { path, .. }
             | Error::MissingKey { path }
             | Error::DuplicateName { path, .. }
+            | Error::DuplicateUid { path, .. }
             | Error::UnknownKey { path } => Some(path),
             Error::Io { .. }
             | Error::Parse(_)

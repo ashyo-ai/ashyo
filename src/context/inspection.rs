@@ -201,7 +201,7 @@ mod tests {
                     (chat, draft, None),
                     &config,
                     &parity,
-                    RequestType::Completion,
+                    (RequestType::Completion, None),
                     None,
                     None,
                 );

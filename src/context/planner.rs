@@ -4,14 +4,14 @@ use std::ops::Range;
 use log::{Level, debug, log_enabled};
 use uuid::Uuid;
 
-use crate::chat::{Chat, Error, Message, Result, Turn};
+use crate::chat::{Chat, Error, Message, Records, Result, Turn};
 use crate::config::{Config, PromptPostProcessing};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
 
 use super::{
     Budget, Collector, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, LoreRolls, Method, Overhead,
     ParityDeltas, RejectionKind, Replan, RequestType, Snapshot, Transcript, collect_sysgen_candidate,
-    estimate_token_weight, freeze_context_budget, measure_token_weight,
+    estimate_token_weight, freeze_context_budget, measure_token_weight, read_timed_effects,
 };
 
 pub const MAX_PREFLIGHT_PASSES: usize = 8;
@@ -451,9 +451,9 @@ impl Estimator<'_> {
         (chat, draft, prompt): (&Chat, Option<&Turn>, Option<&str>),
         config: &Config,
         parity: &ParityDeltas,
-        request_type: RequestType,
-        source_turn: Option<Uuid>,
+        (request_type, source_turn): (RequestType, Option<Uuid>),
         replan: Option<Replan>,
+        records: Option<&Records>,
     ) -> Result<Snapshot> {
         let skipped_turn = match request_type {
             RequestType::CompletionSwipe => source_turn,
@@ -468,7 +468,9 @@ impl Estimator<'_> {
         let (rolls, overflow_retry) = match replan {
             Some(Replan::Overflowed(refused)) => (refused.lore.rolls.clone(), true),
             Some(Replan::Unbudgeted(frozen)) => (frozen.lore.rolls.clone(), false),
-            None => (LoreRolls::default(), false),
+            None => {
+                (LoreRolls { effects: read_timed_effects(records, chat, skipped_turn)?, ..LoreRolls::default() }, false)
+            }
         };
         let mut snapshot = Snapshot::frame(framed, config, inputs, budget, request_type, skipped_turn, rolls)?;
         self.plan_prompt_snapshot(&mut snapshot, &transcript, prompt, overflow_retry)?;

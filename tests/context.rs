@@ -1141,9 +1141,9 @@ fn plan_snapshot(
         (chat, None, None),
         config,
         &ParityDeltas::default(),
-        request_type,
-        None,
+        (request_type, None),
         replan,
+        None,
     )
 }
 
@@ -1264,7 +1264,7 @@ fn eviction_pins_the_system_prompt_and_the_last_user_message() {
     stage_context(&mut config, json!({"normalize_whitespace": true, "trim_spaces": true}));
     let planned = (&chat, None, Some("Describe {{char}}'s night.\n\n\n\nBriefly.  "));
     let snapshot = estimator(&NoCounts)
-        .freeze_prompt_snapshot(planned, &config, &ParityDeltas::default(), RequestType::Sysgen, None, None)
+        .freeze_prompt_snapshot(planned, &config, &ParityDeltas::default(), (RequestType::Sysgen, None), None, None)
         .unwrap();
     let sysgen = "Describe Assistant's night.\n\nBriefly.";
     assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, LAST_QUESTION, sysgen], "the /sysgen prompt, last");

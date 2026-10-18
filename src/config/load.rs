@@ -145,7 +145,8 @@ impl Config {
             })?;
         let sampler_globals: SamplerGlobals = singleton(root, "sampler_globals")?;
         let sampler_presets = sampler_presets(root)?;
-        let lore_books = items(root.get("lore_books"), "config.lore_books", Vec::new(), no_check)?;
+        let mut lore_books: Vec<LoreBook> = items(root.get("lore_books"), "config.lore_books", Vec::new(), no_check)?;
+        lore_books.iter_mut().for_each(LoreBook::raise_next_uid);
         let mut config = Config {
             version,
             ui,

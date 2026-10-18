@@ -316,6 +316,7 @@ impl Config {
         values: &Map<String, Value>,
     ) -> Result<String> {
         self.check_lore_books(kind, values)?;
+        let values = &self.number_lore_entries(kind, source, values);
         let mut fields = self.current_fields(kind, source)?;
         if source.is_none() || fields.get(DISPLAY_NAME) == fields.get("name") {
             fields.shift_remove(DISPLAY_NAME);
@@ -361,6 +362,7 @@ impl Config {
 
     pub fn update_item(&mut self, kind: Kind, name: &str, values: &Map<String, Value>) -> Result<()> {
         self.check_lore_books(kind, values)?;
+        let values = &self.number_lore_entries(kind, Some(name), values);
         let provider = self.preset_provider(kind, Some(name));
         with_items!(self, kind, &mut items => update(items, kind, name, values, kind.path()))?;
         self.drop_foreign_account(kind, name, provider, values);

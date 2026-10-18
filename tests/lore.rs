@@ -3,8 +3,8 @@ use std::sync::Arc;
 use ashyo::chat::{Chat, HumanMessage, Message, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, GroupWin, LoreBudget, LoreRolls, ParityDeltas, RequestType, Roll, SkipReason, Snapshot, Transcript,
-    Trigger, estimate_token_weight, measure_token_weight,
+    Budget, GroupWin, LoreBudget, LoreRolls, ParityDeltas, RequestType, Roll, SkipReason, Snapshot, TimedEffect,
+    TimedEffects, Transcript, Trigger, estimate_token_weight, measure_token_weight,
 };
 use ashyo::prompt::{Candidate, Inputs, Macros, Role};
 use ashyo::provider::{koboldcpp, openrouter};
@@ -122,7 +122,14 @@ fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
     };
     Arc::make_mut(&mut chat.turns).pop();
     let planned = estimator(&NoCounts)
-        .freeze_prompt_snapshot((&chat, Some(&draft), None), &config, &ParityDeltas::default(), completion, None, None)
+        .freeze_prompt_snapshot(
+            (&chat, Some(&draft), None),
+            &config,
+            &ParityDeltas::default(),
+            (completion, None),
+            None,
+            None,
+        )
         .unwrap();
     assert_eq!(lore(&planned).len(), 2, "the new user message is scanned");
 }
@@ -869,4 +876,192 @@ fn a_widened_pass_with_no_activated_content_to_rescan_runs_no_recursion_pass() {
     ];
     let scanned = scan(&mut chat, &mut config, json!({"lore_min_activations": 1}));
     assert_eq!(scanned, placed, "Docks waits at depth 3 until Mara's content starts a recursion pass, as SillyTavern");
+}
+
+fn effect(uid: i64, (start, end): (i64, i64), protected: bool) -> TimedEffect {
+    TimedEffect { book: "World".to_owned(), uid, start, end, protected }
+}
+
+fn running(sticky: Vec<TimedEffect>, cooldown: Vec<TimedEffect>) -> LoreRolls {
+    LoreRolls { effects: TimedEffects { sticky, cooldown }, ..LoreRolls::default() }
+}
+
+#[test]
+fn a_sticky_entry_fires_without_its_keys_skips_its_roll_and_delay_and_wins_its_group() {
+    let entries = json!([
+        {"comment": "Dragon", "keys": ["dragon"], "sticky": 3, "probability": 30, "delay_until_recursion": 1,
+         "group": "Beast", "content": "Dragon."},
+        member("Wyrm", "roar", "Beast", json!({})),
+        {"comment": "Asleep", "keys": ["dragon"], "sticky": 3, "enabled": false, "content": "Asleep."},
+        {"comment": "Quiet", "keys": ["dragon"], "sticky": 3, "content": "@@dont_activate\nQuiet."},
+        {"comment": "Steady", "constant": true, "sticky": 3, "probability": 30, "content": "Steady."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "The wyrm lets out a roar.");
+    let periods: Vec<TimedEffect> = [0, 2, 3, 4].map(|uid| effect(uid, (0, 3), false)).to_vec();
+    let rolls = LoreRolls { rolls: preset(&[(0, 99), (4, 99)]).rolls, ..running(periods.clone(), Vec::new()) };
+    let snapshot = rolled(&chat, &config, None, rolls);
+    let item = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let sticky = "Sticky, 2 more messages, won group “Beast” as sticky";
+    let placed = [item("Dragon.", sticky), item("Steady.", "Constant")];
+    assert_eq!(lore(&snapshot), placed, "a disabled entry and @@dont_activate stay off, a constant reads Constant");
+    assert_eq!(skips(&snapshot), [lost("Wyrm", "Beast", "Dragon")]);
+    assert_eq!(snapshot.lore.timed, TimedEffects { sticky: periods, cooldown: Vec::new() }, "running, not restarted");
+}
+
+#[test]
+fn two_sticky_members_of_a_group_compete_and_the_members_they_drop_lose_to_the_winner() {
+    let entries = json!([
+        member("Ash", "smoke", "Fire", json!({"sticky": 3})),
+        member("Blaze", "smoke", "Fire", json!({"sticky": 3})),
+        member("Cinder", "smoke", "Fire", json!({}))
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Smoke rises.");
+    let periods = vec![effect(0, (0, 3), false), effect(1, (0, 3), false)];
+    let rolls = LoreRolls { picks: picked(&[("Fire", 1, 1)]).picks, ..running(periods, Vec::new()) };
+    let snapshot = rolled(&chat, &config, None, rolls);
+    let won = "Sticky, 2 more messages, won group “Fire” by weighted pick";
+    assert_eq!(lore(&snapshot), [("Blaze.".to_owned(), won.to_owned())]);
+    assert_eq!(skips(&snapshot), [lost("Ash", "Fire", "Blaze"), lost("Cinder", "Fire", "Blaze")]);
+}
+
+#[test]
+fn a_sticky_member_that_loses_its_group_leaves_its_other_groups_to_their_other_members() {
+    let entries = json!([
+        member("Soot", "smoke", "Fire, Hearth", json!({"sticky": 3})),
+        member("Torch", "smoke", "Fire", json!({"sticky": 3, "group_override": true})),
+        member("Kettle", "smoke", "Hearth", json!({}))
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Smoke rises.");
+    let periods = vec![effect(0, (0, 3), false), effect(1, (0, 3), false)];
+    let snapshot = rolled(&chat, &config, None, running(periods, Vec::new()));
+    let item = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let torch = item("Torch.", "Sticky, 2 more messages, won group “Fire” as prioritized");
+    assert_eq!(lore(&snapshot), [torch, item("Kettle.", "Matched “smoke”")]);
+    assert_eq!(skips(&snapshot), [lost("Soot", "Fire", "Torch")]);
+}
+
+#[test]
+fn sticky_entries_are_counted_against_the_lore_budget_first() {
+    let tokens = |text: &str| estimate_token_weight(measure_token_weight(text)).value.unwrap();
+    let entries = json!([
+        {"comment": "Wall", "constant": true, "content": "The wall stands."},
+        {"comment": "Gate", "keys": ["gate"], "sticky": 2, "content": "The gate holds."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Hello.");
+    let cap = tokens("The gate holds.") + 1;
+    set_lore(&mut chat, &mut config, json!({"lore_budget_cap": cap}));
+    let snapshot =
+        rolled(&chat, &config, Some(Budget::new(8192, 512, 0)), running(vec![effect(1, (0, 2), false)], vec![]));
+    assert_eq!(lore(&snapshot), [("The gate holds.".to_owned(), "Sticky, 1 more message".to_owned())]);
+    assert_eq!(skips(&snapshot), [("Wall".to_owned(), SkipReason::OverBudget { budget: cap })]);
+}
+
+#[test]
+fn cooldown_and_delay_hold_an_entry_back_and_its_firing_starts_its_periods() {
+    let entries = json!([
+        {"comment": "Ember", "keys": ["ember"], "sticky": 2, "cooldown": 3, "content": "Ember."},
+        {"comment": "Frost", "keys": ["frost"], "cooldown": 4, "content": "Frost."},
+        {"comment": "Gale", "constant": true, "delay": 5, "content": "Gale."},
+        {"comment": "Haze", "keys": ["haze"], "delay": 5, "content": "Haze."},
+        {"comment": "Mist", "keys": ["mist"], "cooldown": 2, "content": "Mist."},
+        {"comment": "Fog", "keys": ["frost"], "cooldown": 2, "probability": 50, "content": "Fog."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    for line in ["One.", "Two.", "Ember and frost."] {
+        add_user_turn(&mut chat, line);
+    }
+    let cooling = vec![effect(0, (1, 4), false), effect(1, (1, 4), false), effect(4, (2, 4), false)];
+    let rolls = LoreRolls { rolls: preset(&[(5, 90)]).rolls, ..running(vec![effect(0, (1, 3), false)], cooling) };
+    let held = rolled(&chat, &config, None, rolls);
+    assert!(lore(&held).is_empty(), "{:?}", lore(&held));
+    let skipped = [
+        failed("Fog", 90, 50),
+        ("Ember".to_owned(), SkipReason::OnCooldown { remaining: 3 }),
+        ("Frost".to_owned(), SkipReason::OnCooldown { remaining: 1 }),
+        ("Gale".to_owned(), SkipReason::Delayed { messages: 5 }),
+    ];
+    assert_eq!(skips(&held), skipped, "its sticky period over, Ember cools down again; no key, no row");
+    let cooled = TimedEffects {
+        sticky: vec![],
+        cooldown: vec![effect(0, (3, 6), true), effect(1, (1, 4), false), effect(4, (2, 4), false)],
+    };
+    assert_eq!(held.lore.timed, cooled);
+    for line in ["Three.", "Four.", "Ember and frost."] {
+        add_user_turn(&mut chat, line);
+    }
+    let rolls = LoreRolls { rolls: preset(&[(5, 90)]).rolls, effects: cooled, ..LoreRolls::default() };
+    let fired = rolled(&chat, &config, None, rolls);
+    let item = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let placed = [item("Ember.", "Matched “ember”"), item("Frost.", "Matched “frost”"), item("Gale.", "Constant")];
+    assert_eq!(lore(&fired), placed);
+    let started = TimedEffects {
+        sticky: vec![effect(0, (6, 8), false)],
+        cooldown: vec![effect(0, (6, 9), false), effect(1, (6, 10), false)],
+    };
+    assert_eq!(fired.lore.timed, started, "only the entries that fired start periods, Fog having failed its roll");
+}
+
+#[test]
+fn a_period_ends_at_its_count_unless_the_chat_has_not_reached_its_start_or_its_entry_changed() {
+    let entries = json!([
+        {"comment": "Ember", "keys": ["ember"], "sticky": 2, "content": "Ember."},
+        {"comment": "Frost", "keys": ["frost"], "content": "Frost."},
+        {"comment": "Gale", "keys": ["gale"], "cooldown": 3, "content": "Gale."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    for line in ["One.", "Two.", "Three."] {
+        add_user_turn(&mut chat, line);
+    }
+    let elsewhere = |uid: i64, end: i64| TimedEffect { book: "Elsewhere".to_owned(), ..effect(uid, (0, end), false) };
+    let sticky = vec![effect(0, (3, 6), false), effect(1, (0, 5), false), elsewhere(0, 4), elsewhere(1, 3)];
+    let cooldown = vec![effect(2, (3, 6), true)];
+    let snapshot = rolled(&chat, &config, None, running(sticky, cooldown.clone()));
+    assert!(lore(&snapshot).is_empty(), "{:?}", lore(&snapshot));
+    let kept = TimedEffects { sticky: vec![elsewhere(0, 4)], cooldown };
+    let why = "a period set at this count or later goes unless protected, one whose entry is no longer sticky goes, \
+               and one whose entry is not scanned lasts until its end";
+    assert_eq!(snapshot.lore.timed, kept, "{why}");
+}
+
+fn plan(chat: &Chat, config: &Config, generation: (RequestType, Option<Uuid>)) -> Snapshot {
+    let parity = ParityDeltas::default();
+    estimator(&NoCounts).freeze_prompt_snapshot((chat, None, None), config, &parity, generation, None, None).unwrap()
+}
+
+#[test]
+fn a_build_reads_the_state_recorded_by_the_nearest_reply_up_its_path() {
+    let entries = json!([
+        {"comment": "Dragon", "keys": ["dragon"], "sticky": 4, "content": "Dragon."},
+        {"comment": "Bell", "keys": ["bell"], "cooldown": 9, "content": "Bell."}
+    ]);
+    let mut config = book_config(entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    let reply = |chat: &mut Chat, said: &str| {
+        add_user_turn(chat, said);
+        let snapshot = plan(chat, &config, (RequestType::Completion, None));
+        let id = add_model_turn(chat, "Go on.");
+        chat.keep_snapshot(id, snapshot);
+        tail_turn_id(chat)
+    };
+    reply(&mut chat, "A dragon lands.");
+    let rung = reply(&mut chat, "The bell rings.");
+    let item = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    let swiped = plan(&chat, &config, (RequestType::CompletionSwipe, Some(rung)));
+    let fresh = [item("Dragon.", "Sticky, 2 more messages"), item("Bell.", "Matched “bell”")];
+    assert_eq!(lore(&swiped), fresh, "a swipe drops what the swiped reply started");
+    let continuing = (RequestType::CompletionContinue, None);
+    let continued = plan(&chat, &config, continuing);
+    let sticky = [item("Dragon.", "Sticky, 1 more message")];
+    assert_eq!(lore(&continued), sticky, "a continue reads the reply it continues, and counts it");
+    assert_eq!(skips(&continued), [("Bell".to_owned(), SkipReason::OnCooldown { remaining: 8 })]);
 }

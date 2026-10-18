@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde_json::{Map, Value};
 
 use super::item::{decode_values, index_of};
@@ -85,6 +87,34 @@ fn nest_parts(entry: &Map<String, Value>, values: &Map<String, Value>) -> Map<St
     nested
 }
 
+fn past(highest: Option<i64>) -> i64 {
+    highest.map_or(0, |highest| highest.saturating_add(1))
+}
+
+pub(crate) fn number_entries(book: &mut Map<String, Value>, next_uid: i64) {
+    let given = book.get("next_uid").and_then(Value::as_i64).unwrap_or(0);
+    let Some(Value::Array(entries)) = book.get_mut("entries") else {
+        return;
+    };
+    let highest = entries.iter().filter_map(|entry| entry.get("uid")?.as_i64()).max();
+    let mut next = next_uid.max(given).max(past(highest));
+    for entry in entries.iter_mut() {
+        if let Value::Object(fields) = entry
+            && !fields.contains_key("uid")
+        {
+            fields.insert("uid".to_owned(), Value::from(next));
+            next = next.saturating_add(1);
+        }
+    }
+    book.insert("next_uid".to_owned(), Value::from(next));
+}
+
+impl LoreBook {
+    pub(super) fn raise_next_uid(&mut self) {
+        self.next_uid = self.next_uid.max(past(self.entries.iter().map(|entry| entry.uid).max()));
+    }
+}
+
 pub fn join_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> String {
     keys.into_iter().collect::<Vec<_>>().join(", ")
 }
@@ -100,6 +130,20 @@ impl Config {
         for books in lists {
             repoint(books, name, to);
         }
+    }
+
+    pub(super) fn number_lore_entries<'v>(
+        &self,
+        kind: Kind,
+        book: Option<&str>,
+        values: &'v Map<String, Value>,
+    ) -> Cow<'v, Map<String, Value>> {
+        if kind != Kind::LoreBook || !values.contains_key("entries") {
+            return Cow::Borrowed(values);
+        }
+        let mut values = values.clone();
+        number_entries(&mut values, book.and_then(|name| self.lore_book(name)).map_or(0, |book| book.next_uid));
+        Cow::Owned(values)
     }
 
     pub(super) fn check_lore_books(&self, kind: Kind, values: &Map<String, Value>) -> Result<()> {

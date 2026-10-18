@@ -179,15 +179,10 @@ impl<'a> Connection<'a> {
     ) -> Result<Snapshot> {
         let parity = self.runtime.providers(|state| state.parity.clone());
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
-        let snapshot = estimator.freeze_prompt_snapshot(
-            (chat, None, prompt),
-            &self.config,
-            &parity,
-            request_type,
-            source_turn,
-            replan,
-        )?;
-        Ok(snapshot)
+        let records = self.runtime.chat_records(&chat.id)?;
+        let generation = (request_type, source_turn);
+        let planned = (chat, None, prompt);
+        Ok(estimator.freeze_prompt_snapshot(planned, &self.config, &parity, generation, replan, records.as_ref())?)
     }
 
     pub fn stamp_counted(&self) {

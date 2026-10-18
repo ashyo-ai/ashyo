@@ -111,6 +111,9 @@ pub enum Trigger {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         found_in: Option<FoundIn>,
     },
+    Sticky {
+        remaining: i64,
+    },
 }
 
 fn found(key: &str, found_in: &Option<FoundIn>) -> String {
@@ -139,6 +142,8 @@ impl Trigger {
             Trigger::MatchedWithout { key, secondary, found_in } => {
                 format!("Matched {} without “{secondary}”", found(key, found_in))
             }
+            Trigger::Sticky { remaining: 1 } => "Sticky, 1 more message".to_owned(),
+            Trigger::Sticky { remaining } => format!("Sticky, {remaining} more messages"),
         }
     }
 }
@@ -162,6 +167,7 @@ pub enum GroupWin {
     Prioritized(String),
     WeightedPick(String),
     Kept { group: String, by: String },
+    Sticky(String),
 }
 
 impl GroupWin {
@@ -171,6 +177,7 @@ impl GroupWin {
             GroupWin::Prioritized(group) => format!("won group “{group}” as prioritized"),
             GroupWin::WeightedPick(group) => format!("won group “{group}” by weighted pick"),
             GroupWin::Kept { group, by } => format!("won group “{group}” as kept by group “{by}”"),
+            GroupWin::Sticky(group) => format!("won group “{group}” as sticky"),
         }
     }
 }

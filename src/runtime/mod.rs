@@ -30,7 +30,7 @@ use log::{error, info};
 use serde_json::{Map, Value};
 
 use crate::auth;
-use crate::chat::{self, Chat, HumanMessage, Message, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
+use crate::chat::{self, Chat, HumanMessage, Message, Records, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
 use crate::config::{self, Config, Kind};
 use crate::context::Transcript;
 use crate::files::{io_error, write_atomic_unique};
@@ -419,6 +419,14 @@ impl Runtime {
     fn chat_path(&self, shared: &Shared, chat: &Chat) -> PathBuf {
         let listed = shared.catalog.get(&chat.id).map(|entry| entry.path.clone());
         listed.unwrap_or_else(|| self.paths.chats_dir.join(chat::file_name(chat.time_created, &chat.id)))
+    }
+
+    pub(super) fn chat_records(&self, id: &str) -> Result<Option<Records>> {
+        let path = {
+            let shared = self.lock();
+            shared.registered_chats.get(id).map(|chat| self.chat_path(&shared, chat))
+        };
+        Ok(path.map(|path| Store::new(path).records()).transpose()?.flatten())
     }
 
     fn listed_path(&self, id: &str) -> Result<PathBuf> {

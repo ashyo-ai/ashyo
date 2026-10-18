@@ -44,9 +44,11 @@ impl Connection<'_> {
     ) -> Result<ItemizedPrompt> {
         let parity = self.runtime.providers(|state| state.parity.clone());
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
+        let records = self.runtime.chat_records(&chat.id)?;
         let planned = (&chat, draft, prompt);
+        let generation = (request_type, source_turn);
         let snapshot =
-            estimator.freeze_prompt_snapshot(planned, &self.config, &parity, request_type, source_turn, None);
+            estimator.freeze_prompt_snapshot(planned, &self.config, &parity, generation, None, records.as_ref());
         let itemized = snapshot.map(|snapshot| ItemizedPrompt::new(&snapshot, &chat, draft, &estimator));
         drop(chat);
         self.stamp_counted();

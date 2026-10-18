@@ -302,7 +302,8 @@ fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert!(!entries(&mut app)[0].enabled, "enter flips the entry's checkbox");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert_eq!(entries(&mut app)[1], LoreEntry::default(), "a new entry with the new-entry values");
+    let fresh = LoreEntry { uid: 1, ..LoreEntry::default() };
+    assert_eq!(entries(&mut app)[1], fresh, "a new entry with the new-entry values and the next uid");
     assert_eq!(board(&mut app).rows[0].label, "Entry 2", "its board open");
     assert_eq!(board(&mut app).current().unwrap().label, "Comment", "on its first field");
     assert_eq!(footer(&mut app), "enter: change, esc: back");
@@ -314,6 +315,7 @@ fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
     pick(&mut app, "Position", 0, "After character");
     write_field(&mut app, "Content", 0, "Dragons nest on the ridge.");
     let dragons = LoreEntry {
+        uid: 1,
         comment: "Dragons".to_owned(),
         keys: vec!["dragon".to_owned(), "/wyrms?/i".to_owned()],
         constant: true,

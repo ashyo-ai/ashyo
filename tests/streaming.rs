@@ -30,7 +30,8 @@ use scratch::runtime;
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, STUB_KEY, add_model_turn, add_turn, add_user_turn, brief_koboldcpp_chat, fixture,
     koboldcpp_chat, live_chat, logged_in_codex_chat, loopback_openrouter_config, populate, rain_trigger, roll_rain,
-    set_connection, stage, stage_context, stage_instruct, stage_rain_book, stub_openrouter_chat, wait_refreshed,
+    set_connection, stage, stage_context, stage_instruct, stage_rain_book, stage_rows, stub_openrouter_chat,
+    wait_refreshed,
 };
 use transcript::{populate_long_transcript, populate_standard_transcript};
 use uuid::Uuid;
@@ -405,6 +406,29 @@ fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_wind
     let sent = itemize(&runtime, &id, tail_model_message(&runtime, &id).id).prompt.unwrap().snapshot;
     assert!(sent.id != preview.prompt.snapshot.id && sent.budget.is_some(), "planned again within the window");
     assert_eq!(rain_trigger(&sent), "Constant, rolled 7 of 30%", "keeping the preview's lore rolls");
+}
+
+#[test]
+fn a_reopened_chat_reads_its_lore_periods_from_the_file_for_previews_and_sends() {
+    let runtime = runtime("lore-timed-reopen");
+    stage(&runtime, json!({}));
+    stage_rows(&runtime, json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
+    let dragon = json!([{"keys": ["dragon"], "sticky": 4, "content": "A dragon circles."}]);
+    runtime.save_library_object(Kind::LoreBook, None, "World", &map(json!({"entries": dragon}))).unwrap();
+    let books = map(json!({"lore_books": ["World"]}));
+    runtime.save_library_object(Kind::Character, Some("Assistant"), "Assistant", &books).unwrap();
+    let (port, _requests) = koboldcpp_tokens(&["OK."]);
+    let id = brief_koboldcpp_chat(&runtime, port);
+    assert!(matches!(outcome(&send(&runtime, &id, "A dragon lands.")), StreamEvent::Finished { .. }));
+    runtime.close_chat(&id).unwrap();
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    runtime.open_chat(&id).unwrap();
+    let sticky = "Sticky, 2 more messages";
+    let preview = runtime.inspect_chat_send(&id, "Hello.").unwrap();
+    assert_eq!(rain_trigger(&preview.prompt.snapshot), sticky, "the preview");
+    assert!(matches!(outcome(&send(&runtime, &id, "Hello.")), StreamEvent::Finished { .. }));
+    let sent = itemize(&runtime, &id, tail_model_message(&runtime, &id).id).prompt.unwrap().snapshot;
+    assert_eq!(rain_trigger(&sent), sticky, "the send");
 }
 
 #[test]

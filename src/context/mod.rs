@@ -11,6 +11,7 @@ mod planner;
 mod record;
 mod snapshot;
 mod store;
+mod timed;
 
 pub use budget::{
     Budget, BudgetRow, COLD_START_ESTIMATOR_MARGIN, ParityDeltas, ParityKey, PromptBudget, build_prompt_budget,
@@ -33,5 +34,7 @@ pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_
 pub use kind::{Category, Eviction, Group, GroupChild, Numbers, Origin, Presentation, collect_context_item_groups};
 pub use lore::{LoreBudget, LoreReport, LoreRolls, SkipReason, SkippedEntry};
 pub(crate) use record::decode_context_record;
+pub use record::read_timed_effects;
 pub use snapshot::{Plan, Replan, RequestType, Snapshot};
 pub use store::{hash_context_content, stamped_content_tokens};
+pub use timed::{TimedEffect, TimedEffects};
