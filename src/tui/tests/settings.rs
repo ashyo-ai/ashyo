@@ -738,6 +738,36 @@ fn a_compatible_model_picker_takes_a_typed_id_and_notes_a_failed_listing() {
 }
 
 #[test]
+fn a_loaded_model_row_heads_both_model_lists_and_empties_the_model() {
+    let (mut app, _events) = start("settings-loaded-model");
+    let port = serve(200, r#"{"data":[{"id":"first.gguf"}]}"#.to_owned());
+    let id = new_chat(&mut app);
+    let connection = json!({"address": "127.0.0.1", "port": port, "model": "first.gguf"});
+    let patch = settings_patch!(
+        connection_provider: Some(Some(llamacpp::KEY)),
+        connection_overrides: connection.as_object().unwrap().clone(),
+    );
+    app.runtime.update_chat_settings(&id, &patch).unwrap();
+    app.refresh();
+    ctrl(&mut app, 'p');
+    let rows: Vec<String> = dock_rows(&mut app).iter().map(|row| row.trim_end().to_owned()).collect();
+    assert_eq!(rows, ["❯ Loaded model", "  first.gguf •"]);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(shown_chat(&app).status.model, None);
+    open_settings(&mut app, Category::Connection);
+    select_row(&mut app, "Model", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["Loaded model •", "first.gguf"]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Model", 0).0, "first.gguf");
+    select_row(&mut app, "Model", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["Loaded model", "first.gguf •"]);
+    press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Model", 0).0, "None");
+}
+
+#[test]
 fn a_switch_over_unsaved_changes_asks_in_a_popup() {
     let (mut app, _events) = start("settings-switch");
     app.runtime.save_library_object(Kind::SystemPrompt, None, "Terse", &Map::new()).unwrap();

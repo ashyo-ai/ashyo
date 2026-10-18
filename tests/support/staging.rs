@@ -9,7 +9,7 @@ use std::time::Duration;
 use ashyo::chat::{Chat, Message};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{LoreRolls, Snapshot};
-use ashyo::provider::{codex, koboldcpp, openai_compatible, openrouter};
+use ashyo::provider::{codex, koboldcpp, llamacpp, openai_compatible, openrouter};
 use ashyo::runtime::{Runtime, StreamEvent};
 use ashyo::settings_patch;
 use serde_json::{Value, json};
@@ -126,6 +126,11 @@ pub fn koboldcpp_chat(runtime: &Runtime, port: u16, system_prompt: Option<&str>)
 pub fn brief_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
     let connection = json!({"address": "127.0.0.1", "port": port, "context_size": 8192});
     open_chat(runtime, koboldcpp::KEY, Some("Be brief."), connection)
+}
+
+pub fn llamacpp_chat(runtime: &Runtime, port: u16, connection: Value) -> String {
+    let connection = merged(json!({"address": "127.0.0.1", "port": port}), connection);
+    open_chat(runtime, llamacpp::KEY, Some("Be brief."), connection)
 }
 
 pub fn openrouter_chat(runtime: &Runtime, model: &str, system_prompt: Option<&str>, connection: Value) -> String {

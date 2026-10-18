@@ -16,7 +16,7 @@ use ashyo::context::{
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, OutletFeed, Role};
 use ashyo::provider::ModelProvider;
-use ashyo::provider::{codex, koboldcpp, openai_compatible, openrouter};
+use ashyo::provider::{codex, koboldcpp, llamacpp, openai_compatible, openrouter};
 use ashyo::runtime::{Answer, Error, Paths, Preview, Previewed, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Request, Status, TransportStatus};

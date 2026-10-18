@@ -4,15 +4,15 @@ use log::warn;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, CredentialState, ProviderKey, endpoint, key_credential_state, non_empty, parse_answer,
-    render_text_completions_prompt, request_samplers, value,
+    Adapter, CredentialState, ProviderKey, count_instruct_envelope, count_instruct_item, count_reply, endpoint,
+    key_credential_state, non_empty, parse_answer, render_text_completions_prompt, request_samplers, value,
 };
 use crate::chat::ModelMessage;
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
-use crate::context::{COLD_START_ESTIMATOR_MARGIN, Method, Snapshot, hash_context_content};
-use crate::prompt::{Candidate, CandidateKind, Inputs};
+use crate::context::{COLD_START_ESTIMATOR_MARGIN, Method, Snapshot};
+use crate::prompt::{Candidate, Inputs};
 use crate::report::Chain;
-use crate::runtime::{Connection, Result, Runtime, counted, learned, stored_count};
+use crate::runtime::{Connection, Result, Runtime, counted, learned};
 
 pub const KEY: ProviderKey = ProviderKey("koboldcpp");
 
@@ -61,12 +61,6 @@ const SAMPLERS: &[(&str, &str)] = &[
     ("xtc_threshold", "xtc_threshold"),
 ];
 
-#[derive(Default)]
-struct Counts {
-    offsets: HashMap<String, i64>,
-    fragments: HashMap<(String, String), i64>,
-}
-
 pub struct Koboldcpp;
 
 fn parse_error(json: &Value) -> String {
@@ -114,31 +108,15 @@ fn token_count(connection: &Connection, text: &str) -> Result<Option<i64>> {
 
 fn count_offset(connection: &Connection, url: &str) -> Result<Option<i64>> {
     let runtime = connection.runtime;
-    let kept = runtime.provider_state(KEY, |counts: &mut Counts| counts.offsets.get(url).copied());
+    let kept = runtime.provider_state(KEY, |offsets: &mut HashMap<String, i64>| offsets.get(url).copied());
     if let Some(offset) = kept {
         return Ok(Some(offset));
     }
     let probe = token_count(connection, "")?;
     if let Some(offset) = probe {
-        runtime.provider_state(KEY, |counts: &mut Counts| counts.offsets.insert(url.to_owned(), offset));
+        runtime.provider_state(KEY, |offsets: &mut HashMap<String, i64>| offsets.insert(url.to_owned(), offset));
     }
     Ok(probe)
-}
-
-fn count_fragment_tokens(connection: &Connection, text: &str) -> Option<i64> {
-    if text.is_empty() {
-        return Some(0);
-    }
-    let url = connection.url(EndpointIntent::TokenCount).ok()??;
-    let key = (url, hash_context_content(text));
-    let runtime = connection.runtime;
-    let kept = runtime.provider_state(KEY, |counts: &mut Counts| counts.fragments.get(&key).copied());
-    if let Some(count) = kept {
-        return Some(count);
-    }
-    let count = Koboldcpp.count_content_tokens(connection, text)?;
-    runtime.provider_state(KEY, |counts: &mut Counts| counts.fragments.insert(key, count));
-    Some(count)
 }
 
 impl Adapter for Koboldcpp {
@@ -229,24 +207,11 @@ impl Adapter for Koboldcpp {
     }
 
     fn count_item(&self, connection: &Connection, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
-        let instruct = inputs.instruct.as_ref()?;
-        let item = &items[index];
-        if item.kind == CandidateKind::ChatMessage {
-            let content = match item.rewritten() {
-                true => count_fragment_tokens(connection, &item.content)?,
-                false => connection.resolve_content_tokens(item)?,
-            };
-            Some(content + self.count_envelope(connection, inputs, item)?)
-        } else if item.is_context_row() {
-            count_fragment_tokens(connection, &inputs.render_context_row_item(items, index)?)
-        } else {
-            count_fragment_tokens(connection, &instruct.render_message(inputs, item))
-        }
+        count_instruct_item(connection, inputs, items, index)
     }
 
     fn count_envelope(&self, connection: &Connection, inputs: &Inputs, item: &Candidate) -> Option<i64> {
-        let (prefix, suffix) = inputs.instruct.as_ref()?.render_message_parts(inputs, item);
-        Some(count_fragment_tokens(connection, &prefix)? + count_fragment_tokens(connection, &suffix)?)
+        count_instruct_envelope(connection, inputs, item)
     }
 
     fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {
@@ -273,13 +238,6 @@ impl Adapter for Koboldcpp {
         _reasoning_tokens_base: u32,
         _snapshot: &Snapshot,
     ) -> Result<()> {
-        let count = |text: &str| -> Result<u32> { Ok(stored_count(token_count(connection, text)?.unwrap_or(0))) };
-        if !message.content.is_empty() {
-            message.completion_tokens = count(&message.content)?;
-        }
-        if !message.reasoning.is_empty() {
-            message.reasoning_tokens = count(&message.reasoning)?;
-        }
-        Ok(())
+        count_reply(message, |text| token_count(connection, text))
     }
 }

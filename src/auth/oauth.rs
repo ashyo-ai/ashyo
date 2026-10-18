@@ -116,7 +116,7 @@ pub fn open_browser(url: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn form(pairs: &[(&str, &str)]) -> String {
+pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
     (pairs.iter())
         .map(|(key, value)| {
             let key = utf8_percent_encode(key, FORM);

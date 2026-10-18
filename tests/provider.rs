@@ -12,7 +12,8 @@ use ashyo::context::{
 };
 use ashyo::provider::openrouter::{self, ModelSlugs, canonicalize_model_name, decode_model_list};
 use ashyo::provider::{
-    ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, openai_compatible, render_proxy_prompt,
+    ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, llamacpp, openai_compatible,
+    render_proxy_prompt,
 };
 use ashyo::runtime::{Connection, Error as RuntimeError, Runtime};
 use ashyo::settings_patch;
@@ -37,9 +38,9 @@ use port::closed_port;
 use scratch::{files, runtime};
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, codex_chat, compatible_chat, fixture,
-    golden, koboldcpp_chat, live_chat, loopback_openrouter_config, openrouter_chat, populate, rain_trigger, roll_rain,
-    set_connection, stage, stage_account, stage_instruct, stage_rain_book, stage_rows, stage_stub_account,
-    stub_openrouter_chat, test_model_chat,
+    golden, koboldcpp_chat, live_chat, llamacpp_chat, loopback_openrouter_config, openrouter_chat, populate,
+    rain_trigger, roll_rain, set_connection, stage, stage_account, stage_instruct, stage_rain_book, stage_rows,
+    stage_stub_account, stub_openrouter_chat, test_model_chat,
 };
 use transcript::{
     SYSTEM_PROMPT, populate_greeting_first_transcript, populate_long_transcript, populate_past_participant_transcript,
@@ -1331,7 +1332,7 @@ fn a_provider_without_canonicalization_selects_no_vocabulary() {
 #[test]
 fn the_registry_lists_each_provider_once_with_what_it_needs() {
     let keys: Vec<ProviderKey> = ProviderKey::all().collect();
-    assert_eq!(keys, [koboldcpp::KEY, codex::KEY, openai_compatible::KEY, openrouter::KEY]);
+    assert_eq!(keys, [koboldcpp::KEY, llamacpp::KEY, codex::KEY, openai_compatible::KEY, openrouter::KEY]);
     assert_eq!(ADAPTERS.len(), keys.len());
     let unique: HashSet<ProviderKey> = keys.iter().copied().collect();
     assert_eq!(unique.len(), keys.len());
@@ -1368,6 +1369,7 @@ fn a_provider_key_is_its_registered_name() {
         assert_eq!(read, key);
     }
     assert_eq!(serde_json::to_value(koboldcpp::KEY).unwrap(), json!("koboldcpp"));
+    assert_eq!(serde_json::to_value(llamacpp::KEY).unwrap(), json!("llamacpp"));
     assert_eq!(serde_json::to_value(openrouter::KEY).unwrap(), json!("openrouter"));
     assert_eq!(serde_json::to_value(codex::KEY).unwrap(), json!("openai-codex"));
     assert_eq!(serde_json::to_value(openai_compatible::KEY).unwrap(), json!("openai-compatible"));
@@ -1950,4 +1952,85 @@ fn openai_compatible_counts_a_text_prompt_whole_and_calibrates_only_from_chat_re
     set_connection(&runtime, &id, json!({"protocol": "chat_completions"}));
     let overhead = runtime.connection(&id).unwrap().estimate_overhead(&freeze(&runtime, &id));
     assert_eq!(overhead, None, "a text reply taught the chat calibration nothing");
+}
+
+fn llama_server(path: &str, body: &str) -> (u16, String) {
+    let answer = match path {
+        "/tokenize" => {
+            let body = decode(body);
+            let count = body["content"].as_str().unwrap().chars().count() + usize::from(body["add_special"] == true);
+            json!({"tokens": vec![1; count]})
+        }
+        "/props" => json!({"default_generation_settings": {"n_ctx": 8192}, "n_ctx": 16384}),
+        "/props?model=org%2Fsecond.gguf" => json!({"n_ctx": 4096}),
+        "/v1/models" => json!({"data": [{"id": "first.gguf"}, {"id": "org/second.gguf"}]}),
+        _ => return (200, "data: [DONE]\n\n".to_owned()),
+    };
+    (200, answer.to_string())
+}
+
+#[test]
+fn llamacpp_sends_the_compatible_text_golden() {
+    let runtime = runtime("golden-llamacpp");
+    stage(&runtime, json!({}));
+    let id = llamacpp_chat(&runtime, closed_port(), json!({"model": "local-model"}));
+    populate(&runtime, &id, populate_standard_transcript);
+    assert_eq!(encode(&runtime, &id), golden("29_openai_compatible_text_baseline_send"));
+}
+
+#[test]
+fn llamacpp_counts_through_tokenize_adding_special_tokens_only_to_the_whole_prompt() {
+    let runtime = runtime("counts-llamacpp");
+    stage(&runtime, json!({}));
+    let (port, requests) = serve(llama_server);
+    let id = llamacpp_chat(&runtime, port, json!({"context_size": 8192}));
+    add_user_turn(&runtime, &id, "Hello there.");
+    let snapshot = freeze(&runtime, &id);
+    let chars = |text: &str| text.chars().count() as i64;
+    let counted = |count| Estimate::measured(count, Method::TokenCount);
+    let prompt = "Be brief.\n\nUser:\nHello there.\n\nAssistant:\n";
+    assert_eq!(snapshot.measured_count, Some(counted(chars(prompt) + 1)));
+    assert_eq!(snapshot.budget.unwrap().margin, 0);
+    let sent = || -> Vec<(String, Value, Value)> {
+        (received(&requests).into_iter())
+            .map(|(path, body)| {
+                assert_eq!(path, "/tokenize");
+                let body = decode(&body);
+                (body["content"].as_str().unwrap().to_owned(), body["add_special"].clone(), body["model"].clone())
+            })
+            .collect()
+    };
+    let asked = |texts: &[&str], model: Value| -> Vec<(String, Value, Value)> {
+        texts.iter().map(|&text| (text.to_owned(), json!(text == prompt), model.clone())).collect()
+    };
+    assert_eq!(sent(), asked(&["Be brief.", "Hello there.", "User:\n", "\n\n", prompt], Value::Null));
+    set_connection(&runtime, &id, json!({"model": "org/second.gguf"}));
+    freeze(&runtime, &id);
+    let named = asked(&["Be brief.", "User:\n", "\n\n", prompt], json!("org/second.gguf"));
+    assert_eq!(sent(), named, "the fragments counted again for the named model");
+    let mut message = ModelMessage::new(&runtime.open_chat(&id).unwrap(), &Config::default());
+    (message.content, message.reasoning) = (Arc::new("Hi.".into()), Arc::new("Greet.".into()));
+    finalize(&runtime.connection(&id).unwrap(), &mut message, 0, &snapshot);
+    assert_eq!((message.completion_tokens, message.reasoning_tokens), (3, 6));
+}
+
+#[test]
+fn llamacpp_reads_its_window_from_props_and_names_the_loaded_or_named_model() {
+    let runtime = runtime("llamacpp-server");
+    stage(&runtime, json!({}));
+    let (port, requests) = serve(llama_server);
+    let id = llamacpp_chat(&runtime, port, json!({}));
+    runtime.test_chat_connection(&id).unwrap();
+    let config = runtime.config();
+    let size = runtime.open_chat(&id).unwrap().setting(&config, Kind::Connection, "context_size").unwrap();
+    assert_eq!(size.value, json!(8192), "refreshed once connected");
+    let adapter = llamacpp::KEY.adapter();
+    let connection = runtime.connection(&id).unwrap();
+    assert_eq!(adapter.provider_model(&connection).unwrap().as_deref(), Some("first.gguf"));
+    set_connection(&runtime, &id, json!({"model": "org/second.gguf"}));
+    let connection = runtime.connection(&id).unwrap();
+    assert_eq!(connection.max_context_size(), Some(4096));
+    assert_eq!(adapter.provider_model(&connection).unwrap().as_deref(), Some("org/second.gguf"));
+    let paths: Vec<String> = received(&requests).into_iter().map(|(path, _)| path).collect();
+    assert_eq!(paths, ["/v1/completions", "/props", "/v1/models", "/props?model=org%2Fsecond.gguf"]);
 }

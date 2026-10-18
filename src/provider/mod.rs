@@ -1,6 +1,7 @@
 pub mod codex;
 mod fragments;
 pub mod koboldcpp;
+pub mod llamacpp;
 pub mod openai_compatible;
 pub mod openrouter;
 
@@ -14,16 +15,22 @@ use crate::auth::Method as LoginMethod;
 use crate::chat::{self, Chat, ModelMessage};
 use crate::config::{Config, EndpointIntent, Protocol, Provider, ProviderEndpoint, request_sampler_value};
 use crate::context::{
-    COLD_START_ESTIMATOR_MARGIN, Estimate, Fit, Method, Overhead, Ratio, Snapshot, sum_tokenized_context_items,
+    COLD_START_ESTIMATOR_MARGIN, Estimate, Fit, Method, Overhead, Ratio, Snapshot, hash_context_content,
+    sum_tokenized_context_items,
 };
 use crate::json::{non_empty, value};
-use crate::prompt::{Candidate, Inputs, Role};
-use crate::runtime::{self, Connection, Notify, Runtime, counted, learned};
+use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
+use crate::runtime::{self, Connection, Notify, Runtime, counted, learned, stored_count};
 use crate::tokenizer::find_canonical_vocabulary;
 use crate::transport::{self, Event};
 
-pub static ADAPTERS: &[&dyn Adapter] =
-    &[&koboldcpp::Koboldcpp, &codex::Codex, &openai_compatible::OpenaiCompatible, &openrouter::Openrouter];
+pub static ADAPTERS: &[&dyn Adapter] = &[
+    &koboldcpp::Koboldcpp,
+    &llamacpp::Llamacpp,
+    &codex::Codex,
+    &openai_compatible::OpenaiCompatible,
+    &openrouter::Openrouter,
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProviderKey(&'static str);
@@ -122,6 +129,10 @@ pub trait Adapter: Sync {
     }
 
     fn takes_typed_model(&self) -> bool {
+        false
+    }
+
+    fn offers_loaded_model(&self) -> bool {
         false
     }
 
@@ -285,6 +296,56 @@ pub(crate) fn render_text_completions_prompt(snapshot: &Snapshot) -> String {
         .inputs
         .render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type)
         .unwrap_or_default()
+}
+
+fn count_fragment_tokens(connection: &Connection, text: &str) -> Option<i64> {
+    if text.is_empty() {
+        return Some(0);
+    }
+    let url = connection.url(EndpointIntent::TokenCount).ok()??;
+    let key = (url, connection.model(), hash_context_content(text));
+    let runtime = connection.runtime;
+    if let Some(count) = runtime.providers(|state| state.fragment_counts.get(&key).copied()) {
+        return Some(count);
+    }
+    let count = connection.adapter().count_content_tokens(connection, text)?;
+    runtime.providers(|state| state.fragment_counts.insert(key, count));
+    Some(count)
+}
+
+fn count_instruct_item(connection: &Connection, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
+    let instruct = inputs.instruct.as_ref()?;
+    let item = &items[index];
+    if item.kind == CandidateKind::ChatMessage {
+        let content = match item.rewritten() {
+            true => count_fragment_tokens(connection, &item.content)?,
+            false => connection.resolve_content_tokens(item)?,
+        };
+        Some(content + count_instruct_envelope(connection, inputs, item)?)
+    } else if item.is_context_row() {
+        count_fragment_tokens(connection, &inputs.render_context_row_item(items, index)?)
+    } else {
+        count_fragment_tokens(connection, &instruct.render_message(inputs, item))
+    }
+}
+
+fn count_instruct_envelope(connection: &Connection, inputs: &Inputs, item: &Candidate) -> Option<i64> {
+    let (prefix, suffix) = inputs.instruct.as_ref()?.render_message_parts(inputs, item);
+    Some(count_fragment_tokens(connection, &prefix)? + count_fragment_tokens(connection, &suffix)?)
+}
+
+fn count_reply(
+    message: &mut ModelMessage,
+    count: impl Fn(&str) -> runtime::Result<Option<i64>>,
+) -> runtime::Result<()> {
+    let count = |text: &str| -> runtime::Result<u32> { Ok(stored_count(count(text)?.unwrap_or(0))) };
+    if !message.content.is_empty() {
+        message.completion_tokens = count(&message.content)?;
+    }
+    if !message.reasoning.is_empty() {
+        message.reasoning_tokens = count(&message.reasoning)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn select_tokenizer_vocabulary(

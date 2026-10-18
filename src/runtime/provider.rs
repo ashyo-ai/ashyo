@@ -23,11 +23,14 @@ use super::{Error, Result, Runtime};
 
 const CONNECTION_TEST_MESSAGE: &str = "Reply with OK.";
 
+const LOADED_MODEL: &str = "Loaded model";
+
 #[derive(Default)]
 pub(crate) struct ProviderState {
     pub(crate) parity: ParityDeltas,
     pub(crate) calibration: Calibration,
     pub(crate) model_provider_names: HashMap<String, String>,
+    pub(crate) fragment_counts: HashMap<(String, Option<String>, String), i64>,
     slots: HashMap<ProviderKey, Box<dyn Any + Send>>,
 }
 
@@ -282,7 +285,12 @@ impl<'a> Connection<'a> {
         let unavailable = Error::ModelPickerUnavailable(self.key);
         let url = self.url(EndpointIntent::ModelList)?.ok_or(unavailable)?;
         let body = self.http_get(&url, "Model listing failed.")?;
-        Ok(self.adapter().decode_model_list(self.runtime, &body))
+        let loaded = (self.adapter().offers_loaded_model()).then(|| Model {
+            id: String::new(),
+            name: LOADED_MODEL.to_owned(),
+            context_length: None,
+        });
+        Ok(loaded.into_iter().chain(self.adapter().decode_model_list(self.runtime, &body)).collect())
     }
 
     pub(crate) fn resolve_content_tokens(&self, item: &Candidate) -> Option<i64> {

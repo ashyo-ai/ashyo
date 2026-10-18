@@ -84,7 +84,7 @@ impl Dock {
             .filter(|model| model.id.to_lowercase().contains(&filter) || model.name.to_lowercase().contains(&filter))
             .take(MODEL_ROWS)
             .map(|model| {
-                let mark = if current.as_ref() == Some(&model.id) { CURRENT_MODEL } else { "" };
+                let mark = if current.as_deref().unwrap_or_default() == model.id { CURRENT_MODEL } else { "" };
                 Row {
                     value: model.id.clone(),
                     label: format!("{}{mark}", model.name),
