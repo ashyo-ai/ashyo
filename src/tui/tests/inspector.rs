@@ -139,6 +139,9 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert_shows(&mut app, "  Be kind.");
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
     assert_shows(&mut app, "Lore book “World” · Eviction: On overflow · Matched “rain”, rolled 23 of 30%");
+    let narrow = draw(&mut app, 80, 50);
+    let trigger = row_of(&narrow, "  Lore book “World” · Eviction: On overflow · Matched");
+    assert_eq!(row_of(&narrow, "  “rain”, rolled 23 of 30%"), trigger + 1, "the trigger line wraps");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Prompt, "esc: close".to_owned()));
     assert_shows(&mut app, "the prompt");

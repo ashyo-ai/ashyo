@@ -444,16 +444,12 @@ impl Itemization {
             }
             lines.push(header);
             if open {
-                let presentation = &item.presentation;
-                lines.push(Line::styled(
-                    format!(
-                        "  {} · {} · {}",
-                        item.origin(),
-                        presentation.eviction.label(),
-                        item.candidate.provenance.trigger_label(),
-                    ),
-                    fg(P.muted),
-                ));
+                let eviction = item.presentation.eviction.label();
+                let provenance =
+                    format!("{} · {eviction} · {}", item.origin(), item.candidate.provenance.trigger_label());
+                for line in wrap(&provenance, width.saturating_sub(2)) {
+                    lines.push(Line::styled(format!("  {line}"), fg(P.muted)));
+                }
                 for line in wrap(content, width.saturating_sub(2)) {
                     lines.push(Line::raw(format!("  {line}")));
                 }
