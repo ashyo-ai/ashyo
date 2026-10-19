@@ -527,6 +527,7 @@ pub struct Board {
     follow: bool,
     pub mode: Mode,
     pub refusal: Option<String>,
+    pub notice: Option<&'static str>,
     landing: Option<usize>,
 }
 
@@ -655,6 +656,7 @@ impl Board {
             follow: true,
             mode: Mode::Rows,
             refusal: None,
+            notice: None,
             landing: None,
         };
         this.rebuild();

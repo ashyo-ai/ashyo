@@ -203,6 +203,13 @@ impl Surface {
         }
     }
 
+    pub fn notice(&self) -> Option<&'static str> {
+        match self {
+            Surface::Board(board) => board.notice,
+            _ => None,
+        }
+    }
+
     pub fn scheme(&self) -> Option<ColorScheme> {
         match self {
             Surface::Board(board) => board.previewed_scheme(),

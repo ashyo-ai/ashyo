@@ -54,6 +54,8 @@ pub const CREDENTIAL: &str = "Credential";
 
 pub const NO_ACCOUNT: &str = "No account is chosen; choose or add one to hold a credential.";
 
+pub const FIRST_RUN: &str = "Set up a connection to start chatting.";
+
 pub const CARD_INSERTS_SYSTEM_PROMPT: &str =
     "The character's card supplies the system prompt; this one is used only where the card writes {{original}}.";
 
@@ -174,6 +176,14 @@ impl Board {
             login: None,
             logging_out: None,
         }))
+    }
+
+    pub fn first_run(runtime: &Runtime) -> runtime::Result<Self> {
+        let mut board = Board::settings(runtime, None)?;
+        let connection = CATEGORIES.iter().position(|&category| category == Category::Connection);
+        board.highlight(connection.expect("Settings has a Connection tab"));
+        board.notice = Some(FIRST_RUN);
+        Ok(board)
     }
 }
 

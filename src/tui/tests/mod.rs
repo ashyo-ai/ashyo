@@ -57,7 +57,8 @@ use super::popup::Popup;
 use super::scroll::MARKER_WIDTH;
 use super::session::Session;
 use super::settings::{
-    CARD_INSERTS_SYSTEM_PROMPT, CARD_REPLACES_SYSTEM_PROMPT, CATEGORIES, Category, Login, NO_ACCOUNT, Settings,
+    CARD_INSERTS_SYSTEM_PROMPT, CARD_REPLACES_SYSTEM_PROMPT, CATEGORIES, Category, FIRST_RUN, Login, NO_ACCOUNT,
+    Settings,
 };
 use super::surface::Surface;
 use super::terminal;
@@ -79,7 +80,7 @@ fn config() -> Value {
     })
 }
 
-fn runtime_with(name: &str, config: Value) -> Arc<Runtime> {
+fn runtime_with(name: &str, config: impl Into<Option<Value>>) -> Arc<Runtime> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp").join("tui").join(name);
     let _ = fs::remove_dir_all(&root);
     let paths = Paths {
@@ -88,8 +89,10 @@ fn runtime_with(name: &str, config: Value) -> Arc<Runtime> {
         credentials_file: root.join("auth.json"),
         shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
     };
-    fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-    fs::write(&paths.config_file, config.to_string()).unwrap();
+    if let Some(config) = config.into() {
+        fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+        fs::write(&paths.config_file, config.to_string()).unwrap();
+    }
     Arc::new(port::offline(Runtime::prepare(paths).unwrap()))
 }
 

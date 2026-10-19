@@ -225,6 +225,7 @@ pub struct Runtime {
     agent: ureq::Agent,
     vocabularies: Arc<Vocabularies>,
     folder_locks: Arc<[File]>,
+    first_run: bool,
 }
 
 fn folder(path: &Path) -> &Path {
@@ -305,6 +306,7 @@ impl Runtime {
         create_dir(folder(&paths.config_file))?;
         create_dir(&paths.chats_dir)?;
         let folder_locks = lock_folders([folder(&paths.config_file), folder(&paths.chats_dir)])?;
+        let first_run = !paths.config_file.exists();
         let config = Config::load(&paths.config_file)?;
         let auth = Arc::new(auth::Store::new(paths.credentials_file.clone()));
         let catalog = catalog::scan(&paths.chats_dir, |_| None)?;
@@ -353,6 +355,7 @@ impl Runtime {
             agent: crate::transport::agent(),
             vocabularies,
             folder_locks,
+            first_run,
         })
     }
 
@@ -382,6 +385,10 @@ impl Runtime {
 
     pub fn config(&self) -> Config {
         self.lock().config.clone()
+    }
+
+    pub fn first_run(&self) -> bool {
+        self.first_run
     }
 
     pub fn set_provider(&self, provider: config::Provider) {
@@ -1068,6 +1075,7 @@ impl Runtime {
             agent: self.agent.clone(),
             vocabularies: Arc::clone(&self.vocabularies),
             folder_locks: Arc::clone(&self.folder_locks),
+            first_run: self.first_run,
         }
     }
 

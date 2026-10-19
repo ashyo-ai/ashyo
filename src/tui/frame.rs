@@ -234,11 +234,13 @@ impl App {
     }
 
     pub fn aside(&self) -> Option<Line<'static>> {
-        let (text, color) = match (&self.refusal, &self.notice) {
-            (Some(refusal), _) => (refusal.clone(), P.error),
-            (None, Some(Report::Failure(message))) => (message.clone(), P.error),
-            (None, Some(Report::Notice(message))) => (message.clone(), P.muted),
-            (None, None) => {
+        let resting = self.boxes.iter().find_map(Surface::notice);
+        let (text, color) = match (&self.refusal, &self.notice, resting) {
+            (Some(refusal), ..) => (refusal.clone(), P.error),
+            (None, Some(Report::Failure(message)), _) => (message.clone(), P.error),
+            (None, Some(Report::Notice(message)), _) => (message.clone(), P.muted),
+            (None, None, Some(notice)) => (notice.to_owned(), P.muted),
+            (None, None, None) => {
                 let chat = self.chat()?;
                 let count = |turns: usize| status::count(turns as i64);
                 match (chat.failure_notice(), chat.loading) {

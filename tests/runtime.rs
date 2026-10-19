@@ -101,6 +101,7 @@ fn prepare_creates_the_directories_and_loads_defaults() {
     assert!(!paths.config_file.exists());
     assert_eq!(runtime.config(), Config::default());
     assert!(runtime.list_chats().is_empty());
+    assert!(runtime.first_run(), "no config file");
 }
 
 #[test]

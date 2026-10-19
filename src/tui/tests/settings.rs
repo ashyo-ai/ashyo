@@ -54,6 +54,22 @@ fn a_number_steps_on_its_grid_within_its_limits() {
 }
 
 #[test]
+fn a_first_start_opens_the_connection_settings_over_the_picker() {
+    let (mut app, _events) = launch_on(runtime_with("first-run", None));
+    assert!(matches!(app.boxes[..], [Surface::Picker(_), Surface::Board(_)]), "Settings over the picker");
+    assert_eq!(settings_category(&mut app), Category::Connection);
+    assert_eq!(settings(&mut app).chat_id, None, "the defaults for new chats");
+    assert_shows(&mut app, FIRST_RUN);
+    app.report(Report::Notice("Saved.".to_owned()));
+    assert_hides(&mut app, FIRST_RUN);
+    press(&mut app, &[KeyCode::Right]);
+    assert_shows(&mut app, FIRST_RUN);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(matches!(app.boxes[..], [Surface::Picker(_)]), "esc closes Settings onto the picker");
+    assert_hides(&mut app, FIRST_RUN);
+}
+
+#[test]
 fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     let (mut app, _events) = start("settings-box");
     let id = new_chat(&mut app);

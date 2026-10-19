@@ -437,6 +437,12 @@ impl App {
             Err(e) => app.history_failure(e),
         }
         app.open_picker();
+        if app.runtime.first_run() {
+            match Board::first_run(&app.runtime) {
+                Ok(settings) => app.open_box(Surface::Board(Box::new(settings))),
+                Err(e) => app.fail(e.into()),
+            }
+        }
         app
     }
 
