@@ -508,11 +508,6 @@ impl App {
         self.shown.iter().chain(&self.parked).chain(&self.temporary).map(|session| &session.chat)
     }
 
-    #[cfg(test)]
-    pub fn open_chats_named(&self, id: &str) -> usize {
-        self.open_chats().filter(|chat| chat.id == id).count()
-    }
-
     fn open_session_mut(&mut self, id: &str) -> Option<&mut Session> {
         let mut sessions = self.shown.iter_mut().chain(&mut self.parked).chain(&mut self.temporary);
         sessions.find(|session| session.chat.id == id)

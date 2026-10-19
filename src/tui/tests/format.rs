@@ -414,9 +414,7 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
 #[test]
 fn a_rendering_is_cached_until_its_inputs_change() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
-    add_model_turn(&app, &id, "One.\n\nTwo.", "*Thinks.*");
-    open_chat(&mut app, &id);
+    chat_of(&mut app, &[Model("One.\n\nTwo.", "*Thinks.*")]);
     shown_chat_mut(&mut app).open = Some(true);
     let drawn = |app: &mut App| {
         blocks_rendered(|| {
@@ -449,12 +447,10 @@ fn an_appearance_change_renders_the_transcript_and_its_cards_again() {
     assert_shows(&mut app, "  A link (https://example.com).");
     open_settings(&mut app, Category::Appearance);
     for label in ["Show message indices", "Show message token count", "Show message duration", "Render markdown"] {
-        select_row(&mut app, label, 0);
-        press(&mut app, &[KeyCode::Enter]);
+        open_row(&mut app, label);
     }
     pick(&mut app, "Message timing", 0, "Under header");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty());
+    esc_closes(&mut app);
     assert_shows(&mut app, &format!("{name} · {time} · koboldcpp · m · 20t · 2.00s"));
     assert_hides(&mut app, "#1 ");
     assert_shows(&mut app, "  Token rate: 10.0 t/s");
@@ -928,11 +924,7 @@ fn a_delta_rewraps_only_the_rows_it_changed_into_the_rows_a_full_wrap_gives() {
 fn a_send_that_streamed_reasoning_and_then_failed_expands_the_last_reasoning_kept() {
     let (mut app, _events) = start();
     app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
-    let id = app.runtime.create_chat(None);
-    add_user_turn(&app, &id, "First.");
-    add_model_turn(&app, &id, "Answered.", "Kept thought.");
-    add_user_turn(&app, &id, "Second.");
-    open_chat(&mut app, &id);
+    let id = chat_of(&mut app, &[User("First."), Model("Answered.", "Kept thought."), User("Second.")]);
     let elsewhere = app.runtime.create_chat(None);
     let reply = add_model_turn(&app, &elsewhere, "", "");
     set_live(&mut app, Generate::Send(String::new()));

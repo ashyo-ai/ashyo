@@ -103,8 +103,7 @@ fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list()
             "picker" => ctrl(&mut app, 's'),
             _ => {
                 open_settings(&mut app, Category::Connection);
-                select_row(&mut app, "Model", 0);
-                press(&mut app, &[KeyCode::Enter]);
+                open_row(&mut app, "Model");
                 settle(&mut app);
             }
         }
@@ -286,8 +285,7 @@ fn focus_moves_by_chord_and_by_click() {
         assert_eq!(app.focus, focus, "{why}");
     }
     set_live(&mut app, Generate::Send(String::new()));
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
+    ctrl_c_twice(&mut app);
     assert_eq!(app.focus, Focus::Prompt);
     draw(&mut app, 80, 24);
     let (composer_y, prompt_y) = (app.layout.composer_top() + 1, app.layout.prompt_top() + 1);
@@ -432,8 +430,7 @@ fn ctrl_c_twice_quits_asks_while_streaming_or_editing_or_copies_text() {
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 1);
     set_live(&mut app, Generate::Send(String::new()));
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
+    ctrl_c_twice(&mut app);
     assert!(!app.quit && app.focus == Focus::Prompt);
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.prompt_top();
@@ -450,8 +447,7 @@ fn ctrl_c_twice_quits_asks_while_streaming_or_editing_or_copies_text() {
     assert!(app.quit_prompt.is_some());
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.quit_prompt.is_none());
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
+    ctrl_c_twice(&mut app);
     press(&mut app, &[KeyCode::Char('y')]);
     wait_until(&mut app, |app| app.quit);
 
@@ -459,8 +455,7 @@ fn ctrl_c_twice_quits_asks_while_streaming_or_editing_or_copies_text() {
     reply_chat(&mut app, "Answer.");
     mark(&mut app, 0);
     act(&mut app, "Edit");
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
+    ctrl_c_twice(&mut app);
     let question = |app: &mut App| row(&draw(app, 80, 24), app.layout.prompt_top() + 1);
     assert_eq!(question(&mut app), EDIT_QUIT_QUESTION, "an open message edit asks");
     set_live(&mut app, Generate::Send(String::new()));
@@ -516,8 +511,7 @@ fn esc_closes_one_thing_a_press_in_order() {
         "nothing to close or stop and an empty composer: the turn tree"
     );
     advance(100);
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty());
+    esc_closes(&mut app);
     type_text(&mut app, "draft");
     press(&mut app, &[KeyCode::Esc]);
     advance(600);
@@ -572,9 +566,7 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let runtime = Arc::clone(&app.runtime);
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
-    wait_until(&mut app, |app| app.quit);
+    quit(&mut app);
     drop(app);
     assert!(runtime.list_chats().iter().any(|entry| entry.meta.id == id));
     assert!(matches!(runtime.chat_view(&id), Err(Error::ChatNotLoaded)), "closed on the way out");
@@ -619,12 +611,10 @@ fn a_quit_names_each_chat_until_it_is_saved() {
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let empty = draw(&mut app, 80, 24);
-    let y = row_of(&empty, "No messages yet.");
-    let x = column_of(&row(&empty, y), "No messages yet.");
+    let (x, y) = reach(&empty, "No messages yet.", false);
     command(&mut app, "/rename Tea");
     add_user_turn(&app, &id, "Hello.");
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
+    ctrl_c_twice(&mut app);
     assert!(!app.quit, "the write is waited on");
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(row(&buffer, y), format!("{}Saving Tea…", " ".repeat(x.into())));
@@ -638,8 +628,7 @@ fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
     new_chat(&mut app);
     let (listener, _filling) = http::unanswering_listener();
     on_koboldcpp(&mut app, listener.local_addr().unwrap().port());
-    type_text(&mut app, "Hi");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Hi");
     command(&mut app, "/quit");
     press(&mut app, &[KeyCode::Char('y')]);
     wait_until(&mut app, |app| app.quit);
@@ -706,8 +695,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
         app.dock.as_ref().unwrap().rows.iter().all(|row| row.value != "/rename"),
         "the dock leaves /rename out on a temporary chat"
     );
-    type_text(&mut app, "rename Tea");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "rename Tea");
     assert_eq!(refused(&mut app).as_deref(), Some("unknown command /rename"), "typed anyway it is unknown");
     assert!(composer(&app).is_empty() && shown_chat(&app).name.is_none());
     command(&mut app, "/close");
@@ -732,8 +720,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     app.handle_event(delta(&long, reply.id, "Once upon"));
     let parked = app.parked.iter().find(|session| session.chat.id == long).unwrap();
     assert_eq!(parked.chat.live.as_ref().unwrap().content, "Once upon", "it goes on");
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
+    ctrl_c_twice(&mut app);
     assert!(!app.quit && app.quit_prompt.is_some(), "a generation in any chat asks");
     press(&mut app, &[KeyCode::Char('n')]);
     app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
@@ -786,9 +773,7 @@ fn each_chat_keeps_its_own_draft_handed_over_on_a_switch_a_pause_a_send_and_a_qu
     assert_eq!(draft(&app, &first), "", "a send clears it");
     wait_until(&mut app, |app| app.live().is_none());
     type_text(&mut app, "Later.");
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
-    wait_until(&mut app, |app| app.quit);
+    quit(&mut app);
     let saved = Store::new(app.runtime.catalog_entry(&first).unwrap().path).open().unwrap();
     assert_eq!(saved.draft, "Later.", "a quit saves it");
 }
@@ -874,8 +859,7 @@ fn a_quit_waits_for_the_renames_queued_for_closed_chats() {
     let (mut app, _events) = start();
     saved_chat(&app, "Tea");
     app.runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
+    ctrl_c_twice(&mut app);
     assert!(!app.quit, "the queued rename is written before the app quits");
     let saving: Vec<&str> = app.saving.iter().map(|(_, name)| name.as_str()).collect();
     assert_eq!(saving, ["Tea"]);

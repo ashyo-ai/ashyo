@@ -8,8 +8,7 @@ fn open_description(app: &mut App, text: &str) {
     highlight_kind(app, Kind::Persona);
     board(app).show(Kind::Persona, "Ada".to_owned());
     app.refresh();
-    select_row(app, "Description", 0);
-    press(app, &[KeyCode::Enter]);
+    open_row(app, "Description");
 }
 
 fn cursor(app: &mut App) -> usize {
@@ -46,8 +45,7 @@ fn a_text_area_opens_in_the_whole_box_and_ctrl_s_saves_it() {
     let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Participants);
-    select_row(&mut app, "Description", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Description");
     let (_, rows) = picker_box(&mut app);
     assert_eq!(
         rows[0],

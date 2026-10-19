@@ -85,9 +85,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
 #[test]
 fn the_itemization_cycles_its_three_views_by_tab() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
-    add_model_turn(&app, &id, "Answer.", "");
-    open_chat(&mut app, &id);
+    reply_chat(&mut app, "Answer.");
     act(&mut app, "Itemization");
     assert_eq!(box_title(&mut app), "Prompt itemization");
     assert_eq!(footer(&mut app), "esc: close");
@@ -95,11 +93,8 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert_shows(&mut app, "Nothing to show for this message.");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(view(&mut app), ItemizationView::Overview, "no views");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty());
-    let itemization =
-        context::Itemization { status: ItemizationStatus::Recorded, prompt: Some(synthetic_prompt()), moved: false };
-    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+    esc_closes(&mut app);
+    app.boxes.push(itemized(synthetic_prompt(), false));
     assert_eq!(footer(&mut app), "esc: close");
     for text in [
         "Recorded",
@@ -186,9 +181,7 @@ fn the_itemization_shows_its_views_as_tabs_atop_the_window() {
     let open = |app: &mut App, artifact: &str| {
         let mut prompt = synthetic_prompt();
         prompt.artifact = artifact.to_owned();
-        let (status, prompt) = (ItemizationStatus::Recorded, Some(prompt));
-        let itemization = context::Itemization { status, prompt, moved: false };
-        app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
+        app.boxes = vec![itemized(prompt, false)];
     };
     open(&mut app, "the prompt");
     let bar = |band: &str| (" Overview   Breakdown   Prompt as sent".to_owned(), band.to_owned());
@@ -221,10 +214,7 @@ fn the_itemization_shows_its_views_as_tabs_atop_the_window() {
 #[test]
 fn an_itemization_breakdown_row_right_aligns_its_count() {
     let (mut app, _events) = start();
-    let status = ItemizationStatus::Recorded;
-    let prompt = Some(synthetic_prompt());
-    let itemization = context::Itemization { status, prompt, moved: false };
-    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+    app.boxes.push(itemized(synthetic_prompt(), false));
     press(&mut app, &[KeyCode::Tab]);
     let padded = |rows: &[String], lead: &str, count: &str| {
         let row = rows.iter().find(|row| row.starts_with(lead)).unwrap_or_else(|| panic!("no row {lead:?}"));
@@ -251,10 +241,7 @@ fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
     const NOTE: &str = "Moved after it was generated. This is the context it was generated from, not its context now.";
     let (mut app, _events) = start();
     let open = |app: &mut App, moved| {
-        let status = ItemizationStatus::Recorded;
-        let prompt = Some(synthetic_prompt());
-        let itemization = context::Itemization { status, prompt, moved };
-        app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
+        app.boxes = vec![itemized(synthetic_prompt(), moved)];
     };
     open(&mut app, false);
     assert_hides(&mut app, "Moved after it was generated.");
@@ -273,9 +260,7 @@ fn a_drag_on_a_cluster_in_the_prompt_as_sent_takes_it_whole() {
     let heart = "\u{2665}\u{FE0F}";
     let mut prompt = synthetic_prompt();
     prompt.artifact = format!("a{heart}b");
-    let status = ItemizationStatus::Recorded;
-    let itemization = context::Itemization { status, prompt: Some(prompt), moved: false };
-    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+    app.boxes.push(itemized(prompt, false));
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     let buffer = draw(&mut app, 60, 24);
     let window = app.box_areas().2;
@@ -292,9 +277,7 @@ fn the_prompt_as_sent_selects_and_copies_exactly() {
     let artifact = "  Leading spaces.\n\nA line long enough to wrap across the box at its width.\nEnd.";
     let mut prompt = synthetic_prompt();
     prompt.artifact = artifact.to_owned();
-    let status = ItemizationStatus::Recorded;
-    let itemization = context::Itemization { status, prompt: Some(prompt), moved: false };
-    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+    app.boxes.push(itemized(prompt, false));
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     ctrl(&mut app, 'a');
     let buffer = draw(&mut app, 60, 24);
@@ -351,8 +334,7 @@ fn the_prompt_boxes_build_their_rows_only_when_what_they_show_changes() {
     app.boxes.push(Surface::Inspector(Inspector::new(preview, Generate::Send("Hi".to_owned()))));
     assert_eq!((fits(&mut app, &frame), fits(&mut app, &frame)), (1, 0), "a second frame wraps nothing");
     assert_eq!(fits(&mut app, &resize), 1, "a resize wraps again, once");
-    let itemization = context::Itemization { status: ItemizationStatus::Recorded, prompt: Some(prompt), moved: false };
-    app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
+    app.boxes = vec![itemized(prompt, false)];
     frame(&mut app);
     for key in [KeyCode::Tab, KeyCode::Down, KeyCode::Enter, KeyCode::Enter, KeyCode::Tab] {
         assert_eq!(fits(&mut app, &frame), 0, "a frame of the same {:?} builds nothing", view(&mut app));

@@ -53,8 +53,7 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     let bar = window.right() - 1;
     assert!((window.y..window.bottom()).all(|y| buffer[(bar, y)].symbol() != "█"), "no bar when it fits");
     type_text(&mut app, "q");
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
+    ctrl_c_twice(&mut app);
     assert!(!app.quit && composer(&app).is_empty(), "the box owns every key");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty());
@@ -153,8 +152,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     open_settings(&mut app, Category::Connection);
-    select_row(&mut app, "Model", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Model");
     assert!(held.holding());
     held.arrived();
     assert_shows(&mut app, "Loading models...");
@@ -162,8 +160,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     held.release();
     assert_eq!(list_labels(&mut app), ["Model Three •"], "the models replace it, narrowed by what was typed");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-    select_row(&mut app, "Model providers", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Model providers");
     assert_shows(&mut app, "Loading...");
     assert_hides(&mut app, NOTHING_TO_ADD);
     gate.open();
@@ -174,8 +171,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
     open_settings(&mut app, Category::Connection);
-    select_row(&mut app, "Connection", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Connection");
     assert!(held.holding(), "the key returned with the test unanswered");
     assert_eq!(held.arrived(), "/api/extra/generate/stream");
     assert_eq!(
@@ -195,8 +191,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     let sized = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]));
     app.runtime.update_chat_settings(&id, &sized).unwrap();
     command(&mut app, "/inspector");
-    type_text(&mut app, "Hi");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Hi");
     assert!(held.holding(), "the send returned with the prompt's counts unanswered");
     assert_eq!(held.arrived(), "/api/extra/tokencount");
     let buffer = draw(&mut app, 120, 40);
@@ -229,8 +224,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     on_koboldcpp(&mut app, held.port);
     command(&mut app, "/rename Tea");
     let empty = draw(&mut app, 80, 24);
-    let y = row_of(&empty, "No messages yet.");
-    let x = column_of(&row(&empty, y), "No messages yet.");
+    let (x, y) = reach(&empty, "No messages yet.", false);
     command(&mut app, "/close");
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.boxes.is_empty() && app.chat().is_none(), "the picker goes down at once");
@@ -269,7 +263,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!(failure(&mut app).as_deref(), Some("Chat not found."));
     assert_eq!(shown_chat(&app).id, id, "a failed open leaves the chat shown before it");
 
-    let held = |app: &App, id: &str| app.open_chats_named(id);
+    let held = |app: &App, id: &str| open_chats_named(app, id);
     let twice = saved_chat(&app, "Twice");
     app.perform(Action::OpenChat(twice.clone()));
     app.perform(Action::OpenChat(garden.clone()));
@@ -311,9 +305,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
 
     let pending = saved_chat(&app, "Pending");
     app.perform(Action::OpenChat(pending));
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
-    wait_until(&mut app, |app| app.quit);
+    quit(&mut app);
     assert!(!app.opening.is_empty(), "the quit never waited for the load");
 }
 
@@ -352,17 +344,15 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
     let shown = new_chat(&mut app);
     pick(&mut app, &[&shown]);
     arrive(&mut app, &shown);
-    assert!(app.open_chats_named(&shown) == 1 && app.opening.is_empty(), "opened elsewhere, its load is dropped");
+    assert!(open_chats_named(&app, &shown) == 1 && app.opening.is_empty(), "opened elsewhere, its load is dropped");
     let late = saved_chat(&app, "Late");
     pick(&mut app, &[&late]);
     command(&mut app, "/close");
     arrive(&mut app, &late);
-    assert!(shown_chat(&app).id == late && app.open_chats_named(&shown) == 0, "a close leaves the open to land");
+    assert!(shown_chat(&app).id == late && open_chats_named(&app, &shown) == 0, "a close leaves the open to land");
     let later = saved_chat(&app, "Later");
     pick(&mut app, &[&later]);
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
-    wait_until(&mut app, |app| app.quit);
+    quit(&mut app);
     arrive(&mut app, &later);
     assert!(app.chat().is_none() && app.parked.is_empty(), "after a quit nothing lands");
 }
@@ -415,8 +405,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     let sized = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]));
     app.runtime.update_chat_settings(&id, &sized).unwrap();
     command(&mut app, "/inspector");
-    type_text(&mut app, "Hi");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Hi");
     let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector opens at once") };
     let request = inspector.loading.expect("loading");
     press(&mut app, &[KeyCode::Esc]);
@@ -452,11 +441,8 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     on_codex(&mut app, issuer.port);
     stage_codex_login(&app.runtime);
     app.refresh();
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    choose(&mut app, LOG_OUT);
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty());
+    pick(&mut app, "Login", 0, LOG_OUT);
+    esc_closes(&mut app);
     issuer.release();
     assert_eq!(failure(&mut app), None, "a logout that fails after its box closed is dropped");
 }
@@ -523,12 +509,10 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     assert!(!app.quit, "the box owns the keys");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Enter]);
     assert!(app.chat().is_none() && !app.boxes.is_empty(), "nothing with nothing");
-    type_text(&mut app, "  ");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "  ");
     assert!(app.chat().is_none(), "blanks name nothing");
     press(&mut app, &[KeyCode::Esc]);
-    type_text(&mut app, "Book  club");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Book  club");
     assert!(app.boxes.is_empty());
     let book = shown_chat(&app).id.clone();
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "Book club", "created by the name, collapsed");
@@ -616,12 +600,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).search.text(), "", "the menu owns the keys");
     let (cursor, offset) = (picker(&mut app).cursor, picker(&mut app).offset);
-    app.handle_input(Event::Mouse(MouseEvent {
-        kind: MouseEventKind::ScrollDown,
-        column: 10,
-        row: 10,
-        modifiers: KeyModifiers::NONE,
-    }));
+    mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
     assert_eq!((picker(&mut app).cursor, picker(&mut app).offset), (cursor, offset), "the wheel does nothing");
     press(&mut app, &[KeyCode::Enter]);
     let rows = box_at(&mut app, 240, 30).1;
@@ -739,17 +718,14 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
     backs_to_menu(&mut app, "Rename");
     let modified = |app: &App| app.runtime.catalog_entry(&tea).unwrap().meta.time_modified;
     let before = modified(&app);
-    type_text(&mut app, "  ");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "  ");
     assert!(picker(&mut app).mode == Mode::Rows && modified(&app) == before, "unchanged, the field closes unwritten");
     run_act(&mut app, "Rename");
     erase(&mut app);
-    type_text(&mut app, " ");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, " ");
     assert_eq!(refused(&mut app).as_deref(), Some("Chat name is required."));
     assert_eq!(field_text(&app).as_deref(), Some(" "), "the field stays open");
-    type_text(&mut app, "Iced  coffee");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Iced  coffee");
     assert_eq!(picker_rows(&mut app), ["User / Assistant", "Garden", "─", "Iced coffee", "Picnic"]);
     let picker = picker(&mut app);
     assert_eq!(
@@ -760,16 +736,14 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
     press(&mut app, &[KeyCode::Up]);
     run_act(&mut app, "Rename");
     erase(&mut app);
-    type_text(&mut app, "Rose garden");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Rose garden");
     assert_eq!(picker_rows(&mut app)[1], "Rose garden");
     assert_eq!(app.parked[0].chat.name.as_deref(), Some("Rose garden"), "the parked chat's own name");
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
     ctrl(&mut app, 's');
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     run_act(&mut app, "Rename");
-    type_text(&mut app, "s");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "s");
     assert_eq!(popup(&app).and_then(|popup| popup.error.as_deref()), Some(OPENING));
 }
 
@@ -886,12 +860,7 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
         let bar: String = barred.iter().map(|&y| at(bar, y)).collect();
         (padding, bar, border.right() - 1 - last)
     };
-    let itemization = || {
-        let prompt = Some(synthetic_prompt());
-        let status = ItemizationStatus::Recorded;
-        let itemization = context::Itemization { status, prompt, moved: false };
-        Surface::Itemization(Box::new(Itemization::new(itemization)))
-    };
+    let itemization = || itemized(synthetic_prompt(), false);
     for (open, fits, reaches) in [
         ("/settings", (200, 80), true),
         ("/chat", (200, 80), true),
@@ -923,9 +892,7 @@ fn opening_the_picker_rescans_the_chats_folder() {
         |app: &App, id: &str| app.runtime.list_chats().into_iter().find(|entry| entry.meta.id == id).unwrap().path;
     let (kept, gone) = (path(&app, &kept), path(&app, &gone));
     fs::remove_file(&gone).unwrap();
-    let renamed = rusqlite::Connection::open(&kept).unwrap();
-    renamed.execute("UPDATE chat SET name = 'Renamed'", []).unwrap();
-    drop(renamed);
+    sql(&kept, "UPDATE chat SET name = 'Renamed'", []);
     ashyo::chat::Chat::new(Some("Arrived".to_owned()))
         .save(&ashyo::chat::Store::new(kept.with_file_name("arrived.db")))
         .unwrap();

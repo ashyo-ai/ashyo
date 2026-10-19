@@ -59,8 +59,7 @@ fn the_library_lists_the_kinds_over_the_item_s_rows() {
         "↓ skips the blank line to a sibling in the item row's column:\n{}",
         drawn.join("\n")
     );
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty());
+    esc_closes(&mut app);
 }
 
 #[test]
@@ -154,19 +153,16 @@ fn the_item_row_s_actions_open_in_a_popup() {
     run_act(&mut app, "New");
     assert_eq!((asked(&app).0, field_text(&app)), (Some("New persona".to_owned()), Some(String::new())));
     assert_eq!(footer(&mut app), "enter: save, esc: back");
-    type_text(&mut app, "Ada");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Ada");
     assert!(refused(&mut app).is_some(), "the name is taken");
     assert_eq!(field_text(&app).as_deref(), Some("Ada"), "the field stays open until a name is taken");
     erase(&mut app);
-    type_text(&mut app, "Bob");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Bob");
     assert!(failure(&mut app).is_none() && on_rows(&mut app) && shown(&mut app) == "Bob", "the new item shown");
     run_act(&mut app, "Rename");
     assert_eq!((asked(&app).0, field_text(&app)), (Some("Rename".to_owned()), Some("Bob".to_owned())), "the name");
     erase(&mut app);
-    type_text(&mut app, "Robert");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Robert");
     assert!(failure(&mut app).is_none() && shown(&mut app) == "Robert");
     set_field(&mut app, "Name", 0, " ");
     assert_eq!(refused(&mut app).as_deref(), Some(NAME_REQUIRED));
@@ -198,8 +194,7 @@ fn an_empty_kind_reads_two_lines_over_its_new_item() {
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app), "esc closes a field with no menu behind it");
     press(&mut app, &[KeyCode::Enter]);
-    type_text(&mut app, "Warm");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Warm");
     assert!(failure(&mut app).is_none() && shown(&mut app) == "Warm");
     assert_eq!(
         board(&mut app).current().unwrap().label,
@@ -289,8 +284,7 @@ fn a_character_s_examples_are_entries_each_edited_whole_in_the_text_editor() {
         let config = app.runtime.config();
         config.characters.iter().find(|character| character.name == "Aria").unwrap().example_messages.clone()
     };
-    select_row(&mut app, "Example messages", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Example messages");
     assert!(on_rows(&mut app), "the list's own row opens nothing");
     assert_eq!(footer(&mut app), "← →: switch pane, esc: close");
     press(&mut app, &[KeyCode::Down]);
@@ -327,8 +321,7 @@ fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
     set_field(&mut app, "Comment", 0, "Dragons");
     set_field(&mut app, "Keys", 0, "dragon, /wyrms?/i");
     set_field(&mut app, "Priority", 0, "7");
-    select_row(&mut app, "Constant", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Constant");
     pick(&mut app, "Position", 0, "After character");
     write_field(&mut app, "Content", 0, "Dragons nest on the ridge.");
     let dragons = LoreEntry {
@@ -468,8 +461,7 @@ fn typing_on_a_book_s_entry_list_filters_it_until_esc_another_book_tab_or_box() 
     select_row(&mut app, "Lore book", 0);
     run_act(&mut app, "Rename");
     erase(&mut app);
-    type_text(&mut app, "Realm");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Realm");
     assert_eq!((shown(&mut app), filter_text(&mut app)), ("Realm".to_owned(), "zzz".to_owned()), "a rename keeps it");
     highlight_kind(&mut app, Kind::Character);
     highlight_kind(&mut app, Kind::LoreBook);
@@ -544,11 +536,9 @@ fn an_entry_s_matching_rows_pick_check_and_list_its_options() {
     press(&mut app, &[KeyCode::Down]);
     run_act(&mut app, "Edit");
     let entry = |app: &mut App| app.runtime.config().lore_book("World").unwrap().entries[0].clone();
-    select_row(&mut app, "Selective", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Selective");
     pick(&mut app, "Secondary logic", 0, "Not all secondary keys");
-    select_row(&mut app, "Match whole words", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Match whole words");
     assert_eq!(list_labels(&mut app), ["Default", "Yes", "No"]);
     choose(&mut app, "No");
     set_field(&mut app, "Scan depth", 0, "4");
@@ -560,8 +550,7 @@ fn an_entry_s_matching_rows_pick_check_and_list_its_options() {
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), ["Aria", "Assistant"], "every character");
     choose(&mut app, "Aria");
-    select_row(&mut app, "Exclude listed characters", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Exclude listed characters");
     select_row(&mut app, "Generation types", 0);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
     let matching = LoreEntry {
@@ -618,8 +607,7 @@ fn a_character_s_lore_books_are_added_from_the_books_moved_and_removed() {
     assert_eq!(entry_text(&mut app).as_deref(), Some("Kingdoms"), "the highlight follows the book moved");
     run_act(&mut app, "Remove");
     assert_eq!(books(&mut app), ["World"], "removed without a question");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty());
+    esc_closes(&mut app);
 }
 
 #[test]

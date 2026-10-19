@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::json;
 
@@ -12,7 +12,7 @@ use crate::config::Kind;
 use crate::settings_patch;
 use crate::support::http::serve;
 use crate::support::scratch::runtime;
-use crate::support::staging::{self, loopback_openrouter_config, test_model_chat};
+use crate::support::staging::{self, awaited, closed, loopback_openrouter_config, sql, test_model_chat, wait_for};
 use crate::transcript::{Format, Include};
 use crate::view::Loading;
 
@@ -29,46 +29,26 @@ fn an_open_reads_and_parses_the_chat_off_the_lock_and_answers_with_an_event() {
     let runtime = runtime("off-lock");
     let id = runtime.create_chat(None);
     runtime.rename_chat(&id, "Tea").unwrap();
-    runtime.close_chat(&id).unwrap();
-    assert!(runtime.flush().is_empty());
-    let database = rusqlite::Connection::open(runtime.catalog_entry(&id).unwrap().path).unwrap();
+    let database = rusqlite::Connection::open(closed(&runtime, &id)).unwrap();
     database.pragma_update(None, "locking_mode", "EXCLUSIVE").unwrap();
     database.execute_batch("BEGIN EXCLUSIVE").unwrap();
     let events = runtime.stream_events();
     let (reads, loads) = (chat::READS.load(Ordering::SeqCst), chat::LOADS.load(Ordering::SeqCst));
     runtime.start_open_chat(&id, 24);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while chat::READS.load(Ordering::SeqCst) == reads {
-        assert!(Instant::now() < deadline, "the open never began its read");
-        thread::sleep(Duration::from_millis(2));
-    }
+    wait_for(|| chat::READS.load(Ordering::SeqCst) != reads, "the open never began its read");
     let held = runtime.state.shared.try_lock().expect("the read holds no lock");
     assert_eq!(chat::LOADS.load(Ordering::SeqCst), loads, "the read waits on the locked file");
     drop(database);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while chat::LOADS.load(Ordering::SeqCst) == loads {
-        assert!(Instant::now() < deadline, "the parse never ended while the lock was held");
-        thread::sleep(Duration::from_millis(2));
-    }
+    wait_for(|| chat::LOADS.load(Ordering::SeqCst) != loads, "the parse never ended while the lock was held");
     drop(held);
-    let (opened, view) = loop {
-        match events.recv_timeout(Duration::from_secs(10)).expect("the open answers") {
-            StreamEvent::Opened { chat_id, view } => break (chat_id, view),
-            _ => continue,
-        }
+    let StreamEvent::Opened { chat_id: opened, view } =
+        awaited(&events, |event| matches!(event, StreamEvent::Opened { .. }))
+    else {
+        unreachable!()
     };
     assert_eq!(opened, id);
     assert_eq!(view.name.as_deref(), Some("Tea"), "the view arrives ready with the event");
     assert_eq!(runtime.with_chat(&id, |chat| chat.name.clone()).unwrap(), Some("Tea".to_owned()));
-}
-
-fn awaited(events: &std::sync::mpsc::Receiver<StreamEvent>, done: impl Fn(&StreamEvent) -> bool) -> StreamEvent {
-    loop {
-        let event = events.recv_timeout(Duration::from_secs(10)).expect("the event arrives");
-        if done(&event) {
-            return event;
-        }
-    }
 }
 
 #[test]
@@ -142,9 +122,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     assert_eq!(opened.to_bundle().turns, whole.turns, "an open waits for the chat's load to finish");
     runtime.close_chat(&id).unwrap();
     runtime.delete_preset(Kind::Persona, "Ghost").unwrap();
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.execute("UPDATE turn SET active = 9 WHERE seq = 0", []).unwrap();
-    drop(connection);
+    sql(&path, "UPDATE turn SET active = 9 WHERE seq = 0", []);
     runtime.start_open_chat(&id, 2);
     let failed = awaited(&events, |event| matches!(event, StreamEvent::LoadFailed { .. }));
     assert!(matches!(failed, StreamEvent::LoadFailed { error: Error::NotLoaded { .. }, .. }), "{failed:?}");
@@ -152,16 +130,12 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     assert_eq!(runtime.saving(), std::slice::from_ref(&id), "with the persona rewrite it took on opening");
     assert!(runtime.flush().is_empty());
     assert_ne!(Store::new(&path).listing().unwrap().persona, "Ghost", "committed");
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.execute("UPDATE turn SET active = 0 WHERE seq = 0", []).unwrap();
-    drop(connection);
+    sql(&path, "UPDATE turn SET active = 0 WHERE seq = 0", []);
     let fork = runtime.open_chat(&id).unwrap().turns[count - 2].id;
     runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(fork))).unwrap();
     runtime.close_chat(&id).unwrap();
     runtime.flush();
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.execute(&format!("UPDATE turn SET parent = id WHERE seq = {}", count - 1), []).unwrap();
-    drop(connection);
+    sql(&path, &format!("UPDATE turn SET parent = id WHERE seq = {}", count - 1), []);
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     let cause = |error: &Error| error.to_string().contains("a turn's parent");
     assert!(matches!(&opened, Err(Error::NotLoaded { source, .. }) if cause(source)), "{opened:?}");
@@ -179,9 +153,7 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(root))).unwrap();
     let aside = said("Aside.");
     runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(leaf))).unwrap();
-    runtime.close_chat(&id).unwrap();
-    assert!(runtime.flush().is_empty());
-    let path = runtime.catalog_entry(&id).unwrap().path;
+    let path = closed(&runtime, &id);
     let records = || -> i64 {
         let connection = rusqlite::Connection::open(&path).unwrap();
         connection.query_row("SELECT count(*) FROM record", [], |row| row.get(0)).unwrap()
@@ -195,17 +167,14 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     assert!(runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &text).is_ok(), "an export");
     said("During.");
     assert!(runtime.flush().is_empty());
-    rusqlite::Connection::open(&path).unwrap().execute("INSERT INTO record (data) VALUES ('{}')", []).unwrap();
+    sql(&path, "INSERT INTO record (data) VALUES ('{}')", []);
     runtime.sweep_open_chats();
     assert_eq!(records(), 1, "the sweep waits for the branches");
     runtime.load_rest(&id, opening, reader).unwrap();
     runtime.sweep_open_chats();
     assert_eq!(records(), 0, "and sweeps once they are in");
-    runtime.close_chat(&id).unwrap();
-    assert!(runtime.flush().is_empty());
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.execute("UPDATE turn SET active = 9 WHERE id = ?1", [&aside.as_bytes()[..]]).unwrap();
-    drop(connection);
+    closed(&runtime, &id);
+    sql(&path, "UPDATE turn SET active = 9 WHERE id = ?1", [&aside.as_bytes()[..]]);
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (opening, reader) = rest.expect("a branch to read");
     runtime.start_load(id.clone(), opening, reader);
@@ -278,9 +247,7 @@ fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
     runtime.save_library_object(Kind::Persona, None, "Ada", &serde_json::Map::new()).unwrap();
     let id = runtime.create_chat(None);
     runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
-    runtime.close_chat(&id).unwrap();
-    assert!(runtime.flush().is_empty());
-    let path = runtime.catalog_entry(&id).unwrap().path;
+    let path = closed(&runtime, &id);
     let saved = Store::new(&path).open().unwrap();
     runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
     let rename = |name: &str| runtime.rename_chat(&id, name);

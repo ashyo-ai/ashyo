@@ -3,12 +3,7 @@ use super::*;
 #[test]
 fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
     let (mut app, _events) = start();
-    let flat = app.runtime.create_chat(None);
-    for n in 0..2 {
-        add_user_turn(&app, &flat, &format!("question {n}"));
-        add_model_turn(&app, &flat, &format!("answer {n}"), "");
-    }
-    open_chat(&mut app, &flat);
+    chat_of(&mut app, &[User("question 0"), Model("answer 0", ""), User("question 1"), Model("answer 1", "")]);
     command(&mut app, "/tree");
     assert_eq!(footer(&mut app), "enter: switch, esc: close");
     assert_eq!(
@@ -186,8 +181,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     assert!(tree(&mut app).search.is_empty() && tree_box(&mut app).1.len() == 5, "esc clears the search");
     press(&mut app, &[KeyCode::End]);
     ctrl(&mut app, 'l');
-    type_text(&mut app, "  keep ");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "  keep ");
     assert_eq!(tree_box(&mut app).1[4], "❯   [keep] assistant: other answer", "a reply labeled");
     type_text(&mut app, "kee");
     assert_eq!(tree_box(&mut app).1, ["🔍 kee", "❯   [keep] assistant: other answer"], "the label is searched");
@@ -298,8 +292,7 @@ fn a_switch_from_the_tree_makes_the_turn_the_leaf() {
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Right, KeyCode::End, KeyCode::Enter, KeyCode::Home, KeyCode::Enter]);
     ctrl(&mut app, 'l');
-    type_text(&mut app, "kept");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "kept");
     assert!(matches!(app.boxes[..], [Surface::Tree(_)]), "a switch, a restart and a label do nothing mid-reply");
     let chat = app.runtime.open_chat(&id).unwrap();
     assert_eq!(chat.leaf(), Some(turns[0]));
@@ -368,8 +361,7 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
         "the field exactly as wide as the longest label:\n{}",
         rows(&buffer).join("\n")
     );
-    type_text(&mut app, "x");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "x");
     assert!(refused(&mut app).is_some(), "too long, the popup open");
     let buffer = draw(&mut app, 120, 30);
     let at = row_of(&buffer, &format!("│ Label is {}", LABEL_LIMIT + 1));
@@ -378,8 +370,7 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     assert_eq!(tree_box(&mut app).1[1], "❯   [opening] user: first question");
     ctrl(&mut app, 'l');
     ctrl(&mut app, 'a');
-    type_text(&mut app, "  ");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "  ");
     assert_eq!(tree_box(&mut app).1[1], "❯   user: first question", "blank text clears the label");
     press(&mut app, &[KeyCode::End]);
     ctrl(&mut app, 'l');
@@ -428,8 +419,7 @@ fn a_label_on_a_row_read_through_a_link_keeps_the_highlight_on_its_row() {
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home, KeyCode::Right, KeyCode::End, KeyCode::Up]);
     ctrl(&mut app, 'l');
-    type_text(&mut app, "kept");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "kept");
     assert_eq!(
         tree_box(&mut app).1,
         [
@@ -444,8 +434,7 @@ fn a_label_on_a_row_read_through_a_link_keeps_the_highlight_on_its_row() {
     );
     press(&mut app, &[KeyCode::Up]);
     ctrl(&mut app, 'l');
-    type_text(&mut app, "theirs");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "theirs");
     let path: Vec<Uuid> = app.runtime.with_chat(&id, |chat| chat.path().iter().map(|turn| turn.id).collect()).unwrap();
     let shown: Vec<Uuid> = shown_chat(&app).turns.iter().map(|turn| turn.id).collect();
     assert_eq!(shown, path, "a label on the other branch's turn renames the active branch's copy of it as it was");
@@ -532,8 +521,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     type_text(&mut app, "answer");
     assert_eq!(tree_box(&mut app).1, ["🔍 answer", "  (searching…)"], "the text at once, one line for the rows");
     let buffer = draw(&mut app, 120, 30);
-    let (y, line) = (row_of(&buffer, "(searching…)"), row_of(&nothing, "(nothing here says"));
-    let x = column_of(&row(&buffer, y), "(searching…)");
+    let ((x, y), line) = (reach(&buffer, "(searching…)", false), row_of(&nothing, "(nothing here says"));
     assert_eq!((x, y), (column_of(&row(&nothing, line), "(nothing"), line), "where the nothing-here line sits");
     assert_eq!(fg_at(&buffer, x, y), fg_at(&nothing, x, line), "muted as it is");
     assert_eq!(counted(), before, "nothing searched on the TUI's thread");
@@ -770,8 +758,7 @@ fn a_reopen_and_a_label_reuse_the_tree_s_view_and_lineage_while_its_shape_holds(
     type_text(&mut app, "q");
     press(&mut app, &[KeyCode::Esc, KeyCode::End, KeyCode::Up]);
     ctrl(&mut app, 'l');
-    type_text(&mut app, "kept");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "kept");
     assert_eq!(tree_box(&mut app).1[3], "❯   [kept] user: other question");
     type_text(&mut app, "q");
     assert_eq!(
@@ -802,8 +789,7 @@ fn a_search_lowercases_a_text_once_however_many_turns_and_branches_show_it() {
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::End, KeyCode::Up]);
     ctrl(&mut app, 'l');
-    type_text(&mut app, "kept");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "kept");
     let lowered = LOWERED_TEXTS.with(Cell::get);
     type_text(&mut app, "answer");
     assert_eq!(

@@ -115,10 +115,8 @@ fn the_composer_edits_undoes_and_redoes_as_gos() {
 #[test]
 fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
     let said = "The quick brown fox jumps over the lazy dog and keeps running far away";
-    add_user_turn(&app, &id, said);
-    open_chat(&mut app, &id);
+    chat_of(&mut app, &[User(said)]);
     let buffer = draw(&mut app, 40, 20);
     let first = row_of(&buffer, "The quick");
     assert_eq!(row(&buffer, first), "     The quick brown fox jumps over");
@@ -170,10 +168,8 @@ fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
 #[test]
 fn a_drag_beside_a_cluster_lands_on_its_edges_and_copies_it_whole() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
     let heart = "\u{2665}\u{FE0F}";
-    add_user_turn(&app, &id, &format!("Say a{heart}b now"));
-    open_chat(&mut app, &id);
+    chat_of(&mut app, &[User(&format!("Say a{heart}b now"))]);
     let buffer = draw(&mut app, 40, 20);
     let y = row_of(&buffer, "Say a");
     let x = (0..buffer.area.width).find(|&x| buffer[(x, y)].symbol().starts_with('\u{2665}')).unwrap();
@@ -267,8 +263,7 @@ fn failures_show_in_the_transcript_or_else_above_the_composer() {
     assert_eq!(composer(&app), "Hello there", "a refused send keeps its text");
     open_settings(&mut app, Category::Connection);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
-    select_row(&mut app, "Port", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Port");
     let refused = ashyo::transport::Error::EndpointRefused { label: "KoboldCPP".to_owned(), message: None };
     let text = refused.to_string();
     app.handle_event(StreamEvent::Failed { chat_id: shown_chat(&app).id.clone(), error: Error::Transport(refused) });
@@ -325,9 +320,7 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     ctrl(&mut app, 'v');
     assert_eq!(field_text(&app).as_deref(), Some("my card.png"), "the name field takes the paste, a newline a space");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc, KeyCode::Esc]);
-    let prompt = Some(synthetic_prompt());
-    let itemization = context::Itemization { status: ItemizationStatus::Recorded, prompt, moved: false };
-    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+    app.boxes.push(itemized(synthetic_prompt(), false));
     app.handle_input(Event::Paste("lost".to_owned()));
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty() && !composer(&app).contains("lost"), "a box that takes no text swallows the paste");
@@ -681,8 +674,7 @@ fn shift_selects_a_range_that_every_movement_key_extends() {
         assert_eq!(place(&app), (Some((0, 29)), 0), "shift+{code:?} is unbound");
     }
     set_live(&mut app, Generate::Send(String::new()));
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
+    ctrl_c_twice(&mut app);
     assert_eq!(app.focus, Focus::Prompt);
     press(&mut app, &[KeyCode::Char('n')]);
     shown_chat_mut(&mut app).live = None;
@@ -872,11 +864,7 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
 #[test]
 fn the_marked_messages_actions_open_in_a_menu_and_run() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
-    add_user_turn(&app, &id, "first");
-    add_user_turn(&app, &id, "second");
-    add_model_turn(&app, &id, "Answer.", "Hmm.");
-    open_chat(&mut app, &id);
+    let id = chat_of(&mut app, &[User("first"), User("second"), Model("Answer.", "Hmm.")]);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Tab]);
     let menu = popup(&app).expect("tab opens the menu");
@@ -975,9 +963,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     open_chat(&mut app, &id);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Tab]);
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
-    wait_until(&mut app, |app| app.quit);
+    quit(&mut app);
 
     let (mut app, _events) = start();
     chat_with_greetings(&mut app);
@@ -1131,10 +1117,7 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
 #[test]
 fn a_message_and_its_reasoning_are_edited_in_the_card() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
-    add_user_turn(&app, &id, "first");
-    add_model_turn(&app, &id, "Answer.", "Hmm.");
-    open_chat(&mut app, &id);
+    chat_of(&mut app, &[User("first"), Model("Answer.", "Hmm.")]);
     mark(&mut app, 0);
     act(&mut app, "Edit");
     assert!(app.focus == Focus::Transcript && app.menu().is_none());
@@ -1367,12 +1350,8 @@ fn a_selection_leaves_with_its_chat_while_another_opens() {
 #[test]
 fn a_drag_selects_nothing_once_its_start_is_gone() {
     let (mut app, _events) = start();
-    let parked = app.runtime.create_chat(None);
-    add_user_turn(&app, &parked, "Parked here");
-    open_chat(&mut app, &parked);
-    let id = app.runtime.create_chat(None);
-    add_user_turn(&app, &id, "The quick brown fox");
-    open_chat(&mut app, &id);
+    let parked = chat_of(&mut app, &[User("Parked here")]);
+    let id = chat_of(&mut app, &[User("The quick brown fox")]);
     let y = row_of(&draw(&mut app, 40, 20), "The quick");
     let copies = |app: &mut App| {
         mouse(app, MouseEventKind::Drag(MouseButton::Left), 14, y);
@@ -1782,10 +1761,7 @@ fn a_continue_shows_the_reply_s_counts_from_before_it_until_it_finishes() {
 #[test]
 fn a_system_message_shows_its_name_and_tree_role_in_the_text_colour() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
-    add_user_turn(&app, &id, "Hello.");
-    add_turn(&app, &id, |_| Message::Human(HumanMessage::system("The storm passes.".to_owned())));
-    open_chat(&mut app, &id);
+    chat_of(&mut app, &[User("Hello."), System("The storm passes.")]);
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "#2 System");
     let x = column_of(&row(&buffer, y), "System");
@@ -1799,8 +1775,7 @@ fn a_system_message_shows_its_name_and_tree_role_in_the_text_colour() {
 fn the_message_commands_add_a_message_under_their_role() {
     use ashyo::chat::Role;
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
-    open_chat(&mut app, &id);
+    let id = chat_of(&mut app, &[]);
     for (text, usage) in [("/send", "usage: /send <text>"), ("/sysgen   ", "usage: /sysgen <prompt>")] {
         command(&mut app, text);
         assert_eq!(refused(&mut app).as_deref(), Some(usage));
@@ -2303,8 +2278,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "needle 2")]));
     settle(&mut app);
     let buffer = draw(&mut app, 80, 24);
-    let y = row_of(&buffer, "needle 4");
-    let x = column_of(&row(&buffer, y), "needle 4");
+    let (x, y) = reach(&buffer, "needle 4", false);
     assert_eq!(buffer[(x, y)].bg, P.accent, "the current match stays current on its copy");
     let (edited_turn, edited) = (turn_id(&app, "needle 3"), message(&app, "needle 3"));
     press(&mut app, &[KeyCode::Char('n')]);
@@ -2552,10 +2526,7 @@ fn a_draft_wraps_once_per_change_and_a_message_edit_keeps_the_window() {
         (LAID_TEXTS.with(Cell::get) - laid, BUILT_BLOCKS.with(Cell::get) - built)
     };
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
-    add_user_turn(&app, &id, "first");
-    add_model_turn(&app, &id, &"A reply that wraps. ".repeat(40), "");
-    open_chat(&mut app, &id);
+    chat_of(&mut app, &[User("first"), Model(&"A reply that wraps. ".repeat(40), "")]);
     app.set_focus(Focus::Composer);
     app.composer.editor = Editor::new("A draft that wraps. ".repeat(40));
     draw(&mut app, 80, 24);
@@ -2649,10 +2620,7 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
 #[test]
 fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
-    add_user_turn(&app, &id, "Hello there.");
-    add_model_turn(&app, &id, "Reply.", "");
-    open_chat(&mut app, &id);
+    let id = chat_of(&mut app, &[User("Hello there."), Model("Reply.", "")]);
     shown_chat_mut(&mut app).loading = Some(Loading::Path(3, 12_345));
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row(&buffer, 19), fg_at(&buffer, 2, 19)), ("  loading 3/12.3k messages".to_owned(), P.muted));
@@ -2702,7 +2670,7 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     assert_eq!(failure(&mut app), None, "a load event the closed chat left queued shows nothing");
     let error = Error::NotLoaded { chat: "Hello".to_owned(), source: Box::new(Error::ChatNotLoaded) };
     app.handle_event(StreamEvent::LoadFailed { chat_id: id.clone(), error });
-    assert_eq!(app.open_chats_named(&id), 0, "a failed load closes the chat");
+    assert_eq!(open_chats_named(&app, &id), 0, "a failed load closes the chat");
     assert_eq!(failure(&mut app).as_deref(), Some("Could not load Hello: Chat not loaded."));
 }
 
@@ -2739,7 +2707,7 @@ fn a_chat_whose_other_branches_fail_closes_once_its_reply_and_edit_end() {
     clear(&mut app);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(app.open_chats_named(&id), 0, "closed once the edit ends");
+    assert_eq!(open_chats_named(&app, &id), 0, "closed once the edit ends");
     assert_eq!(
         failure(&mut app).as_deref(),
         Some(format!("Could not load the other branches of {id}: Chat not loaded.").as_str())
@@ -2748,13 +2716,13 @@ fn a_chat_whose_other_branches_fail_closes_once_its_reply_and_edit_end() {
     set_live(&mut app, Generate::Send(String::new()));
     let shown = open(&mut app, "Milk");
     failed(&mut app, &parked);
-    assert!(app.open_chats_named(&parked) == 1 && !screen(&mut app).contains("Could not"), "parked, it waits unseen");
+    assert!(open_chats_named(&app, &parked) == 1 && !screen(&mut app).contains("Could not"), "parked, it waits unseen");
     app.handle_event(turn_event!(Discarded, &parked, None, stopped: false));
-    assert_eq!(app.open_chats_named(&parked), 0, "closed once its reply ends");
+    assert_eq!(open_chats_named(&app, &parked), 0, "closed once its reply ends");
     let named = format!("Could not load the other branches of {parked}: Chat not loaded.");
     assert_eq!((shown_chat(&app).id.clone(), failure(&mut app)), (shown.clone(), Some(named)), "noted where shown");
     failed(&mut app, &shown);
-    assert_eq!(app.open_chats_named(&shown), 0, "nothing in progress, closed straight away");
+    assert_eq!(open_chats_named(&app, &shown), 0, "nothing in progress, closed straight away");
 }
 
 #[test]
@@ -2763,10 +2731,7 @@ fn display_rules_change_what_the_transcript_shows_and_finds_within_their_depths_
     let rule = json!({"global": true, "pattern": "/HP \\d+/g", "replacement": "HP ?", "mode": "display_only",
                       "min_depth": 1, "applies_to": ["your_messages", "replies", "reasoning"]});
     app.runtime.save_library_object(Kind::RegexScript, None, "Status", rule.as_object().unwrap()).unwrap();
-    let id = app.runtime.create_chat(None);
-    add_user_turn(&app, &id, "Ready, HP 10.");
-    add_model_turn(&app, &id, "Hit, HP 7.", "Aim, HP 7.");
-    open_chat(&mut app, &id);
+    chat_of(&mut app, &[User("Ready, HP 10."), Model("Hit, HP 7.", "Aim, HP 7.")]);
     ctrl(&mut app, 'o');
     assert_shows(&mut app, "Ready, HP ?.");
     assert_shows(&mut app, "Hit, HP 7.");

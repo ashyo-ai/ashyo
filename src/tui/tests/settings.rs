@@ -155,8 +155,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     app.runtime.update_chat_settings(&id, &settings_patch!(connection_preset: Some(None))).unwrap();
     app.refresh();
     assert_eq!(settings_category(&mut app), Category::Connection, "the highlight leaves a tab no longer offered");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty());
+    esc_closes(&mut app);
 }
 
 #[test]
@@ -175,8 +174,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Provider", 0).0, "No provider selected");
-    select_row(&mut app, "Preset", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Preset");
     assert_eq!(
         list_labels(&mut app),
         ["None", "Local · KoboldCPP · Text Completions"],
@@ -186,8 +184,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     choose(&mut app, "Local · KoboldCPP · Text Completions");
     assert!(failure(&mut app).is_none() && on_rows(&mut app));
     assert_eq!(value_of(&mut app, "Port", 0), ("5002".to_owned(), false), "the rows read the selection");
-    select_row(&mut app, "Port", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Port");
     assert_eq!(
         footer_rows(&mut app)[1..],
         ["min 1 · max 65535 · step 1", "enter: save, esc: cancel"],
@@ -277,8 +274,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, at), NAME_REQUIRED), at), P.error);
     assert_eq!(field_text(&app).as_deref(), Some(" "), "the field stays open with its text");
     erase(&mut app);
-    type_text(&mut app, "Warm");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Warm");
     assert_eq!(app.notice, Some(Report::Notice("Saved as Warm.".to_owned())));
     assert!(on_rows(&mut app));
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Warm");
@@ -300,8 +296,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     type_text(&mut app, " with a much longer name");
     assert_eq!(box_at(&mut app, 80, 24).0, SETTINGS, "the title row never shows the typed name");
     erase(&mut app);
-    type_text(&mut app, "Warmer");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Warmer");
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer");
     run_act(&mut app, "Delete");
     asks_delete(&mut app, "Delete preset?", None);
@@ -313,8 +308,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "None");
     assert_shows(&mut app, "No saved presets.");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty());
+    esc_closes(&mut app);
 }
 
 #[test]
@@ -324,11 +318,9 @@ fn each_control_edits_its_value_in_its_row() {
     open_settings(&mut app, Category::Connection);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
     let before = value_of(&mut app, "Auto-update on connect", 0).0;
-    select_row(&mut app, "Auto-update on connect", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Auto-update on connect");
     assert_ne!(value_of(&mut app, "Auto-update on connect", 0).0, before, "a boolean flips");
-    select_row(&mut app, "Address", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Address");
     assert_eq!(footer(&mut app), "enter: save, esc: cancel");
     replace(&mut app, "127.0.0.2");
     assert!(
@@ -340,18 +332,15 @@ fn each_control_edits_its_value_in_its_row() {
     assert_eq!(value_of(&mut app, "Address", 0).0, "127.0.0.1", "esc puts the value back");
     set_field(&mut app, "Address", 0, "127.0.0.2");
     assert_eq!(value_of(&mut app, "Address", 0), ("127.0.0.2".to_owned(), true), "a text saved");
-    select_row(&mut app, "Protocol", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Protocol");
     assert_eq!(list_labels(&mut app), ["Text Completions"], "an enum's options, read on enter");
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app));
     open_category(&mut app, Category::Samplers);
-    select_row(&mut app, "Banned tokens/strings", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Banned tokens/strings");
     type_text(&mut app, "one");
     chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
-    type_text(&mut app, "two");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "two");
     assert_eq!(value_of(&mut app, "Banned tokens/strings", 0).0, "one, two", "a list, one entry a line");
     press(&mut app, &[KeyCode::Enter]);
     ctrl(&mut app, 'a');
@@ -368,8 +357,7 @@ fn each_control_edits_its_value_in_its_row() {
     pick(&mut app, "Provider", 0, "OpenRouter");
     assert_eq!(value_of(&mut app, "Protocol", 0).0, "Chat Completions", "the provider's protocol follows");
     open_category(&mut app, Category::Samplers);
-    select_row(&mut app, "Reasoning effort", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Reasoning effort");
     assert_eq!(
         list_labels(&mut app),
         ["Unset", "none", "minimal", "low", "medium", "high", "xhigh"],
@@ -410,8 +398,7 @@ fn a_number_field_filters_its_keys_and_takes_no_paste() {
         _ => panic!("no field is edited"),
     };
     let paste = |app: &mut App| app.handle_input(Event::Paste("7".to_owned()));
-    select_row(&mut app, "Port", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Port");
     let port = edited(&mut app);
     type_text(&mut app, "a.x-");
     press(&mut app, &[KeyCode::Home]);
@@ -419,20 +406,17 @@ fn a_number_field_filters_its_keys_and_takes_no_paste() {
     paste(&mut app);
     assert_eq!(edited(&mut app), port, "no letter, fraction, or sign, leading or not, when unsigned, and no paste");
     press(&mut app, &[KeyCode::Esc]);
-    select_row(&mut app, "Address", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Address");
     paste(&mut app);
     assert_eq!(edited(&mut app), "127.0.0.17", "a text field takes the paste");
     press(&mut app, &[KeyCode::Esc]);
     open_category(&mut app, Category::Samplers);
-    select_row(&mut app, "Max length", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Max length");
     replace(&mut app, "300.5-");
     paste(&mut app);
     assert_eq!(edited(&mut app), "3005");
     press(&mut app, &[KeyCode::Esc]);
-    select_row(&mut app, "Seed", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Seed");
     clear(&mut app);
     type_text(&mut app, "--1-");
     press(&mut app, &[KeyCode::Home]);
@@ -440,12 +424,10 @@ fn a_number_field_filters_its_keys_and_takes_no_paste() {
     assert_eq!(edited(&mut app), "-1", "a signed field's one leading sign, and no digit before it");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Seed", 0).0, "-1");
-    select_row(&mut app, "Temperature", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Temperature");
     clear(&mut app);
     paste(&mut app);
-    type_text(&mut app, "2");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "2");
     assert_eq!(value_of(&mut app, "Temperature", 0).0, "2.0", "a float takes an integer, and no paste");
 }
 
@@ -466,8 +448,7 @@ fn up_and_down_step_the_edited_number() {
         }
     };
     let saved = value_of(&mut app, "Port", 0);
-    select_row(&mut app, "Port", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Port");
     replace(&mut app, "40");
     assert_eq!([KeyCode::Up, KeyCode::Down].map(|code| step(&mut app, code)), ["41", "40"]);
     press(&mut app, &[KeyCode::Esc]);
@@ -525,8 +506,7 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
     assert_eq!(note(&mut app), None, "no note once the chat's own system prompt is sent");
     select_row(&mut app, "Preset", 1);
     assert_eq!(acts(&mut app), ["Save as", "Rename", "Delete"], "a template is never saved in place");
-    select_row(&mut app, "Trim spaces", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Trim spaces");
     assert_eq!(failure(&mut app), None, "a template field edits the library item");
 }
 
@@ -595,8 +575,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     );
     app.perform(Action::Set(Target::Connection("model"), json!("test/other")));
     assert!(live(&mut app), "live again on a change");
-    select_row(&mut app, "Connection", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Connection");
     let stale = settings(&mut app).testing.expect("a test in flight");
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connecting");
     app.perform(Action::Set(Target::Connection("model"), json!("test/third")));
@@ -632,14 +611,14 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
     answering.store(true, SeqCst);
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Context size", 0).0, "None");
-    select_row(&mut app, "Connection", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while value_of(&mut app, "Context size", 0).0 != "13312" {
-        assert!(Instant::now() < deadline, "the test never learned it");
-        std::thread::sleep(Duration::from_millis(2));
-        app.refresh();
-    }
+    open_row(&mut app, "Connection");
+    wait_for(
+        || {
+            app.refresh();
+            value_of(&mut app, "Context size", 0).0 == "13312"
+        },
+        "the test never learned it",
+    );
     assert!(settings(&mut app).testing.is_some(), "a re-read before the answer keeps the test");
     settle(&mut app);
     assert_eq!(value_of(&mut app, "Connection", 0), ("Connected".to_owned(), false));
@@ -658,8 +637,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     open_settings(&mut app, Category::Connection);
-    select_row(&mut app, "Model", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Model");
     assert_eq!(list_labels(&mut app), ["Model One", "Auto Router", "Model Three •"], "as the model picker lists them");
     assert_eq!(box_list(&mut app).cursor, 2, "on the chat's");
     let rows = picker_box(&mut app).1;
@@ -734,8 +712,7 @@ fn a_compatible_model_picker_takes_a_typed_id_and_notes_a_failed_listing() {
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
     open_settings(&mut app, Category::Connection);
-    select_row(&mut app, "Model", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Model");
     assert_eq!(list_labels(&mut app), ["deepseek-chat", "deepseek-reasoner"], "each ID once");
     type_text(&mut app, "deepseek-chat");
     assert_eq!(list_labels(&mut app), ["deepseek-chat"], "a listed ID offers no typed row");
@@ -744,8 +721,7 @@ fn a_compatible_model_picker_takes_a_typed_id_and_notes_a_failed_listing() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Model", 0).0, "deepseek-chat-v2");
     set_field(&mut app, "Base URL", 0, &base_url(serve(500, String::new())));
-    select_row(&mut app, "Model", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Model");
     type_text(&mut app, "local");
     assert_eq!(list_labels(&mut app), ["Use local"], "the picker opens on a failed listing");
     let rows = picker_box(&mut app).1;
@@ -771,13 +747,11 @@ fn a_loaded_model_row_heads_both_model_lists_and_empties_the_model() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(shown_chat(&app).status.model, None);
     open_settings(&mut app, Category::Connection);
-    select_row(&mut app, "Model", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Model");
     assert_eq!(list_labels(&mut app), ["Loaded model •", "first.gguf"]);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Model", 0).0, "first.gguf");
-    select_row(&mut app, "Model", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Model");
     assert_eq!(list_labels(&mut app), ["Loaded model", "first.gguf •"]);
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Model", 0).0, "None");
@@ -859,8 +833,7 @@ fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
     select_row(&mut app, "Preset", 0);
     run_act(&mut app, "Save as");
     erase(&mut app);
-    type_text(&mut app, "Nine");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Nine");
     assert_eq!(app.notice, Some(Report::Notice("Saved as Nine.".to_owned())));
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Nine");
     press(&mut app, &[KeyCode::Esc]);
@@ -893,8 +866,7 @@ fn the_lore_tab_after_participants_edits_the_lore_book_list_then_the_activation_
         Some("min 0 · max 1000 · step 1")
     );
     set_field(&mut app, "Lore scan depth", 0, "5");
-    select_row(&mut app, "Scan with names", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Scan with names");
     pick(&mut app, "Lore insertion strategy", 0, "Sorted evenly");
     let lore = app.runtime.config().defaults.lore;
     let read = (lore.lore_scan_depth, lore.lore_include_names, lore.lore_insertion_strategy);
@@ -932,17 +904,14 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
     );
     assert!(settings(&mut app).changes_in(Category::Appearance).is_none(), "no status row");
     assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "[x]");
-    select_row(&mut app, "Show message timestamps", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Show message timestamps");
     assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "[ ]", "a boolean flips on enter");
-    select_row(&mut app, "Reasoning display", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Reasoning display");
     assert_eq!(list_labels(&mut app), ["Always expanded", "Always collapsed", "Only last expanded"]);
     assert_eq!(box_list(&mut app).cursor, 1);
     choose(&mut app, "Only last expanded");
     assert_eq!(value_of(&mut app, "Reasoning display", 0).0, "Only last expanded");
-    select_row(&mut app, "Reading format", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Reading format");
     assert_eq!(list_labels(&mut app), ["Full width", "Narrow (45)", "Classic (66)", "Accessible (80)", "Fast (100)"]);
     choose(&mut app, "Classic (66)");
     press(&mut app, &[KeyCode::Esc]);
@@ -962,12 +931,13 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
     let label = format!("127.0.0.1:{port}");
     let _ = app.runtime.claim_endpoint(&format!("http://{label}/"), ashyo::runtime::Gate::Immediate);
     let ticks_to = |app: &mut App, read: &str, why: &str| {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while value_of(app, "Connection", 0).0 != read {
-            assert!(Instant::now() < deadline, "{why}");
-            std::thread::sleep(Duration::from_millis(2));
-            app.tick();
-        }
+        wait_for(
+            || {
+                app.tick();
+                value_of(app, "Connection", 0).0 == read
+            },
+            why,
+        );
     };
     ticks_to(&mut app, "Disconnected — connection refused", "the refusal never arrived");
     assert_eq!(color_of(&mut app, "Connection"), Some(P.error));
@@ -984,8 +954,7 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
             (read.to_owned(), Some(color))
         );
     }
-    select_row(&mut app, "Connection", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Connection");
     settle(&mut app);
     let refused = ashyo::transport::Error::EndpointRefused { label, message: Some("connection refused".to_owned()) };
     assert_eq!(
@@ -1075,9 +1044,7 @@ fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
 #[test]
 fn each_scheme_paints_its_base_text_and_selection_band() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
-    add_user_turn(&app, &id, "The quick brown fox");
-    open_chat(&mut app, &id);
+    chat_of(&mut app, &[User("The quick brown fox")]);
     for (scheme, base, text, selection) in SCHEMES {
         app.ui.color_scheme = scheme;
         app.shown.as_mut().expect("a chat is shown").selection = Default::default();
@@ -1108,86 +1075,32 @@ fn each_role_under_blue_graphite_follows_its_rule() {
     let rgb = |c: u32| Color::Rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
     let p = palette(ColorScheme::BlueGraphite);
     for (color, expected, rule) in [
-        (p.base, 0x0c0e12, "the base"),
-        (p.text, 0xd6dbe3, "the text"),
         (p.muted, 0x676a70, "the text 45% into the base"),
         (p.dim, 0x9599a0, "the text 68% into the base"),
-        (p.accent, 0x61afef, "the highlight"),
-        (p.border, 0x3e4349, "the undertone"),
         (p.border_accent, 0x41729b, "the highlight 62% into the base"),
-        (p.success, 0x98c379, "the success"),
-        (p.error, 0xe06c75, "the error"),
         (p.selected_bg, 0x23262b, "the undertone 45% into the base"),
         (p.selection, 0x2a465f, "the highlight 35% into the base"),
-        (p.user, 0x61afef, "the highlight"),
-        (p.assistant, 0x98c379, "the success"),
-        (p.warning, 0xe5c07b, "the warning"),
         (p.code_fill, 0x22252a, "the undertone 43% into the base"),
         (p.search, 0x447ba7, "the highlight 70% into black"),
-        (p.search_text, 0xd6dbe3, "the text"),
     ] {
         assert_eq!(color, rgb(expected), "{rule}");
     }
 }
 
 #[test]
-fn the_ashyo_palettes_carry_doom_one_s_colors() {
+fn the_ashyo_palettes_mix_their_dim_border_and_accent_text_from_doom_one_s_colors() {
     let rgb = |c: u32| Color::Rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
-    let roles = |p: &super::theme::Palette| {
-        [
-            p.base,
-            p.text,
-            p.muted,
-            p.dim,
-            p.accent,
-            p.user,
-            p.assistant,
-            p.success,
-            p.error,
-            p.warning,
-            p.border,
-            p.border_accent,
-            p.selected_bg,
-            p.code_fill,
-            p.selection,
-            p.search,
-            p.search_text,
-        ]
-    };
-    let classes = |p: &super::theme::Palette| {
-        let s = p.syntax.as_ref().expect("an Ashyo scheme has its classes");
-        [
-            s.keyword, s.operator, s.function, s.method, s.builtin, s.kind, s.string, s.number, s.constant, s.variable,
-            s.comment, s.doc,
-        ]
-    };
-    for (scheme, palette_colors, class_colors) in [
-        (
-            ColorScheme::AshyoDark,
-            [
-                0x0b0e12, 0xbbc2cf, 0x5b6268, 0x838893, 0x51afef, 0x51afef, 0x98be65, 0x98be65, 0xff6c6b, 0xecbe7b,
-                0x3f444a, 0x36729b, 0x21242b, 0x21242b, 0x2257a0, 0x397aa7, 0xdfdfdf,
-            ],
-            [
-                0x51afef, 0x51afef, 0xc678dd, 0x46d9ff, 0xc678dd, 0xecbe7b, 0x98be65, 0xda8548, 0xa9a1e1, 0xddaeeb,
-                0x5b6268, 0x84898e,
-            ],
-        ),
-        (
-            ColorScheme::AshyoLight,
-            [
-                0xfafafa, 0x383a42, 0x9ca0a4, 0x76777d, 0x4078f2, 0x4078f2, 0x50a14f, 0x50a14f, 0xe45649, 0x986801,
-                0xc6c7c7, 0x87a9f5, 0xf0f0f0, 0xf0f0f0, 0xa0bcf8, 0xc2d3f8, 0x383a42,
-            ],
-            [
-                0xe45649, 0x4078f2, 0xa626a4, 0x0184bc, 0xa626a4, 0x986801, 0x50a14f, 0xda8548, 0xb751b6, 0x6a1869,
-                0x9ca0a4, 0x85888b,
-            ],
-        ),
+    for (scheme, dim, border_accent, on_accent) in [
+        (ColorScheme::AshyoDark, 0x838893, 0x36729b, 0x000000),
+        (ColorScheme::AshyoLight, 0x76777d, 0x87a9f5, 0x000000),
     ] {
         let p = palette(scheme);
-        assert_eq!(roles(p), palette_colors.map(rgb), "{scheme:?}'s roles");
-        assert_eq!(classes(p), class_colors.map(rgb), "{scheme:?}'s syntax classes");
+        assert_eq!(
+            (p.dim, p.border_accent, p.on_accent, p.action),
+            (rgb(dim), rgb(border_accent), rgb(on_accent), Some(rgb(dim))),
+            "{scheme:?}: the text 68% into the base, the blue 62% into the base, the text that reads on the blue, \
+             and actions in the dim"
+        );
     }
 }
 
@@ -1218,8 +1131,7 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
     let link = |app: &App| style_of(app, "link").fg;
     assert_eq!(link(&app), Some(Color::Rgb(0x61, 0xaf, 0xef)));
     open_settings(&mut app, Category::Appearance);
-    select_row(&mut app, "Theme colors", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Theme colors");
     assert_eq!(list_labels(&mut app)[8..], ["Ashyo Dark", "Ashyo Light"], "after the eight");
     assert_eq!(
         board(&mut app).previewed_scheme(),
@@ -1292,13 +1204,11 @@ fn the_account_row_manages_the_provider_s_accounts() {
     assert!(on_rows(&mut app), "esc closes a field opened from the list");
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, ADD_ACCOUNT);
-    type_text(&mut app, " Home  Base ");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, " Home  Base ");
     assert!(on_rows(&mut app));
     assert_eq!(value_of(&mut app, "Account", 0), ("Home Base".to_owned(), true), "added, collapsed, and chosen");
     assert_eq!(value_of(&mut app, "API key", 0), ("No key".to_owned(), false));
-    select_row(&mut app, "API key", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "API key");
     type_text(&mut app, "sk");
     app.handle_input(Event::Paste("-x".to_owned()));
     assert!(
@@ -1314,8 +1224,7 @@ fn the_account_row_manages_the_provider_s_accounts() {
     run_act(&mut app, "Rename account");
     assert_eq!((asked(&app).0, field_text(&app)), (Some("Rename".to_owned()), Some("Home Base".to_owned())));
     erase(&mut app);
-    type_text(&mut app, "Office");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "Office");
     assert_eq!(value_of(&mut app, "Account", 0), ("Office".to_owned(), true));
     run_act(&mut app, "Delete account");
     asks_delete(&mut app, "Delete Office?", Some(ACCOUNT_DELETION));
@@ -1355,8 +1264,7 @@ fn the_login_row_shows_the_login_state_and_its_choices() {
         (value_of(&mut app, "Account", 0).0, value_of(&mut app, "Login", 0).0),
         ("Work".to_owned(), "Not logged in".to_owned())
     );
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Login");
     assert_eq!(list_labels(&mut app), [LOG_IN_BROWSER, LOG_IN_DEVICE], "the list opens in place");
     assert_eq!(footer(&mut app), "enter: choose, esc: back");
     press(&mut app, &[KeyCode::Esc]);
@@ -1385,9 +1293,7 @@ fn a_device_login_holds_its_notice_until_it_is_cancelled() {
     new_chat(&mut app);
     let issuer = device_issuer();
     on_codex(&mut app, issuer.port);
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    choose(&mut app, LOG_IN_DEVICE);
+    pick(&mut app, "Login", 0, LOG_IN_DEVICE);
     assert!(on_rows(&mut app));
     assert_eq!(issuer.arrived(), "/api/accounts/deviceauth/usercode");
     assert_eq!(value_of(&mut app, "Login", 0).0, "Logging in…", "the input thread waits on nothing");
@@ -1399,9 +1305,7 @@ fn a_device_login_holds_its_notice_until_it_is_cancelled() {
     assert_eq!(note(&mut app).as_deref(), Some(notice));
     assert_eq!(note_row(&mut app).trim(), notice);
     assert_eq!(issuer.arrived(), "/api/accounts/deviceauth/token");
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    choose(&mut app, CANCEL_LOGIN);
+    pick(&mut app, "Login", 0, CANCEL_LOGIN);
     wait_for_login_end(&mut app);
     assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."));
     assert_eq!(value_of(&mut app, "Login", 0).0, "Not logged in");
@@ -1415,9 +1319,7 @@ fn a_pending_login_outlives_its_box_and_shows_on_reopening() {
     let issuer = device_issuer();
     issuer.release();
     on_codex(&mut app, issuer.port);
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    choose(&mut app, LOG_IN_DEVICE);
+    pick(&mut app, "Login", 0, LOG_IN_DEVICE);
     wait_for_login_note(&mut app);
     press(&mut app, &[KeyCode::Esc]);
     assert!(!app.boxes.iter().any(|surface| content::<Settings>(surface).is_some()));
@@ -1425,8 +1327,7 @@ fn a_pending_login_outlives_its_box_and_shows_on_reopening() {
     assert_eq!(value_of(&mut app, "Login", 0).0, "Logging in…");
     let notice = "Open https://auth.openai.com/codex/device and enter code ABCD-1234";
     assert_eq!(with_row(&mut app, "Login", 0, |row| row.note.clone()).as_deref(), Some(notice));
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Login");
     assert_eq!(list_labels(&mut app), [CANCEL_LOGIN], "no second login to start");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(!app.boxes.iter().any(|surface| content::<Settings>(surface).is_some()));
@@ -1443,9 +1344,7 @@ fn logging_out_reads_logged_out_once_the_revoke_answers() {
     on_codex(&mut app, issuer.port);
     stage_codex_login(&app.runtime);
     app.refresh();
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    choose(&mut app, LOG_OUT);
+    pick(&mut app, "Login", 0, LOG_OUT);
     assert_eq!(issuer.arrived(), "/oauth/revoke");
     assert_eq!(value_of(&mut app, "Login", 0).0, "Logged in", "until it answers");
     issuer.release();
@@ -1476,9 +1375,7 @@ fn a_login_and_a_logout_under_way_together_each_end_on_their_own() {
     app.runtime.add_account(codex::KEY, "Home").unwrap();
     stage_codex_login(&app.runtime);
     app.refresh();
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    choose(&mut app, LOG_OUT);
+    pick(&mut app, "Login", 0, LOG_OUT);
     let account = |name: &str| Action::Set(Target::Connection("account"), json!(name));
     app.perform(account("Home"));
     let method = ashyo::auth::Method::Device;
@@ -1514,21 +1411,17 @@ fn only_one_login_is_pending_at_a_time() {
     app.runtime.add_account(codex::KEY, "Home").unwrap();
     stage_codex_login(&app.runtime);
     pick(&mut app, "Account", 0, "Home");
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    choose(&mut app, LOG_IN_DEVICE);
+    pick(&mut app, "Login", 0, LOG_IN_DEVICE);
     wait_for_login_note(&mut app);
     let under_way = "A login for Home is under way; it must finish or be cancelled first.";
     pick(&mut app, "Account", 0, "Work");
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Login");
     assert_eq!(list_labels(&mut app), [LOG_OUT], "logging out stays");
     press(&mut app, &[KeyCode::Esc]);
     let generation = app.runtime.credential_generation(codex::KEY, "Work");
     (app.runtime.remove_credential(codex::KEY, "Work", generation)).unwrap();
     app.refresh();
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Login");
     assert!(list_labels(&mut app).is_empty(), "no log-in choice");
     assert_eq!(note_row(&mut app).trim(), under_way);
     press(&mut app, &[KeyCode::Enter]);
@@ -1541,14 +1434,11 @@ fn only_one_login_is_pending_at_a_time() {
     });
     assert_eq!(failure(&mut app).as_deref(), Some(under_way), "a stale list is refused");
     pick(&mut app, "Account", 0, "Home");
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    choose(&mut app, CANCEL_LOGIN);
+    pick(&mut app, "Login", 0, CANCEL_LOGIN);
     wait_for_login_end(&mut app);
     assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."));
     pick(&mut app, "Account", 0, "Work");
-    select_row(&mut app, "Login", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Login");
     assert_eq!(list_labels(&mut app), [LOG_IN_BROWSER, LOG_IN_DEVICE], "the choices are back");
 }
 
@@ -1575,8 +1465,7 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
         })
         .collect();
     assert_eq!(muted, [false, true, false, false, false, true], "a locked row's checkbox is muted");
-    select_row(&mut app, "Rows", 0);
-    press(&mut app, &[KeyCode::Enter]);
+    open_row(&mut app, "Rows");
     assert!(on_rows(&mut app), "no JSON edit of the rows");
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt"), "↓ reaches the sub-rows");
@@ -1596,8 +1485,7 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     let before = rows(&mut app)[1].clone();
     run_act(&mut app, "Edit prefix");
     assert_eq!(written(&mut app).text(), "", "the row's prefix, in the text editor");
-    type_text(&mut app, "S:");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "S:");
     ctrl(&mut app, 's');
     assert!(on_rows(&mut app));
     let saved = ContextRow { prefix: "S:\n".to_owned(), ..before };

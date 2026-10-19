@@ -64,11 +64,11 @@ use super::settings::{
 use super::surface::Surface;
 use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
-use super::theme::{self, P, palette};
+use super::theme::{P, palette};
 use super::tree::{DRAWN_ROWS, LAID_TREES, LINEAGES, LOWERED_TEXTS, Tree};
 use crate::support::http::{self, Gate, Held, serve_held};
 use crate::support::logs as logfile;
-use crate::support::staging::{self, STUB_ACCOUNT, loopback_openrouter_config, stage_stub_account};
+use crate::support::staging::{self, STUB_ACCOUNT, loopback_openrouter_config, sql, stage_stub_account, wait_for};
 use crate::support::transcript::{model_message, tail_turn_id};
 use crate::support::{port, scratch};
 
@@ -146,9 +146,23 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
 
 fn start() -> (App, mpsc::Sender<StreamEvent>) {
     let (mut app, events) = launch();
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty());
+    esc_closes(&mut app);
     (app, events)
+}
+
+fn esc_closes(app: &mut App) {
+    press(app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
+}
+
+fn ctrl_c_twice(app: &mut App) {
+    ctrl(app, 'c');
+    ctrl(app, 'c');
+}
+
+fn quit(app: &mut App) {
+    ctrl_c_twice(app);
+    wait_until(app, |app| app.quit);
 }
 
 fn new_chat(app: &mut App) -> String {
@@ -356,15 +370,13 @@ fn awaiting(app: &App) -> bool {
 }
 
 fn wait_until(app: &mut App, done: impl Fn(&App) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        app.drain_events();
-        if done(app) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "no answer arrived");
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    wait_for(
+        || {
+            app.drain_events();
+            done(app)
+        },
+        "no answer arrived",
+    );
 }
 
 fn settle(app: &mut App) {
@@ -427,8 +439,7 @@ fn chat_with_greetings(app: &mut App) -> String {
     new_chat(app);
     open_settings(app, Category::Participants);
     pick(app, "Preset", 1, "Aria");
-    press(app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty());
+    esc_closes(app);
     shown_chat(app).id.clone()
 }
 
@@ -472,6 +483,16 @@ fn pick(app: &mut App, label: &str, nth: usize, choice: &str) {
     select_row(app, label, nth);
     press(app, &[KeyCode::Enter]);
     choose(app, choice);
+}
+
+fn open_row(app: &mut App, label: &str) {
+    select_row(app, label, 0);
+    press(app, &[KeyCode::Enter]);
+}
+
+fn submit(app: &mut App, text: &str) {
+    type_text(app, text);
+    press(app, &[KeyCode::Enter]);
 }
 
 fn open_settings(app: &mut App, category: Category) {
@@ -691,11 +712,29 @@ fn chat_with_turns(app: &mut App, count: usize) -> String {
     id
 }
 
-fn reply_chat(app: &mut App, content: &str) -> String {
+enum Said<'a> {
+    User(&'a str),
+    Model(&'a str, &'a str),
+    System(&'a str),
+}
+
+use Said::{Model, System, User};
+
+fn chat_of(app: &mut App, said: &[Said]) -> String {
     let id = app.runtime.create_chat(None);
-    add_model_turn(app, &id, content, "");
+    for said in said {
+        match *said {
+            User(text) => drop(add_user_turn(app, &id, text)),
+            Model(content, reasoning) => drop(add_model_turn(app, &id, content, reasoning)),
+            System(text) => drop(add_turn(app, &id, |_| Message::Human(HumanMessage::system(text.to_owned())))),
+        }
+    }
     open_chat(app, &id);
     id
+}
+
+fn reply_chat(app: &mut App, content: &str) -> String {
+    chat_of(app, &[Model(content, "")])
 }
 
 fn composer(app: &App) -> &str {
@@ -722,7 +761,11 @@ fn mark_at_top(app: &mut App, index: usize) {
 
 fn popup(app: &App) -> Option<&Popup> {
     match app.boxes.last() {
-        Some(surface) => surface.popup(),
+        Some(Surface::Board(board)) => board.popup(),
+        Some(Surface::Picker(picker)) => picker.popup(),
+        Some(Surface::Tree(tree)) => tree.popup(),
+        Some(Surface::Files(files)) => files.asking.as_ref().map(super::files::Asking::popup),
+        Some(_) => None,
         None => app.menu().map(|menu| &menu.popup),
     }
 }
@@ -930,6 +973,15 @@ fn view(app: &mut App) -> ItemizationView {
         Some(Surface::Itemization(itemization)) => itemization.view,
         _ => panic!("the itemization is open"),
     }
+}
+
+fn itemized(prompt: ItemizedPrompt, moved: bool) -> Surface {
+    let itemization = context::Itemization { status: ItemizationStatus::Recorded, prompt: Some(prompt), moved };
+    Surface::Itemization(Box::new(Itemization::new(itemization)))
+}
+
+fn open_chats_named(app: &App, id: &str) -> usize {
+    app.open_chats().filter(|chat| chat.id == id).count()
 }
 
 fn library_kind(app: &mut App) -> Kind {
@@ -1256,10 +1308,7 @@ const MEASURED: &str = "Reading formats center the prose at measures, so a long 
 
 fn measured_chat(app: &mut App) {
     app.ui.show_message_timestamps = false;
-    let id = app.runtime.create_chat(None);
-    add_user_turn(app, &id, "Hello.");
-    add_user_turn(app, &id, MEASURED);
-    open_chat(app, &id);
+    chat_of(app, &[User("Hello."), User(MEASURED)]);
     to_transcript(app);
 }
 
@@ -1388,8 +1437,7 @@ fn fenced_chat(app: &mut App, count: usize) {
 
 fn find(app: &mut App, query: &str) {
     press(app, &[KeyCode::Char('/')]);
-    type_text(app, query);
-    press(app, &[KeyCode::Enter]);
+    submit(app, query);
 }
 
 fn window_blocks(app: &mut App) -> usize {

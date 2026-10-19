@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ashyo::chat::{Chat, Message};
 use ashyo::config::{Config, Kind, ProviderKey};
@@ -212,4 +212,31 @@ pub fn wait_refreshed(events: &Receiver<StreamEvent>, id: &str) {
             Err(error) => panic!("no refresh of chat {id}: {error}"),
         }
     }
+}
+
+pub fn awaited(events: &Receiver<StreamEvent>, done: impl Fn(&StreamEvent) -> bool) -> StreamEvent {
+    loop {
+        let event = events.recv_timeout(Duration::from_secs(10)).expect("the event arrives");
+        if done(&event) {
+            return event;
+        }
+    }
+}
+
+pub fn wait_for(mut done: impl FnMut() -> bool, why: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "{why}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+pub fn sql(path: &Path, statement: &str, params: impl rusqlite::Params) {
+    rusqlite::Connection::open(path).unwrap().execute(statement, params).unwrap();
+}
+
+pub fn closed(runtime: &Runtime, id: &str) -> PathBuf {
+    runtime.close_chat(id).unwrap();
+    assert!(runtime.flush().is_empty());
+    runtime.catalog_entry(id).unwrap().path
 }

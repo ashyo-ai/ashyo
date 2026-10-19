@@ -189,17 +189,6 @@ impl Surface {
         }
     }
 
-    #[cfg(test)]
-    pub fn popup(&self) -> Option<&super::popup::Popup> {
-        match self {
-            Surface::Board(board) => board.popup(),
-            Surface::Picker(picker) => picker.popup(),
-            Surface::Tree(tree) => tree.popup(),
-            Surface::Files(files) => files.asking.as_ref().map(super::files::Asking::popup),
-            _ => None,
-        }
-    }
-
     pub fn refuse(&mut self, text: &str) -> bool {
         match self {
             Surface::Board(board) => board.refuse(text),

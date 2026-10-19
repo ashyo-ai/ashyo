@@ -217,8 +217,7 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     erase(&mut app);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(refused(&mut app).as_deref(), Some(NAME_REQUIRED));
-    type_text(&mut app, "a/b");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "a/b");
     assert_eq!(refused(&mut app).as_deref(), Some(NO_SLASH));
     replace(&mut app, "..");
     press(&mut app, &[KeyCode::Enter]);

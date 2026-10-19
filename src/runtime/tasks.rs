@@ -64,7 +64,7 @@ mod tests {
     use crate::support::bundle::{generated, turn, uuid};
     use crate::support::logs;
     use crate::support::scratch::runtime;
-    use crate::support::staging::populate;
+    use crate::support::staging::{awaited, populate, sql};
 
     fn panic_holding_lock(runtime: &Runtime) -> Result<()> {
         let _shared = runtime.lock();
@@ -134,11 +134,7 @@ mod tests {
         check("a streamed reply growing");
         let path = runtime.catalog_entry(&chat_id).unwrap().path;
         let label = |label: Option<&str>| {
-            let connection = rusqlite::Connection::open(&path).unwrap();
-            let turn = uuid("b");
-            connection
-                .execute("UPDATE turn SET label = ?1 WHERE id = ?2", params![label, &turn.as_bytes()[..]])
-                .unwrap();
+            sql(&path, "UPDATE turn SET label = ?1 WHERE id = ?2", params![label, &uuid("b").as_bytes()[..]]);
         };
         label(Some("untouched"));
         runtime.set_turns_enabled(&chat_id, &[uuid("a")], false).unwrap();
@@ -250,12 +246,7 @@ mod tests {
         assert_eq!(loads(), before, "nothing read while the write is pending");
         runtime.flush();
         assert!(runtime.saving().is_empty());
-        loop {
-            match events.recv_timeout(Duration::from_secs(10)).expect("the open answers") {
-                StreamEvent::Opened { chat_id: opened, .. } if opened == chat_id => break,
-                _ => continue,
-            }
-        }
+        awaited(&events, |event| matches!(event, StreamEvent::Opened { chat_id: opened, .. } if *opened == chat_id));
         assert!(!runtime.with_chat(&chat_id, |chat| chat.turns[0].enabled).unwrap(), "the pending toggle");
     }
 }
