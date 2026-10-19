@@ -59,11 +59,6 @@ pub fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
     found
 }
 
-#[cfg(test)]
-thread_local! {
-    pub static LIT_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 fn plain(key: &KeyEvent) -> bool {
     !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
 }
@@ -277,8 +272,6 @@ impl Session {
             let (_, said, found) = match line.take() {
                 Some(kept) if kept.0 == at => line.insert(kept),
                 _ => {
-                    #[cfg(test)]
-                    LIT_LINES.with(|count| count.set(count.get() + 1));
                     let said = chat.rendered_line(block, at.1).unwrap_or_default();
                     let found = matches(&said, &view.query);
                     line.insert((at, said, found))

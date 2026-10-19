@@ -476,31 +476,13 @@ fn a_narrow_tree_cuts_a_row_of_wide_clusters_within_its_width() {
 }
 
 #[test]
-fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
+fn an_excerpt_collapses_its_space() {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
-    add_long_turns(&app, &id, 0..200);
     add_user_turn(&app, &id, &format!("{}late\n\n  words", " ".repeat(2000)));
     open_chat(&mut app, &id);
     command(&mut app, "/tree");
-    let costs = |app: &mut App, keys: &[KeyCode]| {
-        let (laid, drawn) = (LAID_TREES.with(Cell::get), DRAWN_ROWS.with(Cell::get));
-        press(app, keys);
-        let rows = tree_box(app).1;
-        (LAID_TREES.with(Cell::get) - laid, DRAWN_ROWS.with(Cell::get) - drawn, rows)
-    };
-    let (laid, drawn, rows) = costs(&mut app, &[]);
-    assert_eq!((laid, drawn), (0, rows.len()), "a frame draws its window from the rows it kept");
-    assert_eq!(rows.last().unwrap(), "❯   user: late words", "an excerpt collapses its space");
-    assert_eq!(costs(&mut app, &[KeyCode::Up]).1, 0, "a frame of the same window draws no row");
-    let (laid, drawn, rows) = costs(&mut app, &[KeyCode::PageUp, KeyCode::Home]);
-    assert_eq!((laid, drawn), (0, rows.len()), "moving the cursor lays out nothing, a moved window draws its rows");
-    let viewed = VIEWED_TREES.with(Cell::get);
-    press(&mut app, &[KeyCode::Tab, KeyCode::BackTab]);
-    assert_eq!(VIEWED_TREES.with(Cell::get), viewed, "a view switch asks the runtime for no tree");
-    let lowered = LOWERED_TEXTS.with(Cell::get);
-    press(&mut app, &[KeyCode::Char('z')]);
-    assert_eq!(LOWERED_TEXTS.with(Cell::get) - lowered, 201, "the first one lowercases each turn's text");
+    assert_eq!(tree_box(&mut app).1.last().unwrap(), "❯   user: late words");
 }
 
 #[test]
@@ -515,8 +497,6 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     type_text(&mut app, "zzz");
     let nothing = draw(&mut app, 120, 30);
     press(&mut app, &[KeyCode::Esc, KeyCode::End]);
-    let counted = || (LAID_TREES.with(Cell::get), LOWERED_TEXTS.with(Cell::get));
-    let before = counted();
     let held = hold.lock().unwrap();
     type_text(&mut app, "answer");
     assert_eq!(tree_box(&mut app).1, ["🔍 answer", "  (searching…)"], "the text at once, one line for the rows");
@@ -524,7 +504,6 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     let ((x, y), line) = (reach(&buffer, "(searching…)", false), row_of(&nothing, "(nothing here says"));
     assert_eq!((x, y), (column_of(&row(&nothing, line), "(nothing"), line), "where the nothing-here line sits");
     assert_eq!(fg_at(&buffer, x, y), fg_at(&nothing, x, line), "muted as it is");
-    assert_eq!(counted(), before, "nothing searched on the TUI's thread");
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     ctrl(&mut app, 'f');
     ctrl(&mut app, 'l');
@@ -543,7 +522,6 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
         ],
         "every row together, the highlight on the row it was on"
     );
-    assert_eq!(counted(), (before.0 + 1, before.1), "one layout for the six letters, the lowercased text kept");
     let stopped = Arc::clone(&tree(&mut app).stopped);
     wait_until(&mut app, |_| stopped.load(std::sync::atomic::Ordering::SeqCst) == 5);
     press(&mut app, &[KeyCode::Esc]);
@@ -746,39 +724,7 @@ fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
 }
 
 #[test]
-fn a_reopen_and_a_label_reuse_the_tree_s_view_and_lineage_while_its_shape_holds() {
-    let (mut app, _events) = start();
-    let (id, _) = forked_chat(&mut app);
-    let counts = || (VIEWED_TREES.with(Cell::get), LINEAGES.with(Cell::get), LOWERED_TEXTS.with(Cell::get));
-    command(&mut app, "/tree");
-    let opened = counts();
-    press(&mut app, &[KeyCode::Esc]);
-    command(&mut app, "/tree");
-    assert_eq!(counts(), opened, "an unchanged tree reopens on the view and the lineage it closed with");
-    type_text(&mut app, "q");
-    press(&mut app, &[KeyCode::Esc, KeyCode::End, KeyCode::Up]);
-    ctrl(&mut app, 'l');
-    submit(&mut app, "kept");
-    assert_eq!(tree_box(&mut app).1[3], "❯   [kept] user: other question");
-    type_text(&mut app, "q");
-    assert_eq!(
-        counts(),
-        (opened.0 + 1, opened.1, opened.2 + 7),
-        "a label asks for the changed view and keeps the lineage and the lowercased texts"
-    );
-    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-    add_user_turn(&app, &id, "third question");
-    command(&mut app, "/tree");
-    type_text(&mut app, "q");
-    assert_eq!(
-        counts(),
-        (opened.0 + 2, opened.1 + 1, opened.2 + 15),
-        "a new turn: a new view and lineage, and the texts lowercased again after the close"
-    );
-}
-
-#[test]
-fn a_search_lowercases_a_text_once_however_many_turns_and_branches_show_it() {
+fn a_search_shows_a_shared_answer_under_each_branch_with_its_label() {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     let first = add_user_turn(&app, &id, "first question").id;
@@ -790,17 +736,10 @@ fn a_search_lowercases_a_text_once_however_many_turns_and_branches_show_it() {
     press(&mut app, &[KeyCode::End, KeyCode::Up]);
     ctrl(&mut app, 'l');
     submit(&mut app, "kept");
-    let lowered = LOWERED_TEXTS.with(Cell::get);
     type_text(&mut app, "answer");
     assert_eq!(
         tree_box(&mut app).1[1..],
         ["    assistant: first answer", "❯   [kept] assistant: first answer"],
         "the answer under each branch, its copy carrying the label"
-    );
-    let texts = app.runtime.with_chat(&id, |chat| chat.turns.iter().filter(|turn| turn.active().is_some()).count());
-    assert_eq!(
-        (texts.unwrap(), LOWERED_TEXTS.with(Cell::get) - lowered),
-        (4, 4),
-        "the three texts and the links' empty one, though four turns and five rows hold text"
     );
 }

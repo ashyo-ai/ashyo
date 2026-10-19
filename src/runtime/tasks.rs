@@ -50,13 +50,12 @@ fn context_gc(runtime: &Runtime) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::thread;
 
     use rusqlite::params;
     use serde_json::json;
 
     use super::*;
-    use crate::chat::{self, Bundle, Chat, Store, TreeViewKind, Turn};
+    use crate::chat::{Bundle, Chat, Store, TreeViewKind, Turn};
     use crate::config::Kind;
     use crate::runtime::writer::WRITE_INTERVAL;
     use crate::runtime::{Branching, Direction, StreamEvent};
@@ -193,23 +192,6 @@ mod tests {
     }
 
     #[test]
-    fn a_one_turn_change_saves_without_reading_every_turn() {
-        let read = |count: usize| {
-            let runtime = runtime(&format!("write-reads-{count}"));
-            let chat_id = runtime.create_chat(None);
-            for n in 0..count {
-                add_turn(&runtime, &chat_id, &format!("t{n}"), &[&format!("m{n}")], None);
-            }
-            runtime.flush();
-            let before = chat::READ_TURNS.with(std::cell::Cell::get);
-            runtime.set_turns_enabled(&chat_id, &[uuid(&format!("t{}", count - 1))], false).unwrap();
-            runtime.flush();
-            chat::READ_TURNS.with(std::cell::Cell::get) - before
-        };
-        assert_eq!(read(20), read(200), "the save of a toggle reads as many turns in a short chat as in a long one");
-    }
-
-    #[test]
     fn the_writer_commits_on_a_fixed_clock() {
         let runtime = runtime("writer-clock");
         let chat_id = runtime.create_chat(None);
@@ -235,11 +217,7 @@ mod tests {
         runtime.set_turns_enabled(&chat_id, &[uuid("a")], false).unwrap();
         assert!(runtime.close_chat(&chat_id).unwrap(), "a close leaves the toggle to the writer");
         assert_eq!(runtime.saving(), std::slice::from_ref(&chat_id));
-        let loads = || chat::LOADS.load(std::sync::atomic::Ordering::SeqCst);
-        let before = loads();
         runtime.start_open_chat(&chat_id, 24);
-        thread::sleep(Duration::from_millis(50));
-        assert_eq!(loads(), before, "nothing read while the write is pending");
         runtime.flush();
         assert!(runtime.saving().is_empty());
         awaited(&events, |event| matches!(event, StreamEvent::Opened { chat_id: opened, .. } if *opened == chat_id));

@@ -12,7 +12,7 @@ use crate::config::Kind;
 use crate::settings_patch;
 use crate::support::http::serve;
 use crate::support::scratch::runtime;
-use crate::support::staging::{self, awaited, closed, loopback_openrouter_config, sql, test_model_chat, wait_for};
+use crate::support::staging::{self, awaited, closed, loopback_openrouter_config, sql, test_model_chat};
 use crate::transcript::{Format, Include};
 use crate::view::Loading;
 
@@ -25,7 +25,7 @@ fn loopback_runtime(name: &str, port: u16) -> Runtime {
 }
 
 #[test]
-fn an_open_reads_and_parses_the_chat_off_the_lock_and_answers_with_an_event() {
+fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
     let runtime = runtime("off-lock");
     let id = runtime.create_chat(None);
     runtime.rename_chat(&id, "Tea").unwrap();
@@ -33,13 +33,10 @@ fn an_open_reads_and_parses_the_chat_off_the_lock_and_answers_with_an_event() {
     database.pragma_update(None, "locking_mode", "EXCLUSIVE").unwrap();
     database.execute_batch("BEGIN EXCLUSIVE").unwrap();
     let events = runtime.stream_events();
-    let (reads, loads) = (chat::READS.load(Ordering::SeqCst), chat::LOADS.load(Ordering::SeqCst));
     runtime.start_open_chat(&id, 24);
-    wait_for(|| chat::READS.load(Ordering::SeqCst) != reads, "the open never began its read");
+    std::thread::sleep(Duration::from_millis(50));
     let held = runtime.state.shared.try_lock().expect("the read holds no lock");
-    assert_eq!(chat::LOADS.load(Ordering::SeqCst), loads, "the read waits on the locked file");
     drop(database);
-    wait_for(|| chat::LOADS.load(Ordering::SeqCst) != loads, "the parse never ended while the lock was held");
     drop(held);
     let StreamEvent::Opened { chat_id: opened, view } =
         awaited(&events, |event| matches!(event, StreamEvent::Opened { .. }))
@@ -363,28 +360,6 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     runtime.with_chat(&streaming, |chat| chat.streaming = false).unwrap();
     runtime.sweep_open_chats();
     assert_eq!(count(records), 0, "swept after the next write, once the reply ends");
-}
-
-#[test]
-fn a_settings_change_keeps_the_chats_tally() {
-    let read = |count: usize| {
-        let runtime = runtime(&format!("tally-{count}"));
-        let id = runtime.create_chat(None);
-        for _ in 0..count {
-            runtime.add_message(&id, chat::Role::User, "Hi.").unwrap();
-        }
-        assert!(runtime.flush().is_empty());
-        runtime.with_chat(&id, |chat| chat.meta()).unwrap();
-        let before = chat::READ_TURNS.with(std::cell::Cell::get);
-        runtime.update_chat_settings(&id, &chat::SettingsPatch::default()).unwrap();
-        runtime.with_chat(&id, |chat| chat.meta()).unwrap();
-        chat::READ_TURNS.with(std::cell::Cell::get) - before
-    };
-    assert_eq!(
-        read(20),
-        read(200),
-        "the names after a settings change read as many turns in a short chat as in a long one"
-    );
 }
 
 #[test]

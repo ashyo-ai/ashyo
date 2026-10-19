@@ -31,12 +31,11 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::app::{
-    Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report,
-    Transcript, VIEWED_TREES,
+    Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Listing, Live, Report, Transcript,
 };
 use super::board::{
-    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, Content, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER,
-    LOG_IN_DEVICE, LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
+    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, Content, DELETE_ENTRY, LOG_IN_BROWSER, LOG_IN_DEVICE, LOG_OUT,
+    List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
 };
 use super::chat::{self, EDIT_HINT};
 use super::clipboard;
@@ -49,12 +48,11 @@ use super::field::{Field, Target};
 use super::format::{self, width, wrap, wrap_ranges};
 use super::frame::{BOTH_QUIT_QUESTION, EDIT_QUIT_QUESTION, Layout, QUIT_QUESTION};
 use super::input::{NO_CHAT, OPENING, SAVING};
-use super::inspector::{Inspector, Itemization, View as ItemizationView};
+use super::inspector::{Itemization, View as ItemizationView};
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::markdown::{Flags, Rendering};
 use super::picker::{EXPORT, IMPORT, Mode, Row};
 use super::popup::Popup;
-use super::reader::FITTED_PROMPTS;
 use super::scroll::MARKER_WIDTH;
 use super::session::Session;
 use super::settings::{
@@ -65,7 +63,7 @@ use super::surface::Surface;
 use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
 use super::theme::{P, palette};
-use super::tree::{DRAWN_ROWS, LAID_TREES, LINEAGES, LOWERED_TEXTS, Tree};
+use super::tree::Tree;
 use crate::support::http::{self, Gate, Held, serve_held};
 use crate::support::logs as logfile;
 use crate::support::staging::{self, STUB_ACCOUNT, loopback_openrouter_config, sql, stage_stub_account, wait_for};
@@ -1217,12 +1215,6 @@ fn style_of(app: &App, text: &str) -> Style {
         .style
 }
 
-fn blocks_rendered(f: impl FnOnce()) -> usize {
-    let before = super::markdown::RENDERED_BLOCKS.with(Cell::get);
-    f();
-    super::markdown::RENDERED_BLOCKS.with(Cell::get) - before
-}
-
 fn italic() -> Style {
     Style::new().add_modifier(Modifier::ITALIC)
 }
@@ -1413,14 +1405,6 @@ fn long_chat(app: &mut App, count: usize) -> String {
     id
 }
 
-fn costs(app: &mut App, width: u16, height: u16) -> (usize, usize) {
-    let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
-    let rendered = blocks_rendered(|| {
-        draw(app, width, height);
-    });
-    (rendered, super::chat::WRAPPED_BODIES.with(Cell::get) - wraps)
-}
-
 fn turn_id(app: &App, said: &str) -> Uuid {
     let turns = &shown_chat(app).turns;
     let turn = turns.iter().find(|turn| turn.active().is_some_and(|message| message.content().contains(said)));
@@ -1438,14 +1422,6 @@ fn fenced_chat(app: &mut App, count: usize) {
 fn find(app: &mut App, query: &str) {
     press(app, &[KeyCode::Char('/')]);
     submit(app, query);
-}
-
-fn window_blocks(app: &mut App) -> usize {
-    let scheme = app.scheme();
-    let (session, look, visible) = app.session().expect("a chat is shown");
-    let mut shown: Vec<usize> = session.window(&look, visible, scheme).iter().map(|((at, _), ..)| *at).collect();
-    shown.dedup();
-    shown.len()
 }
 
 mod files;

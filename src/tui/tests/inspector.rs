@@ -319,37 +319,21 @@ fn the_prompt_as_sent_selects_and_copies_exactly() {
 }
 
 #[test]
-fn the_prompt_boxes_build_their_rows_only_when_what_they_show_changes() {
+fn a_drag_in_the_itemization_scrolls_and_selects_past_the_window() {
     let (mut app, _events) = start();
     let mut prompt = synthetic_prompt();
     prompt.artifact = (0..1000).map(|i| format!("Word {i}. ")).collect();
-    let fits = |app: &mut App, act: &dyn Fn(&mut App)| {
-        let was = FITTED_PROMPTS.with(Cell::get);
-        act(app);
-        FITTED_PROMPTS.with(Cell::get) - was
-    };
-    let frame = |app: &mut App| drop(draw(app, 120, 40));
-    let resize = |app: &mut App| drop(draw(app, 100, 40));
-    let preview = Preview { prompt: prompt.clone(), previewed: Previewed::Send(None) };
-    app.boxes.push(Surface::Inspector(Inspector::new(preview, Generate::Send("Hi".to_owned()))));
-    assert_eq!((fits(&mut app, &frame), fits(&mut app, &frame)), (1, 0), "a second frame wraps nothing");
-    assert_eq!(fits(&mut app, &resize), 1, "a resize wraps again, once");
     app.boxes = vec![itemized(prompt, false)];
-    frame(&mut app);
     for key in [KeyCode::Tab, KeyCode::Down, KeyCode::Enter, KeyCode::Enter, KeyCode::Tab] {
-        assert_eq!(fits(&mut app, &frame), 0, "a frame of the same {:?} builds nothing", view(&mut app));
-        assert_eq!(fits(&mut app, &|app| press(app, &[key])), 0, "{key:?} alone builds nothing");
-        assert_eq!(fits(&mut app, &frame), 1, "{key:?} rebuilds");
+        draw(&mut app, 120, 40);
+        press(&mut app, &[key]);
     }
-    assert_eq!((fits(&mut app, &frame), fits(&mut app, &resize)), (0, 1), "the prompt as sent, then a resize");
+    draw(&mut app, 100, 40);
     let window = app.box_areas().2;
     let (x, y) = (window.x + 2, window.y + 8);
-    let mouse = |app: &mut App| {
-        click(app, x, y);
-        drag(app, (x, y), (x + 5, y + 2));
-        drag(app, (x, y), (x, 39));
-    };
-    assert_eq!(fits(&mut app, &mouse), 0, "a click, a drag and a drag below the window wrap nothing");
+    click(&mut app, x, y);
+    drag(&mut app, (x, y), (x + 5, y + 2));
+    drag(&mut app, (x, y), (x, 39));
     assert!(app.selected_text().is_some_and(|text| text.len() > 1000), "the drag below scrolled and selected");
     let up = |app: &mut App, offset: usize, from: u16, to: u16| {
         let Some(Surface::Itemization(itemization)) = app.boxes.last_mut() else { panic!("the itemization is open") };

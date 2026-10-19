@@ -37,19 +37,6 @@ const SEARCHING: &str = "(searching…)";
 
 static NEVER: AtomicBool = AtomicBool::new(false);
 
-#[cfg(test)]
-thread_local! {
-    pub static LAID_TREES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static DRAWN_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static LOWERED_TEXTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static LINEAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-fn count(counter: &'static std::thread::LocalKey<std::cell::Cell<usize>>, by: usize) {
-    counter.with(|count| count.set(count.get() + by));
-}
-
 fn glyph(fold: Fold) -> &'static str {
     match fold {
         Fold::None => " ",
@@ -144,8 +131,6 @@ struct Lineage {
 
 impl Lineage {
     fn new(tree: &TreeView) -> Lineage {
-        #[cfg(test)]
-        count(&LINEAGES, 1);
         let shared = Shared::new(tree);
         let hangs = |at: usize| shared.parent(tree, at).map_or(ROOT, |parent| parent + 1);
         let keys: Vec<Option<usize>> =
@@ -325,8 +310,6 @@ impl Slot {
                 });
                 text.push(*lowered);
             }
-            #[cfg(test)]
-            count(&LOWERED_TEXTS, texts.len());
             Some(Lowered { text, texts })
         };
         self.lowered.get_or_init(lowered).as_ref()
@@ -356,8 +339,6 @@ struct Pending {
     request: Option<u64>,
     was: Option<Mark>,
     stop: Stop,
-    #[cfg(test)]
-    spent: Arc<OnceLock<[usize; 3]>>,
 }
 
 struct Searching {
@@ -383,8 +364,6 @@ impl Searching {
             return None;
         }
         let lineage = self.lineage.get_or_init(|| Lineage::new(&self.tree));
-        #[cfg(test)]
-        count(&LAID_TREES, 1);
         let walk = Walk::new(&self.tree, lineage);
         let mut texts: Vec<Option<bool>> = vec![None; lowered.texts.len()];
         let mut turns: Vec<Option<bool>> = vec![None; self.tree.turns.len()];
@@ -550,8 +529,6 @@ impl Tree {
     }
 
     fn laid(&self) -> Vec<TreeRow> {
-        #[cfg(test)]
-        count(&LAID_TREES, 1);
         let walk = Walk::new(&self.tree, self.lineage());
         match self.view {
             TreeViewKind::All => walk.tree_rows(|at| self.expanded.contains(&self.mark(at.node, at.via))),
@@ -588,7 +565,7 @@ impl Tree {
             stop: Arc::clone(&pending.stop.0),
         };
         #[cfg(test)]
-        let (hold, stopped, spent) = (Arc::clone(&self.hold), Arc::clone(&self.stopped), Arc::clone(&pending.spent));
+        let (hold, stopped) = (Arc::clone(&self.hold), Arc::clone(&self.stopped));
         Some(move || {
             #[cfg(test)]
             drop(hold.lock());
@@ -597,9 +574,6 @@ impl Tree {
                 stopped.fetch_add(1, Ordering::SeqCst);
                 return Answer::Searched(None);
             };
-            #[cfg(test)]
-            let _ =
-                spent.set([&LAID_TREES, &LOWERED_TEXTS, &LINEAGES].map(|counter| counter.with(std::cell::Cell::get)));
             Answer::Searched(Some(rows))
         })
     }
@@ -629,12 +603,6 @@ impl Tree {
         let Some(rows) = rows else {
             return;
         };
-        #[cfg(test)]
-        if let Some(spent) = search.as_ref().and_then(|search| search.spent.get()) {
-            for (counter, spent) in [&LAID_TREES, &LOWERED_TEXTS, &LINEAGES].into_iter().zip(*spent) {
-                count(counter, spent);
-            }
-        }
         self.rows = rows;
         self.place(search.and_then(|search| search.was));
     }
@@ -851,8 +819,6 @@ impl Tree {
     }
 
     fn row_line(&self, row: &TreeRow, columns: usize) -> Vec<Span<'static>> {
-        #[cfg(test)]
-        DRAWN_ROWS.with(|count| count.set(count.get() + 1));
         let color = match self.role(row.node) {
             Some(Role::User) if row.on_path => P.user,
             Some(Role::Assistant) if row.on_path => P.assistant,

@@ -10,11 +10,6 @@ use super::format::{clusters, width};
 use super::scroll::{box_columns, draw_rows, fitted, moved};
 use super::theme::P;
 
-#[cfg(test)]
-thread_local! {
-    pub static FITTED_PROMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 type Size = (u16, u16);
 
 pub type Built = (Vec<Line<'static>>, Option<usize>, Vec<Range<usize>>);
@@ -29,8 +24,6 @@ pub struct Rows {
 
 impl Rows {
     pub fn fitted(window: Rect, build: impl FnMut(usize) -> Built) -> Rows {
-        #[cfg(test)]
-        FITTED_PROMPTS.with(|count| count.set(count.get() + 1));
         let (lines, cursor, ranges) = fitted(window, build, |(lines, _, ranges)| lines.len() + ranges.len());
         Rows { size: Some((window.width, window.height)), lines, cursor, ranges }
     }

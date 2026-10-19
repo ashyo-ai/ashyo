@@ -39,22 +39,6 @@ impl State {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    pub(crate) static READ_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) static READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-#[cfg(test)]
-pub(crate) static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-pub(super) fn read_turn() {
-    #[cfg(test)]
-    READ_TURNS.with(|count| count.set(count.get() + 1));
-}
-
 fn duration(turn: &Turn) -> f64 {
     turn.active().map_or(0.0, Message::duration)
 }
@@ -125,7 +109,6 @@ type First = (usize, String, Uuid);
 fn firsts<'a>(turns: impl IntoIterator<Item = (usize, &'a Turn)>, role: Role) -> Vec<First> {
     let mut firsts: Vec<First> = Vec::new();
     for (at, turn) in turns {
-        read_turn();
         for message in &turn.alternates {
             let name = message.participant();
             if message.role() == role && !firsts.iter().any(|(_, known, _)| known == name) {
@@ -332,8 +315,6 @@ impl Chat {
         rows: usize,
         amend: impl FnOnce(&mut State) -> bool,
     ) -> Result<(Chat, Option<Reader>)> {
-        #[cfg(test)]
-        READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let (bundle, mut reader) = store.reader(rows)?;
         let read: f64 = bundle.turns.iter().map(|turn| duration(turn)).sum();
         let positions = reader.positions();
@@ -363,8 +344,6 @@ impl Chat {
         }
         chat.normalize_state(config);
         drop(chat.tallied());
-        #[cfg(test)]
-        LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok((chat, reader))
     }
 

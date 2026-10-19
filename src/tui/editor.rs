@@ -25,11 +25,6 @@ fn change() -> u64 {
 
 type Laid = (u64, usize, Vec<Range<usize>>);
 
-#[cfg(test)]
-thread_local! {
-    pub static LAID_TEXTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct Editor {
     text: String,
@@ -174,8 +169,6 @@ impl Editor {
         let at = match laid.iter().position(|&(_, at, _)| at == width) {
             Some(at) => at,
             None => {
-                #[cfg(test)]
-                LAID_TEXTS.with(|count| count.set(count.get() + 1));
                 if laid.len() > 1 {
                     laid.remove(0);
                 }

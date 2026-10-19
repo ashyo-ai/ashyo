@@ -467,11 +467,6 @@ impl Placed {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    pub(super) static PLACEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 #[derive(Debug, Default)]
 pub struct Placement(pub(super) RefCell<Option<Arc<Placed>>>);
 

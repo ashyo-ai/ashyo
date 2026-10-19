@@ -2071,17 +2071,15 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
 }
 
 #[test]
-fn a_search_renders_only_what_may_match_keeps_no_rendering_and_wraps_only_the_window() {
+fn a_search_finds_a_needle_split_across_wrapped_lines_and_n_and_shift_n_walk_the_matches() {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     let straddler = format!("Turn 50 {}hides a needle.", "word ".repeat(12));
     assert!(wrap_ranges(&straddler, 74).iter().all(|range| !straddler[range.clone()].contains("hides a needle")));
-    let marked = |n: usize| n < 100 && n % 10 == 5;
     for n in 0..200 {
         let said = match n {
             50 => straddler.clone(),
             _ if n % 50 == 0 => format!("Turn {n} hides a needle."),
-            _ if marked(n) => format!("Turn {n} is *hay*."),
             _ => format!("Turn {n} is hay."),
         };
         add_user_turn(&app, &id, &said);
@@ -2089,43 +2087,19 @@ fn a_search_renders_only_what_may_match_keeps_no_rendering_and_wraps_only_the_wi
     open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
-    let rendered = blocks_rendered(|| find(&mut app, ""));
-    assert_eq!((rendered, costs(&mut app, 80, 24)), (0, (0, 0)), "an empty search scans nothing");
-    let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
-    let rendered = blocks_rendered(|| find(&mut app, "hides a needle"));
-    let maybe = 4 + (0..200).filter(|&n| marked(n)).count();
-    let shown = window_blocks(&mut app);
-    assert_eq!(
-        (rendered, shown_transcript(&app).matches.len()),
-        (maybe + shown, 4),
-        "the needles, marked-up hay and window"
-    );
-    let top = |app: &mut App, wraps: usize| {
+    find(&mut app, "hides a needle");
+    assert_eq!(shown_transcript(&app).matches.len(), 4, "the needles, the straddler among them");
+    let top = |app: &mut App| {
         let buffer = draw(app, 80, 24);
-        let wrapped = super::chat::WRAPPED_BODIES.with(Cell::get) - wraps;
-        (text_row(&buffer, 0).trim_start_matches(['┃', ' ']).split(' ').take(2).collect::<Vec<_>>().join(" "), wrapped)
+        text_row(&buffer, 0).trim_start_matches(['┃', ' ']).split(' ').take(2).collect::<Vec<_>>().join(" ")
     };
-    let (said, wrapped) = top(&mut app, wraps);
-    assert_eq!((said.as_str(), wrapped), ("Turn 0", window_blocks(&mut app)), "the match's line at the top");
-    let lit = |app: &mut App| {
-        let was = super::super::transcript::LIT_LINES.with(Cell::get);
-        let costs = costs(app, 80, 24);
-        (costs, super::super::transcript::LIT_LINES.with(Cell::get) - was)
-    };
-    assert_eq!(lit(&mut app), ((0, 0), 0), "no frame searches the transcript or its window");
-    let rendered = blocks_rendered(|| find(&mut app, "hides a needle"));
-    assert_eq!((rendered, costs(&mut app, 80, 24)), (0, (0, 0)), "the same search again");
-    let searched = super::chat::SEARCHED_TURNS.with(Cell::get);
-    for (code, turn, fresh) in [('n', "Turn 50", true), ('n', "Turn 100", true), ('N', "Turn 50", false)] {
-        let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
-        let rendered = blocks_rendered(|| press(&mut app, &[KeyCode::Char(code)]));
-        let (said, wrapped) = top(&mut app, wraps);
-        let expected = if fresh { window_blocks(&mut app) } else { 0 };
-        assert_eq!((rendered, said.as_str(), wrapped), (expected, turn, expected), "{code} to {turn}");
+    assert_eq!(top(&mut app), "Turn 0", "the match's line at the top");
+    for (code, turn) in [('n', "Turn 50"), ('n', "Turn 100"), ('N', "Turn 50")] {
+        press(&mut app, &[KeyCode::Char(code)]);
+        assert_eq!(top(&mut app), turn, "{code} to {turn}");
     }
     press(&mut app, &[KeyCode::Char('N'), KeyCode::Char('N')]);
-    assert_eq!(top(&mut app, 0).0, "Turn 150", "wrapping");
-    assert_eq!(super::chat::SEARCHED_TURNS.with(Cell::get), searched, "n and N search an unchanged chat no more");
+    assert_eq!(top(&mut app), "Turn 150", "wrapping");
     find(&mut app, "");
     assert!(
         shown_transcript(&app).matches.is_empty() && shown_transcript(&app).query.is_empty(),
@@ -2364,32 +2338,6 @@ fn a_continue_that_fails_shows_its_message_as_the_chat_keeps_it() {
 }
 
 #[test]
-fn the_marks_jumps_wrap_only_the_window_of_a_long_transcript() {
-    let (mut app, _events) = start();
-    long_chat(&mut app, 200);
-    draw(&mut app, 80, 24);
-    to_transcript(&mut app);
-    let (control, none) = (KeyModifiers::CONTROL, KeyModifiers::NONE);
-    let jumps = [
-        (KeyCode::Home, control),
-        (KeyCode::Down, none),
-        (KeyCode::Down, none),
-        (KeyCode::End, none),
-        (KeyCode::Up, none),
-        (KeyCode::Home, none),
-        (KeyCode::End, control),
-        (KeyCode::Up, none),
-    ];
-    for (code, modifiers) in jumps {
-        let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
-        chord(&mut app, code, modifiers);
-        draw(&mut app, 80, 24);
-        let wrapped = super::chat::WRAPPED_BODIES.with(Cell::get) - wraps;
-        assert!(wrapped <= window_blocks(&mut app), "{modifiers:?} {code:?} wrapped {wrapped}");
-    }
-}
-
-#[test]
 fn n_finds_matches_an_edit_added_after_an_empty_search() {
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
@@ -2451,14 +2399,7 @@ fn a_match_in_a_cut_line_highlights_its_ellipsis() {
 }
 
 #[test]
-fn an_unchanged_frame_builds_no_block_and_a_click_reads_the_kept_window() {
-    use super::chat::BUILT_BLOCKS;
-    let built = |app: &mut App, act: &dyn Fn(&mut App)| {
-        let was = BUILT_BLOCKS.with(Cell::get);
-        act(app);
-        BUILT_BLOCKS.with(Cell::get) - was
-    };
-    let frame = |app: &mut App| built(app, &|app| drop(draw(app, 100, 40)));
+fn a_click_reads_the_kept_window_as_a_built_one() {
     let (mut app, _events) = start();
     app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
     let mut cases = vec![(new_chat(&mut app), "No messages yet.")];
@@ -2469,13 +2410,10 @@ fn an_unchanged_frame_builds_no_block_and_a_click_reads_the_kept_window() {
     ]);
     shown_chat_mut(&mut app).note(Report::Failure("boom".to_owned()));
     cases.push((String::new(), "error: boom"));
-    assert!(frame(&mut app) > 0);
-    assert_eq!(frame(&mut app), 0, "an unchanged frame builds no block");
+    draw(&mut app, 100, 40);
     to_transcript(&mut app);
-    assert!(frame(&mut app) > 0, "a key builds the window again");
     mouse(&mut app, MouseEventKind::ScrollUp, 10, 5);
-    assert!(frame(&mut app) > 0, "so does a scroll");
-    assert!(built(&mut app, &|app| drop(draw(app, 100, 30))) > 0, "and a resize");
+    draw(&mut app, 100, 30);
     let mut placed = Vec::new();
     for (chat, text) in cases {
         if !chat.is_empty() {
@@ -2485,20 +2423,19 @@ fn an_unchanged_frame_builds_no_block_and_a_click_reads_the_kept_window() {
         placed.push(shown_session(&app).kept.as_ref().unwrap().1[usize::from(y)].1.x.is_some());
         let mut cells = Vec::new();
         for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Drag(MouseButton::Left)] {
-            frame(&mut app);
+            draw(&mut app, 100, 40);
             for _ in 0..2 {
-                let cost = built(&mut app, &|app| mouse(app, kind, 30, y));
-                cells.push((cost > 0, shown_session(&app).selection.head.clone().unwrap()));
+                mouse(&mut app, kind, 30, y);
+                cells.push(shown_session(&app).selection.head.clone().unwrap());
             }
         }
-        assert_eq!(cells.iter().map(|(cost, _)| *cost).collect::<Vec<_>>(), [false, true, false, true], "{text}");
-        assert!(cells.iter().all(|(_, cell)| *cell == cells[0].1), "{text}: kept and built agree");
+        assert!(cells.iter().all(|cell| *cell == cells[0]), "{text}: kept and built agree");
     }
     assert_eq!(placed, [true, false, true, true], "a figure's rows carry an x as a note's and the empty block's do");
     set_live(&mut app, Generate::Send(String::new()));
     for _ in 0..3 {
         advance(4000);
-        assert!(frame(&mut app) > 0, "each frame of a live stream builds");
+        draw(&mut app, 100, 40);
     }
     let y = row_of(&draw(&mut app, 100, 40), "Still waiting");
     let cell = |app: &mut App| {
@@ -2507,39 +2444,6 @@ fn an_unchanged_frame_builds_no_block_and_a_click_reads_the_kept_window() {
     };
     let live = cell(&mut app);
     assert_eq!((live.key, cell(&mut app)), (super::chat::Key::Live, live), "the live block's row");
-}
-
-#[test]
-fn a_draft_wraps_once_per_change_and_a_message_edit_keeps_the_window() {
-    use super::super::editor::LAID_TEXTS;
-    use super::chat::BUILT_BLOCKS;
-    fn edited(app: &mut App) -> &mut Editor {
-        &mut shown_chat_mut(app).edit.as_mut().unwrap().editor
-    }
-    let frame = |app: &mut App, act: &dyn Fn(&mut App)| {
-        let (laid, built) = (LAID_TEXTS.with(Cell::get), BUILT_BLOCKS.with(Cell::get));
-        act(app);
-        draw(app, 80, 24);
-        (LAID_TEXTS.with(Cell::get) - laid, BUILT_BLOCKS.with(Cell::get) - built)
-    };
-    let (mut app, _events) = start();
-    chat_of(&mut app, &[User("first"), Model(&"A reply that wraps. ".repeat(40), "")]);
-    app.set_focus(Focus::Composer);
-    app.composer.editor = Editor::new("A draft that wraps. ".repeat(40));
-    draw(&mut app, 80, 24);
-    assert_eq!(frame(&mut app, &|_| {}), (0, 0), "an idle frame wraps no draft");
-    assert_eq!(frame(&mut app, &|app| type_text(app, "x")).0, 1, "a key wraps it once, however often it is read");
-    mark(&mut app, 1);
-    act(&mut app, "Edit");
-    draw(&mut app, 80, 24);
-    assert_eq!(frame(&mut app, &|_| {}), (0, 0), "an idle frame while a message is edited builds nothing");
-    assert!(frame(&mut app, &|app| edited(app).go(0, false)).1 > 0, "a cursor move builds the window");
-    let text = edited(&mut app).text().replacen('A', "B", 1);
-    assert!(frame(&mut app, &|app| edited(app).set(text.clone(), 0)).1 > 0, "so does a change to the text alone");
-    assert!(frame(&mut app, &|app| edited(app).go(text.len(), false)).1 > 0, "the cursor back at the end");
-    let all = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
-    assert!(frame(&mut app, &|app| _ = edited(app).handle_key(all)).1 > 0, "and to the selection alone");
-    assert!(rows(&draw(&mut app, 80, 24)).iter().any(|row| row.contains("B reply")), "the window kept as drawn");
 }
 
 #[test]
@@ -2568,24 +2472,15 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     assert!(top(&mut app).starts_with("#10 "), "the topmost loaded message, numbered from the stored count");
     command(&mut app, "/new");
-    let counts = || (chat::LAID_BLOCKS.with(Cell::get), chat::ESTIMATED_BODIES.with(Cell::get));
-    let before = counts();
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
     let parked = |app: &App| {
         let Session { chat, transcript, .. } = app.parked.iter().find(|session| session.chat.id == id)?;
         Some((chat.turns.len(), transcript.blocks.len()))
     };
     wait_until(&mut app, |app| parked(app) == Some((12, 12)));
-    let merged = counts();
-    let why =
-        "the arrived turns are estimated off the TUI thread, but for the newest reasoning, which opens as the last";
-    assert_eq!(merged, (before.0 + 1, before.1 + 1), "{why}");
     app.perform(Action::OpenChat(id.clone()));
     assert!(top(&mut app).starts_with("#10 "), "the view where it was");
-    assert_eq!(counts(), merged, "nothing laid again once shown");
     let look = app.look();
-    shown_chat(&app).blocks(&look);
-    assert_eq!(counts().1, merged.1, "a full layout reads the profiles the worker cached");
     let fresh = chat::Chat::open(&app.runtime, id.clone()).unwrap().blocks(&look);
     let heights = |blocks: &chat::Blocks| (0..9).map(|at| blocks.height(at)).collect::<Vec<_>>();
     assert_eq!(

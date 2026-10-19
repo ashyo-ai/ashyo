@@ -31,17 +31,6 @@ const CONTEXT_MARKER: &str = "last prompt starts here";
 
 const DIVIDER_ROWS: usize = 2;
 
-#[cfg(test)]
-thread_local! {
-    pub static WRAPPED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static WRAPPED_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static LAID_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static RENUMBERED_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static ESTIMATED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static SEARCHED_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static BUILT_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 static VERSIONS: AtomicU64 = AtomicU64::new(0);
 
 static JOBS: AtomicU64 = AtomicU64::new(0);
@@ -237,8 +226,6 @@ impl Wrapped {
         if from.0 >= lines.len() {
             return;
         }
-        #[cfg(test)]
-        WRAPPED_BODIES.with(|count| count.set(count.get() + 1));
         let placed = figures(&lines[from.0..], wrap.indent, wrap.width, wrap.page);
         for (n, (line, placed)) in lines[from.0..].iter().zip(placed).enumerate() {
             let (at, resume) = (from.0 + n, if n == 0 { (from.1, from.2) } else { (0, 0) });
@@ -274,8 +261,6 @@ impl Wrapped {
     }
 
     fn push(&mut self, row: Row, start: usize) {
-        #[cfg(test)]
-        WRAPPED_ROWS.with(|count| count.set(count.get() + 1));
         self.rows.push(row);
         self.starts.push(start);
     }
@@ -1018,8 +1003,6 @@ struct Profile {
 
 impl Profile {
     fn new(revision: u64, text: &str) -> Profile {
-        #[cfg(test)]
-        ESTIMATED_BODIES.with(|count| count.set(count.get() + 1));
         let mut lines = 0;
         let mut long = Vec::new();
         for line in text.split('\n') {
@@ -1267,8 +1250,6 @@ impl Chat {
     }
 
     pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
-        #[cfg(test)]
-        super::app::REFRESHED_CHATS.with(|count| count.set(count.get() + 1));
         self.refresh_marker(runtime);
         let status = runtime.chat_status(&self.id)?;
         self.status = Status {
@@ -1542,8 +1523,6 @@ impl Chat {
         let end = if count == gone { from + count } else { self.turns.len() };
         let (turns, places) = (&self.turns, &mut self.places);
         for (at, turn) in (from..end).zip(turns.range(from..end)) {
-            #[cfg(test)]
-            RENUMBERED_TURNS.with(|count| count.set(count.get() + 1));
             match places.get_mut(&turn.id) {
                 Some(place) => *place = self.base + row(at),
                 None => drop(places.insert(turn.id, self.base + row(at))),
@@ -1855,8 +1834,6 @@ impl Chat {
         (self.numbered, self.base) = (0, ORIGIN);
         self.places.clear();
         for (at, turn) in self.turns.iter().enumerate() {
-            #[cfg(test)]
-            RENUMBERED_TURNS.with(|count| count.set(count.get() + 1));
             self.numbered += usize::from(turn.active().is_some());
             self.places.insert(turn.id, ORIGIN + row(at));
         }
@@ -2216,8 +2193,6 @@ impl Chat {
         let mut bodies = self.bodies.borrow_mut();
         let mut found = Vec::new();
         for turn in &self.turns {
-            #[cfg(test)]
-            SEARCHED_TURNS.with(|count| count.set(count.get() + 1));
             let Some(message) = turn.active() else {
                 continue;
             };
@@ -2522,8 +2497,6 @@ impl Chat {
     }
 
     fn laid(&self, block: Block, look: &Look, column: usize) -> (Block, Height, bool) {
-        #[cfg(test)]
-        LAID_BLOCKS.with(|count| count.set(count.get() + 1));
         let height = self.height(&block, look, column);
         let remeasured = self.remeasured(&block.key);
         (block, height, remeasured)
@@ -2630,8 +2603,6 @@ impl Chat {
     }
 
     pub fn block_rows(&self, block: &Block, look: &Look) -> Rows {
-        #[cfg(test)]
-        BUILT_BLOCKS.with(|count| count.set(count.get() + 1));
         self.built(block, look, Rows::default())
     }
 

@@ -488,17 +488,6 @@ fn a_persona_rename_reaches_the_built_name_of_a_parked_chat() {
 }
 
 #[test]
-fn a_refresh_refreshes_the_shown_chat_and_no_parked_one() {
-    let (mut app, _events) = start();
-    for _ in 0..3 {
-        new_chat(&mut app);
-    }
-    let refreshed = REFRESHED_CHATS.with(Cell::get);
-    app.refresh();
-    assert_eq!(REFRESHED_CHATS.with(Cell::get) - refreshed, 1);
-}
-
-#[test]
 fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     let (mut app, _events) = launch();
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "up at start");

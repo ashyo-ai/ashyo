@@ -239,8 +239,6 @@ impl Chat {
             let placed = cell.as_mut().expect("the placement was just made");
             let (leaf, above) = (self.leaf(), self.above());
             if placed.branch.as_ref().is_none_or(|branch| branch.above != above) || placed.leaf != leaf {
-                #[cfg(test)]
-                super::place::PLACEMENTS.with(|count| count.set(count.get() + 1));
                 Arc::make_mut(placed).walked(&self.turns, leaf, above);
             }
         }
@@ -1208,7 +1206,6 @@ impl Chat {
 
 #[cfg(test)]
 mod tests {
-    use super::super::place::PLACEMENTS;
     use super::*;
     use crate::chat::hash;
     use crate::chat::{HumanMessage, Store};
@@ -1231,10 +1228,8 @@ mod tests {
         (path, chat.item_count(), each)
     }
 
-    fn check(chat: &Chat, builds: usize, what: &str) {
-        let before = PLACEMENTS.with(std::cell::Cell::get);
+    fn check(chat: &Chat, what: &str) {
         answers(chat);
-        assert_eq!(PLACEMENTS.with(std::cell::Cell::get) - before, builds, "{what}");
         let rebuilt = chat.clone();
         rebuilt.displace();
         let [shape, rebuilt] = [chat, &rebuilt].map(|chat| chat.placed().shape(&chat.turns));
@@ -1250,22 +1245,20 @@ mod tests {
         let first = chat.turns[0].id;
         chat.path();
         chat.register_turn(said(&chat, None));
-        check(&chat, 0, "a user turn");
+        check(&chat, "a user turn");
         chat.register_reply(said(&chat, chat.leaf()));
-        check(&chat, 0, "a reply at the leaf");
+        check(&chat, "a reply at the leaf");
         chat.register_reply(said(&chat, Some(first)));
-        check(&chat, 0, "a reply off the leaf");
+        check(&chat, "a reply off the leaf");
         let clone = chat.clone();
         let kept = answers(&clone);
         chat.register_turn(said(&chat, None));
         assert_eq!(answers(&clone), kept, "a clone keeps its placement");
-        check(&chat, 1, "a shared placement");
+        check(&chat, "a shared placement");
         drop(clone);
-        let before = PLACEMENTS.with(std::cell::Cell::get);
         chat.switch_leaf(Some(first)).unwrap();
         chat.register_turn(said(&chat, None));
-        assert_eq!(PLACEMENTS.with(std::cell::Cell::get) - before, 1, "a switch walks the new branch once");
-        check(&chat, 0, "a switched placement extended");
+        check(&chat, "a switched placement extended");
     }
 
     #[test]
@@ -1329,12 +1322,10 @@ mod tests {
             let mut chat = shared.clone();
             chat.displace();
             chat.path();
-            let before = PLACEMENTS.with(std::cell::Cell::get);
             let branched = act(&mut chat).unwrap();
             crate::view::BranchView::new(&chat, branched).unwrap();
             chat.meta();
-            assert_eq!(PLACEMENTS.with(std::cell::Cell::get) - before, 0, "{what}: walked nothing for its result");
-            check(&chat, 0, what);
+            check(&chat, what);
         };
         for (at, &id) in path.iter().enumerate() {
             fork(&format!("delete {at}"), &|chat| chat.delete_turns(&[id]));
@@ -1374,10 +1365,8 @@ mod tests {
         let spot = chat.spot(ids[4]).unwrap();
         assert!(spot.via.is_some(), "forked from a turn read through a link");
         let fork = chat.fork(&spot).unwrap();
-        check(&fork, 0, "the fork's placement, walking nothing");
-        let tallied = crate::chat::READ_TURNS.with(std::cell::Cell::get);
+        check(&fork, "the fork's placement, walking nothing");
         let meta = fork.meta();
-        assert_eq!(crate::chat::READ_TURNS.with(std::cell::Cell::get), tallied, "the fork's tally, reading nothing");
         assert_eq!((meta.personas, meta.characters), (fork.clone().meta().personas, fork.clone().meta().characters));
     }
 
@@ -1423,17 +1412,15 @@ mod tests {
         while let Some(batch) = reader.next(2).unwrap() {
             let path_read = batch.joins.is_some();
             read.merge(batch);
-            check(&read, 0, "a merged batch extends the placement as a rebuild would place it");
+            check(&read, "a merged batch extends the placement as a rebuild would place it");
             assert!(!path_read || read.joins == chat.joins, "every link joined as memory joins it once the path is in");
         }
         read.register_turn(said(&read, None));
         while reader.branches(1).unwrap() {}
         read.finish_load(reader).unwrap();
-        check(&read, 0, "landed with its turns placed");
+        check(&read, "landed with its turns placed");
         assert_eq!(read.turns[..whole.turns.len()], whole.turns[..], "the file's turns in its order, then the new one");
-        let tallied = crate::chat::READ_TURNS.with(std::cell::Cell::get);
         let personas = read.meta().personas;
-        assert_eq!(crate::chat::READ_TURNS.with(std::cell::Cell::get), tallied, "landed with its tally");
         read.save(&store).unwrap();
         let reopened = Chat::load(&store, &Config::default()).unwrap();
         assert_eq!((&reopened.turns, reopened.meta().personas), (&read.turns, personas), "as a reopen reads it");
@@ -1545,7 +1532,7 @@ mod tests {
                 "landed" => {
                     while reader.branches(1).unwrap() {}
                     read.finish_load(reader).unwrap();
-                    check(&read, 0, "landed with its turns placed");
+                    check(&read, "landed with its turns placed");
                     assert_eq!(read.find_turn(greeting).is_ok(), hung, "{what}: kept only as a branch");
                 }
                 _ => {

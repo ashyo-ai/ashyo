@@ -14,7 +14,7 @@ use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transcript::Include;
-use ashyo::view::{ChatView, TreeView, TurnView};
+use ashyo::view::{ChatView, TurnView};
 use log::error;
 use serde_json::{Map, Value};
 use tui_logger::TuiWidgetState;
@@ -308,18 +308,6 @@ pub struct App {
 
 type Outcome = Result<(), Failure>;
 
-#[cfg(test)]
-thread_local! {
-    pub static VIEWED_TREES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static REFRESHED_CHATS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-pub fn tree_view(runtime: &Runtime, id: &str) -> runtime::Result<TreeView> {
-    #[cfg(test)]
-    VIEWED_TREES.with(|count| count.set(count.get() + 1));
-    runtime.tree_view(id)
-}
-
 type Laid = runtime::Result<Session>;
 
 fn look_at<'a>(chat: &Chat, screen: u16, now: Instant, ui: &'a Ui) -> Look<'a> {
@@ -547,7 +535,7 @@ impl App {
         };
         let opened = self.runtime.tree_revision(&chat.id).and_then(|built| match chat.tree.take() {
             Some(kept) if kept.built == built => Ok(Tree::opened(kept)),
-            _ => Ok(Tree::new(tree_view(&self.runtime, &chat.id)?, built)),
+            _ => Ok(Tree::new(self.runtime.tree_view(&chat.id)?, built)),
         });
         match opened {
             Ok(tree) => self.open_box(Surface::Tree(Box::new(tree))),

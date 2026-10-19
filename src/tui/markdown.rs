@@ -69,11 +69,6 @@ fn code_theme(scheme: ColorScheme) -> Option<Rc<Theme>> {
     Some(THEMES.with(|themes| Rc::clone(themes.borrow_mut().entry(scheme).or_insert_with(built))))
 }
 
-#[cfg(test)]
-thread_local! {
-    pub static RENDERED_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Flags {
     pub markdown: bool,
@@ -874,8 +869,6 @@ struct Renderer<'a> {
 }
 
 fn render(events: &[Event<'static>], (text, range): (&str, Range<usize>), (flags, base): (Flags, Style)) -> Vec<Line> {
-    #[cfg(test)]
-    RENDERED_BLOCKS.with(|count| count.set(count.get() + 1));
     let mut renderer = Renderer {
         raw: &text[range.clone()],
         offset: range.start,

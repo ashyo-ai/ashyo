@@ -58,11 +58,6 @@ pub const ACCOUNT_DELETION: &str = "Presets and chats using this account will ha
 
 const COLOR_SCHEME: &str = "color_scheme";
 
-#[cfg(test)]
-thread_local! {
-    pub static LINED_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 pub trait Content: Any {
     fn name(&self, index: usize) -> Cow<'static, str>;
 
@@ -600,8 +595,6 @@ fn text_title(row: &Row, field: &Field) -> String {
 }
 
 fn row_line(row: &Row, nested: bool, columns: usize) -> Line<'static> {
-    #[cfg(test)]
-    LINED_ROWS.with(|count| count.set(count.get() + 1));
     if let Some(entry) = &row.entry {
         let text = entry.text.lines().collect::<Vec<_>>().join(" ");
         let name = row_name(row, nested);

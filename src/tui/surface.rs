@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use super::app::{Command, tree_view};
+use super::app::Command;
 use super::board::{Board, Choosing, Mode};
 use super::chat::Chat;
 use super::field::Field;
@@ -238,7 +238,7 @@ impl Surface {
             Surface::Tree(tree) => match chat {
                 Some(chat) => runtime.tree_revision(&chat.id).and_then(|built| {
                     if built != tree.built {
-                        tree.refresh(tree_view(runtime, &chat.id)?);
+                        tree.refresh(runtime.tree_view(&chat.id)?);
                         tree.built = built;
                     }
                     Ok(())
