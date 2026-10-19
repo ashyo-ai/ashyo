@@ -11,16 +11,16 @@ pub use appearance::{appearance_fields, appearance_values};
 pub use chat::{
     BranchView, ChatView, ContextUsage, GreetingChange, LoadView, Loading, TreeLink, TreeTurnView, TreeView, TurnView,
 };
-pub use connection::ChatValue;
 pub use field::{
-    Control, EntryAction, Group, LabeledOption, ListEntry, NamedOption, ViewField, display, tristate_options, ungrouped,
+    ChatValue, Control, EntryAction, Group, LabeledOption, ListEntry, NamedOption, ViewField, display,
+    tristate_options, ungrouped,
 };
 pub use library::{
     ADD_CHARACTER, ADD_LORE_BOOK, ADD_REGEX_SCRIPT, ItemValue, LibraryConnection, LibraryField, LibraryFields,
     LibraryItem, LibraryKind, LibrarySamplers, NEW_ENTRY, NEW_EXAMPLE, NEW_TRIM_STRING, library_kinds,
     lore_entry_fields,
 };
-pub use sampler::{SamplerChatValue, SamplerExtra, SamplerField, UNSET};
+pub use sampler::{SamplerExtra, SamplerField, UNSET};
 pub use settings::{
     ChatSettings, ChatStatus, ConnectionPresetOption, CredentialRow, ParticipantOption, SystemPromptOption,
     setting_value,

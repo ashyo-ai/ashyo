@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use super::field::{Control, Group, ViewField, display, grouped};
+use super::field::{ChatValue, Control, Group, ViewField, display, grouped};
 use super::library::ItemValue;
 use crate::chat::{Result, State};
 use crate::config::registry::Field;
@@ -23,14 +23,6 @@ pub struct SamplerExtra {
 }
 
 pub type SamplerField<V> = ViewField<V, SamplerExtra>;
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SamplerChatValue {
-    pub value: Value,
-    pub display: String,
-    pub default_display: String,
-    pub overridden: bool,
-}
 
 const SAMPLER_ORDER: &[&str] = &["Top K", "Top A", "Top P", "TFS", "Typical P", "Temperature", "Repetition penalty"];
 
@@ -67,17 +59,17 @@ pub(super) fn chat_value(
     protocol: Protocol,
     defaults: &Map<String, Value>,
     field: &SamplerField<()>,
-) -> Result<SamplerChatValue> {
+) -> Result<ChatValue> {
     let kind = Kind::samplers(protocol);
     let exact = |value: &Value| request_sampler_value(protocol, field.key, value);
     let setting = state.setting(config, kind, field.key)?;
     let overridden = state.overrides(kind).and_then(|overrides| overrides.get(field.key));
     let value = resolve_order(field, exact(&setting.value));
     let default_value = exact(defaults.get(field.key).unwrap_or(&Value::Null));
-    Ok(SamplerChatValue {
+    Ok(ChatValue {
         display: shown(field, &value),
         value,
-        default_display: shown(field, &default_value),
+        base_display: shown(field, &default_value),
         overridden: overridden.is_some(),
     })
 }

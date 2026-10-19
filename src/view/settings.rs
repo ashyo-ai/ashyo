@@ -1,9 +1,9 @@
 use serde_json::{Map, Value};
 
-use super::connection::{self, ChatValue};
-use super::field::{Control, Group, NamedOption, ViewField, display, grouped, ungrouped};
+use super::connection;
+use super::field::{ChatValue, Control, Group, NamedOption, ViewField, display, grouped, ungrouped};
 use super::library::{self, ItemValue, LibraryField};
-use super::sampler::{self, SamplerChatValue, SamplerExtra};
+use super::sampler::{self, SamplerExtra};
 use crate::chat::{Result, Setting, State};
 use crate::config::node::fields;
 use crate::config::registry::Lookup;
@@ -66,7 +66,7 @@ pub struct ChatSettings {
     pub connection_credential: Option<CredentialRow>,
     pub sampler_preset: Option<String>,
     pub sampler_presets: Vec<String>,
-    pub samplers: Vec<Group<SamplerChatValue, SamplerExtra>>,
+    pub samplers: Vec<Group<ChatValue, SamplerExtra>>,
     pub lore_books: ItemValue,
     pub lore_settings: Vec<Group<ItemValue>>,
 }
@@ -199,7 +199,7 @@ impl ChatSettings {
 pub fn setting_value(setting: Setting, control: Control) -> ChatValue {
     ChatValue {
         display: display(&setting.value, control, &[], &[]),
-        inherited_display: display(&setting.base, control, &[], &[]),
+        base_display: display(&setting.base, control, &[], &[]),
         overridden: setting.value != setting.base,
         value: setting.value,
     }

@@ -1,18 +1,10 @@
 use serde_json::{Map, Value};
 
-use super::field::{Group, LabeledOption, ViewField, display, grouped};
+use super::field::{ChatValue, Group, LabeledOption, ViewField, display, grouped};
 use super::library::ItemValue;
 use crate::chat::{Result, State};
 use crate::config::registry::Field;
 use crate::config::{Config, ConnectionPreset, Kind, Provider};
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ChatValue {
-    pub value: Value,
-    pub display: String,
-    pub inherited_display: String,
-    pub overridden: bool,
-}
 
 pub(super) fn connection_fields<V>(
     provider: Option<&Provider>,
@@ -34,8 +26,8 @@ pub(super) fn chat_value(state: &State, config: &Config, field: &ViewField<()>) 
     let setting = state.setting(config, Kind::Connection, field.key)?;
     let overridden = state.overrides(Kind::Connection).and_then(|overrides| overrides.get(field.key));
     let shown = |value: &Value| display(value, field.control, &[], &[]);
-    let (display, inherited_display) = (shown(&setting.value), shown(&setting.base));
-    Ok(ChatValue { value: setting.value, display, inherited_display, overridden: overridden.is_some() })
+    let (display, base_display) = (shown(&setting.value), shown(&setting.base));
+    Ok(ChatValue { value: setting.value, display, base_display, overridden: overridden.is_some() })
 }
 
 pub(super) fn library_value(

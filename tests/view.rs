@@ -627,13 +627,13 @@ fn chat_connection_fields_carry_their_override_and_inherited_values() {
     let account = find(&settings.connection, "account");
     assert_eq!((account.label.as_str(), account.control), ("Account", Control::Account));
     assert_eq!((&account.value.value, account.value.overridden), (&json!("Work"), true));
-    assert_eq!((account.value.display.as_str(), account.value.inherited_display.as_str()), ("Work", "Personal"));
+    assert_eq!((account.value.display.as_str(), account.value.base_display.as_str()), ("Work", "Personal"));
     let state = CredentialState::Key { present: true };
     assert_eq!(settings.connection_credential, Some(CredentialRow::Known { account: "Work".to_owned(), state }));
     let model = find(&settings.connection, "model");
     assert_eq!(model.control, Control::ModelPicker);
     assert_eq!(
-        (&model.value.value, model.value.inherited_display.as_str(), model.value.overridden),
+        (&model.value.value, model.value.base_display.as_str(), model.value.overridden),
         (&json!("m/two"), "m/one", true)
     );
 }
@@ -688,13 +688,13 @@ fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_d
         "KoboldCPP bounds no temperature"
     );
     let value = &temperature.value;
-    assert_eq!((&value.value, value.default_display.as_str(), value.overridden), (&json!(0.7), "1.0", true));
+    assert_eq!((&value.value, value.base_display.as_str(), value.overridden), (&json!(0.7), "1.0", true));
     let order = find(fields, "sampler_order");
     assert_eq!((order.label.as_str(), order.control), ("Sampler order", Control::Orderable));
     assert_eq!(order.extra.order, ["Top K", "Top A", "Top P", "TFS", "Typical P", "Temperature", "Repetition penalty"]);
     let value = &order.value;
     assert_eq!(
-        (&value.value, value.default_display.as_str(), value.overridden),
+        (&value.value, value.base_display.as_str(), value.overridden),
         (
             &json!([5, 0, 1, 2, 3, 4, 6]),
             "Repetition penalty > Top K > Top A > TFS > Typical P > Top P > Temperature",
@@ -704,7 +704,7 @@ fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_d
     let banned = find(fields, "banned_tokens");
     assert_eq!((banned.label.as_str(), banned.control), ("Banned tokens/strings", Control::BannedTokens));
     let value = &banned.value;
-    assert_eq!((&value.value, value.default_display.as_str(), value.overridden), (&json!([]), "None", false));
+    assert_eq!((&value.value, value.base_display.as_str(), value.overridden), (&json!([]), "None", false));
     let related: Vec<(&str, Control)> =
         banned.extra.related.iter().map(|related| (related.label, related.control)).collect();
     assert_eq!(related, [("Global bans", Control::BannedTokens)]);

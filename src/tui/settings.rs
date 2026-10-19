@@ -7,8 +7,8 @@ use ashyo::provider::CredentialState;
 use ashyo::runtime::{self, Runtime};
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
-    ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, SamplerChatValue, SamplerField,
-    ViewField, appearance_values, setting_value, ungrouped,
+    ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, SamplerField, ViewField,
+    appearance_values, setting_value, ungrouped,
 };
 use ratatui::style::Color;
 use ratatui::text::Line;
@@ -543,7 +543,7 @@ impl Settings {
             let mut rows = Vec::new();
             for field in &group.fields {
                 let value = &field.value;
-                let inherited = value.overridden.then(|| format!("Inherits: {}", truncate(&value.inherited_display)));
+                let inherited = value.overridden.then(|| format!("Inherits: {}", truncate(&value.base_display)));
                 let hint = (field.control == Control::MultiSelect).then(|| {
                     let labels: Vec<&str> = field.options.iter().map(|option| option.label).collect();
                     format!("one per line, of: {}", labels.join(", "))
@@ -695,7 +695,7 @@ impl Settings {
             let owned = (PARTICIPANT_FIELDS.iter().zip(&self.participants)).filter(|((owner, _), _)| *owner == kind);
             for (&(_, key), setting) in owned {
                 let field = participant_field(kind, key);
-                let preset = setting.overridden.then(|| format!("Preset: {}", truncate(&setting.inherited_display)));
+                let preset = setting.overridden.then(|| format!("Preset: {}", truncate(&setting.base_display)));
                 let edit = Field::new(Target::Participant(kind, key), field.control, setting.value.clone());
                 let row =
                     Row::field(field.label(), setting.display.clone(), edit).kind(kind).overridden(setting.overridden);
@@ -718,14 +718,14 @@ fn reading(endpoint: Option<&EndpointReport>) -> (String, Color) {
     }
 }
 
-fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
+fn sampler_row(kind: Kind, field: &SamplerField<ChatValue>) -> Row {
     let value = &field.value;
     let order = (!field.extra.order.is_empty()).then(|| {
         let entries: Vec<String> =
             (field.extra.order.iter().enumerate()).map(|(index, label)| format!("{index} {label}")).collect();
         format!("a JSON list of: {}", entries.join(", "))
     });
-    let default = value.overridden.then(|| format!("Default: {}", truncate(&value.default_display)));
+    let default = value.overridden.then(|| format!("Default: {}", truncate(&value.base_display)));
     let row = Row::of(Target::Sampler(field.key), field, &value.value, &value.display, field::sampler_options(field));
     row.kind(kind).overridden(value.overridden).note_if(notes([default, limits(field), order]))
 }
@@ -742,5 +742,5 @@ fn template_row(kind: Kind, name: &str, spec: &LibraryField<ItemValue>) -> Row {
     });
     let target = Target::Item(kind, name.to_owned(), spec.key.to_owned());
     let row = Row::of(target, spec, &spec.value.value, &spec.value.display, field::choices(&spec.options));
-    row.kind(kind).note_if(applies)
+    row.kind(kind).note_if(notes([spec.description.map(str::to_owned), applies]))
 }

@@ -57,6 +57,14 @@ pub struct NamedOption<T> {
     pub name: &'static str,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatValue {
+    pub value: Value,
+    pub display: String,
+    pub base_display: String,
+    pub overridden: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ViewField<V, X = ()> {
     pub(super) field: Field,
