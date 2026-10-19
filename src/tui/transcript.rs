@@ -6,7 +6,7 @@ use ashyo::runtime::Direction;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use uuid::Uuid;
 
-use super::app::{App, End, Focus, MessageMenu, Selection};
+use super::app::{Action, App, Asked, End, Focus, MessageMenu, Selection};
 use super::chat::{Blocks, Chat, Content, Key, Look, Match, MessageAction, Page, Row, Rows};
 use super::editor::Editor;
 use super::format::{self, width};
@@ -728,8 +728,25 @@ impl App {
                 count => format!("Delete {}?", format::count(count, "message")),
             };
             let popup = Popup::confirm(title, None);
-            *menu = Some(MessageMenu { turns, popup, pending: Some((deletion, back)) });
+            *menu = Some(MessageMenu { turns, popup, pending: Some((Asked::Deletion(deletion), back)) });
         }
+    }
+
+    fn copy_code(&mut self, turns: Vec<Uuid>, back: usize) {
+        let Some(Session { chat, menu, .. }) = &mut self.shown else {
+            return;
+        };
+        let mut codes = chat.code(&turns);
+        if codes.len() < 2 {
+            *menu = None;
+            if let Some(code) = codes.pop() {
+                self.perform(Action::Copy(code.text));
+            }
+            return;
+        }
+        let popup = Popup::choice("Copy code", None, codes.iter().map(|code| code.row()).collect());
+        let texts = codes.into_iter().map(|code| code.text).collect();
+        *menu = Some(MessageMenu { turns, popup, pending: Some((Asked::Code(texts), Some(back))) });
     }
 
     pub fn menu_key(&mut self, key: KeyEvent) {
@@ -748,9 +765,13 @@ impl App {
                 let popup = Popup { cursor, ..Popup::menu(labels) };
                 *open = (!popup.items.is_empty()).then_some(MessageMenu { turns, popup, pending: None });
             }
-            (Outcome::Chose(popup::DELETE), Some((action, _))) => {
+            (Outcome::Chose(popup::DELETE), Some((Asked::Deletion(action), _))) => {
                 *open = None;
                 self.perform(action);
+            }
+            (Outcome::Chose(index), Some((Asked::Code(mut texts), _))) if index < texts.len() => {
+                *open = None;
+                self.perform(Action::Copy(texts.swap_remove(index)));
             }
             (Outcome::Back, _) | (Outcome::Chose(_), Some(_)) => *open = None,
             (Outcome::Chose(index), None) => {
@@ -766,6 +787,9 @@ impl App {
     fn run_action(&mut self, turns: Vec<Uuid>, action: MessageAction, index: usize) {
         if matches!(action, MessageAction::Delete | MessageAction::DeleteSwipe) {
             return self.confirm_deletion(turns, action, Some(index));
+        }
+        if action == MessageAction::CopyCode {
+            return self.copy_code(turns, index);
         }
         let Some(Session { chat, transcript, menu, .. }) = &mut self.shown else {
             return;

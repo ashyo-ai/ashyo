@@ -82,7 +82,7 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     press(&mut app, &[KeyCode::Up]);
     assert_eq!(
         menu(&mut app)[1..3],
-        ["│   Move down │ │", "│ ❯ Edit      █ │"],
+        ["│   Copy      │ │", "│ ❯ Edit      █ │"],
         "the list scrolls to keep the highlight in view"
     );
     let area = Rect::new(0, 0, 40, 10);

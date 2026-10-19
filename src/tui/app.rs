@@ -134,6 +134,7 @@ pub enum Action {
     MoveTurns(Vec<Uuid>, usize),
     CycleTurn(Uuid, Direction),
     Itemization(Uuid),
+    Copy(String),
     SwitchLeaf(Option<Spot>),
     RestartChat,
     LabelTurn(Spot, String),
@@ -196,10 +197,16 @@ pub struct Transcript {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum Asked {
+    Deletion(Action),
+    Code(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct MessageMenu {
     pub turns: Vec<Uuid>,
     pub popup: Popup,
-    pub pending: Option<(Action, Option<usize>)>,
+    pub pending: Option<(Asked, Option<usize>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -778,6 +785,10 @@ impl App {
             Action::Itemization(message) => {
                 let itemization = runtime.read_message_itemization(&self.chat_id()?, message)?;
                 self.open_box(Surface::Itemization(Box::new(Itemization::new(itemization))));
+            }
+            Action::Copy(text) => {
+                self.output.push(super::clipboard::copy(&text));
+                self.set_notice(Some(Report::Notice("Copied.".to_owned())));
             }
             Action::SwitchLeaf(spot) => {
                 self.close_tree();

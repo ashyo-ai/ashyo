@@ -453,6 +453,41 @@ impl Rendering {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Code {
+    pub language: String,
+    pub text: String,
+}
+
+impl Code {
+    pub fn row(&self) -> String {
+        let language = if self.language.is_empty() { "code" } else { &self.language };
+        let first = self.text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+        format!("{language} · {first}")
+    }
+}
+
+pub fn code_blocks(text: &str) -> Vec<Code> {
+    if !text.contains("```") && !text.contains("~~~") {
+        return Vec::new();
+    }
+    let text = super::editor::line_breaks(text);
+    let mut codes = Vec::new();
+    let mut open: Option<Code> = None;
+    for event in Parser::new_ext(&text, pulldown()) {
+        match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                let language = info.split_whitespace().next().unwrap_or("").to_owned();
+                open = Some(Code { language, text: String::new() });
+            }
+            Event::Text(said) => open.iter_mut().for_each(|code| code.text.push_str(&said)),
+            Event::End(TagEnd::CodeBlock) => codes.extend(open.take()),
+            _ => {}
+        }
+    }
+    codes
+}
+
 fn pulldown() -> PulldownOptions {
     PulldownOptions::ENABLE_TABLES | PulldownOptions::ENABLE_STRIKETHROUGH | PulldownOptions::ENABLE_TASKLISTS
 }

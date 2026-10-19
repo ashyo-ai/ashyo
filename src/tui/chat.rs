@@ -10,6 +10,7 @@ use ashyo::chat::{Hash, Message, Role, SYSTEM_NAME, Timestamp, Timing, Tokens};
 use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
 use ashyo::rules::Shown;
 use ashyo::runtime::{self, Branching, Direction, Runtime};
+use ashyo::transcript;
 use ashyo::view::{BranchView, ChatView, ContextUsage, Loading, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::{Modifier, Style};
@@ -19,7 +20,7 @@ use uuid::Uuid;
 use super::app::{Action, Command, Failure, Generate, Live, Report};
 use super::editor::Editor;
 use super::format::{self, wrap_ranges};
-use super::markdown::{self, Changed, Fenced, Flags, Rendering};
+use super::markdown::{self, Changed, Code, Fenced, Flags, Rendering};
 use super::theme::{P, bold, fg};
 use super::transcript::{fold_into, folded};
 use super::tree::Kept;
@@ -1100,8 +1101,11 @@ pub enum MessageAction {
     Delete,
     MoveUp,
     MoveDown,
+    Copy,
     Edit,
     EditReasoning,
+    CopyReasoning,
+    CopyCode,
     Itemization,
     DeleteSwipe,
     Continue,
@@ -1115,8 +1119,11 @@ impl MessageAction {
             MessageAction::Delete => "Delete",
             MessageAction::MoveUp => "Move up",
             MessageAction::MoveDown => "Move down",
+            MessageAction::Copy => "Copy",
             MessageAction::Edit => "Edit",
             MessageAction::EditReasoning => "Edit reasoning",
+            MessageAction::CopyReasoning => "Copy reasoning",
+            MessageAction::CopyCode => "Copy code",
             MessageAction::Itemization => "Itemization",
             MessageAction::DeleteSwipe => "Delete swipe",
             MessageAction::Continue => "Continue",
@@ -1179,6 +1186,12 @@ pub struct Chat {
 
 fn blank(text: &str) -> bool {
     text.trim().is_empty()
+}
+
+fn copies(message: &Message) -> impl Iterator<Item = MessageAction> {
+    let reasoned = message.model().is_some_and(|model| !model.reasoning.is_empty());
+    let coded = !markdown::code_blocks(message.content()).is_empty();
+    [reasoned.then_some(MessageAction::CopyReasoning), coded.then_some(MessageAction::CopyCode)].into_iter().flatten()
 }
 
 fn counts(turn: &TurnView) -> bool {
@@ -1902,7 +1915,13 @@ impl Chat {
         let itemized = single.is_some_and(|message| message.role() == Role::Assistant || message.model().is_some());
         let itemized = itemized && !self.loading();
         if self.busy() {
-            return if itemized { vec![MessageAction::Itemization] } else { Vec::new() };
+            let mut actions = Vec::new();
+            if !found.iter().any(|(_, turn)| self.streams(turn.id)) {
+                actions.push(MessageAction::Copy);
+                actions.extend(single.into_iter().flat_map(copies));
+            }
+            actions.extend(itemized.then_some(MessageAction::Itemization));
+            return actions;
         }
         let enabled = found.iter().all(|(_, turn)| turn.enabled);
         let mut actions = vec![MessageAction::Toggle(enabled), MessageAction::Delete];
@@ -1912,6 +1931,7 @@ impl Chat {
         if last + 1 < self.turns.len() {
             actions.push(MessageAction::MoveDown);
         }
+        actions.push(MessageAction::Copy);
         let Some(message) = single else {
             return actions;
         };
@@ -1919,6 +1939,7 @@ impl Chat {
         if message.model().is_some() {
             actions.push(MessageAction::EditReasoning);
         }
+        actions.extend(copies(message));
         if itemized {
             actions.push(MessageAction::Itemization);
         }
@@ -1941,6 +1962,7 @@ impl Chat {
         let id = turn.id;
         let message = turn.active().map(Message::id);
         let ids: Vec<Uuid> = found.iter().map(|(_, turn)| turn.id).collect();
+        let shown = || turn.active().filter(|_| found.len() == 1);
         match action {
             MessageAction::Toggle(enabled) => Command::Do(Action::SetTurnsEnabled(ids, !enabled)),
             MessageAction::MoveUp => Command::Do(Action::MoveTurns(ids, index.saturating_sub(1))),
@@ -1957,8 +1979,23 @@ impl Chat {
                 Some(message) => Command::Do(Action::Itemization(message)),
                 None => Command::None,
             },
+            MessageAction::Copy => Command::Do(Action::Copy(match shown() {
+                Some(message) => message.content().to_owned(),
+                None => transcript::plain_messages(found.iter().filter_map(|(_, turn)| turn.active())),
+            })),
+            MessageAction::CopyReasoning => match shown().and_then(Message::model) {
+                Some(model) => Command::Do(Action::Copy(model.reasoning.to_string())),
+                None => Command::None,
+            },
             MessageAction::Continue => self.generate(Generate::Continue(id)),
-            MessageAction::Delete | MessageAction::DeleteSwipe => Command::None,
+            MessageAction::Delete | MessageAction::DeleteSwipe | MessageAction::CopyCode => Command::None,
+        }
+    }
+
+    pub fn code(&self, turns: &[Uuid]) -> Vec<Code> {
+        match &self.find_all(turns)[..] {
+            [(_, turn)] => turn.active().map_or_else(Vec::new, |message| markdown::code_blocks(message.content())),
+            _ => Vec::new(),
         }
     }
 

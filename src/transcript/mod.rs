@@ -224,8 +224,17 @@ fn spoken(entries: &[Entry]) -> impl Iterator<Item = &Said> {
     entries.iter().map(Entry::shown).filter(|said| !said.content.is_empty())
 }
 
+fn plain(name: &str, content: &str) -> String {
+    format!("{name}: {}", content.replace("\r\n", "\n"))
+}
+
 fn plain_text(entries: &[Entry]) -> String {
-    spoken(entries).map(|said| format!("{}: {}\n\n", said.name(), said.content.replace("\r\n", "\n"))).collect()
+    spoken(entries).map(|said| plain(said.name(), &said.content) + "\n\n").collect()
+}
+
+pub fn plain_messages<'a>(messages: impl IntoIterator<Item = &'a Message>) -> String {
+    let spoken = messages.into_iter().filter(|message| !message.content().is_empty());
+    spoken.map(|message| plain(message.participant(), message.content())).collect::<Vec<_>>().join("\n\n")
 }
 
 fn markdown(title: &str, entries: &[Entry]) -> String {
