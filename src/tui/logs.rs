@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
@@ -18,6 +19,7 @@ use super::board::LOADING;
 use super::format::{wrap, wrap_ranges, wrap_words};
 use super::frame::Footer;
 use super::reader::{Reader, Rows, scrolled};
+use super::surface::{Answered, Pane, wheel_key};
 use super::tabs;
 use super::theme::{P, band, fg};
 use super::transcript::matches;
@@ -118,21 +120,6 @@ impl Logs {
         }
     }
 
-    pub fn name(&self) -> &'static str {
-        "Log viewer"
-    }
-
-    pub fn footer(&self) -> Footer {
-        match self.tab {
-            Tab::Session if self.on => {
-                let keys = if self.scrolled { "esc: leave scrollback" } else { "esc: close" };
-                Footer { note: Some(Line::raw(SESSION_KEYS)), keys: keys.to_owned() }
-            }
-            Tab::File if !self.text.is_empty() => Footer::keys("/: find, n/N: next/previous match, esc: close"),
-            _ => Footer::keys("esc: close"),
-        }
-    }
-
     fn tabs() -> Vec<(&'static str, bool)> {
         TABS.iter().map(|&(_, label)| (label, true)).collect()
     }
@@ -150,17 +137,6 @@ impl Logs {
         }
     }
 
-    pub fn click_tab(&mut self, x: u16, window: Rect) -> Command {
-        match tabs::hit(tabs::split(window).0, &Logs::tabs(), self.current_tab(), x) {
-            Some(at) => self.show(at),
-            None => Command::None,
-        }
-    }
-
-    pub fn scrolls(&self) -> bool {
-        self.tab == Tab::File
-    }
-
     pub fn read(&mut self, runtime: &Runtime) -> u64 {
         let request = runtime.start_request("log file read", |runtime| {
             let path = runtime.data_dir().join(LOG_FILE);
@@ -173,28 +149,6 @@ impl Logs {
         (self.text, self.cut, self.matches) = (String::new(), false, Vec::new());
         self.reader = Reader::default();
         request
-    }
-
-    pub fn awaits(&self, request: u64) -> bool {
-        self.loading == Some(request)
-    }
-
-    pub fn answer(&mut self, answer: runtime::Result<Answer>) {
-        let failed = |reason: &dyn std::fmt::Display| Some(format!("Could not read {LOG_FILE}: {reason}"));
-        (self.text, self.cut, self.failure) = match answer {
-            Ok(Answer::Tail { text, cut }) => (text, cut, None),
-            Ok(_) => return,
-            Err(runtime::Error::Io { error, .. }) => (String::new(), false, failed(&error)),
-            Err(error) => (String::new(), false, failed(&error)),
-        };
-        self.loading = None;
-        self.reader = Reader::default();
-        self.reader.offset = usize::MAX;
-        self.reveal = None;
-        self.matches = matches(&self.text, &self.query);
-        if self.current >= self.matches.len() {
-            self.current = 0;
-        }
     }
 
     pub fn find(&mut self, query: String) {
@@ -210,21 +164,6 @@ impl Logs {
         }
         self.current = (self.current as isize + delta).rem_euclid(self.matches.len() as isize) as usize;
         self.reveal = Some(self.matches[self.current].start);
-    }
-
-    pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        match key.code {
-            KeyCode::Esc if self.tab == Tab::Session && self.scrolled => {
-                self.scrolled = false;
-                self.state.transition(TuiWidgetEvent::EscapeKey);
-            }
-            KeyCode::Esc => return Command::Back,
-            KeyCode::Tab | KeyCode::BackTab => return self.show(1 - self.current_tab()),
-            _ if !self.on => {}
-            _ if self.tab == Tab::Session => self.session_key(key),
-            _ => return self.file_key(key, visible.saturating_sub(1)),
-        }
-        Command::None
     }
 
     fn session_key(&mut self, key: KeyEvent) {
@@ -279,42 +218,6 @@ impl Logs {
         }
     }
 
-    pub fn selected_text(&self) -> Option<&str> {
-        self.reader.selected(&self.text)
-    }
-
-    pub fn clear(&mut self) {
-        self.reader.clear();
-    }
-
-    pub fn select_at(&mut self, x: u16, y: u16, window: Rect) -> bool {
-        let window = tabs::split(window).1;
-        self.reader.clear();
-        if self.tab != Tab::File {
-            return false;
-        }
-        self.fit(window);
-        self.reader.select_at(&self.text, x, y, window)
-    }
-
-    pub fn extend_to(&mut self, x: u16, y: u16, window: Rect) {
-        let window = tabs::split(window).1;
-        if self.tab == Tab::File {
-            self.fit(window);
-            self.reader.extend_to(&self.text, x, y, window);
-        }
-    }
-
-    pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
-        let (bar, window) = tabs::split(window);
-        tabs::draw(buffer, bar, &Logs::tabs(), self.current_tab());
-        match self.tab {
-            _ if !self.on => note(buffer, window, OFF, P.muted),
-            Tab::Session => self.render_session(buffer, window),
-            Tab::File => self.render_file(buffer, window),
-        }
-    }
-
     fn render_session(&self, buffer: &mut Buffer, window: Rect) {
         TuiLoggerSmartWidget::default()
             .title_target("Targets")
@@ -364,5 +267,106 @@ impl Logs {
             self.reader.paint(buffer, window, &self.text, found.clone(), style);
         }
         self.reader.paint_selection(buffer, window, &self.text);
+    }
+}
+
+impl Pane for Logs {
+    fn name(&self) -> Cow<'_, str> {
+        Cow::Borrowed("Log viewer")
+    }
+
+    fn footer(&self) -> Footer {
+        match self.tab {
+            Tab::Session if self.on => {
+                let keys = if self.scrolled { "esc: leave scrollback" } else { "esc: close" };
+                Footer { note: Some(Line::raw(SESSION_KEYS)), keys: keys.to_owned() }
+            }
+            Tab::File if !self.text.is_empty() => Footer::keys("/: find, n/N: next/previous match, esc: close"),
+            _ => Footer::keys("esc: close"),
+        }
+    }
+
+    fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        let (bar, window) = tabs::split(window);
+        tabs::draw(buffer, bar, &Logs::tabs(), self.current_tab());
+        match self.tab {
+            _ if !self.on => note(buffer, window, OFF, P.muted),
+            Tab::Session => self.render_session(buffer, window),
+            Tab::File => self.render_file(buffer, window),
+        }
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+        match key.code {
+            KeyCode::Esc if self.tab == Tab::Session && self.scrolled => {
+                self.scrolled = false;
+                self.state.transition(TuiWidgetEvent::EscapeKey);
+            }
+            KeyCode::Esc => return Command::Back,
+            KeyCode::Tab | KeyCode::BackTab => return self.show(1 - self.current_tab()),
+            _ if !self.on => {}
+            _ if self.tab == Tab::Session => self.session_key(key),
+            _ => return self.file_key(key, visible.saturating_sub(1)),
+        }
+        Command::None
+    }
+
+    fn text(&self) -> Option<&str> {
+        self.reader.selected(&self.text)
+    }
+
+    fn clear_selection(&mut self) {
+        self.reader.clear();
+    }
+
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, _window: Rect) -> Option<KeyEvent> {
+        (self.tab == Tab::File).then(|| wheel_key(rows))
+    }
+
+    fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {
+        let (bar, window) = tabs::split(window);
+        self.reader.clear();
+        let dragging = if self.tab == Tab::File {
+            self.fit(window);
+            self.reader.select_at(&self.text, x, y, window)
+        } else {
+            false
+        };
+        let command = match tabs::hit(bar, &Logs::tabs(), self.current_tab(), x, y) {
+            Some(at) => self.show(at),
+            None => Command::None,
+        };
+        (dragging, command)
+    }
+
+    fn drag_to(&mut self, x: u16, y: u16, window: Rect) {
+        let window = tabs::split(window).1;
+        if self.tab == Tab::File {
+            self.fit(window);
+            self.reader.extend_to(&self.text, x, y, window);
+        }
+    }
+
+    fn awaits(&self, request: u64) -> bool {
+        self.loading == Some(request)
+    }
+
+    fn answer(&mut self, _runtime: &Runtime, answer: runtime::Result<Answer>) -> Answered {
+        let failed = |reason: &dyn std::fmt::Display| Some(format!("Could not read {LOG_FILE}: {reason}"));
+        (self.text, self.cut, self.failure) = match answer {
+            Ok(Answer::Tail { text, cut }) => (text, cut, None),
+            Ok(_) => return Answered::Kept,
+            Err(runtime::Error::Io { error, .. }) => (String::new(), false, failed(&error)),
+            Err(error) => (String::new(), false, failed(&error)),
+        };
+        self.loading = None;
+        self.reader = Reader::default();
+        self.reader.offset = usize::MAX;
+        self.reveal = None;
+        self.matches = matches(&self.text, &self.query);
+        if self.current >= self.matches.len() {
+            self.current = 0;
+        }
+        Answered::Kept
     }
 }

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,7 +19,7 @@ use super::format::{clusters, truncate, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
 use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
-use super::surface::Answered;
+use super::surface::{Answered, Pane};
 use super::theme::{P, band, bold, fg};
 
 pub const IMPORT_KEYS: &str = "enter: open or pick, backspace: parent, alt+h: hidden files, esc: back";
@@ -242,40 +243,6 @@ impl Files {
         }
     }
 
-    pub fn awaits(&self, request: u64) -> bool {
-        self.loading == Some(request)
-    }
-
-    pub fn answer(&mut self, runtime: &Runtime, answer: runtime::Result<Answer>) -> Answered {
-        (self.loading, self.writing) = (None, false);
-        match answer {
-            Ok(Answer::Listed(listed)) => {
-                let hidden = self.state.hidden;
-                self.listed(listed);
-                if self.state.hidden != hidden
-                    && let Err(e) = runtime.save_file_dialog(&self.state)
-                {
-                    return Answered::Failed(e);
-                }
-                Answered::Kept
-            }
-            Ok(Answer::Saved(saved)) => self.saved(saved).map_or(Answered::Kept, Answered::Exported),
-            Ok(Answer::Transcribed(imported)) => imported.map_or_else(|e| self.refused(e), Answered::Transcribed),
-            Ok(Answer::Read(stem, body)) => match body {
-                Ok(body) => match carried_scripts(&body) {
-                    names if names.is_empty() => self.import(runtime, &stem, &body, false),
-                    names => {
-                        self.asking = Some(Asking::Scripts(asking_scripts(&names), stem, body));
-                        Answered::Kept
-                    }
-                },
-                Err(e) => self.refused(e),
-            },
-            Ok(_) => Answered::Kept,
-            Err(e) => Answered::Failed(e),
-        }
-    }
-
     pub fn import(&mut self, runtime: &Runtime, stem: &str, body: &[u8], keep_scripts: bool) -> Answered {
         match runtime.import_item(stem, body, keep_scripts) {
             Ok(imported) => Answered::Imported(imported),
@@ -370,16 +337,6 @@ impl Files {
         None
     }
 
-    pub fn takes_text(&self) -> bool {
-        matches!(self.asking, Some(Asking::Name(_)))
-    }
-
-    pub fn paste(&mut self, text: &str) {
-        if let Some(Asking::Name(popup)) = &mut self.asking {
-            popup.paste(text);
-        }
-    }
-
     fn chosen(&mut self, path: PathBuf) -> Command {
         if !self.pick.exports() {
             return Command::Do(Action::Pick(path));
@@ -452,7 +409,58 @@ impl Files {
         }
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+    fn render_listing(&mut self, buffer: &mut Buffer, window: Rect) -> u16 {
+        let top = Rect { height: window.height.min(1), ..window };
+        let list = Rect { y: top.bottom(), height: window.height - top.height, ..window };
+        let Some(explorer) = &self.explorer else {
+            if self.loading.is_some() {
+                draw_empty(buffer, list, LOADING);
+            }
+            return top.y;
+        };
+        let columns = top.width.saturating_sub(MARKER_WIDTH);
+        let path = heading(&explorer.cwd().display().to_string(), usize::from(columns));
+        buffer.set_line(top.x + MARKER_WIDTH, top.y, &Line::styled(path, bold(P.text)), columns);
+        if self.loading.is_some() && self.asking.is_none() {
+            draw_empty(buffer, list, LOADING);
+            return top.y;
+        }
+        let (files, at, visible) = (explorer.files(), explorer.selected_idx(), usize::from(list.height));
+        let total = files.len();
+        self.offset = follow_row(self.offset, at, visible, total);
+        let text = usize::from(box_columns(list, total).saturating_sub(MARKER_WIDTH));
+        let shown = &files[self.offset..(self.offset + visible).min(total)];
+        let lines: Vec<Line> = shown.iter().map(|file| Line::raw(truncate(&file.name, text))).collect();
+        let cursor = (at < total).then_some(at);
+        draw_window(buffer, list, (&lines, total), self.offset, cursor, Some(band()), true);
+        let row = cursor.and_then(|at| at.checked_sub(self.offset)).filter(|&row| row < visible);
+        row.map_or(top.y, |row| list.y + row as u16)
+    }
+}
+
+impl Pane for Files {
+    fn name(&self) -> Cow<'_, str> {
+        Cow::Borrowed(self.pick.title())
+    }
+
+    fn footer(&self) -> Footer {
+        let note = self.note.as_ref().map(|note| Line::styled(note.clone(), fg(P.error)));
+        let keys = match &self.asking {
+            Some(asking) => asking.popup().keys(),
+            None if self.pick.exports() => EXPORT_KEYS,
+            None => IMPORT_KEYS,
+        };
+        Footer { note, keys: keys.to_owned() }
+    }
+
+    fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        let row = self.render_listing(buffer, window);
+        if let Some(asking) = &mut self.asking {
+            asking.popup_mut().draw(buffer, window, (window.x + MARKER_WIDTH, row));
+        }
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         if self.writing {
             return Command::None;
         }
@@ -496,53 +504,54 @@ impl Files {
         Command::None
     }
 
-    pub fn name(&self) -> &'static str {
-        self.pick.title()
+    fn takes_text(&self) -> bool {
+        matches!(self.asking, Some(Asking::Name(_)))
     }
 
-    pub fn footer(&self) -> Footer {
-        let note = self.note.as_ref().map(|note| Line::styled(note.clone(), fg(P.error)));
-        let keys = match &self.asking {
-            Some(asking) => asking.popup().keys(),
-            None if self.pick.exports() => EXPORT_KEYS,
-            None => IMPORT_KEYS,
-        };
-        Footer { note, keys: keys.to_owned() }
-    }
-
-    pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
-        let row = self.render_listing(buffer, window);
-        if let Some(asking) = &mut self.asking {
-            asking.popup_mut().draw(buffer, window, (window.x + MARKER_WIDTH, row));
+    fn paste(&mut self, text: &str) -> bool {
+        if let Some(Asking::Name(popup)) = &mut self.asking {
+            popup.paste(text);
         }
+        false
     }
 
-    fn render_listing(&mut self, buffer: &mut Buffer, window: Rect) -> u16 {
-        let top = Rect { height: window.height.min(1), ..window };
-        let list = Rect { y: top.bottom(), height: window.height - top.height, ..window };
-        let Some(explorer) = &self.explorer else {
-            if self.loading.is_some() {
-                draw_empty(buffer, list, LOADING);
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) -> Option<KeyEvent> {
+        self.scroll(rows, usize::from(window.height));
+        None
+    }
+
+    fn awaits(&self, request: u64) -> bool {
+        self.loading == Some(request)
+    }
+
+    fn answer(&mut self, runtime: &Runtime, answer: runtime::Result<Answer>) -> Answered {
+        (self.loading, self.writing) = (None, false);
+        match answer {
+            Ok(Answer::Listed(listed)) => {
+                let hidden = self.state.hidden;
+                self.listed(listed);
+                if self.state.hidden != hidden
+                    && let Err(e) = runtime.save_file_dialog(&self.state)
+                {
+                    return Answered::Failed(e);
+                }
+                Answered::Kept
             }
-            return top.y;
-        };
-        let columns = top.width.saturating_sub(MARKER_WIDTH);
-        let path = heading(&explorer.cwd().display().to_string(), usize::from(columns));
-        buffer.set_line(top.x + MARKER_WIDTH, top.y, &Line::styled(path, bold(P.text)), columns);
-        if self.loading.is_some() && self.asking.is_none() {
-            draw_empty(buffer, list, LOADING);
-            return top.y;
+            Ok(Answer::Saved(saved)) => self.saved(saved).map_or(Answered::Kept, Answered::Exported),
+            Ok(Answer::Transcribed(imported)) => imported.map_or_else(|e| self.refused(e), Answered::Transcribed),
+            Ok(Answer::Read(stem, body)) => match body {
+                Ok(body) => match carried_scripts(&body) {
+                    names if names.is_empty() => self.import(runtime, &stem, &body, false),
+                    names => {
+                        self.asking = Some(Asking::Scripts(asking_scripts(&names), stem, body));
+                        Answered::Kept
+                    }
+                },
+                Err(e) => self.refused(e),
+            },
+            Ok(_) => Answered::Kept,
+            Err(e) => Answered::Failed(e),
         }
-        let (files, at, visible) = (explorer.files(), explorer.selected_idx(), usize::from(list.height));
-        let total = files.len();
-        self.offset = follow_row(self.offset, at, visible, total);
-        let text = usize::from(box_columns(list, total).saturating_sub(MARKER_WIDTH));
-        let shown = &files[self.offset..(self.offset + visible).min(total)];
-        let lines: Vec<Line> = shown.iter().map(|file| Line::raw(truncate(&file.name, text))).collect();
-        let cursor = (at < total).then_some(at);
-        draw_window(buffer, list, (&lines, total), self.offset, cursor, Some(band()), true);
-        let row = cursor.and_then(|at| at.checked_sub(self.offset)).filter(|&row| row < visible);
-        row.map_or(top.y, |row| list.y + row as u16)
     }
 }
 

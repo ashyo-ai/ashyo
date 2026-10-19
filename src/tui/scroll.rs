@@ -95,10 +95,6 @@ pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
     }
 }
 
-pub fn draw_lines(buffer: &mut Buffer, window: Rect, lines: &[Line], offset: usize) -> usize {
-    draw_rows(buffer, window, lines.len(), offset, |row| lines[row].clone())
-}
-
 pub fn draw_rows<'a>(
     buffer: &mut Buffer,
     window: Rect,

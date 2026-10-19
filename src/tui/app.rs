@@ -558,9 +558,13 @@ impl App {
     }
 
     fn put_away(&mut self, surface: Surface) {
-        if let (Some(kept), Some(chat)) = (surface.put_away(), self.chat_mut()) {
-            chat.tree = Some(kept);
+        if let (Surface::Tree(tree), Some(chat)) = (surface, self.chat_mut()) {
+            chat.tree = Some(tree.kept());
         }
+    }
+
+    fn board_mut(&mut self) -> Option<&mut Board> {
+        self.boxes.last_mut().and_then(Surface::board_mut)
     }
 
     fn close_picker(&mut self) {
@@ -665,8 +669,8 @@ impl App {
 
     fn show_login(&mut self) {
         let login = login_in(&self.pending);
-        for surface in &mut self.boxes {
-            surface.show_login(login);
+        for board in self.boxes.iter_mut().filter_map(Surface::board_mut) {
+            board.show_login(login);
         }
     }
 
@@ -686,7 +690,7 @@ impl App {
     }
 
     pub fn perform(&mut self, action: Action) {
-        let input = self.boxes.last().is_some_and(Surface::takes_input).then_some(Input::Box);
+        let input = self.boxes.last().is_some_and(|surface| surface.takes_input()).then_some(Input::Box);
         self.perform_from(action, input);
     }
 
@@ -875,9 +879,9 @@ impl App {
             }
             Action::OpenSettings => {
                 let chat = self.chat().map(|chat| chat.id.clone());
-                let mut settings = Surface::Board(Box::new(Board::settings(&runtime, chat)?));
+                let mut settings = Board::settings(&runtime, chat)?;
                 settings.show_login(self.login());
-                self.open_box(settings);
+                self.open_box(Surface::Board(Box::new(settings)));
             }
             Action::Set(target, value) => {
                 self.set(target, value)?;
@@ -887,8 +891,8 @@ impl App {
                 let lore = matches!(target, Target::Item(Kind::LoreBook, ..));
                 let added = value.as_array().map_or(0, Vec::len).saturating_sub(1);
                 self.set(target, value)?;
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.open_entry(added, lore);
+                if let Some(board) = self.board_mut() {
+                    if lore { board.open_entry(added) } else { board.open_text(Some("text"), String::new()) }
                 }
             }
             Action::SendLoreEntry { book, index, to, moving } => {
@@ -899,9 +903,10 @@ impl App {
             }
             Action::Reset(target) => self.reset(target)?,
             Action::Select(kind, name, discard) => {
-                let dirty = !discard && self.boxes.last().is_some_and(|surface| surface.dirty(kind));
-                match self.boxes.last_mut() {
-                    Some(surface) if dirty => surface.ask_switch(kind, name),
+                let board = self.boxes.last().and_then(Surface::board);
+                let dirty = !discard && board.is_some_and(|board| board.content.dirty(kind));
+                match self.board_mut() {
+                    Some(board) if dirty => board.ask_switch(kind, name),
                     _ => self.patch(select_patch(kind, name, discard)?)?,
                 }
             }
@@ -930,8 +935,8 @@ impl App {
             Action::RenamePreset(kind, name, new_name) => {
                 runtime.rename_preset(kind, &name, &new_name)?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.renamed(kind, new_name);
+                if let Some(board) = self.board_mut() {
+                    board.renamed(kind, new_name);
                 }
             }
             Action::DeletePreset(kind, name) => {
@@ -945,8 +950,8 @@ impl App {
                 };
                 let request = self.start_listing(listing);
                 self.pending.insert(request, Awaiting::Box);
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.list_loading(Choosing::Models, request);
+                if let Some(board) = self.board_mut() {
+                    board.list_loading(Choosing::Models, request);
                 }
             }
             Action::PickModelProvider(field) => {
@@ -966,14 +971,14 @@ impl App {
                     list(runtime, provider).map(Answer::ModelProviders)
                 });
                 self.pending.insert(request, Awaiting::Box);
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.list_loading(Choosing::Additions, request);
+                if let Some(board) = self.board_mut() {
+                    board.list_loading(Choosing::Additions, request);
                 }
             }
             Action::PickAccount(provider, field) => {
                 let accounts = runtime.accounts(provider)?;
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.list_accounts(*field, accounts);
+                if let Some(board) = self.board_mut() {
+                    board.list_accounts(*field, accounts);
                 }
             }
             Action::AddAccount(provider, name, target) => {
@@ -1004,7 +1009,8 @@ impl App {
                 self.show_login();
             }
             Action::Logout { provider, account } => {
-                let Some(logging_out) = self.boxes.last_mut().and_then(Surface::logging_out) else {
+                let board = self.boxes.last_mut().and_then(Surface::board_mut);
+                let Some(logging_out) = board.and_then(|board| board.content.logging_out()) else {
                     return Ok(());
                 };
                 let request = runtime.start_logout(provider, &account);
@@ -1018,7 +1024,8 @@ impl App {
             }
             Action::TestConnection => {
                 let subject = self.subject()?;
-                let Some(testing) = self.boxes.last_mut().and_then(Surface::testing) else {
+                let board = self.boxes.last_mut().and_then(Surface::board_mut);
+                let Some(testing) = board.and_then(|board| board.content.testing()) else {
                     return Ok(());
                 };
                 let request = runtime.start_request("connection test", move |runtime| {
@@ -1048,8 +1055,8 @@ impl App {
             Action::NewItem(kind, name) => {
                 let name = runtime.save_library_object(kind, None, &name, &Map::new())?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.show(kind, name);
+                if let Some(board) = self.board_mut() {
+                    board.show(kind, name);
                 }
             }
             Action::OpenFiles(pick) => {
@@ -1064,29 +1071,29 @@ impl App {
                 self.open_box(Surface::Files(Box::new(Files::new(pick, state, request))));
             }
             Action::Browse(dir, hidden) => {
-                if let Some(request) = self.boxes.last_mut().and_then(|surface| surface.browse(&runtime, dir, hidden)) {
+                if let Some(Surface::Files(files)) = self.boxes.last_mut() {
+                    let request = files.browse(&runtime, dir, hidden);
                     self.pending.insert(request, Awaiting::Box);
                 }
             }
             Action::Pick(path) => {
-                let picking = self.boxes.last_mut().and_then(|surface| surface.pick(&runtime, path));
-                if let Some((request, remembered)) = picking {
+                if let Some(Surface::Files(files)) = self.boxes.last_mut() {
+                    let (request, remembered) = files.pick(&runtime, path);
                     self.pending.insert(request, Awaiting::Box);
                     remembered?;
                 }
             }
             Action::Save(path, replace) => {
-                let saving = self.boxes.last_mut().and_then(|surface| surface.save(&runtime, path, replace));
-                if let Some((request, remembered)) = saving {
+                if let Some(Surface::Files(files)) = self.boxes.last_mut() {
+                    let (request, remembered) = files.save(&runtime, path, replace);
                     self.pending.insert(request, Awaiting::Box);
                     remembered?;
                 }
             }
             Action::ImportCard(stem, body, keep_scripts) => {
                 let at = self.boxes.len().saturating_sub(1);
-                let surface = self.boxes.last_mut();
-                if let Some(answered) = surface.and_then(|surface| surface.import(&runtime, &stem, &body, keep_scripts))
-                {
+                if let Some(Surface::Files(files)) = self.boxes.last_mut() {
+                    let answered = files.import(&runtime, &stem, &body, keep_scripts);
                     self.box_answered(at, answered);
                 }
             }
@@ -1102,8 +1109,8 @@ impl App {
                     .map(|chat| chat.id.clone())
                     .chain(opening)
                     .collect();
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.ask_format(include, &loading);
+                if let Some(Surface::Picker(picker)) = self.boxes.last_mut() {
+                    picker.ask_format(include, &loading);
                 }
             }
             Action::ExportTranscript(transcript) => {
@@ -1436,8 +1443,8 @@ impl App {
     }
 
     fn answered(&mut self, asking: impl Fn(&Mode) -> bool) {
-        if let Some(surface) = self.boxes.last_mut() {
-            surface.settle(asking);
+        if let Some(board) = self.board_mut() {
+            board.settle(asking);
         }
     }
 
@@ -1491,8 +1498,8 @@ impl App {
             Target::LoreBooks => settings_patch!(lore_books: Some(decode(value)?)),
             Target::LoreSetting(key) => settings_patch!(lore_settings: one(key, value)),
             Target::Shown(kind) => {
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.show(kind, decode(value)?);
+                if let Some(board) = self.board_mut() {
+                    board.show(kind, decode(value)?);
                 }
                 return Ok(());
             }
@@ -1760,8 +1767,9 @@ impl App {
             }
             Awaiting::Logout => {
                 let mut awaited = false;
-                for surface in &mut self.boxes {
-                    awaited |= surface.logging_out().is_some_and(|out| out.take_if(|out| *out == request).is_some());
+                for board in self.boxes.iter_mut().filter_map(Surface::board_mut) {
+                    let out = board.content.logging_out();
+                    awaited |= out.is_some_and(|out| out.take_if(|out| *out == request).is_some());
                 }
                 if awaited {
                     self.logged(answer);
@@ -1792,8 +1800,8 @@ impl App {
             Answered::Transcribed(imported) => self.transcribed(at, imported),
             Answered::Imported(ImportedItem { kind, name, notice }) => {
                 self.boxes.remove(at);
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.reveal(kind, name);
+                if let Some(board) = self.board_mut() {
+                    board.reveal(kind, name);
                 }
                 self.refresh();
                 if let Some(notice) = notice {
@@ -1811,14 +1819,14 @@ impl App {
     }
 
     fn tested(&mut self, request: u64, answer: runtime::Result<Answer>) {
-        let testing = |surface: &mut Surface| surface.testing().is_some_and(|testing| *testing == Some(request));
-        if !self.boxes.iter_mut().any(testing) {
+        let testing = |board: &mut Board| board.content.testing().is_some_and(|testing| *testing == Some(request));
+        if !self.boxes.iter_mut().filter_map(Surface::board_mut).any(testing) {
             return;
         }
         self.refresh();
         let verdict = answer.as_ref().map(|_| ()).map_err(ToString::to_string);
-        for surface in &mut self.boxes {
-            surface.tested(request, &verdict);
+        for board in self.boxes.iter_mut().filter_map(Surface::board_mut) {
+            board.tested(request, &verdict);
         }
     }
 

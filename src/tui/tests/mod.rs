@@ -59,7 +59,7 @@ use super::settings::{
     CARD_INSERTS_SYSTEM_PROMPT, CARD_REPLACES_SYSTEM_PROMPT, CATEGORIES, Category, FIRST_RUN, Login, NO_ACCOUNT,
     Settings,
 };
-use super::surface::Surface;
+use super::surface::{Pane, Surface};
 use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
 use super::theme::{P, palette};

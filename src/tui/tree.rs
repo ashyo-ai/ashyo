@@ -1,10 +1,11 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use ashyo::chat::{LABEL_LIMIT, Role, Spot, Text, TreeViewKind, collapse_extra_whitespace};
-use ashyo::runtime::{Answer, Fold, TreeRow};
+use ashyo::runtime::{self, Answer, Fold, Runtime, TreeRow};
 use ashyo::view::{TreeLink, TreeTurnView, TreeView};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -19,6 +20,7 @@ use super::frame::Footer;
 use super::popup::{Outcome, Popup};
 use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
 use super::search::Search;
+use super::surface::{Answered, Pane};
 use super::tabs;
 use super::theme::{P, fg};
 
@@ -584,10 +586,6 @@ impl Tree {
         }
     }
 
-    pub fn awaits(&self, request: u64) -> bool {
-        self.searching.as_ref().is_some_and(|search| search.request == Some(request))
-    }
-
     #[cfg(not(test))]
     pub fn patience(&self) -> Duration {
         PATIENCE
@@ -625,29 +623,10 @@ impl Tree {
         self.popup.as_ref()
     }
 
-    pub fn refuse(&mut self, text: &str) -> bool {
-        let Some(popup) = &mut self.popup else {
-            return false;
-        };
-        popup.error = Some(text.to_owned());
-        true
-    }
-
     pub fn labelled(&mut self, now: &Spot) {
         self.popup = None;
         if let Some((old, _)) = self.labeling.take() {
             self.moved = Some((old, *now));
-        }
-    }
-
-    pub fn takes_text(&self) -> bool {
-        self.popup.as_ref().is_none_or(Popup::takes_text)
-    }
-
-    pub fn paste(&mut self, text: &str) {
-        match &mut self.popup {
-            Some(popup) => popup.paste(text),
-            None => self.narrow(|this| this.search.paste(text)),
         }
     }
 
@@ -660,13 +639,6 @@ impl Tree {
         Command::Do(Action::SetTreeView(view))
     }
 
-    pub fn click_tab(&mut self, x: u16, window: Rect) -> Command {
-        match tabs::hit(tabs::split(window).0, &TABS, index(self.view), x) {
-            Some(at) if self.popup.is_none() => self.show(VIEWS[at].0),
-            _ => Command::None,
-        }
-    }
-
     pub fn scroll(&mut self, rows: isize, visible: usize) {
         if self.popup().is_some() {
             return;
@@ -675,49 +647,6 @@ impl Tree {
         let total = self.rows.len();
         self.offset = moved(self.offset, rows, visible, total);
         self.cursor = drag_row(self.cursor, self.offset, visible, total);
-    }
-
-    pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        let control = |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
-        if self.popup.is_some() {
-            return self.label_key(key);
-        }
-        let chosen = self.rows.get(self.cursor).cloned();
-        match key.code {
-            KeyCode::Esc if self.search.is_empty() => return Command::Back,
-            KeyCode::Esc => self.narrow(|this| this.search.clear()),
-            KeyCode::Tab | KeyCode::BackTab
-                if key.modifiers.is_empty() || key.code == KeyCode::BackTab && key.modifiers == KeyModifiers::SHIFT =>
-            {
-                return self.show(toggled(self.view));
-            }
-            _ if control('l') => {
-                if let Some(row) = chosen.filter(|row| row.node != ROOT) {
-                    let label = self.label_of(row.node).unwrap_or_default().to_owned();
-                    self.labeling = self.spot(&row).map(|spot| (spot, row.node - 1));
-                    self.popup = Some(Popup { columns: Some(LABEL_LIMIT), ..Popup::field("Label", label) });
-                }
-            }
-            _ if control('f') => {
-                if let Some(spot) = chosen.and_then(|row| self.spot(&row)) {
-                    return Command::Do(Action::ForkChat(spot));
-                }
-            }
-            KeyCode::Enter => match chosen {
-                Some(row) if row.node == ROOT => return Command::Do(Action::RestartChat),
-                Some(row) if self.lineage().leaf(&self.tree).is(At { node: row.node, via: row.via, step: 0 }) => {
-                    return Command::Back;
-                }
-                Some(row) => return Command::Do(Action::SwitchLeaf(self.spot(&row))),
-                None => {}
-            },
-            _ => match self.search.handle_key(key) {
-                Some(true) => self.narrow(|_| {}),
-                Some(false) => {}
-                None => self.row_key(key.code, chosen, visible),
-            },
-        }
-        Command::None
     }
 
     fn row_key(&mut self, code: KeyCode, chosen: Option<TreeRow>, visible: usize) {
@@ -782,25 +711,6 @@ impl Tree {
         }
     }
 
-    pub fn name(&self) -> &'static str {
-        "Turn tree"
-    }
-
-    pub fn footer(&self) -> Footer {
-        let arrow = match self.rows.get(self.cursor).map(|row| row.fold) {
-            Some(Fold::Closed) => "→ open, ",
-            Some(Fold::Open) => "← close, ",
-            _ => "",
-        };
-        let keys = if self.search.is_empty() {
-            format!("enter: switch, {arrow}esc: close")
-        } else {
-            "enter: switch, esc: clear".to_owned()
-        };
-        let note = self.rows.get(self.cursor).map(|row| Line::raw(self.note(row.node)));
-        Footer { note, keys: self.popup.as_ref().map_or(keys, |popup| popup.keys().to_owned()) }
-    }
-
     fn note(&self, node: usize) -> String {
         let Some(turn) = self.turn(node) else {
             return format!("Chat created {}", format::time(self.tree.time_created));
@@ -848,16 +758,6 @@ impl Tree {
         spans
     }
 
-    pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
-        let (bar, window) = tabs::split(window);
-        tabs::draw(buffer, bar, &TABS, index(self.view));
-        let list = self.search.draw(buffer, window);
-        let row = self.draw_rows(buffer, list);
-        if let (Some(popup), Some(row)) = (&mut self.popup, row) {
-            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
-        }
-    }
-
     fn draw_rows(&mut self, buffer: &mut Buffer, list: Rect) -> Option<usize> {
         if self.searching() {
             draw_empty(buffer, list, SEARCHING);
@@ -887,10 +787,125 @@ impl Tree {
     }
 }
 
-fn toggled(view: TreeViewKind) -> TreeViewKind {
-    match view {
-        TreeViewKind::All => TreeViewKind::ActiveBranch,
-        TreeViewKind::ActiveBranch => TreeViewKind::All,
+impl Pane for Tree {
+    fn name(&self) -> Cow<'_, str> {
+        Cow::Borrowed("Turn tree")
+    }
+
+    fn footer(&self) -> Footer {
+        let arrow = match self.rows.get(self.cursor).map(|row| row.fold) {
+            Some(Fold::Closed) => "→ open, ",
+            Some(Fold::Open) => "← close, ",
+            _ => "",
+        };
+        let keys = if self.search.is_empty() {
+            format!("enter: switch, {arrow}esc: close")
+        } else {
+            "enter: switch, esc: clear".to_owned()
+        };
+        let note = self.rows.get(self.cursor).map(|row| Line::raw(self.note(row.node)));
+        Footer { note, keys: self.popup.as_ref().map_or(keys, |popup| popup.keys().to_owned()) }
+    }
+
+    fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        let (bar, window) = tabs::split(window);
+        tabs::draw(buffer, bar, &TABS, index(self.view));
+        let list = self.search.draw(buffer, window);
+        let row = self.draw_rows(buffer, list);
+        if let (Some(popup), Some(row)) = (&mut self.popup, row) {
+            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
+        }
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+        let control = |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
+        if self.popup.is_some() {
+            return self.label_key(key);
+        }
+        let chosen = self.rows.get(self.cursor).cloned();
+        match key.code {
+            KeyCode::Esc if self.search.is_empty() => return Command::Back,
+            KeyCode::Esc => self.narrow(|this| this.search.clear()),
+            KeyCode::Tab | KeyCode::BackTab
+                if key.modifiers.is_empty() || key.code == KeyCode::BackTab && key.modifiers == KeyModifiers::SHIFT =>
+            {
+                return self.show(VIEWS[tabs::next(&TABS, index(self.view), true)].0);
+            }
+            _ if control('l') => {
+                if let Some(row) = chosen.filter(|row| row.node != ROOT) {
+                    let label = self.label_of(row.node).unwrap_or_default().to_owned();
+                    self.labeling = self.spot(&row).map(|spot| (spot, row.node - 1));
+                    self.popup = Some(Popup { columns: Some(LABEL_LIMIT), ..Popup::field("Label", label) });
+                }
+            }
+            _ if control('f') => {
+                if let Some(spot) = chosen.and_then(|row| self.spot(&row)) {
+                    return Command::Do(Action::ForkChat(spot));
+                }
+            }
+            KeyCode::Enter => match chosen {
+                Some(row) if row.node == ROOT => return Command::Do(Action::RestartChat),
+                Some(row) if self.lineage().leaf(&self.tree).is(At { node: row.node, via: row.via, step: 0 }) => {
+                    return Command::Back;
+                }
+                Some(row) => return Command::Do(Action::SwitchLeaf(self.spot(&row))),
+                None => {}
+            },
+            _ => match self.search.handle_key(key) {
+                Some(true) => self.narrow(|_| {}),
+                Some(false) => {}
+                None => self.row_key(key.code, chosen, visible),
+            },
+        }
+        Command::None
+    }
+
+    fn takes_text(&self) -> bool {
+        self.popup.as_ref().is_none_or(Popup::takes_text)
+    }
+
+    fn takes_input(&self) -> bool {
+        self.popup.is_some()
+    }
+
+    fn paste(&mut self, text: &str) -> bool {
+        match &mut self.popup {
+            Some(popup) => popup.paste(text),
+            None => self.narrow(|this| this.search.paste(text)),
+        }
+        true
+    }
+
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) -> Option<KeyEvent> {
+        self.scroll(rows, usize::from(window.height));
+        None
+    }
+
+    fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {
+        match tabs::hit(tabs::split(window).0, &TABS, index(self.view), x, y) {
+            Some(at) if self.popup.is_none() => (false, self.show(VIEWS[at].0)),
+            _ => (false, Command::None),
+        }
+    }
+
+    fn refuse(&mut self, text: &str) -> bool {
+        let Some(popup) = &mut self.popup else {
+            return false;
+        };
+        popup.error = Some(text.to_owned());
+        true
+    }
+
+    fn awaits(&self, request: u64) -> bool {
+        self.searching.as_ref().is_some_and(|search| search.request == Some(request))
+    }
+
+    fn answer(&mut self, _runtime: &Runtime, answer: runtime::Result<Answer>) -> Answered {
+        self.answered(match answer {
+            Ok(Answer::Searched(rows)) => rows,
+            _ => None,
+        });
+        Answered::Kept
     }
 }
 

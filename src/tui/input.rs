@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::app::{
     Action, App, Awaiting, Capture, Command, Drag, End, Failure, Focus, Generate, Input, Listing, Selection,
 };
+use super::board::Board;
 use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
@@ -151,7 +152,7 @@ impl App {
             return self.search_key(key);
         }
         if !self.boxes.is_empty() {
-            if control(&key, 'v') && self.boxes.last().is_some_and(Surface::takes_text) {
+            if control(&key, 'v') && self.boxes.last().is_some_and(|surface| surface.takes_text()) {
                 return self.paste_key();
             }
             return self.box_key(key);
@@ -249,14 +250,14 @@ impl App {
 
     pub fn has_selection(&self) -> bool {
         if !self.boxes.is_empty() {
-            return self.boxes.last().and_then(Surface::text).is_some();
+            return self.boxes.last().and_then(|surface| surface.text()).is_some();
         }
         self.shown.as_ref().is_some_and(|session| session.selection.on) || self.composer.editor.selection().is_some()
     }
 
     pub fn selected_text(&self) -> Option<String> {
         if !self.boxes.is_empty() {
-            return self.boxes.last().and_then(Surface::text).map(str::to_owned);
+            return self.boxes.last().and_then(|surface| surface.text()).map(str::to_owned);
         }
         if self.shown.as_ref().is_some_and(|session| session.selection.on) {
             return Some(self.transcript_text());
@@ -346,7 +347,8 @@ impl App {
             self.copy();
             return true;
         }
-        let cut = self.boxes.last_mut().filter(|_| control(key, 'x')).and_then(Surface::cut);
+        let cut =
+            (self.boxes.last_mut().filter(|_| control(key, 'x'))).and_then(Surface::board_mut).and_then(Board::cut);
         if let Some(text) = cut {
             self.output.push(clipboard::copy(&text));
             return true;

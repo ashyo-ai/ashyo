@@ -1,8 +1,9 @@
+use std::borrow::Cow;
 use std::path::Path;
 
 use ashyo::chat::collapse_extra_whitespace;
 use ashyo::config::{ChatSortBy, Ui};
-use ashyo::runtime::CatalogEntry;
+use ashyo::runtime::{CatalogEntry, Runtime};
 use ashyo::transcript::{Format, Include, Part};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -18,9 +19,10 @@ use super::format::{self, truncate, width, wrap_words};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::{
-    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_lines, draw_list, fitted, follow_row, moved, nearest_row,
+    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_list, draw_rows, fitted, follow_row, moved, nearest_row,
 };
 use super::search::Search;
+use super::surface::Pane;
 use super::theme::{P, band, bold, fg};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -206,38 +208,10 @@ impl Picker {
         }
     }
 
-    pub fn takes_text(&self) -> bool {
-        match &self.mode {
-            Mode::Rows => true,
-            Mode::Popup(popup, _) => popup.takes_text(),
-            Mode::Details(_) => false,
-        }
-    }
-
-    pub fn takes_input(&self) -> bool {
-        matches!(self.mode, Mode::Popup(_, Step::Rename))
-    }
-
-    pub fn refuse(&mut self, text: &str) -> bool {
-        let Mode::Popup(popup, Step::Rename) = &mut self.mode else {
-            return false;
-        };
-        popup.error = Some(text.to_owned());
-        true
-    }
-
     pub fn renamed(&mut self, name: &str) {
         self.mode = Mode::Rows;
         if !name.to_lowercase().contains(&self.search.text().to_lowercase()) {
             self.narrow(|picker| picker.search.clear());
-        }
-    }
-
-    pub fn paste(&mut self, text: &str) {
-        match &mut self.mode {
-            Mode::Rows => self.narrow(|picker| picker.search.paste(text)),
-            Mode::Popup(popup, _) => popup.paste(text),
-            Mode::Details(_) => {}
         }
     }
 
@@ -256,35 +230,6 @@ impl Picker {
         self.offset = moved(self.offset, rows, visible, total);
         let dragged = drag_row(self.cursor, self.offset, visible, total);
         self.cursor = nearest_row(dragged, rows, total, chat);
-    }
-
-    pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        let toggle = key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::CONTROL;
-        match &mut self.mode {
-            Mode::Rows | Mode::Details(_) if toggle => Command::Back,
-            Mode::Rows => self.rows_key(key, visible),
-            Mode::Popup(popup, step) => {
-                let step = *step;
-                match popup.handle_key(key) {
-                    Outcome::Chose(at) => return self.chose(at, step),
-                    Outcome::Gave(text) => return self.rename(&text),
-                    Outcome::Back => self.back(step),
-                    Outcome::None => {}
-                }
-                Command::None
-            }
-            Mode::Details(_) => {
-                match key.code {
-                    KeyCode::Esc => self.mode = Mode::Rows,
-                    KeyCode::Up => self.scroll(-1, visible),
-                    KeyCode::Down => self.scroll(1, visible),
-                    KeyCode::PageUp => self.scroll(-(visible.max(1) as isize), visible),
-                    KeyCode::PageDown => self.scroll(visible.max(1) as isize, visible),
-                    _ => {}
-                }
-                Command::None
-            }
-        }
     }
 
     fn back(&mut self, step: Step) {
@@ -401,22 +346,6 @@ impl Picker {
         Command::None
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn footer(&self) -> Footer {
-        Footer::keys(match &self.mode {
-            Mode::Rows if self.search.is_empty() => "enter: open, tab: actions, esc: close".to_owned(),
-            Mode::Rows => {
-                let enter = if self.chosen().is_some() { "open" } else { "create" };
-                format!("enter: {enter}, esc: clear")
-            }
-            Mode::Details(_) => "esc: back".to_owned(),
-            Mode::Popup(popup, _) => popup.keys().to_owned(),
-        })
-    }
-
     fn details(&self, columns: usize) -> Vec<Line<'static>> {
         let Some(entry) = self.chosen().and_then(|entry| entry.entry.as_ref()) else {
             return Vec::new();
@@ -448,11 +377,29 @@ impl Picker {
         }
         lines
     }
+}
 
-    pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+impl Pane for Picker {
+    fn name(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.name)
+    }
+
+    fn footer(&self) -> Footer {
+        Footer::keys(match &self.mode {
+            Mode::Rows if self.search.is_empty() => "enter: open, tab: actions, esc: close".to_owned(),
+            Mode::Rows => {
+                let enter = if self.chosen().is_some() { "open" } else { "create" };
+                format!("enter: {enter}, esc: clear")
+            }
+            Mode::Details(_) => "esc: back".to_owned(),
+            Mode::Popup(popup, _) => popup.keys().to_owned(),
+        })
+    }
+
+    fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         if let Mode::Details(offset) = self.mode {
             let lines = fitted(window, |columns| self.details(columns), Vec::len);
-            self.mode = Mode::Details(draw_lines(buffer, window, &lines, offset));
+            self.mode = Mode::Details(draw_rows(buffer, window, lines.len(), offset, |row| lines[row].clone()));
             return;
         }
         let list = self.search.draw(buffer, window);
@@ -485,5 +432,72 @@ impl Picker {
         if let (Mode::Popup(popup, _), Some(row)) = (&mut self.mode, row) {
             popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
         }
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+        let toggle = key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::CONTROL;
+        match &mut self.mode {
+            Mode::Rows | Mode::Details(_) if toggle => Command::Back,
+            Mode::Rows => self.rows_key(key, visible),
+            Mode::Popup(popup, step) => {
+                let step = *step;
+                match popup.handle_key(key) {
+                    Outcome::Chose(at) => return self.chose(at, step),
+                    Outcome::Gave(text) => return self.rename(&text),
+                    Outcome::Back => self.back(step),
+                    Outcome::None => {}
+                }
+                Command::None
+            }
+            Mode::Details(_) => {
+                match key.code {
+                    KeyCode::Esc => self.mode = Mode::Rows,
+                    KeyCode::Up => self.scroll(-1, visible),
+                    KeyCode::Down => self.scroll(1, visible),
+                    KeyCode::PageUp => self.scroll(-(visible.max(1) as isize), visible),
+                    KeyCode::PageDown => self.scroll(visible.max(1) as isize, visible),
+                    _ => {}
+                }
+                Command::None
+            }
+        }
+    }
+
+    fn takes_text(&self) -> bool {
+        match &self.mode {
+            Mode::Rows => true,
+            Mode::Popup(popup, _) => popup.takes_text(),
+            Mode::Details(_) => false,
+        }
+    }
+
+    fn takes_input(&self) -> bool {
+        matches!(self.mode, Mode::Popup(_, Step::Rename))
+    }
+
+    fn paste(&mut self, text: &str) -> bool {
+        match &mut self.mode {
+            Mode::Rows => self.narrow(|picker| picker.search.paste(text)),
+            Mode::Popup(popup, _) => popup.paste(text),
+            Mode::Details(_) => {}
+        }
+        false
+    }
+
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) -> Option<KeyEvent> {
+        self.scroll(rows, usize::from(window.height));
+        None
+    }
+
+    fn refuse(&mut self, text: &str) -> bool {
+        let Mode::Popup(popup, Step::Rename) = &mut self.mode else {
+            return false;
+        };
+        popup.error = Some(text.to_owned());
+        true
+    }
+
+    fn tick(&mut self, runtime: &Runtime) {
+        self.saving = runtime.saving();
     }
 }

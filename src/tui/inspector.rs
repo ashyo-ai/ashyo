@@ -1,5 +1,7 @@
+use std::borrow::Cow;
+
 use ashyo::context::{self, ItemizedPrompt, Overview, SkipReason};
-use ashyo::runtime::{self, Answer, Preview};
+use ashyo::runtime::{self, Answer, Preview, Runtime};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -13,7 +15,7 @@ use super::frame::Footer;
 use super::reader::{Built, Reader, Rows, scrolled};
 use super::scroll::follow_row;
 use super::status::bar;
-use super::surface::Answered;
+use super::surface::{Answered, Pane};
 use super::tabs;
 use super::theme::{P, band, bold, fg};
 
@@ -45,32 +47,31 @@ impl Inspector {
     pub fn new(preview: Preview, generate: Generate) -> Inspector {
         Inspector { preview: Some(Box::new(preview)), generate, offset: 0, loading: None, rows: Rows::default() }
     }
+}
 
-    pub fn awaits(&self, request: u64) -> bool {
-        self.loading == Some(request)
+impl Pane for Inspector {
+    fn name(&self) -> Cow<'_, str> {
+        Cow::Borrowed("Prompt inspector")
     }
 
-    pub fn answer(&mut self, answer: runtime::Result<Answer>) -> Answered {
-        match answer {
-            Ok(Answer::Inspection(inspection)) => {
-                *self = Inspector::new(*inspection, self.generate.clone());
-                Answered::Kept
-            }
-            Ok(_) => Answered::Kept,
-            Err(e) => Answered::Closed(e),
-        }
-    }
-
-    pub fn name(&self) -> &'static str {
-        "Prompt inspector"
-    }
-
-    pub fn footer(&self) -> Footer {
+    fn footer(&self) -> Footer {
         let keys = if self.loading.is_some() { "esc: cancel" } else { "enter: send, esc: cancel" };
         Footer::keys(keys)
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+    fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        if self.loading.is_some() {
+            buffer.set_line(window.x, window.y, &Line::styled(LOADING, fg(P.muted)), window.width);
+            return;
+        }
+        let artifact = self.preview.as_ref().map_or("", |preview| preview.prompt.artifact.as_str());
+        if !self.rows.fits(window) {
+            self.rows = Rows::fitted(window, |width| (Vec::new(), None, wrap_ranges(artifact, width)));
+        }
+        self.offset = self.rows.draw(buffer, window, artifact, self.offset);
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
             KeyCode::Enter => match &self.preview {
                 Some(preview) => Command::Do(Action::Previewed(self.generate.clone(), preview.clone())),
@@ -86,16 +87,19 @@ impl Inspector {
         }
     }
 
-    pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
-        if self.loading.is_some() {
-            buffer.set_line(window.x, window.y, &Line::styled(LOADING, fg(P.muted)), window.width);
-            return;
+    fn awaits(&self, request: u64) -> bool {
+        self.loading == Some(request)
+    }
+
+    fn answer(&mut self, _runtime: &Runtime, answer: runtime::Result<Answer>) -> Answered {
+        match answer {
+            Ok(Answer::Inspection(inspection)) => {
+                *self = Inspector::new(*inspection, self.generate.clone());
+                Answered::Kept
+            }
+            Ok(_) => Answered::Kept,
+            Err(e) => Answered::Closed(e),
         }
-        let artifact = self.preview.as_ref().map_or("", |preview| preview.prompt.artifact.as_str());
-        if !self.rows.fits(window) {
-            self.rows = Rows::fitted(window, |width| (Vec::new(), None, wrap_ranges(artifact, width)));
-        }
-        self.offset = self.rows.draw(buffer, window, artifact, self.offset);
     }
 }
 
@@ -168,63 +172,6 @@ impl Itemization {
         self.reader = Reader::default();
     }
 
-    pub fn click_tab(&mut self, x: u16, window: Rect) -> Command {
-        if let Some(at) = tabs::hit(tabs::split(window).0, &self.tabs(), self.current(), x) {
-            self.show(at);
-        }
-        Command::None
-    }
-
-    pub fn name(&self) -> &'static str {
-        "Prompt itemization"
-    }
-
-    pub fn footer(&self) -> Footer {
-        let keys = match self.view {
-            View::Breakdown => "enter: open, esc: close",
-            _ => "esc: close",
-        };
-        Footer::keys(keys)
-    }
-
-    pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        let visible = visible.saturating_sub(1);
-        match key.code {
-            KeyCode::Esc => return Command::Back,
-            KeyCode::Tab | KeyCode::BackTab => {
-                let (at, count) = (self.current(), VIEWS.len());
-                let step = if key.code == KeyCode::Tab { 1 } else { count - 1 };
-                let next = (1..=count).map(|n| (at + n * step) % count).find(|&i| self.available(VIEWS[i].0));
-                self.show(next.unwrap_or(at));
-            }
-            KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL && self.view == View::Prompt => {
-                self.select_all();
-            }
-            KeyCode::Up | KeyCode::Down if self.view == View::Breakdown => {
-                let last = self.items().len().saturating_sub(1);
-                let cursor =
-                    if key.code == KeyCode::Up { self.cursor.saturating_sub(1) } else { (self.cursor + 1).min(last) };
-                if cursor != self.cursor {
-                    self.reader.rows.stale();
-                }
-                self.cursor = cursor;
-                self.follow = true;
-            }
-            KeyCode::Enter if self.view == View::Breakdown => {
-                if let Some(open) = self.expanded.get_mut(self.cursor) {
-                    *open = !*open;
-                    self.reader.rows.stale();
-                }
-            }
-            _ => {
-                if let Some(offset) = scrolled(self.reader.offset, key, visible) {
-                    self.reader.offset = offset;
-                }
-            }
-        }
-        Command::None
-    }
-
     fn lines(&self, width: usize) -> Built {
         let status = self.itemization.status;
         let mut lines = wrapped(status.label(), width, bold(P.text));
@@ -257,46 +204,8 @@ impl Itemization {
         }
     }
 
-    pub fn selected_text(&self) -> Option<&str> {
-        self.reader.selected(artifact(&self.itemization))
-    }
-
-    pub fn clear(&mut self) {
-        self.reader.clear();
-    }
-
     pub fn select_all(&mut self) {
         self.reader.select_all(artifact(&self.itemization));
-    }
-
-    pub fn select_at(&mut self, x: u16, y: u16, window: Rect) -> bool {
-        let window = tabs::split(window).1;
-        self.reader.clear();
-        if self.view != View::Prompt {
-            return false;
-        }
-        self.fit(window);
-        self.reader.select_at(artifact(&self.itemization), x, y, window)
-    }
-
-    pub fn extend_to(&mut self, x: u16, y: u16, window: Rect) {
-        let window = tabs::split(window).1;
-        self.fit(window);
-        self.reader.extend_to(artifact(&self.itemization), x, y, window);
-    }
-
-    pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
-        let (bar, window) = tabs::split(window);
-        tabs::draw(buffer, bar, &self.tabs(), self.current());
-        self.fit(window);
-        if let Some(cursor) = self.reader.rows.cursor.filter(|_| self.follow) {
-            let (visible, total) = (usize::from(window.height), self.reader.rows.total());
-            self.reader.offset = follow_row(self.reader.offset, cursor, visible, total);
-        }
-        self.follow = false;
-        let artifact = artifact(&self.itemization);
-        self.reader.draw(buffer, window, artifact);
-        self.reader.paint_selection(buffer, window, artifact);
     }
 
     fn breakdown(&self, prompt: &ItemizedPrompt, width: usize) -> (Vec<Line<'static>>, usize) {
@@ -344,6 +253,98 @@ impl Itemization {
             }
         }
         (lines, cursor)
+    }
+}
+
+impl Pane for Itemization {
+    fn name(&self) -> Cow<'_, str> {
+        Cow::Borrowed("Prompt itemization")
+    }
+
+    fn footer(&self) -> Footer {
+        let keys = match self.view {
+            View::Breakdown => "enter: open, esc: close",
+            _ => "esc: close",
+        };
+        Footer::keys(keys)
+    }
+
+    fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        let (bar, window) = tabs::split(window);
+        tabs::draw(buffer, bar, &self.tabs(), self.current());
+        self.fit(window);
+        if let Some(cursor) = self.reader.rows.cursor.filter(|_| self.follow) {
+            let (visible, total) = (usize::from(window.height), self.reader.rows.total());
+            self.reader.offset = follow_row(self.reader.offset, cursor, visible, total);
+        }
+        self.follow = false;
+        let artifact = artifact(&self.itemization);
+        self.reader.draw(buffer, window, artifact);
+        self.reader.paint_selection(buffer, window, artifact);
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+        let visible = visible.saturating_sub(1);
+        match key.code {
+            KeyCode::Esc => return Command::Back,
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.show(tabs::next(&self.tabs(), self.current(), key.code == KeyCode::Tab));
+            }
+            KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL && self.view == View::Prompt => {
+                self.select_all();
+            }
+            KeyCode::Up | KeyCode::Down if self.view == View::Breakdown => {
+                let last = self.items().len().saturating_sub(1);
+                let cursor =
+                    if key.code == KeyCode::Up { self.cursor.saturating_sub(1) } else { (self.cursor + 1).min(last) };
+                if cursor != self.cursor {
+                    self.reader.rows.stale();
+                }
+                self.cursor = cursor;
+                self.follow = true;
+            }
+            KeyCode::Enter if self.view == View::Breakdown => {
+                if let Some(open) = self.expanded.get_mut(self.cursor) {
+                    *open = !*open;
+                    self.reader.rows.stale();
+                }
+            }
+            _ => {
+                if let Some(offset) = scrolled(self.reader.offset, key, visible) {
+                    self.reader.offset = offset;
+                }
+            }
+        }
+        Command::None
+    }
+
+    fn text(&self) -> Option<&str> {
+        self.reader.selected(artifact(&self.itemization))
+    }
+
+    fn clear_selection(&mut self) {
+        self.reader.clear();
+    }
+
+    fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {
+        let (bar, window) = tabs::split(window);
+        self.reader.clear();
+        let dragging = if self.view == View::Prompt {
+            self.fit(window);
+            self.reader.select_at(artifact(&self.itemization), x, y, window)
+        } else {
+            false
+        };
+        if let Some(at) = tabs::hit(bar, &self.tabs(), self.current(), x, y) {
+            self.show(at);
+        }
+        (dragging, Command::None)
+    }
+
+    fn drag_to(&mut self, x: u16, y: u16, window: Rect) {
+        let window = tabs::split(window).1;
+        self.fit(window);
+        self.reader.extend_to(artifact(&self.itemization), x, y, window);
     }
 }
 

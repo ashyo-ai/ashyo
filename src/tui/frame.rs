@@ -13,9 +13,8 @@ use super::chat::Page;
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{spans_width, truncate, width, wrap_words};
-use super::scroll::{draw_lines, draw_list, follow_row, scrollbar};
+use super::scroll::{draw_list, draw_rows, follow_row, scrollbar};
 use super::status;
-use super::surface::Surface;
 use super::theme::{self, P, band, bold, fg};
 
 pub const MIN_WIDTH: u16 = 24;
@@ -134,10 +133,6 @@ pub fn width_at(screen: u16, ui: &Ui, column: u16) -> usize {
     page_at(screen, ui, column).map_or(text_width(screen), |page| usize::from(column) + page.measure)
 }
 
-fn put(buffer: &mut Buffer, x: u16, y: u16, line: &Line, columns: u16) {
-    buffer.set_line(x, y, line, columns);
-}
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Footer {
     pub note: Option<Line<'static>>,
@@ -177,13 +172,13 @@ pub fn box_window(footer: &Footer, window: Rect) -> (Rect, Rect) {
 fn draw_footer(buffer: &mut Buffer, footer: &Footer, area: Rect) {
     let lines = footer_lines(footer, area.width, usize::from(area.height));
     for (i, line) in lines.iter().take(usize::from(area.height)).enumerate() {
-        put(buffer, area.x, area.y + i as u16, line, area.width);
+        buffer.set_line(area.x, area.y + i as u16, line, area.width);
     }
 }
 
 impl App {
     pub fn scheme(&self) -> ColorScheme {
-        self.boxes.last().and_then(Surface::scheme).unwrap_or(self.ui.color_scheme)
+        (self.boxes.last().and_then(|surface| surface.board()?.previewed_scheme())).unwrap_or(self.ui.color_scheme)
     }
 
     pub fn too_small(&self) -> bool {
@@ -234,7 +229,7 @@ impl App {
     }
 
     pub fn aside(&self) -> Option<Line<'static>> {
-        let resting = self.boxes.iter().find_map(Surface::notice);
+        let resting = self.boxes.iter().find_map(|surface| surface.board()?.notice);
         let (text, color) = match (&self.refusal, &self.notice, resting) {
             (Some(refusal), ..) => (refusal.clone(), P.error),
             (None, Some(Report::Failure(message)), _) => (message.clone(), P.error),
@@ -321,7 +316,7 @@ impl App {
             }
             None => status::line(self.chat(), area.width.into()),
         };
-        put(frame.buffer_mut(), 0, self.layout.status_top(), &status, area.width);
+        frame.buffer_mut().set_line(0, self.layout.status_top(), &status, area.width);
         self.render_box(frame);
     }
 
@@ -357,7 +352,7 @@ impl App {
             };
             if let Some(text) = waiting {
                 let line = Line::styled(text, fg(P.muted));
-                put(frame.buffer_mut(), self.transcript_x(), 0, &line, w.saturating_sub(self.transcript_x()));
+                frame.buffer_mut().set_line(self.transcript_x(), 0, &line, w.saturating_sub(self.transcript_x()));
             }
             return;
         };
@@ -389,7 +384,7 @@ impl App {
             }
             let origin = row.x.map_or(left, |x| x as u16);
             let text = if row.x.is_some() { w.saturating_sub(2 + origin) } else { text };
-            put(buffer, origin, y, &row.line, text);
+            buffer.set_line(origin, y, &row.line, text);
             for (columns, here) in lit {
                 let style = if *here {
                     Style::new().bg(P.accent).fg(P.on_accent).add_modifier(Modifier::BOLD)
@@ -439,12 +434,12 @@ impl App {
         ]);
         let y = self.layout.transcript + 1;
         let x = self.reading().map_or(0, |page| page.x as u16);
-        put(frame.buffer_mut(), x, y, &line, self.size.0 - x);
+        frame.buffer_mut().set_line(x, y, &line, self.size.0 - x);
     }
 
     fn rule(&self, buffer: &mut Buffer, y: u16) {
         let rule = Line::styled("─".repeat(self.size.0.into()), fg(P.border));
-        put(buffer, 0, y, &rule, self.size.0);
+        buffer.set_line(0, y, &rule, self.size.0);
     }
 
     fn render_prompt(&mut self, frame: &mut Frame) {
@@ -458,10 +453,10 @@ impl App {
         let prompt = self.prompt_lines();
         let lines: Vec<Line> = prompt.iter().map(|line| Line::raw(line.as_str())).collect();
         let window = Rect::new(0, top + 1, w, self.layout.prompt_content);
-        self.prompt_offset = draw_lines(buffer, window, &lines, self.prompt_offset);
+        self.prompt_offset = draw_rows(buffer, window, lines.len(), self.prompt_offset, |row| lines[row].clone());
         let footer = top + 1 + self.layout.prompt_content;
         for (i, line) in self.prompt_footer().iter().enumerate() {
-            put(buffer, 0, footer + i as u16, line, w);
+            buffer.set_line(0, footer + i as u16, line, w);
         }
     }
 
@@ -472,7 +467,7 @@ impl App {
         let text = self.text_width();
         let buffer = frame.buffer_mut();
         if let Some(line) = self.aside() {
-            put(buffer, COMPOSER_GUTTER, self.layout.refusal_top(), &line, text as u16);
+            buffer.set_line(COMPOSER_GUTTER, self.layout.refusal_top(), &line, text as u16);
         }
         self.notice_drawn |= self.refusal.is_none();
         self.rule(buffer, top);
@@ -489,7 +484,7 @@ impl App {
             let y = top + 1 + i as u16;
             if self.composer_offset + i == 0 {
                 let color = if focused { P.accent } else { P.muted };
-                put(buffer, 0, y, &Line::styled("❯ ", fg(color)), COMPOSER_GUTTER);
+                buffer.set_line(0, y, &Line::styled("❯ ", fg(color)), COMPOSER_GUTTER);
             }
             let mut line = editor.row(range.clone(), focused);
             if let Some(hint) = &hint
@@ -497,7 +492,7 @@ impl App {
             {
                 line.spans.push(Span::styled(hint.clone(), fg(P.muted)));
             }
-            put(buffer, COMPOSER_GUTTER, y, &line, text as u16 + 1);
+            buffer.set_line(COMPOSER_GUTTER, y, &line, text as u16 + 1);
         }
         let window = Rect::new(0, top + 1, w, self.layout.body);
         scrollbar(buffer, window, self.composer_offset, rows.len());
@@ -517,7 +512,7 @@ impl App {
                 Source::Loading(..) => LOADING_MODELS,
                 _ => NO_MODELS,
             };
-            put(buffer, 2, top, &Line::styled(why, fg(P.muted)), text as u16);
+            buffer.set_line(2, top, &Line::styled(why, fg(P.muted)), text as u16);
             return;
         }
         let tail_width = dock.rows.iter().map(|row| width(&row.tail)).max();
@@ -553,7 +548,7 @@ impl App {
 
     pub fn box_content(&self) -> (Rect, Rect) {
         let window = self.box_areas().2;
-        match self.boxes.last().map(Surface::footer) {
+        match self.boxes.last().map(|surface| surface.footer()) {
             Some(footer) => box_window(&footer, window),
             None => (window, Rect { y: window.bottom(), height: 0, ..window }),
         }
@@ -562,7 +557,7 @@ impl App {
     fn render_box(&mut self, frame: &mut Frame) {
         let screen = frame.area();
         let (border, title, window) = self.box_areas();
-        let Some(footer) = self.boxes.last().map(Surface::footer) else {
+        let Some(footer) = self.boxes.last().map(|surface| surface.footer()) else {
             return;
         };
         let (content, below) = box_window(&footer, window);
@@ -575,12 +570,12 @@ impl App {
         frame.render_widget(Block::bordered().border_set(border::ROUNDED).border_style(fg(P.border_accent)), border);
         let inner = usize::from(border.width.saturating_sub(2));
         let line = Line::styled(format!("├{}┤", "─".repeat(inner)), fg(P.border_accent));
-        put(frame.buffer_mut(), border.x, border.y + 2, &line, border.width);
+        frame.buffer_mut().set_line(border.x, border.y + 2, &line, border.width);
         let buffer = frame.buffer_mut();
         surface.render(buffer, content);
         draw_footer(buffer, &footer, below);
         let name = truncate(&surface.name(), title.width.into());
         let style = bold(P.text).add_modifier(Modifier::BOLD);
-        put(buffer, title.x, title.y, &Line::styled(name, style), title.width);
+        buffer.set_line(title.x, title.y, &Line::styled(name, style), title.width);
     }
 }

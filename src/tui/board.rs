@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use strum::IntoStaticStr;
 
 use super::app::{Action, Command, Failure};
-use super::completion::{CURRENT_MODEL, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
+use super::completion::{Choice, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
 use super::editor::{Editor, inserted, line_breaks};
 use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, width};
@@ -23,6 +23,7 @@ use super::popup::{self, Outcome, Popup};
 use super::scroll::{LIST_CHROME, MARKER_WIDTH, box_columns, draw_list, fitted, follow_row, nearest_row};
 use super::search::Search;
 use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING, Login};
+use super::surface::{Answered, Pane};
 use super::text_editor::{TextEditor, Typed};
 use super::theme::{P, band, bold, fg};
 
@@ -299,18 +300,10 @@ pub enum Choosing {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Choice {
-    pub value: Value,
-    pub label: String,
-    pub description: String,
-    pub tail: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub struct List {
     pub field: Field,
     pub choosing: Choosing,
-    pub choices: Vec<Choice>,
+    pub choices: Vec<Choice<Value>>,
     pub search: Search,
     pub cursor: usize,
     pub offset: usize,
@@ -320,20 +313,13 @@ pub struct List {
 }
 
 impl List {
-    fn new(field: Field, choosing: Choosing, choices: Vec<Choice>, cursor: usize) -> List {
+    fn new(field: Field, choosing: Choosing, choices: Vec<Choice<Value>>, cursor: usize) -> List {
         let search = Search::default();
         List { field, choosing, choices, search, cursor, offset: 0, loading: None, typed: false, note: None }
     }
 
     fn options(field: Field) -> List {
-        let choices = (field.options.iter())
-            .map(|(value, label)| Choice {
-                value: value.clone(),
-                label: label.clone(),
-                description: String::new(),
-                tail: String::new(),
-            })
-            .collect();
+        let choices = (field.options.iter()).map(|(value, label)| Choice::new(value.clone(), label.clone())).collect();
         let cursor = (field.options.iter()).position(|(value, _)| *value == field.value).unwrap_or(0);
         List::new(field, Choosing::Options, choices, cursor)
     }
@@ -343,27 +329,16 @@ impl List {
     }
 
     fn accounts(field: Field, accounts: Vec<String>) -> List {
-        let choice = |value: Value, label: &str| Choice {
-            value,
-            label: label.to_owned(),
-            description: String::new(),
-            tail: String::new(),
-        };
-        let mut choices: Vec<Choice> =
-            (accounts.iter()).map(|name| choice(Value::String(name.clone()), name)).collect();
-        choices.push(choice(Value::Null, "None"));
-        choices.push(choice(Value::Null, ADD_ACCOUNT));
+        let mut choices: Vec<Choice<Value>> =
+            (accounts.iter()).map(|name| Choice::new(Value::String(name.clone()), name)).collect();
+        choices.push(Choice::new(Value::Null, "None"));
+        choices.push(Choice::new(Value::Null, ADD_ACCOUNT));
         let cursor = (choices.iter()).position(|choice| choice.value == field.value).unwrap_or(0);
         List::new(field, Choosing::Accounts, choices, cursor)
     }
 
     fn login(field: Field) -> List {
-        let choice = |value: &str, label: &str| Choice {
-            value: Value::from(value),
-            label: label.to_owned(),
-            description: String::new(),
-            tail: String::new(),
-        };
+        let choice = |value: &str, label: &str| Choice::new(Value::from(value), label);
         let choices = match field.value.as_str() {
             Some(LOGIN_PENDING) => vec![choice("cancel", CANCEL_LOGIN)],
             Some(LOGIN_DONE) => vec![choice("logout", LOG_OUT)],
@@ -387,17 +362,8 @@ impl List {
 
     fn models(field: Field, models: Vec<Model>, typed: bool) -> List {
         let current = field.value.as_str().unwrap_or_default().to_owned();
-        let choices: Vec<Choice> = (models.into_iter())
-            .map(|model| {
-                let mark = if model.id == current { CURRENT_MODEL } else { "" };
-                Choice {
-                    label: format!("{}{mark}", model.name),
-                    tail: (model.context_length).map(|length| format!("{length} context")).unwrap_or_default(),
-                    value: Value::String(model.id.clone()),
-                    description: if model.name == model.id { String::new() } else { model.id },
-                }
-            })
-            .collect();
+        let choices: Vec<Choice<Value>> =
+            models.iter().map(|model| Choice::model(model, &current).map(Value::String)).collect();
         let cursor = (choices.iter().take(MODEL_ROWS))
             .position(|choice| choice.value == Value::String(current.clone()))
             .unwrap_or(0);
@@ -411,7 +377,7 @@ impl List {
             .map(|(value, label)| {
                 let mut list = listed.clone();
                 list.push(value);
-                Choice { value: Value::Array(list), label, description: String::new(), tail: String::new() }
+                Choice::new(Value::Array(list), label)
             })
             .collect();
         List::new(field, Choosing::Additions, choices, 0)
@@ -429,7 +395,7 @@ impl List {
         List::adding(field, options)
     }
 
-    pub fn shown(&self) -> Vec<Cow<'_, Choice>> {
+    pub fn shown(&self) -> Vec<Cow<'_, Choice<Value>>> {
         if !self.narrows() {
             return self.choices.iter().map(Cow::Borrowed).collect();
         }
@@ -437,12 +403,8 @@ impl List {
         let text = typed.to_lowercase();
         let rows = if self.choosing == Choosing::Models { MODEL_ROWS } else { usize::MAX };
         let listed = || self.choices.iter().any(|choice| choice.value == typed);
-        let offered = (self.typed && !typed.is_empty() && !listed()).then(|| Choice {
-            value: Value::from(typed),
-            label: format!("{USE_MODEL} {typed}"),
-            description: String::new(),
-            tail: String::new(),
-        });
+        let offered = (self.typed && !typed.is_empty() && !listed())
+            .then(|| Choice::new(Value::from(typed), format!("{USE_MODEL} {typed}")));
         let matching = (self.choices.iter()).filter(|choice| {
             choice.label.to_lowercase().contains(&text) || choice.description.to_lowercase().contains(&text)
         });
@@ -695,12 +657,6 @@ impl Board {
         reread
     }
 
-    pub fn tick(&mut self, runtime: &Runtime) {
-        if self.content.tick(runtime) {
-            self.rebuild();
-        }
-    }
-
     pub fn show(&mut self, kind: Kind, name: String) {
         if self.content.show(kind, name) {
             self.cursor = 0;
@@ -797,31 +753,8 @@ impl Board {
         }
     }
 
-    pub fn selected_text(&self) -> Option<&str> {
-        match &self.mode {
-            Mode::Text(text) => text.selected_text(),
-            _ => None,
-        }
-    }
-
-    pub fn clear_selection(&mut self) {
-        if let Some(text) = self.text_editor() {
-            text.clear_selection();
-        }
-    }
-
     pub fn cut(&mut self) -> Option<String> {
         self.text_editor()?.cut()
-    }
-
-    pub fn click(&mut self, x: u16, y: u16) -> bool {
-        self.text_editor().is_some_and(|text| text.click(x, y))
-    }
-
-    pub fn drag(&mut self, x: u16, y: u16) {
-        if let Some(text) = self.text_editor() {
-            text.drag(x, y);
-        }
     }
 
     pub fn list_loading(&mut self, choosing: Choosing, request: u64) {
@@ -840,47 +773,6 @@ impl Board {
         if asking(&self.mode) {
             self.mode = Mode::Rows;
         }
-    }
-
-    pub fn awaits(&self, request: u64) -> bool {
-        matches!(&self.mode, Mode::List(list) if list.loading == Some(request))
-    }
-
-    pub fn answer(&mut self, answer: runtime::Result<runtime::Answer>) -> runtime::Result<()> {
-        let Mode::List(list) = std::mem::replace(&mut self.mode, Mode::Rows) else {
-            return Ok(());
-        };
-        let typed = list.choosing == Choosing::Models
-            && self.content.provider().is_some_and(|key| key.adapter().takes_typed_model());
-        let mut filled = match answer {
-            Ok(runtime::Answer::Models(models)) => List::models(list.field, models, typed),
-            Ok(runtime::Answer::ModelProviders(providers)) => List::providers(list.field, providers),
-            Ok(
-                runtime::Answer::ConnectionTested
-                | runtime::Answer::Inspection(_)
-                | runtime::Answer::LoggedIn
-                | runtime::Answer::LoggedOut
-                | runtime::Answer::Branched(_)
-                | runtime::Answer::Listed(_)
-                | runtime::Answer::Saved(_)
-                | runtime::Answer::Transcribed(_)
-                | runtime::Answer::Read(..)
-                | runtime::Answer::Tail { .. }
-                | runtime::Answer::Searched(_)
-                | runtime::Answer::Alerted,
-            ) => return Ok(()),
-            Err(error) if typed => {
-                List { note: Some(error.to_string()), ..List::models(list.field, Vec::new(), typed) }
-            }
-            Err(error) => return Err(error),
-        };
-        if !list.search.is_empty() {
-            filled.search = list.search;
-            filled.cursor = 0;
-        }
-        self.mode = Mode::List(filled);
-        self.follow = true;
-        Ok(())
     }
 
     pub fn previewed_scheme(&self) -> Option<ColorScheme> {
@@ -911,78 +803,6 @@ impl Board {
             }
             _ => None,
         }
-    }
-
-    pub fn takes_input(&self) -> bool {
-        match &self.mode {
-            Mode::Edit(_) | Mode::Name { .. } | Mode::Text(_) => true,
-            Mode::List(list) => matches!(list.choosing, Choosing::Books { .. }),
-            _ => false,
-        }
-    }
-
-    pub fn refuse(&mut self, text: &str) -> bool {
-        match &mut self.mode {
-            Mode::Edit(_) | Mode::Text(_) | Mode::List(_) => self.refusal = Some(text.to_owned()),
-            Mode::Name { popup, .. } => popup.error = Some(text.to_owned()),
-            _ => return false,
-        }
-        true
-    }
-
-    pub fn takes_text(&self) -> bool {
-        match &self.mode {
-            Mode::Rows => self.filtering(),
-            Mode::Edit(_) => self.field().is_some_and(Field::pastes),
-            Mode::Name { popup, .. } => popup.takes_text(),
-            Mode::List(list) => list.narrows(),
-            Mode::Text(text) => text.asking.is_none(),
-            _ => false,
-        }
-    }
-
-    pub fn paste(&mut self, text: &str) {
-        let pastes = self.takes_text();
-        match &mut self.mode {
-            Mode::Rows if pastes => {
-                if let Some(filter) = self.content.filter_mut() {
-                    filter.paste(text);
-                    self.refilter();
-                }
-            }
-            Mode::Edit(editor) if pastes => editor.insert_str(&line_breaks(text)),
-            Mode::Text(written) if pastes => written.paste(text),
-            Mode::Name { popup, .. } => popup.paste(text),
-            Mode::List(list) if list.narrows() => {
-                list.search.paste(text);
-                list.cursor = 0;
-                list.offset = 0;
-            }
-            _ => {}
-        }
-    }
-
-    pub fn handle_key(&mut self, key: KeyEvent, height: usize) -> Command {
-        let visible = height.max(1);
-        let command = match std::mem::replace(&mut self.mode, Mode::Rows) {
-            Mode::Rows => self.rows_key(key, visible),
-            Mode::Act(popup) => self.act_key(key, popup),
-            Mode::Name { ask, popup, back } => self.name_key(key, ask, popup, back),
-            Mode::Delete { popup, back } => self.delete_key(key, popup, back),
-            Mode::Switch { kind, name, answers, popup } => self.switch_key(key, kind, name, answers, popup),
-            Mode::List(list) => self.list_key(key, list, visible),
-            Mode::Edit(editor) => self.edit_key(key, editor),
-            Mode::Text(text) => self.text_key(key, text, visible),
-        };
-        let submits = key.modifiers.is_empty()
-            && match self.mode {
-                Mode::Text(_) => key.code == KeyCode::Esc,
-                _ => matches!(key.code, KeyCode::Enter | KeyCode::Esc),
-            };
-        if submits || !matches!(self.mode, Mode::Edit(_) | Mode::Text(_)) {
-            self.refusal = None;
-        }
-        command
     }
 
     pub fn open_entry(&mut self, index: usize) {
@@ -1104,25 +924,6 @@ impl Board {
 
     fn page(&mut self, rows: isize) {
         let offset = if self.on_rows { &mut self.offset } else { &mut self.category_offset };
-        *offset = offset.saturating_add_signed(rows);
-    }
-
-    pub fn wheel(&mut self, x: u16, y: u16, rows: isize, window: Rect) {
-        if self.popup().is_some() {
-            return;
-        }
-        if !(window.y..window.bottom()).contains(&y) {
-            return;
-        }
-        if let Some(text) = self.text_editor() {
-            return text.scroll(rows);
-        }
-        let categories = x < window.x + self.category_width(window.width);
-        let offset = match &mut self.mode {
-            _ if categories => &mut self.category_offset,
-            Mode::List(list) => &mut list.offset,
-            _ => &mut self.offset,
-        };
         *offset = offset.saturating_add_signed(rows);
     }
 
@@ -1528,57 +1329,6 @@ impl Board {
         wanted.clamp(LIST_CHROME + 1, (columns / 2).max(LIST_CHROME + 1))
     }
 
-    pub fn name(&self) -> Cow<'_, str> {
-        match &self.mode {
-            Mode::Text(text) => Cow::Borrowed(&text.title),
-            _ => self.content.name(self.category),
-        }
-    }
-
-    pub fn footer(&self) -> Footer {
-        let keys = match &self.mode {
-            Mode::Rows => {
-                let keys = if !self.on_rows {
-                    "← →: switch pane"
-                } else if self.entry().is_some_and(|(entry, _)| entry.locked) {
-                    "tab: actions"
-                } else if !self.actions().is_empty() {
-                    "enter: change, tab: actions"
-                } else if (self.field()).is_some_and(|field| !lists(field.control) || self.entry().is_some())
-                    || self.current().is_some_and(|row| row.runs.is_some())
-                {
-                    "enter: change"
-                } else {
-                    "← →: switch pane"
-                };
-                let escape = if self.content.opened().is_some() {
-                    "back"
-                } else if self.filter_text().is_some() {
-                    "clear"
-                } else {
-                    "close"
-                };
-                return Footer { note: self.note(), keys: format!("{keys}, esc: {escape}") };
-            }
-            Mode::Act(popup) | Mode::Name { popup, .. } | Mode::Delete { popup, .. } | Mode::Switch { popup, .. } => {
-                popup.keys()
-            }
-            Mode::List(list) => match list.choosing {
-                _ if list.previews() => "↑↓: preview, enter: choose, esc: cancel",
-                Choosing::Models if !list.search.is_empty() => "enter: set, esc: clear",
-                Choosing::Models => "enter: set, esc: back",
-                Choosing::Additions => "enter: add, esc: back",
-                Choosing::Books { .. } if !list.search.is_empty() => "enter: choose, esc: clear",
-                Choosing::Options | Choosing::Accounts | Choosing::Login | Choosing::Books { .. } => {
-                    "enter: choose, esc: back"
-                }
-            },
-            Mode::Edit(_) => "enter: save, esc: cancel",
-            Mode::Text(text) => text.keys(),
-        };
-        Footer { note: self.note(), keys: keys.to_owned() }
-    }
-
     fn note(&self) -> Option<Line<'static>> {
         if let Some(refusal) = &self.refusal {
             return Some(Line::styled(refusal.clone(), fg(P.error)));
@@ -1622,8 +1372,61 @@ impl Board {
         }
         (lines, marked, followed)
     }
+}
 
-    pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+impl Pane for Board {
+    fn name(&self) -> Cow<'_, str> {
+        match &self.mode {
+            Mode::Text(text) => Cow::Borrowed(&text.title),
+            _ => self.content.name(self.category),
+        }
+    }
+
+    fn footer(&self) -> Footer {
+        let keys = match &self.mode {
+            Mode::Rows => {
+                let keys = if !self.on_rows {
+                    "← →: switch pane"
+                } else if self.entry().is_some_and(|(entry, _)| entry.locked) {
+                    "tab: actions"
+                } else if !self.actions().is_empty() {
+                    "enter: change, tab: actions"
+                } else if (self.field()).is_some_and(|field| !lists(field.control) || self.entry().is_some())
+                    || self.current().is_some_and(|row| row.runs.is_some())
+                {
+                    "enter: change"
+                } else {
+                    "← →: switch pane"
+                };
+                let escape = if self.content.opened().is_some() {
+                    "back"
+                } else if self.filter_text().is_some() {
+                    "clear"
+                } else {
+                    "close"
+                };
+                return Footer { note: self.note(), keys: format!("{keys}, esc: {escape}") };
+            }
+            Mode::Act(popup) | Mode::Name { popup, .. } | Mode::Delete { popup, .. } | Mode::Switch { popup, .. } => {
+                popup.keys()
+            }
+            Mode::List(list) => match list.choosing {
+                _ if list.previews() => "↑↓: preview, enter: choose, esc: cancel",
+                Choosing::Models if !list.search.is_empty() => "enter: set, esc: clear",
+                Choosing::Models => "enter: set, esc: back",
+                Choosing::Additions => "enter: add, esc: back",
+                Choosing::Books { .. } if !list.search.is_empty() => "enter: choose, esc: clear",
+                Choosing::Options | Choosing::Accounts | Choosing::Login | Choosing::Books { .. } => {
+                    "enter: choose, esc: back"
+                }
+            },
+            Mode::Edit(_) => "enter: save, esc: cancel",
+            Mode::Text(text) => text.keys(),
+        };
+        Footer { note: self.note(), keys: keys.to_owned() }
+    }
+
+    fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         if let Some(text) = self.text_editor() {
             return text.render(buffer, window);
         }
@@ -1693,6 +1496,154 @@ impl Board {
         if let (Some(row), Some(popup)) = (anchor, self.popup_mut()) {
             popup.draw(buffer, window, (right.x + MARKER_WIDTH, right.y + row as u16));
         }
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, height: usize) -> Command {
+        let visible = height.max(1);
+        let command = match std::mem::replace(&mut self.mode, Mode::Rows) {
+            Mode::Rows => self.rows_key(key, visible),
+            Mode::Act(popup) => self.act_key(key, popup),
+            Mode::Name { ask, popup, back } => self.name_key(key, ask, popup, back),
+            Mode::Delete { popup, back } => self.delete_key(key, popup, back),
+            Mode::Switch { kind, name, answers, popup } => self.switch_key(key, kind, name, answers, popup),
+            Mode::List(list) => self.list_key(key, list, visible),
+            Mode::Edit(editor) => self.edit_key(key, editor),
+            Mode::Text(text) => self.text_key(key, text, visible),
+        };
+        let submits = key.modifiers.is_empty()
+            && match self.mode {
+                Mode::Text(_) => key.code == KeyCode::Esc,
+                _ => matches!(key.code, KeyCode::Enter | KeyCode::Esc),
+            };
+        if submits || !matches!(self.mode, Mode::Edit(_) | Mode::Text(_)) {
+            self.refusal = None;
+        }
+        command
+    }
+
+    fn takes_text(&self) -> bool {
+        match &self.mode {
+            Mode::Rows => self.filtering(),
+            Mode::Edit(_) => self.field().is_some_and(Field::pastes),
+            Mode::Name { popup, .. } => popup.takes_text(),
+            Mode::List(list) => list.narrows(),
+            Mode::Text(text) => text.asking.is_none(),
+            _ => false,
+        }
+    }
+
+    fn takes_input(&self) -> bool {
+        match &self.mode {
+            Mode::Edit(_) | Mode::Name { .. } | Mode::Text(_) => true,
+            Mode::List(list) => matches!(list.choosing, Choosing::Books { .. }),
+            _ => false,
+        }
+    }
+
+    fn paste(&mut self, text: &str) -> bool {
+        let pastes = self.takes_text();
+        match &mut self.mode {
+            Mode::Rows if pastes => {
+                if let Some(filter) = self.content.filter_mut() {
+                    filter.paste(text);
+                    self.refilter();
+                }
+            }
+            Mode::Edit(editor) if pastes => editor.insert_str(&line_breaks(text)),
+            Mode::Text(written) if pastes => written.paste(text),
+            Mode::Name { popup, .. } => popup.paste(text),
+            Mode::List(list) if list.narrows() => {
+                list.search.paste(text);
+                list.cursor = 0;
+                list.offset = 0;
+            }
+            _ => {}
+        }
+        false
+    }
+
+    fn text(&self) -> Option<&str> {
+        match &self.mode {
+            Mode::Text(text) => text.selected_text(),
+            _ => None,
+        }
+    }
+
+    fn clear_selection(&mut self) {
+        if let Some(text) = self.text_editor() {
+            text.clear_selection();
+        }
+    }
+
+    fn wheel(&mut self, x: u16, y: u16, rows: isize, window: Rect) -> Option<KeyEvent> {
+        if self.popup().is_some() || !(window.y..window.bottom()).contains(&y) {
+            return None;
+        }
+        if let Some(text) = self.text_editor() {
+            text.scroll(rows);
+            return None;
+        }
+        let categories = x < window.x + self.category_width(window.width);
+        let offset = match &mut self.mode {
+            _ if categories => &mut self.category_offset,
+            Mode::List(list) => &mut list.offset,
+            _ => &mut self.offset,
+        };
+        *offset = offset.saturating_add_signed(rows);
+        None
+    }
+
+    fn click(&mut self, x: u16, y: u16, _window: Rect) -> (bool, Command) {
+        (self.text_editor().is_some_and(|text| text.click(x, y)), Command::None)
+    }
+
+    fn drag_to(&mut self, x: u16, y: u16, _window: Rect) {
+        if let Some(text) = self.text_editor() {
+            text.drag(x, y);
+        }
+    }
+
+    fn refuse(&mut self, text: &str) -> bool {
+        match &mut self.mode {
+            Mode::Edit(_) | Mode::Text(_) | Mode::List(_) => self.refusal = Some(text.to_owned()),
+            Mode::Name { popup, .. } => popup.error = Some(text.to_owned()),
+            _ => return false,
+        }
+        true
+    }
+
+    fn tick(&mut self, runtime: &Runtime) {
+        if self.content.tick(runtime) {
+            self.rebuild();
+        }
+    }
+
+    fn awaits(&self, request: u64) -> bool {
+        matches!(&self.mode, Mode::List(list) if list.loading == Some(request))
+    }
+
+    fn answer(&mut self, _runtime: &Runtime, answer: runtime::Result<runtime::Answer>) -> Answered {
+        let Mode::List(list) = std::mem::replace(&mut self.mode, Mode::Rows) else {
+            return Answered::Kept;
+        };
+        let typed = list.choosing == Choosing::Models
+            && self.content.provider().is_some_and(|key| key.adapter().takes_typed_model());
+        let mut filled = match answer {
+            Ok(runtime::Answer::Models(models)) => List::models(list.field, models, typed),
+            Ok(runtime::Answer::ModelProviders(providers)) => List::providers(list.field, providers),
+            Ok(_) => return Answered::Kept,
+            Err(error) if typed => {
+                List { note: Some(error.to_string()), ..List::models(list.field, Vec::new(), typed) }
+            }
+            Err(error) => return Answered::Failed(error),
+        };
+        if !list.search.is_empty() {
+            filled.search = list.search;
+            filled.cursor = 0;
+        }
+        self.mode = Mode::List(filled);
+        self.follow = true;
+        Answered::Kept
     }
 }
 

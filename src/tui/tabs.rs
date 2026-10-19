@@ -53,8 +53,14 @@ pub fn draw(buffer: &mut Buffer, row: Rect, tabs: &[(&str, bool)], current: usiz
     }
 }
 
-pub fn hit(row: Rect, tabs: &[(&str, bool)], current: usize, x: u16) -> Option<usize> {
-    let column = usize::from(x.checked_sub(row.x).filter(|_| row.height > 0)?);
+pub fn next(tabs: &[(&str, bool)], current: usize, forward: bool) -> usize {
+    let count = tabs.len();
+    let step = if forward { 1 } else { count - 1 };
+    (1..=count).map(|n| (current + n * step) % count).find(|&at| tabs[at].1).unwrap_or(current)
+}
+
+pub fn hit(row: Rect, tabs: &[(&str, bool)], current: usize, x: u16, y: u16) -> Option<usize> {
+    let column = usize::from(x.checked_sub(row.x).filter(|_| y == row.y && row.height > 0)?);
     let (index, _, _) = layout(usize::from(row.width), tabs, current)
         .into_iter()
         .find(|(_, start, text)| (*start..start + width(text)).contains(&column))?;

@@ -16,11 +16,33 @@ pub const LOADING_MODELS: &str = "Loading models...";
 pub const CURRENT_MODEL: &str = " •";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Row {
-    pub value: String,
+pub struct Choice<V> {
+    pub value: V,
     pub label: String,
     pub description: String,
     pub tail: String,
+}
+
+impl<V> Choice<V> {
+    pub fn new(value: V, label: impl Into<String>) -> Choice<V> {
+        Choice { value, label: label.into(), description: String::new(), tail: String::new() }
+    }
+
+    pub fn map<W>(self, value: impl FnOnce(V) -> W) -> Choice<W> {
+        Choice { value: value(self.value), label: self.label, description: self.description, tail: self.tail }
+    }
+}
+
+impl Choice<String> {
+    pub fn model(model: &Model, current: &str) -> Choice<String> {
+        let mark = if model.id == current { CURRENT_MODEL } else { "" };
+        Choice {
+            value: model.id.clone(),
+            label: format!("{}{mark}", model.name),
+            description: if model.name == model.id { String::new() } else { model.id.clone() },
+            tail: (model.context_length).map(|length| format!("{length} context")).unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +56,7 @@ pub enum Source {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dock {
     pub source: Source,
-    pub rows: Vec<Row>,
+    pub rows: Vec<Choice<String>>,
     pub cursor: usize,
     pub offset: usize,
     pub command: Option<&'static Command>,
@@ -60,19 +82,17 @@ pub fn entry_age(at: Timestamp, now: Timestamp) -> String {
 }
 
 impl Dock {
-    fn open(source: Source, rows: Vec<Row>) -> Dock {
+    fn open(source: Source, rows: Vec<Choice<String>>) -> Dock {
         Dock { source, rows, cursor: 0, offset: 0, command: None, prefix: String::new() }
     }
 
     pub fn history(entries: &[HistoryEntry], filter: &str, now: Timestamp) -> Option<Dock> {
         let filter = filter.to_lowercase();
-        let rows: Vec<Row> = (entries.iter())
+        let rows: Vec<Choice<String>> = (entries.iter())
             .filter(|entry| entry.text.to_lowercase().contains(&filter))
-            .map(|entry| Row {
-                value: entry.text.clone(),
-                label: history_line(&entry.text),
-                description: String::new(),
+            .map(|entry| Choice {
                 tail: entry_age(entry.at, now),
+                ..Choice::new(entry.text.clone(), history_line(&entry.text))
             })
             .collect();
         (!rows.is_empty()).then(|| Dock::open(Source::History, rows))
@@ -83,15 +103,7 @@ impl Dock {
         let rows = (models.iter())
             .filter(|model| model.id.to_lowercase().contains(&filter) || model.name.to_lowercase().contains(&filter))
             .take(MODEL_ROWS)
-            .map(|model| {
-                let mark = if current.as_deref().unwrap_or_default() == model.id { CURRENT_MODEL } else { "" };
-                Row {
-                    value: model.id.clone(),
-                    label: format!("{}{mark}", model.name),
-                    description: if model.name == model.id { String::new() } else { model.id.clone() },
-                    tail: (model.context_length).map(|length| format!("{length} context")).unwrap_or_default(),
-                }
-            })
+            .map(|model| Choice::model(model, current.as_deref().unwrap_or_default()))
             .collect();
         Dock::open(Source::Models(models, current), rows)
     }
@@ -122,7 +134,7 @@ impl Dock {
             return None;
         }
         let parts: Vec<&str> = text.split(' ').collect();
-        let (rows, command, prefix): (Vec<Row>, _, _) = if let [name] = parts[..] {
+        let (rows, command, prefix): (Vec<Choice<String>>, _, _) = if let [name] = parts[..] {
             let mut commands: Vec<&'static Command> = COMMANDS
                 .iter()
                 .filter(|command| command.name.starts_with(name))
@@ -131,11 +143,9 @@ impl Dock {
             commands.sort_by_key(|command| command.name);
             let rows = commands
                 .into_iter()
-                .map(|command| Row {
-                    value: command.name.to_owned(),
-                    label: command.name[1..].to_owned(),
+                .map(|command| Choice {
                     description: description(command, inspector).to_owned(),
-                    tail: String::new(),
+                    ..Choice::new(command.name.to_owned(), &command.name[1..])
                 })
                 .collect();
             (rows, None, name)
@@ -151,12 +161,7 @@ impl Dock {
             let rows = values
                 .into_iter()
                 .filter(|value| value.to_lowercase().contains(&prefix.to_lowercase()))
-                .map(|value| Row {
-                    value: value.to_owned(),
-                    label: value.to_owned(),
-                    description: String::new(),
-                    tail: String::new(),
-                })
+                .map(|value| Choice::new(value.to_owned(), value))
                 .collect();
             (rows, Some(command), prefix)
         };
