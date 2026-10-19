@@ -244,7 +244,7 @@ impl Finished {
 
 impl Chat {
     pub fn from_bundle(bundle: Bundle) -> Chat {
-        let Bundle { meta, mut state, turns } = bundle;
+        let Bundle { meta, mut state, turns, draft } = bundle;
         let prompt = &mut state.prompt;
         prompt.system_prompt.preset.get_or_insert_with(|| builtin::DEFAULT_SYSTEM_PROMPT.to_owned());
         prompt.context_template.preset.get_or_insert_with(|| builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned());
@@ -258,6 +258,7 @@ impl Chat {
             state,
             turns: Arc::new(turns),
             unsaved: Unsaved::default(),
+            draft,
             ..Chat::new(None)
         }
     }
@@ -310,7 +311,7 @@ impl Chat {
     }
 
     pub fn to_bundle(&self) -> Bundle {
-        Bundle { meta: self.meta(), state: self.state.clone(), turns: self.turns.to_vec() }
+        Bundle { meta: self.meta(), state: self.state.clone(), turns: self.turns.to_vec(), draft: self.draft.clone() }
     }
 
     pub fn load(store: &Store, config: &Config) -> Result<Chat> {

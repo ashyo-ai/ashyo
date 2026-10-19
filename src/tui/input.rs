@@ -561,7 +561,7 @@ impl App {
     }
 
     fn request_quit(&mut self) {
-        if !self.streaming() {
+        if !self.streaming() && !self.editing() {
             self.leave();
             return;
         }

@@ -30,6 +30,8 @@ const TRANSCRIPT_GUTTER: u16 = 2;
 const NOTE_ROWS: usize = 2;
 
 pub const QUIT_QUESTION: &str = "A generation is running. Quit anyway? [y/N]";
+pub const EDIT_QUIT_QUESTION: &str = "A message edit is open. Quit anyway? [y/N]";
+pub const BOTH_QUIT_QUESTION: &str = "A generation is running and a message edit is open. Quit anyway? [y/N]";
 const QUIT_KEYS: &str = "  y: quit   n / esc: keep working";
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -216,7 +218,12 @@ impl App {
         if self.quit_prompt.is_none() {
             return Vec::new();
         }
-        wrap_words(QUIT_QUESTION, usize::from(self.size.0.saturating_sub(2)))
+        let question = match (self.streaming(), self.editing()) {
+            (true, true) => BOTH_QUIT_QUESTION,
+            (false, true) => EDIT_QUIT_QUESTION,
+            _ => QUIT_QUESTION,
+        };
+        wrap_words(question, usize::from(self.size.0.saturating_sub(2)))
     }
 
     fn prompt_footer(&self) -> Vec<Line<'static>> {

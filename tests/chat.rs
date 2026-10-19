@@ -139,6 +139,7 @@ fn full_bundle() -> Bundle {
             turn(true, Some(1), vec![generated("Hi."), generated("Hey there."), generated("Greetings.")]),
             turn(false, Some(0), vec![human(Role::User, "Ünïcödé", "日本語のテキスト — ✓ 🍵")]),
         ]),
+        draft: "Half a thought — ✓\n🍵".to_owned(),
     }
 }
 
@@ -199,6 +200,7 @@ fn null_bundle() -> Bundle {
                 ..turn(true, Some(0), vec![Message::Model(Box::new(null_model)), Message::Human(null_human)])
             },
         ]),
+        draft: String::new(),
     }
 }
 
@@ -234,7 +236,11 @@ fn round_trip(name: &str, bundle: &Bundle) {
     assert_eq!(saved.turns, bundle.turns);
     let fitted = saved.turns.iter().all(|turn| turn.alternates.capacity() == turn.alternates.len());
     assert!(fitted, "each turn's messages are held in a list sized to them");
-    assert_eq!((saved.meta, saved.state), (chat.meta(), chat.state));
+    assert_eq!((saved.meta, saved.state, saved.draft), (chat.meta(), chat.state, bundle.draft.clone()));
+    let draft: Option<String> = (rusqlite::Connection::open(store.path()).unwrap())
+        .query_row("SELECT draft FROM chat", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(draft, Some(bundle.draft).filter(|draft| !draft.is_empty()), "an empty draft is stored as NULL");
 }
 
 #[test]
@@ -389,7 +395,7 @@ fn tree_bundle() -> Bundle {
         message.moved = true;
     }
     let state = State { leaf: Some(turns[1].id), tree_view: TreeViewKind::ActiveBranch, ..state() };
-    Bundle { meta: meta(), state, turns: shared(turns) }
+    Bundle { meta: meta(), state, turns: shared(turns), draft: String::new() }
 }
 
 #[test]

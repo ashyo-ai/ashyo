@@ -905,6 +905,7 @@ fn bundle(id: &str, mut turns: Vec<Turn>) -> Bundle {
         },
         state: State { leaf, ..participants_state("User", "Assistant") },
         turns: shared(turns),
+        draft: String::new(),
     }
 }
 

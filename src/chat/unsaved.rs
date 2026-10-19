@@ -16,6 +16,7 @@ pub struct Unsaved {
     records: Vec<Uuid>,
     copies: HashMap<Uuid, Uuid>,
     state: bool,
+    draft: bool,
     fresh: bool,
     held: Option<Arc<Turn>>,
     landing: Vec<Uuid>,
@@ -108,6 +109,7 @@ impl Unsaved {
             && self.records.is_empty()
             && self.copies.is_empty()
             && !self.state
+            && !self.draft
     }
 
     fn take(&mut self) -> Unsaved {
@@ -140,6 +142,7 @@ impl Unsaved {
         }
         self.copies.extend(failed.copies);
         self.state |= failed.state;
+        self.draft |= failed.draft;
         self.fresh |= failed.fresh;
     }
 }
@@ -153,6 +156,7 @@ pub(crate) struct Commit {
     pub(crate) removed: Vec<Uuid>,
     pub(crate) unsaved: Unsaved,
     pub(crate) records: Vec<(Uuid, Uuid, Uuid, Arc<Snapshot>)>,
+    pub(crate) draft: String,
     saved_before: Option<Timestamp>,
 }
 
@@ -163,6 +167,13 @@ impl Chat {
 
     pub fn unsaved(&self) -> bool {
         !self.unsaved.is_empty() || self.time_modified.is_some_and(|modified| self.time_saved < Some(modified))
+    }
+
+    pub fn set_draft(&mut self, draft: &str) {
+        if self.draft != draft {
+            self.draft = draft.to_owned();
+            self.unsaved.draft = true;
+        }
     }
 
     pub(crate) fn hold(&mut self, id: Uuid) -> Result<()> {
@@ -232,7 +243,8 @@ impl Chat {
             true => (Arc::clone(&self.turns), Vec::new()),
             false => self.touched_turns(&unsaved),
         };
-        Commit { meta, state: self.state.clone(), whole, turns, removed, unsaved, records, saved_before }
+        let (state, draft) = (self.state.clone(), self.draft.clone());
+        Commit { meta, state, whole, turns, removed, unsaved, records, draft, saved_before }
     }
 
     fn touched_turns(&self, unsaved: &Unsaved) -> (Arc<Vec<Arc<Turn>>>, Vec<Uuid>) {

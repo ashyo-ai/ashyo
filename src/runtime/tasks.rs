@@ -200,6 +200,12 @@ mod tests {
             "a stamp modifies nothing"
         );
         check("a token stamp");
+        runtime.with_chat(&chat_id, |chat| chat.set_draft("Half a thought.")).unwrap();
+        let drafted = runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap();
+        assert_eq!(drafted, modified, "a draft modifies nothing");
+        check("a draft");
+        runtime.with_chat(&chat_id, |chat| chat.set_draft("")).unwrap();
+        check("a cleared draft");
         add_turn(&runtime, &chat_id, "c", &["c1"], None);
         add_turn(&runtime, &chat_id, "d", &["d1"], None);
         add_turn(&runtime, &chat_id, "x", &["x1"], Some("c"));

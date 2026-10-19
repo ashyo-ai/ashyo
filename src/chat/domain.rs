@@ -42,6 +42,7 @@ pub struct Chat {
     pub revision: Revision,
     pub unloaded: Option<Unloaded>,
     pub joins: Joins,
+    pub draft: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -164,6 +165,7 @@ impl Chat {
             revision: Revision::default(),
             unloaded: None,
             joins: Joins::default(),
+            draft: String::new(),
         }
     }
 

@@ -39,7 +39,8 @@ CREATE TABLE chat (
     character TEXT NOT NULL,
     characters TEXT NOT NULL,
     state TEXT NOT NULL,
-    text_size INTEGER NOT NULL
+    text_size INTEGER NOT NULL,
+    draft TEXT
 );
 CREATE TABLE dictionary (id INTEGER PRIMARY KEY, size INTEGER NOT NULL, data BLOB NOT NULL);
 CREATE TABLE text (
@@ -102,7 +103,7 @@ const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant,
                                completion_tokens, reasoning_tokens, reasoning_hash, content_duration, \
                                reasoning_duration, reply_received_time, finish_reason";
 
-pub(crate) const VERSION: i64 = 3;
+pub(crate) const VERSION: i64 = 4;
 
 const LEVEL: i32 = 3;
 const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
@@ -490,12 +491,24 @@ fn chat_values(meta: &Meta, state: &State) -> Done<Vec<Column>> {
     ])
 }
 
-fn insert_chat(connection: &Connection, meta: &Meta, state: &State) -> Done<()> {
+fn draft_column(draft: &str) -> Option<&str> {
+    Some(draft).filter(|draft| !draft.is_empty())
+}
+
+fn insert_chat(connection: &Connection, meta: &Meta, state: &State, draft: &str) -> Done<()> {
     let sql = format!(
-        "INSERT INTO chat ({CHAT_COLUMNS}, text_size) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0)"
+        "INSERT INTO chat ({CHAT_COLUMNS}, text_size, draft) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0, ?14)"
     );
-    connection.execute(&sql, params_from_iter(chat_values(meta, state)?))?;
+    let mut values = chat_values(meta, state)?;
+    values.push(draft_column(draft).map_or(Column::Null, |draft| Column::Text(draft.to_owned())));
+    connection.execute(&sql, params_from_iter(values))?;
     Ok(())
+}
+
+fn read_draft(connection: &Connection) -> Done<String> {
+    let draft: Option<String> = connection.query_row("SELECT draft FROM chat", [], |row| row.get(0))?;
+    Ok(draft.unwrap_or_default())
 }
 
 fn update_chat(connection: &Connection, meta: &Meta, state: &State) -> Done<()> {
@@ -679,7 +692,7 @@ impl<'t> Rows<'t> {
 fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
     let whole = commit.whole;
     if whole {
-        insert_chat(tx, &commit.meta, &commit.state)?;
+        insert_chat(tx, &commit.meta, &commit.state, &commit.draft)?;
     }
     let mut texts = Texts::load(tx)?;
     let unsaved = &commit.unsaved;
@@ -727,6 +740,7 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
         let named = (!unsaved.bare().is_empty()).then(|| participants(tx)).transpose()?;
         let named = named.map(|[personas, characters]| Meta { personas, characters, ..commit.meta.clone() });
         update_chat(tx, named.as_ref().unwrap_or(&commit.meta), &commit.state)?;
+        tx.execute("UPDATE chat SET draft = ?1", [draft_column(&commit.draft)])?;
     }
     texts.finish(tx)?;
     Ok(orphaning || texts.orphaning)
@@ -857,7 +871,7 @@ impl Store {
 
     pub fn save(&self, bundle: &Bundle) -> Result<()> {
         self.done(create(&self.path, |tx| {
-            insert_chat(tx, &bundle.meta, &bundle.state)?;
+            insert_chat(tx, &bundle.meta, &bundle.state, &bundle.draft)?;
             let mut texts = Texts::load(tx)?;
             let mut rows = Rows::prepare(tx)?;
             for (seq, turn) in (0..).zip(&bundle.turns) {
@@ -879,6 +893,7 @@ impl Store {
             connection.execute_batch("BEGIN")?;
             check_version(&connection, &self.path)?;
             let (meta, state) = read_chat(&connection)?;
+            let draft = read_draft(&connection)?;
             let total: i64 = connection.query_row("SELECT count(*) FROM turn", [], |row| row.get(0))?;
             let mut reader = Reader {
                 store: self.clone(),
@@ -896,7 +911,7 @@ impl Store {
                 total: usize::try_from(total).map_err(|_| corrupt("a count"))?,
             };
             let turns = reader.path_turns(rows)?;
-            Ok((Bundle { meta, state, turns }, reader))
+            Ok((Bundle { meta, state, turns, draft }, reader))
         })())
     }
 
@@ -1190,7 +1205,7 @@ fn read_bundle(connection: &Connection) -> Done<Bundle> {
     {
         return Err(corrupt("the leaf"));
     }
-    Ok(Bundle { meta, state, turns: turns.into_iter().map(Arc::new).collect() })
+    Ok(Bundle { meta, state, turns: turns.into_iter().map(Arc::new).collect(), draft: read_draft(connection)? })
 }
 
 pub(crate) struct Batch {

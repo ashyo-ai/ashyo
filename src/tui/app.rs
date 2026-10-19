@@ -35,6 +35,8 @@ use super::settings::{Login, login_under_way};
 use super::surface::{Answered, Surface};
 use super::tree::Tree;
 
+const DRAFT_PAUSE: Duration = Duration::from_secs(1);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Report {
     Failure(String),
@@ -262,6 +264,7 @@ pub struct App {
     pub boxes: Vec<Surface>,
     pub composer: Composer,
     pub composer_offset: usize,
+    typing: (u64, Option<Instant>),
     pub focus: Focus,
     pub dock: Option<Dock>,
     pub history: Vec<HistoryEntry>,
@@ -391,6 +394,7 @@ impl App {
             boxes: Vec::new(),
             composer: Composer::default(),
             composer_offset: 0,
+            typing: (0, None),
             focus: Focus::Composer,
             dock: None,
             history: Vec::new(),
@@ -479,6 +483,10 @@ impl App {
 
     pub fn streaming(&self) -> bool {
         self.open_chats().any(|chat| chat.live.is_some())
+    }
+
+    pub fn editing(&self) -> bool {
+        self.open_chats().any(|chat| chat.edit.is_some())
     }
 
     pub fn open_chats(&self) -> impl Iterator<Item = &Chat> {
@@ -620,6 +628,32 @@ impl App {
         if let Some(surface) = self.boxes.last_mut() {
             surface.tick(&self.runtime);
         }
+        let (changed, now) = (self.composer.editor.changed(), self.now());
+        match self.typing {
+            (seen, _) if seen != changed => self.typing = (changed, Some(now)),
+            (_, Some(at)) if now.saturating_duration_since(at) >= DRAFT_PAUSE => {
+                self.keep_draft();
+            }
+            _ => {}
+        }
+    }
+
+    fn keep_draft(&mut self) {
+        let Some(chat) = self.chat() else {
+            return;
+        };
+        let draft = self.composer.text();
+        let _ = self.runtime.with_chat(&chat.id, |chat| chat.set_draft(draft));
+        self.typing = (self.composer.editor.changed(), None);
+    }
+
+    fn leave_draft(&mut self) {
+        if self.shown.is_some() {
+            self.keep_draft();
+            self.composer.take();
+            self.dock = None;
+            self.typing.0 = self.composer.editor.changed();
+        }
     }
 
     pub fn now(&self) -> Instant {
@@ -745,6 +779,7 @@ impl App {
             }
             Action::CloseChat => {
                 let id = self.chat_id()?;
+                self.keep_draft();
                 if self.chat().is_some_and(|chat| chat.temporary) {
                     runtime.discard_temporary_chat(&id)?;
                 } else {
@@ -1124,6 +1159,9 @@ impl App {
     }
 
     fn start_opening(&mut self, id: String) {
+        if self.chat().is_some_and(|chat| chat.temporary) {
+            self.leave_draft();
+        }
         if let Some(mut session) = self.shown.take_if(|session| session.chat.temporary) {
             session.park();
             self.temporary = Some(session);
@@ -1291,6 +1329,7 @@ impl App {
     }
 
     fn close_unloaded(&mut self, chat_id: &str, failure: Failure) {
+        self.keep_draft();
         if let Err(e) = self.runtime.close_chat(chat_id) {
             return self.fail(e.into());
         }
@@ -1306,11 +1345,18 @@ impl App {
 
     fn present(&mut self, mut session: Session) {
         session.chat.reset_mark(self.focus == Focus::Transcript);
+        let draft = self.runtime.with_chat(&session.chat.id, |chat| chat.draft.clone()).unwrap_or_default();
         self.shown = Some(session);
         self.refusal = None;
+        if !draft.is_empty() {
+            self.composer.replace(draft);
+            self.dock = None;
+            self.typing = (self.composer.editor.changed(), None);
+        }
     }
 
     fn park(&mut self) {
+        self.leave_draft();
         for mut session in self.shown.take().into_iter().chain(self.temporary.take()) {
             if session.chat.temporary {
                 if let Err(e) = self.runtime.discard_temporary_chat(&session.chat.id) {
@@ -1334,6 +1380,7 @@ impl App {
         self.opening.retain(|(opening, _)| opening != id);
         self.take(id);
         if self.chat().is_some_and(|chat| chat.id == id) {
+            self.leave_draft();
             self.shown = None;
             return self.show_next();
         }
@@ -1498,6 +1545,7 @@ impl App {
         if let Generate::Send(_) = &generate {
             self.composer.take();
             self.dock = None;
+            self.keep_draft();
         }
         let started = self.now();
         if let Some(chat) = self.chat_mut() {
@@ -1865,6 +1913,7 @@ impl App {
     }
 
     fn close_all(&mut self) -> Result<(), String> {
+        self.keep_draft();
         let held = self.parked.drain(..).chain(self.temporary.take());
         let chats: Vec<Chat> = self.shown.take().into_iter().chain(held).map(|session| session.chat).collect();
         for chat in &chats {

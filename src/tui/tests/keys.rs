@@ -417,7 +417,7 @@ fn a_message_number_list_is_the_union_of_its_numbers_and_ranges() {
 }
 
 #[test]
-fn ctrl_c_twice_quits_asks_while_streaming_or_copies_text() {
+fn ctrl_c_twice_quits_asks_while_streaming_or_editing_or_copies_text() {
     let (mut app, _events) = start("quit-pair");
     ctrl(&mut app, 'c');
     assert!(!app.quit, "a single press does nothing");
@@ -451,6 +451,19 @@ fn ctrl_c_twice_quits_asks_while_streaming_or_copies_text() {
     assert!(app.quit_prompt.is_none());
     ctrl(&mut app, 'c');
     ctrl(&mut app, 'c');
+    press(&mut app, &[KeyCode::Char('y')]);
+    wait_until(&mut app, |app| app.quit);
+
+    let (mut app, _events) = start("quit-edit");
+    reply_chat(&mut app, "Answer.");
+    mark(&mut app, 0);
+    act(&mut app, "Edit");
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    let question = |app: &mut App| row(&draw(app, 80, 24), app.layout.prompt_top() + 1);
+    assert_eq!(question(&mut app), EDIT_QUIT_QUESTION, "an open message edit asks");
+    set_live(&mut app, Generate::Send(String::new()));
+    assert_eq!(question(&mut app), BOTH_QUIT_QUESTION);
     press(&mut app, &[KeyCode::Char('y')]);
     wait_until(&mut app, |app| app.quit);
 
@@ -739,6 +752,44 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     app.handle_event(turn_event!(Finished, &long, kept));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app).last().unwrap(), "Once upon a time.");
+}
+
+#[test]
+fn each_chat_keeps_its_own_draft_handed_over_on_a_switch_a_pause_a_send_and_a_quit() {
+    let (mut app, _events) = start("drafts");
+    let draft = |app: &App, id: &str| app.runtime.with_chat(id, |chat| chat.draft.clone()).unwrap();
+    let on_disk = app.runtime.create_chat(None);
+    app.runtime.with_chat(&on_disk, |chat| chat.set_draft("Kept on disk.")).unwrap();
+    app.runtime.close_chat(&on_disk).unwrap();
+    app.runtime.flush();
+    let first = app.runtime.create_chat(None);
+    app.focus = Focus::Composer;
+    type_text(&mut app, "Loose");
+    open_chat(&mut app, &first);
+    assert_eq!(composer(&app), "Loose", "an empty draft leaves the text typed with no chat shown");
+    open_chat(&mut app, &on_disk);
+    assert_eq!((composer(&app), draft(&app, &first).as_str()), ("Kept on disk.", "Loose"), "the chat left keeps it");
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "Kept on disk.", "nothing to undo across a switch");
+    open_chat(&mut app, &first);
+    type_text(&mut app, " end");
+    app.tick();
+    advance(999);
+    app.tick();
+    assert_eq!(draft(&app, &first), "Loose", "typing has not yet paused a second");
+    advance(1);
+    app.tick();
+    assert_eq!(draft(&app, &first), "Loose end");
+    connect(&mut app, &first);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(draft(&app, &first), "", "a send clears it");
+    wait_until(&mut app, |app| app.live().is_none());
+    type_text(&mut app, "Later.");
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    wait_until(&mut app, |app| app.quit);
+    let saved = Store::new(app.runtime.catalog_entry(&first).unwrap().path).open().unwrap();
+    assert_eq!(saved.draft, "Later.", "a quit saves it");
 }
 
 #[test]

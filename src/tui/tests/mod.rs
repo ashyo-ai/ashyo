@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, Spot, Timing, TreeViewKind, Turn};
+use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, Spot, Store, Timing, TreeViewKind, Turn};
 use ashyo::config::{Backend, ChatSortBy, ColorScheme, Config, ContextRow, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
@@ -47,7 +47,7 @@ use super::completion::{self, Source};
 use super::editor::Editor;
 use super::field::{Field, Target};
 use super::format::{self, width, wrap, wrap_ranges};
-use super::frame::{Layout, QUIT_QUESTION};
+use super::frame::{BOTH_QUIT_QUESTION, EDIT_QUIT_QUESTION, Layout, QUIT_QUESTION};
 use super::input::{NO_CHAT, OPENING, SAVING};
 use super::inspector::{FITTED_PROMPTS, Inspector, Itemization, View as ItemizationView};
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};

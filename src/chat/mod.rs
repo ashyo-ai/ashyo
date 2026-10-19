@@ -65,6 +65,7 @@ pub struct Bundle {
     pub meta: Meta,
     pub state: State,
     pub turns: Vec<Arc<Turn>>,
+    pub draft: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]

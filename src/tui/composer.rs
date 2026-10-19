@@ -79,6 +79,12 @@ impl Composer {
         self.editor.take()
     }
 
+    pub fn replace(&mut self, text: String) {
+        self.take();
+        let end = text.len();
+        self.editor.set(text, end);
+    }
+
     pub fn undo(&mut self) {
         self.step(false);
     }
