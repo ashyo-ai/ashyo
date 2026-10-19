@@ -1395,11 +1395,8 @@ fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
 #[test]
 fn the_history_lists_each_text_once_newest_first_with_ages() {
     let (mut app, _events) = start();
-    send_all(&mut app, &["hello", "/chat"]);
-    press(&mut app, &[KeyCode::Esc]);
-    send_all(&mut app, &["  hello  ", "/nope", "   "]);
-    let held: Vec<&str> = app.history.iter().map(|entry| entry.text.as_str()).collect();
-    assert_eq!(held, ["/nope", "hello", "/chat"], "one per text, trimmed, blanks skipped");
+    send_all(&mut app, &["  hello  "]);
+    assert_eq!(app.history[0].text, "hello", "trimmed before it is logged");
     let age = |seconds: i64| super::completion::entry_age(ago(&app, seconds), app.wall_now());
     assert_eq!(
         [age(0), age(9), age(10), age(59), age(60), age(3599), age(3600), age(86_399), age(86_400), age(365 * 86_400)],

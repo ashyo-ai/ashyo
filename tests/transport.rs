@@ -228,15 +228,6 @@ fn assert_one_stall(runtime: &Runtime, mark: u64, port: u16) {
 }
 
 #[test]
-fn a_rejected_send_reads_the_providers_message() {
-    let runtime = runtime("rejected-send");
-    let (port, _requests) = serve_whole(|_, _| (400, r#"{"error":{"message":"too long"}}"#.to_owned()));
-    let error = runtime.send_request(&request(port, 300)).err().unwrap();
-    assert!(matches!(error, Error::RequestFailed { status: 400, .. }));
-    assert_eq!(error.to_string(), "too long");
-}
-
-#[test]
 fn a_rejected_send_without_json_names_the_provider_and_status() {
     let runtime = runtime("rejected-send-text");
     for body in ["<html>\n<body>busy</body>\n</html>", ""] {

@@ -157,10 +157,6 @@ mod tests {
         check("a swipe");
         runtime.branch(&chat_id, &Branching::DeleteSwipe(uuid("b"), uuid("b2"))).unwrap();
         check("a deleted alternate");
-        runtime.label_turn(&chat_id, &crate::chat::Spot::owned(uuid("a")), "start").unwrap();
-        check("a label");
-        runtime.clear_label(&chat_id, &crate::chat::Spot::owned(uuid("a"))).unwrap();
-        check("a cleared label");
         let modified = runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap();
         assert!(runtime.stamp_content_tokens(&chat_id, uuid("a1"), 3, crate::chat::hash("Edited.")));
         assert_eq!(

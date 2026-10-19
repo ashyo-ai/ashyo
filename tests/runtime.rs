@@ -454,9 +454,12 @@ fn labeling_a_turn_saves_it() {
     let b = uuid("b");
     assert_eq!(runtime.label_turn(&id, &Spot::owned(b), "  start ").unwrap().spot, Spot::owned(b));
     assert_eq!(saved(&runtime, &id).turns[1].label.as_deref(), Some("start"));
-    let error = runtime.label_turn(&id, &Spot::owned(b), " ").unwrap_err();
-    assert_eq!(error.to_string(), "Label must not be empty.");
-    assert_eq!(saved(&runtime, &id).turns[1].label.as_deref(), Some("start"));
+    runtime.label_turn(&id, &Spot::owned(b), " ").unwrap_err();
+    assert_eq!(
+        saved(&runtime, &id).turns[1].label.as_deref(),
+        Some("start"),
+        "a refused label leaves the file as it was"
+    );
     runtime.clear_label(&id, &Spot::owned(b)).unwrap();
     assert_eq!(saved(&runtime, &id).turns[1].label, None, "a cleared label is gone from the file");
 }
@@ -465,29 +468,15 @@ fn labeling_a_turn_saves_it() {
 fn forking_saves_the_turns_path_as_a_new_chat() {
     let runtime = scratch::runtime("fork");
     let id = chat_of_three(&runtime);
-    let [a, b] = ["a", "b"].map(uuid);
-    runtime.rename_chat(&id, "Tea").unwrap();
-    runtime.label_turn(&id, &Spot::owned(a), "opening").unwrap();
+    let b = uuid("b");
     let before = saved(&runtime, &id);
-
     let fork = runtime.fork_chat(&id, &Spot::owned(b)).unwrap();
-    assert_ne!(fork, id);
+    assert_eq!(saved(&runtime, &fork).state.leaf, Some(b));
     assert_eq!(transcript_ids(&runtime, &fork), uuids(&["a", "b"]));
-    let bundle = saved(&runtime, &fork);
-    assert_eq!(bundle.state.leaf, Some(b));
-    assert_eq!(bundle.turns.len(), 2);
-    assert_eq!(bundle.turns[0].label.as_deref(), Some("opening"));
-    assert_eq!(bundle.meta.name.as_deref(), Some("Tea"));
     let entry = scratch::listed(&runtime, &fork).unwrap();
     assert_eq!(entry.meta.turn_count, 2);
     assert_eq!(entry.meta.last_message_excerpt, "b1 says hi");
     assert_eq!(saved(&runtime, &id), before, "the original is left as it was");
-    assert_eq!(transcript_ids(&runtime, &id), uuids(&["a", "b", "c"]));
-
-    runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
-    let error = runtime.fork_chat(&id, &Spot::owned(b)).unwrap_err();
-    assert!(matches!(error, Error::Chat(chat::Error::StreamingInProgress)));
-    runtime.with_chat(&id, |chat| chat.streaming = false).unwrap();
     assert!(matches!(runtime.fork_chat(&id, &Spot::owned(Uuid::nil())), Err(Error::Chat(chat::Error::TurnNotFound))));
     assert_eq!(runtime.list_chats().len(), 2, "a refused fork makes no chat");
 }

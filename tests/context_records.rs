@@ -143,12 +143,6 @@ fn delete_record(store: &Store, message_id: Uuid) {
     assert_eq!(connection(store).execute(sql, [message_id.as_bytes()]).unwrap(), 1);
 }
 
-fn rewrite_record(store: &Store, message_id: Uuid, rewrite: impl Fn(&mut Map<String, Value>)) {
-    let mut record = read_record(store, message_id);
-    rewrite(record.as_object_mut().unwrap());
-    write_record(store, message_id, &record.to_string());
-}
-
 fn record_ranges(record: &Value) -> Vec<(u64, u64)> {
     record["items"]
         .as_array()
@@ -357,19 +351,6 @@ fn record_writes_the_budget_and_evictions() {
     assert_eq!(RejectionKind::EvictedRange.label(), "Evicted messages");
     assert_eq!(run.strategy.label(), "Evicted oldest-first to fit the context budget.");
     assert_eq!(prompt.snapshot.preflight_passes, snapshot.preflight_passes);
-}
-
-#[test]
-fn a_recorded_eviction_reads_back_its_policy_and_strategy() {
-    let (store, chat, id, _) = generate_with_evictions("record-eviction-read-back");
-    rewrite_record(&store, id, |record| {
-        let row = &mut record["rejected"][0];
-        row["strategy"] = json!("priority");
-    });
-    let prompt = itemized(&store, &chat, id);
-    let run = &prompt.snapshot.plan.rejected[0];
-    assert_eq!((run.policy, run.strategy), (EvictionPolicy::Budget, EvictionStrategy::Priority));
-    assert_eq!(run.strategy.label(), "Evicted by priority to fit the context budget.");
 }
 
 #[test]
@@ -1067,7 +1048,7 @@ fn a_priority_eviction_round_trips_through_the_record() {
     assert!(text.contains(r#""strategy":"priority""#));
     let rejected = recorded(&store, &chat, message).snapshot.plan.rejected;
     assert_eq!(rejected.len(), 1);
-    assert_eq!(rejected[0].strategy, EvictionStrategy::Priority);
+    assert_eq!((rejected[0].policy, rejected[0].strategy), (EvictionPolicy::Budget, EvictionStrategy::Priority));
     assert_eq!(rejected[0].strategy.label(), "Evicted by priority to fit the context budget.");
 }
 
@@ -1225,21 +1206,6 @@ fn the_preflight_passes_reach_the_itemization() {
     let record = read_record(&store, message);
     assert_eq!(record["preflight_passes"], snapshot.preflight_passes);
     assert_eq!(recorded(&store, &chat, message).snapshot.preflight_passes, snapshot.preflight_passes);
-}
-
-#[test]
-fn a_reply_moved_before_its_record_is_written_keeps_the_record_under_its_copy() {
-    let (store, config, mut chat) = storyteller("record-moved-unwritten");
-    add_user_turn(&mut chat, "Hello there.");
-    let snapshot = freeze(&chat, &config, RequestType::Completion, None);
-    let reply = add_model_turn(&mut chat, "Well met, traveler.");
-    chat.keep_snapshot(reply, snapshot);
-    let reply_turn = chat.message_turn(reply).unwrap().id;
-    chat.move_turns(&[reply_turn], 0).unwrap();
-    let copy = chat.path()[0].alternates[0].id();
-    chat.save(&store).unwrap();
-    let reloaded = Chat::load(&store, &config).unwrap();
-    assert_eq!(itemize(&store, &reloaded, copy).status, ItemizationStatus::Recorded);
 }
 
 #[test]

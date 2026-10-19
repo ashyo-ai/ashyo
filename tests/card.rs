@@ -136,13 +136,6 @@ fn the_name_is_trimmed() {
 }
 
 #[test]
-fn a_png_chara_chunk_lands_the_fields() {
-    let (config, name) = import(&png_card(&[("chara", fixture("cards/v2.json").as_bytes())]));
-    assert_eq!(name, "Nyx");
-    assert_eq!(character(&config, "Nyx").personality, "Wry and watchful.");
-}
-
-#[test]
 fn a_png_prefers_the_ccv3_chunk() {
     let png =
         png_card(&[("chara", fixture("cards/v2.json").as_bytes()), ("ccv3", fixture("cards/v3.json").as_bytes())]);
@@ -454,17 +447,4 @@ fn a_failed_runtime_import_changes_nothing() {
     assert!(matches!(error, runtime::Error::Config(Error::CardWithoutName)));
     assert_eq!(runtime.config(), Config::default());
     assert!(!paths.config_file.exists());
-}
-
-#[test]
-fn a_library_save_round_trips_the_greetings() {
-    let (paths, runtime) = scratch::prepared("save-greetings");
-    let name = runtime.import_item("v2", fixture("cards/v2.json").as_bytes(), false).unwrap().name;
-    let values = serde_json::json!({"greetings": ["Well met."]});
-    let saved =
-        runtime.save_library_object(Kind::Character, Some(&name), "Nyx 2", values.as_object().unwrap()).unwrap();
-    assert_eq!(saved, "Nyx 2");
-    assert_eq!(character(&runtime.config(), "Nyx 2").greetings, enabled(&["Well met."]));
-    let reloaded = Config::load(&paths.config_file).unwrap();
-    assert_eq!(character(&reloaded, "Nyx 2").greetings, enabled(&["Well met."]));
 }

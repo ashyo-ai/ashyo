@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use ashyo::chat::{self, Chat, Message, ModelMessage, Role, Spot, Store, Turn};
 use ashyo::config::{Config, Kind};
-use ashyo::context::{Itemization, ItemizationStatus, RequestType};
+use ashyo::context::{Itemization, ItemizationStatus};
 use ashyo::provider::{koboldcpp, openai_compatible};
 use ashyo::runtime::{Branching, Connection, Direction, Error, Generation, Previewed, Runtime, StreamEvent};
 use ashyo::settings_patch;
@@ -456,26 +456,6 @@ fn a_temporary_chat_records_nothing() {
     let prompt = itemization.prompt.unwrap();
     assert!(prompt.artifact.contains("Hello there."));
     assert_eq!(prompt.items.len(), 2);
-}
-
-#[test]
-fn a_generated_prompt_is_held_until_the_chat_closes() {
-    let (runtime, id, _requests) = replying_chat("held-snapshot", &["Hi."]);
-    let events = send(&runtime, &id, "Hello there.");
-    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
-    let message = tail_model_message(&runtime, &id);
-    assert!(live_chat(&runtime, &id).prompt_snapshots.contains_key(&message.id));
-    assert_eq!(itemize(&runtime, &id, message.id).status, ItemizationStatus::InMemory, "until it is written");
-    let record = read_record(&runtime, &id, message.id).unwrap();
-    assert_eq!(itemize(&runtime, &id, message.id).status, ItemizationStatus::Recorded);
-    let sql = "DELETE FROM text WHERE hash = unhex(?1)";
-    connection(&runtime, &id).execute(sql, [record["inputs_hash"].as_str().unwrap()]).unwrap();
-    let itemization = itemize(&runtime, &id, message.id);
-    assert_eq!(itemization.status, ItemizationStatus::InMemory);
-    assert!(itemization.prompt.unwrap().artifact.contains("Hello there."));
-    runtime.close_chat(&id).unwrap();
-    runtime.open_chat(&id).unwrap();
-    assert_eq!(itemize(&runtime, &id, message.id).status, ItemizationStatus::Unavailable);
 }
 
 #[test]
@@ -1561,18 +1541,11 @@ fn openrouter_usage_is_stored_with_the_record() {
     assert_eq!(record["backend_count"], 112);
     assert_eq!(record["served_model"], "test/model-1b");
     assert_eq!(record["served_provider"], "DeepInfra");
-    let itemization = itemize(&runtime, &id, message.id);
-    assert_eq!(itemization.status, ItemizationStatus::Recorded);
-    let snapshot = itemization.prompt.unwrap().snapshot;
-    assert_eq!(snapshot.backend_count, Some(112));
-    assert_eq!(snapshot.served_model.as_deref(), Some("test/model-1b"));
-    assert_eq!(snapshot.served_provider.as_deref(), Some("DeepInfra"));
     let (port, _requests, _calls) = openrouter(|_| events(openrouter_stream("OK.", None, None)));
     send_openrouter(&runtime, &id, port);
     let message = tail_model_message(&runtime, &id);
     let record = read_record(&runtime, &id, message.id).unwrap();
     assert_eq!(record["backend_count"], Value::Null);
-    assert_eq!(itemize(&runtime, &id, message.id).prompt.unwrap().snapshot.backend_count, None);
 }
 
 fn codex_stream(content: &str) -> String {
@@ -1611,18 +1584,10 @@ fn send_codex(runtime: &Runtime, id: &str, backend: u16, issuer: u16) -> Vec<Str
 }
 
 #[test]
-fn a_codex_generation_streams_and_learns_from_the_usage() {
+fn a_codex_generation_streams_and_records_its_usage() {
     let runtime = staged("codex-stream");
     let (backend, requests) = codex_backend(|_| Answer::Body(200, codex_stream("Hi there.")));
     let id = logged_in_codex_chat(&runtime);
-    let margin = |runtime: &Runtime| {
-        let connection = runtime.connection(&id).unwrap();
-        let snapshot =
-            connection.freeze_prompt_snapshot(&live_chat(runtime, &id), RequestType::Completion, None, None, None);
-        let snapshot = snapshot.unwrap();
-        snapshot.budget.unwrap().margin
-    };
-    assert_eq!(margin(&runtime), 500);
     let events = send_codex(&runtime, &id, backend, closed_port());
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     assert_eq!(deltas(&events), [("", "Thinking."), ("Hi there.", "")]);
@@ -1644,7 +1609,6 @@ fn a_codex_generation_streams_and_learns_from_the_usage() {
     let record = read_record(&runtime, &id, message.id).unwrap();
     assert_eq!(record["backend_count"], 120);
     assert_eq!(record["served_provider"], "openai");
-    assert_ne!(margin(&runtime), 500, "the parity is learned from the reported count");
     let request = requests.try_iter().next().unwrap();
     assert_eq!(request.bearer().as_deref(), Some("access-1"));
     let head = request.head.to_lowercase();

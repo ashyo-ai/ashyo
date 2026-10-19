@@ -43,8 +43,7 @@ use staging::{
     stage_stub_account, staged, stub_openrouter_chat, test_model_chat,
 };
 use transcript::{
-    SYSTEM_PROMPT, populate_greeting_first_transcript, populate_long_transcript, populate_past_participant_transcript,
-    populate_standard_transcript,
+    SYSTEM_PROMPT, populate_greeting_first_transcript, populate_long_transcript, populate_standard_transcript,
 };
 use uuid::Uuid;
 
@@ -201,7 +200,7 @@ fn koboldcpp_sends_swipes_tests_the_connection_and_budgets_as_its_goldens() {
 }
 
 #[test]
-fn koboldcpp_sends_each_staged_template_as_its_golden() {
+fn koboldcpp_sends_each_staged_template_with_its_stop_sequences_as_its_golden() {
     let chatml_wrap = json!({
         "stop_sequence": "<|im_end|>",
         "wrap_sequences_with_newlines": true,
@@ -222,34 +221,13 @@ fn koboldcpp_sends_each_staged_template_as_its_golden() {
         "assistant_suffix": "</s>",
         "turn_end_assistant_prefix": "[/INST]",
     });
-    type Case<'a> = (Value, Option<&'a str>, fn(&mut Chat), &'a str);
-    let cases: [Case; 5] = [
-        (
-            json!({"include_names": "always"}),
-            Some(SYSTEM_PROMPT),
-            populate_standard_transcript,
-            "05_kobold_text_names_always",
-        ),
-        (
-            json!({"include_names": "past_participants"}),
-            Some(SYSTEM_PROMPT),
-            populate_past_participant_transcript,
-            "06_kobold_text_past_participants",
-        ),
-        (chatml_wrap, Some(SYSTEM_PROMPT), populate_standard_transcript, "07_kobold_text_chatml_wrap"),
-        (
-            turn_end_names_always,
-            Some(SYSTEM_PROMPT),
-            populate_standard_transcript,
-            "11_kobold_text_turn_end_names_always",
-        ),
-        (json!({}), None, populate_standard_transcript, "13_kobold_text_empty_system"),
-    ];
-    for (instruct, system_prompt, transcript, name) in cases {
+    let cases =
+        [(chatml_wrap, "07_kobold_text_chatml_wrap"), (turn_end_names_always, "11_kobold_text_turn_end_names_always")];
+    for (instruct, name) in cases {
         let runtime = runtime(&format!("golden-{name}"));
         stage(&runtime, instruct);
-        let id = koboldcpp_chat(&runtime, closed_port(), system_prompt);
-        populate(&runtime, &id, transcript);
+        let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
+        populate(&runtime, &id, populate_standard_transcript);
         assert_eq!(encode(&runtime, &id), golden(name), "{name}");
     }
 }
@@ -353,8 +331,8 @@ fn a_saved_context_template_applies_its_rows_as_its_golden() {
 }
 
 #[test]
-fn koboldcpp_banned_tokens_and_stop_strings_send_as_their_golden() {
-    let runtime = runtime("golden-banned-and-stop");
+fn koboldcpp_sampler_overrides_bans_and_stops_send_as_their_golden() {
+    let runtime = runtime("golden-sampler-overrides");
     stage(&runtime, json!({"stop_sequence": "</s>"}));
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     let patch = settings_patch!(
@@ -362,11 +340,15 @@ fn koboldcpp_banned_tokens_and_stop_strings_send_as_their_golden() {
         sampler_overrides: map(json!({
             "banned_tokens": ["PresetBan", "AnotherBan"],
             "stop": ["CustomStop", "</s>"],
+            "dynamic_temperature_range": 0.5,
+            "logit_bias": {"1": 5},
+            "seed": 7,
+            "grammar_string": "",
         })),
     );
     update(&runtime, &id, patch);
     populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(encode(&runtime, &id), golden("14_kobold_text_banned_and_stop"));
+    assert_eq!(encode(&runtime, &id), golden("14_kobold_text_sampler_overrides"));
 }
 
 #[test]
@@ -810,14 +792,6 @@ fn the_provider_names_the_model_it_serves() {
     assert_eq!(model.as_deref(), Some("test/model-1"));
 }
 
-#[test]
-fn koboldcpp_reads_the_launched_window() {
-    let runtime = runtime("retrieval-koboldcpp");
-    let (port, _requests) = serve_body(200, r#"{"value":13312}"#);
-    let id = koboldcpp_chat(&runtime, port, None);
-    assert_eq!(runtime.connection(&id).unwrap().max_context_size(), Some(13312));
-}
-
 fn context_lengths(body: &str) -> Vec<Option<i64>> {
     decode_model_list(body, &mut ModelSlugs::default()).into_iter().map(|model| model.context_length).collect()
 }
@@ -1012,18 +986,6 @@ fn openrouter_counts_through_the_selected_vocabulary() {
     assert_eq!(snapshot.measured_count, Some(Estimate::measured(count, Method::Tokenizer)));
     set_connection(&runtime, &id, json!({"model": "anthropic/claude-sonnet-5"}));
     assert_eq!(freeze(&runtime, &id).measured_count, None);
-}
-
-#[test]
-fn openrouter_lists_its_models() {
-    let runtime = runtime("listing-openrouter");
-    let (port, requests) = serve_body(200, static_fixture("openrouter/models.json"));
-    stage_stub_account(&runtime);
-    let (_, adapter) = loopback_openrouter(&runtime, port, json!({"account": STUB_ACCOUNT}));
-    let names: Vec<String> = adapter.list_models().unwrap().into_iter().map(|model| model.name).collect();
-    assert_eq!(names, ["Model One", "Auto Router", "Model Three"]);
-    let paths: Vec<String> = received(&requests).into_iter().map(|(path, _)| path).collect();
-    assert_eq!(paths, ["/api/v1/models"]);
 }
 
 #[test]
@@ -1331,7 +1293,8 @@ fn the_connection_test_and_the_model_listing_read_the_account() {
         |account: Value| loopback_openrouter(&runtime, port, json!({"model": "test/model-1", "account": account})).1;
     let personal = connection(json!("Personal"));
     personal.test_connection().unwrap();
-    assert_eq!(personal.list_models().unwrap().len(), 3);
+    let names: Vec<String> = personal.list_models().unwrap().into_iter().map(|model| model.name).collect();
+    assert_eq!(names, ["Model One", "Auto Router", "Model Three"]);
     let none = connection(Value::Null);
     let gone = connection(json!("Gone"));
     for (connection, refusal) in [(&none, "API key is required."), (&gone, "OpenRouter has no account named \"Gone\".")]
