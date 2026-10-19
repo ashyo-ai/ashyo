@@ -29,6 +29,7 @@ pub enum Answer {
     Transcribed(Result<Imported>),
     Read(String, Result<Vec<u8>>),
     Searched(Option<Vec<TreeRow>>),
+    Alerted,
 }
 
 #[derive(Debug)]

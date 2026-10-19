@@ -611,6 +611,7 @@ fn the_appearance_fields_offer_each_preference_with_its_options() {
             ("reasoning_display", Enum, vec!["always_expanded", "always_collapsed", "last_expanded"]),
             ("highlight_dialogue", Boolean, vec![]),
             ("highlight_code_syntax", Boolean, vec![]),
+            ("reply_alert", Enum, vec!["off", "when_unfocused", "always"]),
         ]
     );
     assert!(appearance_fields().iter().all(|field| !field.label.is_empty() && !field.description.is_empty()));

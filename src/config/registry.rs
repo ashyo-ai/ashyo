@@ -204,6 +204,7 @@ choices! {
     ReasoningDisplay,
     MessageTimingDisplay,
     ReadingFormat,
+    ReplyAlert,
     ChatSortBy,
     LoreEntrySortBy,
     LorePosition,

@@ -19,6 +19,7 @@ use log::error;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use super::alert::{self, Ending, Notifier};
 use super::board::{Board, Choosing, Mode};
 use super::chat::{Batch, Blocks, Chat, Key, Look, Match, Stamp};
 use super::completion::Dock;
@@ -237,6 +238,7 @@ pub enum Awaiting {
     Login(Login),
     Logout,
     Test,
+    Alert,
 }
 
 pub struct App {
@@ -280,6 +282,8 @@ pub struct App {
     pub read_clipboard: Box<dyn Fn() -> Result<String, String>>,
     pub capture: Option<Capture>,
     pub output: Vec<String>,
+    pub terminal_focused: bool,
+    pub notify: Notifier,
     pub size: (u16, u16),
     pub layout: super::frame::Layout,
 }
@@ -403,6 +407,8 @@ impl App {
             read_clipboard: Box::new(super::clipboard::read_tool),
             capture: None,
             output: Vec::new(),
+            terminal_focused: false,
+            notify: Arc::new(alert::notify_send),
             size: (80, 24),
             layout: super::frame::Layout::default(),
         };
@@ -459,7 +465,7 @@ impl App {
         self.open_chats().any(|chat| chat.live.is_some())
     }
 
-    fn open_chats(&self) -> impl Iterator<Item = &Chat> {
+    pub fn open_chats(&self) -> impl Iterator<Item = &Chat> {
         self.shown.iter().chain(&self.parked).chain(&self.temporary).map(|session| &session.chat)
     }
 
@@ -1553,19 +1559,29 @@ impl App {
                     chat.append_delta(turn_id, (content.as_str(), reasoning.as_str()), timing);
                 }
             }
-            StreamEvent::Finished { chat_id, turn } | StreamEvent::Stopped { chat_id, turn } => {
+            StreamEvent::Finished { chat_id, turn } => {
+                self.alert(&chat_id, Ending::Replied(&turn));
                 self.outcome(&chat_id, Some(turn));
                 self.finish(&chat_id);
             }
-            StreamEvent::Discarded { chat_id, turn } => {
+            StreamEvent::Stopped { chat_id, turn } => {
+                self.outcome(&chat_id, Some(turn));
+                self.finish(&chat_id);
+            }
+            StreamEvent::Discarded { chat_id, turn, stopped } => {
+                if !stopped {
+                    self.alert(&chat_id, Ending::Empty);
+                }
                 self.outcome(&chat_id, turn);
                 self.finish(&chat_id);
             }
             StreamEvent::Failed { chat_id, error } => {
+                let reason = error.to_string();
+                self.alert(&chat_id, Ending::Failed(&reason));
                 let turn = self.continued(&chat_id);
                 self.outcome(&chat_id, turn);
                 self.finish(&chat_id);
-                self.report_on(&chat_id, Report::Failure(error.to_string()));
+                self.report_on(&chat_id, Report::Failure(reason));
             }
             StreamEvent::Answered { request, answer } => self.answer(request, Ok(answer)),
             StreamEvent::Notice { request, text } => {
@@ -1661,6 +1677,11 @@ impl App {
                 }
             }
             Awaiting::Test => self.tested(request, answer),
+            Awaiting::Alert => {
+                if let Err(error) = answer {
+                    self.alert_failed(&error);
+                }
+            }
         }
     }
 

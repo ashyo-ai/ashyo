@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
-    PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, SetTitle, disable_raw_mode, enable_raw_mode,
@@ -23,7 +23,7 @@ pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l";
 pub type Screen = ManuallyDrop<Terminal<CrosstermBackend<Stdout>>>;
 
 pub fn enter(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
-    execute!(out, EnterAlternateScreen, SetTitle("ashyo"), EnableBracketedPaste)?;
+    execute!(out, EnterAlternateScreen, SetTitle("ashyo"), EnableBracketedPaste, EnableFocusChange)?;
     if enhanced {
         let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
         execute!(out, PushKeyboardEnhancementFlags(flags))?;
@@ -37,7 +37,7 @@ pub fn leave(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
     if enhanced {
         execute!(out, PopKeyboardEnhancementFlags)?;
     }
-    execute!(out, DisableBracketedPaste, LeaveAlternateScreen, cursor::Show)
+    execute!(out, DisableFocusChange, DisableBracketedPaste, LeaveAlternateScreen, cursor::Show)
 }
 
 pub fn release_on_panic(

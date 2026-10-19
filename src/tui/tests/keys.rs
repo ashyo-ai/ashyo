@@ -520,11 +520,13 @@ fn the_mouse_is_taken_and_released_even_on_a_panic() {
     let mut out = Vec::new();
     terminal::enter(&mut out, false).unwrap();
     let entered = String::from_utf8(out).unwrap();
-    assert!(entered.contains(terminal::MOUSE_ON) && entered.contains("\x1b[?1049h") && entered.contains("\x1b[?2004h"));
+    let taken = [terminal::MOUSE_ON, "\x1b[?1049h", "\x1b[?2004h", "\x1b[?1004h"];
+    assert!(taken.iter().all(|escape| entered.contains(escape)), "{entered:?}");
     let mut out = Vec::new();
     terminal::leave(&mut out, true).unwrap();
     let left = String::from_utf8(out).unwrap();
-    assert!(left.contains(terminal::MOUSE_OFF) && left.contains("\x1b[?1049l") && left.contains("\x1b[<1u"));
+    let given = [terminal::MOUSE_OFF, "\x1b[?1049l", "\x1b[<1u", "\x1b[?1004l"];
+    assert!(given.iter().all(|escape| left.contains(escape)), "{left:?}");
     let released = Arc::new(Mutex::new(Vec::new()));
     let reported = Arc::new(Mutex::new(false));
     let _hook = crate::PANIC_HOOK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

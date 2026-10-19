@@ -115,6 +115,7 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     let clock = Rc::clone(&now);
     app.clock = Box::new(move || clock.get());
     app.read_clipboard = Box::new(|| Err("no tool".to_owned()));
+    app.notify = Arc::new(|_| Ok(()));
     CLOCKS.with(|clocks| clocks.borrow_mut().push(now));
     (app, sender)
 }
@@ -637,8 +638,8 @@ fn reword(turn: &mut TurnView, content: &str) {
 }
 
 macro_rules! turn_event {
-    ($variant:ident, $chat_id:expr, $turn:expr) => {
-        StreamEvent::$variant { chat_id: $chat_id.to_owned(), turn: $turn }
+    ($variant:ident, $chat_id:expr, $turn:expr $(, $field:ident: $value:expr)*) => {
+        StreamEvent::$variant { chat_id: $chat_id.to_owned(), turn: $turn $(, $field: $value)* }
     };
 }
 

@@ -874,7 +874,8 @@ impl Board {
                 | runtime::Answer::Saved(_)
                 | runtime::Answer::Transcribed(_)
                 | runtime::Answer::Read(..)
-                | runtime::Answer::Searched(_),
+                | runtime::Answer::Searched(_)
+                | runtime::Answer::Alerted,
             ) => return Ok(()),
             Err(error) if typed => {
                 List { note: Some(error.to_string()), ..List::models(list.field, Vec::new(), typed) }

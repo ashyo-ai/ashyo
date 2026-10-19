@@ -448,7 +448,9 @@ fn an_empty_reply_is_discarded() {
     let id = brief_koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
     assert!(deltas(&events).is_empty());
-    assert!(matches!(outcome(&events), StreamEvent::Discarded { chat_id, turn: None } if *chat_id == id));
+    assert!(
+        matches!(outcome(&events), StreamEvent::Discarded { chat_id, turn: None, stopped: false } if *chat_id == id)
+    );
     let sent = tail_turn(&runtime, &id).id;
     let reply = turn_of(&events, 2, "start").id;
     assert_eq!(sequence(&events), [("append", sent), ("update", sent), ("start", reply), ("discarded", Uuid::nil())]);
@@ -1236,7 +1238,9 @@ fn stopping_a_swipe_or_continue_still_preparing_sends_nothing_and_leaves_the_cha
         };
         runtime.stop_streaming(&id).unwrap();
         let events = run(&runtime, generation.unwrap());
-        assert!(matches!(outcome(&events), StreamEvent::Discarded { turn: Some(kept), .. } if kept.id == turn.id));
+        assert!(
+            matches!(outcome(&events), StreamEvent::Discarded { turn: Some(kept), stopped: true, .. } if kept.id == turn.id)
+        );
         assert_eq!(live_chat(&runtime, &id).turns, before, "continued {continued}: the shared turn as it was");
         assert!(!live_chat(&runtime, &id).unsaved(), "continued {continued}: nothing to write");
         assert!(requests.try_iter().all(|(path, _)| path != "/api/extra/generate/stream"));
@@ -1259,7 +1263,7 @@ fn stopping_a_send_gathering_from_an_unanswering_backend_discards_it_at_once() {
     assert!(stopped.elapsed() < Duration::from_secs(1), "{:?}", stopped.elapsed());
     let received: Vec<StreamEvent> = events.try_iter().collect();
     assert!(
-        matches!(&received[..], [StreamEvent::Append { .. }, StreamEvent::Discarded { turn: None, .. }]),
+        matches!(&received[..], [StreamEvent::Append { .. }, StreamEvent::Discarded { turn: None, stopped: true, .. }]),
         "{received:?}"
     );
     assert_idle(&runtime, &id);

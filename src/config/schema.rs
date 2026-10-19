@@ -197,6 +197,15 @@ impl ReadingFormat {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
+pub enum ReplyAlert {
+    Off,
+    #[strum(serialize = "When unfocused")]
+    WhenUnfocused,
+    Always,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
 pub enum ChatSortBy {
     #[strum(serialize = "Name")]
     DisplayName,
@@ -288,6 +297,7 @@ fields! {
                 "Render dialogue in a distinct color from prose and action text.",
             highlight_code_syntax: bool => Boolean "Code block syntax highlighting"
                 "Enable syntax highlighting for code blocks.",
+            reply_alert: ReplyAlert => Enum "Reply alert" "Notify the desktop when a reply finishes or fails.",
         }
         _ {
             export_disabled_messages: bool => Boolean,
@@ -317,6 +327,7 @@ impl Default for Ui {
             reasoning_display: ReasoningDisplay::AlwaysCollapsed,
             highlight_dialogue: true,
             highlight_code_syntax: true,
+            reply_alert: ReplyAlert::WhenUnfocused,
             export_disabled_messages: false,
             export_reasoning: false,
             export_metadata: false,

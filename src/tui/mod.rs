@@ -1,3 +1,4 @@
+mod alert;
 mod app;
 mod board;
 mod chat;

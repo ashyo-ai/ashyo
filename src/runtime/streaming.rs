@@ -32,7 +32,7 @@ pub enum StreamEvent {
     Delta { chat_id: String, turn_id: Uuid, content: String, reasoning: String, timing: Timing },
     Finished { chat_id: String, turn: TurnView },
     Stopped { chat_id: String, turn: TurnView },
-    Discarded { chat_id: String, turn: Option<TurnView> },
+    Discarded { chat_id: String, turn: Option<TurnView>, stopped: bool },
     Failed { chat_id: String, error: Error },
     Answered { request: u64, answer: Answer },
     Refused { request: u64, error: Error },
@@ -86,7 +86,7 @@ impl Shared {
         let stopped = (self.generation_stops.get(&chat_id)).is_some_and(|stop| stop.load(Ordering::SeqCst));
         let event = if stopped {
             info!("Generation in chat {chat_id} discarded: stopped before it streamed; {}", Chain(&error));
-            StreamEvent::Discarded { chat_id: chat_id.clone(), turn: None }
+            StreamEvent::Discarded { chat_id: chat_id.clone(), turn: None, stopped: true }
         } else {
             log_failure(&chat_id, &error);
             StreamEvent::Failed { chat_id: chat_id.clone(), error }
@@ -402,7 +402,7 @@ impl Runtime {
                     shared.open_chat(&chat_id).and_then(|chat| view_turn(chat, turn_id).ok())
                 }
             };
-            return Ok(StreamEvent::Discarded { chat_id, turn });
+            return Ok(StreamEvent::Discarded { chat_id, turn, stopped });
         }
         if stopped {
             message.finish_reason = Some("stop".to_owned());
@@ -659,7 +659,7 @@ impl<'a> Connection<'a> {
         let mut shared = runtime.lock();
         if request.stop_requested() && shared.open_chat(chat_id).is_none() {
             info!("Generation in chat {chat_id} stopped: the chat was deleted; {summary}");
-            shared.publish(StreamEvent::Discarded { chat_id: chat_id.to_owned(), turn: None });
+            shared.publish(StreamEvent::Discarded { chat_id: chat_id.to_owned(), turn: None, stopped: true });
             return;
         }
         let stopped = request.stop_requested() && !state.ended();

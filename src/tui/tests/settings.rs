@@ -910,6 +910,7 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
             "Reasoning display",
             "Highlight dialogue",
             "Code block syntax highlighting",
+            "Reply alert",
         ]
     );
     assert!(settings(&mut app).changes_in(Category::Appearance).is_none(), "no status row");

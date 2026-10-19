@@ -4,7 +4,7 @@ use ashyo::chat::Chat;
 use ashyo::config::{
     ChatCompletionsPreset, ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind,
     LoreEntry, LoreEntrySortBy, LorePosition, MessageTimingDisplay, Number, Persona, Protocol, ReadingFormat,
-    ReasoningDisplay, Refusal, StopSequence, Ui, builtin, join_keys, split_keys,
+    ReasoningDisplay, Refusal, ReplyAlert, StopSequence, Ui, builtin, join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
 use ashyo::view::appearance_fields;
@@ -85,6 +85,7 @@ fn the_ui_preferences_defaults() {
             reading_format: ReadingFormat::FullWidth,
             reasoning_display: ReasoningDisplay::AlwaysCollapsed,
             render_markdown: true,
+            reply_alert: ReplyAlert::WhenUnfocused,
             show_message_duration: false,
             show_message_indices: true,
             show_message_timestamps: true,
@@ -168,6 +169,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
             "reading_format": "classic",
             "reasoning_display": "last_expanded",
             "render_markdown": false,
+            "reply_alert": "always",
             "show_message_duration": true,
             "show_message_indices": false,
             "show_message_timestamps": false,
@@ -181,6 +183,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     assert_eq!(config.ui.reasoning_display, ReasoningDisplay::LastExpanded);
     assert_eq!(config.ui.message_timing_display, MessageTimingDisplay::UnderHeader);
     assert_eq!(config.ui.reading_format, ReadingFormat::Classic);
+    assert_eq!(config.ui.reply_alert, ReplyAlert::Always);
     assert_eq!(config.to_value(), every);
     let shown: Vec<&str> = appearance_fields().iter().map(|field| field.key).collect();
     assert_eq!(keys(&config.to_value()["ui"]), shown, "saved in the order the Appearance screen shows");

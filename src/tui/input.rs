@@ -114,6 +114,10 @@ fn slash_segment(before: &str) -> Option<usize> {
 
 impl App {
     pub fn handle_input(&mut self, event: Event) {
+        if let Event::FocusGained | Event::FocusLost = event {
+            self.terminal_focused = event == Event::FocusGained;
+            return;
+        }
         if !self.saving.is_empty() {
             return;
         }

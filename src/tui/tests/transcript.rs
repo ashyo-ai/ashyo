@@ -380,7 +380,7 @@ fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
     assert_hides(&mut app, "Once upon a time");
     assert_hides(&mut app, "Generating");
     set_live(&mut app, Generate::Send(String::new()));
-    app.handle_event(turn_event!(Discarded, &id, None));
+    app.handle_event(turn_event!(Discarded, &id, None, stopped: false));
     assert!(app.live().is_none());
     assert_shows(&mut app, "No messages yet.");
     set_live(&mut app, Generate::Send("Again.".to_owned()));
@@ -453,6 +453,49 @@ fn a_finished_reply_keeps_a_window_scrolled_into_its_card() {
 }
 
 #[test]
+fn a_generation_s_end_notifies_the_desktop_by_the_setting_and_the_terminal_s_focus() {
+    let (mut app, _events) = start("reply-alert");
+    let id = new_chat(&mut app);
+    app.perform(Action::RenameChat("Tea & <Cake>".to_owned()));
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&sent);
+    app.notify = Arc::new(move |body| {
+        kept.lock().unwrap().push(body.to_owned());
+        Ok(())
+    });
+    let reply = add_model_turn(&app, &id, "Hi.", "");
+    let end = |app: &mut App, events: Vec<StreamEvent>| {
+        set_live(app, Generate::Send(String::new()));
+        events.into_iter().for_each(|event| app.handle_event(event));
+        settle(app);
+        std::mem::take(&mut *sent.lock().unwrap())
+    };
+    let finished = || vec![turn_event!(Finished, &id, reply.clone())];
+    let none = Vec::<String>::new();
+    let chat = "in Tea &amp; &lt;Cake&gt;";
+    assert_eq!(end(&mut app, finished()), [format!("Assistant replied {chat}")], "unfocused until reported");
+    let empty = vec![turn_event!(Start, &id, reply.clone()), turn_event!(Discarded, &id, None, stopped: false)];
+    assert_eq!(end(&mut app, empty), [format!("Assistant sent an empty reply {chat}")]);
+    let failed = StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired };
+    assert_eq!(end(&mut app, vec![failed]), [format!("Generation failed {chat}: API key is required.")]);
+    for event in [turn_event!(Stopped, &id, reply.clone()), turn_event!(Discarded, &id, None, stopped: true)] {
+        assert_eq!(end(&mut app, vec![event]), none, "a generation the user stopped raises none");
+    }
+    app.handle_input(Event::FocusGained);
+    assert_eq!(end(&mut app, finished()), none, "focused");
+    app.ui.reply_alert = ashyo::config::ReplyAlert::Always;
+    assert_eq!(end(&mut app, finished()).len(), 1, "always");
+    app.handle_input(Event::FocusLost);
+    app.ui.reply_alert = ashyo::config::ReplyAlert::Off;
+    assert_eq!(end(&mut app, finished()), none, "off");
+    app.ui.reply_alert = ashyo::config::ReplyAlert::WhenUnfocused;
+    app.notify = Arc::new(|_| Err(std::io::Error::other("no daemon")));
+    app.output.clear();
+    end(&mut app, finished());
+    assert_eq!(app.output, [crate::tui::alert::BELL], "a failed notification rings the bell instead");
+}
+
+#[test]
 fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     let (mut app, _events) = start("swipe-events");
     let id = chat_with_greetings(&mut app);
@@ -468,7 +511,7 @@ fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     assert_shows(&mut app, "  Howdy.");
     assert_shows(&mut app, "‹ 3/3 ›");
     assert_eq!(transcript(&app), ["Hi."]);
-    app.handle_event(turn_event!(Discarded, &id, Some(greetings.clone())));
+    app.handle_event(turn_event!(Discarded, &id, Some(greetings.clone()), stopped: false));
     assert!(app.live().is_none());
     assert_shows(&mut app, "‹ 1/2 ›");
     assert_hides(&mut app, "Howdy.");
@@ -2474,7 +2517,7 @@ fn a_chat_whose_other_branches_fail_closes_once_its_reply_and_edit_end() {
     failed(&mut app, &id);
     let both = format!("{closes} the reply finishes and you save or cancel the edit.");
     assert_eq!(notice(&mut app), (both, P.error), "the failure at once, the chat open");
-    app.handle_event(turn_event!(Discarded, &id, None));
+    app.handle_event(turn_event!(Discarded, &id, None, stopped: false));
     assert_eq!(notice(&mut app).0, format!("{closes} you save or cancel the edit."), "the reply done");
     command(&mut app, "/send Hi");
     assert_eq!(composer(&app), "/send Hi", "no change once it failed");
@@ -2491,7 +2534,7 @@ fn a_chat_whose_other_branches_fail_closes_once_its_reply_and_edit_end() {
     let shown = open(&mut app, "Milk");
     failed(&mut app, &parked);
     assert!(app.open_chats_named(&parked) == 1 && !screen(&mut app).contains("Could not"), "parked, it waits unseen");
-    app.handle_event(turn_event!(Discarded, &parked, None));
+    app.handle_event(turn_event!(Discarded, &parked, None, stopped: false));
     assert_eq!(app.open_chats_named(&parked), 0, "closed once its reply ends");
     let named = format!("Could not load the other branches of {parked}: Chat not loaded.");
     assert_eq!((shown_chat(&app).id.clone(), failure(&mut app)), (shown.clone(), Some(named)), "noted where shown");
