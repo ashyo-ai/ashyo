@@ -1,4 +1,3 @@
-use std::fs;
 use std::sync::Arc;
 
 use ashyo::chat::{Chat, Message, Records, Store, Turn};
@@ -7,10 +6,10 @@ use ashyo::config::{Config, Kind};
 use ashyo::context::{
     Budget, Category, Collector, Estimate, EvictionPolicy, EvictionStrategy, Itemization, ItemizationStatus,
     ItemizedPrompt, LoreBudget, LoreRolls, Method, OverviewKey, ParityDeltas, Provenance, ProviderCounts,
-    RejectionKind, RequestType, SkipReason, Snapshot, Transcript, Trigger, Unit, estimate_token_weight,
-    freeze_context_budget, hash_context_content, measure_token_weight, read_message_itemization,
+    RejectionKind, RequestType, SkipReason, Snapshot, Trigger, Unit, estimate_token_weight, freeze_context_budget,
+    hash_context_content, measure_token_weight, read_message_itemization,
 };
-use ashyo::prompt::{CandidateKind, Inputs, Macros, Placement, Role};
+use ashyo::prompt::{CandidateKind, Inputs, Placement, Role};
 use ashyo::provider::koboldcpp;
 use rusqlite::params;
 use serde_json::{Map, Value, json};
@@ -29,18 +28,12 @@ use estimate::{NoCounts, estimator, placed, vocabulary_knowing_no_slugs};
 use json::map;
 use transcript::{add_model_turn, add_user_turn, model_message, populate_long_transcript};
 
-fn scratch(name: &str) -> Store {
-    let dir = scratch::dir(name);
-    fs::create_dir_all(&dir).unwrap();
-    Store::new(dir.join("chat.db"))
-}
-
 fn config() -> Config {
     chats::config(json!([{"section": "system_prompt"}]))
 }
 
 fn scratch_chat(name: &str, system_prompt: Option<&str>) -> (Store, Config, Chat) {
-    let store = scratch(name);
+    let store = scratch::store(name);
     let mut config = config();
     let chat = chat(&mut config, koboldcpp::KEY, system_prompt);
     (store, config, chat)
@@ -57,13 +50,8 @@ fn planned(
     provider: &dyn ProviderCounts,
     budget: Option<Budget>,
 ) -> Snapshot {
-    let inputs = Inputs::freeze(chat, config).unwrap();
-    let transcript = Transcript::new(chat, skipped_turn, None);
-    let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
-    let framed = (chat, &transcript, &macros);
-    let rolls = LoreRolls::default();
     let generation = (request_type, skipped_turn);
-    let (mut snapshot, _) = Snapshot::frame(framed, config, inputs, budget, generation, rolls, None).unwrap();
+    let (mut snapshot, transcript) = estimate::frame(chat, config, budget, generation, LoreRolls::default());
     estimator(provider).plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();
     snapshot
 }
@@ -240,7 +228,7 @@ fn the_content_hash_is_xxh3_128() {
 
 #[test]
 fn every_texts_key_is_its_hash_and_a_load_keeps_that_hash_with_the_message() {
-    let store = scratch("text-keys");
+    let store = scratch::store("text-keys");
     let mut chat = Chat::new(None);
     for said in ["Hello there.", "Hello there.", ""] {
         add_user_turn(&mut chat, said);
@@ -674,7 +662,7 @@ fn itemized_contents(store: &Store, chat: &Chat, message_id: Uuid) -> Vec<String
 
 #[test]
 fn a_message_a_prompt_rule_rewrote_keeps_its_rewritten_text_in_the_record_through_a_sweep() {
-    let store = scratch("rewritten-content");
+    let store = scratch::store("rewritten-content");
     let mut config = config();
     let rule =
         json!({"global": true, "pattern": "/ \\[mood\\]/g", "mode": "prompt_only", "applies_to": ["your_messages"]});
@@ -893,7 +881,7 @@ fn a_held_snapshot_leaves_with_its_replaced_message() {
 
 #[test]
 fn itemization_reads_back_a_chat_completions_record() {
-    let store = scratch("itemization-chat-completions");
+    let store = scratch::store("itemization-chat-completions");
     let mut config = config();
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
     add_user_turn(&mut chat, "What is the tallest mountain?");
@@ -911,7 +899,7 @@ fn itemization_reads_back_a_chat_completions_record() {
 
 #[test]
 fn a_chat_completions_record_freezes_no_instruct_values() {
-    let store = scratch("itemization-no-instruct-values");
+    let store = scratch::store("itemization-no-instruct-values");
     let mut config = config();
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
     let message = exchange(&store, &config, &mut chat, "What is the tallest mountain?", "Mount Everest.");
@@ -927,7 +915,7 @@ fn a_chat_completions_record_freezes_no_instruct_values() {
 
 #[test]
 fn chat_completions_inputs_are_immune_to_instruct_template_edits() {
-    let store = scratch("itemization-template-edits");
+    let store = scratch::store("itemization-template-edits");
     let mut config = config();
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
     let first = exchange(&store, &config, &mut chat, "What is the tallest mountain?", "Mount Everest.");
@@ -1069,7 +1057,7 @@ fn an_item_log_entry_writes_its_estimate_with_its_unit() {
 
 #[test]
 fn example_messages_itemize_with_their_eviction_and_overview() {
-    let store = scratch("itemization-examples");
+    let store = scratch::store("itemization-examples");
     let mut config = config();
     stage_context(&mut config, json!({"rows": [{"section": "system_prompt"}, {"section": "character"}]}));
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
@@ -1096,7 +1084,7 @@ fn example_messages_itemize_with_their_eviction_and_overview() {
 
 #[test]
 fn a_priority_eviction_round_trips_through_the_record() {
-    let store = scratch("record-priority-eviction");
+    let store = scratch::store("record-priority-eviction");
     let mut config = config();
     stage_context(&mut config, json!({"rows": [{"section": "system_prompt"}, {"section": "character"}]}));
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
@@ -1132,7 +1120,7 @@ fn a_priority_eviction_round_trips_through_the_record() {
 
 #[test]
 fn lore_items_and_their_evictions_round_trip_through_the_record() {
-    let store = scratch("record-lore");
+    let store = scratch::store("record-lore");
     let mut config = config();
     stage_context(&mut config, json!({"rows": [{"section": "system_prompt"}, {"section": "lore_late"}]}));
     let road = "The road beyond the village climbs past the quarry, the shrine and the burned watchtower.";
@@ -1166,7 +1154,7 @@ fn lore_items_and_their_evictions_round_trip_through_the_record() {
 
 #[test]
 fn the_lore_budget_and_the_entries_it_skipped_reach_the_itemization_through_the_record() {
-    let store = scratch("record-lore-budget");
+    let store = scratch::store("record-lore-budget");
     let mut config = config();
     stage_context(&mut config, json!({"rows": [{"section": "system_prompt"}, {"section": "lore_early"}]}));
     let entries = json!([
@@ -1194,7 +1182,7 @@ fn the_lore_budget_and_the_entries_it_skipped_reach_the_itemization_through_the_
 
 #[test]
 fn an_outlet_s_feeds_reach_the_itemization_through_the_record() {
-    let store = scratch("record-outlet-feeds");
+    let store = scratch::store("record-outlet-feeds");
     let mut config = config();
     let entries = json!([{"comment": "Cup", "constant": true, "position": "outlet", "outlet_name": "Trophies", "content": "A cup."}]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
@@ -1218,7 +1206,7 @@ fn an_outlet_s_feeds_reach_the_itemization_through_the_record() {
 
 #[test]
 fn a_lore_row_prefix_s_outlet_entries_follow_the_prefix_through_eviction_and_are_listed_unused_once_the_row_is_gone() {
-    let store = scratch("record-prefix-outlet");
+    let store = scratch::store("record-prefix-outlet");
     let mut config = config();
     let rows = json!([{"section": "system_prompt"}, {"section": "lore_early", "prefix": "{{outlet::Trophies}} "}]);
     stage_context(&mut config, json!({"rows": rows}));

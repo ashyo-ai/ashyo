@@ -12,14 +12,8 @@ use crate::staging;
 
 use scratch::vocabularies;
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = scratch::dir(name);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 fn staged(test: &str, names: &[&str]) -> PathBuf {
-    let dir = scratch(test);
+    let dir = scratch::made(test);
     for name in names {
         let file = format!("{name}.json");
         fs::copy(shipped_tokenizers_dir().join(&file), dir.join(file)).unwrap();
@@ -96,7 +90,7 @@ fn a_vocabulary_resolves_to_the_shipped_set() {
 
 #[test]
 fn the_runtime_loads_from_its_shipped_vocabularies() {
-    let root = scratch("runtime");
+    let root = scratch::made("runtime");
     let paths = Paths {
         config_file: root.join("config").join("ashyo").join("ashyo.json"),
         chats_dir: root.join("data").join("ashyo").join("chats"),

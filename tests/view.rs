@@ -1,4 +1,4 @@
-use ashyo::chat::{self, Bundle, HumanMessage, Message, Meta, ModelMessage, Role, Spot, State, Timing, Tokens, Turn};
+use ashyo::chat::{self, Bundle, HumanMessage, Message, ModelMessage, Role, Spot, Timing, Tokens, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
@@ -19,7 +19,7 @@ use crate::json;
 use crate::scratch;
 use crate::staging;
 
-use bundle::{participants_state, shared, ts, uuid, write};
+use bundle::{ts, uuid, write};
 use json::map;
 use scratch::seeded;
 use staging::stage_account;
@@ -57,29 +57,17 @@ trait Keyed {
     fn key(&self) -> &str;
 }
 
-impl<V> Keyed for ConnectionField<V> {
-    fn key(&self) -> &str {
-        self.key
-    }
+macro_rules! keyed {
+    ($($field:ident),*) => {
+        $(impl<V> Keyed for $field<V> {
+            fn key(&self) -> &str {
+                self.key
+            }
+        })*
+    };
 }
 
-impl<V> Keyed for SamplerField<V> {
-    fn key(&self) -> &str {
-        self.key
-    }
-}
-
-impl<V> Keyed for LibraryField<V> {
-    fn key(&self) -> &str {
-        self.key
-    }
-}
-
-impl<V> Keyed for LoreField<V> {
-    fn key(&self) -> &str {
-        self.key
-    }
-}
+keyed!(ConnectionField, SamplerField, LibraryField, LoreField);
 
 fn keys<F: Keyed>(fields: &[F]) -> Vec<&str> {
     fields.iter().map(Keyed::key).collect()
@@ -829,84 +817,32 @@ fn a_text_completions_chat_serializes_its_prompt_and_continues() {
 }
 
 fn human(id: Uuid, content: &str) -> Message {
-    Message::Human(HumanMessage {
-        id,
-        role: Role::User,
-        participant: "User".into(),
-        time_created: ts("2026-08-02T10:01:00.000000Z"),
-        time_modified: None,
-        content: Arc::new(content.into()),
-        content_tokens: Some(2),
-        content_hash: Some(chat::hash(content)),
-        moved: false,
-    })
+    let at = ts("2026-08-02T10:01:00.000000Z");
+    let (content_tokens, content_hash) = (Some(2), Some(chat::hash(content)));
+    let content = Arc::new(content.into());
+    let base = bundle::human("m", Role::User, "User");
+    Message::Human(HumanMessage { id, time_created: at, content, content_tokens, content_hash, ..base })
 }
 
 fn model(id: Uuid, content: &str) -> ModelMessage {
-    ModelMessage {
-        id,
-        role: Role::Assistant,
-        participant: "Assistant".into(),
-        time_created: ts("2026-08-02T10:02:00.000000Z"),
-        time_modified: None,
-        content: Arc::new(content.into()),
-        content_tokens: None,
-        content_hash: None,
-        provider: Some("KoboldCPP".into()),
-        model: Some("tiny".into()),
-        reasoning: Arc::default(),
-        completion_tokens: 3,
-        reasoning_tokens: 0,
-        reasoning_hash: None,
-        timing: Timing {
-            content_duration: 1.5,
-            reasoning_duration: 0.0,
-            reply_received_time: Some(ts("2026-08-02T10:02:01.500000Z")),
-        },
-        finish_reason: Some("stop".to_owned()),
-        moved: false,
-    }
+    let reply_received_time = Some(ts("2026-08-02T10:02:01.500000Z"));
+    let timing = Timing { content_duration: 1.5, reasoning_duration: 0.0, reply_received_time };
+    let (provider, model) = (Some("KoboldCPP".into()), Some("tiny".into()));
+    let (content, finish_reason) = (Arc::new(content.into()), Some("stop".to_owned()));
+    let base = ModelMessage { reasoning: Arc::default(), ..bundle::model("m", 0.0, 0.0) };
+    let time_created = ts("2026-08-02T10:02:00.000000Z");
+    ModelMessage { id, time_created, content, provider, model, completion_tokens: 3, timing, finish_reason, ..base }
 }
 
 fn turn(id: Uuid, messages: Vec<Message>) -> Turn {
-    Turn {
-        id,
-        parent: None,
-        label: None,
-        enabled: true,
-        time_created: ts("2026-08-02T10:01:00.000000Z"),
-        time_modified: None,
-        active_message: Some(messages.len() as u16 - 1),
-        alternates: messages,
-        shares: None,
-        copy_of: None,
-    }
+    let active = messages.len() as u16 - 1;
+    Turn { id, time_created: ts("2026-08-02T10:01:00.000000Z"), ..bundle::turn("t", messages, active) }
 }
 
-fn bundle(id: &str, mut turns: Vec<Turn>) -> Bundle {
-    for index in 1..turns.len() {
-        turns[index].parent = Some(turns[index - 1].id);
-    }
-    let leaf = turns.last().map(|turn| turn.id);
-    Bundle {
-        meta: Meta {
-            id: id.to_owned(),
-            name: Some("Tea".to_owned()),
-            time_created: ts("2026-08-02T10:00:00.000000Z"),
-            time_modified: None,
-            time_saved: None,
-            duration: 0,
-            turn_count: turns.len() as u64,
-            last_message_excerpt: String::new(),
-            persona: "User".to_owned(),
-            personas: Vec::new(),
-            character: "Assistant".to_owned(),
-            characters: Vec::new(),
-        },
-        state: State { leaf, ..participants_state("User", "Assistant") },
-        turns: shared(turns),
-        draft: String::new(),
-    }
+fn bundle(id: &str, turns: Vec<Turn>) -> Bundle {
+    let mut bundle = bundle::bundle(id, "User", "Assistant", turns);
+    bundle.meta.name = Some("Tea".to_owned());
+    bundle
 }
 
 #[test]

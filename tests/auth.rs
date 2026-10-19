@@ -281,11 +281,7 @@ fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 fn token_issuer(runtime: &Runtime) -> (u16, Receiver<(String, String)>, Provider) {
-    let (issuer, requests) = serve(|path, _| match path {
-        "/oauth/token" => (200, issued("access-2", "refresh-2")),
-        "/oauth/revoke" => (200, "{}".to_owned()),
-        _ => (404, String::new()),
-    });
+    let (issuer, requests) = codex_support::issuer();
     (issuer, requests, loopback_provider(runtime, 1, issuer))
 }
 

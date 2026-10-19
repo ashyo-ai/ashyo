@@ -4,18 +4,25 @@ use std::mem;
 use std::net::Ipv4Addr;
 use std::os::fd::{FromRawFd, OwnedFd};
 
+use ashyo::config::Provider;
 use ashyo::runtime::Runtime;
+
+pub fn point_at_loopback(provider: &mut Provider, port: u16, issuer: Option<u16>) {
+    provider.address = "127.0.0.1".to_owned();
+    provider.port = Some(port.into());
+    provider.ssl = false;
+    if let Some(issuer) = issuer {
+        for endpoint in provider.endpoints.iter_mut().filter(|endpoint| endpoint.host.is_some()) {
+            endpoint.host = Some(format!("127.0.0.1:{issuer}"));
+        }
+    }
+}
 
 pub fn offline(runtime: Runtime) -> Runtime {
     let port = closed_port();
     let remote = runtime.config().providers.into_iter().filter(|provider| provider.address != "127.0.0.1");
     for mut provider in remote {
-        provider.address = "127.0.0.1".to_owned();
-        provider.port = Some(port.into());
-        provider.ssl = false;
-        for endpoint in provider.endpoints.iter_mut().filter(|endpoint| endpoint.host.is_some()) {
-            endpoint.host = Some(format!("127.0.0.1:{port}"));
-        }
+        point_at_loopback(&mut provider, port, Some(port));
         runtime.set_provider(provider);
     }
     for provider in runtime.config().providers {

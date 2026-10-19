@@ -1,4 +1,3 @@
-use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -841,8 +840,7 @@ fn full_bundle(turns: Vec<Turn>) -> Bundle {
 }
 
 fn saved(name: &str, bundle: &Bundle) -> Store {
-    let store = Store::new(scratch::dir(name).join("chat.db"));
-    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    let store = scratch::store(name);
     let bundle = Bundle { meta: Meta { id: bundle::uuid("c").to_string(), ..bundle.meta.clone() }, ..bundle.clone() };
     Chat::from_bundle(bundle).save(&store).unwrap();
     store

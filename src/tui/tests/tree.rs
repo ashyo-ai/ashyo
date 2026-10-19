@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
-    let (mut app, _events) = start("tree-rows");
+    let (mut app, _events) = start();
     let flat = app.runtime.create_chat(None);
     for n in 0..2 {
         add_user_turn(&app, &flat, &format!("question {n}"));
@@ -86,7 +86,7 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
 
 #[test]
 fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
-    let (mut app, _events) = start("tree-keys");
+    let (mut app, _events) = start();
     forked_chat(&mut app);
     command(&mut app, "/tree");
     use After::*;
@@ -215,7 +215,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
 
 #[test]
 fn the_footer_notes_the_highlighted_row_s_times_swipes_and_model() {
-    let (mut app, _events) = start("tree-note");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     let at = |text: &str| {
         ashyo::chat::Timestamp::from_jiff(format!("2026-10-02T{text}Z").parse::<jiff::Timestamp>().unwrap()).unwrap()
@@ -264,7 +264,7 @@ fn the_footer_notes_the_highlighted_row_s_times_swipes_and_model() {
 
 #[test]
 fn a_switch_from_the_tree_makes_the_turn_the_leaf() {
-    let (mut app, _events) = start("tree-switch");
+    let (mut app, _events) = start();
     let (id, turns) = forked_chat(&mut app);
     mark(&mut app, 0);
     press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
@@ -309,7 +309,7 @@ fn a_switch_from_the_tree_makes_the_turn_the_leaf() {
 
 #[test]
 fn the_chat_row_starts_the_chat_over_beside_its_old_tree() {
-    let (mut app, _events) = start("tree-restart");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     app.runtime.update_chat_settings(&id, &settings_patch!(character: Some("Aria".to_owned()))).unwrap();
     add_user_turn(&app, &id, "question");
@@ -323,7 +323,7 @@ fn the_chat_row_starts_the_chat_over_beside_its_old_tree() {
 
 #[test]
 fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
-    let (mut app, _events) = start("tree-label");
+    let (mut app, _events) = start();
     let (id, turns) = forked_chat(&mut app);
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home]);
@@ -418,7 +418,7 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
 
 #[test]
 fn a_label_on_a_row_read_through_a_link_keeps_the_highlight_on_its_row() {
-    let (mut app, _events) = start("tree-shared-label");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     let first = add_user_turn(&app, &id, "first question").id;
     add_model_turn(&app, &id, "first answer", "");
@@ -453,7 +453,7 @@ fn a_label_on_a_row_read_through_a_link_keeps_the_highlight_on_its_row() {
 
 #[test]
 fn a_tree_fork_opens_the_path_through_the_turn() {
-    let (mut app, _events) = start("tree-fork");
+    let (mut app, _events) = start();
     let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home]);
@@ -476,7 +476,7 @@ fn a_tree_fork_opens_the_path_through_the_turn() {
 
 #[test]
 fn a_narrow_tree_cuts_a_row_of_wide_clusters_within_its_width() {
-    let (mut app, _events) = start("tree-cluster");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, &"\u{2665}\u{FE0F}".repeat(20));
     open_chat(&mut app, &id);
@@ -488,7 +488,7 @@ fn a_narrow_tree_cuts_a_row_of_wide_clusters_within_its_width() {
 
 #[test]
 fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
-    let (mut app, _events) = start("tree-cost");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_long_turns(&app, &id, 0..200);
     add_user_turn(&app, &id, &format!("{}late\n\n  words", " ".repeat(2000)));
@@ -516,7 +516,7 @@ fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
 
 #[test]
 fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
-    let (mut app, _events) = start("tree-searching");
+    let (mut app, _events) = start();
     let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree");
     let landed = |app: &mut App| {
@@ -583,7 +583,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     assert!(!tree(&mut app).searching() && search_row(&mut app, 120) == "🔍 f|irst", "a move searches nothing");
     press(&mut app, &[KeyCode::Esc, KeyCode::End]);
 
-    let (mut app, _events) = start("tree-searching-cleared");
+    let (mut app, _events) = start();
     let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree");
     let (hold, stopped) = (Arc::clone(&tree(&mut app).hold), Arc::clone(&tree(&mut app).stopped));
@@ -638,7 +638,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     assert_eq!(tree_box(&mut app).1[1..], ["❯   [kept] user: fourth question"], "the turn the popup was opened on");
     press(&mut app, &[KeyCode::Esc]);
 
-    let (mut app, _events) = start("tree-searching-closed");
+    let (mut app, _events) = start();
     let (_, turns) = forked_chat(&mut app);
     command(&mut app, "/tree");
     let (hold, stopped) = (Arc::clone(&tree(&mut app).hold), Arc::clone(&tree(&mut app).stopped));
@@ -653,7 +653,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     command(&mut app, "/tree");
     assert!(tree(&mut app).search.is_empty() && !tree(&mut app).searching(), "nothing carried into the next tree");
 
-    let (mut app, events) = start("tree-searching-strays");
+    let (mut app, events) = start();
     let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree");
     let strays = [u64::MAX - 1, u64::MAX];
@@ -682,7 +682,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
 
 #[test]
 fn a_search_finds_its_words_in_order_and_a_capital_only_as_typed() {
-    let (mut app, _events) = start("tree-search");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "\"Hey, what's that you're drinking?\" Kara asked.");
     add_model_turn(&app, &id, "Drinking again? Hey, why not?", "");
@@ -711,7 +711,7 @@ fn a_search_finds_its_words_in_order_and_a_capital_only_as_typed() {
 
 #[test]
 fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
-    let (mut app, _events) = start("tree-ways");
+    let (mut app, _events) = start();
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "no chat, no tree");
     forked_chat(&mut app);
@@ -759,7 +759,7 @@ fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
 
 #[test]
 fn a_reopen_and_a_label_reuse_the_tree_s_view_and_lineage_while_its_shape_holds() {
-    let (mut app, _events) = start("tree-kept");
+    let (mut app, _events) = start();
     let (id, _) = forked_chat(&mut app);
     let counts = || (VIEWED_TREES.with(Cell::get), LINEAGES.with(Cell::get), LOWERED_TEXTS.with(Cell::get));
     command(&mut app, "/tree");
@@ -792,7 +792,7 @@ fn a_reopen_and_a_label_reuse_the_tree_s_view_and_lineage_while_its_shape_holds(
 
 #[test]
 fn a_search_lowercases_a_text_once_however_many_turns_and_branches_show_it() {
-    let (mut app, _events) = start("tree-shared-texts");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     let first = add_user_turn(&app, &id, "first question").id;
     add_model_turn(&app, &id, "first answer", "");

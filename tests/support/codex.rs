@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use ashyo::auth::OauthClient;
@@ -12,6 +13,9 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
+
+use super::http::serve;
+use super::port::point_at_loopback;
 
 pub const ACCOUNT: &str = "Work";
 
@@ -55,15 +59,16 @@ pub fn stage_login(runtime: &Runtime, account: &str, expires_in: i64) {
 
 pub fn loopback_provider(runtime: &Runtime, backend: u16, issuer: u16) -> Provider {
     let mut provider = runtime.config().provider(codex::KEY).clone();
-    provider.address = "127.0.0.1".to_owned();
-    provider.port = Some(backend.into());
-    provider.ssl = false;
-    for endpoint in &mut provider.endpoints {
-        if endpoint.host.is_some() {
-            endpoint.host = Some(format!("127.0.0.1:{issuer}"));
-        }
-    }
+    point_at_loopback(&mut provider, backend, Some(issuer));
     provider
+}
+
+pub fn issuer() -> (u16, Receiver<(String, String)>) {
+    serve(|path, _| match path {
+        "/oauth/token" => (200, issued("access-2", "refresh-2")),
+        "/oauth/revoke" => (200, "{}".to_owned()),
+        _ => (404, String::new()),
+    })
 }
 
 pub fn loopback_codex_config(runtime: &Runtime, backend: u16, issuer: u16) -> Config {

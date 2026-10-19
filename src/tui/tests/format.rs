@@ -48,7 +48,7 @@ fn fixed_rounds_an_exact_half_up_and_carries_through_a_nine() {
 
 #[test]
 fn each_markdown_element_renders_as_recorded() {
-    let (mut app, _events) = start("markdown-elements");
+    let (mut app, _events) = start();
     app.ui.highlight_dialogue = false;
     let content = "# Title\n\n## Sub\n\nSome *em*, **strong**, ~~gone~~, and `code`.\nNext line.\n\n\
                    ```\nplain  code\n```\n\n> quoted\n> more\n\n- one\n- two\n  - nested\n\n\
@@ -126,7 +126,7 @@ fn each_markdown_element_renders_as_recorded() {
 
 #[test]
 fn a_fence_is_highlighted_or_drawn_plain_on_its_scheme_s_code_fill() {
-    let (mut app, _events) = start("markdown-fences");
+    let (mut app, _events) = start();
     let fill = Color::Rgb(0x22, 0x25, 0x2a);
     reply_chat(&mut app, "```rust\nfn main() {\n    \"hi\";\n}\n```");
     let spans = spans_of(&app, "fn main");
@@ -175,7 +175,7 @@ fn a_fence_is_highlighted_or_drawn_plain_on_its_scheme_s_code_fill() {
 
 #[test]
 fn a_code_line_or_table_wider_than_its_room_is_cut_and_prose_wraps() {
-    let (mut app, _events) = start("markdown-cut");
+    let (mut app, _events) = start();
     reply_chat(
         &mut app,
         "Prose beside them wraps across rows at forty columns.\n\n\
@@ -209,7 +209,7 @@ fn a_code_line_or_table_wider_than_its_room_is_cut_and_prose_wraps() {
 
 #[test]
 fn a_quote_and_its_wrapped_rows_draw_a_heavy_bar_repeated_when_nested() {
-    let (mut app, _events) = start("markdown-quote-bar");
+    let (mut app, _events) = start();
     draw(&mut app, 40, 30);
     reply_chat(&mut app, "> A quoted line that wraps at forty columns.\n>\n> > Nested.");
     let buffer = draw(&mut app, 40, 30);
@@ -222,7 +222,7 @@ fn a_quote_and_its_wrapped_rows_draw_a_heavy_bar_repeated_when_nested() {
 
 #[test]
 fn a_streamed_reply_parses_only_its_pending_block() {
-    let (mut app, events) = start("markdown-streaming");
+    let (mut app, events) = start();
     let chat_id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
     let streamed = |app: &App| -> Vec<String> {
@@ -295,7 +295,7 @@ fn an_unfinished_link_streams_as_its_text_alone() {
 
 #[test]
 fn with_markdown_off_paragraphs_split_on_blank_lines() {
-    let (mut app, _events) = start("markdown-plain");
+    let (mut app, _events) = start();
     app.ui.render_markdown = false;
     app.ui.highlight_dialogue = false;
     reply_chat(&mut app, "# Not *a* heading\nsecond line\n\n\n\n[x](y)\r\n\r\n  indented");
@@ -304,7 +304,7 @@ fn with_markdown_off_paragraphs_split_on_blank_lines() {
 
 #[test]
 fn ashyo_dark_draws_headings_and_roleplay_in_doom_one_s_hues() {
-    let (mut app, _events) = start("markdown-ashyo");
+    let (mut app, _events) = start();
     app.ui.color_scheme = ColorScheme::AshyoDark;
     draw(&mut app, 80, 24);
     reply_chat(&mut app, "# Title\n\n\"Hi,\" she said, *waving*.");
@@ -320,7 +320,7 @@ fn ashyo_dark_draws_headings_and_roleplay_in_doom_one_s_hues() {
 
 #[test]
 fn dialogue_is_highlighted_as_the_parser_reads_it() {
-    let (mut app, _events) = start("markdown-dialogue");
+    let (mut app, _events) = start();
     let plain = Style::new();
     let quote = Style::new().fg(P.dim);
     let s = |text: &str, style: Style| (text.to_owned(), style);
@@ -413,7 +413,7 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
 
 #[test]
 fn a_rendering_is_cached_until_its_inputs_change() {
-    let (mut app, _events) = start("markdown-cache");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_model_turn(&app, &id, "One.\n\nTwo.", "*Thinks.*");
     open_chat(&mut app, &id);
@@ -439,7 +439,7 @@ fn a_rendering_is_cached_until_its_inputs_change() {
 
 #[test]
 fn an_appearance_change_renders_the_transcript_and_its_cards_again() {
-    let (mut app, _events) = start("markdown-appearance");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_figured_turn(&app, &id, Figures { completion_tokens: 20, content_duration: 2.0, ..Figures::default() });
     add_model_turn(&app, &id, "A [link](https://example.com).", "");
@@ -463,7 +463,7 @@ fn an_appearance_change_renders_the_transcript_and_its_cards_again() {
 
 #[test]
 fn a_drag_over_rendered_rows_copies_the_markdown_as_said() {
-    let (mut app, _events) = start("markdown-selection");
+    let (mut app, _events) = start();
     let said = "**Bold** start of a line that wraps across rows at forty columns.\n\n\
                 - An item.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n---\n\nThe end.";
     reply_chat(&mut app, said);
@@ -513,7 +513,7 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_said() {
 
 #[test]
 fn the_selection_band_covers_only_the_text_a_copy_takes() {
-    let (mut app, _events) = start("selection-band");
+    let (mut app, _events) = start();
     app.ui.color_scheme = ColorScheme::AshyoDark;
     let selection = palette(ColorScheme::AshyoDark).selection;
     reply_chat(&mut app, "A paragraph that wraps across rows at forty columns.\n\n- An item.\n\nThe end.");
@@ -535,7 +535,7 @@ fn the_selection_band_covers_only_the_text_a_copy_takes() {
 
 #[test]
 fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
-    let (mut app, events) = start("markdown-crlf");
+    let (mut app, events) = start();
     let said =
         "# Café ☕\r\n\r\nNaïve **bôld** téxt\r\nsécond line\r\n\r\n- ítem\r\n\r\n```\r\ncödé\r\n```\r\n\r\nÉnd.";
     reply_chat(&mut app, said);
@@ -583,7 +583,7 @@ fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
 
 #[test]
 fn copying_a_whole_code_block_or_into_or_out_of_one_keeps_its_fences() {
-    let (mut app, _events) = start("markdown-fence-copy");
+    let (mut app, _events) = start();
     let said = "Before the code.\n\n```rust\nlet a = 1;\nlet b = 2;\nlet c = 3;\n```\n\nAfter the code.";
     reply_chat(&mut app, said);
     let buffer = draw(&mut app, 40, 30);
@@ -620,7 +620,7 @@ fn copying_a_whole_code_block_or_into_or_out_of_one_keeps_its_fences() {
 #[test]
 fn each_reading_format_centers_the_prose_at_its_measure() {
     use ashyo::config::ReadingFormat::{Accessible, Classic, Fast, Narrow};
-    let (mut app, _events) = start("reading-format");
+    let (mut app, _events) = start();
     measured_chat(&mut app);
     for (format, measure) in [(Narrow, 45), (Classic, 66), (Accessible, 80), (Fast, 100)] {
         app.ui.reading_format = format;
@@ -646,7 +646,7 @@ fn each_reading_format_centers_the_prose_at_its_measure() {
 #[test]
 fn a_reading_format_yields_to_the_outdent_and_lays_out_full_width_on_a_narrow_screen() {
     use ashyo::config::ReadingFormat::{FullWidth, Narrow};
-    let (mut app, _events) = start("reading-narrow");
+    let (mut app, _events) = start();
     measured_chat(&mut app);
     app.ui.reading_format = Narrow;
     let body = |app: &mut App, width: u16| -> Vec<String> {
@@ -665,7 +665,7 @@ fn a_reading_format_yields_to_the_outdent_and_lays_out_full_width_on_a_narrow_sc
 
 #[test]
 fn a_figure_wider_than_the_measure_is_centered_across_the_screen() {
-    let (mut app, _events) = start("reading-figure");
+    let (mut app, _events) = start();
     app.ui.show_message_timestamps = false;
     app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
     let cell = "a cell sixty cells wide, whose needle sits well past measure";
@@ -706,7 +706,7 @@ fn a_figure_wider_than_the_measure_is_centered_across_the_screen() {
 
 #[test]
 fn notes_the_empty_line_and_the_spinner_start_at_the_measure() {
-    let (mut app, _events) = start("reading-notes");
+    let (mut app, _events) = start();
     app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
     new_chat(&mut app);
     let buffer = draw(&mut app, 100, 30);
@@ -725,7 +725,7 @@ fn notes_the_empty_line_and_the_spinner_start_at_the_measure() {
 
 #[test]
 fn a_frame_renders_and_wraps_only_the_blocks_it_shows() {
-    let (mut app, _events) = start("virtual-frame");
+    let (mut app, _events) = start();
     long_chat(&mut app, 200);
     assert_eq!(costs(&mut app, 80, 24), (9, 3), "three paragraphs of each of the three blocks under the window");
     assert_eq!(costs(&mut app, 80, 24), (0, 0), "the same window again");
@@ -741,7 +741,7 @@ fn a_frame_renders_and_wraps_only_the_blocks_it_shows() {
 
 #[test]
 fn a_delete_move_or_insert_rebuilds_no_surviving_body() {
-    let (mut app, events) = start("virtual-reorder");
+    let (mut app, events) = start();
     let id = long_chat(&mut app, 200);
     to_transcript(&mut app);
     costs(&mut app, 80, 24);
@@ -772,7 +772,7 @@ fn a_delete_move_or_insert_rebuilds_no_surviving_body() {
 
 #[test]
 fn a_change_lays_out_only_what_it_changed_and_leaves_what_a_whole_layout_would() {
-    let (mut app, _events) = start("virtual-relay");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     for n in 0..40 {
         match n % 3 {
@@ -839,7 +839,7 @@ fn a_change_lays_out_only_what_it_changed_and_leaves_what_a_whole_layout_would()
 
 #[test]
 fn a_scheme_change_restyles_the_window_and_keeps_every_height() {
-    let (mut app, _events) = start("virtual-scheme");
+    let (mut app, _events) = start();
     long_chat(&mut app, 200);
     costs(&mut app, 80, 24);
     let shown = |app: &mut App| (rows(&draw(app, 80, 24)), shown_transcript(app).blocks.total());
@@ -858,7 +858,7 @@ fn a_scheme_change_restyles_the_window_and_keeps_every_height() {
 
 #[test]
 fn a_delta_rewraps_only_the_live_block_at_any_length() {
-    let (mut app, _events) = start("virtual-stream");
+    let (mut app, _events) = start();
     let id = long_chat(&mut app, 200);
     costs(&mut app, 80, 24);
     set_live(&mut app, Generate::Send(String::new()));
@@ -882,7 +882,7 @@ fn a_delta_rewraps_only_the_live_block_at_any_length() {
 
 #[test]
 fn a_delta_rewraps_only_the_rows_it_changed_into_the_rows_a_full_wrap_gives() {
-    let (mut app, _events) = start("stream-rows");
+    let (mut app, _events) = start();
     app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
     let words = |text: &str| text.split_inclusive(' ').map(str::to_owned).collect::<Vec<_>>();
     let mut prose = Vec::new();
@@ -926,7 +926,7 @@ fn a_delta_rewraps_only_the_rows_it_changed_into_the_rows_a_full_wrap_gives() {
 
 #[test]
 fn a_send_that_streamed_reasoning_and_then_failed_expands_the_last_reasoning_kept() {
-    let (mut app, _events) = start("reasoning-failed");
+    let (mut app, _events) = start();
     app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "First.");
@@ -1012,7 +1012,7 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
         step(&mut app, "idle after", &|_| {});
         spent
     };
-    let (short, long) = (costs(start("virtual-idle-20"), 20), costs(start("virtual-idle-200"), 200));
+    let (short, long) = (costs(start(), 20), costs(start(), 200));
     assert_eq!(short, long, "a one-turn change costs the same in a short chat and a long one");
     assert_eq!(
         long,
@@ -1040,7 +1040,7 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
 
 #[test]
 fn only_changes_no_frame_applied_fill_the_log_to_a_whole_relayout() {
-    let (mut app, _events) = start("virtual-log");
+    let (mut app, _events) = start();
     long_chat(&mut app, 200);
     draw(&mut app, 80, 24);
     let tail = turn_id(&app, "Turn 199 ");
@@ -1061,7 +1061,7 @@ fn only_changes_no_frame_applied_fill_the_log_to_a_whole_relayout() {
 
 #[test]
 fn the_window_holds_its_rows_through_height_changes_above_it() {
-    let (mut app, _events) = start("virtual-anchor");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_figured_turn(&app, &id, Figures { completion_tokens: 20, content_duration: 2.0, ..Figures::default() });
     add_long_turns(&app, &id, 0..200);
@@ -1094,7 +1094,7 @@ fn the_window_holds_its_rows_through_height_changes_above_it() {
 
 #[test]
 fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
-    let (mut app, events) = start("virtual-anchor-turn");
+    let (mut app, events) = start();
     let id = app.runtime.create_chat(None);
     add_long_turns(&app, &id, 0..60);
     let tall = |name: &str| (0..15).map(|n| format!("{name} {n}.")).collect::<Vec<_>>().join("\n\n");
@@ -1135,7 +1135,7 @@ fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
 
 #[test]
 fn the_scrollbar_settles_as_estimates_become_rows_shown() {
-    let (mut app, _events) = start("virtual-scrollbar");
+    let (mut app, _events) = start();
     fenced_chat(&mut app, 100);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Home]);
@@ -1167,8 +1167,7 @@ fn a_resize_flag_or_fold_wraps_only_the_window() {
         let after = counters.map(|counter| counter.with(Cell::get));
         (cost, [0, 1].map(|n| after[n] - before[n]), app, events)
     };
-    let ((short, short_read, ..), (long, long_read, mut app, _events)) =
-        (resized(start("virtual-rewrap-20"), 20), resized(start("virtual-rewrap-200"), 200));
+    let ((short, short_read, ..), (long, long_read, mut app, _events)) = (resized(start(), 20), resized(start(), 200));
     assert_eq!((short, short_read), (long, long_read), "a resize costs the same in a short chat and a long one");
     assert_eq!(long, (0, 3), "a resize rewraps the window's bodies");
     assert_eq!(long_read, [0, 0], "and reads no other body's text nor lays a block again");
@@ -1176,7 +1175,7 @@ fn a_resize_flag_or_fold_wraps_only_the_window() {
     assert_eq!(costs(&mut app, 100, 24), (9, 3), "a flag renders them again");
     ctrl(&mut app, 'o');
     assert_eq!(costs(&mut app, 100, 24), (3, 3), "Ctrl-O renders and wraps the reasoning shown, no message body");
-    let (mut app, _events) = start("virtual-rewrap-estimate");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     for n in 0..100 {
         add_user_turn(
@@ -1199,7 +1198,7 @@ fn a_resize_flag_or_fold_wraps_only_the_window() {
 
 #[test]
 fn scrolling_up_steps_the_real_rows_of_estimated_cards() {
-    let (mut app, _events) = start("virtual-scroll-up");
+    let (mut app, _events) = start();
     fenced_chat(&mut app, 100);
     let mut buffer = draw(&mut app, 80, 24);
     for _ in 0..20 {

@@ -2,7 +2,9 @@
 
 use ashyo::chat::Chat;
 use ashyo::config::Config;
-use ashyo::context::{Collector, Estimator, LoreRolls, Plan, ProviderCounts, RequestType, Snapshot, Transcript};
+use ashyo::context::{
+    Budget, Collector, Estimator, LoreRolls, Plan, ProviderCounts, RequestType, Snapshot, Transcript,
+};
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, Placement, Role};
 use ashyo::provider::openrouter::{self, ModelSlugs};
 use ashyo::tokenizer::find_canonical_vocabulary;
@@ -30,14 +32,23 @@ pub fn estimator(provider: &dyn ProviderCounts) -> Estimator<'_> {
     Estimator { provider, vocabularies: vocabularies() }
 }
 
-pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<Uuid>) -> Snapshot {
+pub fn frame<'a>(
+    chat: &'a Chat,
+    config: &Config,
+    budget: Option<Budget>,
+    generation: (RequestType, Option<Uuid>),
+    rolls: LoreRolls,
+) -> (Snapshot, Transcript<'a>) {
     let inputs = Inputs::freeze(chat, config).unwrap();
-    let transcript = Transcript::new(chat, skipped_turn, None);
+    let transcript = Transcript::new(chat, generation.1, None);
     let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
     let framed = (chat, &transcript, &macros);
-    let rolls = LoreRolls::default();
-    let generation = (request_type, skipped_turn);
-    let (mut snapshot, _) = Snapshot::frame(framed, config, inputs, None, generation, rolls, None).unwrap();
+    let (snapshot, _) = Snapshot::frame(framed, config, inputs, budget, generation, rolls, None).unwrap();
+    (snapshot, transcript)
+}
+
+pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<Uuid>) -> Snapshot {
+    let (mut snapshot, transcript) = frame(chat, config, None, (request_type, skipped_turn), LoreRolls::default());
     let mut candidates = snapshot.plan.candidates;
     candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
     snapshot.plan = Plan::new(candidates);

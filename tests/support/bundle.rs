@@ -4,8 +4,8 @@ use std::fs;
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Bundle, HumanMessage, Message, ModelMessage, ParticipantSelection, Participants, Prompt, Role, SamplerSelection,
-    Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
+    Bundle, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
+    SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
 };
 use ashyo::config::LoreSettings;
 use ashyo::runtime::Paths;
@@ -135,6 +135,32 @@ pub fn participants_state(persona: &str, character: &str) -> State {
         lore: LoreSettings::default(),
         leaf: None,
         tree_view: TreeViewKind::All,
+    }
+}
+
+pub fn bundle(id: &str, persona: &str, character: &str, mut turns: Vec<Turn>) -> Bundle {
+    for index in 1..turns.len() {
+        turns[index].parent = Some(turns[index - 1].id);
+    }
+    let leaf = turns.last().map(|turn| turn.id);
+    Bundle {
+        meta: Meta {
+            id: id.to_owned(),
+            name: None,
+            time_created: ts("2026-08-02T10:00:00.000000Z"),
+            time_modified: None,
+            time_saved: None,
+            duration: 0,
+            turn_count: turns.len() as u64,
+            last_message_excerpt: String::new(),
+            persona: persona.to_owned(),
+            personas: Vec::new(),
+            character: character.to_owned(),
+            characters: Vec::new(),
+        },
+        state: State { leaf, ..participants_state(persona, character) },
+        turns: shared(turns),
+        draft: String::new(),
     }
 }
 

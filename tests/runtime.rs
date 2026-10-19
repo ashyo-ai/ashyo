@@ -1,15 +1,11 @@
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{
-    self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Spot, Store, Turn,
-};
+use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, ModelMessage, Role, Spot, Store, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus, RequestType};
 use ashyo::prompt::CandidateKind;
@@ -25,49 +21,22 @@ use uuid::Uuid;
 
 use crate::bundle;
 use crate::estimate;
+use crate::http;
 use crate::json;
 use crate::logs;
 use crate::scratch;
 use crate::staging;
 
-use bundle::{participant, participants_state, sorted, ts, user_turn, uuid, uuids, write};
+use bundle::{sorted, ts, user_turn, uuid, uuids, write};
 use estimate::full_snapshot;
+use http::Held;
 use json::map;
 use staging::{add_model_turn, add_user_turn, stage_stub_account};
 
-fn bundle(id: &str, name: Option<&str>) -> Bundle {
-    Bundle {
-        meta: Meta {
-            id: id.to_owned(),
-            name: name.map(str::to_owned),
-            time_created: ts("2026-08-02T10:00:00.000000Z"),
-            time_modified: None,
-            time_saved: None,
-            duration: 0,
-            turn_count: 0,
-            last_message_excerpt: String::new(),
-            persona: "Ada".to_owned(),
-            personas: Vec::new(),
-            character: "Aria".to_owned(),
-            characters: Vec::new(),
-        },
-        state: participants_state("Ada", "Aria"),
-        turns: Vec::new(),
-        draft: String::new(),
-    }
-}
-
 fn bundle_with_times(id: &str, time_modified: Option<&str>, time_saved: Option<&str>) -> Bundle {
-    let mut bundle = bundle(id, None);
+    let mut bundle = bundle::bundle(id, "User", "Assistant", Vec::new());
     bundle.meta.time_modified = time_modified.map(ts);
     bundle.meta.time_saved = time_saved.map(ts);
-    bundle
-}
-
-fn openable(mut bundle: Bundle) -> Bundle {
-    bundle.state.participants = Participants { persona: participant("User"), character: participant("Assistant") };
-    bundle.meta.persona = "User".to_owned();
-    bundle.meta.character = "Assistant".to_owned();
     bundle
 }
 
@@ -129,7 +98,7 @@ fn prepare_fails_on_an_invalid_config() {
 fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let paths = scratch::paths("catalog");
     let unnamed = uuid("unnamed").to_string();
-    write(&paths, &bundle(&unnamed, None));
+    write(&paths, &bundle::bundle(&unnamed, "Ada", "Aria", Vec::new()));
     let at_version = |name: &str, version: i64| {
         let path = paths.chats_dir.join(name);
         rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", version).unwrap();
@@ -142,7 +111,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let coffee_path = paths.chats_dir.join("coffee.db");
     coffee.save(&Store::new(&coffee_path)).unwrap();
     let damaged = uuid("damaged").to_string();
-    write(&paths, &bundle(&damaged, None));
+    write(&paths, &bundle::bundle(&damaged, "Ada", "Aria", Vec::new()));
     let damaged_path = paths.chats_dir.join(format!("{damaged}.db"));
     let capitals = "UPDATE chat SET state = json_set(state, '$.leaf', ?1)";
     let leaf = uuid("leaf").to_string().to_uppercase();
@@ -172,7 +141,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     assert_eq!((entry.display_name.as_str(), &entry.path), ("Coffee", &coffee_path));
     assert_eq!((entry.meta, entry.file_size), (coffee.meta(), file_len(&coffee_path)));
     let entry = scratch::listed(&runtime, &unnamed).unwrap();
-    assert_eq!(entry.meta, bundle(&unnamed, None).meta);
+    assert_eq!(entry.meta, bundle::bundle(&unnamed, "Ada", "Aria", Vec::new()).meta);
     assert_eq!(entry.display_name, "Ada / Aria", "unnamed, the persona and character");
 }
 
@@ -203,16 +172,10 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
 fn the_writer_saves_only_changed_chats() {
     let paths = scratch::paths("snapshot");
     let (modified_id, unmodified_id) = (uuid("modified").to_string(), uuid("unmodified").to_string());
-    let modified = openable(bundle_with_times(
-        &modified_id,
-        Some("2026-08-02T10:05:00.000000Z"),
-        Some("2026-08-02T10:04:00.000000Z"),
-    ));
-    let unmodified = openable(bundle_with_times(
-        &unmodified_id,
-        Some("2026-08-02T10:05:00.000000Z"),
-        Some("2026-08-02T10:05:00.000000Z"),
-    ));
+    let modified =
+        bundle_with_times(&modified_id, Some("2026-08-02T10:05:00.000000Z"), Some("2026-08-02T10:04:00.000000Z"));
+    let unmodified =
+        bundle_with_times(&unmodified_id, Some("2026-08-02T10:05:00.000000Z"), Some("2026-08-02T10:05:00.000000Z"));
     write(&paths, &modified);
     write(&paths, &unmodified);
 
@@ -315,7 +278,7 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
 fn opening_normalizes_the_chat_and_writes_its_state_unless_temporary() {
     let paths = scratch::paths("open-normalizes");
     let a = uuid("a").to_string();
-    write(&paths, &bundle(&a, None));
+    write(&paths, &bundle::bundle(&a, "Ada", "Aria", Vec::new()));
     let runtime = scratch::prepare(paths.clone());
     let chat = runtime.open_chat(&a).unwrap();
     assert_eq!(chat.state.participants.persona.preset, "User");
@@ -966,56 +929,12 @@ fn a_ui_update_is_kept_only_once_saved() {
     assert_eq!(saved, json!({"version": 0, "ui": {"show_message_indices": false}}));
 }
 
-struct HeldBackend {
-    port: u16,
-    arrivals: mpsc::Receiver<()>,
-    release: Arc<(Mutex<bool>, Condvar)>,
-}
-
-impl HeldBackend {
-    fn start(first: i64, later: i64) -> HeldBackend {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (arrive, arrivals) = mpsc::channel();
-        let release: Arc<(Mutex<bool>, Condvar)> = Arc::default();
-        let gate = Arc::clone(&release);
-        let arrived = Arc::new(AtomicUsize::new(0));
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let (arrive, gate, arrived) = (arrive.clone(), Arc::clone(&gate), Arc::clone(&arrived));
-                thread::spawn(move || {
-                    let mut reader = BufReader::new(&stream);
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
-                        return;
-                    }
-                    while reader.read_line(&mut line).unwrap_or(0) > 0 && !line.ends_with("\r\n\r\n") {}
-                    let value = if arrived.fetch_add(1, Ordering::SeqCst) == 0 { first } else { later };
-                    let _ = arrive.send(());
-                    let (open, opened) = &*gate;
-                    let open = open.lock().unwrap();
-                    drop(opened.wait_while(open, |open| !*open).unwrap());
-                    let body = format!(r#"{{"value":{value}}}"#);
-                    let head =
-                        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                    let _ = stream.write_all(head.as_bytes());
-                    let _ = stream.write_all(body.as_bytes());
-                });
-            }
-        });
-        HeldBackend { port, arrivals, release }
-    }
-
-    fn arrived(&self) {
-        self.arrivals.recv_timeout(Duration::from_secs(10)).expect("a request arrives");
-    }
-
-    fn release(&self) {
-        let (open, opened) = &*self.release;
-        *open.lock().unwrap() = true;
-        opened.notify_all();
-    }
+fn held_backend(first: i64, later: i64) -> Held {
+    let arrived = AtomicUsize::new(0);
+    http::serve_held(move |_| {
+        let value = if arrived.fetch_add(1, Ordering::SeqCst) == 0 { first } else { later };
+        (200, format!(r#"{{"value":{value}}}"#))
+    })
 }
 
 fn closed_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
@@ -1042,7 +961,7 @@ fn next_event(events: &mpsc::Receiver<StreamEvent>) -> StreamEvent {
 #[test]
 fn opening_a_chat_returns_before_its_connection_answers() {
     let runtime = scratch::runtime("open-unanswered");
-    let backend = HeldBackend::start(13312, 13312);
+    let backend = held_backend(13312, 13312);
     let id = closed_koboldcpp_chat(&runtime, backend.port);
     let events = runtime.stream_events();
     let chat = runtime.open_chat(&id).unwrap();
@@ -1061,7 +980,7 @@ fn opening_a_chat_returns_before_its_connection_answers() {
 #[test]
 fn a_refresh_answers_only_the_opening_it_was_started_for() {
     let runtime = scratch::runtime("refresh-opening");
-    let backend = HeldBackend::start(13312, 8192);
+    let backend = held_backend(13312, 8192);
     let id = closed_koboldcpp_chat(&runtime, backend.port);
     let events = runtime.stream_events();
     let mark = logs::mark();
@@ -1091,7 +1010,7 @@ fn a_refresh_answers_only_the_opening_it_was_started_for() {
 #[test]
 fn a_refresh_answering_a_closed_chat_is_dropped_quietly() {
     let runtime = scratch::runtime("refresh-closed");
-    let backend = HeldBackend::start(13312, 13312);
+    let backend = held_backend(13312, 13312);
     let id = closed_koboldcpp_chat(&runtime, backend.port);
     let events = runtime.stream_events();
     let mark = logs::mark();

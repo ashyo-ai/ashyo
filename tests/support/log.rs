@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -5,11 +7,13 @@ use std::sync::Once;
 
 use log::LevelFilter;
 
+use super::scratch::TMPDIR;
+
 static CONFIGURE: Once = Once::new();
 
 fn path() -> PathBuf {
     let name = format!("{}-{}.log", env!("CARGO_CRATE_NAME"), std::process::id());
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log").join(name)
+    PathBuf::from(TMPDIR).join("log").join(name)
 }
 
 fn configure() {
@@ -48,4 +52,17 @@ pub fn reports_since(mark: u64, id: &str) -> Vec<String> {
         .filter(|line| line.starts_with("ERROR ") || line.starts_with("WARN "))
         .filter(|line| line.contains(id))
         .collect()
+}
+
+pub fn errors_since(mark: u64, text: &str) -> Vec<String> {
+    lines_since(mark).into_iter().filter(|line| line.starts_with("ERROR ") && line.contains(text)).collect()
+}
+
+pub fn messages_since(mark: u64) -> Vec<String> {
+    let untargeted = |line: String| {
+        let mut parts = line.splitn(3, ' ');
+        let level = parts.next().unwrap_or("");
+        format!("{level} {}", parts.nth(1).unwrap_or(""))
+    };
+    lines_since(mark).into_iter().map(untargeted).collect()
 }

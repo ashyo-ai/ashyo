@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::codex_support;
 use super::json::map;
+use super::port::point_at_loopback;
 use super::scratch;
 use super::transcript;
 
@@ -81,12 +82,15 @@ pub fn stage_rows(runtime: &Runtime, rows: Value) {
     stage_context(runtime, json!({"rows": rows, "trim_spaces": false, "names_as_stop_strings": false}));
 }
 
-pub fn stage_rain_book(runtime: &Runtime) {
-    stage_rows(runtime, json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
-    let rain = json!([{"constant": true, "probability": 30, "content": "Rain falls."}]);
-    runtime.save_library_object(Kind::LoreBook, None, "World", &map(json!({"entries": rain}))).unwrap();
+pub fn stage_book(runtime: &Runtime, entries: Value) {
+    runtime.save_library_object(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
     let books = map(json!({"lore_books": ["World"]}));
     runtime.save_library_object(Kind::Character, Some("Assistant"), "Assistant", &books).unwrap();
+}
+
+pub fn stage_rain_book(runtime: &Runtime) {
+    stage_rows(runtime, json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
+    stage_book(runtime, json!([{"constant": true, "probability": 30, "content": "Rain falls."}]));
 }
 
 pub fn roll_rain(snapshot: &mut Snapshot, roll: i64) {
@@ -175,9 +179,7 @@ pub fn live_chat(runtime: &Runtime, id: &str) -> Chat {
 pub fn loopback_openrouter_config(runtime: &Runtime, port: u16) -> Config {
     let mut config = runtime.config();
     let provider = config.providers.iter_mut().find(|provider| provider.key == openrouter::KEY).unwrap();
-    provider.address = "127.0.0.1".to_owned();
-    provider.port = Some(port.into());
-    provider.ssl = false;
+    point_at_loopback(provider, port, None);
     config
 }
 

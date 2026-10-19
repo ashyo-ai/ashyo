@@ -3,6 +3,8 @@ use ashyo::config::{
     PatternMacros, RegexMode, RegexScript, RegexTarget, SelectiveLogic, carried_scripts,
 };
 use ashyo::runtime::{self};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 
 use crate::json::map;
@@ -21,23 +23,6 @@ fn import(body: &[u8]) -> (Config, String) {
 
 fn import_error(body: &[u8]) -> Error {
     Config::default().import_character_card(body, false).unwrap_err()
-}
-
-fn base64(bytes: &[u8]) -> String {
-    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut text = String::new();
-    for group in bytes.chunks(3) {
-        let bits =
-            group.iter().enumerate().fold(0u32, |bits, (index, &byte)| bits | u32::from(byte) << (16 - 8 * index));
-        for index in 0..4 {
-            if index <= group.len() {
-                text.push(char::from(DIGITS[(bits >> (18 - 6 * index) & 63) as usize]));
-            } else {
-                text.push('=');
-            }
-        }
-    }
-    text
 }
 
 fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
@@ -62,7 +47,7 @@ fn png_with_text(chunks: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 fn png_card(cards: &[(&str, &[u8])]) -> Vec<u8> {
-    let encoded: Vec<(&str, String)> = cards.iter().map(|(keyword, json)| (*keyword, base64(json))).collect();
+    let encoded: Vec<(&str, String)> = cards.iter().map(|(keyword, json)| (*keyword, STANDARD.encode(json))).collect();
     let chunks: Vec<(&str, &[u8])> = encoded.iter().map(|(keyword, text)| (*keyword, text.as_bytes())).collect();
     png_with_text(&chunks)
 }
@@ -168,7 +153,7 @@ fn a_png_prefers_the_ccv3_chunk() {
 
 #[test]
 fn png_card_text_may_hold_base64_whitespace() {
-    let text = base64(fixture("cards/v1.json").as_bytes());
+    let text = STANDARD.encode(fixture("cards/v1.json"));
     let (head, tail) = text.split_at(10);
     let spaced = format!(" {head}\r\n\t{tail} \n");
     let (_, name) = import(&png_with_text(&[("chara", spaced.as_bytes())]));

@@ -66,9 +66,11 @@ use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
 use super::theme::{self, P, palette};
 use super::tree::{DRAWN_ROWS, LAID_TREES, LINEAGES, LOWERED_TEXTS, Tree};
-use support::staging::{self, STUB_ACCOUNT, loopback_openrouter_config, stage_stub_account};
-use support::transcript::{model_message, tail_turn_id};
-use support::{http, port};
+use crate::support::http::{self, Gate, Held, serve_held};
+use crate::support::logs as logfile;
+use crate::support::staging::{self, STUB_ACCOUNT, loopback_openrouter_config, stage_stub_account};
+use crate::support::transcript::{model_message, tail_turn_id};
+use crate::support::{port, scratch};
 
 fn config() -> Value {
     json!({
@@ -81,24 +83,42 @@ fn config() -> Value {
     })
 }
 
-fn runtime_with(name: &str, config: impl Into<Option<Value>>) -> Arc<Runtime> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp").join("tui").join(name);
-    let _ = fs::remove_dir_all(&root);
-    let paths = Paths {
-        config_file: root.join("config").join("ashyo.json"),
-        chats_dir: root.join("chats"),
-        credentials_file: root.join("auth.json"),
-        shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
-    };
-    if let Some(config) = config.into() {
-        fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-        fs::write(&paths.config_file, config.to_string()).unwrap();
-    }
-    Arc::new(port::offline(Runtime::prepare(paths).unwrap()))
+thread_local! {
+    static ROOTS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn launch(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
-    launch_on(runtime_with(name, config()))
+fn fresh_root() -> PathBuf {
+    let thread = std::thread::current();
+    let mut names = thread.name().expect("the test thread is named").rsplit("::");
+    let (test, module) = (names.next().unwrap(), names.next().unwrap_or("tui"));
+    ROOTS.with(|roots| {
+        let mut roots = roots.borrow_mut();
+        let name = if roots.is_empty() { test.to_owned() } else { format!("{test}-{}", roots.len() + 1) };
+        let root = PathBuf::from(scratch::TMPDIR).join("tui").join(module).join(name);
+        let _ = fs::remove_dir_all(&root);
+        roots.push(root.clone());
+        root
+    })
+}
+
+fn root() -> PathBuf {
+    ROOTS.with(|roots| roots.borrow().last().cloned().expect("a runtime was started"))
+}
+
+fn paths() -> Paths {
+    scratch::layout(&root())
+}
+
+fn runtime_with(config: impl Into<Option<Value>>) -> Arc<Runtime> {
+    let paths = scratch::layout(&fresh_root());
+    if let Some(config) = config.into() {
+        scratch::write_json(&paths.config_file, &config);
+    }
+    Arc::new(port::offline(scratch::prepare(paths)))
+}
+
+fn launch() -> (App, mpsc::Sender<StreamEvent>) {
+    launch_on(runtime_with(config()))
 }
 
 fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
@@ -124,8 +144,8 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     (app, sender)
 }
 
-fn start(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
-    let (mut app, events) = launch(name);
+fn start() -> (App, mpsc::Sender<StreamEvent>) {
+    let (mut app, events) = launch();
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
     (app, events)
@@ -987,61 +1007,6 @@ fn serve(status: u16, body: String) -> u16 {
     http::serve(move |_, _| (status, body.clone())).0
 }
 
-#[derive(Clone, Default)]
-struct Gate(Arc<(Mutex<bool>, std::sync::Condvar)>);
-
-impl Gate {
-    fn pass(&self) -> bool {
-        let (open, opened) = &*self.0;
-        let open = open.lock().unwrap();
-        let (open, _) = opened.wait_timeout_while(open, Duration::from_secs(5), |open| !*open).unwrap();
-        *open
-    }
-
-    fn open(&self) {
-        let (open, opened) = &*self.0;
-        *open.lock().unwrap() = true;
-        opened.notify_all();
-    }
-}
-
-struct Held {
-    port: u16,
-    gate: Gate,
-    arrivals: mpsc::Receiver<String>,
-    waited_out: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl Held {
-    fn arrived(&self) -> String {
-        self.arrivals.recv_timeout(Duration::from_secs(10)).expect("a request arrives")
-    }
-
-    fn holding(&self) -> bool {
-        !self.waited_out.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    fn release(&self) {
-        self.gate.open();
-    }
-}
-
-fn serve_held(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> Held {
-    let gate = Gate::default();
-    let (arrive, arrivals) = mpsc::channel();
-    let arrive = Mutex::new(arrive);
-    let waited_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (held, flag) = (gate.clone(), Arc::clone(&waited_out));
-    let (port, _) = http::serve(move |path, _| {
-        let _ = arrive.lock().unwrap().send(path.to_owned());
-        if !held.pass() {
-            flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-        answer(path)
-    });
-    Held { port, gate, arrivals, waited_out }
-}
-
 fn koboldcpp_backend(path: &str) -> (u16, String) {
     if path.ends_with("true_max_context_length") {
         (200, r#"{"value":13312}"#.to_owned())
@@ -1090,10 +1055,9 @@ const MODELS: &str = r#"{"data":[
     {"id":"test/model-3","name":"Model Three","context_length":8192}
 ]}"#;
 
-fn chmod_auth(test: &str, mode: u32) {
+fn chmod_auth(mode: u32) {
     use std::os::unix::fs::PermissionsExt;
-    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui").join(test).join("auth.json");
-    fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
+    fs::set_permissions(paths().credentials_file, fs::Permissions::from_mode(mode)).unwrap();
 }
 
 fn on_openrouter(app: &mut App, model: &str) {
@@ -1110,31 +1074,6 @@ fn on_openrouter_defaults(app: &App) {
     let account = Map::from_iter([("account".to_owned(), json!(STUB_ACCOUNT))]);
     let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: account);
     app.runtime.update_defaults(&patch).unwrap();
-}
-
-struct Errors(Mutex<Vec<String>>);
-
-static ERRORS: Errors = Errors(Mutex::new(Vec::new()));
-
-impl log::Log for Errors {
-    fn enabled(&self, metadata: &log::Metadata) -> bool {
-        metadata.level() == log::Level::Error
-    }
-
-    fn log(&self, record: &log::Record) {
-        if self.enabled(record.metadata()) {
-            self.0.lock().unwrap().push(record.args().to_string());
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-fn errors_naming(text: &str) -> usize {
-    if log::set_logger(&ERRORS).is_ok() {
-        log::set_max_level(log::LevelFilter::Error);
-    }
-    ERRORS.0.lock().unwrap().iter().filter(|entry| entry.contains(text)).count()
 }
 
 fn tree(app: &mut App) -> &mut Tree {
@@ -1459,58 +1398,6 @@ fn window_blocks(app: &mut App) -> usize {
     let mut shown: Vec<usize> = session.window(&look, visible, scheme).iter().map(|((at, _), ..)| *at).collect();
     shown.dedup();
     shown.len()
-}
-
-#[test]
-fn each_test_stages_its_own_runtime_directory() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/tui/tests");
-    let mut names = Vec::new();
-    let helpers = ["start", "launch", "runtime_with"];
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        let source = fs::read_to_string(&path).unwrap();
-        let definitions: Vec<_> = helpers
-            .iter()
-            .filter_map(|helper| {
-                let at = source.find(&format!("\nfn {helper}("))?;
-                Some(at..at + source[at..].find("\n}\n")?)
-            })
-            .collect();
-        for helper in helpers {
-            let call = format!("{helper}(");
-            for (at, _) in source.match_indices(&call) {
-                let before = source[..at].chars().next_back();
-                if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
-                    || definitions.iter().any(|definition| definition.contains(&at))
-                {
-                    continue;
-                }
-                let name = source[at + call.len()..].strip_prefix('"').and_then(|rest| rest.split_once('"'));
-                let line = source[..at].matches('\n').count() + 1;
-                let shown = source[at..].lines().next().unwrap();
-                let (name, _) = name.unwrap_or_else(|| {
-                    panic!("{}:{line}: {shown} names its runtime directory with no string literal", path.display())
-                });
-                names.push(name.to_owned());
-            }
-        }
-    }
-    names.sort();
-    let mut shared: Vec<&String> = names.windows(2).filter(|pair| pair[0] == pair[1]).map(|pair| &pair[0]).collect();
-    shared.dedup();
-    assert!(shared.is_empty(), "tests sharing a runtime directory race on it: {shared:?}");
-}
-
-#[path = "../../../tests/support"]
-mod support {
-    #[path = "codex.rs"]
-    pub(crate) mod codex_support;
-    pub(crate) mod http;
-    pub(crate) mod json;
-    pub(crate) mod port;
-    pub(crate) mod scratch;
-    pub(crate) mod staging;
-    pub(crate) mod transcript;
 }
 
 mod files;

@@ -6,11 +6,12 @@ use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
+use ashyo::chat::Store;
 use ashyo::runtime::{CatalogEntry, Paths, Runtime};
 use ashyo::tokenizer::{Vocabularies, shipped_tokenizers_dir};
 use serde_json::Value;
 
-const TMPDIR: &str = match option_env!("CARGO_TARGET_TMPDIR") {
+pub const TMPDIR: &str = match option_env!("CARGO_TARGET_TMPDIR") {
     Some(dir) => dir,
     None => concat!(env!("CARGO_MANIFEST_DIR"), "/target/tmp"),
 };
@@ -21,7 +22,7 @@ fn root(name: &str) -> PathBuf {
     PathBuf::from(TMPDIR).join(file).join(name)
 }
 
-fn layout(root: &Path) -> Paths {
+pub fn layout(root: &Path) -> Paths {
     Paths {
         config_file: root.join("config").join("ashyo").join("ashyo.json"),
         chats_dir: root.join("data").join("ashyo").join("chats"),
@@ -41,6 +42,18 @@ pub fn dir(name: &str) -> PathBuf {
     let dir = root(name);
     let _ = fs::remove_dir_all(&dir);
     dir
+}
+
+#[track_caller]
+pub fn made(name: &str) -> PathBuf {
+    let dir = dir(name);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[track_caller]
+pub fn store(name: &str) -> Store {
+    Store::new(made(name).join("chat.db"))
 }
 
 #[track_caller]
@@ -88,7 +101,7 @@ pub fn runtime(name: &str) -> Runtime {
     prepared(name).1
 }
 
-fn write_json(file: &Path, value: &Value) {
+pub fn write_json(file: &Path, value: &Value) {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, value.to_string()).unwrap();
 }

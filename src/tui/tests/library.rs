@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn the_library_lists_the_kinds_over_the_item_s_rows() {
-    let (mut app, _events) = start("library-box");
+    let (mut app, _events) = start();
     command(&mut app, "/library");
     let (title, rows) = picker_box(&mut app);
     assert_eq!(title, "Library");
@@ -65,7 +65,7 @@ fn the_library_lists_the_kinds_over_the_item_s_rows() {
 
 #[test]
 fn the_item_row_chooses_the_item_shown_in_place() {
-    let (mut app, _events) = start("library-items");
+    let (mut app, _events) = start();
     let values = json!({"provider": "openrouter", "protocol": "chat_completions"});
     (app.runtime).save_library_object(Kind::Connection, None, "Router", values.as_object().unwrap()).unwrap();
     command(&mut app, "/library");
@@ -87,7 +87,7 @@ fn the_item_row_chooses_the_item_shown_in_place() {
 
 #[test]
 fn a_connection_preset_s_model_provider_and_account_rows_list_in_place() {
-    let (mut app, _events) = start("library-lists");
+    let (mut app, _events) = start();
     app.list_models = loopback_models(serve(200, MODELS.to_owned()));
     app.list_model_providers = Arc::new(|_, _| Ok(listed_providers()));
     stage_stub_account(&app.runtime);
@@ -106,7 +106,7 @@ fn a_connection_preset_s_model_provider_and_account_rows_list_in_place() {
 
 #[test]
 fn the_library_refuses_a_value_as_the_settings_box_does() {
-    let (mut app, _events) = start("library-refusal");
+    let (mut app, _events) = start();
     app.runtime.save_library_object(Kind::TextCompletions, None, "Cold", &Map::new()).unwrap();
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
@@ -127,7 +127,7 @@ fn the_library_refuses_a_value_as_the_settings_box_does() {
 fn a_list_reads_the_same_in_every_row_and_note() {
     let router = json!({"name": "Router", "provider": "openrouter", "protocol": "chat_completions",
         "model_providers": ["cerebras", "stepfun"]});
-    let (mut app, _events) = launch_on(runtime_with("list-display", json!({"connection_presets": [router]})));
+    let (mut app, _events) = launch_on(runtime_with(json!({"connection_presets": [router]})));
     press(&mut app, &[KeyCode::Esc]);
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
@@ -147,7 +147,7 @@ fn a_list_reads_the_same_in_every_row_and_note() {
 
 #[test]
 fn the_item_row_s_actions_open_in_a_popup() {
-    let (mut app, _events) = start("library-toolbar");
+    let (mut app, _events) = start();
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Persona);
     assert_eq!(acts(&mut app), ["New", "Import", "Export", "Rename", "Delete"]);
@@ -181,7 +181,7 @@ fn the_item_row_s_actions_open_in_a_popup() {
 
 #[test]
 fn an_empty_kind_reads_two_lines_over_its_new_item() {
-    let (mut app, _events) = start("library-empty");
+    let (mut app, _events) = start();
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::ChatCompletions);
     let (_, rows) = picker_box(&mut app);
@@ -211,7 +211,7 @@ fn an_empty_kind_reads_two_lines_over_its_new_item() {
 
 #[test]
 fn a_character_s_greetings_are_checkboxes_edited_in_place() {
-    let (mut app, _events) = start("greeting-checkboxes");
+    let (mut app, _events) = start();
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Character);
     board(&mut app).show(Kind::Character, "Aria".to_owned());
@@ -255,7 +255,7 @@ fn a_character_s_greetings_are_checkboxes_edited_in_place() {
 
 #[test]
 fn a_character_s_card_texts_follow_the_scenario_each_followed_by_its_described_switch() {
-    let (mut app, _events) = start("card-texts");
+    let (mut app, _events) = start();
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Character);
     press(&mut app, &[KeyCode::Right]);
@@ -272,7 +272,7 @@ fn a_character_s_card_texts_follow_the_scenario_each_followed_by_its_described_s
 
 #[test]
 fn a_character_s_examples_are_entries_each_edited_whole_in_the_text_editor() {
-    let (mut app, _events) = start("example-entries");
+    let (mut app, _events) = start();
     let examples = json!({"example_messages": ["A: One.\nB: Two."]});
     app.runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", examples.as_object().unwrap()).unwrap();
     command(&mut app, "/library");
@@ -309,7 +309,7 @@ fn a_character_s_examples_are_entries_each_edited_whole_in_the_text_editor() {
 
 #[test]
 fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
-    let (mut app, _events) = start("lore-board");
+    let (mut app, _events) = start();
     let entries = json!({"entries": [{"comment": "The mill", "keys": ["mill"]}]});
     app.runtime.save_library_object(Kind::LoreBook, None, "World", entries.as_object().unwrap()).unwrap();
     command(&mut app, "/library");
@@ -382,7 +382,7 @@ fn filter_text(app: &mut App) -> String {
 
 #[test]
 fn an_entry_duplicates_below_itself_and_moves_or_copies_to_another_book() {
-    let (mut app, _events) = start("lore-entry-tools");
+    let (mut app, _events) = start();
     save_books(
         &app,
         json!({"World": [{"comment": "Mill", "keys": ["mill"], "priority": 3}, {"comment": "Road"}],
@@ -423,7 +423,7 @@ fn an_entry_duplicates_below_itself_and_moves_or_copies_to_another_book() {
 
 #[test]
 fn typing_on_a_book_s_entry_list_filters_it_until_esc_another_book_tab_or_box() {
-    let (mut app, _events) = start("lore-entry-filter");
+    let (mut app, _events) = start();
     save_books(
         &app,
         json!({"World": [{"comment": "Mill", "content": "Flour."}, {"keys": ["road"], "secondary_keys": ["Bridge"]},
@@ -498,7 +498,7 @@ fn typing_on_a_book_s_entry_list_filters_it_until_esc_another_book_tab_or_box() 
 
 #[test]
 fn ctrl_o_and_ctrl_t_sort_a_book_s_entries_in_view_and_save_the_choice() {
-    let (mut app, _events) = start("lore-entry-sort");
+    let (mut app, _events) = start();
     save_books(
         &app,
         json!({"World": [{"comment": "beta", "priority": 1}, {"comment": "Alpha"}, {"comment": "gamma", "priority": 5}]}),
@@ -535,7 +535,7 @@ fn ctrl_o_and_ctrl_t_sort_a_book_s_entries_in_view_and_save_the_choice() {
 
 #[test]
 fn an_entry_s_matching_rows_pick_check_and_list_its_options() {
-    let (mut app, _events) = start("lore-matching");
+    let (mut app, _events) = start();
     let entries = json!({"entries": [{"keys": ["mill"]}]});
     app.runtime.save_library_object(Kind::LoreBook, None, "World", entries.as_object().unwrap()).unwrap();
     command(&mut app, "/library");
@@ -579,7 +579,7 @@ fn an_entry_s_matching_rows_pick_check_and_list_its_options() {
 
 #[test]
 fn a_character_s_lore_books_are_added_from_the_books_moved_and_removed() {
-    let (mut app, _events) = start("character-books");
+    let (mut app, _events) = start();
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Persona);
     assert_eq!(value_of(&mut app, "Lore books", 0).0, "None", "a persona lists books too");

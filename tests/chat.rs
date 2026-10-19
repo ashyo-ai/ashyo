@@ -6,6 +6,7 @@ use ashyo::chat::{
     SWIPE_LIMIT, SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing,
     TreeViewKind, Turn, parse_state, state_to_string,
 };
+use ashyo::config::Config;
 use ashyo::config::{LoreInsertionStrategy, LoreSettings};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -144,36 +145,13 @@ fn full_bundle() -> Bundle {
 }
 
 fn null_bundle() -> Bundle {
+    let (id, at) = (parsed("b1d2c3e4-0000-4000-8000-000000000002"), ts("2026-08-02T10:04:15.289931Z"));
     let null_human = HumanMessage {
-        id: parsed("b1d2c3e4-0000-4000-8000-000000000002"),
-        role: Role::Assistant,
-        participant: "Assistant".into(),
-        time_created: ts("2026-08-02T10:04:15.289931Z"),
-        time_modified: None,
-        content: Arc::default(),
-        content_tokens: None,
-        content_hash: None,
-        moved: false,
+        id,
+        time_created: at,
+        ..HumanMessage::with_participant(Role::Assistant, "Assistant", String::new())
     };
-    let null_model = ModelMessage {
-        id: parsed("b1d2c3e4-0000-4000-8000-000000000002"),
-        role: Role::Assistant,
-        participant: "Assistant".into(),
-        time_created: ts("2026-08-02T10:04:15.289931Z"),
-        time_modified: None,
-        content: Arc::default(),
-        content_tokens: None,
-        content_hash: None,
-        provider: None,
-        model: None,
-        reasoning: Arc::default(),
-        completion_tokens: 0,
-        reasoning_tokens: 0,
-        reasoning_hash: None,
-        timing: Timing::default(),
-        finish_reason: None,
-        moved: false,
-    };
+    let null_model = ModelMessage { id, time_created: at, ..ModelMessage::new(&Chat::new(None), &Config::default()) };
     let null_selection = || Selection { preset: None, overrides: Map::new() };
     let null_sampler = || SamplerSelection { preset: None, overrides: Map::new() };
     let mut state = state();
@@ -228,8 +206,7 @@ fn unique_ids(bundle: &Bundle) -> Bundle {
 
 fn round_trip(name: &str, bundle: &Bundle) {
     let bundle = unique_ids(bundle);
-    let store = Store::new(scratch::dir(name).join("chat.db"));
-    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    let store = scratch::store(name);
     let mut chat = Chat::from_bundle(bundle.clone());
     chat.save(&store).unwrap();
     let saved = store.open().unwrap();
@@ -245,8 +222,7 @@ fn round_trip(name: &str, bundle: &Bundle) {
 
 #[test]
 fn a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn() {
-    let store = Store::new(scratch::dir("long-path").join("chat.db"));
-    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    let store = scratch::store("long-path");
     let id = |n: usize| parsed(&format!("a38c453f-749b-4fdd-9b10-{n:012}"));
     let said = |n: usize, parent: usize, text: String| {
         let mut said = human(if n.is_multiple_of(2) { Role::User } else { Role::Assistant }, "Ada", &text);
@@ -279,8 +255,7 @@ fn a_summed_duration_round_trips_to_the_same_bits() {
 
 #[test]
 fn a_token_count_past_the_largest_a_message_holds_reads_as_the_largest() {
-    let store = Store::new(scratch::dir("huge-token-counts").join("chat.db"));
-    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    let store = scratch::store("huge-token-counts");
     store.save(&unique_ids(&full_bundle())).unwrap();
     let huge = "UPDATE message SET content_tokens = ?1, completion_tokens = ?1, reasoning_tokens = ?1 WHERE generated";
     rusqlite::Connection::open(store.path()).unwrap().execute(huge, [1_i64 << 40]).unwrap();
@@ -427,8 +402,7 @@ fn the_leaf_must_name_a_turn_of_the_chat() {
     let error = parse_state(&state.to_string()).unwrap_err();
     assert_eq!(error.path(), Some("state.leaf"));
 
-    let store = Store::new(scratch::dir("stray-leaf").join("chat.db"));
-    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    let store = scratch::store("stray-leaf");
     let mut bundle = unique_ids(&tree_bundle());
     bundle.state.leaf = Some(parsed("a38c453f-749b-4fdd-9b10-1fc566c03e12"));
     store.save(&bundle).unwrap();
@@ -584,8 +558,7 @@ fn query<T: rusqlite::types::FromSql>(store: &Store, sql: &str) -> Vec<T> {
 
 #[test]
 fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_each_time_it_doubles() {
-    let store = Store::new(scratch::dir("dictionaries").join("chat.db"));
-    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    let store = scratch::store("dictionaries");
     let mut chat = Chat::new(None);
     let add = |chat: &mut Chat, seeds: std::ops::Range<usize>| {
         for seed in seeds {
@@ -630,8 +603,7 @@ fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_ea
 
 #[test]
 fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_content_or_reasoning() {
-    let store = Store::new(scratch::dir("shared-names").join("chat.db"));
-    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    let store = scratch::store("shared-names");
     let mut chat = Chat::new(None);
     for (content, reasoning) in [("Why.", "Hmm."), ("Hmm.", "Why."), ("A.", ""), ("B.", "")] {
         let mut message = ModelMessage::new(&chat, &ashyo::config::Config::default());
@@ -663,8 +635,7 @@ fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_co
 
 #[test]
 fn a_turn_holding_more_messages_than_a_turn_can_is_refused() {
-    let store = Store::new(scratch::dir("too-many-swipes").join("chat.db"));
-    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    let store = scratch::store("too-many-swipes");
     let said = |_| Message::Human(HumanMessage::with_participant(Role::User, "Ada".to_owned(), "Hi.".to_owned()));
     let turn = turn(true, Some(0), (0..=SWIPE_LIMIT).map(said).collect());
     let bundle = Bundle { state: State { leaf: Some(turn.id), ..state() }, turns: shared(vec![turn]), ..full_bundle() };
@@ -675,8 +646,7 @@ fn a_turn_holding_more_messages_than_a_turn_can_is_refused() {
 
 #[test]
 fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
-    let store = Store::new(scratch::dir("database-loop").join("chat.db"));
-    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    let store = scratch::store("database-loop");
     let mut chat = Chat::new(None);
     for text in ["Hello.", "Again.", "Bye."] {
         let message = HumanMessage::new(&chat, &ashyo::config::Config::default(), text.to_owned());

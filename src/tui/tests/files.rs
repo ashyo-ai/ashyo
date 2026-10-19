@@ -19,8 +19,8 @@ fn listing(app: &mut App) -> Vec<String> {
     rows.into_iter().take_while(|row| !row.is_empty()).collect()
 }
 
-fn cards_in(app: &App, directory: &str) -> PathBuf {
-    let cards = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui").join(directory).join("cards");
+fn cards_in(app: &App) -> PathBuf {
+    let cards = root().join("cards");
     fs::create_dir_all(cards.join("sub")).unwrap();
     fs::write(cards.join("Nova.JSON"), r#"{"name": "Nova", "description": "A star."}"#).unwrap();
     fs::write(cards.join("bad.json"), r#"{"description": "No name."}"#).unwrap();
@@ -37,8 +37,8 @@ fn import_card(app: &mut App) {
 
 #[test]
 fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
-    let (mut app, _events) = start("file-dialog");
-    let cards = cards_in(&app, "file-dialog");
+    let (mut app, _events) = start();
+    let cards = cards_in(&app);
     fs::create_dir_all(cards.join("gone")).unwrap();
     fs::create_dir_all(cards.join("sub/zed")).unwrap();
     for n in 0..30 {
@@ -95,10 +95,10 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
 
 #[test]
 fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_open() {
-    let (mut app, _events) = start("file-pick");
-    let cards = cards_in(&app, "file-pick");
+    let (mut app, _events) = start();
+    let cards = cards_in(&app);
     app.runtime.save_file_dialog(&DialogState { directory: Some(cards.join("sub")), hidden: false }).unwrap();
-    errors_naming("");
+    let mark = logfile::mark();
     import_card(&mut app);
     settle(&mut app);
     press(&mut app, &[KeyCode::Left]);
@@ -106,12 +106,20 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     press(&mut app, &[KeyCode::End, KeyCode::Enter]);
     let refusal = "The character card has no name.";
     assert_eq!(listing(&mut app)[4], "❯ bad.json", "the dialog stays open");
-    assert_eq!((note_row(&mut app), errors_naming(refusal)), (refusal.to_owned(), 0), "the refusal, not logged");
+    assert_eq!(
+        (note_row(&mut app), logfile::errors_since(mark, refusal).len()),
+        (refusal.to_owned(), 0),
+        "the refusal, not logged"
+    );
     fs::remove_file(cards.join("bad.json")).unwrap();
     press(&mut app, &[KeyCode::Enter]);
     settle(&mut app);
     let gone = format!("No file at {}.", cards.join("bad.json").display());
-    assert_eq!((files(&mut app).note.clone(), errors_naming(&gone)), (Some(gone), 0), "a file gone since its listing");
+    assert_eq!(
+        (files(&mut app).note.clone(), logfile::errors_since(mark, &gone).len()),
+        (Some(gone), 0),
+        "a file gone since its listing"
+    );
     let saved = app.runtime.file_dialog();
     assert_eq!(saved.directory.as_ref(), Some(&cards), "a refused pick moves the start");
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
@@ -131,7 +139,7 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     fs::write(cards.join("warm.json"), preset.to_string()).unwrap();
     run_act(&mut app, "Import");
     settle(&mut app);
-    let remembered = cards.with_file_name("file-dialog.json");
+    let remembered = paths().chats_dir.with_file_name("file-dialog.json");
     fs::remove_file(&remembered).unwrap();
     fs::create_dir(&remembered).unwrap();
     press(&mut app, &[KeyCode::End, KeyCode::Enter]);
@@ -148,8 +156,8 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
 
 #[test]
 fn a_card_carrying_regex_scripts_asks_whether_to_keep_them_and_esc_returns_to_the_listing() {
-    let (mut app, _events) = start("file-scripts");
-    let cards = cards_in(&app, "file-scripts");
+    let (mut app, _events) = start();
+    let cards = cards_in(&app);
     let scripts =
         json!([{"scriptName": "Hide", "findRegex": "x", "placement": [2]}, {"findRegex": "y", "placement": [1]}]);
     fs::write(cards.join("Nova.JSON"), json!({"name": "Nova", "extensions": {"regex_scripts": scripts}}).to_string())
@@ -176,8 +184,8 @@ fn a_card_carrying_regex_scripts_asks_whether_to_keep_them_and_esc_returns_to_th
     }
 }
 
-fn exports_in(app: &App, directory: &str) -> PathBuf {
-    let exports = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui").join(directory).join("exports");
+fn exports_in(app: &App) -> PathBuf {
+    let exports = root().join("exports");
     fs::create_dir_all(exports.join("old")).unwrap();
     fs::write(exports.join("notes.txt"), "").unwrap();
     fs::write(exports.join("card.png"), "").unwrap();
@@ -196,8 +204,8 @@ fn export_ada(app: &mut App) {
 
 #[test]
 fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
-    let (mut app, _events) = start("file-export");
-    let exports = exports_in(&app, "file-export");
+    let (mut app, _events) = start();
+    let exports = exports_in(&app);
     export_ada(&mut app);
     assert_eq!(listing(&mut app)[1..], ["  ../", "❯ old/"], "directories and .json files alone");
     assert_eq!((box_title(&mut app), files(&mut app).footer().keys), ("Export".to_owned(), EXPORT_KEYS.to_owned()));
@@ -266,8 +274,8 @@ fn named(items: &[&str]) -> Vec<String> {
 
 #[test]
 fn a_chat_exports_from_the_picker_in_the_format_and_parts_chosen() {
-    let (mut app, _events) = start("transcript-export");
-    let exports = exports_in(&app, "transcript-export");
+    let (mut app, _events) = start();
+    let exports = exports_in(&app);
     fs::write(exports.join("chat.jsonl"), "").unwrap();
     fs::write(exports.join("data.json"), "").unwrap();
     let id = app.runtime.create_chat(None);
@@ -328,8 +336,8 @@ fn a_chat_exports_from_the_picker_in_the_format_and_parts_chosen() {
 
 #[test]
 fn a_transcript_imports_from_any_picker_list_into_a_highlighted_new_chat() {
-    let (mut app, _events) = launch("transcript-import");
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/transcript-import/transcripts");
+    let (mut app, _events) = launch();
+    let dir = root().join("transcripts");
     fs::create_dir_all(&dir).unwrap();
     let conversation = |values: &[&str]| {
         let entries: Vec<Value> = values.iter().map(|value| json!({"from": "human", "value": value})).collect();

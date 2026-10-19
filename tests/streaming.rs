@@ -29,8 +29,8 @@ use port::closed_port;
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, STUB_KEY, add_model_turn, add_turn, add_user_turn, brief_koboldcpp_chat,
     compatible_chat, fixture, koboldcpp_chat, live_chat, logged_in_codex_chat, loopback_openrouter_config, open_chat,
-    populate, rain_trigger, roll_rain, set_connection, stage_context, stage_instruct, stage_rain_book, stage_rows,
-    staged, stub_openrouter_chat, wait_refreshed,
+    populate, rain_trigger, roll_rain, set_connection, stage_book, stage_context, stage_instruct, stage_rain_book,
+    stage_rows, staged, stub_openrouter_chat, wait_refreshed,
 };
 use transcript::{populate_long_transcript, populate_standard_transcript};
 use uuid::Uuid;
@@ -153,12 +153,15 @@ fn send(runtime: &Runtime, id: &str, content: &str) -> Vec<StreamEvent> {
     events.try_iter().collect()
 }
 
-fn send_openrouter(runtime: &Runtime, id: &str, port: u16) -> Vec<StreamEvent> {
-    let config = loopback_openrouter_config(runtime, port);
+fn send_via(runtime: &Runtime, id: &str, config: &Config) -> Vec<StreamEvent> {
     let events = runtime.stream_events();
     let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
-    Connection::new(runtime, &live_chat(runtime, id), &config).unwrap().stream(generation);
+    Connection::new(runtime, &live_chat(runtime, id), config).unwrap().stream(generation);
     events.try_iter().collect()
+}
+
+fn send_openrouter(runtime: &Runtime, id: &str, port: u16) -> Vec<StreamEvent> {
+    send_via(runtime, id, &loopback_openrouter_config(runtime, port))
 }
 
 fn failure(events: &[StreamEvent]) -> String {
@@ -392,10 +395,7 @@ fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_wind
 fn a_reopened_chat_reads_its_lore_periods_from_the_file_for_previews_and_sends() {
     let runtime = staged("lore-timed-reopen");
     stage_rows(&runtime, json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
-    let dragon = json!([{"keys": ["dragon"], "sticky": 4, "content": "A dragon circles."}]);
-    runtime.save_library_object(Kind::LoreBook, None, "World", &map(json!({"entries": dragon}))).unwrap();
-    let books = map(json!({"lore_books": ["World"]}));
-    runtime.save_library_object(Kind::Character, Some("Assistant"), "Assistant", &books).unwrap();
+    stage_book(&runtime, json!([{"keys": ["dragon"], "sticky": 4, "content": "A dragon circles."}]));
     let (port, _requests) = koboldcpp_tokens(&["OK."]);
     let id = brief_koboldcpp_chat(&runtime, port);
     assert!(matches!(outcome(&send(&runtime, &id, "A dragon lands.")), StreamEvent::Finished { .. }));
@@ -1611,19 +1611,8 @@ fn codex_backend(generate: impl Fn(usize) -> Answer + Send + Sync + 'static) -> 
     })
 }
 
-fn codex_issuer() -> (u16, Receiver<(String, String)>) {
-    serve(|path, _| match path {
-        "/oauth/token" => Answer::Body(200, codex_support::issued("access-2", "refresh-2")),
-        _ => Answer::Body(404, String::new()),
-    })
-}
-
 fn send_codex(runtime: &Runtime, id: &str, backend: u16, issuer: u16) -> Vec<StreamEvent> {
-    let config = codex_support::loopback_codex_config(runtime, backend, issuer);
-    let events = runtime.stream_events();
-    let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
-    Connection::new(runtime, &live_chat(runtime, id), &config).unwrap().stream(generation);
-    events.try_iter().collect()
+    send_via(runtime, id, &codex_support::loopback_codex_config(runtime, backend, issuer))
 }
 
 #[test]
@@ -1687,7 +1676,7 @@ fn a_codex_generation_ends_at_its_completed_event() {
 #[test]
 fn a_codex_401_refreshes_the_login_and_resends_once() {
     let runtime = staged("codex-resend");
-    let (issuer, refreshes) = codex_issuer();
+    let (issuer, refreshes) = codex_support::issuer();
     let (backend, requests) = codex_backend(|call| match call {
         1 => rejection("Unauthorized.", 401),
         2 => rejection("Your input exceeds the context window: context_length_exceeded.", 400),
@@ -1708,7 +1697,7 @@ fn a_codex_401_refreshes_the_login_and_resends_once() {
 #[test]
 fn a_codex_401_after_its_resend_fails_the_generation() {
     let runtime = staged("codex-resend-twice");
-    let (issuer, refreshes) = codex_issuer();
+    let (issuer, refreshes) = codex_support::issuer();
     let (backend, requests) = codex_backend(|_| rejection("Unauthorized.", 401));
     let id = logged_in_codex_chat(&runtime);
     let events = send_codex(&runtime, &id, backend, issuer);

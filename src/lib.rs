@@ -29,6 +29,9 @@ mod support {
     pub(crate) mod codex_support;
     pub(crate) mod http;
     pub(crate) mod json;
+    #[path = "log.rs"]
+    pub(crate) mod logs;
+    pub(crate) mod port;
     pub(crate) mod scratch;
     pub(crate) mod staging;
     pub(crate) mod transcript;

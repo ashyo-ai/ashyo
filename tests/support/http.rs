@@ -2,8 +2,9 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -96,33 +97,10 @@ fn answer(stream: &mut TcpStream, answer: Answer) {
 
 type Handler = dyn Fn(&str, &str) -> Answer + Send + Sync;
 
-pub fn serve<R: Into<Answer>>(
+fn serve_as<T: Send + 'static, R: Into<Answer>>(
     handler: impl Fn(&str, &str) -> R + Send + Sync + 'static,
-) -> (u16, Receiver<(String, String)>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let (sender, requests) = mpsc::channel();
-    let handler: Arc<Handler> = Arc::new(move |path, body| handler(path, body).into());
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let sender = sender.clone();
-            let handler = Arc::clone(&handler);
-            thread::spawn(move || {
-                if let Some(Request { path, body, .. }) = read_request(&stream) {
-                    let reply = handler(&path, &body);
-                    let _ = sender.send((path, body));
-                    answer(&mut stream, reply);
-                }
-            });
-        }
-    });
-    (port, requests)
-}
-
-pub fn serve_whole<R: Into<Answer>>(
-    handler: impl Fn(&str, &str) -> R + Send + Sync + 'static,
-) -> (u16, Receiver<Request>) {
+    keep: fn(Request) -> T,
+) -> (u16, Receiver<T>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sender, requests) = mpsc::channel();
@@ -135,13 +113,81 @@ pub fn serve_whole<R: Into<Answer>>(
             thread::spawn(move || {
                 if let Some(request) = read_request(&stream) {
                     let reply = handler(&request.path, &request.body);
-                    let _ = sender.send(request);
+                    let _ = sender.send(keep(request));
                     answer(&mut stream, reply);
                 }
             });
         }
     });
     (port, requests)
+}
+
+pub fn serve<R: Into<Answer>>(
+    handler: impl Fn(&str, &str) -> R + Send + Sync + 'static,
+) -> (u16, Receiver<(String, String)>) {
+    serve_as(handler, |request| (request.path, request.body))
+}
+
+pub fn serve_whole<R: Into<Answer>>(
+    handler: impl Fn(&str, &str) -> R + Send + Sync + 'static,
+) -> (u16, Receiver<Request>) {
+    serve_as(handler, |request| request)
+}
+
+#[derive(Clone, Default)]
+pub struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    pub fn pass(&self) -> bool {
+        let (open, opened) = &*self.0;
+        let open = open.lock().unwrap();
+        let (open, _) = opened.wait_timeout_while(open, Duration::from_secs(5), |open| !*open).unwrap();
+        *open
+    }
+
+    pub fn open(&self) {
+        let (open, opened) = &*self.0;
+        *open.lock().unwrap() = true;
+        opened.notify_all();
+    }
+}
+
+pub struct Held {
+    pub port: u16,
+    gate: Gate,
+    arrivals: Receiver<String>,
+    waited_out: Arc<AtomicBool>,
+}
+
+impl Held {
+    pub fn arrived(&self) -> String {
+        self.arrivals.recv_timeout(Duration::from_secs(10)).expect("a request arrives")
+    }
+
+    pub fn holding(&self) -> bool {
+        !self.waited_out.load(Ordering::SeqCst)
+    }
+
+    pub fn release(&self) {
+        self.gate.open();
+    }
+}
+
+pub fn serve_held(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> Held {
+    let gate = Gate::default();
+    let (arrive, arrivals) = mpsc::channel();
+    let arrive = Mutex::new(arrive);
+    let waited_out = Arc::new(AtomicBool::new(false));
+    let (held, flag) = (gate.clone(), Arc::clone(&waited_out));
+    let (port, _) = serve(move |path, _| {
+        let reply = answer(path);
+        let _ = arrive.lock().unwrap().send(path.to_owned());
+        if !held.pass() {
+            flag.store(true, Ordering::SeqCst);
+        }
+        reply
+    });
+    Held { port, gate, arrivals, waited_out }
 }
 
 pub fn received<T>(requests: &Receiver<T>) -> Vec<T> {

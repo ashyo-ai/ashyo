@@ -126,40 +126,15 @@ fn on_panic(info: &PanicHookInfo, main: ThreadId, previous: &dyn Fn(&PanicHookIn
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex, Once};
 
-    use log::{Log, Metadata};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ratatui::widgets::Widget;
 
     use super::*;
-
-    static ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-    struct Capture;
-
-    impl Log for Capture {
-        fn enabled(&self, _: &Metadata) -> bool {
-            true
-        }
-
-        fn log(&self, record: &Record) {
-            let entry = format!("{} {}", record.level(), record.args());
-            ENTRIES.lock().unwrap().push(entry);
-        }
-
-        fn flush(&self) {}
-    }
-
-    fn capture_logs() {
-        static CAPTURE: Once = Once::new();
-        CAPTURE.call_once(|| {
-            log::set_logger(&Capture).unwrap();
-            log::set_max_level(LevelFilter::Trace);
-        });
-    }
+    use crate::support::logs;
 
     fn probe(name: &'static str, message: &'static str, main: bool) -> bool {
         let _hook = crate::PANIC_HOOK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -185,16 +160,15 @@ mod tests {
         previous_ran.load(Ordering::SeqCst)
     }
 
-    fn entries_naming(text: &str) -> Vec<String> {
-        let entries = ENTRIES.lock().unwrap();
-        entries.iter().filter(|e| e.contains(text)).cloned().collect()
+    fn entries_naming(mark: u64, text: &str) -> Vec<String> {
+        logs::messages_since(mark).into_iter().filter(|e| e.contains(text)).collect()
     }
 
     #[test]
     fn a_worker_panic_is_logged_and_leaves_the_terminal() {
-        capture_logs();
+        let mark = logs::mark();
         assert!(!probe("probe-worker", "a worker panicked on purpose", false));
-        let entries = entries_naming("a worker panicked on purpose");
+        let entries = entries_naming(mark, "a worker panicked on purpose");
         assert_eq!(entries.len(), 1, "{entries:?}");
         let prefix = format!("ERROR Thread probe-worker panicked at {}:", file!());
         assert!(entries[0].starts_with(&prefix), "{entries:?}");
@@ -203,9 +177,9 @@ mod tests {
 
     #[test]
     fn a_main_thread_panic_runs_the_previous_hook_unlogged() {
-        capture_logs();
+        let mark = logs::mark();
         assert!(probe("probe-main", "the main thread panicked on purpose", true));
-        assert!(entries_naming("the main thread panicked on purpose").is_empty());
+        assert!(entries_naming(mark, "the main thread panicked on purpose").is_empty());
     }
 
     #[test]

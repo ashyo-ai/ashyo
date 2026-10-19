@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn the_inspector_shows_each_generation_before_it_sends_it() {
-    let (mut app, _events) = start("inspector-toggle");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     type_text(&mut app, "/insp");
     assert_eq!(app.dock.as_ref().unwrap().rows[0].description, "Inspector: off");
@@ -13,10 +13,10 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
 
     for path in ["send", "sysgen", "swipe", "continue"] {
         let (mut app, _events) = match path {
-            "send" => start("inspector-send"),
-            "sysgen" => start("inspector-sysgen"),
-            "swipe" => start("inspector-swipe"),
-            _ => start("inspector-continue"),
+            "send" => start(),
+            "sysgen" => start(),
+            "swipe" => start(),
+            _ => start(),
         };
         let id = app.runtime.create_chat(None);
         add_user_turn(&app, &id, "Go on.");
@@ -84,7 +84,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
 
 #[test]
 fn the_itemization_cycles_its_three_views_by_tab() {
-    let (mut app, _events) = start("itemization");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_model_turn(&app, &id, "Answer.", "");
     open_chat(&mut app, &id);
@@ -180,7 +180,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
 
 #[test]
 fn the_itemization_shows_its_views_as_tabs_atop_the_window() {
-    let (mut app, _events) = start("itemization-tabs");
+    let (mut app, _events) = start();
     app.ui.color_scheme = ColorScheme::VioletMist;
     let p = palette(ColorScheme::VioletMist);
     let open = |app: &mut App, artifact: &str| {
@@ -220,7 +220,7 @@ fn the_itemization_shows_its_views_as_tabs_atop_the_window() {
 
 #[test]
 fn an_itemization_breakdown_row_right_aligns_its_count() {
-    let (mut app, _events) = start("itemization-breakdown");
+    let (mut app, _events) = start();
     let status = ItemizationStatus::Recorded;
     let prompt = Some(synthetic_prompt());
     let itemization = context::Itemization { status, prompt, moved: false };
@@ -249,7 +249,7 @@ fn an_itemization_breakdown_row_right_aligns_its_count() {
 #[test]
 fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
     const NOTE: &str = "Moved after it was generated. This is the context it was generated from, not its context now.";
-    let (mut app, _events) = start("itemization-moved");
+    let (mut app, _events) = start();
     let open = |app: &mut App, moved| {
         let status = ItemizationStatus::Recorded;
         let prompt = Some(synthetic_prompt());
@@ -269,7 +269,7 @@ fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
 
 #[test]
 fn a_drag_on_a_cluster_in_the_prompt_as_sent_takes_it_whole() {
-    let (mut app, _events) = start("itemization-cluster");
+    let (mut app, _events) = start();
     let heart = "\u{2665}\u{FE0F}";
     let mut prompt = synthetic_prompt();
     prompt.artifact = format!("a{heart}b");
@@ -286,7 +286,7 @@ fn a_drag_on_a_cluster_in_the_prompt_as_sent_takes_it_whole() {
 
 #[test]
 fn the_prompt_as_sent_selects_and_copies_exactly() {
-    let (mut app, _events) = start("itemization-copy");
+    let (mut app, _events) = start();
     app.ui.color_scheme = ColorScheme::AshyoDark;
     let selection = palette(ColorScheme::AshyoDark).selection;
     let artifact = "  Leading spaces.\n\nA line long enough to wrap across the box at its width.\nEnd.";
@@ -337,7 +337,7 @@ fn the_prompt_as_sent_selects_and_copies_exactly() {
 
 #[test]
 fn the_prompt_boxes_build_their_rows_only_when_what_they_show_changes() {
-    let (mut app, _events) = start("prompt-box-cost");
+    let (mut app, _events) = start();
     let mut prompt = synthetic_prompt();
     prompt.artifact = (0..1000).map(|i| format!("Word {i}. ")).collect();
     let fits = |app: &mut App, act: &dyn Fn(&mut App)| {

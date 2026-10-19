@@ -42,7 +42,7 @@ fn the_editor_steps_over_and_deletes_a_cluster_whole() {
 
 #[test]
 fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list() {
-    let (mut app, _events) = start("search-line");
+    let (mut app, _events) = start();
     let more: Vec<String> = (0..40).map(|n| format!(r#"{{"id":"test/more-{n}","name":"Model More {n}"}}"#)).collect();
     app.list_models = loopback_models(serve(200, MODELS.replace("\n]}", &format!(",{}]}}", more.join(",")))));
     for n in 0..40 {
@@ -184,7 +184,7 @@ fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list()
 
 #[test]
 fn a_terminal_too_small_shows_the_notice_and_holds_keys() {
-    let (mut app, _events) = start("resize");
+    let (mut app, _events) = start();
     let buffer = draw(&mut app, 23, 12);
     let shown = rows(&buffer).join(" ");
     let words: Vec<&str> = shown.split_whitespace().collect();
@@ -202,7 +202,7 @@ fn a_terminal_too_small_shows_the_notice_and_holds_keys() {
 
 #[test]
 fn the_wheel_scrolls_what_is_under_the_pointer() {
-    let (mut app, _events) = start("wheel");
+    let (mut app, _events) = start();
     for n in 0..20 {
         saved_chat(&app, &format!("Chat {n}"));
     }
@@ -257,7 +257,7 @@ fn the_wheel_scrolls_what_is_under_the_pointer() {
 
 #[test]
 fn focus_moves_by_chord_and_by_click() {
-    let (mut app, _events) = start("focus");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 2);
     assert_eq!(app.focus, Focus::Composer);
     let buffer = draw(&mut app, 80, 24);
@@ -299,7 +299,7 @@ fn focus_moves_by_chord_and_by_click() {
 
 #[test]
 fn the_dock_lists_narrows_completes_runs_and_closes() {
-    let (mut app, _events) = start("dock");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 1);
     draw(&mut app, 80, 24);
     type_text(&mut app, "/");
@@ -419,7 +419,7 @@ fn a_message_number_list_is_the_union_of_its_numbers_and_ranges() {
 
 #[test]
 fn ctrl_c_twice_quits_asks_while_streaming_or_editing_or_copies_text() {
-    let (mut app, _events) = start("quit-pair");
+    let (mut app, _events) = start();
     ctrl(&mut app, 'c');
     assert!(!app.quit, "a single press does nothing");
     advance(600);
@@ -429,7 +429,7 @@ fn ctrl_c_twice_quits_asks_while_streaming_or_editing_or_copies_text() {
     ctrl(&mut app, 'c');
     assert!(app.quit);
 
-    let (mut app, _events) = start("quit-prompt");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 1);
     set_live(&mut app, Generate::Send(String::new()));
     ctrl(&mut app, 'c');
@@ -455,7 +455,7 @@ fn ctrl_c_twice_quits_asks_while_streaming_or_editing_or_copies_text() {
     press(&mut app, &[KeyCode::Char('y')]);
     wait_until(&mut app, |app| app.quit);
 
-    let (mut app, _events) = start("quit-edit");
+    let (mut app, _events) = start();
     reply_chat(&mut app, "Answer.");
     mark(&mut app, 0);
     act(&mut app, "Edit");
@@ -468,7 +468,7 @@ fn ctrl_c_twice_quits_asks_while_streaming_or_editing_or_copies_text() {
     press(&mut app, &[KeyCode::Char('y')]);
     wait_until(&mut app, |app| app.quit);
 
-    let (mut app, _events) = start("quit-copy");
+    let (mut app, _events) = start();
     app.focus = Focus::Composer;
     type_text(&mut app, "copy me");
     ctrl(&mut app, 'a');
@@ -483,7 +483,7 @@ fn ctrl_c_twice_quits_asks_while_streaming_or_editing_or_copies_text() {
 
 #[test]
 fn a_termination_request_leaves_mid_stream_without_the_question() {
-    let (mut app, _events) = start("terminate");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 1);
     set_live(&mut app, Generate::Send(String::new()));
     app.terminate();
@@ -492,7 +492,7 @@ fn a_termination_request_leaves_mid_stream_without_the_question() {
 
 #[test]
 fn esc_closes_one_thing_a_press_in_order() {
-    let (mut app, _events) = start("esc");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 1);
     draw(&mut app, 80, 24);
     type_text(&mut app, "/tree");
@@ -569,7 +569,7 @@ fn the_mouse_is_taken_and_released_even_on_a_panic() {
 
 #[test]
 fn shutdown_closes_the_open_chat_or_reports_the_failure() {
-    let (mut app, _events) = start("quit");
+    let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let runtime = Arc::clone(&app.runtime);
     ctrl(&mut app, 'c');
@@ -578,9 +578,9 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
     drop(app);
     assert!(runtime.list_chats().iter().any(|entry| entry.meta.id == id));
     assert!(matches!(runtime.chat_view(&id), Err(Error::ChatNotLoaded)), "closed on the way out");
-    let (mut app, _events) = start("shutdown-failure");
+    let (mut app, _events) = start();
     let id = new_chat(&mut app);
-    let chats = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/shutdown-failure/chats");
+    let chats = paths().chats_dir;
     fs::remove_dir_all(&chats).unwrap();
     fs::write(&chats, "").unwrap();
     let message = app.shutdown().unwrap_err();
@@ -592,7 +592,7 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
 #[test]
 fn the_exit_message_names_a_failed_close_before_the_failed_saves() {
     let closing = Error::ClosingWhileStreaming.to_string();
-    let (mut app, _events) = start("exit-failures");
+    let (mut app, _events) = start();
     let streaming = new_chat(&mut app);
     app.runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
     new_chat(&mut app);
@@ -600,14 +600,14 @@ fn the_exit_message_names_a_failed_close_before_the_failed_saves() {
     assert!(!app.quit, "the closed chat is saved first");
     app.handle_event(StreamEvent::Flushed { failures: vec!["Could not save Tea.".to_owned()] });
     assert_eq!(app.shutdown(), Err(format!("{closing}; Could not save Tea.")));
-    let (mut app, _events) = start("exit-failures-unsaved");
+    let (mut app, _events) = start();
     let streaming = new_chat(&mut app);
     app.runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
     app.leave();
     assert!(app.quit, "no closed chat waits to be saved");
     app.runtime.with_chat(&streaming, |chat| chat.streaming = false).unwrap();
     add_user_turn(&app, &streaming, "Hello.");
-    let chats = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/exit-failures-unsaved/chats");
+    let chats = paths().chats_dir;
     fs::remove_dir_all(&chats).unwrap();
     fs::write(&chats, "").unwrap();
     let message = app.shutdown().unwrap_err();
@@ -616,7 +616,7 @@ fn the_exit_message_names_a_failed_close_before_the_failed_saves() {
 
 #[test]
 fn a_quit_names_each_chat_until_it_is_saved() {
-    let (mut app, _events) = start("quit-saving");
+    let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let empty = draw(&mut app, 80, 24);
     let y = row_of(&empty, "No messages yet.");
@@ -634,7 +634,7 @@ fn a_quit_names_each_chat_until_it_is_saved() {
 
 #[test]
 fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
-    let (mut app, _events) = start("quit-gathering");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     let (listener, _filling) = http::unanswering_listener();
     on_koboldcpp(&mut app, listener.local_addr().unwrap().port());
@@ -650,7 +650,7 @@ fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
 
 #[test]
 fn the_chat_commands_manage_the_open_and_temporary_chats() {
-    let (mut app, _events) = start("chat-commands");
+    let (mut app, _events) = start();
     for text in [
         "/rename",
         "/close",
@@ -757,7 +757,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
 
 #[test]
 fn each_chat_keeps_its_own_draft_handed_over_on_a_switch_a_pause_a_send_and_a_quit() {
-    let (mut app, _events) = start("drafts");
+    let (mut app, _events) = start();
     let draft = |app: &App, id: &str| app.runtime.with_chat(id, |chat| chat.draft.clone()).unwrap();
     let on_disk = app.runtime.create_chat(None);
     app.runtime.with_chat(&on_disk, |chat| chat.set_draft("Kept on disk.")).unwrap();
@@ -795,10 +795,10 @@ fn each_chat_keeps_its_own_draft_handed_over_on_a_switch_a_pause_a_send_and_a_qu
 
 #[test]
 fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
-    let (mut app, _events) = start("create-failure");
+    let (mut app, _events) = start();
     let shown = new_chat(&mut app);
     on_openrouter_defaults(&app);
-    chmod_auth("create-failure", 0o644);
+    chmod_auth(0o644);
     for text in ["/new", "/chat temp"] {
         command(&mut app, text);
         assert_eq!(app.chat().map(|chat| &chat.id), Some(&shown), "{text} leaves the shown chat");
@@ -814,8 +814,8 @@ fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
 
 #[test]
 fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
-    let (mut app, _events) = start("failure-classification");
-    errors_naming("");
+    let (mut app, _events) = start();
+    let mark = logfile::mark();
     ctrl(&mut app, 'p');
     assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
     let id = new_chat(&mut app);
@@ -831,7 +831,7 @@ fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
     };
     let refused = |app: &mut App, path: &str, refusal: &str| {
         assert_eq!(failure(app).as_deref(), Some(refusal), "{path}");
-        assert_eq!(errors_naming(refusal), 0, "{path}: a refusal is not logged");
+        assert_eq!(logfile::errors_since(mark, refusal).len(), 0, "{path}: a refusal is not logged");
     };
     let no_provider = "Choose a connection provider first.";
     send(&mut app);
@@ -847,7 +847,7 @@ fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
 
     let failed = |app: &mut App, path: &str, failure_text: &str| {
         assert_eq!(failure(app).as_deref(), Some(failure_text), "{path}");
-        assert_eq!(errors_naming(failure_text), 1, "{path}: a failure is logged once");
+        assert_eq!(logfile::errors_since(mark, failure_text).len(), 1, "{path}: a failure is logged once");
     };
     on_koboldcpp(&mut app, serve(500, String::new()));
     let size = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(4096))]));
@@ -871,7 +871,7 @@ fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
 
 #[test]
 fn a_quit_waits_for_the_renames_queued_for_closed_chats() {
-    let (mut app, _events) = start("quit-rewrites");
+    let (mut app, _events) = start();
     saved_chat(&app, "Tea");
     app.runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
     ctrl(&mut app, 'c');

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn the_row_budget_is_gos_at_every_size() {
-    let (mut app, _events) = start("row-budget");
+    let (mut app, _events) = start();
     let buffer = draw(&mut app, 80, 24);
     let layout = app.layout;
     assert_eq!((layout.transcript, layout.body, layout.dock, layout.status_top()), (20, 1, 0, 23));
@@ -37,7 +37,7 @@ fn the_row_budget_is_gos_at_every_size() {
 
 #[test]
 fn the_composer_edits_undoes_and_redoes_as_gos() {
-    let (mut app, _events) = start("composer-keys");
+    let (mut app, _events) = start();
     app.focus = Focus::Composer;
     type_text(&mut app, "  hi");
     let buffer = draw(&mut app, 40, 20);
@@ -69,7 +69,7 @@ fn the_composer_edits_undoes_and_redoes_as_gos() {
     }
     assert_eq!(composer(&app), " world\n\n\n", "three ways to break a line");
 
-    let (mut app, _events) = start("composer-undo");
+    let (mut app, _events) = start();
     app.focus = Focus::Composer;
     type_text(&mut app, "hello world");
     for (c, text, why) in [
@@ -114,7 +114,7 @@ fn the_composer_edits_undoes_and_redoes_as_gos() {
 
 #[test]
 fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
-    let (mut app, _events) = start("selection");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     let said = "The quick brown fox jumps over the lazy dog and keeps running far away";
     add_user_turn(&app, &id, said);
@@ -169,7 +169,7 @@ fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
 
 #[test]
 fn a_drag_beside_a_cluster_lands_on_its_edges_and_copies_it_whole() {
-    let (mut app, _events) = start("selection-cluster");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     let heart = "\u{2665}\u{FE0F}";
     add_user_turn(&app, &id, &format!("Say a{heart}b now"));
@@ -188,7 +188,7 @@ fn a_drag_beside_a_cluster_lands_on_its_edges_and_copies_it_whole() {
 
 #[test]
 fn the_status_line_reads_the_chat_model_and_context() {
-    let (mut app, _events) = start("status");
+    let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), ("User / Assistant".to_owned(), P.user));
@@ -242,7 +242,7 @@ fn the_status_line_reads_the_chat_model_and_context() {
 
 #[test]
 fn failures_show_in_the_transcript_or_else_above_the_composer() {
-    let (mut app, _events) = start("reports");
+    let (mut app, _events) = start();
     draw(&mut app, 80, 24);
     ctrl(&mut app, 'p');
     let buffer = draw(&mut app, 80, 24);
@@ -283,7 +283,7 @@ fn failures_show_in_the_transcript_or_else_above_the_composer() {
 
 #[test]
 fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
-    let (mut app, _events) = start("paste");
+    let (mut app, _events) = start();
     to_transcript(&mut app);
     app.read_clipboard = Box::new(|| Ok("from the tool".to_owned()));
     ctrl(&mut app, 'v');
@@ -335,7 +335,7 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
 
 #[test]
 fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
-    let (mut app, events) = start("streaming");
+    let (mut app, events) = start();
     let id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
     let buffer = draw(&mut app, 80, 24);
@@ -391,7 +391,7 @@ fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
 
 #[test]
 fn a_sent_reply_is_patched_in_from_its_events_alone() {
-    let (mut app, events) = start("send-events");
+    let (mut app, events) = start();
     let id = new_chat(&mut app);
     set_live(&mut app, Generate::Send("Hi.".to_owned()));
     let sent = add_user_turn(&app, &id, "Hi.");
@@ -432,7 +432,7 @@ fn a_sent_reply_is_patched_in_from_its_events_alone() {
 
 #[test]
 fn a_finished_reply_keeps_a_window_scrolled_into_its_card() {
-    let (mut app, _events) = start("finish-scrolled");
+    let (mut app, _events) = start();
     let id = new_chat(&mut app);
     set_live(&mut app, Generate::Send("Hi.".to_owned()));
     app.handle_event(turn_event!(Append, &id, add_user_turn(&app, &id, "Hi.")));
@@ -454,7 +454,7 @@ fn a_finished_reply_keeps_a_window_scrolled_into_its_card() {
 
 #[test]
 fn a_generation_s_end_notifies_the_desktop_by_the_setting_and_the_terminal_s_focus() {
-    let (mut app, _events) = start("reply-alert");
+    let (mut app, _events) = start();
     let id = new_chat(&mut app);
     app.perform(Action::RenameChat("Tea & <Cake>".to_owned()));
     let sent = Arc::new(Mutex::new(Vec::new()));
@@ -497,7 +497,7 @@ fn a_generation_s_end_notifies_the_desktop_by_the_setting_and_the_terminal_s_foc
 
 #[test]
 fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
-    let (mut app, _events) = start("swipe-events");
+    let (mut app, _events) = start();
     let id = chat_with_greetings(&mut app);
     let greetings = shown_chat(&app).turns[0].clone();
     let mut preview = greetings.clone();
@@ -528,7 +528,7 @@ fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
 
 #[test]
 fn a_continue_appends_its_deltas_to_the_shown_message() {
-    let (mut app, _events) = start("continue-events");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "Go on.");
     let continued = add_model_turn(&app, &id, "  It was late.  ", "Hmm.");
@@ -548,7 +548,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
 
 #[test]
 fn the_mark_jumps_between_messages_and_the_window_follows() {
-    let (mut app, _events) = start("mark");
+    let (mut app, _events) = start();
     let id = chat_with_turns(&mut app, 30);
     let buffer = draw(&mut app, 80, 24);
     assert!((0..app.layout.transcript).all(|y| buffer[(0, y)].symbol() != "┃"), "no mark without focus");
@@ -626,7 +626,7 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
 
 #[test]
 fn a_click_marks_its_message_and_ends_a_range() {
-    let (mut app, _events) = start("click-mark");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
     let at = |app: &mut App, text: &str| row_of(&draw(app, 80, 24), text);
     let y = at(&mut app, "message 27");
@@ -646,7 +646,7 @@ fn a_click_marks_its_message_and_ends_a_range() {
 
 #[test]
 fn shift_selects_a_range_that_every_movement_key_extends() {
-    let (mut app, _events) = start("range");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
@@ -726,7 +726,7 @@ fn shift_selects_a_range_that_every_movement_key_extends() {
 
 #[test]
 fn tab_and_delete_on_a_range_act_on_all_its_messages() {
-    let (mut app, _events) = start("range-actions");
+    let (mut app, _events) = start();
     let id = chat_with_turns(&mut app, 5);
     draw(&mut app, 80, 24);
     mark(&mut app, 1);
@@ -767,7 +767,7 @@ fn tab_and_delete_on_a_range_act_on_all_its_messages() {
 #[test]
 fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
     use super::chat::Key;
-    let (mut app, _events) = start("mark-off-screen");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
     for (after, words) in [(0, 1), (10, 1), (10, 1), (31, 400)] {
         shown_chat_mut(&mut app).note_at(after, Report::Failure("boom ".repeat(words)));
@@ -805,7 +805,7 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
 
 #[test]
 fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
-    let (mut app, _events) = start("search");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
@@ -871,7 +871,7 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
 
 #[test]
 fn the_marked_messages_actions_open_in_a_menu_and_run() {
-    let (mut app, _events) = start("actions");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "first");
     add_user_turn(&app, &id, "second");
@@ -979,7 +979,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     ctrl(&mut app, 'c');
     wait_until(&mut app, |app| app.quit);
 
-    let (mut app, _events) = start("actions-swipes");
+    let (mut app, _events) = start();
     chat_with_greetings(&mut app);
     assert_eq!(offered(&mut app), ["Disable", "Delete", "Copy", "Edit", "Itemization", "Delete swipe"]);
     assert_shows(&mut app, "‹ 1/2 ›");
@@ -1000,7 +1000,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
 
 #[test]
 fn the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
-    let (mut app, _events) = start("copy-actions");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "Run:\r\n~~~sh\nls\n~~~");
     let said = "    indented\n\n```rust\nfn main() {\n}\n```\n\n- step\n\n  ```\n\n  echo hi\n  ```\n\n```\n```";
@@ -1043,7 +1043,7 @@ fn the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
 
 #[test]
 fn the_delete_key_asks_to_delete_the_marked_turn_whole() {
-    let (mut app, _events) = start("delete-key");
+    let (mut app, _events) = start();
     chat_with_greetings(&mut app);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Delete]);
@@ -1061,7 +1061,7 @@ fn the_delete_key_asks_to_delete_the_marked_turn_whole() {
 
 #[test]
 fn the_message_menu_opens_at_the_header_inside_the_transcript() {
-    let (mut app, _events) = start("menu-place");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 2);
     to_transcript(&mut app);
     mark(&mut app, 0);
@@ -1090,7 +1090,7 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
         "capped at half the screen's width, longer labels cut"
     );
 
-    let (mut app, _events) = start("menu-flip");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
     to_transcript(&mut app);
     let closed = draw(&mut app, 80, 24);
@@ -1130,7 +1130,7 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
 
 #[test]
 fn a_message_and_its_reasoning_are_edited_in_the_card() {
-    let (mut app, _events) = start("edit-in-place");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "first");
     add_model_turn(&app, &id, "Answer.", "Hmm.");
@@ -1181,7 +1181,7 @@ fn a_message_and_its_reasoning_are_edited_in_the_card() {
 
 #[test]
 fn the_arrows_swipe_the_tail_turn_with_no_text_typed() {
-    let (mut app, _events) = start("swipe-arrows");
+    let (mut app, _events) = start();
     chat_with_greetings(&mut app);
     assert_shows(&mut app, "  Hi.");
     assert_shows(&mut app, "‹ 1/2 ›");
@@ -1206,7 +1206,7 @@ fn the_arrows_swipe_the_tail_turn_with_no_text_typed() {
 
 #[test]
 fn the_number_commands_delete_disable_and_enable_messages_by_number() {
-    let (mut app, _events) = start("by-number");
+    let (mut app, _events) = start();
     command(&mut app, "hello");
     assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty());
     let id = chat_with_turns(&mut app, 5);
@@ -1248,7 +1248,7 @@ fn the_number_commands_delete_disable_and_enable_messages_by_number() {
 
 #[test]
 fn goto_marks_a_message_by_number_and_brings_it_into_view() {
-    let (mut app, _events) = start("goto");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
     let place = |app: &App| (app.focus, shown_chat(app).marked(), shown_transcript(app).top);
@@ -1287,7 +1287,7 @@ fn goto_marks_a_message_by_number_and_brings_it_into_view() {
 
 #[test]
 fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
-    let (mut app, _events) = start("context-marker");
+    let (mut app, _events) = start();
     app.ui.show_message_timestamps = false;
     let id = app.runtime.create_chat(None);
     for n in 0..30 {
@@ -1324,7 +1324,7 @@ fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
 
 #[test]
 fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
-    let (mut app, _events) = start("never-blocks-abort");
+    let (mut app, _events) = start();
     let held = serve_held(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
@@ -1346,7 +1346,7 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
 
 #[test]
 fn a_selection_leaves_with_its_chat_while_another_opens() {
-    let (mut app, _events) = start("selection-leaves");
+    let (mut app, _events) = start();
     for chat in ["/new", "/chat temp"] {
         let other = saved_chat(&app, "Other");
         command(&mut app, chat);
@@ -1366,7 +1366,7 @@ fn a_selection_leaves_with_its_chat_while_another_opens() {
 
 #[test]
 fn a_drag_selects_nothing_once_its_start_is_gone() {
-    let (mut app, _events) = start("drag-start-gone");
+    let (mut app, _events) = start();
     let parked = app.runtime.create_chat(None);
     add_user_turn(&app, &parked, "Parked here");
     open_chat(&mut app, &parked);
@@ -1393,7 +1393,7 @@ fn a_drag_selects_nothing_once_its_start_is_gone() {
 
 #[test]
 fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
-    let (mut app, _events) = start("activity-click");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
     set_live(&mut app, Generate::Send(String::new()));
     draw(&mut app, 80, 24);
@@ -1415,7 +1415,7 @@ fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
 
 #[test]
 fn the_history_lists_each_text_once_newest_first_with_ages() {
-    let (mut app, _events) = start("history");
+    let (mut app, _events) = start();
     send_all(&mut app, &["hello", "/chat"]);
     press(&mut app, &[KeyCode::Esc]);
     send_all(&mut app, &["  hello  ", "/nope", "   "]);
@@ -1430,10 +1430,10 @@ fn the_history_lists_each_text_once_newest_first_with_ages() {
 
 #[test]
 fn a_history_failure_is_reported_once_until_a_write_succeeds() {
-    let (mut app, _events) = start("history-failure");
-    errors_naming("");
+    let (mut app, _events) = start();
+    let mark = logfile::mark();
     new_chat(&mut app);
-    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/history-failure/history.jsonl");
+    let file = paths().chats_dir.with_file_name("history.jsonl");
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
     let reports = |app: &App| shown_chat(app).notes.iter().map(|note| note.report.clone()).collect::<Vec<_>>();
@@ -1441,24 +1441,28 @@ fn a_history_failure_is_reported_once_until_a_write_succeeds() {
     let [Report::Failure(text)] = &reports(&app)[..] else { panic!("the failure is shown: {:?}", reports(&app)) };
     let text = text.clone();
     assert!(text.starts_with("input history: "), "{text}");
-    assert_eq!(errors_naming(&text), 1, "and logged");
+    assert_eq!(logfile::errors_since(mark, &text).len(), 1, "and logged");
     command(&mut app, "/inspector");
-    assert_eq!((reports(&app).len(), errors_naming(&text)), (1, 1), "a repeat is dropped");
+    assert_eq!((reports(&app).len(), logfile::errors_since(mark, &text).len()), (1, 1), "a repeat is dropped");
     fs::remove_dir(&file).unwrap();
     command(&mut app, "/inspector");
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
     command(&mut app, "/inspector");
-    assert_eq!((reports(&app).len(), errors_naming(&text)), (2, 2), "a write that succeeded clears it");
+    assert_eq!(
+        (reports(&app).len(), logfile::errors_since(mark, &text).len()),
+        (2, 2),
+        "a write that succeeded clears it"
+    );
 }
 
 #[test]
 fn a_settings_failure_in_a_parked_chat_is_noted_in_its_own_transcript() {
-    let (mut app, _events) = start("parked-refresh-failure");
+    let (mut app, _events) = start();
     let parked = new_chat(&mut app);
     on_openrouter(&mut app, "m");
     new_chat(&mut app);
-    chmod_auth("parked-refresh-failure", 0o644);
+    chmod_auth(0o644);
     app.handle_event(StreamEvent::Refreshed { chat_id: parked.clone() });
     assert!(shown_chat(&app).notes.is_empty() && app.notice.is_none(), "not in the shown chat");
     let Session { chat, .. } = app.parked.iter().find(|session| session.chat.id == parked).unwrap();
@@ -1474,12 +1478,12 @@ fn a_settings_failure_is_noted_once_in_each_chat_until_its_message_changes_or_a_
     };
     let modes = |chat: &chat::Chat| chat.notes.iter().map(|note| mode(&note.report)).collect::<Vec<_>>();
     let rename = |app: &mut App| app.perform(Action::RenameChat("Renamed".to_owned()));
-    let (mut app, _events) = start("refresh-failure");
+    let (mut app, _events) = start();
     let first = new_chat(&mut app);
     on_openrouter(&mut app, "m");
     let second = new_chat(&mut app);
     on_openrouter(&mut app, "m");
-    chmod_auth("refresh-failure", 0o644);
+    chmod_auth(0o644);
     rename(&mut app);
     rename(&mut app);
     assert_eq!(modes(shown_chat(&app)), ["0644"], "a repeat is dropped");
@@ -1487,16 +1491,16 @@ fn a_settings_failure_is_noted_once_in_each_chat_until_its_message_changes_or_a_
     open_chat(&mut app, &second);
     open_chat(&mut app, &first);
     assert_eq!(modes(shown_chat(&app)), ["0644"], "each chat notes it once, however often it is shown");
-    chmod_auth("refresh-failure", 0o640);
+    chmod_auth(0o640);
     rename(&mut app);
-    chmod_auth("refresh-failure", 0o600);
+    chmod_auth(0o600);
     rename(&mut app);
-    chmod_auth("refresh-failure", 0o640);
+    chmod_auth(0o640);
     rename(&mut app);
     assert_eq!(modes(shown_chat(&app)), ["0644", "0640", "0640"], "a new message, or a read that succeeded between");
     let notice = |app: &App| app.notice.as_ref().map(mode);
     app.perform(Action::OpenLibrary);
-    chmod_auth("refresh-failure", 0o604);
+    chmod_auth(0o604);
     rename(&mut app);
     assert_eq!(notice(&app).as_deref(), Some("0604"), "over a box, on the notice line");
     draw(&mut app, 80, 24);
@@ -1504,7 +1508,7 @@ fn a_settings_failure_is_noted_once_in_each_chat_until_its_message_changes_or_a_
     assert!(app.boxes.is_empty() && app.notice.is_none());
     assert_eq!(modes(shown_chat(&app)).len(), 3, "once drawn, it is not noted again when the box closes");
     app.perform(Action::OpenLibrary);
-    chmod_auth("refresh-failure", 0o606);
+    chmod_auth(0o606);
     app.perform(Action::Fail(Failure::refusal("Not now.")));
     assert_eq!(notice(&app).as_deref(), Some("Not now."), "the action's own failure replaced it before a draw");
     draw(&mut app, 80, 24);
@@ -1513,10 +1517,10 @@ fn a_settings_failure_is_noted_once_in_each_chat_until_its_message_changes_or_a_
     let Session { chat: parked, .. } = app.parked.iter().find(|session| session.chat.id == second).unwrap();
     assert_eq!(modes(parked), ["0644"]);
 
-    let (mut app, _events) = start("refresh-failure-unshown");
+    let (mut app, _events) = start();
     on_openrouter_defaults(&app);
     app.perform(Action::OpenSettings);
-    chmod_auth("refresh-failure-unshown", 0o644);
+    chmod_auth(0o644);
     app.refresh();
     assert_eq!(app.notice.take().as_ref().map(mode).as_deref(), Some("0644"), "with no chat shown");
     app.refresh();
@@ -1525,7 +1529,7 @@ fn a_settings_failure_is_noted_once_in_each_chat_until_its_message_changes_or_a_
 
 #[test]
 fn up_and_down_walk_the_history_from_an_empty_composer() {
-    let (mut app, _events) = start("history-walk");
+    let (mut app, _events) = start();
     press(&mut app, &[KeyCode::Up]);
     assert_eq!(composer(&app), "", "nothing to recall");
     send_all(&mut app, &["first", "second\nline", "third"]);
@@ -1561,7 +1565,7 @@ fn up_and_down_walk_the_history_from_an_empty_composer() {
 
 #[test]
 fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
-    let (mut app, _events) = start("history-dock");
+    let (mut app, _events) = start();
     alt_h(&mut app);
     assert!(app.dock.is_none(), "no entry, no dock");
     let history = app.runtime.history();
@@ -1613,7 +1617,7 @@ fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
 
 #[test]
 fn the_card_header_follows_its_switches_and_its_token_figures() {
-    let (mut app, _events) = start("card-switches");
+    let (mut app, _events) = start();
     let figures = Figures {
         content_tokens: Some(12),
         completion_tokens: 20,
@@ -1662,7 +1666,7 @@ fn the_card_header_follows_its_switches_and_its_token_figures() {
 
 #[test]
 fn the_timing_lines_are_drawn_under_the_header() {
-    let (mut app, _events) = start("card-timing");
+    let (mut app, _events) = start();
     let figures = Figures {
         content_tokens: Some(12),
         completion_tokens: 20,
@@ -1736,7 +1740,7 @@ fn the_timing_lines_are_drawn_under_the_header() {
 
 #[test]
 fn a_continue_shows_the_reply_s_counts_from_before_it_until_it_finishes() {
-    let (mut app, _events) = start("continue-counts");
+    let (mut app, _events) = start();
     let figures = Figures {
         content_tokens: Some(12),
         completion_tokens: 20,
@@ -1777,7 +1781,7 @@ fn a_continue_shows_the_reply_s_counts_from_before_it_until_it_finishes() {
 
 #[test]
 fn a_system_message_shows_its_name_and_tree_role_in_the_text_colour() {
-    let (mut app, _events) = start("system-message");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "Hello.");
     add_turn(&app, &id, |_| Message::Human(HumanMessage::system("The storm passes.".to_owned())));
@@ -1794,7 +1798,7 @@ fn a_system_message_shows_its_name_and_tree_role_in_the_text_colour() {
 #[test]
 fn the_message_commands_add_a_message_under_their_role() {
     use ashyo::chat::Role;
-    let (mut app, _events) = start("message-commands");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     open_chat(&mut app, &id);
     for (text, usage) in [("/send", "usage: /send <text>"), ("/sysgen   ", "usage: /sysgen <prompt>")] {
@@ -1832,7 +1836,7 @@ fn the_message_commands_add_a_message_under_their_role() {
 
 #[test]
 fn a_cards_text_starts_at_its_roles_column() {
-    let (mut app, events) = start("card-column");
+    let (mut app, events) = start();
     app.ui.show_message_timestamps = false;
     app.ui.reasoning_display = ashyo::config::ReasoningDisplay::AlwaysExpanded;
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
@@ -1901,7 +1905,7 @@ fn a_cards_text_starts_at_its_roles_column() {
 
 #[test]
 fn ctrl_o_toggles_the_reasoning_blocks_until_the_display_changes() {
-    let (mut app, _events) = start("card-reasoning");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     for n in 1..=3 {
         add_model_turn(&app, &id, &format!("Answer {n}."), &format!("Thought {n}."));
@@ -1944,7 +1948,7 @@ fn ctrl_o_toggles_the_reasoning_blocks_until_the_display_changes() {
 
 #[test]
 fn the_menu_folds_one_messages_reasoning_until_ctrl_o_or_the_display_changes() {
-    let (mut app, events) = start("card-reasoning-one");
+    let (mut app, events) = start();
     app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
     let id = app.runtime.create_chat(None);
     for n in 1..=3 {
@@ -2005,7 +2009,7 @@ fn the_menu_folds_one_messages_reasoning_until_ctrl_o_or_the_display_changes() {
 
 #[test]
 fn remove_reasoning_asks_then_empties_it_keeping_the_thinking_time() {
-    let (mut app, _events) = start("remove-reasoning");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_turn(&app, &id, |chat| {
         let mut message = model_message(chat, "Answer.");
@@ -2027,7 +2031,7 @@ fn remove_reasoning_asks_then_empties_it_keeping_the_thinking_time() {
 
 #[test]
 fn a_selection_holds_its_text_as_heights_above_settle() {
-    let (mut app, _events) = start("virtual-selection");
+    let (mut app, _events) = start();
     fenced_chat(&mut app, 100);
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "Turn 99 opens");
@@ -2048,7 +2052,7 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
 
 #[test]
 fn a_search_matches_message_content_never_its_card_or_reasoning() {
-    let (mut app, _events) = start("search-content");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_long_turns(&app, &id, 0..198);
     let figured = add_turn(&app, &id, |chat| {
@@ -2096,7 +2100,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
 
 #[test]
 fn a_search_renders_only_what_may_match_keeps_no_rendering_and_wraps_only_the_window() {
-    let (mut app, _events) = start("search-cost");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     let straddler = format!("Turn 50 {}hides a needle.", "word ".repeat(12));
     assert!(wrap_ranges(&straddler, 74).iter().all(|range| !straddler[range.clone()].contains("hides a needle")));
@@ -2160,7 +2164,7 @@ fn a_search_renders_only_what_may_match_keeps_no_rendering_and_wraps_only_the_wi
 #[test]
 fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
     use super::super::transcript::matches;
-    let (mut app, _events) = start("search-exact");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     let texts = [
         "- first item\n-  second  item\n\n1. one\n2) two\n\n2024. was a year",
@@ -2238,7 +2242,7 @@ fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
 
 #[test]
 fn a_continued_message_is_searched_as_it_streams_and_as_it_ends() {
-    let (mut app, _events) = start("search-continued");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "first");
     let reply = add_model_turn(&app, &id, "The tail", "");
@@ -2255,7 +2259,7 @@ fn a_continued_message_is_searched_as_it_streams_and_as_it_ends() {
 
 #[test]
 fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
-    let (mut app, _events) = start("search-estimated-tail");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     for n in 0..8 {
         add_user_turn(&app, &id, &format!("message {n}"));
@@ -2281,7 +2285,7 @@ fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
 
 #[test]
 fn n_steps_through_current_matches_after_an_edit_or_delete() {
-    let (mut app, _events) = start("search-current");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     for n in 0..5 {
         add_user_turn(&app, &id, &format!("needle {n}"));
@@ -2325,7 +2329,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
 
 #[test]
 fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_hid() {
-    let (mut app, _events) = start("search-swipe-shared");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     let first = add_user_turn(&app, &id, "first").id;
     let reply = add_model_turn(&app, &id, "other words", "").id;
@@ -2353,7 +2357,7 @@ fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_
 
 #[test]
 fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
-    let (mut app, _events) = start("search-parked-copy");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     let first = add_user_turn(&app, &id, "first").id;
     let said = add_model_turn(&app, &id, "needle here", "");
@@ -2374,7 +2378,7 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
 
 #[test]
 fn a_continue_that_fails_shows_its_message_as_the_chat_keeps_it() {
-    let (mut app, _events) = start("continue-failed-shown");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "first");
     let reply = add_model_turn(&app, &id, "It was late.  \n", "");
@@ -2390,7 +2394,7 @@ fn a_continue_that_fails_shows_its_message_as_the_chat_keeps_it() {
 
 #[test]
 fn the_marks_jumps_wrap_only_the_window_of_a_long_transcript() {
-    let (mut app, _events) = start("jump-cost");
+    let (mut app, _events) = start();
     long_chat(&mut app, 200);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
@@ -2416,7 +2420,7 @@ fn the_marks_jumps_wrap_only_the_window_of_a_long_transcript() {
 
 #[test]
 fn n_finds_matches_an_edit_added_after_an_empty_search() {
-    let (mut app, _events) = start("search-empty");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
@@ -2432,7 +2436,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
 
 #[test]
 fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
-    let (mut app, _events) = start("search-straddle");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     for n in 0..2 {
         add_user_turn(&app, &id, &format!("Turn {n} goes, {}hides a needle.", "word ".repeat(11)));
@@ -2464,7 +2468,7 @@ fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
 
 #[test]
 fn a_match_in_a_cut_line_highlights_its_ellipsis() {
-    let (mut app, _events) = start("search-cut");
+    let (mut app, _events) = start();
     reply_chat(&mut app, "```\nlet said = \"a code line far too wide, its needle cut needle\";\n```");
     draw(&mut app, 40, 30);
     to_transcript(&mut app);
@@ -2484,7 +2488,7 @@ fn an_unchanged_frame_builds_no_block_and_a_click_reads_the_kept_window() {
         BUILT_BLOCKS.with(Cell::get) - was
     };
     let frame = |app: &mut App| built(app, &|app| drop(draw(app, 100, 40)));
-    let (mut app, _events) = start("kept-window");
+    let (mut app, _events) = start();
     app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
     let mut cases = vec![(new_chat(&mut app), "No messages yet.")];
     let wide = format!("```\nlet wide = \"{}\";\n```", "w".repeat(110));
@@ -2547,7 +2551,7 @@ fn a_draft_wraps_once_per_change_and_a_message_edit_keeps_the_window() {
         draw(app, 80, 24);
         (LAID_TEXTS.with(Cell::get) - laid, BUILT_BLOCKS.with(Cell::get) - built)
     };
-    let (mut app, _events) = start("draft-wraps");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "first");
     add_model_turn(&app, &id, &"A reply that wraps. ".repeat(40), "");
@@ -2572,7 +2576,7 @@ fn a_draft_wraps_once_per_change_and_a_message_edit_keeps_the_window() {
 
 #[test]
 fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
-    let (mut app, _events) = start("arriving-above");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     for n in 1..=12 {
         let said = format!("message {n}{}", "\nline".repeat(8));
@@ -2644,7 +2648,7 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
 
 #[test]
 fn a_loading_chat_shows_its_progress_and_takes_no_change() {
-    let (mut app, _events) = start("loading-gates");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "Hello there.");
     add_model_turn(&app, &id, "Reply.", "");
@@ -2704,7 +2708,7 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
 
 #[test]
 fn a_chat_whose_other_branches_fail_closes_once_its_reply_and_edit_end() {
-    let (mut app, _events) = start("branches-failed");
+    let (mut app, _events) = start();
     let open = |app: &mut App, text: &str| {
         let id = app.runtime.create_chat(Some(text.to_owned()));
         add_model_turn(app, &id, text, "");
@@ -2755,7 +2759,7 @@ fn a_chat_whose_other_branches_fail_closes_once_its_reply_and_edit_end() {
 
 #[test]
 fn display_rules_change_what_the_transcript_shows_and_finds_within_their_depths_as_new_messages_arrive() {
-    let (mut app, _events) = start("regex-display");
+    let (mut app, _events) = start();
     let rule = json!({"global": true, "pattern": "/HP \\d+/g", "replacement": "HP ?", "mode": "display_only",
                       "min_depth": 1, "applies_to": ["your_messages", "replies", "reasoning"]});
     app.runtime.save_library_object(Kind::RegexScript, None, "Status", rule.as_object().unwrap()).unwrap();
@@ -2781,7 +2785,7 @@ fn display_rules_change_what_the_transcript_shows_and_finds_within_their_depths_
 
 #[test]
 fn a_display_rule_sizes_cards_loaded_in_batches_by_the_text_they_show() {
-    let (mut app, _events) = start("regex-display-batches");
+    let (mut app, _events) = start();
     let rule = json!({"global": true, "pattern": "/ \\[status\\][\\s\\S]*\\[\\/status\\]/", "mode": "display_only",
                       "applies_to": ["your_messages"]});
     app.runtime.save_library_object(Kind::RegexScript, None, "Status", rule.as_object().unwrap()).unwrap();

@@ -55,7 +55,7 @@ fn a_number_steps_on_its_grid_within_its_limits() {
 
 #[test]
 fn a_first_start_opens_the_connection_settings_over_the_picker() {
-    let (mut app, _events) = launch_on(runtime_with("first-run", None));
+    let (mut app, _events) = launch_on(runtime_with(None));
     assert!(matches!(app.boxes[..], [Surface::Picker(_), Surface::Board(_)]), "Settings over the picker");
     assert_eq!(settings_category(&mut app), Category::Connection);
     assert_eq!(settings(&mut app).chat_id, None, "the defaults for new chats");
@@ -71,7 +71,7 @@ fn a_first_start_opens_the_connection_settings_over_the_picker() {
 
 #[test]
 fn the_settings_box_draws_its_lists_over_the_settings_rows() {
-    let (mut app, _events) = start("settings-box");
+    let (mut app, _events) = start();
     let id = new_chat(&mut app);
     command(&mut app, "/settings");
     let (title, rows) = picker_box(&mut app);
@@ -161,7 +161,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
 
 #[test]
 fn the_settings_rows_edit_values_and_manage_presets_in_place() {
-    let (mut app, _events) = start("settings");
+    let (mut app, _events) = start();
     let refused_in_footer = |app: &mut App, reason: &str| {
         assert_eq!(refused(app).as_deref(), Some(reason), "no notice");
         let buffer = draw(app, 120, 30);
@@ -319,7 +319,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
 
 #[test]
 fn each_control_edits_its_value_in_its_row() {
-    let (mut app, _events) = start("settings-controls");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
@@ -385,7 +385,7 @@ fn each_control_edits_its_value_in_its_row() {
 
 #[test]
 fn each_sampler_group_is_its_heading_over_its_fields() {
-    let (mut app, _events) = start("settings-sampler-groups");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
@@ -401,7 +401,7 @@ fn each_sampler_group_is_its_heading_over_its_fields() {
 
 #[test]
 fn a_number_field_filters_its_keys_and_takes_no_paste() {
-    let (mut app, _events) = start("settings-numbers");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
@@ -451,7 +451,7 @@ fn a_number_field_filters_its_keys_and_takes_no_paste() {
 
 #[test]
 fn up_and_down_step_the_edited_number() {
-    let (mut app, _events) = start("settings-number-steps");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
@@ -476,7 +476,7 @@ fn up_and_down_step_the_edited_number() {
 
 #[test]
 fn the_participant_and_prompt_rows_offer_their_actions() {
-    let (mut app, _events) = start("participants");
+    let (mut app, _events) = start();
     chat_with_greetings(&mut app);
     open_settings(&mut app, Category::Participants);
     assert_eq!(value_of(&mut app, "Preset", 1).0, "Aria");
@@ -532,7 +532,7 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
 
 #[test]
 fn the_title_row_runs_the_samplers_and_connection_actions() {
-    let (mut app, events) = start("settings-actions");
+    let (mut app, events) = start();
     let warm = json!({"temperature": 0.5}).as_object().unwrap().clone();
     app.runtime.save_library_object(Kind::ChatCompletions, None, "Warm", &warm).unwrap();
     let id = new_chat(&mut app);
@@ -612,7 +612,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
 
 #[test]
 fn a_test_learning_the_context_size_keeps_its_verdict() {
-    let (mut app, _events) = start("test-learns-size");
+    let (mut app, _events) = start();
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
     let answering = Arc::new(AtomicBool::new(false));
     let asked = Arc::new(AtomicUsize::new(0));
@@ -652,7 +652,7 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
 
 #[test]
 fn the_model_and_model_provider_rows_list_in_place() {
-    let (mut app, _events) = start("settings-model-lists");
+    let (mut app, _events) = start();
     app.list_models = loopback_models(serve(200, MODELS.to_owned()));
     app.list_model_providers = Arc::new(|_, _| Ok(listed_providers()));
     new_chat(&mut app);
@@ -724,7 +724,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
 
 #[test]
 fn a_compatible_model_picker_takes_a_typed_id_and_notes_a_failed_listing() {
-    let (mut app, _events) = start("settings-typed-model");
+    let (mut app, _events) = start();
     let models = r#"{"data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner","context_length":65536}]}"#;
     let base_url = |port: u16| format!("http://127.0.0.1:{port}/v1");
     let id = new_chat(&mut app);
@@ -755,7 +755,7 @@ fn a_compatible_model_picker_takes_a_typed_id_and_notes_a_failed_listing() {
 
 #[test]
 fn a_loaded_model_row_heads_both_model_lists_and_empties_the_model() {
-    let (mut app, _events) = start("settings-loaded-model");
+    let (mut app, _events) = start();
     let port = serve(200, r#"{"data":[{"id":"first.gguf"}]}"#.to_owned());
     let id = new_chat(&mut app);
     let connection = json!({"address": "127.0.0.1", "port": port, "model": "first.gguf"});
@@ -785,7 +785,7 @@ fn a_loaded_model_row_heads_both_model_lists_and_empties_the_model() {
 
 #[test]
 fn a_switch_over_unsaved_changes_asks_in_a_popup() {
-    let (mut app, _events) = start("settings-switch");
+    let (mut app, _events) = start();
     app.runtime.save_library_object(Kind::SystemPrompt, None, "Terse", &Map::new()).unwrap();
     new_chat(&mut app);
     open_settings(&mut app, Category::Prompt);
@@ -847,7 +847,7 @@ fn a_switch_over_unsaved_changes_asks_in_a_popup() {
 
 #[test]
 fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
-    let (mut app, _events) = start("settings-defaults");
+    let (mut app, _events) = start();
     command(&mut app, "/settings");
     assert!(app.boxes.last().and_then(content::<Settings>).is_some());
     assert_eq!(settings(&mut app).chat_id, None);
@@ -871,7 +871,7 @@ fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
 
 #[test]
 fn the_lore_tab_after_participants_edits_the_lore_book_list_then_the_activation_settings() {
-    let (mut app, _events) = start("settings-lore");
+    let (mut app, _events) = start();
     for name in ["World", "Kingdoms"] {
         app.runtime.save_library_object(Kind::LoreBook, None, name, &Map::new()).unwrap();
     }
@@ -903,7 +903,7 @@ fn the_lore_tab_after_participants_edits_the_lore_book_list_then_the_activation_
 
 #[test]
 fn the_appearance_rows_edit_the_preferences_in_place() {
-    let (mut app, _events) = start("settings-appearance");
+    let (mut app, _events) = start();
     reply_chat(&mut app, "Hello.");
     command(&mut app, "/settings");
     press(&mut app, &[KeyCode::Right]);
@@ -952,7 +952,7 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
 
 #[test]
 fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
-    let (mut app, _events) = start("settings-test-row-live");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "no endpoint");
@@ -997,7 +997,7 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
 
 #[test]
 fn the_verdict_waits_out_a_probe_and_yields_only_to_a_settled_change() {
-    let (mut app, _events) = start("settings-verdict-settles");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     on_koboldcpp(&mut app, port::closed_port());
     open_settings(&mut app, Category::Connection);
@@ -1025,7 +1025,7 @@ fn the_verdict_waits_out_a_probe_and_yields_only_to_a_settled_change() {
 
 #[test]
 fn the_settings_and_library_boxes_lay_out_sections_alike() {
-    let (mut app, _events) = start("tabbed-box-sections");
+    let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)));
     app.runtime.update_chat_settings(&id, &patch).unwrap();
@@ -1050,7 +1050,7 @@ fn the_settings_and_library_boxes_lay_out_sections_alike() {
 
 #[test]
 fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
-    let (mut app, _events) = start("tab-stays-marked");
+    let (mut app, _events) = start();
     command(&mut app, "/settings");
     for (key, on_rows) in [(KeyCode::Right, true), (KeyCode::Left, false)] {
         press(&mut app, &[key]);
@@ -1074,7 +1074,7 @@ fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
 
 #[test]
 fn each_scheme_paints_its_base_text_and_selection_band() {
-    let (mut app, _events) = start("scheme-each");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "The quick brown fox");
     open_chat(&mut app, &id);
@@ -1213,7 +1213,7 @@ fn every_scheme_s_on_accent_reads_on_its_accent() {
 
 #[test]
 fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
-    let (mut app, _events) = start("scheme-preview");
+    let (mut app, _events) = start();
     reply_chat(&mut app, "A [link](https://example.com).");
     let link = |app: &App| style_of(app, "link").fg;
     assert_eq!(link(&app), Some(Color::Rgb(0x61, 0xaf, 0xef)));
@@ -1262,7 +1262,7 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
 fn the_scheme_at_start_follows_the_config() {
     let mut config = config();
     config["ui"] = json!({"color_scheme": "rose_mist"});
-    let (mut app, _events) = launch_on(runtime_with("scheme-start", config));
+    let (mut app, _events) = launch_on(runtime_with(config));
     press(&mut app, &[KeyCode::Esc]);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(base_of(&buffer), palette(ColorScheme::RoseMist).base);
@@ -1272,7 +1272,7 @@ fn the_scheme_at_start_follows_the_config() {
 
 #[test]
 fn the_account_row_manages_the_provider_s_accounts() {
-    let (mut app, _events) = start("settings-accounts");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
@@ -1328,7 +1328,7 @@ fn the_account_row_manages_the_provider_s_accounts() {
 
 #[test]
 fn an_account_the_provider_lacks_shows_an_inert_credential_row() {
-    let (mut app, _events) = start("settings-unknown-account");
+    let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let patch = settings_patch!(connection_preset: Some(Some("Local".to_owned())));
     app.runtime.update_chat_settings(&id, &patch).unwrap();
@@ -1348,7 +1348,7 @@ fn an_account_the_provider_lacks_shows_an_inert_credential_row() {
 
 #[test]
 fn the_login_row_shows_the_login_state_and_its_choices() {
-    let (mut app, _events) = start("settings-login-row");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     on_codex(&mut app, 1);
     assert_eq!(
@@ -1381,7 +1381,7 @@ fn the_login_row_shows_the_login_state_and_its_choices() {
 
 #[test]
 fn a_device_login_holds_its_notice_until_it_is_cancelled() {
-    let (mut app, _events) = start("settings-login-device");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     let issuer = device_issuer();
     on_codex(&mut app, issuer.port);
@@ -1410,7 +1410,7 @@ fn a_device_login_holds_its_notice_until_it_is_cancelled() {
 
 #[test]
 fn a_pending_login_outlives_its_box_and_shows_on_reopening() {
-    let (mut app, _events) = start("settings-login-box-closed");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     let issuer = device_issuer();
     issuer.release();
@@ -1437,7 +1437,7 @@ fn a_pending_login_outlives_its_box_and_shows_on_reopening() {
 
 #[test]
 fn logging_out_reads_logged_out_once_the_revoke_answers() {
-    let (mut app, _events) = start("settings-logout");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     let issuer = serve_held(|_| (200, "{}".to_owned()));
     on_codex(&mut app, issuer.port);
@@ -1458,7 +1458,7 @@ fn logging_out_reads_logged_out_once_the_revoke_answers() {
 
 #[test]
 fn a_login_and_a_logout_under_way_together_each_end_on_their_own() {
-    let (mut app, _events) = start("settings-login-beside-logout");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     let (release, released) = mpsc::channel::<()>();
     let released = Mutex::new(released);
@@ -1506,7 +1506,7 @@ fn a_login_and_a_logout_under_way_together_each_end_on_their_own() {
 
 #[test]
 fn only_one_login_is_pending_at_a_time() {
-    let (mut app, _events) = start("settings-login-one-at-a-time");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     let issuer = device_issuer();
     issuer.release();
@@ -1554,7 +1554,7 @@ fn only_one_login_is_pending_at_a_time() {
 
 #[test]
 fn the_context_rows_are_checkboxes_edited_in_place() {
-    let (mut app, _events) = start("context-row-checkboxes");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Prompt);
     let drawn = drawn_rows(&mut app);

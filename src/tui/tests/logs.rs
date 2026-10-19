@@ -16,7 +16,7 @@ fn highlighted_target(buffer: &Buffer, target: &str) -> bool {
 
 #[test]
 fn this_sessions_records_show_beside_their_targets_and_take_the_crates_keys() {
-    let (mut app, _events) = start("logs-session");
+    let (mut app, _events) = start();
     record(log::Level::Info, "ashyo::runtime", "Opened the chat.");
     record(log::Level::Warn, "ureq", "A slow answer.");
     app.tick();
@@ -66,7 +66,7 @@ fn this_sessions_records_show_beside_their_targets_and_take_the_crates_keys() {
 
 #[test]
 fn the_log_file_tab_reads_the_newest_lines_of_ashyo_log_each_time_it_is_shown() {
-    let (mut app, _events) = start("logs-file");
+    let (mut app, _events) = start();
     let path = app.runtime.data_dir().join(LOG_FILE);
     let mut text: Vec<u8> = (1..=10_001).flat_map(|n| format!("Line {n} of the log.\n").into_bytes()).collect();
     text.extend(b"A bad \xff byte.\n");

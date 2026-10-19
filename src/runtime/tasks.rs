@@ -50,10 +50,8 @@ fn context_gc(runtime: &Runtime) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Mutex, Once};
     use std::thread;
 
-    use log::{Level, Log, Metadata, Record};
     use rusqlite::params;
     use serde_json::json;
 
@@ -64,33 +62,9 @@ mod tests {
     use crate::runtime::{Branching, Direction, StreamEvent};
     use crate::settings_patch;
     use crate::support::bundle::{generated, turn, uuid};
+    use crate::support::logs;
     use crate::support::scratch::runtime;
     use crate::support::staging::populate;
-
-    static ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-    struct Capture;
-
-    impl Log for Capture {
-        fn enabled(&self, _: &Metadata) -> bool {
-            true
-        }
-
-        fn log(&self, record: &Record) {
-            let entry = format!("{} {}", record.level(), record.args());
-            ENTRIES.lock().unwrap().push(entry);
-        }
-
-        fn flush(&self) {}
-    }
-
-    fn capture_logs() {
-        static CAPTURE: Once = Once::new();
-        CAPTURE.call_once(|| {
-            log::set_logger(&Capture).unwrap();
-            log::set_max_level(Level::Trace.to_level_filter());
-        });
-    }
 
     fn panic_holding_lock(runtime: &Runtime) -> Result<()> {
         let _shared = runtime.lock();
@@ -103,14 +77,13 @@ mod tests {
 
     #[test]
     fn a_panicking_task_is_logged_and_the_next_still_runs() {
-        capture_logs();
+        let mark = logs::mark();
         let runtime = runtime("panicking-task");
         run_task(&runtime, &("panic-holding-lock", panic_holding_lock));
         run_task(&runtime, &("panic-with-string", panic_with_string));
         run_task(&runtime, &("context-gc", context_gc));
         assert!(runtime.lock().context_gc_last_run.is_some());
-        let entries = ENTRIES.lock().unwrap();
-        let panics: Vec<_> = entries.iter().filter(|e| e.contains("panicked")).collect();
+        let panics: Vec<_> = logs::messages_since(mark).into_iter().filter(|e| e.contains("panicked")).collect();
         assert_eq!(
             panics,
             [

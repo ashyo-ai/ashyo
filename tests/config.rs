@@ -691,9 +691,7 @@ fn connection_preset_keys_outside_the_provider_field_set_are_errors() {
 
 #[test]
 fn parse_errors_and_non_object_roots_are_reported() {
-    let dir = scratch::dir("parse");
-    fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("ashyo.json");
+    let path = scratch::made("parse").join("ashyo.json");
     fs::write(&path, "{").unwrap();
     assert!(matches!(Config::load(&path), Err(Error::Parse(_))));
     assert_eq!(error_path(json!([])).1, "config");

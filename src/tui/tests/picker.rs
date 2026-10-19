@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn a_box_has_gos_border_padding_title_and_scrollbar() {
-    let (mut app, _events) = start("box");
+    let (mut app, _events) = start();
     app.ui.color_scheme = ColorScheme::AshyoDark;
     let accent = palette(ColorScheme::AshyoDark).border_accent;
     for n in 0..20 {
@@ -62,7 +62,7 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
 
 #[test]
 fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
-    let (mut app, _events) = start("menu-tight");
+    let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 12);
     to_transcript(&mut app);
@@ -117,7 +117,7 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
 
 #[test]
 fn each_request_returns_at_once_and_answers_in_its_surface() {
-    let (mut app, _events) = start("never-blocks-picker");
+    let (mut app, _events) = start();
     let held = serve_held(|_| (200, MODELS.to_owned()));
     app.list_models = loopback_models(held.port);
     new_chat(&mut app);
@@ -141,7 +141,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
         "the rows replace it, narrowed by what was typed"
     );
 
-    let (mut app, _events) = start("never-blocks-settings-lists");
+    let (mut app, _events) = start();
     let held = serve_held(|_| (200, MODELS.to_owned()));
     app.list_models = loopback_models(held.port);
     let gate = Gate::default();
@@ -169,7 +169,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     gate.open();
     assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "Chutes · chutes", "nameless"]);
 
-    let (mut app, _events) = start("never-blocks-test");
+    let (mut app, _events) = start();
     let held = serve_held(koboldcpp_backend);
     new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
@@ -188,7 +188,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     settle(&mut app);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected");
 
-    let (mut app, _events) = start("never-blocks-inspector");
+    let (mut app, _events) = start();
     let held = serve_held(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
@@ -214,7 +214,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.boxes.is_empty() && app.live().is_some(), "enter sends once it is there");
 
-    let (mut app, _events) = start("never-blocks-branch-parked");
+    let (mut app, _events) = start();
     let id = chat_with_turns(&mut app, 3);
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "message 1")]));
     new_chat(&mut app);
@@ -223,7 +223,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     let said: Vec<&str> = (parked.turns.iter()).filter_map(|turn| Some(turn.active()?.content())).collect();
     assert_eq!((said, parked.pending.is_none()), (vec!["message 0", "message 2"], true), "a delete lands once parked");
 
-    let (mut app, _events) = start("never-blocks-open");
+    let (mut app, _events) = start();
     let held = serve_held(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
@@ -337,7 +337,7 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
         app.opening = ids.iter().map(|id| ((*id).clone(), String::new())).collect();
     };
     for (name, newest_first) in [("open-order-newest", true), ("open-order-oldest", false)] {
-        let (mut app, _events) = if newest_first { start("open-order-newest") } else { start("open-order-oldest") };
+        let (mut app, _events) = start();
         let (older, newer) = (saved_chat(&app, "Older"), saved_chat(&app, "Newer"));
         pick(&mut app, &[&older, &newer]);
         let order = if newest_first { [&newer, &older] } else { [&older, &newer] };
@@ -348,7 +348,7 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
         assert_eq!(app.parked.iter().map(|session| &session.chat.id).collect::<Vec<_>>(), [&older], "{name}");
     }
 
-    let (mut app, _events) = start("open-races");
+    let (mut app, _events) = start();
     let shown = new_chat(&mut app);
     pick(&mut app, &[&shown]);
     arrive(&mut app, &shown);
@@ -369,7 +369,7 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
 
 #[test]
 fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
-    let (mut app, events) = start("never-blocks-dropped");
+    let (mut app, events) = start();
     let held = serve_held(|_| (200, MODELS.to_owned()));
     app.list_models = loopback_models(held.port);
     let id = new_chat(&mut app);
@@ -408,7 +408,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
         "a refresh that fails is reported on its chat"
     );
 
-    let (mut app, events) = start("never-blocks-inspector-dropped");
+    let (mut app, events) = start();
     let held = serve_held(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
@@ -446,7 +446,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     let reported = failure(&mut app);
     assert!(app.boxes.is_empty() && reported.is_some(), "a failed inspection closes the inspector and is reported");
 
-    let (mut app, _events) = start("never-blocks-logout-dropped");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     let issuer = serve_held(|_| (500, String::new()));
     on_codex(&mut app, issuer.port);
@@ -463,7 +463,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
 
 #[test]
 fn a_box_popup_opens_under_its_row() {
-    let (mut app, _events) = start("box-popup");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Participants);
     select_row(&mut app, "Preset", 1);
@@ -486,7 +486,7 @@ fn a_box_popup_opens_under_its_row() {
 
 #[test]
 fn a_persona_rename_reaches_the_built_name_of_a_parked_chat() {
-    let (mut app, _events) = start("persona-rename-parked");
+    let (mut app, _events) = start();
     let persona = settings_patch!(persona: Some("Ada".to_owned()));
     for name in [None, Some("Own")] {
         let id = new_chat(&mut app);
@@ -503,7 +503,7 @@ fn a_persona_rename_reaches_the_built_name_of_a_parked_chat() {
 
 #[test]
 fn a_refresh_refreshes_the_shown_chat_and_no_parked_one() {
-    let (mut app, _events) = start("refresh-shown-only");
+    let (mut app, _events) = start();
     for _ in 0..3 {
         new_chat(&mut app);
     }
@@ -514,7 +514,7 @@ fn a_refresh_refreshes_the_shown_chat_and_no_parked_one() {
 
 #[test]
 fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
-    let (mut app, _events) = launch("picker");
+    let (mut app, _events) = launch();
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "up at start");
     let buffer = draw(&mut app, 80, 24);
     assert!(row(&buffer, 23).is_empty() && row(&buffer, 0).is_empty(), "with no chat only messages");
@@ -722,7 +722,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
 
 #[test]
 fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
-    let (mut app, _events) = start("picker-rename");
+    let (mut app, _events) = start();
     let garden = saved_chat(&app, "Garden");
     let tea = saved_chat(&app, "Tea party");
     saved_chat(&app, "Picnic");
@@ -775,7 +775,7 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
 
 #[test]
 fn ctrl_o_and_ctrl_t_sort_the_chats_below_the_rule_and_save_the_choice() {
-    let (mut app, _events) = start("picker-sort");
+    let (mut app, _events) = start();
     for name in ["beta", "Alpha", "gamma"] {
         saved_chat(&app, name);
     }
@@ -806,7 +806,7 @@ fn ctrl_o_and_ctrl_t_sort_the_chats_below_the_rule_and_save_the_choice() {
 
 #[test]
 fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
-    let (mut app, _events) = start("model-picker");
+    let (mut app, _events) = start();
     app.list_models = loopback_models(serve(200, MODELS.to_owned()));
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
@@ -866,7 +866,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
 
 #[test]
 fn every_box_keeps_one_blank_beside_its_border_and_bar() {
-    let (mut app, _events) = start("right-padding");
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(None);
     for n in 0..30 {
         add_user_turn(&app, &id, &format!("message {n} {}", "word ".repeat(40)));
@@ -916,7 +916,7 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
 
 #[test]
 fn opening_the_picker_rescans_the_chats_folder() {
-    let (mut app, _events) = start("rescan");
+    let (mut app, _events) = start();
     let kept = saved_chat(&app, "Kept");
     let gone = saved_chat(&app, "Gone");
     let path =

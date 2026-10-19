@@ -33,7 +33,7 @@ fn description(app: &App) -> String {
 #[test]
 fn an_idle_frame_wraps_no_text_in_the_text_editor() {
     use super::super::editor::LAID_TEXTS;
-    let (mut app, _events) = start("text-editor-idle");
+    let (mut app, _events) = start();
     open_description(&mut app, &"A description long enough to scroll. ".repeat(300));
     draw(&mut app, 120, 30);
     let laid = LAID_TEXTS.with(Cell::get);
@@ -43,7 +43,7 @@ fn an_idle_frame_wraps_no_text_in_the_text_editor() {
 
 #[test]
 fn a_text_area_opens_in_the_whole_box_and_ctrl_s_saves_it() {
-    let (mut app, _events) = start("text-editor");
+    let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Participants);
     select_row(&mut app, "Description", 0);
@@ -66,7 +66,7 @@ fn a_text_area_opens_in_the_whole_box_and_ctrl_s_saves_it() {
 
 #[test]
 fn a_refused_save_keeps_the_editor_open_with_the_reason_in_the_footer() {
-    let (mut app, _events) = start("text-refusal");
+    let (mut app, _events) = start();
     open_description(&mut app, "Me.");
     type_text(&mut app, " Again.");
     app.runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
@@ -81,7 +81,7 @@ fn a_refused_save_keeps_the_editor_open_with_the_reason_in_the_footer() {
 
 #[test]
 fn esc_clears_a_selection_then_closes_or_asks_over_changes() {
-    let (mut app, _events) = start("text-esc");
+    let (mut app, _events) = start();
     open_description(&mut app, "Me.");
     ctrl(&mut app, 'a');
     assert_eq!(footer(&mut app), SELECTED_KEYS);
@@ -114,7 +114,7 @@ fn esc_clears_a_selection_then_closes_or_asks_over_changes() {
 
 #[test]
 fn the_text_editor_moves_and_selects_by_line_whole_text_and_screen() {
-    let (mut app, _events) = start("text-moves");
+    let (mut app, _events) = start();
     let text: String = (0..40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
     open_description(&mut app, &text);
     draw(&mut app, 120, 30);
@@ -152,7 +152,7 @@ fn the_text_editor_moves_and_selects_by_line_whole_text_and_screen() {
 
 #[test]
 fn the_text_editor_undoes_pastes_copies_and_cuts() {
-    let (mut app, _events) = start("text-edits");
+    let (mut app, _events) = start();
     open_description(&mut app, "Me. Hi");
     type_text(&mut app, "!");
     ctrl(&mut app, 'u');
@@ -178,7 +178,7 @@ fn the_text_editor_undoes_pastes_copies_and_cuts() {
 
 #[test]
 fn the_mouse_places_selects_and_scrolls_in_the_text_editor() {
-    let (mut app, _events) = start("text-mouse");
+    let (mut app, _events) = start();
     let text: String = (0..40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
     open_description(&mut app, &text);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
@@ -201,7 +201,7 @@ fn the_mouse_places_selects_and_scrolls_in_the_text_editor() {
 
 #[test]
 fn every_text_area_opens_the_editor_under_its_name() {
-    let (mut app, _events) = start("text-fields");
+    let (mut app, _events) = start();
     app.runtime.save_library_object(Kind::TextCompletions, None, "Cold", &Map::new()).unwrap();
     new_chat(&mut app);
     let opens = |app: &mut App, label: &str, nth: usize| {
