@@ -99,6 +99,7 @@ impl Surface {
     pub fn takes_input(&self) -> bool {
         match self {
             Surface::Board(board) => board.takes_input(),
+            Surface::Picker(picker) => picker.takes_input(),
             Surface::Tree(tree) => tree.popup().is_some(),
             _ => false,
         }
@@ -188,6 +189,7 @@ impl Surface {
     pub fn refuse(&mut self, text: &str) -> bool {
         match self {
             Surface::Board(board) => board.refuse(text),
+            Surface::Picker(picker) => picker.refuse(text),
             Surface::Tree(tree) => tree.refuse(text),
             _ => false,
         }

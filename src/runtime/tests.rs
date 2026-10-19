@@ -273,6 +273,51 @@ fn a_delete_refuses_while_the_chat_saves() {
 }
 
 #[test]
+fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
+    let runtime = runtime("rename-listed");
+    runtime.save_library_object(Kind::Persona, None, "Ada", &serde_json::Map::new()).unwrap();
+    let id = runtime.create_chat(None);
+    runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
+    runtime.close_chat(&id).unwrap();
+    assert!(runtime.flush().is_empty());
+    let path = runtime.catalog_entry(&id).unwrap().path;
+    let saved = Store::new(&path).open().unwrap();
+    runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
+    let rename = |name: &str| runtime.rename_chat(&id, name);
+    runtime.lock().closed.insert(id.clone(), Chat::new(None));
+    assert!(matches!(rename("Tea"), Err(Error::ChatSaving)));
+    runtime.lock().closed.clear();
+    runtime.lock().loading.push(id.clone());
+    assert!(matches!(rename("Tea"), Err(Error::ChatOpening)));
+    runtime.lock().loading.clear();
+    assert_eq!(Store::new(&path).open().unwrap(), saved, "refused, the file is untouched");
+    assert_eq!(rename("  Tea \t time ").unwrap(), "Tea time");
+    let meta = Store::new(&path).listing().unwrap();
+    assert_eq!(meta.name.as_deref(), Some("Tea time"));
+    assert!(meta.time_modified > saved.meta.time_modified && meta.time_saved == meta.time_modified, "{meta:?}");
+    let entry = runtime.catalog_entry(&id).unwrap();
+    assert_eq!((&entry.meta, entry.display_name.as_str()), (&meta, "Tea time"));
+    assert_eq!((entry.file_size, entry.modified), catalog::stamp(&path), "stamped after the write");
+    assert!(runtime.lock().registered_chats.is_empty(), "never opened");
+    assert_eq!(runtime.lock().rewrites[0].label, "Tea time", "a queued rewrite names the chat anew");
+    {
+        let mut shared = runtime.lock();
+        shared.writing.push(id.clone());
+        shared.unswept.insert(id.clone());
+        shared.cleanups.push(id.clone());
+    }
+    assert!(runtime.flush().is_empty());
+    assert_eq!(Store::new(&path).listing().unwrap().persona, "Ada", "a rewrite waits while a rename writes");
+    assert_eq!(runtime.lock().cleanups, std::slice::from_ref(&id), "and so does a sweep");
+    runtime.lock().writing.clear();
+    assert!(runtime.flush().is_empty());
+    let meta = Store::new(&path).listing().unwrap();
+    assert_eq!((meta.persona.as_str(), meta.name.as_deref()), ("Eve", Some("Tea time")), "then keeps the name");
+    let shared = runtime.lock();
+    assert!(shared.cleanups.is_empty() && !shared.unswept.contains(&id), "swept once the rename is done");
+}
+
+#[test]
 fn a_chat_reopened_mid_fetch_records_no_provider_names() {
     let runtime: Arc<OnceLock<Runtime>> = Arc::default();
     let chat_id: Arc<OnceLock<String>> = Arc::default();

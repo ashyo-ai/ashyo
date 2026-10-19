@@ -96,6 +96,14 @@ pub fn collapse_extra_whitespace(text: &str) -> String {
     text.split(WHITESPACE).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+pub(crate) fn chat_name(name: &str) -> Result<String> {
+    let name = collapse_extra_whitespace(name);
+    if name.is_empty() {
+        return Err(Error::NameRequired);
+    }
+    Ok(name)
+}
+
 fn selection() -> Selection {
     Selection { preset: None, overrides: Default::default() }
 }
@@ -1190,11 +1198,7 @@ impl Chat {
     }
 
     pub fn rename(&mut self, name: &str) -> Result<()> {
-        let name = collapse_extra_whitespace(name);
-        if name.is_empty() {
-            return Err(Error::NameRequired);
-        }
-        self.name = Some(name);
+        self.name = Some(chat_name(name)?);
         self.mark_modified();
         Ok(())
     }

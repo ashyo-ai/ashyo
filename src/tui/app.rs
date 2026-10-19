@@ -119,6 +119,7 @@ pub enum Action {
     CreateChat(Option<String>),
     CreateTemporaryChat,
     RenameChat(String),
+    RenameListedChat(String, String),
     DeleteChat(String),
     CloseChat,
     AddMessage(Role, String),
@@ -353,6 +354,14 @@ fn unseen(seen: &mut Option<String>, failure: Option<Failure>) -> Option<Failure
     }
     *seen = text;
     failure
+}
+
+fn listed_refusal(error: runtime::Error) -> Failure {
+    match error {
+        runtime::Error::ChatSaving => Failure::refusal(super::input::SAVING),
+        runtime::Error::ChatOpening => Failure::refusal(super::input::OPENING),
+        error => error.into(),
+    }
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Failure> {
@@ -715,11 +724,20 @@ impl App {
                     chat.name = Some(renamed);
                 }
             }
+            Action::RenameListedChat(id, name) => {
+                if self.opening.iter().any(|(opening, _)| *opening == id) {
+                    return Err(Failure::refusal(super::input::OPENING));
+                }
+                let renamed = runtime.rename_chat(&id, &name).map_err(listed_refusal)?;
+                if let Some(chat) = self.open_chat_mut(&id) {
+                    chat.name = Some(renamed.clone());
+                }
+                if let Some(Surface::Picker(picker)) = self.boxes.last_mut() {
+                    picker.renamed(&renamed);
+                }
+            }
             Action::DeleteChat(id) => {
-                runtime.delete_chat(&id).map_err(|error| match error {
-                    runtime::Error::ChatSaving => Failure::refusal(super::input::SAVING),
-                    error => error.into(),
-                })?;
+                runtime.delete_chat(&id).map_err(listed_refusal)?;
                 let opening = self.opening.iter().any(|(opening, _)| *opening == id);
                 if opening || self.open_chats().any(|chat| chat.id == id) {
                     self.close(&id);

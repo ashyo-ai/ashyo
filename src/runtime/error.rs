@@ -44,6 +44,8 @@ pub enum Error {
     ClosingWhileStreaming,
     #[error("Chat is still saving.")]
     ChatSaving,
+    #[error("Chat is still opening.")]
+    ChatOpening,
     #[error("Not a transcript Ashyo can read.")]
     NotATranscript,
     #[error("No file at {}.", .0.display())]
@@ -129,6 +131,7 @@ impl Error {
             | Error::NotStreaming
             | Error::ClosingWhileStreaming
             | Error::ChatSaving
+            | Error::ChatOpening
             | Error::NotATranscript
             | Error::NoFile(_) => true,
             Error::Io { .. }

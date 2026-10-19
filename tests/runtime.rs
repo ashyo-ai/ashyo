@@ -175,7 +175,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
 }
 
 #[test]
-fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_and_a_rename() {
+fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_and_both_renames() {
     let (paths, runtime) = scratch::prepared("other-version");
     runtime.save_library_object(Kind::Persona, None, "Ada", &serde_json::Map::new()).unwrap();
     let id = runtime.create_chat(Some("Tea".to_owned()));
@@ -190,6 +190,8 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
     let exported = runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &export);
     assert!(matches!(&exported, Err(error) if error.to_string() == refused), "{exported:?}");
     assert!(!export.exists());
+    let renamed = runtime.rename_chat(&id, "Coffee");
+    assert!(matches!(&renamed, Err(error) if error.to_string() == refused), "{renamed:?}");
     runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
     let failures = runtime.flush();
     assert!(matches!(&failures[..], [failure] if failure.ends_with(&refused)), "{failures:?}");
@@ -396,10 +398,10 @@ fn operations_that_save_write_the_chat() {
     let bundle = saved(&runtime, &id);
     assert_eq!((bundle.meta.turn_count, bundle.turns.len()), (0, 7));
 
-    let error = runtime.rename_chat("zz", "Tea").unwrap_err();
+    assert!(matches!(runtime.rename_chat("zz", "Tea"), Err(Error::ChatNotFound)), "neither open nor listed");
+    let error = runtime.restart_chat("zz").unwrap_err();
     assert!(matches!(error, Error::ChatNotLoaded));
     assert_eq!(error.to_string(), "Chat not loaded.");
-    assert!(matches!(runtime.restart_chat("zz"), Err(Error::ChatNotLoaded)));
 }
 
 fn chat_of_three(runtime: &Runtime) -> String {

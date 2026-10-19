@@ -608,12 +608,12 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Esc, KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).chosen().unwrap().id, id, "past the rule");
     press(&mut app, &[KeyCode::Tab]);
-    let acts = ["Details", IMPORT, EXPORT, "Delete"].map(str::to_owned).to_vec();
+    let acts = ["Details", "Rename", IMPORT, EXPORT, "Delete"].map(str::to_owned).to_vec();
     assert_eq!(asked(&app), (None, None, acts), "tab opens a menu");
     assert_eq!(picker_box(&mut app).0, "Chats — Modified ↓", "the title reads the box's name and sort alone");
     assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the menu's keys");
     type_text(&mut app, "x");
-    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).search.text(), "", "the menu owns the keys");
     let (cursor, offset) = (picker(&mut app).cursor, picker(&mut app).offset);
     app.handle_input(Event::Mouse(MouseEvent {
@@ -718,6 +718,59 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     app.tick();
     assert_hides(&mut app, "Saving…");
     let _ = book;
+}
+
+#[test]
+fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
+    let (mut app, _events) = start("picker-rename");
+    let garden = saved_chat(&app, "Garden");
+    let tea = saved_chat(&app, "Tea party");
+    saved_chat(&app, "Picnic");
+    open_chat(&mut app, &garden);
+    new_chat(&mut app);
+    ctrl(&mut app, 's');
+    type_text(&mut app, "t");
+    press(&mut app, &[KeyCode::Down]);
+    run_act(&mut app, "Rename");
+    assert_eq!(
+        (asked(&app), field_text(&app)),
+        ((Some("Rename".to_owned()), None, vec![]), Some("Tea party".to_owned()))
+    );
+    backs_to_menu(&mut app, "Rename");
+    let modified = |app: &App| app.runtime.catalog_entry(&tea).unwrap().meta.time_modified;
+    let before = modified(&app);
+    type_text(&mut app, "  ");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(picker(&mut app).mode == Mode::Rows && modified(&app) == before, "unchanged, the field closes unwritten");
+    run_act(&mut app, "Rename");
+    erase(&mut app);
+    type_text(&mut app, " ");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(refused(&mut app).as_deref(), Some("Chat name is required."));
+    assert_eq!(field_text(&app).as_deref(), Some(" "), "the field stays open");
+    type_text(&mut app, "Iced  coffee");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(picker_rows(&mut app), ["User / Assistant", "Garden", "─", "Iced coffee", "Picnic"]);
+    let picker = picker(&mut app);
+    assert_eq!(
+        (picker.chosen().unwrap().id.as_str(), picker.mode == Mode::Rows),
+        (tea.as_str(), true),
+        "re-sorted, the highlight on it and the search it left cleared"
+    );
+    press(&mut app, &[KeyCode::Up]);
+    run_act(&mut app, "Rename");
+    erase(&mut app);
+    type_text(&mut app, "Rose garden");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(picker_rows(&mut app)[1], "Rose garden");
+    assert_eq!(app.parked[0].chat.name.as_deref(), Some("Rose garden"), "the parked chat's own name");
+    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
+    ctrl(&mut app, 's');
+    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
+    run_act(&mut app, "Rename");
+    type_text(&mut app, "s");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(popup(&app).and_then(|popup| popup.error.as_deref()), Some(OPENING));
 }
 
 #[test]

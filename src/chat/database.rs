@@ -807,6 +807,15 @@ impl Store {
         }))
     }
 
+    pub(crate) fn rename(&self, name: &str, at: Timestamp) -> Result<Meta> {
+        self.done(update(&self.path, |tx| {
+            check_version(tx, &self.path)?;
+            let at = at.as_microsecond();
+            tx.execute("UPDATE chat SET name = ?1, time_modified = ?2, time_saved = ?2", params![name, at])?;
+            Ok(read_chat(tx)?.0)
+        }))
+    }
+
     pub fn sweep(&self, id: &str) -> Result<()> {
         let swept = self.done((|| {
             let mut connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;

@@ -164,7 +164,7 @@ impl Runtime {
                 return None;
             };
             let queued = shared.rewrites.iter().any(|pending| pending.same(rewrite));
-            if !queued || shared.loading.contains(&rewrite.id) {
+            if !queued || shared.loading.contains(&rewrite.id) || shared.writing.contains(&rewrite.id) {
                 return None;
             }
             shared.writing.push(rewrite.id.clone());
@@ -218,6 +218,10 @@ impl Runtime {
                 let mut shared = self.lock();
                 if shared.streams() {
                     return index;
+                }
+                if shared.writing.contains(id) {
+                    shared.cleanups.push(id.clone());
+                    continue;
                 }
                 let loading = shared.registered_chats.get(id).is_some_and(|chat| chat.unloaded.is_some());
                 if loading || !shared.unswept.remove(id) {

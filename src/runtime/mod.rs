@@ -877,10 +877,38 @@ impl Runtime {
     }
 
     pub fn rename_chat(&self, chat_id: &str, name: &str) -> Result<String> {
-        self.change_chat(chat_id, |chat| {
-            chat.rename(name)?;
-            Ok(chat.name.clone().unwrap_or_default())
-        })
+        let name = chat::chat_name(name)?;
+        let store = {
+            let mut shared = self.lock();
+            if let Some(chat) = shared.open_chat(chat_id) {
+                chat.rename(&name)?;
+                return Ok(name);
+            }
+            if shared.closing(chat_id) {
+                return Err(Error::ChatSaving);
+            }
+            if shared.loading.iter().any(|loading| loading == chat_id) {
+                return Err(Error::ChatOpening);
+            }
+            let listed = shared.catalog.get(chat_id).map(|entry| entry.path.clone());
+            let Some(path) = listed.filter(|path| path.exists()) else {
+                return Err(Error::ChatNotFound);
+            };
+            shared.writing.push(chat_id.to_owned());
+            Store::new(path)
+        };
+        let renamed = store.rename(&name, chat::Timestamp::now());
+        let stamp = catalog::stamp(store.path());
+        let mut shared = self.lock();
+        shared.writing.retain(|writing| writing != chat_id);
+        let entry = catalog::entry_at(renamed?, store.path().to_owned(), stamp);
+        for rewrite in shared.rewrites.iter_mut().filter(|rewrite| rewrite.id == chat_id) {
+            rewrite.label.clone_from(&entry.display_name);
+        }
+        shared.catalog.insert(chat_id.to_owned(), entry);
+        drop(shared);
+        info!("Renamed chat {chat_id}");
+        Ok(name)
     }
 
     fn change_settings<R>(

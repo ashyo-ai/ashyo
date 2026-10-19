@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use ashyo::chat::collapse_extra_whitespace;
 use ashyo::config::{ChatSortBy, Ui};
 use ashyo::runtime::CatalogEntry;
 use ashyo::transcript::{Format, Include, Part};
@@ -35,6 +36,7 @@ pub enum Row<'a> {
 }
 
 const DETAILS: &str = "Details";
+const RENAME: &str = "Rename";
 pub const IMPORT: &str = "Import…";
 pub const EXPORT: &str = "Export…";
 const DELETE: &str = "Delete";
@@ -51,6 +53,7 @@ const ASCENDING: &str = "chat_sort_ascending";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Menu,
+    Rename,
     Delete,
     Format(Include),
     Include(Format, Include),
@@ -160,7 +163,7 @@ impl Picker {
 
     fn menu(&self) -> Popup {
         let saved = self.chosen().is_some_and(|entry| entry.entry.is_some());
-        let items: &[&str] = if saved { &[DETAILS, IMPORT, EXPORT, DELETE] } else { &[IMPORT] };
+        let items: &[&str] = if saved { &[DETAILS, RENAME, IMPORT, EXPORT, DELETE] } else { &[IMPORT] };
         Popup::menu(items.iter().map(|&item| item.to_owned()).collect())
     }
 
@@ -203,12 +206,37 @@ impl Picker {
     }
 
     pub fn takes_text(&self) -> bool {
-        self.mode == Mode::Rows
+        match &self.mode {
+            Mode::Rows => true,
+            Mode::Popup(popup, _) => popup.takes_text(),
+            Mode::Details(_) => false,
+        }
+    }
+
+    pub fn takes_input(&self) -> bool {
+        matches!(self.mode, Mode::Popup(_, Step::Rename))
+    }
+
+    pub fn refuse(&mut self, text: &str) -> bool {
+        let Mode::Popup(popup, Step::Rename) = &mut self.mode else {
+            return false;
+        };
+        popup.error = Some(text.to_owned());
+        true
+    }
+
+    pub fn renamed(&mut self, name: &str) {
+        self.mode = Mode::Rows;
+        if !name.to_lowercase().contains(&self.search.text().to_lowercase()) {
+            self.narrow(|picker| picker.search.clear());
+        }
     }
 
     pub fn paste(&mut self, text: &str) {
-        if self.takes_text() {
-            self.narrow(|picker| picker.search.paste(text));
+        match &mut self.mode {
+            Mode::Rows => self.narrow(|picker| picker.search.paste(text)),
+            Mode::Popup(popup, _) => popup.paste(text),
+            Mode::Details(_) => {}
         }
     }
 
@@ -238,8 +266,9 @@ impl Picker {
                 let step = *step;
                 match popup.handle_key(key) {
                     Outcome::Chose(at) => return self.chose(at, step),
+                    Outcome::Gave(text) => return self.rename(&text),
                     Outcome::Back => self.back(step),
-                    Outcome::None | Outcome::Gave(_) => {}
+                    Outcome::None => {}
                 }
                 Command::None
             }
@@ -260,6 +289,7 @@ impl Picker {
     fn back(&mut self, step: Step) {
         self.mode = match step {
             Step::Menu => Mode::Rows,
+            Step::Rename => on(self.menu(), RENAME, Step::Menu),
             Step::Delete => on(self.menu(), DELETE, Step::Menu),
             Step::Format(_) => on(self.menu(), EXPORT, Step::Menu),
             Step::Include(format, include) => formats(format, include),
@@ -273,6 +303,10 @@ impl Picker {
         match step {
             Step::Menu => match popup.items[at].as_str() {
                 DETAILS => self.mode = Mode::Details(0),
+                RENAME => {
+                    let label = self.chosen().map_or_else(String::new, |entry| entry.label.clone());
+                    self.mode = Mode::Popup(Box::new(Popup::field(RENAME, label)), Step::Rename);
+                }
                 IMPORT => return Command::Do(Action::ImportTranscript),
                 EXPORT => return Command::Do(Action::StartExport),
                 _ => {
@@ -286,7 +320,7 @@ impl Picker {
                     return Command::Do(Action::DeleteChat(entry.id.clone()));
                 }
             }
-            Step::Delete => {}
+            Step::Delete | Step::Rename => {}
             Step::Format(include) => {
                 let format = Format::ALL[at];
                 if format.parts().is_empty() {
@@ -303,6 +337,19 @@ impl Picker {
             },
         }
         Command::None
+    }
+
+    fn rename(&mut self, text: &str) -> Command {
+        let chosen = self.chosen().map(|entry| (entry.id.clone(), collapse_extra_whitespace(&entry.label)));
+        match chosen {
+            Some((id, label)) if collapse_extra_whitespace(text) != label => {
+                Command::Do(Action::RenameListedChat(id, text.to_owned()))
+            }
+            _ => {
+                self.mode = Mode::Rows;
+                Command::None
+            }
+        }
     }
 
     fn export(&self, format: Format, include: Include) -> Command {
