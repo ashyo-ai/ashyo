@@ -244,8 +244,8 @@ fn accounts_are_named_under_the_preset_name_rules() {
 
 #[test]
 fn only_the_allowed_source_files_read_the_environment() {
-    const ALLOWED: [&str; 6] =
-        ["config/mod.rs", "chat/mod.rs", "logging.rs", "tui/clipboard.rs", "tui/files.rs", "tui/mod.rs"];
+    const ALLOWED: [&str; 7] =
+        ["config/mod.rs", "chat/mod.rs", "logging.rs", "main.rs", "tui/clipboard.rs", "tui/files.rs", "tui/mod.rs"];
     const READS: [&str; 4] = ["env::var", "var_os", "std::env::", "use std::env"];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut reading = Vec::new();

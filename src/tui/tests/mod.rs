@@ -1078,6 +1078,8 @@ fn loopback_models(port: u16) -> ListModels {
     })
 }
 
+const SETTINGS: &str = concat!("Settings — ", env!("ASHYO_VERSION"));
+
 const MODELS: &str = r#"{"data":[
     {"id":"test/model-1","name":"Model One","context_length":1000000,"top_provider":{"context_length":262144}},
     {"id":"openrouter/auto","name":"Auto Router"},

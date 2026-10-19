@@ -179,7 +179,7 @@ impl Board {
 
 impl Content for Settings {
     fn name(&self, _: usize) -> Cow<'static, str> {
-        Cow::Borrowed("Settings")
+        Cow::Borrowed(concat!("Settings — ", env!("ASHYO_VERSION")))
     }
 
     fn categories(&self) -> Vec<&'static str> {

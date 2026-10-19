@@ -59,7 +59,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     let id = new_chat(&mut app);
     command(&mut app, "/settings");
     let (title, rows) = picker_box(&mut app);
-    assert_eq!(title, "Settings");
+    assert_eq!(title, SETTINGS);
     assert!(rows[0].starts_with("❯ Appearance    │  ") && rows[1].starts_with("  Connection    │"), "{rows:?}");
     let buffer = draw(&mut app, 36, 30);
     let (_, _, window) = app.box_areas();
@@ -227,7 +227,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     );
     run_act(&mut app, "Save as");
     assert_eq!(asked(&app), (Some("Save as".to_owned()), None, Vec::new()), "a name field");
-    assert_eq!((field_text(&app).as_deref(), box_title(&mut app).as_str()), (Some("Untitled"), "Settings"));
+    assert_eq!((field_text(&app).as_deref(), box_title(&mut app).as_str()), (Some("Untitled"), SETTINGS));
     assert_eq!(footer(&mut app), "enter: save, esc: back", "the field's keys");
     backs_to_menu(&mut app, "Save as");
     press(&mut app, &[KeyCode::Home]);
@@ -282,7 +282,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     run_act(&mut app, "Rename");
     assert_eq!((asked(&app).0, field_text(&app)), (Some("Rename".to_owned()), Some("Warm".to_owned())));
     type_text(&mut app, " with a much longer name");
-    assert_eq!(box_at(&mut app, 80, 24).0, "Settings", "the title row never shows the typed name");
+    assert_eq!(box_at(&mut app, 80, 24).0, SETTINGS, "the title row never shows the typed name");
     erase(&mut app);
     type_text(&mut app, "Warmer");
     press(&mut app, &[KeyCode::Enter]);

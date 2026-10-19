@@ -61,7 +61,7 @@ fn a_text_area_opens_in_the_whole_box_and_ctrl_s_saves_it() {
     assert_eq!(written(&mut app).text(), "A curious human.", "tab types nothing");
     ctrl(&mut app, 's');
     assert!(on_rows(&mut app));
-    assert_eq!(box_title(&mut app), "Settings", "the panes back");
+    assert_eq!(box_title(&mut app), SETTINGS, "the panes back");
 }
 
 #[test]
