@@ -565,7 +565,7 @@ fn reasoning_is_split_from_the_content_and_both_are_timed() {
 }
 
 #[test]
-fn a_partial_delimiter_is_flushed_when_the_stream_ends() {
+fn a_partial_delimiter_is_flushed_at_the_stream_s_end_and_nothing_splits_without_both_delimiters() {
     let runtime = staged("reasoning-flush");
     stage_instruct(&runtime, json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}));
     let (port, _requests) = koboldcpp_tokens(&["Hi <th"]);
@@ -573,12 +573,7 @@ fn a_partial_delimiter_is_flushed_when_the_stream_ends() {
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(deltas(&events), [("Hi ", ""), ("<th", "")]);
     assert_eq!(*tail_model_message(&runtime, &id).content, "Hi <th");
-}
-
-#[test]
-fn reasoning_is_not_split_without_both_delimiters() {
-    let runtime = staged("reasoning-off");
-    stage_instruct(&runtime, json!({"reasoning_prefix": "<think>"}));
+    stage_instruct(&runtime, json!({"reasoning_prefix": "<think>", "reasoning_suffix": ""}));
     let (port, _requests) = koboldcpp_tokens(&["<think>Plan."]);
     let id = brief_koboldcpp_chat(&runtime, port);
     send(&runtime, &id, "Hello there.");
@@ -1674,7 +1669,7 @@ fn a_codex_generation_ends_at_its_completed_event() {
 }
 
 #[test]
-fn a_codex_401_refreshes_the_login_and_resends_once() {
+fn a_codex_401_refreshes_the_login_and_resends_once_and_a_second_401_fails_the_generation() {
     let runtime = staged("codex-resend");
     let (issuer, refreshes) = codex_support::issuer();
     let (backend, requests) = codex_backend(|call| match call {
@@ -1692,12 +1687,6 @@ fn a_codex_401_refreshes_the_login_and_resends_once() {
     assert_eq!(refreshed, ["/oauth/token"]);
     assert_eq!(*tail_model_message(&runtime, &id).content, "Recovered.");
     assert_idle(&runtime, &id);
-}
-
-#[test]
-fn a_codex_401_after_its_resend_fails_the_generation() {
-    let runtime = staged("codex-resend-twice");
-    let (issuer, refreshes) = codex_support::issuer();
     let (backend, requests) = codex_backend(|_| rejection("Unauthorized.", 401));
     let id = logged_in_codex_chat(&runtime);
     let events = send_codex(&runtime, &id, backend, issuer);

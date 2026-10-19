@@ -27,6 +27,16 @@ fn error_path(value: Value) -> (Error, String) {
     (error, path)
 }
 
+macro_rules! refused {
+    ($variant:ident: $($file:expr => $path:literal),+ $(,)?) => {
+        for (file, expected) in [$(($file, $path)),+] {
+            let (error, path) = error_path(file);
+            assert!(matches!(error, Error::$variant { .. }), "{error}");
+            assert_eq!(path, expected);
+        }
+    };
+}
+
 fn keys(value: &Value) -> Vec<&str> {
     value.as_object().unwrap().keys().map(String::as_str).collect()
 }
@@ -447,53 +457,28 @@ fn code_owned_nodes_are_never_written() {
 
 #[test]
 fn unknown_keys_are_errors_at_every_level() {
-    let row_template = json!({
-        "name": "t",
-        "rows": [{"section": "persona", "color": "red"}]
-    });
-    let cases = [
-        (json!({"future": 1}), "config.future"),
-        (json!({"backend": {"retries": 3}}), "config.backend.retries"),
-        (json!({"ui": {"message_font_size": "large"}}), "config.ui.message_font_size"),
-        (json!({"personas": [{"name": "Ada", "description": "", "mood": "happy"}]}), "config.personas[0].mood"),
-        (json!({"instruct_templates": [{"name": "ChatML", "id": ""}]}), "config.instruct_templates[0].id"),
-        (
-            json!({"sampler_presets": {"text_completions": [
-                {"name": "tc", "temperature": 1, "top_z": 0}
-            ]}}),
-            "config.sampler_presets.text_completions[0].top_z",
-        ),
-        (json!({"context_templates": [row_template]}), "config.context_templates[0].rows[0].color"),
-        (json!({"sampler_presets": {"other": []}}), "config.sampler_presets.other"),
-        (
-            json!({"connection_presets": [kobold_preset(json!({"legacy": true}))]}),
-            "config.connection_presets[0].legacy",
-        ),
-        (json!({"defaults": {"leaf": "t"}}), "config.defaults.leaf"),
-        (
-            json!({"defaults": {"samplers": {"chat_completions": {"hidden": []}}}}),
-            "config.defaults.samplers.chat_completions.hidden",
-        ),
-        (
-            json!({"defaults": {"prompt": {"instruct_template": {"overrides": {}}}}}),
-            "config.defaults.prompt.instruct_template.overrides",
-        ),
-        (
-            json!({"defaults": {"participants": {"persona": {"overrides": {"mood": "x"}}}}}),
-            "config.defaults.participants.persona.overrides.mood",
-        ),
-        (
-            json!({"defaults": {"connection": {"overrides": {"name": "x"}}}}),
-            "config.defaults.connection.overrides.name",
-        ),
-    ];
-    for (file, expected) in cases {
-        let (error, path) = error_path(file);
-        assert!(matches!(error, Error::UnknownKey { .. }), "{error}");
-        assert_eq!(path, expected);
+    let row_template = json!({"name": "t", "rows": [{"section": "persona", "color": "red"}]});
+    refused! { UnknownKey:
+        json!({"future": 1}) => "config.future",
+        json!({"backend": {"retries": 3}}) => "config.backend.retries",
+        json!({"ui": {"message_font_size": "large"}}) => "config.ui.message_font_size",
+        json!({"personas": [{"name": "Ada", "description": "", "mood": "happy"}]}) => "config.personas[0].mood",
+        json!({"instruct_templates": [{"name": "ChatML", "id": ""}]}) => "config.instruct_templates[0].id",
+        json!({"sampler_presets": {"text_completions": [{"name": "tc", "temperature": 1, "top_z": 0}]}})
+            => "config.sampler_presets.text_completions[0].top_z",
+        json!({"context_templates": [row_template]}) => "config.context_templates[0].rows[0].color",
+        json!({"sampler_presets": {"other": []}}) => "config.sampler_presets.other",
+        json!({"connection_presets": [kobold_preset(json!({"legacy": true}))]}) => "config.connection_presets[0].legacy",
+        json!({"defaults": {"leaf": "t"}}) => "config.defaults.leaf",
+        json!({"defaults": {"samplers": {"chat_completions": {"hidden": []}}}})
+            => "config.defaults.samplers.chat_completions.hidden",
+        json!({"defaults": {"prompt": {"instruct_template": {"overrides": {}}}}})
+            => "config.defaults.prompt.instruct_template.overrides",
+        json!({"defaults": {"participants": {"persona": {"overrides": {"mood": "x"}}}}})
+            => "config.defaults.participants.persona.overrides.mood",
+        json!({"defaults": {"connection": {"overrides": {"name": "x"}}}}) => "config.defaults.connection.overrides.name",
     }
 }
-
 #[test]
 fn connection_presets_persist_only_their_provider_fields() {
     let mut config = load(json!({"connection_presets": [
@@ -547,55 +532,33 @@ fn numbers_keep_their_types() {
 
 #[test]
 fn invalid_values_name_their_path() {
-    let cases = [
-        (json!({"backend": "fast"}), "config.backend"),
-        (json!({"ui": {"color_scheme": "red"}}), "config.ui.color_scheme"),
-        (json!({"ui": {"reasoning_display": "always-expanded"}}), "config.ui.reasoning_display"),
-        (json!({"ui": {"message_timing_display": "tooltip"}}), "config.ui.message_timing_display"),
-        (json!({"ui": {"render_markdown": "yes"}}), "config.ui.render_markdown"),
-        (json!({"ui": []}), "config.ui"),
-        (json!({"sampler_globals": {"banned_tokens": [1]}}), "config.sampler_globals.banned_tokens"),
-        (json!({"connection_presets": [kobold_preset(json!({"port": 70000}))]}), "config.connection_presets[0].port"),
-        (
-            json!({"connection_presets": [kobold_preset(json!({"protocol": "text-completions"}))]}),
-            "config.connection_presets[0].protocol",
-        ),
-        (
-            json!({"connection_presets": [kobold_preset(json!({"provider": "ollama"}))]}),
-            "config.connection_presets[0].provider",
-        ),
-        (
-            json!({"sampler_presets": {"chat_completions": [
-                {"name": "cc", "logit_bias": {"42": 101}}
-            ]}}),
-            "config.sampler_presets.chat_completions[0].logit_bias",
-        ),
-        (
-            json!({"context_templates": [
-                {"name": "t", "rows": [{"section": "persona", "enabled": "yes"}]}
-            ]}),
-            "config.context_templates[0].rows[0].enabled",
-        ),
-        (json!({"personas": [{"name": 7}]}), "config.personas[0].name"),
-        (json!({"personas": {}}), "config.personas"),
-        (json!({"defaults": []}), "config.defaults"),
-        (json!({"defaults": {"connection": {"preset": "Nowhere"}}}), "config.defaults.connection.preset"),
-        (
-            json!({"defaults": {"participants": {"character": {"preset": null}}}}),
-            "config.defaults.participants.character.preset",
-        ),
-        (
-            json!({"defaults": {"samplers": {"text_completions": {"overrides": {"top_p": 2}}}}}),
-            "config.defaults.samplers.text_completions.overrides.top_p",
-        ),
-    ];
-    for (file, expected) in cases {
-        let (error, path) = error_path(file);
-        assert!(matches!(error, Error::InvalidValue { .. }), "{error}");
-        assert_eq!(path, expected);
+    refused! { InvalidValue:
+        json!({"backend": "fast"}) => "config.backend",
+        json!({"ui": {"color_scheme": "red"}}) => "config.ui.color_scheme",
+        json!({"ui": {"reasoning_display": "always-expanded"}}) => "config.ui.reasoning_display",
+        json!({"ui": {"message_timing_display": "tooltip"}}) => "config.ui.message_timing_display",
+        json!({"ui": {"render_markdown": "yes"}}) => "config.ui.render_markdown",
+        json!({"ui": []}) => "config.ui",
+        json!({"sampler_globals": {"banned_tokens": [1]}}) => "config.sampler_globals.banned_tokens",
+        json!({"connection_presets": [kobold_preset(json!({"port": 70000}))]}) => "config.connection_presets[0].port",
+        json!({"connection_presets": [kobold_preset(json!({"protocol": "text-completions"}))]})
+            => "config.connection_presets[0].protocol",
+        json!({"connection_presets": [kobold_preset(json!({"provider": "ollama"}))]})
+            => "config.connection_presets[0].provider",
+        json!({"sampler_presets": {"chat_completions": [{"name": "cc", "logit_bias": {"42": 101}}]}})
+            => "config.sampler_presets.chat_completions[0].logit_bias",
+        json!({"context_templates": [{"name": "t", "rows": [{"section": "persona", "enabled": "yes"}]}]})
+            => "config.context_templates[0].rows[0].enabled",
+        json!({"personas": [{"name": 7}]}) => "config.personas[0].name",
+        json!({"personas": {}}) => "config.personas",
+        json!({"defaults": []}) => "config.defaults",
+        json!({"defaults": {"connection": {"preset": "Nowhere"}}}) => "config.defaults.connection.preset",
+        json!({"defaults": {"participants": {"character": {"preset": null}}}})
+            => "config.defaults.participants.character.preset",
+        json!({"defaults": {"samplers": {"text_completions": {"overrides": {"top_p": 2}}}}})
+            => "config.defaults.samplers.text_completions.overrides.top_p",
     }
 }
-
 #[test]
 fn the_backend_timeouts_refuse_a_value_under_their_minimum() {
     let under = |min| Refusal::OutOfRange { min: Some(Number::Integer(min)), max: None };
@@ -624,71 +587,35 @@ fn version_other_than_zero_is_invalid() {
 
 #[test]
 fn missing_required_keys_are_errors() {
-    let cases = [
-        (json!({"personas": [{"name": "Ada"}]}), "config.personas[0].description"),
-        (json!({"system_prompts": [{"content": "Hi."}]}), "config.system_prompts[0].name"),
-        (
-            json!({"context_templates": [{"name": "t", "rows": [{"prefix": ""}]}]}),
-            "config.context_templates[0].rows[0].section",
-        ),
-        (
-            json!({"connection_presets": [{"name": "x", "provider": "koboldcpp"}]}),
-            "config.connection_presets[0].protocol",
-        ),
-    ];
-    for (file, expected) in cases {
-        let (error, path) = error_path(file);
-        assert!(matches!(error, Error::MissingKey { .. }), "{error}");
-        assert_eq!(path, expected);
+    refused! { MissingKey:
+        json!({"personas": [{"name": "Ada"}]}) => "config.personas[0].description",
+        json!({"system_prompts": [{"content": "Hi."}]}) => "config.system_prompts[0].name",
+        json!({"context_templates": [{"name": "t", "rows": [{"prefix": ""}]}]})
+            => "config.context_templates[0].rows[0].section",
+        json!({"connection_presets": [{"name": "x", "provider": "koboldcpp"}]}) => "config.connection_presets[0].protocol",
     }
 }
-
 #[test]
 fn duplicate_names_within_a_vector_are_errors() {
-    let (error, path) = error_path(json!({"system_prompts": [
-        {"name": "Mine"},
-        {"name": "Mine", "content": "Other."}
-    ]}));
-    assert!(matches!(error, Error::DuplicateName { .. }), "{error}");
-    assert_eq!(path, "config.system_prompts[1].name");
-    let (error, path) = error_path(json!({"instruct_templates": [
-        {"name": "ChatML"},
-        {"name": "ChatML", "user_prefix": "x"}
-    ]}));
-    assert!(matches!(error, Error::DuplicateName { .. }), "{error}");
-    assert_eq!(path, "config.instruct_templates[1].name");
-    let ok = json!({
-        "system_prompts": [{"name": "Same"}],
-        "personas": [{"name": "Same", "description": ""}]
-    });
+    refused! { DuplicateName:
+        json!({"system_prompts": [{"name": "Mine"}, {"name": "Mine", "content": "Other."}]})
+            => "config.system_prompts[1].name",
+        json!({"instruct_templates": [{"name": "ChatML"}, {"name": "ChatML", "user_prefix": "x"}]})
+            => "config.instruct_templates[1].name",
+    }
+    let ok = json!({"system_prompts": [{"name": "Same"}], "personas": [{"name": "Same", "description": ""}]});
     assert!(load(ok).is_ok());
 }
-
 #[test]
 fn connection_preset_keys_outside_the_provider_field_set_are_errors() {
-    let cases = [
-        (kobold_preset(json!({"model": "x"})), "config.connection_presets[0].model"),
-        (
-            kobold_preset(json!({"allow_fallback_providers": true})),
-            "config.connection_presets[0].allow_fallback_providers",
-        ),
-        (
-            json!({
-                "name": "Router",
-                "provider": "openrouter",
-                "protocol": "chat_completions",
-                "address": "localhost"
-            }),
-            "config.connection_presets[0].address",
-        ),
-    ];
-    for (preset, expected) in cases {
-        let (error, path) = error_path(json!({"connection_presets": [preset]}));
-        assert!(matches!(error, Error::UnknownKey { .. }), "{error}");
-        assert_eq!(path, expected);
+    let router = json!({"name": "Router", "provider": "openrouter", "protocol": "chat_completions", "address": "x"});
+    refused! { UnknownKey:
+        json!({"connection_presets": [kobold_preset(json!({"model": "x"}))]}) => "config.connection_presets[0].model",
+        json!({"connection_presets": [kobold_preset(json!({"allow_fallback_providers": true}))]})
+            => "config.connection_presets[0].allow_fallback_providers",
+        json!({"connection_presets": [router]}) => "config.connection_presets[0].address",
     }
 }
-
 #[test]
 fn parse_errors_and_non_object_roots_are_reported() {
     let path = scratch::made("parse").join("ashyo.json");

@@ -175,7 +175,7 @@ fn toggling_marks_the_turn_and_chat() {
 }
 
 #[test]
-fn cycling_wraps_around() {
+fn cycling_wraps_around_and_changes_nothing_without_alternates() {
     let mut chat = chat(vec![alternates(&["a", "b", "c"], 0)]);
     chat.cycle_turn_left(id("t")).unwrap();
     assert_eq!(chat.turns[0].active_message, Some(2));
@@ -188,15 +188,10 @@ fn cycling_wraps_around() {
     assert_eq!(chat.turns[0].active_message, Some(2));
     chat.cycle_turn_right(id("t")).unwrap();
     assert_eq!(chat.turns[0].active_message, Some(0));
-}
-
-#[test]
-fn cycling_a_turn_without_alternates_changes_nothing() {
-    let mut chat = chat(vec![turn("t", Vec::new(), 0)]);
+    let mut chat = self::chat(vec![turn("t", Vec::new(), 0)]);
     chat.cycle_turn_left(id("t")).unwrap();
     chat.cycle_turn_right(id("t")).unwrap();
-    assert_eq!(chat.turns[0].active_message, None);
-    assert_eq!(chat.time_modified, None);
+    assert_eq!((chat.turns[0].active_message, chat.time_modified), (None, None));
 }
 
 #[test]
@@ -284,14 +279,10 @@ fn excerpt_is_the_tail_turns_active_content_collapsed() {
 }
 
 #[test]
-fn only_a_model_message_has_a_duration() {
+fn only_a_model_message_has_a_duration_and_the_chat_s_rounds_the_active_messages_sum() {
     assert_eq!(user("a").duration(), 0.0);
     assert_eq!(model("g", 1.5, 0.25).duration(), 1.75);
     assert_eq!(generated("g", 1.5, 0.25).duration(), 1.75);
-}
-
-#[test]
-fn chat_duration_rounds_the_active_messages_sum() {
     assert_eq!(Chat::new(None).meta().duration, 0);
     let chat_with = |durations: &[f64]| {
         chat(
@@ -738,7 +729,7 @@ fn bundle() -> Bundle {
 }
 
 #[test]
-fn from_bundle_then_to_bundle_round_trips() {
+fn a_bundle_round_trips_ignoring_derived_metadata_and_selecting_defaults_for_absent_prompt_items() {
     let bundle = bundle();
     let chat = Chat::from_bundle(bundle.clone());
     assert_eq!(chat.id, "c");
@@ -746,27 +737,19 @@ fn from_bundle_then_to_bundle_round_trips() {
     assert_eq!(chat.time_modified, bundle.meta.time_modified);
     assert_eq!(chat.time_saved, bundle.meta.time_saved);
     assert_eq!(chat.to_bundle(), bundle);
-    let again = Chat::from_bundle(bundle);
+    let again = Chat::from_bundle(bundle.clone());
     assert!(again.revision() != chat.revision() && again == chat, "equal content, equal chats, whatever the revision");
-}
-
-#[test]
-fn from_bundle_ignores_the_derived_metadata() {
-    let mut bundle = bundle();
-    bundle.meta.duration = 99;
-    bundle.meta.personas.clear();
-    bundle.meta.last_message_excerpt = "stale".to_owned();
-    assert_eq!(Chat::from_bundle(bundle).to_bundle(), self::bundle());
-}
-
-#[test]
-fn from_bundle_selects_the_default_prompt_items_for_none() {
-    let mut bundle = bundle();
-    let prompt = &mut bundle.state.prompt;
+    let mut stale = bundle.clone();
+    stale.meta.duration = 99;
+    stale.meta.personas.clear();
+    stale.meta.last_message_excerpt = "stale".to_owned();
+    assert_eq!(Chat::from_bundle(stale).to_bundle(), bundle);
+    let mut unselected = bundle;
+    let prompt = &mut unselected.state.prompt;
     prompt.system_prompt.preset = None;
     prompt.context_template.preset = None;
     prompt.instruct_template.preset = None;
-    let prompt = Chat::from_bundle(bundle).state.prompt;
+    let prompt = Chat::from_bundle(unselected).state.prompt;
     assert_eq!(prompt.system_prompt.preset.as_deref(), Some("Default"));
     assert_eq!(prompt.context_template.preset.as_deref(), Some("Default"));
     assert_eq!(prompt.instruct_template.preset.as_deref(), Some("Raw role labels"));

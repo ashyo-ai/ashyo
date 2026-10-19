@@ -161,51 +161,29 @@ fn png_card_text_may_hold_base64_whitespace() {
 }
 
 #[test]
-fn a_png_without_a_card_chunk_is_an_error() {
-    let error = import_error(&png_with_text(&[("Comment", b"eyJ9")]));
-    assert!(matches!(error, Error::PngWithoutCard));
-    assert_eq!(error.to_string(), "The PNG has no embedded character card.");
-    assert!(matches!(import_error(&png_card(&[])), Error::PngWithoutCard));
-}
-
-#[test]
-fn undecodable_png_card_data_is_an_error() {
-    for text in [&b"e30"[..], b"e3=0", b"e30===", b"=e30", b"e3!0", b"/w=="] {
-        let error = import_error(&png_with_text(&[("chara", text)]));
-        assert!(matches!(error, Error::PngCardUndecodable), "{text:?}");
-        assert_eq!(error.to_string(), "The PNG character card data could not be decoded.");
-    }
-}
-
-#[test]
-fn a_body_neither_png_nor_text_is_an_error() {
-    let error = import_error(&[0xff, 0xfe, b'{', b'}']);
-    assert!(matches!(error, Error::NotCardData));
-    assert_eq!(error.to_string(), "Not a character card: expected JSON or a PNG card.");
-}
-
-#[test]
-fn a_non_object_card_is_an_error() {
-    for body in [&b"[1,2,3]"[..], b"{\"name\":", b"", b"\"Nyx\""] {
-        let error = import_error(body);
-        assert!(matches!(error, Error::CardNotObject), "{body:?}");
-        assert_eq!(error.to_string(), "Not a character card: expected a JSON object.");
-    }
-    let empty = png_with_text(&[("chara", b"")]);
-    assert!(matches!(import_error(&empty), Error::CardNotObject));
-}
-
-#[test]
-fn a_nameless_card_is_an_error() {
-    for body in [
+fn a_card_that_cannot_be_read_is_refused_naming_the_reason() {
+    let chara = |text: &[u8]| png_with_text(&[("chara", text)]);
+    let undecodable = [&b"e30"[..], b"e3=0", b"e30===", b"=e30", b"e3!0", b"/w=="].map(chara);
+    let nameless = [
         &br#"{"description":"x"}"#[..],
         br#"{"name":"  "}"#,
         br#"{"name":7}"#,
         br#"{"data":{"description":"x"},"name":"Top"}"#,
-    ] {
-        let error = import_error(body);
-        assert!(matches!(error, Error::CardWithoutName), "{body:?}");
-        assert_eq!(error.to_string(), "The character card has no name.");
+    ];
+    let cases: [(Vec<Vec<u8>>, &str); 5] = [
+        (vec![png_with_text(&[("Comment", b"eyJ9")]), png_card(&[])], "The PNG has no embedded character card."),
+        (undecodable.to_vec(), "The PNG character card data could not be decoded."),
+        (vec![vec![0xff, 0xfe, b'{', b'}']], "Not a character card: expected JSON or a PNG card."),
+        (
+            vec![b"[1,2,3]".to_vec(), b"{\"name\":".to_vec(), Vec::new(), b"\"Nyx\"".to_vec(), chara(b"")],
+            "Not a character card: expected a JSON object.",
+        ),
+        (nameless.map(<[u8]>::to_vec).to_vec(), "The character card has no name."),
+    ];
+    for (bodies, message) in cases {
+        for body in bodies {
+            assert_eq!(import_error(&body).to_string(), message, "{body:?}");
+        }
     }
 }
 

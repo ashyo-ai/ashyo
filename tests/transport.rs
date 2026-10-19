@@ -300,30 +300,21 @@ fn a_stream_hands_back_each_delta_until_done() {
 }
 
 #[test]
-fn a_stream_ends_at_the_end_of_the_body() {
-    let runtime = runtime("stream-eof");
-    let (port, _requests) = serve_whole(|_, _| http::events(vec!["data: {\"token\":\"a\"}".to_owned()]));
-    let mut contents = Vec::new();
-    runtime.run_request_stream(&request(port, 300), |delta| contents.push(delta.content.clone())).unwrap();
-    assert_eq!(contents, ["a"]);
-}
-
-#[test]
-fn a_stream_error_event_fails_the_stream() {
-    let runtime = runtime("stream-error");
-    let events = "data: {\"error\":{\"message\":\"overloaded\",\"code\":529}}\n\n";
-    let (port, _requests) = serve_whole(move |_, _| http::events(vec![events.to_owned()]));
-    let error = runtime.run_request_stream(&request(port, 300), |_| {}).unwrap_err();
-    assert_eq!(error.to_string(), "Error: overloaded (529)");
-}
-
-#[test]
-fn a_stream_event_that_is_not_json_fails_to_decode() {
-    let runtime = runtime("stream-decode");
-    let (port, _requests) = serve_whole(|_, _| http::events(vec!["data: {oops\n\n".to_owned()]));
-    let error = runtime.run_request_stream(&request(port, 300), |_| {}).unwrap_err();
-    assert!(matches!(error, Error::Decode(_)));
-    assert_eq!(Chain(&error).to_string(), "Failed to decode JSON: key must be a string at line 1 column 2");
+fn a_stream_ends_at_the_body_s_end_an_error_event_or_an_undecodable_event() {
+    let runtime = runtime("stream-ends");
+    let cases: [(&str, Result<&[&str], &str>); 3] = [
+        ("data: {\"token\":\"a\"}", Ok(&["a"])),
+        ("data: {\"error\":{\"message\":\"overloaded\",\"code\":529}}\n\n", Err("Error: overloaded (529)")),
+        ("data: {oops\n\n", Err("Failed to decode JSON: key must be a string at line 1 column 2")),
+    ];
+    for (body, expected) in cases {
+        let (port, _requests) = serve_whole(move |_, _| http::events(vec![body.to_owned()]));
+        let mut contents = Vec::new();
+        let result = runtime.run_request_stream(&request(port, 300), |delta| contents.push(delta.content.clone()));
+        let outcome = result.map(|()| contents).map_err(|error| Chain(&error).to_string());
+        let expected = expected.map(|contents| contents.iter().map(|&s| s.to_owned()).collect()).map_err(str::to_owned);
+        assert_eq!(outcome, expected, "{body}");
+    }
 }
 
 #[test]
@@ -371,7 +362,7 @@ fn a_stream_cut_off_mid_body_says_so_and_keeps_its_cause() {
 }
 
 #[test]
-fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
+fn a_stalled_stream_or_send_is_abandoned_at_the_read_timeout_marking_the_endpoint_and_logging_once() {
     let runtime = runtime("stalled");
     let events = "data: {\"token\":\"a\"}\n\n";
     let (port, _requests) =
@@ -385,11 +376,6 @@ fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
     assert!(elapsed < Duration::from_secs(10), "at the read timeout, not the hold: {elapsed:?}");
     assert_eq!(contents, ["a"]);
     assert_one_stall(&runtime, mark, port);
-}
-
-#[test]
-fn a_send_whose_read_times_out_stalls_and_logs_once() {
-    let runtime = runtime("send-stall-log");
     let (port, _requests) = serve_whole(|_, _| silence(Duration::from_secs(3)));
     let mark = logs::mark();
     let result = runtime.send_request(&request(port, 1));

@@ -182,7 +182,7 @@ fn loopback_openrouter<'a>(runtime: &'a Runtime, port: u16, connection: Value) -
 }
 
 #[test]
-fn koboldcpp_baseline_sends_and_swipes_as_its_goldens() {
+fn koboldcpp_sends_swipes_tests_the_connection_and_budgets_as_its_goldens() {
     let runtime = staged("golden-baseline");
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
@@ -191,6 +191,13 @@ fn koboldcpp_baseline_sends_and_swipes_as_its_goldens() {
     assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap().prompt, "03_kobold_text_inspect_send");
     let swipe = runtime.inspect_chat_swipe(&id, tail_turn_id(&runtime, &id)).unwrap().prompt;
     assert_inspection(&swipe, "04_kobold_text_inspect_swipe");
+    update(&runtime, &id, settings_patch!(sampler_overrides: map(json!({"temperature": 0.5}))));
+    assert_eq!(encode_connection_test(&runtime, &id), golden("15_kobold_text_connection_test"));
+    let budgeted = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
+    set_connection(&runtime, &budgeted, json!({"context_size": 4096}));
+    populate(&runtime, &budgeted, populate_standard_transcript);
+    assert_eq!(encode(&runtime, &budgeted), golden("21_kobold_text_budget_send"));
+    assert_inspection(&runtime.inspect_chat_send(&budgeted, "").unwrap().prompt, "22_kobold_text_inspect_budget");
 }
 
 #[test]
@@ -363,25 +370,6 @@ fn koboldcpp_banned_tokens_and_stop_strings_send_as_their_golden() {
 }
 
 #[test]
-fn koboldcpp_connection_test_sends_as_its_golden() {
-    let runtime = staged("golden-connection-test");
-    let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
-    let patch = settings_patch!(sampler_overrides: map(json!({"temperature": 0.5})));
-    update(&runtime, &id, patch);
-    assert_eq!(encode_connection_test(&runtime, &id), golden("15_kobold_text_connection_test"));
-}
-
-#[test]
-fn koboldcpp_budgeted_send_is_its_golden() {
-    let runtime = staged("golden-budget");
-    let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
-    set_connection(&runtime, &id, json!({"context_size": 4096}));
-    populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(encode(&runtime, &id), golden("21_kobold_text_budget_send"));
-    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap().prompt, "22_kobold_text_inspect_budget");
-}
-
-#[test]
 fn koboldcpp_eviction_counted_by_the_backend_sends_as_its_golden() {
     let runtime = staged("golden-eviction");
     let (port, _requests) = serve(|path, body| {
@@ -398,28 +386,17 @@ fn koboldcpp_eviction_counted_by_the_backend_sends_as_its_golden() {
 }
 
 #[test]
-fn openrouter_baseline_sends_and_swipes_as_its_goldens() {
+fn openrouter_sends_swipes_tests_the_connection_and_goes_without_a_system_prompt_as_its_goldens() {
     let runtime = staged("golden-openrouter-baseline");
     let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("16_openrouter_chat_baseline_send"));
     assert_eq!(encode_swipe(&runtime, &id), golden("17_openrouter_chat_baseline_swipe"));
     assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap().prompt, "18_openrouter_chat_inspect_send");
-}
-
-#[test]
-fn openrouter_empty_system_prompt_sends_as_its_golden() {
-    let runtime = staged("golden-openrouter-empty-system");
-    let id = test_model_chat(&runtime, None, json!({}));
-    populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(encode(&runtime, &id), golden("19_openrouter_chat_empty_system"));
-}
-
-#[test]
-fn openrouter_connection_test_sends_as_its_golden() {
-    let runtime = staged("golden-openrouter-connection-test");
-    let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     assert_eq!(encode_connection_test(&runtime, &id), golden("20_openrouter_chat_connection_test"));
+    let unprompted = test_model_chat(&runtime, None, json!({}));
+    populate(&runtime, &unprompted, populate_standard_transcript);
+    assert_eq!(encode(&runtime, &unprompted), golden("19_openrouter_chat_empty_system"));
 }
 
 #[test]

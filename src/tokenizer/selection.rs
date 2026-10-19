@@ -1,4 +1,4 @@
-const CANONICAL_VOCABULARIES: &[(&str, &str)] = &[
+pub const CANONICAL_VOCABULARIES: &[(&str, &str)] = &[
     ("codestral", "mistral-tekken"),
     ("command-a", "command-a"),
     ("command-r", "command-r"),

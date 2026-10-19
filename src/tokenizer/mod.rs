@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub use error::{Error, Result};
 pub use registry::Vocabularies;
-pub use selection::find_canonical_vocabulary;
+pub use selection::{CANONICAL_VOCABULARIES, find_canonical_vocabulary};
 pub use vocabulary::Vocabulary;
 
 pub fn shipped_tokenizers_dir() -> PathBuf {

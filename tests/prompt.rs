@@ -72,97 +72,43 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("raw-role-labels", "Raw role labels"),
 ];
 
-fn check_goldens(
-    templates: &[(&str, &str)],
-    case: &str,
-    system_prompt: Option<&str>,
-    setup: impl Fn(&mut Chat, &mut Config),
-    continuing: bool,
-) {
+#[test]
+fn every_template_renders_each_chat_as_its_golden() {
+    type Setup = fn(&mut Chat, &mut Config);
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], Option<&'a str>, bool, Setup);
+    let standard: Setup = |chat, _| populate_standard_transcript(chat);
+    let cases: [Case; 8] = [
+        ("baseline", TEMPLATES, Some(SYSTEM_PROMPT), false, standard),
+        ("continue", &TEMPLATES[..2], Some(SYSTEM_PROMPT), true, standard),
+        ("empty-chat", TEMPLATES, Some(SYSTEM_PROMPT), false, |_, _| {}),
+        ("empty-system", TEMPLATES, None, false, standard),
+        ("greeting-first", TEMPLATES, Some(SYSTEM_PROMPT), false, |chat, _| populate_greeting_first_transcript(chat)),
+        ("names-always", TEMPLATES, Some(SYSTEM_PROMPT), false, |chat, config| {
+            set_instruct_value(chat, config, "include_names", json!("always"));
+            populate_standard_transcript(chat);
+        }),
+        ("past-participants", TEMPLATES, Some(SYSTEM_PROMPT), false, |chat, config| {
+            set_instruct_value(chat, config, "include_names", json!("past_participants"));
+            populate_past_participant_transcript(chat);
+        }),
+        ("generation-prefix", TEMPLATES, Some(SYSTEM_PROMPT), false, |chat, _| {
+            add_user_turn(chat, "Only one message.");
+        }),
+    ];
     let mut mismatches = Vec::new();
-    for &(stem, name) in templates {
-        let mut config = config();
-        let mut chat = chat(&mut config, koboldcpp::KEY, system_prompt);
-        select_instruct_template(&mut chat, &mut config, name);
-        setup(&mut chat, &mut config);
-        let golden_name = format!("instruct/{stem}.{case}");
-        if render(&chat, &config, continuing) != golden(&golden_name) {
-            mismatches.push(golden_name);
+    for (case, templates, system_prompt, continuing, setup) in cases {
+        for &(stem, name) in templates {
+            let mut config = config();
+            let mut chat = chat(&mut config, koboldcpp::KEY, system_prompt);
+            select_instruct_template(&mut chat, &mut config, name);
+            setup(&mut chat, &mut config);
+            let golden_name = format!("instruct/{stem}.{case}");
+            if render(&chat, &config, continuing) != golden(&golden_name) {
+                mismatches.push(golden_name);
+            }
         }
     }
     assert!(mismatches.is_empty(), "mismatched goldens: {mismatches:?}");
-}
-
-#[test]
-fn baseline_renders_every_template_as_its_golden() {
-    check_goldens(TEMPLATES, "baseline", Some(SYSTEM_PROMPT), |chat, _| populate_standard_transcript(chat), false);
-}
-
-#[test]
-fn continuing_leaves_the_last_message_open_without_a_generation_prefix() {
-    check_goldens(&TEMPLATES[..2], "continue", Some(SYSTEM_PROMPT), |chat, _| populate_standard_transcript(chat), true);
-}
-
-#[test]
-fn an_empty_chat_renders_the_story_string_and_prefix() {
-    check_goldens(TEMPLATES, "empty-chat", Some(SYSTEM_PROMPT), |_, _| {}, false);
-}
-
-#[test]
-fn an_empty_system_prompt_renders_no_story_string() {
-    check_goldens(TEMPLATES, "empty-system", None, |chat, _| populate_standard_transcript(chat), false);
-}
-
-#[test]
-fn a_greeting_first_chat_opens_with_the_filler_message() {
-    check_goldens(
-        TEMPLATES,
-        "greeting-first",
-        Some(SYSTEM_PROMPT),
-        |chat, _| populate_greeting_first_transcript(chat),
-        false,
-    );
-}
-
-#[test]
-fn names_always_prefixes_every_speaker_and_the_generation() {
-    check_goldens(
-        TEMPLATES,
-        "names-always",
-        Some(SYSTEM_PROMPT),
-        |chat, config| {
-            set_instruct_value(chat, config, "include_names", json!("always"));
-            populate_standard_transcript(chat);
-        },
-        false,
-    );
-}
-
-#[test]
-fn past_participants_prefix_only_messages_from_other_participants() {
-    check_goldens(
-        TEMPLATES,
-        "past-participants",
-        Some(SYSTEM_PROMPT),
-        |chat, config| {
-            set_instruct_value(chat, config, "include_names", json!("past_participants"));
-            populate_past_participant_transcript(chat);
-        },
-        false,
-    );
-}
-
-#[test]
-fn a_single_user_message_is_followed_by_the_generation_prefix() {
-    check_goldens(
-        TEMPLATES,
-        "generation-prefix",
-        Some(SYSTEM_PROMPT),
-        |chat, _| {
-            add_user_turn(chat, "Only one message.");
-        },
-        false,
-    );
 }
 
 #[test]

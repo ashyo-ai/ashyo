@@ -105,46 +105,36 @@ fn each_kind_has_its_category_origin_and_eviction() {
 }
 
 #[test]
-fn a_chat_message_header_shows_its_turn_ordinal_and_participant() {
+fn an_item_s_header_names_its_turn_participant_label_or_placement() {
     let mut config = config(json!([{"section": "system_prompt"}]));
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     add_user_turn(&mut chat, "Hello.");
-    let turn = tail_turn_id(&chat);
-    let item = item_with(CandidateKind::ChatMessage, Some("Alice"), Some(&turn.to_string()));
-    assert_eq!(item.presentation(Numbers::Live(Some(&chat), None)).header, "Turn 1 · Alice");
-    assert_eq!(item.presentation(Numbers::Live(None, None)).header, "Turn · Alice");
-}
-
-#[test]
-fn an_example_message_header_shows_its_participant() {
-    let named = item_with(CandidateKind::CharacterExampleMessages, Some("User"), None);
-    let anonymous = item(CandidateKind::CharacterExampleMessages);
-    assert_eq!(named.header(Numbers::Live(None, None)), "Character · Example Messages · User");
-    assert_eq!(anonymous.header(Numbers::Live(None, None)), "Character · Example Messages");
-}
-
-#[test]
-fn a_lore_item_header_shows_its_entry_label() {
-    let lore = |label: &str| Lore { entry: 0, label: label.to_owned(), merge_position: 0 };
-    let named = Candidate { lore: Some(lore("Dragons")), ..item(CandidateKind::LoreLate) };
-    let unlabelled = Candidate { lore: Some(lore("")), ..item(CandidateKind::LoreEarly) };
-    assert_eq!(named.header(Numbers::Live(None, None)), "Lore (late) · Dragons");
-    assert_eq!(unlabelled.header(Numbers::Live(None, None)), "Lore (early)");
+    let turn = tail_turn_id(&chat).to_string();
+    let message = item_with(CandidateKind::ChatMessage, Some("Alice"), Some(&turn));
+    assert_eq!(message.presentation(Numbers::Live(Some(&chat), None)).header, "Turn 1 · Alice");
+    let lore = |label: &str| Some(Lore { entry: 0, label: label.to_owned(), merge_position: 0 });
+    let named = Candidate { lore: lore("Dragons"), ..item(CandidateKind::LoreLate) };
+    let cases = [
+        (message, "Turn · Alice"),
+        (item_with(CandidateKind::CharacterExampleMessages, Some("User"), None), "Character · Example Messages · User"),
+        (item(CandidateKind::CharacterExampleMessages), "Character · Example Messages"),
+        (named.clone(), "Lore (late) · Dragons"),
+        (Candidate { lore: lore(""), ..item(CandidateKind::LoreEarly) }, "Lore (early)"),
+        (Candidate { placement: Placement::Depth(4), ..named.clone() }, "Lore (late) · Depth 4 · System · Dragons"),
+        (
+            Candidate { placement: Placement::AfterHistory, role: Role::User, ..item(CandidateKind::LoreLate) },
+            "Lore (late) · After history",
+        ),
+    ];
+    for (candidate, header) in &cases {
+        assert_eq!(candidate.header(Numbers::Live(None, None)), *header);
+    }
     assert_eq!(Origin::LoreBook.label(), "Lore book");
     let item =
         |candidate: Candidate| Item { presentation: candidate.presentation(Numbers::Live(None, None)), candidate };
     let booked = Candidate { source_id: Some("World".to_owned()), ..named };
     assert_eq!(item(booked).origin(), "Lore book “World”", "the detail line names the book");
     assert_eq!(item(self::item(CandidateKind::SystemPrompt)).origin(), "Context Template");
-}
-
-#[test]
-fn an_inserted_item_header_names_its_placement() {
-    let lore = Some(Lore { entry: 0, label: "Dragons".to_owned(), merge_position: 0 });
-    let deep = Candidate { placement: Placement::Depth(4), lore, ..item(CandidateKind::LoreLate) };
-    let last = Candidate { placement: Placement::AfterHistory, role: Role::User, ..item(CandidateKind::LoreLate) };
-    assert_eq!(deep.header(Numbers::Live(None, None)), "Lore (late) · Depth 4 · System · Dragons");
-    assert_eq!(last.header(Numbers::Live(None, None)), "Lore (late) · After history");
 }
 
 #[test]
@@ -587,7 +577,7 @@ fn continuing_drops_the_generation_prefix() {
 }
 
 #[test]
-fn a_row_item_is_priced_as_its_row_renders_it() {
+fn a_row_item_is_priced_as_its_row_renders_it_and_costs_nothing_without_a_row() {
     let mut config = config(json!([
         {"section": "system_prompt"},
         {"section": "persona", "prefix": "About {{user}}: "}
@@ -598,14 +588,9 @@ fn a_row_item_is_priced_as_its_row_renders_it() {
     let weight = |text| estimate_token_weight(measure_token_weight(text));
     assert_eq!(candidates[0].estimate, weight("Be brief.\n"));
     assert_eq!(candidates[1].estimate, weight("About User: A curious human."));
-}
-
-#[test]
-fn a_row_item_no_row_renders_costs_nothing() {
-    let mut config = config(json!([{"section": "persona"}]));
-    let chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
-    let snapshot = estimated(&chat, &config, &NoCounts);
-    let system = &snapshot.plan.candidates[0];
+    let mut config = chats::config(json!([{"section": "persona"}]));
+    let chat = chats::chat(&mut config, koboldcpp::KEY, Some("Be brief."));
+    let system = &estimated(&chat, &config, &NoCounts).plan.candidates[0];
     assert_eq!(system.kind, CandidateKind::SystemPrompt);
     assert_eq!(system.estimate, Estimate::estimated(0, Method::ByteClasses));
 }
@@ -774,7 +759,11 @@ fn the_overview_totals_each_category_and_counts_injections() {
 }
 
 #[test]
-fn a_fit_solves_two_distinct_counts() {
+fn a_fit_needs_two_distinct_counts_and_solves_them() {
+    let mut calibration = Calibration::default();
+    calibration.record_envelope_sample("m", "p", 3, 25);
+    calibration.record_envelope_sample("m", "p", 3, 25);
+    assert_eq!(calibration.select_envelope_fit("m", &[], 3), None);
     let mut calibration = Calibration::default();
     calibration.record_envelope_sample("m", "p", 2, 20);
     calibration.record_envelope_sample("m", "p", 5, 35);
@@ -782,14 +771,6 @@ fn a_fit_solves_two_distinct_counts() {
     assert_eq!(fit.envelope, Ratio::from(5));
     assert_eq!(fit.fixed, Ratio::from(10));
     assert_eq!(fit.residual, Ratio::from(0));
-}
-
-#[test]
-fn a_fit_requires_two_distinct_counts() {
-    let mut calibration = Calibration::default();
-    calibration.record_envelope_sample("m", "p", 3, 25);
-    calibration.record_envelope_sample("m", "p", 3, 25);
-    assert_eq!(calibration.select_envelope_fit("m", &[], 3), None);
 }
 
 #[test]
@@ -1289,27 +1270,22 @@ fn a_denser_count_evicts_more_than_the_estimate() {
 }
 
 #[test]
-fn passes_are_zero_on_the_estimate_path() {
+fn passes_are_zero_on_the_estimate_path_and_when_the_count_fails() {
     let (config, mut chat) = long_openrouter_chat();
     set_context_size(&mut chat, &config, 32768);
     let snapshot = plan(&chat, &config, &NoCounts);
-    assert_eq!(snapshot.preflight_passes, 0);
-    assert_eq!(snapshot_count(&snapshot), None);
+    assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (0, None));
     assert!(snapshot.plan.rejected.is_empty());
-}
-
-#[test]
-fn passes_are_zero_when_the_count_fails() {
     let (config, chat) = long_chat(baseline_config(), 6, Some(1200));
     let snapshot = plan(&chat, &config, &NoCounts);
-    assert_eq!(snapshot.preflight_passes, 0);
-    assert_eq!(snapshot_count(&snapshot), None);
+    assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (0, None));
     assert!(!snapshot.plan.rejected.is_empty());
 }
 
 #[test]
-fn the_floor_refuses_when_the_pinned_set_cannot_fit() {
+fn the_floor_refuses_when_the_pinned_set_cannot_fit_but_not_on_the_estimate_path() {
     let (config, chat) = long_chat(baseline_config(), 6, Some(1100));
+    assert_eq!(plan_failure_message(&chat, &config, &NoCounts), "<no error>");
     let message = plan_failure_message(&chat, &config, &prompt_count(900));
     assert_eq!(
         message,
@@ -1320,25 +1296,13 @@ fn the_floor_refuses_when_the_pinned_set_cannot_fit() {
 }
 
 #[test]
-fn a_tokenizer_count_does_not_refuse_inside_the_margin() {
+fn a_tokenizer_count_refuses_past_the_window_and_not_inside_the_margin() {
     let (config, mut chat) = long_openrouter_chat();
     set_budget(&mut chat, &config, 1100, Kind::ChatCompletions, 512);
     assert_eq!(plan_failure_message(&chat, &config, &tokenizer_count(500)), "<no error>");
-}
-
-#[test]
-fn a_tokenizer_count_refuses_past_the_window() {
-    let (config, mut chat) = long_openrouter_chat();
-    set_budget(&mut chat, &config, 1100, Kind::ChatCompletions, 512);
     let message = plan_failure_message(&chat, &config, &tokenizer_count(600));
     assert!(message.contains("does not fit the context budget"));
     assert!(message.contains("600 tokens against the 588 that fit"));
-}
-
-#[test]
-fn the_floor_does_not_refuse_on_the_estimate_path() {
-    let (config, chat) = long_chat(baseline_config(), 6, Some(1100));
-    assert_eq!(plan_failure_message(&chat, &config, &NoCounts), "<no error>");
 }
 
 #[test]

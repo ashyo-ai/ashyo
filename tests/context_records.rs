@@ -564,25 +564,17 @@ fn gc_crash_uninterpretable_record_aborts_blob_gc() {
 }
 
 #[test]
-fn gc_malformed_ranges_abort_blob_gc() {
-    let (store, config, mut chat) = scratch_chat("gc-malformed-ranges", Some("You are a stern archivist."));
+fn gc_scrubs_blobs_only_under_a_well_formed_version_zero_record() {
+    let (store, config, mut chat) = scratch_chat("gc-malformed", Some("You are a stern archivist."));
     let first = exchange(&store, &config, &mut chat, "One.", "Two.");
     let orphan = orphan_text(&store, &mut chat, "Unreferenced.");
-    write_record(&store, first, "{\"version\":0,\"items\":[[1]]}");
-    sweep(&store, &mut chat);
-    assert!(text(&store, &orphan).is_some());
-    assert_eq!(log_seqs(&store), [1, 2]);
-    assert_eq!(record_ids(&store), [first]);
-}
-
-#[test]
-fn gc_only_version_zero_is_understood() {
-    let (store, config, mut chat) = scratch_chat("gc-version", Some("You are a stern archivist."));
-    let first = exchange(&store, &config, &mut chat, "One.", "Two.");
-    let orphan = orphan_text(&store, &mut chat, "Unreferenced.");
-    write_record(&store, first, "{\"version\":1,\"items\":[[1,2]]}");
-    sweep(&store, &mut chat);
-    assert!(text(&store, &orphan).is_some());
+    for data in ["{\"version\":0,\"items\":[[1]]}", "{\"version\":1,\"items\":[[1,2]]}"] {
+        write_record(&store, first, data);
+        sweep(&store, &mut chat);
+        assert!(text(&store, &orphan).is_some(), "{data}");
+        assert_eq!(log_seqs(&store), [1, 2], "{data}");
+        assert_eq!(record_ids(&store), [first], "{data}");
+    }
     write_record(&store, first, "{\"version\":0,\"items\":[[1,2]]}");
     sweep(&store, &mut chat);
     assert_eq!(text(&store, &orphan), None);
@@ -880,7 +872,7 @@ fn a_held_snapshot_leaves_with_its_replaced_message() {
 }
 
 #[test]
-fn itemization_reads_back_a_chat_completions_record() {
+fn a_chat_completions_record_reads_back_freezing_no_instruct_values_and_ignoring_instruct_edits() {
     let store = scratch::store("itemization-chat-completions");
     let mut config = config();
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
@@ -895,14 +887,6 @@ fn itemization_reads_back_a_chat_completions_record() {
     assert_eq!(inputs.instruct_template, None);
     assert_eq!(artifact(&prompt), request_prompt(&snapshot));
     assert_eq!(contents(&prompt), ["Answer in one sentence.", "What is the tallest mountain?"]);
-}
-
-#[test]
-fn a_chat_completions_record_freezes_no_instruct_values() {
-    let store = scratch::store("itemization-no-instruct-values");
-    let mut config = config();
-    let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
-    let message = exchange(&store, &config, &mut chat, "What is the tallest mountain?", "Mount Everest.");
     let record = read_record(&store, message);
     let blob = text(&store, record["inputs_hash"].as_str().unwrap()).unwrap();
     let inputs: Value = serde_json::from_str(&blob).unwrap();
@@ -911,22 +895,14 @@ fn a_chat_completions_record_freezes_no_instruct_values() {
     assert_eq!(inputs["squash_system_messages"], true);
     assert_eq!(inputs["prompt_post_processing"], "none");
     assert_eq!(inputs["instruct_template_name"], Value::Null);
-}
-
-#[test]
-fn chat_completions_inputs_are_immune_to_instruct_template_edits() {
-    let store = scratch::store("itemization-template-edits");
-    let mut config = config();
-    let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
-    let first = exchange(&store, &config, &mut chat, "What is the tallest mountain?", "Mount Everest.");
     add_user_turn(&mut chat, "And the deepest ocean trench?");
     stage_instruct(&mut config, json!({"assistant_prefix": "### Reply:\n"}));
     let second = generate(&store, &config, &mut chat, "The Mariana Trench.");
-    assert_eq!(read_record(&store, second)["inputs_hash"], read_record(&store, first)["inputs_hash"]);
+    assert_eq!(read_record(&store, second)["inputs_hash"], record["inputs_hash"]);
 }
 
 #[test]
-fn an_item_log_entry_writes_its_provenance() {
+fn an_item_log_entry_writes_its_provenance_which_reads_back_labelled() {
     let (store, config, mut chat) = storyteller("record-provenance");
     let message = exchange(&store, &config, &mut chat, "Hello there.", "Well met, traveler.");
     let provenances: Vec<String> =
@@ -938,61 +914,38 @@ fn an_item_log_entry_writes_its_provenance() {
             r#"{"collector":"transcript","trigger":{"kind":"always"}}"#,
         ]
     );
-}
-
-#[test]
-fn an_item_log_entrys_provenance_reads_back() {
-    let (store, config, mut chat) = storyteller("record-provenance-read-back");
-    let message = exchange(&store, &config, &mut chat, "Hello there.", "Well met, traveler.");
     let items = recorded(&store, &chat, message).items;
     assert_eq!(items.len(), 2);
-    for item in &items {
-        assert_eq!(item.candidate.provenance.trigger, Trigger::Always);
-    }
-}
-
-#[test]
-fn an_entry_missing_a_provenance_field_does_not_read_back() {
-    for key in ["collector", "trigger"] {
-        let (store, config, mut chat) = storyteller(&format!("record-provenance-missing-{key}"));
-        let message = exchange(&store, &config, &mut chat, "Hello there.", "Well met, traveler.");
-        rewrite_item_log(&store, |entry| {
-            if entry["provenance"]["collector"] == "transcript" {
-                entry["provenance"].as_object_mut().unwrap().shift_remove(key);
-            }
-        });
-        let itemization = itemize(&store, &chat, message);
-        assert_eq!(itemization.status, ItemizationStatus::Recorded, "{key}");
-        let collectors: Vec<Collector> =
-            itemization.prompt.unwrap().items.iter().map(|item| item.candidate.provenance.collector).collect();
-        assert_eq!(collectors, [Collector::SystemPrompt], "{key}");
-    }
-}
-
-#[test]
-fn an_entry_with_an_unknown_trigger_does_not_read_back() {
-    let (store, config, mut chat) = storyteller("record-provenance-unknown-trigger");
-    let message = exchange(&store, &config, &mut chat, "Hello there.", "Well met, traveler.");
-    rewrite_item_log(&store, |entry| {
-        if entry["provenance"]["collector"] == "transcript" {
-            entry["provenance"]["trigger"] = json!({"kind": "keyword"});
-        }
-    });
-    assert_eq!(itemized(&store, &chat, message).items.len(), 1);
-}
-
-#[test]
-fn provenance_labels_its_collector_and_trigger() {
-    let (store, config, mut chat) = storyteller("itemization-provenance");
-    let message = exchange(&store, &config, &mut chat, "Hello there.", "Well met, traveler.");
-    let items = recorded(&store, &chat, message).items;
     let system = &items[0].candidate.provenance;
     let transcript = &items[1].candidate.provenance;
     assert_eq!(*system, Provenance::new(Collector::SystemPrompt));
-    assert_eq!(system.collector.label(), "System prompt");
-    assert_eq!(system.trigger.label(), "Always included");
-    assert_eq!(transcript.collector, Collector::Transcript);
+    assert_eq!((system.collector.label(), system.trigger.label().as_str()), ("System prompt", "Always included"));
+    assert_eq!((transcript.collector, &transcript.trigger), (Collector::Transcript, &Trigger::Always));
     assert_eq!(transcript.collector.label(), "Chat history");
+}
+
+#[test]
+fn an_entry_whose_provenance_is_incomplete_or_unknown_does_not_read_back() {
+    type Rewrite = fn(&mut Value);
+    let cases: [(&str, Rewrite); 3] = [
+        ("missing-collector", |provenance| drop(provenance.as_object_mut().unwrap().shift_remove("collector"))),
+        ("missing-trigger", |provenance| drop(provenance.as_object_mut().unwrap().shift_remove("trigger"))),
+        ("unknown-trigger", |provenance| provenance["trigger"] = json!({"kind": "keyword"})),
+    ];
+    for (name, rewrite) in cases {
+        let (store, config, mut chat) = storyteller(&format!("record-provenance-{name}"));
+        let message = exchange(&store, &config, &mut chat, "Hello there.", "Well met, traveler.");
+        rewrite_item_log(&store, |entry| {
+            if entry["provenance"]["collector"] == "transcript" {
+                rewrite(&mut entry["provenance"]);
+            }
+        });
+        let itemization = itemize(&store, &chat, message);
+        assert_eq!(itemization.status, ItemizationStatus::Recorded, "{name}");
+        let collectors: Vec<Collector> =
+            itemization.prompt.unwrap().items.iter().map(|item| item.candidate.provenance.collector).collect();
+        assert_eq!(collectors, [Collector::SystemPrompt], "{name}");
+    }
 }
 
 #[test]

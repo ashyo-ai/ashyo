@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use ashyo::runtime::{Paths, Runtime};
 use ashyo::tokenizer::{
-    Error, Vocabularies, find_canonical_vocabulary, resolve_tokenizer_file, shipped_tokenizers_dir,
+    CANONICAL_VOCABULARIES, Error, Vocabularies, find_canonical_vocabulary, resolve_tokenizer_file,
+    shipped_tokenizers_dir,
 };
 
 use crate::scratch;
@@ -50,27 +51,7 @@ fn the_canonical_table_maps_generations_to_vocabularies() {
 
 #[test]
 fn every_canonical_vocabulary_is_shipped() {
-    let names = [
-        "codestral",
-        "command-a",
-        "command-r",
-        "deepseek-3",
-        "gemini-1",
-        "gemma-3",
-        "glm-4",
-        "glm-5",
-        "gpt-oss",
-        "kimi-k2",
-        "llama-1",
-        "llama-3",
-        "llama-4",
-        "mistral-7b",
-        "nerdstash-1",
-        "nerdstash-2",
-        "qwen-1.5",
-        "qwen-3.5",
-    ];
-    let mut vocabularies: Vec<_> = names.iter().map(|name| find_canonical_vocabulary(name).unwrap()).collect();
+    let mut vocabularies: Vec<&str> = CANONICAL_VOCABULARIES.iter().map(|&(_, vocabulary)| vocabulary).collect();
     vocabularies.sort_unstable();
     vocabularies.dedup();
     assert_eq!(vocabularies.len(), 18);

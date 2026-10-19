@@ -115,7 +115,7 @@ fn connection_fields_agree_between_a_chat_and_the_library() {
 }
 
 #[test]
-fn model_quantizations_offer_the_vocabulary() {
+fn connection_fields_offer_the_quantizations_and_type_the_port() {
     let (_, runtime) = seeded("quantizations", &config_value());
     let id = chat(&runtime, "Router");
     let settings = runtime.chat_settings(&id).unwrap();
@@ -125,13 +125,8 @@ fn model_quantizations_offer_the_vocabulary() {
     assert!(options.iter().all(|option| option.value == option.name));
     assert_eq!(&find(&settings.connection.connection_fields, "model_quantizations").options, options);
     assert_eq!(options[0], NamedOption { value: "int4", name: "int4" });
-}
-
-#[test]
-fn the_port_is_an_integer_field() {
-    let (_, runtime) = seeded("integer-flag", &config_value());
-    let item = connection_item(&runtime, Some("Local"), None);
-    let port = find(&item.fields.connection_fields, "port");
+    let local = connection_item(&runtime, Some("Local"), None);
+    let port = find(&local.fields.connection_fields, "port");
     assert!(port.integer);
     assert_eq!(
         (port.min, port.max, port.step),
@@ -167,16 +162,6 @@ fn chat_sampler_fields_are_grouped_and_related() {
     assert_eq!(max_tokens.min, Some(Number::Integer(1)));
     assert!(!max_tokens.value.overridden);
     assert_eq!(find(fields, "banned_tokens").value.related.len(), 1);
-}
-
-#[test]
-fn library_sampler_fields_display_their_values() {
-    let (_, runtime) = seeded("sampler-library", &config_value());
-    let item = samplers_item(&runtime, Kind::TextCompletions);
-    assert_eq!(group_keys(&item.fields.sampler_groups), keys(&item.fields.sampler_fields));
-    let temperature = find(&item.fields.sampler_fields, "temperature");
-    assert_eq!(temperature.value.value, json!(1.0));
-    assert_eq!(temperature.value.display, "1.0");
 }
 
 #[test]
@@ -664,7 +649,7 @@ fn chat_connection_fields_carry_their_override_and_inherited_values() {
 }
 
 #[test]
-fn chat_sampler_fields_carry_the_preset_and_override_values() {
+fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_display_theirs() {
     let (_, runtime) = seeded("chat-samplers", &config_value());
     let id = chat(&runtime, "Local");
     let patch = settings_patch!(
@@ -732,6 +717,10 @@ fn chat_sampler_fields_carry_the_preset_and_override_values() {
     assert_eq!((&value.value, value.default_display.as_str(), value.overridden), (&json!([]), "None", false));
     let related: Vec<(&str, Control)> = value.related.iter().map(|related| (related.label, related.control)).collect();
     assert_eq!(related, [("Global bans", Control::BannedTokens)]);
+    let library = samplers_item(&runtime, Kind::TextCompletions).fields;
+    assert_eq!(group_keys(&library.sampler_groups), keys(&library.sampler_fields));
+    let temperature = find(&library.sampler_fields, "temperature");
+    assert_eq!((&temperature.value.value, temperature.value.display.as_str()), (&json!(1.0), "1.0"));
 }
 
 #[test]
