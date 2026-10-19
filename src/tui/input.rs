@@ -12,8 +12,8 @@ use super::app::{
 use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
-    CHAT, CLOSE, COMMANDS, DELETE, DISABLE, ENABLE, GOTO, INSPECTOR, LIBRARY, MODEL, NEW, QUIT, RENAME, SEND, SENDAS,
-    SETTINGS, SYS, SYSGEN, TEMP, TREE, Unnumbered, lookup, message_number, message_numbers,
+    CHAT, CLOSE, COMMANDS, DELETE, DISABLE, ENABLE, GOTO, INSPECTOR, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND,
+    SENDAS, SETTINGS, SYS, SYSGEN, TEMP, TREE, Unnumbered, lookup, message_number, message_numbers,
 };
 use super::completion::{Dock, Source};
 use super::editor::{EditKind, line_breaks};
@@ -586,14 +586,14 @@ impl App {
         if text.is_empty() {
             return;
         }
+        if let Some(editor) = &mut self.search {
+            editor.insert_str(&text.replace(['\r', '\n'], " "));
+            return;
+        }
         if let Some(surface) = self.boxes.last_mut() {
             if surface.paste(text) {
                 self.start_searches();
             }
-            return;
-        }
-        if let Some(editor) = &mut self.search {
-            editor.insert_str(&text.replace(['\r', '\n'], " "));
             return;
         }
         if self.quit_prompt.is_some() || self.menu().is_some() {
@@ -759,7 +759,8 @@ impl App {
                 QUIT if text == QUIT => self.request_quit(),
                 SETTINGS if text == SETTINGS => self.command(Action::OpenSettings),
                 LIBRARY if text == LIBRARY => self.command(Action::OpenLibrary),
-                QUIT | SETTINGS | LIBRARY => self.refuse_command(usage(name)),
+                LOG if text == LOG => self.command(Action::OpenLogs),
+                QUIT | SETTINGS | LIBRARY | LOG => self.refuse_command(usage(name)),
                 CHAT if argument.is_empty() => self.open_picker(),
                 CHAT if argument == TEMP => self.command(Action::CreateTemporaryChat),
                 CHAT => self.refuse_command(usage("/chat [temp]")),

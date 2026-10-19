@@ -12,7 +12,9 @@ const LEVEL_VARIABLE: &str = "ASHYO_LOG";
 
 const OUTPUT_VARIABLE: &str = "ASHYO_LOG_OUTPUT";
 
-const LOG_FILE: &str = "ashyo.log";
+pub const LOG_FILE: &str = "ashyo.log";
+
+const CRATE: &str = env!("CARGO_CRATE_NAME");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Output {
@@ -65,34 +67,43 @@ fn write_line(out: fern::FormatCallback, time: jiff::Timestamp, message: &fmt::A
     out.finish(format_args!("{time:.6} {} {} {message}", record.level(), record.target()));
 }
 
-pub fn configure(data_dir: &Path) -> Result<(), String> {
-    let level = parse_level(variable(LEVEL_VARIABLE)?.as_deref())?;
-    let outputs = parse_outputs(variable(OUTPUT_VARIABLE)?.as_deref())?;
-    if level == LevelFilter::Off || outputs.is_empty() {
-        return Ok(());
-    }
-    let mut dispatch = fern::Dispatch::new()
-        .format(|out, message, record| write_line(out, jiff::Timestamp::now(), message, record))
-        .level(level.min(LevelFilter::Warn))
-        .level_for(env!("CARGO_CRATE_NAME"), level);
+fn dispatch(level: LevelFilter, outputs: Vec<Output>, data_dir: &Path) -> Result<fern::Dispatch, String> {
+    let mut written =
+        fern::Dispatch::new().format(|out, message, record| write_line(out, jiff::Timestamp::now(), message, record));
     for output in outputs {
-        dispatch = match output {
+        written = match output {
             Output::File => {
                 let path = data_dir.join(LOG_FILE);
                 let file = fs::create_dir_all(data_dir)
                     .and_then(|()| fern::log_file(&path))
                     .map_err(|error: io::Error| format!("{}: {error}", path.display()))?;
-                dispatch.chain(file)
+                written.chain(file)
             }
-            Output::Stdout => dispatch.chain(fern::Output::call(|record| {
+            Output::Stdout => written.chain(fern::Output::call(|record| {
                 let _ = writeln!(io::stdout(), "{}", record.args());
             })),
-            Output::Stderr => dispatch.chain(fern::Output::call(|record| {
+            Output::Stderr => written.chain(fern::Output::call(|record| {
                 let _ = writeln!(io::stderr(), "{}", record.args());
             })),
         };
     }
-    dispatch.apply().map_err(|error| error.to_string())
+    let drain = tui_logger::Drain::new();
+    Ok(fern::Dispatch::new()
+        .level(level.min(LevelFilter::Warn))
+        .level_for(CRATE, level)
+        .chain(written)
+        .chain(fern::Output::call(move |record| drain.log(record))))
+}
+
+pub fn configure(data_dir: &Path) -> Result<bool, String> {
+    let level = parse_level(variable(LEVEL_VARIABLE)?.as_deref())?;
+    let outputs = parse_outputs(variable(OUTPUT_VARIABLE)?.as_deref())?;
+    if level == LevelFilter::Off {
+        return Ok(false);
+    }
+    tui_logger::set_env_filter_from_string(&format!("{},{CRATE}={level}", level.min(LevelFilter::Warn)));
+    dispatch(level, outputs, data_dir)?.apply().map_err(|error| error.to_string())?;
+    Ok(true)
 }
 
 pub fn install_panic_hook() {
@@ -119,6 +130,9 @@ mod tests {
     use std::sync::{Arc, Mutex, Once};
 
     use log::{Log, Metadata};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::widgets::Widget;
 
     use super::*;
 
@@ -216,6 +230,29 @@ mod tests {
         assert_eq!(parse_outputs(Some("stderr, FILE,,stderr")), Ok(vec![Output::Stderr, Output::File]));
         assert_eq!(parse_outputs(Some("stdout")), Ok(vec![Output::Stdout]));
         assert!(parse_outputs(Some("file,syslog")).is_err());
+    }
+
+    #[test]
+    fn what_the_dispatch_passes_reaches_the_session_log() {
+        let (_, logger) = dispatch(LevelFilter::Info, Vec::new(), Path::new("")).unwrap().into_log();
+        for (level, target, message) in [
+            (log::Level::Info, "ashyo::runtime", "Kept, ours."),
+            (log::Level::Debug, "ashyo::runtime", "Dropped, ours."),
+            (log::Level::Info, "ureq", "Dropped, theirs."),
+            (log::Level::Warn, "ureq", "Kept, theirs."),
+        ] {
+            logger.log(&Record::builder().level(level).target(target).args(format_args!("{message}")).build());
+        }
+        tui_logger::move_events();
+        let area = Rect::new(0, 0, 60, 8);
+        let mut buffer = Buffer::empty(area);
+        let widget = tui_logger::TuiLoggerWidget::default().output_timestamp(None).output_separator(' ');
+        widget.output_file(false).output_line(false).render(area, &mut buffer);
+        let lines: Vec<String> = (0..area.height)
+            .map(|y| (0..area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>().trim_end().to_owned())
+            .filter(|line| line.contains(", "))
+            .collect();
+        assert_eq!(lines, ["INFO  ashyo::runtime Kept, ours.", "WARN  ureq Kept, theirs."]);
     }
 
     #[test]

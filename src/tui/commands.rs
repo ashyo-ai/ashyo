@@ -42,6 +42,7 @@ pub const GOTO: &str = "/goto";
 pub const INSPECTOR: &str = "/inspector";
 pub const SETTINGS: &str = "/settings";
 pub const LIBRARY: &str = "/library";
+pub const LOG: &str = "/log";
 pub const QUIT: &str = "/quit";
 pub const SEND: &str = "/send";
 pub const SENDAS: &str = "/sendas";
@@ -80,6 +81,7 @@ pub const COMMANDS: &[Command] = &[
     Command::bare(INSPECTOR, INSPECTOR_OFF),
     Command::bare(SETTINGS, "Open the settings menu"),
     Command::bare(LIBRARY, "Open the library"),
+    Command::bare(LOG, "Open the log viewer"),
     Command::bare(QUIT, "Exit the application"),
 ];
 

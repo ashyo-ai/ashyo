@@ -92,10 +92,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Err(message) = logging::configure(paths.data_dir()) {
-        eprintln!("ashyo: {message}");
-        return ExitCode::FAILURE;
-    }
+    let logging = match logging::configure(paths.data_dir()) {
+        Ok(logging) => logging,
+        Err(message) => {
+            eprintln!("ashyo: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
     let runtime = match Runtime::prepare(paths) {
         Ok(runtime) => Arc::new(runtime),
         Err(error) => {
@@ -124,6 +127,7 @@ fn main() -> ExitCode {
     let termination = tui::terminal::catch_termination();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut app = tui::App::new(Arc::clone(&runtime), events);
+        app.logging = logging;
         let result = tui::run(&mut screen, &mut app, &termination);
         (result, app.shutdown())
     }));

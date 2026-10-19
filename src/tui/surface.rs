@@ -15,6 +15,7 @@ use super::field::Field;
 use super::files::Files;
 use super::frame::Footer;
 use super::inspector::{Inspector, Itemization};
+use super::logs::Logs;
 use super::picker::{Entry, Picker};
 use super::settings::Login;
 use super::tree::{Kept, Tree};
@@ -23,6 +24,7 @@ pub enum Surface {
     Board(Box<Board>),
     Inspector(Inspector),
     Itemization(Box<Itemization>),
+    Logs(Box<Logs>),
     Picker(Picker),
     Tree(Box<Tree>),
     Files(Box<Files>),
@@ -47,6 +49,7 @@ impl Surface {
             Surface::Board(board) => board.name(),
             Surface::Inspector(inspector) => Cow::Borrowed(inspector.name()),
             Surface::Itemization(itemization) => Cow::Borrowed(itemization.name()),
+            Surface::Logs(logs) => Cow::Borrowed(logs.name()),
             Surface::Picker(picker) => Cow::Borrowed(picker.name()),
             Surface::Tree(tree) => Cow::Borrowed(tree.name()),
             Surface::Files(files) => Cow::Borrowed(files.name()),
@@ -58,6 +61,7 @@ impl Surface {
             Surface::Board(board) => board.footer(),
             Surface::Inspector(inspector) => inspector.footer(),
             Surface::Itemization(itemization) => itemization.footer(),
+            Surface::Logs(logs) => logs.footer(),
             Surface::Picker(picker) => picker.footer(),
             Surface::Tree(tree) => tree.footer(),
             Surface::Files(files) => files.footer(),
@@ -69,6 +73,7 @@ impl Surface {
             Surface::Board(board) => board.render(buffer, window),
             Surface::Inspector(inspector) => inspector.render(buffer, window),
             Surface::Itemization(itemization) => itemization.render(buffer, window),
+            Surface::Logs(logs) => logs.render(buffer, window),
             Surface::Picker(picker) => picker.render(buffer, window),
             Surface::Tree(tree) => tree.render(buffer, window),
             Surface::Files(files) => files.render(buffer, window),
@@ -80,6 +85,7 @@ impl Surface {
             Surface::Board(board) => board.handle_key(key, visible),
             Surface::Inspector(inspector) => inspector.handle_key(key, visible),
             Surface::Itemization(itemization) => itemization.handle_key(key, visible),
+            Surface::Logs(logs) => logs.handle_key(key, visible),
             Surface::Picker(picker) => picker.handle_key(key, visible),
             Surface::Tree(tree) => tree.handle_key(key, visible),
             Surface::Files(files) => files.handle_key(key, visible),
@@ -122,6 +128,7 @@ impl Surface {
     pub fn text(&self) -> Option<&str> {
         match self {
             Surface::Itemization(itemization) => itemization.selected_text(),
+            Surface::Logs(logs) => logs.selected_text(),
             Surface::Board(board) => board.selected_text(),
             _ => None,
         }
@@ -130,6 +137,7 @@ impl Surface {
     pub fn clear_selection(&mut self) {
         match self {
             Surface::Itemization(itemization) => itemization.clear(),
+            Surface::Logs(logs) => logs.clear(),
             Surface::Board(board) => board.clear_selection(),
             _ => {}
         }
@@ -149,6 +157,7 @@ impl Surface {
             Surface::Picker(picker) => picker.scroll(rows, visible),
             Surface::Tree(tree) => tree.scroll(rows, visible),
             Surface::Files(files) => files.scroll(rows, visible),
+            Surface::Logs(logs) if !logs.scrolls() => {}
             _ => return Some(KeyEvent::from(if rows < 0 { KeyCode::Up } else { KeyCode::Down })),
         }
         None
@@ -161,6 +170,10 @@ impl Surface {
                 let dragging = itemization.select_at(x, y, window);
                 (dragging, if tab_row { itemization.click_tab(x, window) } else { Command::None })
             }
+            Surface::Logs(logs) => {
+                let dragging = logs.select_at(x, y, window);
+                (dragging, if tab_row { logs.click_tab(x, window) } else { Command::None })
+            }
             Surface::Tree(tree) if tab_row => (false, tree.click_tab(x, window)),
             Surface::Board(board) => (board.click(x, y), Command::None),
             _ => (false, Command::None),
@@ -170,6 +183,7 @@ impl Surface {
     pub fn drag_to(&mut self, x: u16, y: u16, window: Rect) {
         match self {
             Surface::Itemization(itemization) => itemization.extend_to(x, y, window),
+            Surface::Logs(logs) => logs.extend_to(x, y, window),
             Surface::Board(board) => board.drag(x, y),
             _ => {}
         }
@@ -242,7 +256,7 @@ impl Surface {
                 }),
                 None => Ok(()),
             },
-            Surface::Inspector(_) | Surface::Itemization(_) | Surface::Files(_) => Ok(()),
+            Surface::Inspector(_) | Surface::Itemization(_) | Surface::Logs(_) | Surface::Files(_) => Ok(()),
         }
     }
 
@@ -376,6 +390,7 @@ impl Surface {
             Surface::Inspector(inspector) => inspector.awaits(request),
             Surface::Tree(tree) => tree.awaits(request),
             Surface::Files(files) => files.awaits(request),
+            Surface::Logs(logs) => logs.awaits(request),
             Surface::Itemization(_) | Surface::Picker(_) => false,
         }
     }
@@ -392,6 +407,10 @@ impl Surface {
                 Answered::Kept
             }
             Surface::Files(files) => files.answer(runtime, answer),
+            Surface::Logs(logs) => {
+                logs.answer(answer);
+                Answered::Kept
+            }
             Surface::Itemization(_) | Surface::Picker(_) => Answered::Kept,
         }
     }

@@ -391,6 +391,10 @@ impl Runtime {
         self.first_run
     }
 
+    pub fn data_dir(&self) -> &Path {
+        self.paths.data_dir()
+    }
+
     pub fn set_provider(&self, provider: config::Provider) {
         let mut shared = self.lock();
         let shipped = (shared.config.providers.iter_mut())

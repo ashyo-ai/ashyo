@@ -371,10 +371,10 @@ fn the_prompt_boxes_build_their_rows_only_when_what_they_show_changes() {
     assert!(app.selected_text().is_some_and(|text| text.len() > 1000), "the drag below scrolled and selected");
     let up = |app: &mut App, offset: usize, from: u16, to: u16| {
         let Some(Surface::Itemization(itemization)) = app.boxes.last_mut() else { panic!("the itemization is open") };
-        itemization.offset = offset;
+        itemization.reader.offset = offset;
         drag(app, (x, from), (x, to));
         let Some(Surface::Itemization(itemization)) = app.boxes.last() else { panic!("the itemization is open") };
-        (itemization.offset, app.selected_text().unwrap())
+        (itemization.reader.offset, app.selected_text().unwrap())
     };
     let above = up(&mut app, 10, y, window.y);
     assert_eq!(above, up(&mut app, 9, y + 1, window.y + 1), "a drag above scrolls up one and selects to the top row");

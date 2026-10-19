@@ -1,18 +1,17 @@
-use std::ops::Range;
-
 use ashyo::context::{self, ItemizedPrompt, Overview, SkipReason};
 use ashyo::runtime::{self, Answer, Preview};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command, Generate};
 use super::board::LOADING;
-use super::format::{self, clusters, wrap, wrap_ranges};
+use super::format::{self, wrap, wrap_ranges};
 use super::frame::Footer;
-use super::scroll::{box_columns, draw_rows, fitted, follow_row, moved};
+use super::reader::{Built, Reader, Rows, scrolled};
+use super::scroll::follow_row;
 use super::status::bar;
 use super::surface::Answered;
 use super::tabs;
@@ -26,63 +25,8 @@ const VIEWS: [(View, &str); 3] =
 const MOVED_NOTE: &str =
     "Moved after it was generated. This is the context it was generated from, not its context now.";
 
-#[cfg(test)]
-thread_local! {
-    pub static FITTED_PROMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-type Size = (u16, u16);
-
-#[derive(Default)]
-struct Rows {
-    size: Option<Size>,
-    lines: Vec<Line<'static>>,
-    cursor: Option<usize>,
-    ranges: Vec<Range<usize>>,
-}
-
-type Built = (Vec<Line<'static>>, Option<usize>, Vec<Range<usize>>);
-
-impl Rows {
-    fn fitted(window: Rect, build: impl FnMut(usize) -> Built) -> Rows {
-        #[cfg(test)]
-        FITTED_PROMPTS.with(|count| count.set(count.get() + 1));
-        let (lines, cursor, ranges) = fitted(window, build, |(lines, _, ranges)| lines.len() + ranges.len());
-        Rows { size: Some((window.width, window.height)), lines, cursor, ranges }
-    }
-
-    fn fits(&self, window: Rect) -> bool {
-        self.size == Some((window.width, window.height))
-    }
-
-    fn total(&self) -> usize {
-        self.lines.len() + self.ranges.len()
-    }
-
-    fn draw(&self, buffer: &mut Buffer, window: Rect, artifact: &str, offset: usize) -> usize {
-        draw_rows(buffer, window, self.total(), offset, |row| match row.checked_sub(self.lines.len()) {
-            Some(at) => Line::raw(&artifact[self.ranges[at].clone()]),
-            None => self.lines[row].clone(),
-        })
-    }
-}
-
 fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     (wrap(text, width).into_iter()).map(|line| Line::styled(line, style)).collect()
-}
-
-fn scrolled(offset: usize, key: KeyEvent, visible: usize) -> Option<usize> {
-    let page = visible.max(1) as isize;
-    let rows = match key.code {
-        KeyCode::Up => -1,
-        KeyCode::Down => 1,
-        KeyCode::PageUp => -page,
-        KeyCode::PageDown => page,
-        KeyCode::Home => return Some(0),
-        KeyCode::End => return Some(usize::MAX),
-        _ => return None,
-    };
-    Some(offset.saturating_add_signed(rows))
 }
 
 pub struct Inspector {
@@ -165,12 +109,18 @@ pub enum View {
 pub struct Itemization {
     pub itemization: context::Itemization,
     pub view: View,
-    pub offset: usize,
+    pub reader: Reader,
     pub cursor: usize,
     follow: bool,
     pub expanded: Vec<bool>,
-    selection: Option<((usize, usize), (usize, usize))>,
-    rows: Rows,
+}
+
+fn prompted(itemization: &context::Itemization) -> Option<&ItemizedPrompt> {
+    itemization.prompt.as_ref().filter(|prompt| !prompt.items.is_empty())
+}
+
+fn artifact(itemization: &context::Itemization) -> &str {
+    prompted(itemization).map_or("", |prompt| &prompt.artifact)
 }
 
 impl Itemization {
@@ -179,17 +129,15 @@ impl Itemization {
         Itemization {
             itemization,
             view: View::Overview,
-            offset: 0,
+            reader: Reader::default(),
             cursor: 0,
             follow: false,
             expanded: vec![false; count],
-            selection: None,
-            rows: Rows::default(),
         }
     }
 
     fn prompt(&self) -> Option<&ItemizedPrompt> {
-        self.itemization.prompt.as_ref().filter(|prompt| !prompt.items.is_empty())
+        prompted(&self.itemization)
     }
 
     fn items(&self) -> &[context::Item] {
@@ -200,7 +148,7 @@ impl Itemization {
         match view {
             View::Overview => true,
             View::Breakdown => self.prompt().is_some(),
-            View::Prompt => !self.artifact().is_empty(),
+            View::Prompt => !artifact(&self.itemization).is_empty(),
         }
     }
 
@@ -217,9 +165,7 @@ impl Itemization {
             return;
         }
         self.view = VIEWS[at].0;
-        self.offset = 0;
-        self.selection = None;
-        self.rows.size = None;
+        self.reader = Reader::default();
     }
 
     pub fn click_tab(&mut self, x: u16, window: Rect) -> Command {
@@ -259,7 +205,7 @@ impl Itemization {
                 let cursor =
                     if key.code == KeyCode::Up { self.cursor.saturating_sub(1) } else { (self.cursor + 1).min(last) };
                 if cursor != self.cursor {
-                    self.rows.size = None;
+                    self.reader.rows.stale();
                 }
                 self.cursor = cursor;
                 self.follow = true;
@@ -267,12 +213,12 @@ impl Itemization {
             KeyCode::Enter if self.view == View::Breakdown => {
                 if let Some(open) = self.expanded.get_mut(self.cursor) {
                     *open = !*open;
-                    self.rows.size = None;
+                    self.reader.rows.stale();
                 }
             }
             _ => {
-                if let Some(offset) = scrolled(self.offset, key, visible) {
-                    self.offset = offset;
+                if let Some(offset) = scrolled(self.reader.offset, key, visible) {
+                    self.reader.offset = offset;
                 }
             }
         }
@@ -306,114 +252,51 @@ impl Itemization {
     }
 
     fn fit(&mut self, window: Rect) {
-        if !self.rows.fits(window) {
-            self.rows = Rows::fitted(window, |width| self.lines(width.max(1)));
+        if !self.reader.rows.fits(window) {
+            self.reader.rows = Rows::fitted(window, |width| self.lines(width.max(1)));
         }
     }
 
-    fn artifact(&self) -> &str {
-        self.prompt().map_or("", |prompt| &prompt.artifact)
-    }
-
-    fn selection(&self) -> Option<Range<usize>> {
-        let (anchor, head) = self.selection.filter(|(anchor, head)| anchor != head)?;
-        Some(anchor.0.min(head.0)..anchor.1.max(head.1))
-    }
-
     pub fn selected_text(&self) -> Option<&str> {
-        self.selection().map(|range| &self.artifact()[range])
+        self.reader.selected(artifact(&self.itemization))
     }
 
     pub fn clear(&mut self) {
-        self.selection = None;
+        self.reader.clear();
     }
 
     pub fn select_all(&mut self) {
-        let end = self.artifact().len();
-        self.selection = Some(((0, 0), (end, end)));
-    }
-
-    fn char_at(&mut self, x: u16, y: u16, window: Rect, clamped: bool) -> Option<(usize, usize)> {
-        self.fit(window);
-        let (top, total) = (self.rows.lines.len(), self.rows.total());
-        let offset = self.offset.min(total.saturating_sub(usize::from(window.height)));
-        let row = offset + usize::from(y.saturating_sub(window.y));
-        let row = if clamped { row.clamp(top, total.saturating_sub(1)) } else { row };
-        let range = self.rows.ranges.get(row.checked_sub(top)?)?;
-        let column = usize::from(x.saturating_sub(window.x));
-        let mut taken = 0;
-        let found = clusters(&self.artifact()[range.clone()]).find(|&(_, cluster_width)| {
-            taken += cluster_width;
-            taken > column
-        });
-        Some(
-            found.map_or((range.end, range.end), |(cluster, _)| {
-                (range.start + cluster.start, range.start + cluster.end)
-            }),
-        )
+        self.reader.select_all(artifact(&self.itemization));
     }
 
     pub fn select_at(&mut self, x: u16, y: u16, window: Rect) -> bool {
         let window = tabs::split(window).1;
-        self.selection = None;
-        if self.view != View::Prompt || !window.contains(Position::new(x, y)) {
+        self.reader.clear();
+        if self.view != View::Prompt {
             return false;
         }
-        self.selection = self.char_at(x, y, window, false).map(|at| (at, at));
-        self.selection.is_some()
+        self.fit(window);
+        self.reader.select_at(artifact(&self.itemization), x, y, window)
     }
 
     pub fn extend_to(&mut self, x: u16, y: u16, window: Rect) {
         let window = tabs::split(window).1;
-        let Some((anchor, _)) = self.selection else {
-            return;
-        };
-        let y = if y >= window.bottom() {
-            self.fit(window);
-            let total = self.rows.total();
-            self.offset = moved(self.offset, 1, usize::from(window.height), total);
-            window.bottom().saturating_sub(1)
-        } else if y < window.y {
-            self.offset = self.offset.saturating_sub(1);
-            window.y
-        } else {
-            y
-        };
-        if let Some(head) = self.char_at(x, y, window, true) {
-            self.selection = Some((anchor, head));
-        }
+        self.fit(window);
+        self.reader.extend_to(artifact(&self.itemization), x, y, window);
     }
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let (bar, window) = tabs::split(window);
         tabs::draw(buffer, bar, &self.tabs(), self.current());
         self.fit(window);
-        let total = self.rows.total();
-        if let Some(cursor) = self.rows.cursor.filter(|_| self.follow) {
-            let visible = usize::from(window.height);
-            self.offset = follow_row(self.offset, cursor, visible, total);
+        if let Some(cursor) = self.reader.rows.cursor.filter(|_| self.follow) {
+            let (visible, total) = (usize::from(window.height), self.reader.rows.total());
+            self.reader.offset = follow_row(self.reader.offset, cursor, visible, total);
         }
         self.follow = false;
-        self.offset = self.rows.draw(buffer, window, self.artifact(), self.offset);
-        let Some(selected) = self.selection() else {
-            return;
-        };
-        let artifact = self.artifact();
-        let top = self.rows.lines.len();
-        let text = usize::from(box_columns(window, total));
-        for y in 0..usize::from(window.height) {
-            let Some(range) = (self.offset + y).checked_sub(top).and_then(|at| self.rows.ranges.get(at)) else {
-                continue;
-            };
-            let (start, end) =
-                (selected.start.clamp(range.start, range.end), selected.end.clamp(range.start, range.end));
-            let from = format::width(&artifact[range.start..start]).min(text);
-            let to = format::width(&artifact[range.start..end]).min(text);
-            if from < to {
-                let cells = Rect::new(window.x + from as u16, window.y + y as u16, (to - from) as u16, 1);
-                buffer.set_style(cells, Style::new().bg(P.selection));
-            }
-        }
+        let artifact = artifact(&self.itemization);
+        self.reader.draw(buffer, window, artifact);
+        self.reader.paint_selection(buffer, window, artifact);
     }
 
     fn breakdown(&self, prompt: &ItemizedPrompt, width: usize) -> (Vec<Line<'static>>, usize) {

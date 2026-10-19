@@ -17,6 +17,7 @@ use ashyo::transcript::Include;
 use ashyo::view::{ChatView, TreeView, TurnView};
 use log::error;
 use serde_json::{Map, Value};
+use tui_logger::TuiWidgetState;
 use uuid::Uuid;
 
 use super::alert::{self, Ending, Notifier};
@@ -28,6 +29,7 @@ use super::editor::Editor;
 use super::field::{Field, Target};
 use super::files::{self, ChatExport, Files, Pick};
 use super::inspector::{Inspector, Itemization};
+use super::logs::Logs;
 use super::picker::{Entry, Picker};
 use super::popup::Popup;
 use super::session::Session;
@@ -167,6 +169,9 @@ pub enum Action {
     ResetSamplers,
     Neutralize,
     OpenLibrary,
+    OpenLogs,
+    ReadLogFile,
+    Find,
     NewItem(Kind, String),
     OpenFiles(Pick),
     Browse(PathBuf, bool),
@@ -297,6 +302,8 @@ pub struct App {
     pub notify: Notifier,
     pub size: (u16, u16),
     pub layout: super::frame::Layout,
+    pub logging: bool,
+    log_view: Arc<TuiWidgetState>,
 }
 
 type Outcome = Result<(), Failure>;
@@ -431,6 +438,8 @@ impl App {
             notify: Arc::new(alert::notify_send),
             size: (80, 24),
             layout: super::frame::Layout::default(),
+            logging: true,
+            log_view: Arc::new(TuiWidgetState::new()),
         };
         match app.runtime.history().read() {
             Ok(history) => app.history = history,
@@ -631,6 +640,7 @@ impl App {
     }
 
     pub fn tick(&mut self) {
+        tui_logger::move_events();
         if let Some(surface) = self.boxes.last_mut() {
             surface.tick(&self.runtime);
         }
@@ -1043,6 +1053,15 @@ impl App {
             Action::OpenLibrary => {
                 self.open_box(Surface::Board(Box::new(Board::library(&runtime))));
             }
+            Action::OpenLogs => {
+                self.open_box(Surface::Logs(Box::new(Logs::new(Arc::clone(&self.log_view), self.logging))));
+            }
+            Action::ReadLogFile => {
+                if let Some(Surface::Logs(logs)) = self.boxes.last_mut() {
+                    self.pending.insert(logs.read(&runtime), Awaiting::Box);
+                }
+            }
+            Action::Find => self.search = Some(Editor::default()),
             Action::NewItem(kind, name) => {
                 let name = runtime.save_library_object(kind, None, &name, &Map::new())?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));

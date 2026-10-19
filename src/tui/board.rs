@@ -876,6 +876,7 @@ impl Board {
                 | runtime::Answer::Saved(_)
                 | runtime::Answer::Transcribed(_)
                 | runtime::Answer::Read(..)
+                | runtime::Answer::Tail { .. }
                 | runtime::Answer::Searched(_)
                 | runtime::Answer::Alerted,
             ) => return Ok(()),

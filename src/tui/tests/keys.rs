@@ -318,6 +318,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
             "/goto",
             "/inspector",
             "/library",
+            "/log",
             "/model",
             "/new",
             "/quit",
@@ -341,8 +342,8 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
         "the highlight's chevron and band, and a row's description muted"
     );
     assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
-    press(&mut app, &[KeyCode::Down; 19]);
-    assert_eq!(app.dock.as_ref().unwrap().cursor, 17, "the highlight stops at the end");
+    press(&mut app, &[KeyCode::Down; 20]);
+    assert_eq!(app.dock.as_ref().unwrap().cursor, 18, "the highlight stops at the end");
     type_text(&mut app, "set");
     assert_eq!(names(&app), ["/settings"], "typing narrows");
     press(&mut app, &[KeyCode::Tab]);
