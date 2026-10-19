@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use log::debug;
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -726,20 +728,42 @@ impl Chat {
         }
     }
 
+    fn refresh_greeting(&mut self, config: &Config) -> Result<()> {
+        let Some(greeting) = self.greeting_path().filter(|_| !self.streaming) else {
+            return Ok(());
+        };
+        let turn = Arc::clone(self.path()[0]);
+        if turn.alternates.iter().any(|message| message.time_modified().is_some()) {
+            return Ok(());
+        }
+        let Some(mut seeded) = self.greetings_turn(config)? else {
+            return Ok(());
+        };
+        let count = seeded.item_count();
+        seeded.active_message = turn.active_message.filter(|&at| usize::from(at) < count).or(Some(0));
+        seeded.label.clone_from(&turn.label);
+        seeded.enabled = turn.enabled;
+        self.drop_leaf();
+        self.drop_greeting(greeting)?;
+        self.register_turn(seeded);
+        Ok(())
+    }
+
     pub fn update_settings(&mut self, config: &mut Config, patch: &SettingsPatch) -> Result<()> {
         debug!("Patching the settings of chat {}: {patch:?}", self.id);
         let character = self.state.participants.character.preset.clone();
+        let persona = self.state.participants.persona.preset.clone();
         self.state.update_settings(config, patch)?;
-        if patch.character.is_some() {
-            if self.state.participants.character.preset != character
-                && let Some(greeting) = self.greeting_path()
-            {
+        if self.state.participants.character.preset != character {
+            if let Some(greeting) = self.greeting_path() {
                 self.drop_leaf();
                 self.drop_greeting(greeting)?;
             }
-            if self.path_read() && self.path().is_empty() {
-                self.insert_selected_character_greetings(config)?;
-            }
+        } else if self.state.participants.persona.preset != persona {
+            self.refresh_greeting(config)?;
+        }
+        if patch.character.is_some() && self.path_read() && self.path().is_empty() {
+            self.insert_selected_character_greetings(config)?;
         }
         self.mark_modified();
         Ok(())

@@ -655,6 +655,80 @@ fn another_character_replaces_a_greeting_a_delete_left_alone_and_drops_the_link_
     assert_eq!((chat.turns.len(), contents(chat.tail_turn().unwrap())), (3, vec!["Hoo."]));
 }
 
+fn persona(name: &str) -> SettingsPatch {
+    settings_patch!(persona: Some(name.to_owned()))
+}
+
+#[test]
+fn a_persona_switch_reseeds_an_untouched_greeting_keeping_its_swipe_label_and_switch() {
+    let mut config = config();
+    add_nyx(&mut config);
+    add_hoot(&mut config);
+    let mut chat = Chat::new(None);
+    update(&mut chat, &mut config, select_nyx()).unwrap();
+    let first = chat.turns[0].id;
+    chat.cycle_turn_left(first).unwrap();
+    chat.label_turn(&chat.spot(first).unwrap(), "Gate").unwrap();
+    chat.toggle_turn(first).unwrap();
+    update(&mut chat, &mut config, persona("Ada")).unwrap();
+    let turn = chat.tail_turn().unwrap().clone();
+    assert_eq!((chat.turns.len(), chat.leaf()), (1, Some(turn.id)), "the old greeting dropped");
+    assert_ne!(turn.id, first);
+    assert_eq!(turn.active().unwrap().content(), "Nyx waits for Ada by the gate.");
+    assert_eq!((turn.active_message, turn.label.as_deref(), turn.enabled), (Some(2), Some("Gate"), false));
+
+    chat.delete_message(turn.id, turn.alternates[2].id()).unwrap();
+    update(&mut chat, &mut config, persona(builtin::DEFAULT_PERSONA)).unwrap();
+    let turn = chat.tail_turn().unwrap();
+    assert_eq!((turn.item_count(), turn.active().unwrap().content()), (3, "Back again?"), "a deleted swipe untouched");
+
+    config.update_item(Kind::Character, "Nyx", &map(json!({"greetings": ["Hi, {{user}}."]}))).unwrap();
+    update(&mut chat, &mut config, persona("Ada")).unwrap();
+    let turn = chat.tail_turn().unwrap();
+    assert_eq!((contents(turn), turn.active_message), (vec!["Hi, Ada."], Some(0)), "the first past the end");
+
+    let both = SettingsPatch { persona: Some(builtin::DEFAULT_PERSONA.to_owned()), ..select("Hoot") };
+    update(&mut chat, &mut config, both).unwrap();
+    let turn = chat.tail_turn().unwrap();
+    assert_eq!((contents(turn), turn.label.as_deref(), turn.enabled), (vec!["Hoo."], None, true), "the character wins");
+}
+
+type Touch = fn(&mut Chat, &mut Config);
+
+#[test]
+fn a_persona_switch_keeps_a_greeting_edited_generated_followed_streaming_or_with_nothing_to_seed() {
+    let mut base = config();
+    add_nyx(&mut base);
+    let touches: [(&str, Touch); 5] = [
+        ("edited", |chat, config| {
+            let (turn, message) = (chat.turns[0].id, chat.turns[0].alternates[1].id());
+            chat.edit_message(config, turn, message, "Back.").unwrap();
+        }),
+        ("generated", |chat, config| {
+            let reply = chat::Message::Model(Box::new(chat::ModelMessage::new(chat, config)));
+            let turn = chat.turns[0].id;
+            chat.append_message(turn, reply).unwrap();
+        }),
+        ("followed", |chat, config| {
+            let hello = chat::HumanMessage::new(chat, config, "Hello.".to_owned());
+            chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
+        }),
+        ("streaming", |chat, _| chat.streaming = true),
+        ("nothing to seed", |_, config| {
+            config.update_item(Kind::Character, "Nyx", &map(json!({"greetings": [" "]}))).unwrap();
+        }),
+    ];
+    for (what, touch) in touches {
+        let mut config = base.clone();
+        let mut chat = Chat::new(None);
+        update(&mut chat, &mut config, select_nyx()).unwrap();
+        touch(&mut chat, &mut config);
+        let before = chat.turns.clone();
+        update(&mut chat, &mut config, persona("Ada")).unwrap();
+        assert_eq!(chat.turns, before, "{what}");
+    }
+}
+
 #[test]
 fn a_restart_hangs_the_current_greetings_from_the_root_and_keeps_the_tree() {
     let mut config = config();

@@ -705,6 +705,13 @@ fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
     assert_eq!(change.removed, Some(turn_id));
     let seeded = change.seeded.unwrap();
     assert_eq!(seeded.active().unwrap().content(), "Hoo.");
+    runtime.save_library_object(Kind::Persona, None, "Ada", &serde_json::Map::new()).unwrap();
+    let change = runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
+    assert_eq!(change.removed, Some(seeded.id), "a persona switch reseeds an untouched greeting");
+    let seeded = change.seeded.unwrap();
+    runtime.rename_preset(Kind::Persona, "Ada", "Ida").unwrap();
+    runtime.delete_preset(Kind::Persona, "Ida").unwrap();
+    assert_eq!(runtime.open_chat(&id).unwrap().turns[..], [Arc::clone(&seeded.turn)], "a rename or deletion does not");
     let change = runtime.update_chat_settings(&id, &character("Assistant")).unwrap();
     assert_eq!(change.removed, Some(seeded.id));
     assert_eq!(change.seeded, None);
