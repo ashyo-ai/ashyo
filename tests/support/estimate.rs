@@ -61,3 +61,9 @@ pub fn estimate_every_item(estimator: &Estimator, snapshot: &mut Snapshot) {
         candidate.estimate = estimate;
     }
 }
+
+pub fn estimated(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Snapshot {
+    let mut snapshot = full_snapshot(chat, config, RequestType::Completion, None);
+    estimate_every_item(&estimator(provider), &mut snapshot);
+    snapshot
+}

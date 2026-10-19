@@ -1508,6 +1508,7 @@ mod support {
     pub(crate) mod http;
     pub(crate) mod json;
     pub(crate) mod port;
+    pub(crate) mod scratch;
     pub(crate) mod staging;
     pub(crate) mod transcript;
 }

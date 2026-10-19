@@ -280,21 +280,18 @@ fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     (pairs.iter()).map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
 }
 
-fn token_issuer() -> (u16, Receiver<(String, String)>) {
-    serve(|path, _| match path {
+fn token_issuer(runtime: &Runtime) -> (u16, Receiver<(String, String)>, Provider) {
+    let (issuer, requests) = serve(|path, _| match path {
         "/oauth/token" => (200, issued("access-2", "refresh-2")),
         "/oauth/revoke" => (200, "{}".to_owned()),
         _ => (404, String::new()),
-    })
+    });
+    (issuer, requests, loopback_provider(runtime, 1, issuer))
 }
 
-fn browser_login(
-    runtime: &Runtime,
-    provider: &Provider,
-    stop: &Stop,
-    run: impl FnOnce(&str),
-) -> Result<(), auth::Error> {
+fn browser_login(runtime: &Runtime, provider: &Provider, run: impl FnOnce(&str, &Stop)) -> Result<(), auth::Error> {
     let (sender, urls) = mpsc::channel();
+    let stop = &Stop::cancellable();
     thread::scope(|scope| {
         let login = scope.spawn(move || {
             let open = |url: &str| {
@@ -304,7 +301,7 @@ fn browser_login(
             login(runtime, provider).browser_login(stop, &|_| {}, &open)
         });
         let url = urls.recv_timeout(Duration::from_secs(10)).unwrap();
-        run(&url);
+        run(&url, stop);
         login.join().unwrap()
     })
 }
@@ -313,21 +310,23 @@ fn callback(url: &str, query: &str) -> String {
     format!("{}?{query}", codex_query(url, "redirect_uri").unwrap())
 }
 
+fn send_code(url: &str, code: &str) -> (u16, String) {
+    let state = codex_query(url, "state").unwrap();
+    fetch(&callback(url, &format!("code={code}&state={state}")))
+}
+
 #[test]
 fn a_browser_login_saves_the_tokens_for_its_callback_code() {
     let runtime = scratch::runtime("oauth-browser");
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
-    let (issuer, requests) = token_issuer();
-    let provider = loopback_provider(&runtime, 1, issuer);
-    let stop = Stop::cancellable();
+    let (issuer, requests, provider) = token_issuer(&runtime);
     let mut authorize = String::new();
     let mut late = (0, String::new());
-    let logged_in = browser_login(&runtime, &provider, &stop, |url| {
+    let logged_in = browser_login(&runtime, &provider, |url, _| {
         authorize = url.to_owned();
-        let state = codex_query(url, "state").unwrap();
-        let (status, page) = fetch(&callback(url, &format!("code=code-1&state={state}")));
+        let (status, page) = send_code(url, "code-1");
         assert_eq!((status, page.trim()), (200, "Ashyo authentication complete. You may close this tab."));
-        late = fetch(&callback(url, &format!("code=code-2&state={state}")));
+        late = send_code(url, "code-2");
     });
     logged_in.unwrap();
     assert_eq!(late.0, 409, "a late arrival is refused");
@@ -375,10 +374,8 @@ fn a_browser_login_saves_the_tokens_for_its_callback_code() {
 fn forged_callbacks_are_refused_and_a_cancel_ends_the_login() {
     let runtime = scratch::runtime("oauth-browser-cancel");
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
-    let (issuer, requests) = token_issuer();
-    let provider = loopback_provider(&runtime, 1, issuer);
-    let stop = Stop::cancellable();
-    let cancelled = browser_login(&runtime, &provider, &stop, |url| {
+    let (_, requests, provider) = token_issuer(&runtime);
+    let cancelled = browser_login(&runtime, &provider, |url, _| {
         let state = codex_query(url, "state").unwrap();
         let (status, page) = fetch(&callback(url, "code=code-1&state=forged"));
         assert_eq!((status, page.trim()), (400, "OAuth state mismatch"));
@@ -397,17 +394,14 @@ fn forged_callbacks_are_refused_and_a_cancel_ends_the_login() {
 fn a_stopped_browser_login_ends_and_refuses_what_arrives_after() {
     let runtime = scratch::runtime("oauth-browser-stop");
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
-    let (issuer, _requests) = token_issuer();
-    let provider = loopback_provider(&runtime, 1, issuer);
-    let stop = Stop::cancellable();
+    let (_, _requests, provider) = token_issuer(&runtime);
     let mut url = String::new();
-    let stopped = browser_login(&runtime, &provider, &stop, |authorize| {
+    let stopped = browser_login(&runtime, &provider, |authorize, stop| {
         url = authorize.to_owned();
         stop.cancel();
     });
     assert!(matches!(stopped, Err(auth::Error::Cancelled)));
-    let state = codex_query(&url, "state").unwrap();
-    let (status, page) = fetch(&callback(&url, &format!("code=code-1&state={state}")));
+    let (status, page) = send_code(&url, "code-1");
     assert_eq!(status, 409);
     assert!(page.contains("ended before this callback"), "{page}");
 }
@@ -475,8 +469,7 @@ fn a_device_login_polls_until_the_user_finishes() {
 #[test]
 fn a_login_is_refreshed_only_once_it_is_due() {
     let runtime = scratch::runtime("oauth-refresh");
-    let (issuer, requests) = token_issuer();
-    let provider = loopback_provider(&runtime, 1, issuer);
+    let (_, requests, provider) = token_issuer(&runtime);
     stage_login(&runtime, ACCOUNT, 3600);
     let tokens = login(&runtime, &provider).tokens(false).unwrap().unwrap();
     assert_eq!(tokens.access_token, "access-1");
@@ -535,8 +528,7 @@ fn a_refresh_superseded_by_a_newer_login_answers_the_newer() {
 #[test]
 fn the_login_file_is_owner_only_with_tokens_and_expiry() {
     let (paths, runtime) = scratch::prepared("oauth-entry");
-    let (issuer, _requests) = token_issuer();
-    let provider = loopback_provider(&runtime, 1, issuer);
+    let (_, _requests, provider) = token_issuer(&runtime);
     stage_login(&runtime, ACCOUNT, 60);
     let before = jiff::Timestamp::now();
     login(&runtime, &provider).tokens(true).unwrap();
@@ -556,8 +548,7 @@ fn the_login_file_is_owner_only_with_tokens_and_expiry() {
 #[test]
 fn a_logout_logs_out_even_when_the_revoke_fails() {
     let runtime = scratch::runtime("oauth-logout");
-    let (issuer, requests) = token_issuer();
-    let provider = loopback_provider(&runtime, 1, issuer);
+    let (_, requests, provider) = token_issuer(&runtime);
     stage_login(&runtime, ACCOUNT, 3600);
     login(&runtime, &provider).logout().unwrap();
     let sent = received(&requests);
@@ -600,15 +591,12 @@ fn an_arrival_during_the_exchange_is_refused_at_once() {
         (200, issued("access-2", "refresh-2"))
     });
     let provider = loopback_provider(&runtime, 1, issuer);
-    let stop = Stop::cancellable();
-    let logged_in = browser_login(&runtime, &provider, &stop, |url| {
-        let state = codex_query(url, "state").unwrap();
-        let first = callback(url, &format!("code=code-1&state={state}"));
+    let logged_in = browser_login(&runtime, &provider, |url, _| {
         thread::scope(|scope| {
-            let claiming = scope.spawn(|| fetch(&first));
+            let claiming = scope.spawn(|| send_code(url, "code-1"));
             thread::sleep(Duration::from_millis(300));
             let started = Instant::now();
-            let (status, page) = fetch(&callback(url, &format!("code=code-2&state={state}")));
+            let (status, page) = send_code(url, "code-2");
             assert_eq!(status, 409, "{page}");
             assert!(page.contains("already received"), "{page}");
             assert!(started.elapsed() < Duration::from_secs(2), "answered while exchanging");
@@ -623,25 +611,21 @@ fn an_arrival_during_the_exchange_is_refused_at_once() {
 fn a_silent_connection_delays_neither_the_callback_nor_a_stop() {
     let runtime = scratch::runtime("oauth-browser-silent");
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
-    let (issuer, _requests) = token_issuer();
-    let provider = loopback_provider(&runtime, 1, issuer);
-    let stop = Stop::cancellable();
+    let (_, _requests, provider) = token_issuer(&runtime);
     let mut silent = Vec::new();
-    let logged_in = browser_login(&runtime, &provider, &stop, |url| {
+    let logged_in = browser_login(&runtime, &provider, |url, _| {
         let port = codex_query(url, "redirect_uri").unwrap();
         let port: u16 = port.split(':').nth(2).unwrap().split('/').next().unwrap().parse().unwrap();
         silent.push(TcpStream::connect(("127.0.0.1", port)).unwrap());
         thread::sleep(Duration::from_millis(300));
         let started = Instant::now();
-        let state = codex_query(url, "state").unwrap();
-        let (status, _) = fetch(&callback(url, &format!("code=code-1&state={state}")));
+        let (status, _) = send_code(url, "code-1");
         assert_eq!(status, 200);
         assert!(started.elapsed() < Duration::from_secs(2), "not held behind the silent one");
     });
     logged_in.unwrap();
-    let stop = Stop::cancellable();
     let started = Instant::now();
-    let stopped = browser_login(&runtime, &provider, &stop, |url| {
+    let stopped = browser_login(&runtime, &provider, |url, stop| {
         let port = codex_query(url, "redirect_uri").unwrap();
         let port: u16 = port.split(':').nth(2).unwrap().split('/').next().unwrap().parse().unwrap();
         silent.push(TcpStream::connect(("127.0.0.1", port)).unwrap());

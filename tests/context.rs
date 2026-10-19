@@ -28,7 +28,7 @@ use crate::staging;
 use crate::transcript;
 
 use chats::{chat, config, openrouter_chat, stage_context, stage_instruct};
-use estimate::{NoCounts, candidates, estimate_every_item, estimator, full_snapshot, placed};
+use estimate::{NoCounts, candidates, estimate_every_item, estimated, estimator, full_snapshot, placed};
 use json::map;
 use scratch::vocabularies;
 use staging::{LLAMA, fixture};
@@ -161,8 +161,7 @@ fn groups_partition_items_by_category_and_declaration_order() {
     let groups = collect_context_item_groups(&items);
     let categories: Vec<Category> = groups.iter().map(|group| group.category).collect();
     assert_eq!(categories, [Category::SystemPrompt, Category::Injections, Category::ChatHistory]);
-    let counts: Vec<Option<usize>> = groups.iter().map(|group| group.count).collect();
-    assert_eq!(counts, [None, Some(4), Some(2)]);
+    assert_eq!(groups.iter().map(|group| group.count).collect::<Vec<_>>(), [None, Some(4), Some(2)]);
     let total: usize = groups.iter().map(|group| group.items.len()).sum();
     assert_eq!(total, items.len());
     let kinds: Vec<CandidateKind> = groups[1].children.iter().map(|c| c.kind).collect();
@@ -209,8 +208,11 @@ fn a_character_preferring_its_card_s_texts_sends_them_for_the_chat_s_system_prom
     assert_eq!(sent(&chat, &config), own, "a blank card text replaces nothing");
 }
 
-fn examples_config() -> Config {
-    config(json!([{"section": "system_prompt"}, {"section": "character"}]))
+fn examples_chat(blocks: Value) -> (Config, Chat) {
+    let mut config = character_config();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    set_character(&mut chat, &config, "example_messages", blocks);
+    (config, chat)
 }
 
 fn kinds(candidates: &[Candidate]) -> Vec<CandidateKind> {
@@ -223,15 +225,12 @@ fn examples(candidates: &[Candidate]) -> Vec<&Candidate> {
 
 #[test]
 fn example_blocks_become_role_messages() {
-    let mut config = examples_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     let blocks = json!(["{{user}}: Hi there\nand another line\n{{char}}: Hello back", "{{user}}: Second block?"]);
-    set_character(&mut chat, &config, "example_messages", blocks);
+    let (config, mut chat) = examples_chat(blocks);
     add_user_turn(&mut chat, "Hello.");
     let candidates = candidates(&chat, &config);
     let items = examples(&candidates);
-    let roles: Vec<Role> = items.iter().map(|item| item.role).collect();
-    assert_eq!(roles, [Role::User, Role::Assistant, Role::User]);
+    assert_eq!(items.iter().map(|item| item.role).collect::<Vec<_>>(), [Role::User, Role::Assistant, Role::User]);
     let contents: Vec<&str> = items.iter().map(|item| item.content.as_str()).collect();
     assert_eq!(contents, ["Hi there\nand another line", "Hello back", "Second block?"]);
     let participants: Vec<Option<&str>> = items.iter().map(|item| item.participant.as_deref()).collect();
@@ -244,21 +243,14 @@ fn example_blocks_become_role_messages() {
 
 #[test]
 fn example_lines_before_the_first_marker_drop() {
-    let mut config = examples_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    let blocks = json!(["narration first\n{{user}}: A question"]);
-    set_character(&mut chat, &config, "example_messages", blocks);
+    let (config, chat) = examples_chat(json!(["narration first\n{{user}}: A question"]));
     let candidates = candidates(&chat, &config);
-    let contents: Vec<&str> = examples(&candidates).iter().map(|item| item.content.as_str()).collect();
-    assert_eq!(contents, ["A question"]);
+    assert_eq!(examples(&candidates).iter().map(|item| item.content.as_str()).collect::<Vec<_>>(), ["A question"]);
 }
 
 #[test]
 fn an_unattributed_example_block_is_a_system_item() {
-    let mut config = examples_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    let blocks = json!(["Pure narration with no speakers.", "  \n "]);
-    set_character(&mut chat, &config, "example_messages", blocks);
+    let (config, chat) = examples_chat(json!(["Pure narration with no speakers.", "  \n "]));
     let candidates = candidates(&chat, &config);
     let items = examples(&candidates);
     assert_eq!(items.len(), 1);
@@ -298,8 +290,7 @@ fn candidates_are_collected_in_prompt_order_with_priority_and_provenance() {
             CandidateKind::ChatMessage
         ]
     );
-    let priorities: Vec<i32> = candidates.iter().map(|c| c.priority).collect();
-    assert_eq!(priorities, [1000, 900, 900, 900, 900, -100, 0, 0]);
+    assert_eq!(candidates.iter().map(|c| c.priority).collect::<Vec<_>>(), [1000, 900, 900, 900, 900, -100, 0, 0]);
     let collectors: Vec<Collector> = candidates.iter().map(|c| c.provenance.collector).collect();
     assert_eq!(
         collectors,
@@ -386,9 +377,7 @@ fn collected_content_is_formatted_as_the_context_template_sets() {
 
 #[test]
 fn collected_items_present_their_eviction_header_and_origin() {
-    let mut config = examples_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    set_character(&mut chat, &config, "example_messages", json!(["{{user}}: An example?"]));
+    let (config, mut chat) = examples_chat(json!(["{{user}}: An example?"]));
     add_user_turn(&mut chat, "Hello.");
     let candidates = candidates(&chat, &config);
     let present = |kind| {
@@ -563,8 +552,7 @@ fn the_estimate_partitions_the_prompt_under_each_template_option() {
 
 #[test]
 fn an_inserted_item_is_priced_as_a_message_of_its_role() {
-    let mut config = baseline_config();
-    let chat = standard_chat(&mut config);
+    let (config, chat) = standard_chat();
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let inserted = |content| placed(Role::System, Placement::Depth(1), content);
     snapshot.plan.candidates.splice(1..1, [inserted("Assistant hears rain."), inserted("Night comes.")]);
@@ -577,10 +565,11 @@ fn an_inserted_item_is_priced_as_a_message_of_its_role() {
     assert!(drift <= nodes, "drift {drift} over {nodes} entries");
 }
 
-fn standard_chat(config: &mut Config) -> Chat {
-    let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+fn standard_chat() -> (Config, Chat) {
+    let mut config = baseline_config();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     populate_standard_transcript(&mut chat);
-    chat
+    (config, chat)
 }
 
 fn baseline_config() -> Config {
@@ -589,8 +578,7 @@ fn baseline_config() -> Config {
 
 #[test]
 fn continuing_drops_the_generation_prefix() {
-    let mut config = baseline_config();
-    let chat = standard_chat(&mut config);
+    let (config, chat) = standard_chat();
     let (snapshot, drift, nodes) = reconcile(&chat, &config, RequestType::CompletionContinue);
     assert!(drift <= nodes, "drift {drift} over {nodes} entries");
     let estimator = estimator(&NoCounts);
@@ -605,9 +593,7 @@ fn a_row_item_is_priced_as_its_row_renders_it() {
         {"section": "persona", "prefix": "About {{user}}: "}
     ]));
     let chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let estimator = estimator(&NoCounts);
-    estimate_every_item(&estimator, &mut snapshot);
+    let snapshot = estimated(&chat, &config, &NoCounts);
     let candidates = &snapshot.plan.candidates;
     let weight = |text| estimate_token_weight(measure_token_weight(text));
     assert_eq!(candidates[0].estimate, weight("Be brief.\n"));
@@ -618,9 +604,7 @@ fn a_row_item_is_priced_as_its_row_renders_it() {
 fn a_row_item_no_row_renders_costs_nothing() {
     let mut config = config(json!([{"section": "persona"}]));
     let chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let estimator = estimator(&NoCounts);
-    estimate_every_item(&estimator, &mut snapshot);
+    let snapshot = estimated(&chat, &config, &NoCounts);
     let system = &snapshot.plan.candidates[0];
     assert_eq!(system.kind, CandidateKind::SystemPrompt);
     assert_eq!(system.estimate, Estimate::estimated(0, Method::ByteClasses));
@@ -628,12 +612,8 @@ fn a_row_item_no_row_renders_costs_nothing() {
 
 #[test]
 fn the_provider_count_is_the_first_rung() {
-    let mut config = baseline_config();
-    let chat = standard_chat(&mut config);
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let provider = StubCounts { item: Some(7), prompt: None };
-    let estimator = estimator(&provider);
-    estimate_every_item(&estimator, &mut snapshot);
+    let (config, chat) = standard_chat();
+    let snapshot = estimated(&chat, &config, &StubCounts { item: Some(7), prompt: None });
     assert!(snapshot.plan.candidates.iter().all(|item| item.estimate == Estimate::measured(7, Method::TokenCount)));
 }
 
@@ -648,9 +628,7 @@ fn a_shipped_vocabulary_counts_chat_completions_items() {
     let mut config = config(json!([{"section": "system_prompt"}, {"section": "persona", "prefix": "Persona: "}]));
     let mut chat = openrouter_chat(&mut config, LLAMA, Some("Be brief."));
     add_user_turn(&mut chat, "Hello there.");
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let estimator = estimator(&NoCounts);
-    estimate_every_item(&estimator, &mut snapshot);
+    let snapshot = estimated(&chat, &config, &NoCounts);
     let count = llama_count;
     let estimates: Vec<Estimate> = snapshot.plan.candidates.iter().map(|c| c.estimate).collect();
     assert_eq!(
@@ -691,9 +669,8 @@ fn a_single_user_item_is_priced_with_its_speaker_label_and_stores_its_content_co
     for (model, estimate) in priced {
         let mut chat = openrouter_chat(&mut config, model, Some("Be brief."));
         add_user_turn(&mut chat, "Hello there.");
-        let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
         let counts = StoringCounts::default();
-        estimate_every_item(&estimator(&counts), &mut snapshot);
+        let snapshot = estimated(&chat, &config, &counts);
         let estimates: Vec<Estimate> = snapshot.plan.candidates.iter().map(|c| c.estimate).collect();
         assert_eq!(estimates[1], estimate, "{model}");
         let stored = if model == LLAMA { vec![llama_count("Hello there.")] } else { vec![] };
@@ -731,10 +708,9 @@ fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
 
 #[test]
 fn the_provider_count_measures_the_prompt() {
-    let mut config = baseline_config();
-    let chat = standard_chat(&mut config);
+    let (config, chat) = standard_chat();
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let provider = StubCounts { item: None, prompt: Some((1234, Method::TokenCount)) };
+    let provider = prompt_count(1234);
     let estimator = estimator(&provider);
     estimator.measure_prompt_snapshot(&mut snapshot);
     assert_eq!(
@@ -745,10 +721,9 @@ fn the_provider_count_measures_the_prompt() {
 
 #[test]
 fn a_measured_count_totals_the_overview() {
-    let mut config = baseline_config();
-    let chat = standard_chat(&mut config);
+    let (config, chat) = standard_chat();
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let provider = StubCounts { item: None, prompt: Some((1234, Method::TokenCount)) };
+    let provider = prompt_count(1234);
     let estimator = estimator(&provider);
     estimate_every_item(&estimator, &mut snapshot);
     estimator.measure_prompt_snapshot(&mut snapshot);
@@ -763,9 +738,7 @@ fn a_measured_count_totals_the_overview() {
 
 #[test]
 fn the_overview_totals_each_category_and_counts_injections() {
-    let mut config = examples_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    set_character(&mut chat, &config, "example_messages", json!(["{{user}}: An example?"]));
+    let (config, mut chat) = examples_chat(json!(["{{user}}: An example?"]));
     add_user_turn(&mut chat, "Hello.");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
@@ -866,10 +839,7 @@ fn tokenized_snapshot() -> Snapshot {
     let mut config = baseline_config();
     let mut chat = openrouter_chat(&mut config, LLAMA, Some("Be brief."));
     add_user_turn(&mut chat, "Hello there.");
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let estimator = estimator(&NoCounts);
-    estimate_every_item(&estimator, &mut snapshot);
-    snapshot
+    estimated(&chat, &config, &NoCounts)
 }
 
 #[test]
@@ -981,6 +951,11 @@ fn set_max_tokens(chat: &mut Chat, config: &Config, kind: Kind, tokens: i64) {
     chat.set_setting(config, kind, "max_tokens", &json!(tokens)).unwrap();
 }
 
+fn set_budget(chat: &mut Chat, config: &Config, context_size: i64, kind: Kind, max_tokens: i64) {
+    set_context_size(chat, config, context_size);
+    set_max_tokens(chat, config, kind, max_tokens);
+}
+
 fn capture_budget(chat: &Chat, config: &Config, parity: &ParityDeltas) -> Option<Budget> {
     let inputs = Inputs::freeze(chat, config).unwrap();
     freeze_context_budget(chat, config, &inputs, parity).unwrap()
@@ -990,16 +965,16 @@ fn measure_budget(budget: Option<Budget>) -> Option<(i64, i64, i64, i64)> {
     budget.map(|budget| (budget.context_size, budget.generation_reserve, budget.margin, budget.effective))
 }
 
-fn greeting_chat(config: &mut Config) -> Chat {
-    let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+fn greeting_chat() -> (Config, Chat) {
+    let mut config = baseline_config();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     add_user_turn(&mut chat, "Hello there.");
-    chat
+    (config, chat)
 }
 
 #[test]
 fn the_margin_is_zero_on_the_exact_path() {
-    let mut config = baseline_config();
-    let mut chat = greeting_chat(&mut config);
+    let (config, mut chat) = greeting_chat();
     let parity = ParityDeltas::default();
     assert_eq!(capture_budget(&chat, &config, &parity), None);
     set_context_size(&mut chat, &config, 4096);
@@ -1013,8 +988,7 @@ fn the_margin_starts_cold_on_the_estimate_path() {
     let mut config = baseline_config();
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Be brief."));
     add_user_turn(&mut chat, "What is the tallest mountain?");
-    set_context_size(&mut chat, &config, 32768);
-    set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 2048);
+    set_budget(&mut chat, &config, 32768, Kind::ChatCompletions, 2048);
     assert_eq!(openrouter::KEY.adapter().estimator_margin(Protocol::ChatCompletions), COLD_START_ESTIMATOR_MARGIN);
     assert_eq!(
         measure_budget(capture_budget(&chat, &config, &ParityDeltas::default())),
@@ -1024,10 +998,8 @@ fn the_margin_starts_cold_on_the_estimate_path() {
 
 #[test]
 fn a_recorded_parity_delta_becomes_the_margin() {
-    let mut config = baseline_config();
-    let mut chat = greeting_chat(&mut config);
-    set_context_size(&mut chat, &config, 4096);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
+    let (config, mut chat) = greeting_chat();
+    set_budget(&mut chat, &config, 4096, Kind::TextCompletions, 256);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     assert_eq!(
         ParityKey::of(&inputs),
@@ -1046,10 +1018,8 @@ fn a_recorded_parity_delta_becomes_the_margin() {
 
 #[test]
 fn an_over_count_clamps_the_margin_to_zero() {
-    let mut config = baseline_config();
-    let mut chat = greeting_chat(&mut config);
-    set_context_size(&mut chat, &config, 4096);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
+    let (config, mut chat) = greeting_chat();
+    set_budget(&mut chat, &config, 4096, Kind::TextCompletions, 256);
     let mut parity = ParityDeltas::default();
     parity.record(&Inputs::freeze(&chat, &config).unwrap(), -3);
     assert_eq!(measure_budget(capture_budget(&chat, &config, &parity)), Some((4096, 256, 0, 3840)));
@@ -1057,8 +1027,7 @@ fn an_over_count_clamps_the_margin_to_zero() {
 
 #[test]
 fn renaming_an_instruct_template_rekeys_only_its_deltas() {
-    let mut config = baseline_config();
-    let chat = greeting_chat(&mut config);
+    let (config, chat) = greeting_chat();
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     let renamed = |name: &str| Inputs { instruct_template: Some(name.to_owned()), ..inputs.clone() };
     let mut other = renamed("Other");
@@ -1074,8 +1043,7 @@ fn renaming_an_instruct_template_rekeys_only_its_deltas() {
 
 #[test]
 fn reconciling_parity_learns_the_backend_count_beyond_the_measured_one() {
-    let mut config = baseline_config();
-    let chat = greeting_chat(&mut config);
+    let (config, chat) = greeting_chat();
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let mut parity = ParityDeltas::default();
     snapshot.backend_count = Some(107);
@@ -1088,10 +1056,8 @@ fn reconciling_parity_learns_the_backend_count_beyond_the_measured_one() {
 
 #[test]
 fn an_impossible_window_is_reported_as_negative() {
-    let mut config = baseline_config();
-    let mut chat = greeting_chat(&mut config);
-    set_context_size(&mut chat, &config, 100);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
+    let (config, mut chat) = greeting_chat();
+    set_budget(&mut chat, &config, 100, Kind::TextCompletions, 256);
     assert_eq!(measure_budget(capture_budget(&chat, &config, &ParityDeltas::default())), Some((100, 256, 0, -156)));
     let estimator = estimator(&NoCounts);
     let snapshot = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, None).unwrap();
@@ -1105,15 +1071,13 @@ fn an_impossible_window_is_reported_as_negative() {
 
 #[test]
 fn a_measured_count_is_what_the_prompt_uses() {
-    let mut config = baseline_config();
-    let mut chat = greeting_chat(&mut config);
-    let counts = StubCounts { item: None, prompt: Some((1234, Method::TokenCount)) };
+    let (config, mut chat) = greeting_chat();
+    let counts = prompt_count(1234);
     let unbudgeted = plan_snapshot(&chat, &config, &counts, RequestType::Completion, None).unwrap();
     let estimator = estimator(&counts);
     let estimate = estimator.build_prompt_estimate(&unbudgeted);
     assert_eq!(build_prompt_budget(&unbudgeted, &estimate), None);
-    set_context_size(&mut chat, &config, 4096);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
+    set_budget(&mut chat, &config, 4096, Kind::TextCompletions, 256);
     let snapshot = plan_snapshot(&chat, &config, &counts, RequestType::Completion, None).unwrap();
     let budget = build_prompt_budget(&snapshot, &estimate).unwrap();
     assert_eq!((budget.used, budget.remaining, budget.over), (1234, 2606, false));
@@ -1129,8 +1093,7 @@ impl ProviderCounts for ReportedSize {
 
 #[test]
 fn a_missing_context_size_is_fetched_from_the_provider() {
-    let mut config = baseline_config();
-    let mut chat = greeting_chat(&mut config);
+    let (config, mut chat) = greeting_chat();
     let size = |chat: &Chat| effective_context_size(chat, &config).unwrap();
     let error = ensure_chat_context_size(&mut chat, &config, &ReportedSize(None)).unwrap_err();
     assert_eq!(
@@ -1148,8 +1111,7 @@ fn a_missing_context_size_is_fetched_from_the_provider() {
 
 #[test]
 fn a_set_context_size_refetches_only_on_auto_update() {
-    let mut config = baseline_config();
-    let mut chat = greeting_chat(&mut config);
+    let (config, mut chat) = greeting_chat();
     set_context_size(&mut chat, &config, 2048);
     let reported = ReportedSize(Some(8192));
     assert_eq!(fetch_chat_connection_context_size(&chat, &config, &reported), None);
@@ -1211,21 +1173,21 @@ const LAST_QUESTION: &str = "And what lies beyond the village?";
 
 const DESCRIPTION: &str = "The assistant gives helpful, detailed, and polite answers to the human's questions.";
 
-fn long_chat(config: &mut Config, context_size: Option<i64>) -> Chat {
-    let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    populate_long_transcript(&mut chat, 6);
+fn long_chat(mut config: Config, pairs: usize, context_size: Option<i64>) -> (Config, Chat) {
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    populate_long_transcript(&mut chat, pairs);
     if let Some(size) = context_size {
-        set_context_size(&mut chat, config, size);
+        set_context_size(&mut chat, &config, size);
     }
-    set_max_tokens(&mut chat, config, Kind::TextCompletions, 1024);
-    chat
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
+    (config, chat)
 }
 
-fn long_openrouter_chat(config: &mut Config) -> Chat {
-    let mut chat = chat(config, openrouter::KEY, Some(SYSTEM_PROMPT));
-    chat.set_setting(config, Kind::Connection, "model", &json!("test/model-1")).unwrap();
+fn long_openrouter_chat() -> (Config, Chat) {
+    let mut config = baseline_config();
+    let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
     populate_long_transcript(&mut chat, 6);
-    chat
+    (config, chat)
 }
 
 fn selected_contents(snapshot: &Snapshot) -> Vec<String> {
@@ -1260,8 +1222,7 @@ fn row_item_estimates_current(snapshot: &Snapshot) -> bool {
 
 #[test]
 fn an_absent_budget_plans_nothing() {
-    let mut config = baseline_config();
-    let chat = long_chat(&mut config, None);
+    let (config, chat) = long_chat(baseline_config(), 6, None);
     let snapshot = plan(&chat, &config, &prompt_count(1234));
     assert_eq!(snapshot.budget, None);
     assert_eq!(selected_kinds(&snapshot).len(), 14);
@@ -1272,8 +1233,7 @@ fn an_absent_budget_plans_nothing() {
 
 #[test]
 fn eviction_drops_the_oldest_first() {
-    let mut config = baseline_config();
-    let chat = long_chat(&mut config, Some(1200));
+    let (config, chat) = long_chat(baseline_config(), 6, Some(1200));
     let contents = selected_contents(&plan(&chat, &config, &NoCounts));
     assert!(contents.len() < 14);
     assert_eq!(contents.first().unwrap(), SYSTEM_PROMPT);
@@ -1283,8 +1243,7 @@ fn eviction_drops_the_oldest_first() {
 
 #[test]
 fn eviction_pins_the_system_prompt_and_the_last_user_message() {
-    let mut config = baseline_config();
-    let mut chat = long_chat(&mut config, Some(1030));
+    let (mut config, mut chat) = long_chat(baseline_config(), 6, Some(1030));
     let snapshot = plan(&chat, &config, &NoCounts);
     assert_eq!(selected_kinds(&snapshot), [CandidateKind::SystemPrompt, CandidateKind::ChatMessage]);
     assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, LAST_QUESTION]);
@@ -1302,8 +1261,7 @@ fn eviction_pins_the_system_prompt_and_the_last_user_message() {
 
 #[test]
 fn eviction_pins_the_continued_message() {
-    let mut config = baseline_config();
-    let mut chat = long_chat(&mut config, Some(1030));
+    let (config, mut chat) = long_chat(baseline_config(), 6, Some(1030));
     add_model_turn(&mut chat, "The road runs on beyond the village.");
     let snapshot = plan_snapshot(&chat, &config, &NoCounts, RequestType::CompletionContinue, None).unwrap();
     assert_eq!(
@@ -1315,8 +1273,7 @@ fn eviction_pins_the_continued_message() {
 
 #[test]
 fn planning_terminates_on_the_measured_count() {
-    let mut config = baseline_config();
-    let chat = long_chat(&mut config, Some(1200));
+    let (config, chat) = long_chat(baseline_config(), 6, Some(1200));
     let snapshot = plan(&chat, &config, &DenseCounts(3));
     assert!(snapshot_count(&snapshot).unwrap() <= snapshot.budget.unwrap().effective);
     assert!(snapshot.preflight_passes >= 2);
@@ -1325,8 +1282,7 @@ fn planning_terminates_on_the_measured_count() {
 
 #[test]
 fn a_denser_count_evicts_more_than_the_estimate() {
-    let mut config = baseline_config();
-    let chat = long_chat(&mut config, Some(1200));
+    let (config, chat) = long_chat(baseline_config(), 6, Some(1200));
     let seeded = plan(&chat, &config, &NoCounts);
     let verified = plan(&chat, &config, &DenseCounts(3));
     assert!(selected_contents(&verified).len() < selected_contents(&seeded).len());
@@ -1334,8 +1290,7 @@ fn a_denser_count_evicts_more_than_the_estimate() {
 
 #[test]
 fn passes_are_zero_on_the_estimate_path() {
-    let mut config = baseline_config();
-    let mut chat = long_openrouter_chat(&mut config);
+    let (config, mut chat) = long_openrouter_chat();
     set_context_size(&mut chat, &config, 32768);
     let snapshot = plan(&chat, &config, &NoCounts);
     assert_eq!(snapshot.preflight_passes, 0);
@@ -1345,8 +1300,7 @@ fn passes_are_zero_on_the_estimate_path() {
 
 #[test]
 fn passes_are_zero_when_the_count_fails() {
-    let mut config = baseline_config();
-    let chat = long_chat(&mut config, Some(1200));
+    let (config, chat) = long_chat(baseline_config(), 6, Some(1200));
     let snapshot = plan(&chat, &config, &NoCounts);
     assert_eq!(snapshot.preflight_passes, 0);
     assert_eq!(snapshot_count(&snapshot), None);
@@ -1355,8 +1309,7 @@ fn passes_are_zero_when_the_count_fails() {
 
 #[test]
 fn the_floor_refuses_when_the_pinned_set_cannot_fit() {
-    let mut config = baseline_config();
-    let chat = long_chat(&mut config, Some(1100));
+    let (config, chat) = long_chat(baseline_config(), 6, Some(1100));
     let message = plan_failure_message(&chat, &config, &prompt_count(900));
     assert_eq!(
         message,
@@ -1368,19 +1321,15 @@ fn the_floor_refuses_when_the_pinned_set_cannot_fit() {
 
 #[test]
 fn a_tokenizer_count_does_not_refuse_inside_the_margin() {
-    let mut config = baseline_config();
-    let mut chat = long_openrouter_chat(&mut config);
-    set_context_size(&mut chat, &config, 1100);
-    set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 512);
+    let (config, mut chat) = long_openrouter_chat();
+    set_budget(&mut chat, &config, 1100, Kind::ChatCompletions, 512);
     assert_eq!(plan_failure_message(&chat, &config, &tokenizer_count(500)), "<no error>");
 }
 
 #[test]
 fn a_tokenizer_count_refuses_past_the_window() {
-    let mut config = baseline_config();
-    let mut chat = long_openrouter_chat(&mut config);
-    set_context_size(&mut chat, &config, 1100);
-    set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 512);
+    let (config, mut chat) = long_openrouter_chat();
+    set_budget(&mut chat, &config, 1100, Kind::ChatCompletions, 512);
     let message = plan_failure_message(&chat, &config, &tokenizer_count(600));
     assert!(message.contains("does not fit the context budget"));
     assert!(message.contains("600 tokens against the 588 that fit"));
@@ -1388,15 +1337,13 @@ fn a_tokenizer_count_refuses_past_the_window() {
 
 #[test]
 fn the_floor_does_not_refuse_on_the_estimate_path() {
-    let mut config = baseline_config();
-    let chat = long_chat(&mut config, Some(1100));
+    let (config, chat) = long_chat(baseline_config(), 6, Some(1100));
     assert_eq!(plan_failure_message(&chat, &config, &NoCounts), "<no error>");
 }
 
 #[test]
 fn an_overflow_retry_evicts_one_margin_deeper() {
-    let mut config = baseline_config();
-    let mut chat = long_openrouter_chat(&mut config);
+    let (config, mut chat) = long_openrouter_chat();
     set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 1024);
     let total = estimate_total(&chat, &config);
     set_context_size(&mut chat, &config, total + 1024 + 500 + 250);
@@ -1413,14 +1360,11 @@ fn character_config() -> Config {
 
 #[test]
 fn example_messages_drop_before_messages() {
-    let mut config = character_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    let (config, mut chat) = long_chat(character_config(), 4, None);
     let block = "User: Any rooms left?\nAssistant: One, upstairs, with a window over the pass. It \
                  creaks in the wind, but the stove is good and the blankets are thick. Take it before \
                  the caravan arrives and the common room fills with wet coats and louder voices.";
     set_character(&mut chat, &config, "example_messages", json!([block]));
-    populate_long_transcript(&mut chat, 4);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
     let total = estimate_total(&chat, &config);
     set_context_size(&mut chat, &config, total + 1024 - 20);
     let snapshot = plan(&chat, &config, &NoCounts);
@@ -1454,15 +1398,11 @@ fn budget_run(
 
 #[test]
 fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
-    let mut config = character_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    let (config, mut chat) = long_chat(character_config(), 5_000, Some(2048));
     set_character(&mut chat, &config, "example_messages", json!(["User: Any rooms left?\nAssistant: One, upstairs."]));
-    populate_long_transcript(&mut chat, 5_000);
     for index in 1..=100 {
         add_model_turn(&mut chat, &format!("Aside {index}: the mill wheel turns."));
     }
-    set_context_size(&mut chat, &config, 2048);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
     let snapshot = plan(&chat, &config, &DenseCounts(3));
     let asides = (37..=100).map(|index| format!("Aside {index}: the mill wheel turns."));
     let kept = [SYSTEM_PROMPT, DESCRIPTION, LAST_QUESTION].map(str::to_owned).into_iter().chain(asides);
@@ -1478,9 +1418,23 @@ fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
     assert!(row_item_estimates_current(&snapshot));
 }
 
+fn lore_config(section: &str, entries: Value) -> Config {
+    let mut config = config(json!([{"section": "system_prompt"}, {"section": section}]));
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
+    config
+}
+
+fn shrinking_plans(mut chat: Chat, config: &Config) -> impl Iterator<Item = (i64, Snapshot)> {
+    let total = estimate_total(&chat, config);
+    (1024..=total + 1024).rev().map(move |size| {
+        set_context_size(&mut chat, config, size);
+        (size, plan(&chat, config, &NoCounts))
+    })
+}
+
 #[test]
 fn lore_outlives_the_chat_history_and_drops_lowest_priority_first() {
-    let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
     let entry = |comment: &str, priority: Value| {
         let content = format!("{comment} remembers the old mill and the long road beyond the village.");
         json!({"comment": comment, "constant": true, "priority": priority, "ignore_budget": true, "content": content})
@@ -1489,17 +1443,10 @@ fn lore_outlives_the_chat_history_and_drops_lowest_priority_first() {
     matched["constant"] = json!(false);
     matched["keys"] = json!(["quiet village"]);
     let entries = json!([entry("Highest", json!(5)), matched, entry("Tied too", json!(0)), entry("Lowest", json!(-1))]);
-    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    populate_long_transcript(&mut chat, 4);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
-    let total = estimate_total(&chat, &config);
+    let (config, chat) = long_chat(lore_config("lore_early", entries), 4, None);
     let order = ["Lowest", "Tied too", "Tied", "Highest"].map(|label| format!("Lore (early) · {label}"));
     let (mut history_evicted_alone, mut history_drained, mut most_dropped) = (false, false, 0);
-    for size in (1024..=total + 1024).rev() {
-        set_context_size(&mut chat, &config, size);
-        let snapshot = plan(&chat, &config, &NoCounts);
+    for (size, snapshot) in shrinking_plans(chat, &config) {
         let kinds = selected_kinds(&snapshot);
         let messages = kinds.iter().filter(|&&kind| kind == CandidateKind::ChatMessage).count();
         let Some(run) = snapshot.plan.rejected.iter().find(|run| run.kind == RejectionKind::EvictedLore) else {
@@ -1522,24 +1469,17 @@ fn lore_outlives_the_chat_history_and_drops_lowest_priority_first() {
 
 #[test]
 fn lore_beside_the_examples_drops_with_them_before_the_history_and_lore_at_depth_after_it() {
-    let mut config = character_config();
     let content = "User: Any news from the pass?\nAssistant: The caravan turned back at the ridge before the snow.";
     let deep = "Snow has closed the pass above the quiet village since the last full moon.";
     let entries = json!([
         {"comment": "Beside", "constant": true, "position": "after_examples", "ignore_budget": true, "content": content},
         {"comment": "Deep", "constant": true, "position": "at_depth", "ignore_budget": true, "content": deep}
     ]);
-    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    let (config, mut chat) = long_chat(lore_config("character", entries), 4, None);
     set_character(&mut chat, &config, "example_messages", json!(["User: Any rooms left?\nAssistant: One, upstairs."]));
-    populate_long_transcript(&mut chat, 4);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
-    let total = estimate_total(&chat, &config);
     let (mut examples_gone_alone, mut history_drained, mut deep_gone) = (false, false, false);
-    for size in (1024..=total + 1024).rev() {
-        set_context_size(&mut chat, &config, size);
-        let kinds = selected_kinds(&plan(&chat, &config, &NoCounts));
+    for (size, snapshot) in shrinking_plans(chat, &config) {
+        let kinds = selected_kinds(&snapshot);
         let count = |kind: CandidateKind| kinds.iter().filter(|&&found| found == kind).count();
         let (messages, beside) = (count(CandidateKind::ChatMessage), count(CandidateKind::LoreAfterExamples));
         if messages < 9 {
@@ -1573,17 +1513,12 @@ fn lore_ties_drop_in_reverse_merge_order() {
     config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["Persona's"]}))).unwrap();
     let character = json!({"lore_books": ["First", "Second"]});
     config.update_item(Kind::Character, "Assistant", &map(character)).unwrap();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    let (mut config, mut chat) = long_chat(config, 4, None);
     let books = Some(vec!["Chat's".to_owned()]);
     chat.update_settings(&mut config, &settings_patch!(lore_books: books)).unwrap();
-    populate_long_transcript(&mut chat, 4);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
-    let total = estimate_total(&chat, &config);
     let order = ["Last", "Chat", "Low", "High", "Persona"].map(|label| format!("Lore (early) · {label}"));
     let mut most_dropped = 0;
-    for size in (1024..=total + 1024).rev() {
-        set_context_size(&mut chat, &config, size);
-        let snapshot = plan(&chat, &config, &NoCounts);
+    for (size, snapshot) in shrinking_plans(chat, &config) {
         let Some(run) = snapshot.plan.rejected.iter().find(|run| run.kind == RejectionKind::EvictedLore) else {
             continue;
         };
@@ -1596,17 +1531,12 @@ fn lore_ties_drop_in_reverse_merge_order() {
 
 #[test]
 fn an_entry_too_large_for_the_budget_drops_and_leaves_its_room_to_the_history() {
-    let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
     let huge = "The old mill turns its wheel through every season of the long valley year. ".repeat(40);
     let entries = json!([
         {"comment": "Huge", "constant": true, "enabled": false, "ignore_budget": true, "content": huge},
         {"comment": "Small", "constant": true, "priority": 1, "ignore_budget": true, "content": "The mill burned."}
     ]);
-    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    populate_long_transcript(&mut chat, 4);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
+    let (mut config, mut chat) = long_chat(lore_config("lore_early", entries), 4, None);
     let fitting = estimate_total(&chat, &config);
     set_context_size(&mut chat, &config, fitting + 1024);
     config.update_lore_entry("World", 0, &map(json!({"enabled": true}))).unwrap();
@@ -1617,22 +1547,18 @@ fn an_entry_too_large_for_the_budget_drops_and_leaves_its_room_to_the_history() 
     let [run] = snapshot.plan.rejected.as_slice() else {
         panic!("one run expected: {:?}", snapshot.plan.rejected);
     };
-    let headers: Vec<&str> = run.entries.iter().map(|entry| entry.header.as_str()).collect();
-    assert_eq!(headers, ["Lore (early) · Huge"]);
+    assert_eq!(run.entries.iter().map(|entry| entry.header.as_str()).collect::<Vec<_>>(), ["Lore (early) · Huge"]);
 }
 
 #[test]
 fn a_long_chat_completions_history_leaves_room_for_lore_that_fits() {
-    let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
     let entry =
         |comment: &str| json!({"comment": comment, "constant": true, "content": format!("{comment} keeps the mill.")});
     let entries = json!([entry("One"), entry("Two"), entry("Three"), entry("Four")]);
-    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
+    let mut config = lore_config("lore_early", entries);
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
     populate_long_transcript(&mut chat, 300);
-    set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 1024);
-    set_context_size(&mut chat, &config, 3952);
+    set_budget(&mut chat, &config, 3952, Kind::ChatCompletions, 1024);
     let snapshot = plan(&chat, &config, &NoCounts);
     assert_eq!(
         selected_kinds(&snapshot).iter().filter(|kind| kind.is_lore()).count(),
@@ -1697,11 +1623,7 @@ fn stored_sum(chat: &Chat, config: &Config, turns: Range<usize>) -> i64 {
 
 #[test]
 fn planning_a_long_chat_counts_and_renders_only_what_it_keeps() {
-    let mut config = character_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    populate_long_transcript(&mut chat, 20_000);
-    set_context_size(&mut chat, &config, 2048);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
+    let (config, chat) = long_chat(character_config(), 20_000, Some(2048));
     let pairs = (19_987..=20_000).flat_map(|index| {
         [
             format!("Question {index} about the road past the old mill."),
@@ -1778,8 +1700,7 @@ fn planning_a_long_chat_completions_chat_prices_only_what_it_may_send() {
     for turn in Arc::make_mut(&mut chat.turns)[..10].iter_mut().map(Arc::make_mut) {
         turn.alternates[0].stamp_content_tokens(7, chat::hash("Priced long ago."));
     }
-    set_context_size(&mut chat, &config, 180_000);
-    set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 512);
+    set_budget(&mut chat, &config, 180_000, Kind::ChatCompletions, 512);
     for (per_message, first_kept) in [(None, 26_237), (Some(3), 25_090)] {
         let counts = ChatCounts::new(per_message);
         let snapshot = plan(&chat, &config, &counts);

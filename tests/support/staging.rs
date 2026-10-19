@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::codex_support;
 use super::json::map;
+use super::scratch;
 use super::transcript;
 
 pub const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
@@ -100,6 +101,13 @@ pub fn rain_trigger(snapshot: &Snapshot) -> String {
 pub fn stage(runtime: &Runtime, values: Value) {
     stage_instruct(runtime, values);
     stage_rows(runtime, json!([{"section": "system_prompt"}]));
+}
+
+#[track_caller]
+pub fn staged(name: &str) -> Runtime {
+    let runtime = scratch::runtime(name);
+    stage(&runtime, json!({}));
+    runtime
 }
 
 pub fn open_chat(runtime: &Runtime, provider: ProviderKey, system_prompt: Option<&str>, connection: Value) -> String {

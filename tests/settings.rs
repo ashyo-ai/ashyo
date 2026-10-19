@@ -78,15 +78,9 @@ fn update(chat: &mut Chat, config: &mut Config, patch: SettingsPatch) -> chat::R
 }
 
 fn select_every_kind(chat: &mut Chat) {
-    let state = &mut chat.state;
-    state.connection.preset = name("Local");
-    state.samplers.chat_completions.preset = name("Creative");
-    state.samplers.text_completions.preset = name("Precise");
-    state.prompt.system_prompt.preset = name("Neutral");
-    state.prompt.context_template.preset = name("Story");
-    state.prompt.instruct_template.preset = name("Plain");
-    state.participants.persona.preset = "Ada".to_owned();
-    state.participants.character.preset = "Aria".to_owned();
+    for (kind, name) in PRESETS {
+        reselect(&mut chat.state, kind, Some(name));
+    }
 }
 
 #[test]
@@ -426,13 +420,12 @@ fn selecting_another_participant_clears_its_overrides() {
     let mut chat = Chat::new(None);
     let tired = map(json!({"description": "Tired."}));
     chat.state.participants.persona.overrides = tired.clone();
-    let select = |persona: &str| settings_patch!(persona: Some(persona.to_owned()));
-    update(&mut chat, &mut config, select(builtin::DEFAULT_PERSONA)).unwrap();
+    update(&mut chat, &mut config, persona(builtin::DEFAULT_PERSONA)).unwrap();
     assert_eq!(chat.state.participants.persona.overrides, tired);
-    update(&mut chat, &mut config, select("Ada")).unwrap();
+    update(&mut chat, &mut config, persona("Ada")).unwrap();
     assert_eq!(chat.state.participants.persona.preset, "Ada");
     assert!(chat.state.participants.persona.overrides.is_empty());
-    let error = update(&mut chat, &mut config, select("Nobody")).unwrap_err();
+    let error = update(&mut chat, &mut config, persona("Nobody")).unwrap_err();
     assert!(matches!(config_error(error), config::Error::UnknownItem { kind: Kind::Persona, .. }));
 
     update(
@@ -461,7 +454,8 @@ fn selecting_another_participant_clears_its_overrides() {
     assert!(chat.state.participants.character.overrides.is_empty());
 }
 
-fn add_nyx(config: &mut Config) {
+fn nyx_config() -> Config {
+    let mut config = config();
     let values = map(json!({
         "description": "Cat.",
         "greetings": [
@@ -473,10 +467,26 @@ fn add_nyx(config: &mut Config) {
         ]
     }));
     config.create_item(Kind::Character, None, "Nyx", &values).unwrap();
+    config
 }
 
-fn select_nyx() -> SettingsPatch {
-    settings_patch!(character: Some("Nyx".to_owned()))
+fn select(character: &str) -> SettingsPatch {
+    settings_patch!(character: Some(character.to_owned()))
+}
+
+fn persona(name: &str) -> SettingsPatch {
+    settings_patch!(persona: Some(name.to_owned()))
+}
+
+fn nyx_chat(config: &mut Config) -> Chat {
+    let mut chat = Chat::new(None);
+    update(&mut chat, config, select("Nyx")).unwrap();
+    chat
+}
+
+fn say_hello(chat: &mut Chat, config: &Config) {
+    let hello = chat::HumanMessage::new(chat, config, "Hello.".to_owned());
+    chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
 }
 
 fn contents(turn: &chat::Turn) -> Vec<&str> {
@@ -485,13 +495,12 @@ fn contents(turn: &chat::Turn) -> Vec<&str> {
 
 #[test]
 fn selecting_a_character_seeds_an_empty_chat_with_its_greetings() {
-    let mut config = config();
-    add_nyx(&mut config);
+    let mut config = nyx_config();
     let mut chat = Chat::new(None);
     let patch = SettingsPatch {
         persona: Some("Ada".to_owned()),
         character_overrides: map(json!({"greetings": ["Overridden."]})),
-        ..select_nyx()
+        ..select("Nyx")
     };
     update(&mut chat, &mut config, patch).unwrap();
     assert_eq!(chat.item_count(), 1);
@@ -514,38 +523,33 @@ fn selecting_a_character_seeds_an_empty_chat_with_its_greetings() {
 
 #[test]
 fn greetings_are_formatted_as_the_context_template_sets() {
-    let mut config = config();
-    add_nyx(&mut config);
+    let mut config = nyx_config();
     config
         .update_item(Kind::ContextTemplate, "Story", &map(json!({"normalize_whitespace": true, "trim_spaces": false})))
         .unwrap();
     let values = map(json!({"greetings": ["Hi.\n\n\n\nBye.  ", "  Hm.  "]}));
     config.update_item(Kind::Character, "Nyx", &values).unwrap();
     let mut chat = Chat::new(None);
-    let patch = SettingsPatch { context_template: Some(name("Story")), ..select_nyx() };
+    let patch = SettingsPatch { context_template: Some(name("Story")), ..select("Nyx") };
     update(&mut chat, &mut config, patch).unwrap();
     assert_eq!(contents(chat.tail_turn().unwrap()), ["Hi.\n\nBye.", "Hm."]);
 
-    let mut chat = Chat::new(None);
-    update(&mut chat, &mut config, select_nyx()).unwrap();
+    let chat = nyx_chat(&mut config);
     assert_eq!(contents(chat.tail_turn().unwrap()), ["Hi.\n\n\n\nBye.", "Hm."]);
 }
 
 #[test]
 fn greetings_seed_only_an_empty_chat_on_a_character_selection() {
-    let mut config = config();
-    add_nyx(&mut config);
+    let mut config = nyx_config();
 
     let mut chat = Chat::new(None);
-    let hello = chat::HumanMessage::new(&chat, &config, "Hello.".to_owned());
-    chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
-    update(&mut chat, &mut config, select_nyx()).unwrap();
+    say_hello(&mut chat, &config);
+    update(&mut chat, &mut config, select("Nyx")).unwrap();
     assert_eq!(chat.item_count(), 1);
     assert_eq!(contents(chat.tail_turn().unwrap()), ["Hello."]);
 
     let mut chat = Chat::new(None);
-    let patch = settings_patch!(character: Some("Aria".to_owned()));
-    update(&mut chat, &mut config, patch).unwrap();
+    update(&mut chat, &mut config, select("Aria")).unwrap();
     assert_eq!(chat.item_count(), 0);
 
     let mut chat = Chat::new(None);
@@ -559,21 +563,19 @@ fn greetings_seed_only_an_empty_chat_on_a_character_selection() {
 
     let values = map(json!({"greetings": ["", "  \t "]}));
     config.update_item(Kind::Character, "Nyx", &values).unwrap();
-    update(&mut chat, &mut config, select_nyx()).unwrap();
+    update(&mut chat, &mut config, select("Nyx")).unwrap();
     assert_eq!(chat.item_count(), 0);
 }
 
 #[test]
 fn reselecting_the_character_seeds_a_chat_emptied_again() {
-    let mut config = config();
-    add_nyx(&mut config);
-    let mut chat = Chat::new(None);
-    update(&mut chat, &mut config, select_nyx()).unwrap();
+    let mut config = nyx_config();
+    let mut chat = nyx_chat(&mut config);
     let first = chat.tail_turn().unwrap().id;
-    update(&mut chat, &mut config, select_nyx()).unwrap();
+    update(&mut chat, &mut config, select("Nyx")).unwrap();
     assert_eq!(chat.item_count(), 1);
     chat.delete_turns(&[first]).unwrap();
-    update(&mut chat, &mut config, select_nyx()).unwrap();
+    update(&mut chat, &mut config, select("Nyx")).unwrap();
     assert_eq!(chat.item_count(), 1);
     let turn = chat.tail_turn().unwrap();
     assert_ne!(turn.id, first);
@@ -585,17 +587,11 @@ fn add_hoot(config: &mut Config) {
     config.create_item(Kind::Character, None, "Hoot", &values).unwrap();
 }
 
-fn select(character: &str) -> SettingsPatch {
-    settings_patch!(character: Some(character.to_owned()))
-}
-
 #[test]
 fn another_character_replaces_a_greeting_only_chat_s_greetings() {
-    let mut config = config();
-    add_nyx(&mut config);
+    let mut config = nyx_config();
     add_hoot(&mut config);
-    let mut chat = Chat::new(None);
-    update(&mut chat, &mut config, select_nyx()).unwrap();
+    let mut chat = nyx_chat(&mut config);
     let first = chat.turns[0].id;
     update(&mut chat, &mut config, select("Hoot")).unwrap();
     assert_eq!(chat.turns.len(), 1);
@@ -609,10 +605,8 @@ fn another_character_replaces_a_greeting_only_chat_s_greetings() {
 
 #[test]
 fn a_character_without_greetings_leaves_a_greeting_only_chat_empty() {
-    let mut config = config();
-    add_nyx(&mut config);
-    let mut chat = Chat::new(None);
-    update(&mut chat, &mut config, select_nyx()).unwrap();
+    let mut config = nyx_config();
+    let mut chat = nyx_chat(&mut config);
     update(&mut chat, &mut config, select("Aria")).unwrap();
     assert!(chat.turns.is_empty());
     assert_eq!(chat.leaf(), None);
@@ -620,13 +614,10 @@ fn a_character_without_greetings_leaves_a_greeting_only_chat_empty() {
 
 #[test]
 fn a_character_switch_keeps_the_greeting_once_a_turn_follows() {
-    let mut config = config();
-    add_nyx(&mut config);
+    let mut config = nyx_config();
     add_hoot(&mut config);
-    let mut chat = Chat::new(None);
-    update(&mut chat, &mut config, select_nyx()).unwrap();
-    let hello = chat::HumanMessage::new(&chat, &config, "Hello.".to_owned());
-    chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
+    let mut chat = nyx_chat(&mut config);
+    say_hello(&mut chat, &config);
     let before = chat.turns.clone();
     update(&mut chat, &mut config, select("Hoot")).unwrap();
     assert_eq!(chat.turns, before);
@@ -644,8 +635,7 @@ fn another_character_replaces_a_greeting_a_delete_left_alone_and_drops_the_link_
     let mut config = config();
     add_hoot(&mut config);
     let mut chat = Chat::new(None);
-    let hello = chat::HumanMessage::new(&chat, &config, "Hello.".to_owned());
-    chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
+    say_hello(&mut chat, &config);
     let hi = chat::HumanMessage::with_participant(chat::Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned());
     chat.register_turn(chat::Turn::new(chat::Message::Human(hi)));
     let before = chat.turns.clone();
@@ -655,17 +645,11 @@ fn another_character_replaces_a_greeting_a_delete_left_alone_and_drops_the_link_
     assert_eq!((chat.turns.len(), contents(chat.tail_turn().unwrap())), (3, vec!["Hoo."]));
 }
 
-fn persona(name: &str) -> SettingsPatch {
-    settings_patch!(persona: Some(name.to_owned()))
-}
-
 #[test]
 fn a_persona_switch_reseeds_an_untouched_greeting_keeping_its_swipe_label_and_switch() {
-    let mut config = config();
-    add_nyx(&mut config);
+    let mut config = nyx_config();
     add_hoot(&mut config);
-    let mut chat = Chat::new(None);
-    update(&mut chat, &mut config, select_nyx()).unwrap();
+    let mut chat = nyx_chat(&mut config);
     let first = chat.turns[0].id;
     chat.cycle_turn_left(first).unwrap();
     chat.label_turn(&chat.spot(first).unwrap(), "Gate").unwrap();
@@ -697,8 +681,7 @@ type Touch = fn(&mut Chat, &mut Config);
 
 #[test]
 fn a_persona_switch_keeps_a_greeting_edited_generated_followed_streaming_or_with_nothing_to_seed() {
-    let mut base = config();
-    add_nyx(&mut base);
+    let base = nyx_config();
     let touches: [(&str, Touch); 5] = [
         ("edited", |chat, config| {
             let (turn, message) = (chat.turns[0].id, chat.turns[0].alternates[1].id());
@@ -709,10 +692,7 @@ fn a_persona_switch_keeps_a_greeting_edited_generated_followed_streaming_or_with
             let turn = chat.turns[0].id;
             chat.append_message(turn, reply).unwrap();
         }),
-        ("followed", |chat, config| {
-            let hello = chat::HumanMessage::new(chat, config, "Hello.".to_owned());
-            chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
-        }),
+        ("followed", |chat, config| say_hello(chat, config)),
         ("streaming", |chat, _| chat.streaming = true),
         ("nothing to seed", |_, config| {
             config.update_item(Kind::Character, "Nyx", &map(json!({"greetings": [" "]}))).unwrap();
@@ -720,8 +700,7 @@ fn a_persona_switch_keeps_a_greeting_edited_generated_followed_streaming_or_with
     ];
     for (what, touch) in touches {
         let mut config = base.clone();
-        let mut chat = Chat::new(None);
-        update(&mut chat, &mut config, select_nyx()).unwrap();
+        let mut chat = nyx_chat(&mut config);
         touch(&mut chat, &mut config);
         let before = chat.turns.clone();
         update(&mut chat, &mut config, persona("Ada")).unwrap();
@@ -731,12 +710,9 @@ fn a_persona_switch_keeps_a_greeting_edited_generated_followed_streaming_or_with
 
 #[test]
 fn a_restart_hangs_the_current_greetings_from_the_root_and_keeps_the_tree() {
-    let mut config = config();
-    add_nyx(&mut config);
-    let mut chat = Chat::new(None);
-    update(&mut chat, &mut config, select_nyx()).unwrap();
-    let hello = chat::HumanMessage::new(&chat, &config, "Hello.".to_owned());
-    chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
+    let mut config = nyx_config();
+    let mut chat = nyx_chat(&mut config);
+    say_hello(&mut chat, &config);
     let before = chat.turns.clone();
     config.update_item(Kind::Character, "Nyx", &map(json!({"greetings": ["Welcome back."]}))).unwrap();
     chat.restart(&config).unwrap();
@@ -1033,8 +1009,7 @@ fn file_state(runtime: &Runtime, id: &str) -> chat::State {
 }
 
 fn saved_state(runtime: &Runtime, id: &str) -> chat::State {
-    assert_eq!(runtime.flush(), Vec::<String>::new());
-    file_state(runtime, id)
+    Store::new(scratch::saved(runtime, id)).open().unwrap().state
 }
 
 fn chat_error(error: runtime::Error) -> chat::Error {
@@ -1048,6 +1023,7 @@ fn write(runtime: &Runtime, chat: &str, via: &str, (kind, item): (Kind, &str), k
     let values = Map::from_iter([(key.to_owned(), value.clone())]);
     let patch = match kind {
         Kind::Connection => settings_patch!(connection_overrides: values.clone()),
+        Kind::LoreBook => settings_patch!(lore_settings: values.clone()),
         _ => settings_patch!(sampler_overrides: values.clone()),
     };
     let result = match via {
@@ -1181,12 +1157,7 @@ fn every_refusal_uses_its_field_label_through_every_path() {
         }
         for via in ["chat", "defaults"] {
             for (value, refusal) in &cases {
-                let patch = settings_patch!(lore_settings: Map::from_iter([(field.key.to_owned(), value.clone())]));
-                let result = match via {
-                    "chat" => runtime.update_chat_settings(&chat, &patch).map(drop),
-                    _ => runtime.update_defaults(&patch),
-                };
-                let error = result.err().map(|error| error.to_string()).unwrap_or_default();
+                let error = write(&runtime, &chat, via, (Kind::LoreBook, ""), field.key, value);
                 assert_eq!(&error, refusal, "{} = {value} via {via}", field.key);
                 checked += 1;
             }
@@ -1253,18 +1224,11 @@ fn a_failing_settings_patch_changes_nothing() {
 #[test]
 fn a_character_selection_saves_its_greetings_to_the_transcript() {
     let (_, runtime) = seeded("greetings", &config_value());
-    runtime
-        .save_library_object(
-            Kind::Character,
-            None,
-            "Nyx",
-            &map(json!({"description": "Cat.", "greetings": ["Hi, {{user}}.", "Back?"]})),
-        )
-        .unwrap();
+    let values = map(json!({"description": "Cat.", "greetings": ["Hi, {{user}}.", "Back?"]}));
+    runtime.save_library_object(Kind::Character, None, "Nyx", &values).unwrap();
     let id = runtime.create_chat(None);
-    runtime.update_chat_settings(&id, &select_nyx()).unwrap();
-    assert_eq!(runtime.flush(), Vec::<String>::new());
-    let bundle = Store::new(scratch::listed(&runtime, &id).unwrap().path).open().unwrap();
+    runtime.update_chat_settings(&id, &select("Nyx")).unwrap();
+    let bundle = Store::new(scratch::saved(&runtime, &id)).open().unwrap();
     assert_eq!(bundle.turns.len(), 1, "the greetings' turn");
     assert_eq!(bundle.turns, *live_chat(&runtime, &id).turns);
     assert_eq!(contents(&bundle.turns[0]), ["Hi, User.", "Back?"]);
@@ -1452,15 +1416,9 @@ fn every_new_chat_starts_with_the_default_settings() {
 #[test]
 fn every_new_chat_opens_with_the_default_character_s_greeting() {
     let (_, runtime) = seeded("defaults-greeting", &config_value());
-    runtime
-        .save_library_object(
-            Kind::Character,
-            None,
-            "Nyx",
-            &map(json!({"description": "Cat.", "greetings": ["Hi, {{user}}.", "Back?"]})),
-        )
-        .unwrap();
-    let patch = SettingsPatch { persona: Some("Ada".to_owned()), ..select_nyx() };
+    let values = map(json!({"description": "Cat.", "greetings": ["Hi, {{user}}.", "Back?"]}));
+    runtime.save_library_object(Kind::Character, None, "Nyx", &values).unwrap();
+    let patch = SettingsPatch { persona: Some("Ada".to_owned()), ..select("Nyx") };
     runtime.update_defaults(&patch).unwrap();
     let id = runtime.create_chat(None);
     let temporary = runtime.create_temporary_chat(None);
@@ -1673,7 +1631,10 @@ fn sites(test: &str) -> Sites {
         },
         "lore": {"books": ["World", "Kingdoms"]}
     });
-    let (paths, runtime) = seeded(test, &value);
+    chat_sites(seeded(test, &value))
+}
+
+fn chat_sites((paths, runtime): (Paths, Runtime)) -> Sites {
     let closed = runtime.create_chat(None);
     runtime.rename_chat(&closed, "Closed").unwrap();
     runtime.close_chat(&closed).unwrap();
@@ -1877,8 +1838,7 @@ fn a_chat_left_naming_the_old_preset_shows_a_notice_and_retries() {
     let other = runtime.create_chat(None);
     runtime.rename_chat(&other, "Other").unwrap();
     runtime.close_chat(&other).unwrap();
-    assert_eq!(runtime.flush(), Vec::<String>::new());
-    let closed_path = scratch::listed(runtime, &sites.closed).unwrap().path;
+    let closed_path = scratch::saved(runtime, &sites.closed);
     scratch::writable(&closed_path, false);
     let events = runtime.stream_events();
     let mut expected = runtime.config().defaults;
@@ -1975,16 +1935,7 @@ fn account_sites(test: &str) -> (Sites, String) {
     runtime.update_chat_settings(&local, &patch).unwrap();
     let patch = settings_patch!(connection_overrides: map(json!({"account": "Work"})));
     runtime.update_chat_settings(&local, &patch).unwrap();
-    let closed = runtime.create_chat(None);
-    runtime.rename_chat(&closed, "Closed").unwrap();
-    runtime.close_chat(&closed).unwrap();
-    let saved = runtime.create_chat(None);
-    runtime.rename_chat(&saved, "Saved").unwrap();
-    let unsaved = runtime.create_chat(None);
-    let temporary = runtime.create_temporary_chat(None);
-    assert_eq!(runtime.flush(), Vec::<String>::new());
-    let sites = Sites { paths, runtime, temporary, saved, unsaved, closed };
-    (sites, local)
+    (chat_sites((paths, runtime)), local)
 }
 
 fn preset_accounts(config: &Config) -> Vec<(String, Option<String>)> {
