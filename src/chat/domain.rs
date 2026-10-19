@@ -14,7 +14,7 @@ use super::{
     Selection, Spot, State, Stretch, TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
 };
 use crate::config::{Config, Protocol, RegexTarget, builtin};
-use crate::context::Snapshot;
+use crate::context::{ContextMarker, Snapshot};
 use crate::prompt::apply_context_formatting;
 use crate::rules::{self, Rules, chat_macros};
 use crate::text::{WHITESPACE, trim_whitespace, width};
@@ -34,6 +34,7 @@ pub struct Chat {
     pub prompt_snapshots: HashMap<Uuid, Arc<Snapshot>>,
     pub snapshot_origins: HashMap<Uuid, Uuid>,
     pub prompt_total: Option<i64>,
+    pub context_marker: Option<ContextMarker>,
     pub opening: u64,
     pub unsaved: Unsaved,
     pub placement: Placement,
@@ -147,6 +148,7 @@ impl Chat {
             prompt_snapshots: HashMap::new(),
             snapshot_origins: HashMap::new(),
             prompt_total: None,
+            context_marker: None,
             opening: 0,
             unsaved: Unsaved::fresh(),
             placement: Placement::default(),
@@ -369,6 +371,34 @@ impl Chat {
             return Ok(position);
         }
         Ok(self.chain(Some(id)).len().saturating_sub(1))
+    }
+
+    pub(crate) fn latest_reply(&self) -> Option<Uuid> {
+        let placed = self.placed();
+        (placed.branch().path.iter().rev()).find_map(|&index| match self.turns[index].active() {
+            Some(Message::Model(message)) => Some(message.id),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn standing_turn(&self, turn: Uuid) -> Option<Uuid> {
+        let placed = self.placed();
+        let (branch, links) = (placed.branch(), &placed.links);
+        if links.index_of(&self.turns, turn).is_some_and(|index| branch.position(&self.turns, index).is_some()) {
+            return Some(turn);
+        }
+        let leads_back = |copy: &Turn| {
+            let mut source = copy.copy_of;
+            for _ in 0..self.turns.len() {
+                match source {
+                    Some(id) if id == turn => return true,
+                    Some(id) => source = links.index_of(&self.turns, id).and_then(|index| self.turns[index].copy_of),
+                    None => return false,
+                }
+            }
+            false
+        };
+        (branch.path.iter().rev()).map(|&index| &*self.turns[index]).find(|copy| leads_back(copy)).map(|copy| copy.id)
     }
 
     pub(crate) fn snapshot_origin(&self, message_id: Uuid) -> Uuid {
@@ -799,22 +829,7 @@ impl Chat {
     }
 
     pub(crate) fn follow(&self, turn: Uuid) -> Uuid {
-        if self.position(turn).is_some() {
-            return turn;
-        }
-        let replaced = |copy: &Turn| {
-            let mut source = copy.copy_of;
-            for _ in 0..self.turns.len() {
-                match source {
-                    Some(id) if id == turn => return true,
-                    Some(id) => source = self.find_turn(id).ok().and_then(|next| next.copy_of),
-                    None => return false,
-                }
-            }
-            false
-        };
-        let path = self.path();
-        path.into_iter().rev().find(|copy| replaced(copy)).map_or(turn, |copy| copy.id)
+        self.standing_turn(turn).unwrap_or(turn)
     }
 
     fn own_turn(&mut self, id: Uuid) -> Result<usize> {

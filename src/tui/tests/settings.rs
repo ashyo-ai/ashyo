@@ -906,6 +906,7 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
             "Show message token count",
             "Show message duration",
             "Message timing",
+            "Show context marker",
             "Render markdown",
             "Reasoning display",
             "Highlight dialogue",

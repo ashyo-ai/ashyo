@@ -33,8 +33,8 @@ pub use eviction::{EvictedEntry, EvictionPolicy, EvictionRun, EvictionStrategy, 
 pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_message_itemization};
 pub use kind::{Category, Eviction, Group, GroupChild, Numbers, Origin, Presentation, collect_context_item_groups};
 pub use lore::{LoreBudget, LoreReport, LoreRolls, SkipReason, SkippedEntry};
-pub(crate) use record::decode_context_record;
-pub use record::read_timed_effects;
+pub use record::{ContextMarker, read_timed_effects};
+pub(crate) use record::{decode_context_record, read_history_start};
 pub use snapshot::{Plan, Replan, RequestType, Snapshot};
 pub use store::{hash_context_content, stamped_content_tokens};
 pub use timed::{TimedEffect, TimedEffects};

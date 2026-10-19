@@ -149,6 +149,11 @@ fn action_labels(chat: &Chat, turns: &[Uuid], ui: &Ui) -> Vec<String> {
     chat.actions(turns, ui).iter().map(|action| action.label().to_owned()).collect()
 }
 
+fn marked_end(rows: &Rows) -> usize {
+    let lead = rows.rows.iter().take_while(|row| !row.marked).count();
+    lead + rows.rows[lead..].iter().take_while(|row| row.marked).count()
+}
+
 fn built(chat: &Chat, blocks: &mut Blocks, at: usize, look: &Look) -> Rows {
     let rows = chat.block_rows(&blocks.list()[at], look);
     blocks.measure(at, rows.rows.len());
@@ -211,7 +216,7 @@ impl Session {
             blocks.settle();
             let (start, total, offset) = (blocks.start(at), blocks.total(), view.top);
             if !edited {
-                let end = start + rows.rows.iter().take_while(|row| row.marked).count();
+                let end = start + marked_end(&rows);
                 top = Some(if end - start > visible {
                     start
                 } else {
@@ -418,7 +423,7 @@ impl Session {
         let rows = built(chat, &mut view.blocks, at, look);
         view.blocks.settle();
         let start = view.blocks.start(at);
-        let end = start + rows.rows.iter().take_while(|row| row.marked).count();
+        let end = start + marked_end(&rows);
         if start < view.top || end > view.top + visible {
             self.place_window(start.saturating_sub(visible / 4), look, visible);
         }
@@ -500,6 +505,12 @@ impl App {
         match turn {
             Some(turn) => session.bring_into_view(turn, &look, visible),
             None => session.transcript.pinned = true,
+        }
+    }
+
+    fn goto_context_marker(&mut self) {
+        if let Some(turn) = self.chat().and_then(|chat| chat.context_marker(&self.ui)) {
+            self.goto_message(Some(turn));
         }
     }
 
@@ -626,6 +637,7 @@ impl App {
             }
             KeyCode::Char('n') => return self.jump_match(1),
             KeyCode::Char('N') => return self.jump_match(-1),
+            KeyCode::Char('c') => return self.goto_context_marker(),
             KeyCode::Left if !live => chat.swipe(Direction::Left),
             KeyCode::Right if !live => chat.swipe(Direction::Right),
             KeyCode::Tab | KeyCode::BackTab => return self.open_actions(),

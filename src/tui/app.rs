@@ -1214,6 +1214,7 @@ impl App {
             return;
         };
         let batch = chat.sync(&runtime, &look_at(chat, screen, now, &ui));
+        chat.refresh_marker(&runtime);
         self.estimate(batch);
         self.lay_parked(chat_id);
         self.relist_menu();

@@ -607,6 +607,7 @@ fn the_appearance_fields_offer_each_preference_with_its_options() {
             ("show_message_token_count", Boolean, vec![]),
             ("show_message_duration", Boolean, vec![]),
             ("message_timing_display", Enum, vec!["hidden", "under_header"]),
+            ("show_context_marker", Boolean, vec![]),
             ("render_markdown", Boolean, vec![]),
             ("reasoning_display", Enum, vec!["always_expanded", "always_collapsed", "last_expanded"]),
             ("highlight_dialogue", Boolean, vec![]),

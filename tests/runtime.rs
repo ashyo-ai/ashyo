@@ -11,7 +11,8 @@ use ashyo::chat::{
     self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Spot, Store, Turn,
 };
 use ashyo::config::{ColorScheme, Config, Kind};
-use ashyo::context::{ItemizationStatus, RequestType};
+use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus, RequestType};
+use ashyo::prompt::CandidateKind;
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{
     Answer, Branching, Direction, Error, HISTORY_LIMIT, History, HistoryEntry, Paths, Runtime, StreamEvent,
@@ -735,6 +736,68 @@ fn record_reply(runtime: &Runtime, id: &str, content: &str) -> Uuid {
     let message_id = add_model_turn(runtime, id, content);
     runtime.with_chat(id, |chat| chat.keep_snapshot(message_id, snapshot)).unwrap();
     message_id
+}
+
+fn record_evicting_reply(runtime: &Runtime, id: &str, evicted: usize, strategy: EvictionStrategy) {
+    let chat = runtime.open_chat(id).unwrap();
+    let mut snapshot = full_snapshot(&chat, &runtime.config(), RequestType::Completion, None);
+    let plan = &mut snapshot.plan;
+    let history: Vec<usize> =
+        (0..plan.candidates.len()).filter(|&at| plan.candidates[at].kind == CandidateKind::ChatMessage).collect();
+    plan.selected.retain(|at| !history[..evicted].contains(at));
+    plan.rejected = vec![EvictionRun { count: evicted, strategy, ..EvictionRun::default() }];
+    let message_id = add_model_turn(runtime, id, "Reply.");
+    runtime.with_chat(id, |chat| chat.keep_snapshot(message_id, snapshot)).unwrap();
+}
+
+fn said_turns(runtime: &Runtime, id: &str, count: usize) -> Vec<Uuid> {
+    connect(runtime, id);
+    for n in 0..count {
+        add_user_turn(runtime, id, &format!("Message {n}."));
+    }
+    runtime.with_chat(id, |chat| chat.path().iter().map(|turn| turn.id).collect()).unwrap()
+}
+
+#[test]
+fn the_context_marker_names_the_oldest_message_the_latest_reply_s_prompt_kept() {
+    let runtime = scratch::runtime("context-marker");
+    let id = runtime.create_chat(None);
+    let turns = said_turns(&runtime, &id, 4);
+    assert_eq!(runtime.context_marker(&id), None, "no reply yet");
+    record_evicting_reply(&runtime, &id, 2, EvictionStrategy::OldestFirst);
+    assert_eq!(runtime.context_marker(&id), Some(turns[2]), "from the prompt held in memory");
+    scratch::saved(&runtime, &id);
+    runtime.close_chat(&id).unwrap();
+    runtime.open_chat(&id).unwrap();
+    assert_eq!(runtime.context_marker(&id), None, "while its record is read");
+    wait_until("the record was never read", || runtime.context_marker(&id) == Some(turns[2]));
+    record_evicting_reply(&runtime, &id, 1, EvictionStrategy::Priority);
+    assert_eq!(runtime.context_marker(&id), None, "a prompt that evicted example messages alone");
+    let scratch = runtime.create_temporary_chat(None);
+    let turns = said_turns(&runtime, &scratch, 3);
+    record_evicting_reply(&runtime, &scratch, 1, EvictionStrategy::OldestFirst);
+    assert_eq!(runtime.context_marker(&scratch), Some(turns[1]), "a temporary chat's prompt in memory");
+    add_model_turn(&runtime, &scratch, "Unrecorded.");
+    assert_eq!(runtime.context_marker(&scratch), None, "a latest reply with no record");
+}
+
+#[test]
+fn the_context_marker_keeps_to_its_message_through_an_edit_and_a_move_hides_it() {
+    let runtime = scratch::runtime("context-marker-copies");
+    let id = runtime.create_chat(None);
+    let turns = said_turns(&runtime, &id, 4);
+    record_evicting_reply(&runtime, &id, 2, EvictionStrategy::OldestFirst);
+    runtime.branch(&id, &Branching::Delete(vec![turns[0]])).unwrap();
+    assert_eq!(runtime.context_marker(&id), Some(turns[2]), "shared into the branch the delete made");
+    let said = runtime.with_chat(&id, |chat| chat.find_turn(turns[2]).unwrap().alternates[0].id()).unwrap();
+    let edited = runtime.edit_message(&id, turns[2], said, "Edited.").unwrap().id;
+    assert_ne!(edited, turns[2], "the edit copied the shared turn");
+    assert_eq!(runtime.context_marker(&id), Some(edited), "on the copy the edit made");
+    let reply = runtime.with_chat(&id, |chat| chat.tail_turn().unwrap().id).unwrap();
+    runtime.branch(&id, &Branching::Move(vec![reply], 2)).unwrap();
+    assert_eq!(runtime.context_marker(&id), Some(edited), "a move below it copies the reply, not its message");
+    runtime.branch(&id, &Branching::Move(vec![turns[1]], 1)).unwrap();
+    assert_eq!(runtime.context_marker(&id), None, "gone with the copies a move of it made");
 }
 
 fn add_stale_record(path: &Path) {

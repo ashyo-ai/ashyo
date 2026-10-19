@@ -27,6 +27,10 @@ use super::tree::Kept;
 
 pub const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
 
+const CONTEXT_MARKER: &str = "last prompt starts here";
+
+const DIVIDER_ROWS: usize = 2;
+
 #[cfg(test)]
 thread_local! {
     pub static WRAPPED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -827,12 +831,14 @@ impl Batch {
                 });
                 let texts =
                     shown.as_ref().map_or(("", ""), |(content, reasoning)| (content.as_ref(), reasoning.as_ref()));
-                spaced(card_size(turn, &look, (shape, open), (None, false), texts, |(_, reasoning), text, indent| {
-                    let profile = Arc::new(Profile::new(0, text));
-                    let height = profile.estimate(shape.width.saturating_sub(indent));
-                    bodies.push((said, reasoning, height, Arc::clone(&profile)));
-                    (height, profile)
-                }))
+                let card =
+                    card_size(turn, &look, (shape, open), (None, false), texts, |(_, reasoning), text, indent| {
+                        let profile = Arc::new(Profile::new(0, text));
+                        let height = profile.estimate(shape.width.saturating_sub(indent));
+                        bodies.push((said, reasoning, height, Arc::clone(&profile)));
+                        (height, profile)
+                    });
+                spaced(card, 1)
             })
             .collect();
         (self.laid, self.bodies) = (laid, bodies);
@@ -848,8 +854,8 @@ fn opened(open: Option<bool>, last: bool, ui: &Ui) -> bool {
     open.unwrap_or(by_display)
 }
 
-fn spaced((height, size): Height) -> Height {
-    (height + 1, size.map(|size| Size { rows: size.rows + 1, ..size }))
+fn spaced((height, size): Height, rows: usize) -> Height {
+    (height + rows, size.map(|size| Size { rows: size.rows + rows, ..size }))
 }
 
 fn card_size(
@@ -1165,6 +1171,7 @@ pub struct Chat {
     pub open: Option<bool>,
     opens: HashMap<Uuid, bool>,
     pub edit: Option<Edit>,
+    marker: Option<Uuid>,
     pub pending: Option<(u64, Branching)>,
     pub notes: Vec<Note>,
     pub refresh_failed: Option<String>,
@@ -1230,6 +1237,7 @@ impl Chat {
             open: None,
             opens: HashMap::new(),
             edit: None,
+            marker: None,
             pending: None,
             notes: Vec::new(),
             refresh_failed: None,
@@ -1261,6 +1269,7 @@ impl Chat {
     pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         #[cfg(test)]
         super::app::REFRESHED_CHATS.with(|count| count.set(count.get() + 1));
+        self.refresh_marker(runtime);
         let status = runtime.chat_status(&self.id)?;
         self.status = Status {
             participants: format!("{} / {}", status.persona, status.character),
@@ -1280,6 +1289,26 @@ impl Chat {
             self.reclass();
         }
         Ok(())
+    }
+
+    pub fn refresh_marker(&mut self, runtime: &Runtime) {
+        let marker = runtime.context_marker(&self.id);
+        if marker == self.marker {
+            return;
+        }
+        let old = std::mem::replace(&mut self.marker, marker);
+        let relaid: Vec<usize> = [old, marker].into_iter().flatten().filter_map(|turn| self.place(turn)).collect();
+        for at in relaid {
+            self.change(Change::Turn(at));
+        }
+    }
+
+    fn divides(&self, turn: Uuid, ui: &Ui) -> bool {
+        ui.show_context_marker && self.marker == Some(turn)
+    }
+
+    pub fn context_marker(&self, ui: &Ui) -> Option<usize> {
+        self.marker.filter(|_| ui.show_context_marker).and_then(|turn| self.place(turn))
     }
 
     fn reclass(&mut self) {
@@ -2292,7 +2321,8 @@ impl Chat {
             .map(|(at, (turn, height))| {
                 number += usize::from(turn.active().is_some());
                 let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number, last: last == Some(at) };
-                match height.filter(|_| !block.last && !self.remeasured(&block.key)) {
+                let kept = !block.last && !self.remeasured(&block.key) && !self.divides(turn.id, look.ui);
+                match height.filter(|_| kept) {
                     Some(height) => (block, height, false),
                     None => self.laid(block, look, column),
                 }
@@ -2567,7 +2597,10 @@ impl Chat {
         let fixed = |rows: usize| (rows, Some(Size { rows, bodies: Vec::new() }));
         match &block.key {
             Key::Turn(id) if !self.streams(*id) => match self.block_turn(block) {
-                Some(turn) => spaced(self.card_height(turn, block.last, look, column)),
+                Some(turn) => {
+                    let divider = DIVIDER_ROWS * usize::from(self.divides(turn.id, look.ui));
+                    spaced(self.card_height(turn, block.last, look, column), 1 + divider)
+                }
                 None => fixed(1),
             },
             Key::Empty => fixed(1),
@@ -2624,13 +2657,17 @@ impl Chat {
                 let Some(turn) = self.block_turn(block) else {
                     return rows;
                 };
+                if self.divides(turn.id, look.ui) {
+                    divide(&mut rows, look.width);
+                }
+                let top = rows.rows.len();
                 let swiping = self.swiping(turn.id);
                 let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
                 let card = Card { turn: shown, number: block.number, swiping, look, last: block.last, column };
                 self.card(&mut rows, &card);
                 let at = self.place(turn.id);
                 if self.selection().zip(at).is_some_and(|((first, last), at)| (first..=last).contains(&at)) {
-                    for row in &mut rows.rows {
+                    for row in &mut rows.rows[top..] {
                         row.marked = true;
                     }
                 }
@@ -2933,6 +2970,14 @@ fn live_text(live: &Live, now: Instant) -> Cow<'_, str> {
         8..30 => format!("Still waiting for first response... ({seconds}s)"),
         _ => format!("Provider is taking unusually long... ({seconds}s)"),
     })
+}
+
+fn divide(rows: &mut Rows, width: usize) {
+    let label = format::truncate(&format!(" {CONTEXT_MARKER} "), width);
+    let room = width.saturating_sub(format::width(&label));
+    let rule = |count: usize| "─".repeat(count);
+    rows.push(Line::styled(format!("{}{label}{}", rule(room / 2), rule(room - room / 2)), fg(P.dim)));
+    rows.push(Line::default());
 }
 
 fn note_rows(rows: &mut Rows, report: &Report, width: usize) {

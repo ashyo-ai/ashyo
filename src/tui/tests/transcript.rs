@@ -1286,6 +1286,43 @@ fn goto_marks_a_message_by_number_and_brings_it_into_view() {
 }
 
 #[test]
+fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
+    let (mut app, _events) = start("context-marker");
+    app.ui.show_message_timestamps = false;
+    let id = app.runtime.create_chat(None);
+    for n in 0..30 {
+        add_user_turn(&app, &id, &format!("message {n}"));
+    }
+    let named = app.runtime.with_chat(&id, |chat| chat.path()[3].id).unwrap();
+    let reply = add_model_turn(&app, &id, "Reply.", "").active().unwrap().id();
+    let message = Candidate::new(CandidateKind::ChatMessage, Role::User, String::new(), 0, Collector::Transcript);
+    let kept = Candidate { parent_id: Some(named.to_string()), ..message };
+    let plan = Plan { rejected: vec![EvictionRun::default()], ..Plan::new(vec![kept]) };
+    let snapshot = Snapshot::from_plan(plan, synthetic_inputs(), None, RequestType::Completion, None);
+    staging::populate(&app.runtime, &id, |chat| chat.keep_snapshot(reply, snapshot));
+    assert!(app.runtime.flush().is_empty());
+    app.runtime.close_chat(&id).unwrap();
+    open_chat(&mut app, &id);
+    wait_until(&mut app, |app| shown_chat(app).context_marker(&app.ui) == Some(3));
+    to_transcript(&mut app);
+    draw(&mut app, 80, 24);
+    press(&mut app, &[KeyCode::Char('c')]);
+    assert_eq!(shown_chat(&app).marked(), Some(3), "c marks the message under the rule");
+    let buffer = draw(&mut app, 80, 24);
+    let y = row_of(&buffer, "last prompt starts here");
+    let rule = format!("  {} last prompt starts here {}", "─".repeat(25), "─".repeat(26));
+    assert_eq!((y, text_row(&buffer, y), fg_at(&buffer, 2, y)), (5, rule, P.dim), "a quarter down the window");
+    assert_eq!(text_row(&buffer, y + 2), "┃  #4 User", "the marked message under it");
+    assert_eq!((buffer[(0, y)].symbol(), buffer[(0, y + 2)].symbol()), (" ", "┃"), "the rule never marked");
+    assert_eq!(drag_select(&mut app, (2, y), (20, y + 3)), "message 3", "nor copied");
+    app.ui.show_context_marker = false;
+    mark(&mut app, 10);
+    press(&mut app, &[KeyCode::Char('c')]);
+    assert_eq!(shown_chat(&app).marked(), Some(10), "off, c does nothing");
+    assert_hides(&mut app, "last prompt starts here");
+}
+
+#[test]
 fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
     let (mut app, _events) = start("never-blocks-abort");
     let held = serve_held(koboldcpp_backend);

@@ -1,16 +1,20 @@
+use std::path::PathBuf;
+
+use log::error;
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::chat::{self, Chat, HumanMessage, Message, Role, Store, Timestamp, Turn};
 use crate::config::Config;
 use crate::context::{
-    self, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType, Snapshot,
-    build_prompt_overview, decode_context_record, effective_context_size,
+    self, ContextMarker, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType,
+    Snapshot, build_prompt_overview, decode_context_record, effective_context_size,
 };
+use crate::report::Chain;
 use crate::view::ContextUsage;
 
 use super::streaming::continuation;
-use super::{Connection, Error, Result, Runtime, typed};
+use super::{Connection, Error, Result, Runtime, StreamEvent, typed};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Previewed {
@@ -125,6 +129,66 @@ impl Runtime {
         let estimator = Estimator { provider: &Recorded(self), vocabularies: &self.vocabularies };
         let records = path.map(|path| Store::new(path).records()).transpose()?.flatten();
         Ok(context::read_message_itemization(records.as_ref(), &chat, message_id, &estimator)?)
+    }
+
+    pub fn context_marker(&self, chat_id: &str) -> Option<Uuid> {
+        let mut guard = self.lock();
+        let shared = &mut *guard;
+        let temporary = shared.is_temporary(chat_id);
+        let chat = shared.open_chat(chat_id).filter(|chat| chat.unloaded.is_none())?;
+        let reply = chat.latest_reply()?;
+        let turn = match chat.context_marker {
+            Some(ContextMarker::Read(read, turn)) if read == reply => turn,
+            Some(ContextMarker::Reading(read)) if read == reply => None,
+            _ => {
+                let held = chat.prompt_snapshots.get(&reply).map(|snapshot| snapshot.history_start());
+                let Some(turn) = held.or(temporary.then_some(None)) else {
+                    chat.context_marker = Some(ContextMarker::Reading(reply));
+                    let sources = chat.unsaved.origins(reply).collect();
+                    let path = self.chat_path(shared, shared.registered_chats.get(chat_id)?);
+                    drop(guard);
+                    self.start_context_marker_read(chat_id, reply, path, sources);
+                    return None;
+                };
+                chat.context_marker = Some(ContextMarker::Read(reply, turn));
+                turn
+            }
+        };
+        chat.standing_turn(turn?)
+    }
+
+    fn start_context_marker_read(&self, chat_id: &str, reply: Uuid, path: PathBuf, sources: Vec<Uuid>) {
+        let read = move |_: &Runtime| -> Result<Option<Uuid>> {
+            let Some(records) = Store::new(path).records()? else {
+                return Ok(None);
+            };
+            for source in sources {
+                if let Some(record) = records.record(source)? {
+                    return Ok(context::read_history_start(&records, &record)?);
+                }
+            }
+            Ok(None)
+        };
+        let chat_id = chat_id.to_owned();
+        self.spawn_worker("context-marker", read, move |runtime, read| {
+            let turn = match read {
+                Some(Ok(turn)) => turn,
+                Some(Err(failure)) => {
+                    error!("Could not read the context marker of chat {chat_id}: {}", Chain(&failure));
+                    None
+                }
+                None => None,
+            };
+            let mut shared = runtime.lock();
+            let reading = Some(ContextMarker::Reading(reply));
+            let Some(chat) = shared.open_chat(&chat_id).filter(|chat| chat.context_marker == reading) else {
+                return;
+            };
+            chat.context_marker = Some(ContextMarker::Read(reply, turn));
+            if turn.is_some() {
+                shared.publish(StreamEvent::Refreshed { chat_id });
+            }
+        });
     }
 
     pub fn context_usage(&self, chat_id: &str) -> Result<ContextUsage> {

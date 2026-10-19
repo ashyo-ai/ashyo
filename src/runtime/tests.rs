@@ -12,7 +12,7 @@ use crate::config::Kind;
 use crate::settings_patch;
 use crate::support::http::serve;
 use crate::support::scratch::runtime;
-use crate::support::staging::{loopback_openrouter_config, test_model_chat};
+use crate::support::staging::{self, loopback_openrouter_config, test_model_chat};
 use crate::transcript::{Format, Include};
 use crate::view::Loading;
 
@@ -69,6 +69,25 @@ fn awaited(events: &std::sync::mpsc::Receiver<StreamEvent>, done: impl Fn(&Strea
             return event;
         }
     }
+}
+
+#[test]
+fn the_context_marker_reads_no_record_until_every_branch_has_loaded() {
+    let runtime = runtime("marker-loading");
+    let id = runtime.create_chat(None);
+    for n in 0..3 {
+        staging::add_user_turn(&runtime, &id, &format!("Message {n}."));
+    }
+    staging::add_model_turn(&runtime, &id, "Reply.");
+    assert!(runtime.flush().is_empty());
+    runtime.close_chat(&id).unwrap();
+    let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
+    let (opening, reader) = rest.expect("more to read");
+    let read = |runtime: &Runtime| runtime.with_chat(&id, |chat| chat.context_marker.is_some()).unwrap();
+    assert_eq!((runtime.context_marker(&id), read(&runtime)), (None, false), "nothing read while it loads");
+    runtime.load_rest(&id, opening, reader).unwrap();
+    runtime.context_marker(&id);
+    assert!(read(&runtime), "the latest reply's record once it is in");
 }
 
 #[test]

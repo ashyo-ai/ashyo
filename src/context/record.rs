@@ -8,7 +8,10 @@ use crate::chat::{Chat, ItemRow, Message, RECORD_VERSION, RecordRows, Records, R
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
 use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, OutletFeed, Placement, Role};
 
-use super::{Budget, Estimate, EvictionRun, LoreReport, Plan, Provenance, RequestType, Snapshot, TimedEffects};
+use super::{
+    Budget, Estimate, EvictionRun, EvictionStrategy, LoreReport, Plan, Provenance, RejectionKind, RequestType,
+    Snapshot, TimedEffects,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -212,7 +215,30 @@ impl ContextRecord {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextMarker {
+    Reading(Uuid),
+    Read(Uuid, Option<Uuid>),
+}
+
+fn evicts_history(rejected: &[EvictionRun]) -> bool {
+    rejected.iter().any(|run| run.kind == RejectionKind::EvictedRange && run.strategy == EvictionStrategy::OldestFirst)
+}
+
+fn history_turn(parent_id: Option<&str>) -> Option<Uuid> {
+    Uuid::try_parse(parent_id?).ok()
+}
+
 impl Snapshot {
+    pub(crate) fn history_start(&self) -> Option<Uuid> {
+        if !evicts_history(&self.plan.rejected) {
+            return None;
+        }
+        let plan = &self.plan;
+        let mut selected = plan.selected.iter().map(|&index| &plan.candidates[index]);
+        history_turn(selected.find(|item| item.kind == CandidateKind::ChatMessage)?.parent_id.as_deref())
+    }
+
     pub(crate) fn record_rows(&self, message_id: Uuid, turn_id: Uuid) -> RecordRows {
         let items = (self.plan.selected_items().into_iter())
             .map(|item| {
@@ -320,6 +346,32 @@ pub(crate) fn decode_context_record(records: &Records, chat: &Chat, record: &Val
         skipped_turn_id: record.skipped_turn_id.and_then(|id| Uuid::try_parse(&id).ok()),
         time_created: record.time_created,
     }))
+}
+
+#[derive(Deserialize)]
+struct HistoryRecord {
+    version: u64,
+    rejected: Vec<EvictionRun>,
+    items: Vec<(u64, u64)>,
+}
+
+pub(crate) fn read_history_start(records: &Records, record: &Value) -> Result<Option<Uuid>> {
+    let Ok(HistoryRecord { version: RECORD_VERSION, rejected, items }) = HistoryRecord::deserialize(record) else {
+        return Ok(None);
+    };
+    if !evicts_history(&rejected) {
+        return Ok(None);
+    }
+    for (from, to) in items {
+        for (_, entry) in records.items(from, to)? {
+            if let Ok(entry) = ItemEntry::deserialize(&entry)
+                && entry.kind == CandidateKind::ChatMessage
+            {
+                return Ok(history_turn(entry.parent_id.as_deref()));
+            }
+        }
+    }
+    Ok(None)
 }
 
 #[derive(Deserialize)]

@@ -748,19 +748,8 @@ fn asks_delete(app: &mut App, title: &str, detail: Option<&str>) {
     assert_eq!(highlighted(app).as_deref(), Some("Keep"), "y and n do nothing");
 }
 
-fn synthetic_prompt() -> ItemizedPrompt {
-    let candidate = |kind, content: &str, tokens| {
-        let mut candidate = Candidate::new(kind, Role::User, content.to_owned(), 0, Collector::Transcript);
-        candidate.estimate = Estimate::estimated(tokens, Method::ByteClasses);
-        candidate
-    };
-    let presentation = |header: &str, origin, eviction| Presentation {
-        category: context::Category::ChatHistory,
-        origin,
-        eviction,
-        header: header.to_owned(),
-    };
-    let inputs = Inputs {
+fn synthetic_inputs() -> Inputs {
+    Inputs {
         provider: koboldcpp::KEY,
         model: Some("tiny".into()),
         protocol: Protocol::TextCompletions,
@@ -778,8 +767,23 @@ fn synthetic_prompt() -> ItemizedPrompt {
         persona: String::new(),
         character: String::new(),
         prefix_outlets: Vec::new(),
+    }
+}
+
+fn synthetic_prompt() -> ItemizedPrompt {
+    let candidate = |kind, content: &str, tokens| {
+        let mut candidate = Candidate::new(kind, Role::User, content.to_owned(), 0, Collector::Transcript);
+        candidate.estimate = Estimate::estimated(tokens, Method::ByteClasses);
+        candidate
     };
-    let mut snapshot = Snapshot::from_plan(Plan::new(Vec::new()), inputs, None, RequestType::Completion, None);
+    let presentation = |header: &str, origin, eviction| Presentation {
+        category: context::Category::ChatHistory,
+        origin,
+        eviction,
+        header: header.to_owned(),
+    };
+    let mut snapshot =
+        Snapshot::from_plan(Plan::new(Vec::new()), synthetic_inputs(), None, RequestType::Completion, None);
     let dragons = context::EvictedEntry { header: "Lore (early) · Dragons".to_owned(), estimate: 120 };
     let lore = EvictionRun {
         kind: context::RejectionKind::EvictedLore,

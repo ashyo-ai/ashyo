@@ -289,6 +289,8 @@ fields! {
             show_message_duration: bool => Boolean "Show message duration" "Show generation duration when available.",
             message_timing_display: MessageTimingDisplay => Enum "Message timing"
                 "Draw the timing lines under each message header when available.",
+            show_context_marker: bool => Boolean "Show context marker"
+                "Mark where the last prompt's chat history began.",
             render_markdown: bool => Boolean "Render markdown"
                 "Enable markdown rendering for message and reasoning text.",
             reasoning_display: ReasoningDisplay => Enum "Reasoning display"
@@ -323,6 +325,7 @@ impl Default for Ui {
             show_message_token_count: false,
             show_message_duration: false,
             message_timing_display: MessageTimingDisplay::Hidden,
+            show_context_marker: true,
             render_markdown: true,
             reasoning_display: ReasoningDisplay::AlwaysCollapsed,
             highlight_dialogue: true,

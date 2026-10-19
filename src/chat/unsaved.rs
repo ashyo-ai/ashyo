@@ -193,6 +193,7 @@ impl Chat {
     }
 
     pub fn keep_snapshot(&mut self, message_id: Uuid, snapshot: Snapshot) {
+        self.context_marker = None;
         self.unsaved.record(message_id);
         self.snapshot_origins.remove(&message_id);
         self.prompt_snapshots.insert(message_id, Arc::new(snapshot));
