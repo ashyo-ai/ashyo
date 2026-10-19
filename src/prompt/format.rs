@@ -95,9 +95,9 @@ pub struct Macros {
 }
 
 fn idle_since<'m>(history: impl DoubleEndedIterator<Item = &'m Message>) -> Option<Timestamp> {
-    let mut spoken = history.rev().filter(|message| message.role() != Role::System);
+    let mut spoken = history.rev().filter(|message| message.role != Role::System);
     spoken.next()?;
-    spoken.find(|message| message.role() == Role::User).map(Message::time_created)
+    spoken.find(|message| message.role == Role::User).map(|message| message.time_created)
 }
 
 fn mix(state: u64) -> u64 {
@@ -413,12 +413,12 @@ mod tests {
     use std::collections::{BTreeSet, HashSet};
 
     use super::*;
-    use crate::chat::HumanMessage;
+    use crate::chat::Message;
 
     fn said(role: Role, at: &str) -> Message {
-        let mut message = HumanMessage::with_participant(role, "Anyone", String::new());
+        let mut message = Message::with_participant(role, "Anyone", String::new());
         message.time_created = Timestamp::from_jiff(at.parse().unwrap()).unwrap();
-        Message::Human(message)
+        message
     }
 
     fn macros(locale: Locale, history: &[Message]) -> Macros {

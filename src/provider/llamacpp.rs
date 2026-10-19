@@ -6,7 +6,7 @@ use super::{
     endpoint, key_credential_state, parse_answer, render_text_completions_prompt, value,
 };
 use crate::auth::form;
-use crate::chat::ModelMessage;
+use crate::chat::Message;
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
 use crate::context::{Method, Snapshot};
 use crate::prompt::{Candidate, Inputs};
@@ -152,7 +152,7 @@ impl Adapter for Llamacpp {
     fn finalize(
         &self,
         connection: &Connection,
-        message: &mut ModelMessage,
+        message: &mut Message,
         _reasoning_tokens_base: u32,
         _snapshot: &Snapshot,
     ) -> Result<()> {

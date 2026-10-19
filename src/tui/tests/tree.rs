@@ -215,16 +215,16 @@ fn the_footer_notes_the_highlighted_row_s_times_swipes_and_model() {
         ashyo::chat::Timestamp::from_jiff(format!("2026-10-02T{text}Z").parse::<jiff::Timestamp>().unwrap()).unwrap()
     };
     add_turn(&app, &id, |chat| {
-        let mut message = HumanMessage::new(chat, &Config::default(), "question".to_owned());
+        let mut message = Message::human(chat, &Config::default(), "question".to_owned());
         (message.time_created, message.time_modified) = (at("03:24:07"), Some(at("04:00:00")));
-        Message::Human(message)
+        message
     });
     let added = app.runtime.with_chat(&id, |chat| {
         let reply = |created: &str, model: Option<&str>| {
-            let mut message = ModelMessage::new(chat, &Config::default());
-            (message.time_created, message.provider) = (at(created), Some("KoboldCPP".into()));
-            message.model = model.map(Arc::from);
-            Message::Model(Box::new(message))
+            let mut message = Message { time_created: at(created), ..Message::model(chat, &Config::default()) };
+            let part = message.reply_mut();
+            (part.provider, part.model) = (Some("KoboldCPP".into()), model.map(Arc::from));
+            message
         };
         let mut swiped = Turn::new(reply("05:00:00", Some("tiny")));
         swiped.append_item(reply("06:00:00", Some("tiny")));
@@ -379,7 +379,7 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     let shown = |from: u16, to: u16| -> Vec<String> {
         (from..to).map(|y| cells(&buffer, y, below.x, below.right()).trim_end().to_owned()).collect()
     };
-    let created = app.runtime.turn_view(&id, turns[6]).unwrap().active().unwrap().time_created();
+    let created = app.runtime.turn_view(&id, turns[6]).unwrap().active().unwrap().time_created;
     assert_eq!(
         shown(below.y, below.bottom()),
         [

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::chat::{Chat, ItemRow, Message, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
+use crate::chat::{Chat, ItemRow, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
 use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, OutletFeed, Placement, Role};
 
@@ -279,7 +279,7 @@ fn resolve_context_item_content(records: &Records, chat: &Chat, entry: &ItemEntr
     let message = entry.source_id.as_deref().and_then(|id| chat.find_message(Uuid::try_parse(id).ok()?).ok());
     Ok(match message {
         None => DELETED_CONTENT,
-        Some(message) if message.text().hex() == entry.content_hash => UNAVAILABLE_CONTENT,
+        Some(message) if message.content.hex() == entry.content_hash => UNAVAILABLE_CONTENT,
         Some(_) => SUPERSEDED_CONTENT,
     }
     .to_owned())
@@ -391,10 +391,10 @@ fn recorded_timed_effects(record: &Value) -> TimedEffects {
 pub fn read_timed_effects(records: Option<&Records>, chat: &Chat, skipped_turn: Option<Uuid>) -> Result<TimedEffects> {
     let mut recorded: Option<HashSet<Uuid>> = None;
     for turn in chat.path().into_iter().rev().filter(|turn| Some(turn.id) != skipped_turn) {
-        let Some(message @ Message::Model(_)) = turn.active() else {
+        let Some(message) = turn.active().filter(|message| message.reply.is_some()) else {
             continue;
         };
-        let id = message.id();
+        let id = message.id;
         if let Some(snapshot) = chat.prompt_snapshots.get(&id) {
             return Ok(snapshot.lore.timed.clone());
         }
@@ -421,7 +421,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::chat::{HumanMessage, Message, ModelMessage, SettingsPatch, Store, Turn};
+    use crate::chat::{Message, SettingsPatch, Store, Turn};
     use crate::config::Config;
     use crate::context::{EvictionPolicy, EvictionStrategy, LoreRolls, Method, TimedEffect, Transcript};
     use crate::prompt::Macros;
@@ -436,7 +436,7 @@ mod tests {
         let provider = Some(ProviderKey::all().next());
         chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
             .unwrap();
-        chat.register_turn(Turn::new(Message::Human(HumanMessage::new(&chat, &config, "Hello there.".to_owned()))));
+        chat.register_turn(Turn::new(Message::human(&chat, &config, "Hello there.".to_owned())));
         let inputs = Inputs::freeze(&chat, &config).unwrap();
         let budget = Some(Budget::new(1300, 1024, 0));
         let transcript = Transcript::new(&chat, None, None);
@@ -447,9 +447,9 @@ mod tests {
             Snapshot::frame(framed, &config, inputs, budget, (RequestType::Completion, None), rolls, None).unwrap().0;
         snapshot.plan.rejected = vec![EvictionRun::new(&[], EvictionPolicy::Budget, EvictionStrategy::Priority)];
         snapshot.measured_count = Some(Estimate::measured(42, Method::TokenCount));
-        let message = ModelMessage::new(&chat, &config);
+        let message = Message::model(&chat, &config);
         let id = message.id;
-        chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+        chat.register_turn(Turn::new(message));
         chat.keep_snapshot(id, snapshot);
         let store = Store::new(dir.join("chat.db"));
         chat.save(&store).unwrap();
@@ -478,7 +478,7 @@ mod tests {
         let provider = Some(ProviderKey::all().next());
         chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
             .unwrap();
-        chat.register_turn(Turn::new(Message::Human(HumanMessage::new(&chat, &config, "One.".to_owned()))));
+        chat.register_turn(Turn::new(Message::human(&chat, &config, "One.".to_owned())));
         let inputs = Inputs::freeze(&chat, &config).unwrap();
         let transcript = Transcript::new(&chat, None, None);
         let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
@@ -488,26 +488,26 @@ mod tests {
             Snapshot::frame(framed, &config, inputs, None, (completion, None), LoreRolls::default(), None).unwrap().0;
         let sticky = TimedEffect { book: "World".to_owned(), uid: 0, start: 1, end: 5, protected: false };
         snapshot.lore.timed = TimedEffects { sticky: vec![sticky], cooldown: Vec::new() };
-        let message = ModelMessage::new(&chat, &config);
+        let message = Message::model(&chat, &config);
         let reply = message.id;
-        chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+        chat.register_turn(Turn::new(message));
         chat.keep_snapshot(reply, snapshot.clone());
-        chat.register_turn(Turn::new(Message::Human(HumanMessage::new(&chat, &config, "Two.".to_owned()))));
-        chat.register_turn(Turn::new(Message::Model(Box::new(ModelMessage::new(&chat, &config)))));
+        chat.register_turn(Turn::new(Message::human(&chat, &config, "Two.".to_owned())));
+        chat.register_turn(Turn::new(Message::model(&chat, &config)));
         let store = Store::new(dir.join("chat.db"));
         chat.save(&store).unwrap();
         let mut chat = Chat::from_bundle(store.open().unwrap());
         let turn = chat.message_turn(reply).unwrap().id;
         chat.move_turns(&[turn], 0).unwrap();
-        assert_ne!(chat.path()[0].alternates[0].id(), reply, "a copy");
+        assert_ne!(chat.path()[0].alternates[0].id, reply, "a copy");
         let records = store.records().unwrap();
         let read = |chat: &Chat| read_timed_effects(records.as_ref(), chat, None).unwrap();
         assert_eq!(read(&chat), snapshot.lore.timed, "before its save");
         let commit = chat.take_commit(&store);
         assert_eq!(read(&chat), snapshot.lore.timed, "while its save is under way");
-        let copy = chat.path()[0].alternates[0].id();
+        let copy = chat.path()[0].alternates[0].id;
         chat.move_turns(&[chat.path()[0].id], 1).unwrap();
-        let again = chat.path()[1].alternates[0].id();
+        let again = chat.path()[1].alternates[0].id;
         assert!(![reply, copy].contains(&again), "a copy of the copy");
         assert_eq!(read(&chat), snapshot.lore.timed, "and a copy of it made meanwhile");
         store.commit(&commit).unwrap();

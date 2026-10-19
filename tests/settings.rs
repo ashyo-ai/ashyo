@@ -485,12 +485,12 @@ fn nyx_chat(config: &mut Config) -> Chat {
 }
 
 fn say_hello(chat: &mut Chat, config: &Config) {
-    let hello = chat::HumanMessage::new(chat, config, "Hello.".to_owned());
-    chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
+    let hello = chat::Message::human(chat, config, "Hello.".to_owned());
+    chat.register_turn(chat::Turn::new(hello));
 }
 
 fn contents(turn: &chat::Turn) -> Vec<&str> {
-    turn.alternates.iter().map(chat::Message::content).collect()
+    turn.alternates.iter().map(|message| message.content.as_str()).collect()
 }
 
 #[test]
@@ -511,13 +511,11 @@ fn selecting_a_character_seeds_an_empty_chat_with_its_greetings() {
     assert_eq!(turn.active_message, Some(0));
     assert_eq!(contents(turn), ["You made it after all.", "Back again?", "Nyx waits for Ada by the gate."]);
     for message in &turn.alternates {
-        let chat::Message::Human(message) = message else {
-            panic!("a greeting is not a human message: {message:?}");
-        };
+        assert!(message.reply.is_none(), "a greeting is not a human message: {message:?}");
         assert_eq!(message.role, chat::Role::Assistant);
         assert_eq!(&*message.participant, "Nyx");
     }
-    let greeting = chat::HumanMessage::new(&chat, &config, "Hello.".to_owned());
+    let greeting = chat::Message::human(&chat, &config, "Hello.".to_owned());
     assert_eq!((greeting.role, &*greeting.participant), (chat::Role::User, "Ada"));
 }
 
@@ -636,8 +634,8 @@ fn another_character_replaces_a_greeting_a_delete_left_alone_and_drops_the_link_
     add_hoot(&mut config);
     let mut chat = Chat::new(None);
     say_hello(&mut chat, &config);
-    let hi = chat::HumanMessage::with_participant(chat::Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned());
-    chat.register_turn(chat::Turn::new(chat::Message::Human(hi)));
+    let hi = chat::Message::with_participant(chat::Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned());
+    chat.register_turn(chat::Turn::new(hi));
     let before = chat.turns.clone();
     chat.delete_turns(&[before[0].id]).unwrap();
     update(&mut chat, &mut config, select("Hoot")).unwrap();
@@ -658,13 +656,17 @@ fn a_persona_switch_reseeds_an_untouched_greeting_keeping_its_swipe_label_and_sw
     let turn = chat.tail_turn().unwrap().clone();
     assert_eq!((chat.turns.len(), chat.leaf()), (1, Some(turn.id)), "the old greeting dropped");
     assert_ne!(turn.id, first);
-    assert_eq!(turn.active().unwrap().content(), "Nyx waits for Ada by the gate.");
+    assert_eq!(turn.active().unwrap().content.as_str(), "Nyx waits for Ada by the gate.");
     assert_eq!((turn.active_message, turn.label.as_deref(), turn.enabled), (Some(2), Some("Gate"), false));
 
-    chat.delete_message(turn.id, turn.alternates[2].id()).unwrap();
+    chat.delete_message(turn.id, turn.alternates[2].id).unwrap();
     update(&mut chat, &mut config, persona(builtin::DEFAULT_PERSONA)).unwrap();
     let turn = chat.tail_turn().unwrap();
-    assert_eq!((turn.item_count(), turn.active().unwrap().content()), (3, "Back again?"), "a deleted swipe untouched");
+    assert_eq!(
+        (turn.item_count(), turn.active().unwrap().content.as_str()),
+        (3, "Back again?"),
+        "a deleted swipe untouched"
+    );
 
     config.update_item(Kind::Character, "Nyx", &map(json!({"greetings": ["Hi, {{user}}."]}))).unwrap();
     update(&mut chat, &mut config, persona("Ada")).unwrap();
@@ -684,11 +686,11 @@ fn a_persona_switch_keeps_a_greeting_edited_generated_followed_streaming_or_with
     let base = nyx_config();
     let touches: [(&str, Touch); 5] = [
         ("edited", |chat, config| {
-            let (turn, message) = (chat.turns[0].id, chat.turns[0].alternates[1].id());
+            let (turn, message) = (chat.turns[0].id, chat.turns[0].alternates[1].id);
             chat.edit_message(config, turn, message, "Back.").unwrap();
         }),
         ("generated", |chat, config| {
-            let reply = chat::Message::Model(Box::new(chat::ModelMessage::new(chat, config)));
+            let reply = chat::Message::model(chat, config);
             let turn = chat.turns[0].id;
             chat.append_message(turn, reply).unwrap();
         }),
@@ -1429,9 +1431,8 @@ fn every_new_chat_opens_with_the_default_character_s_greeting() {
         assert_eq!(contents(turn), ["Hi, Ada.", "Back?"]);
         assert_eq!(turn.active_message, Some(0));
         assert_eq!(chat.leaf(), Some(turn.id));
-        let chat::Message::Human(message) = &turn.alternates[0] else {
-            panic!("a greeting is a human message");
-        };
+        let message = &turn.alternates[0];
+        assert!(message.reply.is_none(), "a greeting is a human message");
         assert_eq!(message.role, chat::Role::Assistant);
         assert_eq!(&*message.participant, "Nyx");
     }

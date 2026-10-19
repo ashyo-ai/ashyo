@@ -183,8 +183,7 @@ impl Chat {
     }
 
     pub(crate) fn untouched(&self, turn: Uuid, message_id: Uuid) -> bool {
-        let held =
-            self.unsaved.held.as_ref().and_then(|before| before.alternates.iter().find(|m| m.id() == message_id));
+        let held = self.unsaved.held.as_ref().and_then(|before| before.alternates.iter().find(|m| m.id == message_id));
         held.is_some_and(|before| self.turn_message(turn, message_id).is_ok_and(|now| now == before))
     }
 
@@ -273,7 +272,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::chat::{HumanMessage, Message};
+    use crate::chat::Message;
     use crate::config::Config;
 
     #[test]
@@ -284,11 +283,7 @@ mod tests {
         let store = Store::new(dir.join("chat.db"));
         let mut chat = Chat::new(None);
         let said = |chat: &mut Chat| {
-            chat.register_turn(Turn::new(Message::Human(HumanMessage::new(
-                chat,
-                &Config::default(),
-                "Hi.".to_owned(),
-            ))));
+            chat.register_turn(Turn::new(Message::human(chat, &Config::default(), "Hi.".to_owned())));
             chat.turns.last().unwrap().id
         };
         let ids: Vec<Uuid> = (0..4).map(|_| said(&mut chat)).collect();

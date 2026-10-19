@@ -294,7 +294,7 @@ impl Window {
             let index = count - 1 - self.ends.len();
             let content = transcript.content(index);
             let line = match names {
-                true => format!("{}: {content}", transcript.message(index).participant()),
+                true => format!("{}: {content}", transcript.message(index).participant),
                 false => content.into_owned(),
             };
             let lines = &mut self.lines;

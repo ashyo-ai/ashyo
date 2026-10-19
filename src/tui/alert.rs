@@ -37,7 +37,7 @@ fn escaped(text: &str) -> String {
 fn speaker(chat: &Chat, turn: Option<&TurnView>) -> String {
     let started = chat.live.as_ref().and_then(|live| live.turn.as_ref());
     let message = turn.or(started).and_then(|turn| turn.active());
-    message.map_or_else(|| chat.character.clone(), |message| message.participant().to_owned())
+    message.map_or_else(|| chat.character.clone(), |message| message.participant.to_string())
 }
 
 impl App {

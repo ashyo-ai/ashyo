@@ -2,35 +2,35 @@
 
 use std::sync::Arc;
 
-use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Turn};
+use ashyo::chat::{Chat, Message, Turn};
 use ashyo::config::Config;
 use uuid::Uuid;
 
 pub const SYSTEM_PROMPT: &str = "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
 
-pub fn model_message(chat: &Chat, content: &str) -> ModelMessage {
-    let mut message = ModelMessage::new(chat, &Config::default());
+pub fn model_message(chat: &Chat, content: &str) -> Message {
+    let mut message = Message::model(chat, &Config::default());
     message.content = Arc::new(content.into());
     message
 }
 
 pub fn add_turn(chat: &mut Chat, message: impl FnOnce(&Chat) -> Message) -> Uuid {
     let message = message(chat);
-    let id = message.id();
+    let id = message.id;
     chat.register_turn(Turn::new(message));
     id
 }
 
 pub fn add_user_turn(chat: &mut Chat, content: &str) -> Uuid {
-    add_turn(chat, |chat| Message::Human(HumanMessage::new(chat, &Config::default(), content.to_owned())))
+    add_turn(chat, |chat| Message::human(chat, &Config::default(), content.to_owned()))
 }
 
 pub fn add_model_turn(chat: &mut Chat, content: &str) -> Uuid {
-    add_turn(chat, |chat| Message::Model(Box::new(model_message(chat, content))))
+    add_turn(chat, |chat| model_message(chat, content))
 }
 
 pub fn add_system_turn(chat: &mut Chat, content: &str) -> Uuid {
-    add_turn(chat, |_| Message::Human(HumanMessage::system(content.to_owned())))
+    add_turn(chat, |_| Message::system(content.to_owned()))
 }
 
 pub fn tail_turn_id(chat: &Chat) -> Uuid {
@@ -52,14 +52,14 @@ pub fn populate_greeting_first_transcript(chat: &mut Chat) {
 
 pub fn populate_past_participant_transcript(chat: &mut Chat) {
     add_turn(chat, |chat| {
-        let mut message = HumanMessage::new(chat, &Config::default(), "The road forks ahead.".to_owned());
+        let mut message = Message::human(chat, &Config::default(), "The road forks ahead.".to_owned());
         message.participant = "Wanderer".into();
-        Message::Human(message)
+        message
     });
     add_turn(chat, |chat| {
         let mut message = model_message(chat, "Take the left path, past the old mill.");
         message.participant = "Nyx".into();
-        Message::Model(Box::new(message))
+        message
     });
     add_user_turn(chat, "And after the mill?");
     add_model_turn(chat, "A stone bridge, then the village.");

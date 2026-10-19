@@ -10,7 +10,7 @@ use super::{
     finalize_from_usage, fragments::canonical_fragment, names_overflow, non_empty, parse_answer, place_samplers, value,
 };
 use crate::auth::{self, Issuer, Method, Oauth, OauthClient, Tokens};
-use crate::chat::ModelMessage;
+use crate::chat::Message;
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory, ProviderEndpoint};
 use crate::context::{Estimate, Method as CountMethod, Overhead, Snapshot};
 use crate::prompt::Role;
@@ -271,11 +271,11 @@ impl Adapter for Codex {
     fn finalize(
         &self,
         connection: &Connection,
-        message: &mut ModelMessage,
+        message: &mut Message,
         reasoning_tokens_base: u32,
         snapshot: &Snapshot,
     ) -> Result<()> {
-        finalize_from_usage(connection.runtime, message, reasoning_tokens_base, snapshot);
+        finalize_from_usage(connection.runtime, message.reply_mut(), reasoning_tokens_base, snapshot);
         Ok(())
     }
 }

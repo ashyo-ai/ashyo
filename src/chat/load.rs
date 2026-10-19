@@ -110,8 +110,8 @@ fn firsts<'a>(turns: impl IntoIterator<Item = (usize, &'a Turn)>, role: Role) ->
     let mut firsts: Vec<First> = Vec::new();
     for (at, turn) in turns {
         for message in &turn.alternates {
-            let name = message.participant();
-            if message.role() == role && !firsts.iter().any(|(_, known, _)| known == name) {
+            let name = &*message.participant;
+            if message.role == role && !firsts.iter().any(|(_, known, _)| known == name) {
                 firsts.push((at, name.to_owned(), turn.id));
             }
         }
@@ -150,9 +150,9 @@ impl Named {
         let Ok(at) = chat.turn_index(id) else {
             return false;
         };
-        let mut said = chat.turns[at].alternates.iter().filter(|message| message.role() == self.role);
+        let mut said = chat.turns[at].alternates.iter().filter(|message| message.role == self.role);
         said.all(|message| {
-            let known = self.names.iter().position(|name| name == message.participant());
+            let known = self.names.iter().position(|name| name == &*message.participant);
             known.and_then(|known| chat.turn_index(self.firsts[known]).ok()).is_some_and(|first| first < at)
         })
     }
@@ -263,7 +263,7 @@ impl Chat {
 
     fn standing_excerpt(&self) -> String {
         let tail = self.tail_turn().and_then(|turn| self.standing(turn.id).ok());
-        tail.and_then(Turn::active).map(|message| collapse_extra_whitespace(message.content())).unwrap_or_default()
+        tail.and_then(Turn::active).map(|message| collapse_extra_whitespace(&message.content)).unwrap_or_default()
     }
 
     pub fn meta(&self) -> Meta {

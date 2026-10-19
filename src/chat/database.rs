@@ -20,8 +20,8 @@ use super::records::{self, write_record};
 use super::unsaved::Commit;
 use super::walk::{self, Joined, Linked, Reached, Shape, Walker};
 use super::{
-    Bundle, Error, Hash, HumanMessage, Message, Meta, ModelMessage, Result, Role, SWIPE_LIMIT, State, Stretch, Text,
-    Timestamp, Timing, Turn, parse_state, state_to_string, token_count,
+    Bundle, Error, Hash, Message, Meta, ModelReply, Result, Role, SWIPE_LIMIT, State, Stretch, Text, Timestamp, Timing,
+    Turn, parse_state, state_to_string, token_count,
 };
 
 const SCHEMA: &str = "
@@ -630,12 +630,9 @@ impl<'t> Rows<'t> {
         let turn_id = *turn.id.as_bytes();
         let mut kept = Vec::new();
         for (position, message) in turn.alternates.iter().enumerate() {
-            let id = *message.id().as_bytes();
-            let content = texts.put_hashed(connection, message.content(), message.text().hash())?;
-            let model = match message {
-                Message::Human(_) => None,
-                Message::Model(model) => Some(model),
-            };
+            let id = *message.id.as_bytes();
+            let content = texts.put_hashed(connection, &message.content, message.content.hash())?;
+            let model = message.reply.as_deref();
             let reasoning = model.map(|model| texts.put_hashed(connection, &model.reasoning, model.reasoning.hash()));
             let reasoning = reasoning.transpose()?.flatten();
             if existing {
@@ -645,20 +642,20 @@ impl<'t> Rows<'t> {
                     replaced(content_was, content) || replaced(reasoning_was, reasoning)
                 });
             }
-            let model_tokens = |tokens: fn(&ModelMessage) -> u32| model.map(|model| i64::from(tokens(model)));
-            authored!(message, m => self.upsert_message.execute(params![
+            let model_tokens = |tokens: fn(&ModelReply) -> u32| model.map(|model| i64::from(tokens(model)));
+            self.upsert_message.execute(params![
                 &id[..],
                 &turn_id[..],
                 position as i64,
                 model.is_some(),
-                role_number(m.role),
-                m.participant,
-                m.time_created.as_microsecond(),
-                m.time_modified.map(Timestamp::as_microsecond),
+                role_number(message.role),
+                message.participant,
+                message.time_created.as_microsecond(),
+                message.time_modified.map(Timestamp::as_microsecond),
                 content,
-                m.content_tokens.map(i64::from),
-                hash_column(&m.content_hash),
-                m.moved,
+                message.content_tokens.map(i64::from),
+                hash_column(&message.content_hash),
+                message.moved,
                 model.and_then(|model| model.provider.clone()),
                 model.and_then(|model| model.model.clone()),
                 reasoning,
@@ -669,7 +666,7 @@ impl<'t> Rows<'t> {
                 model.map(|model| model.timing.reasoning_duration),
                 model.and_then(|model| model.timing.reply_received_time).map(Timestamp::as_microsecond),
                 model.and_then(|model| model.finish_reason.clone()),
-            ]))?;
+            ])?;
             kept.push(id);
         }
         if existing {
@@ -1029,7 +1026,7 @@ impl Messages {
         })?;
         for (slot, at, id) in self.unread.drain(..) {
             let content = self.shared.get(&id).ok_or_else(|| corrupt("a message's text"))?;
-            authored!(&mut placed[slot][at].1, m => m.content = Arc::clone(content));
+            placed[slot][at].1.content = Arc::clone(content);
         }
         Ok(())
     }
@@ -1057,49 +1054,33 @@ impl Messages {
 
     fn read(&mut self, connection: &Connection, row: &rusqlite::Row, content: Arc<Text>) -> Done<(i64, Message)> {
         self.read += 1;
-        let id = required_id(row, 0, "an id")?;
-        let role = role(row.get(4)?)?;
-        let participant = self.name(row.get_ref(5)?.as_str().map_err(rusqlite::Error::from)?);
-        let time_created = time(row.get(6)?)?;
-        let time_modified = row.get::<_, Option<i64>>(7)?.map(time).transpose()?;
-        let content_tokens = row.get::<_, Option<i64>>(9)?.map(|count| tokens(Some(count))).transpose()?;
-        let content_hash = stored_hash(row.get(10)?)?;
-        let moved: bool = row.get(11)?;
-        let message = match row.get::<_, bool>(3)? {
-            false => Message::Human(HumanMessage {
-                id,
-                role,
-                participant,
-                time_created,
-                time_modified,
-                content,
-                content_tokens,
-                content_hash,
-                moved,
-            }),
-            true => Message::Model(Box::new(ModelMessage {
-                id,
-                role,
-                participant,
-                time_created,
-                time_modified,
-                content,
-                content_tokens,
-                content_hash,
-                provider: self.optional_name(row, 12)?,
-                model: self.optional_name(row, 13)?,
-                reasoning: self.reasoning(connection, row)?,
-                completion_tokens: tokens(row.get(15)?)?,
-                reasoning_tokens: tokens(row.get(16)?)?,
-                reasoning_hash: stored_hash(row.get(17)?)?,
-                timing: Timing {
-                    content_duration: row.get::<_, Option<f64>>(18)?.unwrap_or_default(),
-                    reasoning_duration: row.get::<_, Option<f64>>(19)?.unwrap_or_default(),
-                    reply_received_time: row.get::<_, Option<i64>>(20)?.map(time).transpose()?,
-                },
-                finish_reason: row.get(21)?,
-                moved,
-            })),
+        let message = Message {
+            id: required_id(row, 0, "an id")?,
+            role: role(row.get(4)?)?,
+            participant: self.name(row.get_ref(5)?.as_str().map_err(rusqlite::Error::from)?),
+            time_created: time(row.get(6)?)?,
+            time_modified: row.get::<_, Option<i64>>(7)?.map(time).transpose()?,
+            content,
+            content_tokens: row.get::<_, Option<i64>>(9)?.map(|count| tokens(Some(count))).transpose()?,
+            content_hash: stored_hash(row.get(10)?)?,
+            moved: row.get(11)?,
+            reply: match row.get(3)? {
+                false => None,
+                true => Some(Box::new(ModelReply {
+                    provider: self.optional_name(row, 12)?,
+                    model: self.optional_name(row, 13)?,
+                    reasoning: self.reasoning(connection, row)?,
+                    completion_tokens: tokens(row.get(15)?)?,
+                    reasoning_tokens: tokens(row.get(16)?)?,
+                    reasoning_hash: stored_hash(row.get(17)?)?,
+                    timing: Timing {
+                        content_duration: row.get::<_, Option<f64>>(18)?.unwrap_or_default(),
+                        reasoning_duration: row.get::<_, Option<f64>>(19)?.unwrap_or_default(),
+                        reply_received_time: row.get::<_, Option<i64>>(20)?.map(time).transpose()?,
+                    },
+                    finish_reason: row.get(21)?,
+                })),
+            },
         };
         Ok((row.get(2)?, message))
     }
@@ -1592,7 +1573,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::chat::{Chat, HumanMessage, ModelMessage, SettingsPatch};
+    use crate::chat::{Chat, Message, SettingsPatch};
     use crate::config::{Config, ProviderKey};
     use crate::context::{LoreRolls, Plan, RequestType, Snapshot, Transcript};
     use crate::prompt::{Inputs, Macros};
@@ -1619,18 +1600,18 @@ mod tests {
     }
 
     fn say(chat: &mut Chat, config: &Config, text: &str) -> Uuid {
-        let message = HumanMessage::new(chat, config, text.to_owned());
+        let message = Message::human(chat, config, text.to_owned());
         let id = message.id;
-        chat.register_turn(Turn::new(Message::Human(message)));
+        chat.register_turn(Turn::new(message));
         id
     }
 
     fn reply(chat: &mut Chat, config: &Config, text: &str) -> Uuid {
         let prompt = prompt(chat, config);
-        let mut message = ModelMessage::new(chat, config);
+        let mut message = Message::model(chat, config);
         message.content = Arc::new(text.into());
         let id = message.id;
-        chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+        chat.register_turn(Turn::new(message));
         chat.keep_snapshot(id, prompt);
         id
     }
@@ -1671,7 +1652,7 @@ mod tests {
         saved(&mut chat, &store, "reasoning replaced", (true, ONE_TEXT));
         chat.edit_message(&config, added, more, "Less.").unwrap();
         saved(&mut chat, &store, "a saved message edited", (true, ONE_TEXT));
-        let other = Message::Human(HumanMessage::new(&chat, &config, "Other.".to_owned()));
+        let other = Message::human(&chat, &config, "Other.".to_owned());
         *chat.find_message_mut(added, more).unwrap().1 = other;
         saved(&mut chat, &store, "a saved message replaced", (true, ONE_TEXT));
         chat.keep_snapshot(answer, prompt(&chat, &config));

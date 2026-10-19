@@ -4,8 +4,8 @@ use std::fs;
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Bundle, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
-    SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
+    Bundle, Message, Meta, ModelReply, ParticipantSelection, Participants, Prompt, Role, SamplerSelection, Samplers,
+    Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
 };
 use ashyo::config::LoreSettings;
 use ashyo::runtime::Paths;
@@ -42,8 +42,8 @@ pub fn ts(text: &str) -> Timestamp {
     Timestamp::from_jiff(text.parse::<jiff::Timestamp>().unwrap()).unwrap()
 }
 
-pub fn human(id: &str, role: Role, participant: &str) -> HumanMessage {
-    HumanMessage {
+pub fn message(id: &str, role: Role, participant: &str) -> Message {
+    Message {
         id: uuid(id),
         role,
         participant: participant.into(),
@@ -53,41 +53,22 @@ pub fn human(id: &str, role: Role, participant: &str) -> HumanMessage {
         content_tokens: None,
         content_hash: None,
         moved: false,
+        reply: None,
     }
-}
-
-pub fn message(id: &str, role: Role, participant: &str) -> Message {
-    Message::Human(human(id, role, participant))
 }
 
 pub fn user(id: &str) -> Message {
     message(id, Role::User, "User")
 }
 
-pub fn model(id: &str, content_duration: f64, reasoning_duration: f64) -> ModelMessage {
-    ModelMessage {
-        id: uuid(id),
-        role: Role::Assistant,
-        participant: "Assistant".into(),
-        time_created: ts("2026-08-02T10:00:00.000000Z"),
-        time_modified: None,
-        content: Arc::new(format!("{id} says hi").into()),
-        content_tokens: None,
-        content_hash: None,
-        provider: Some("koboldcpp".into()),
-        model: None,
-        reasoning: Arc::new("hmm".into()),
-        completion_tokens: 0,
-        reasoning_tokens: 0,
-        reasoning_hash: None,
-        timing: Timing { content_duration, reasoning_duration, reply_received_time: None },
-        finish_reason: None,
-        moved: false,
-    }
-}
-
 pub fn generated(id: &str, content_duration: f64, reasoning_duration: f64) -> Message {
-    Message::Model(Box::new(model(id, content_duration, reasoning_duration)))
+    let model = ModelReply {
+        provider: Some("koboldcpp".into()),
+        reasoning: Arc::new("hmm".into()),
+        timing: Timing { content_duration, reasoning_duration, reply_received_time: None },
+        ..ModelReply::default()
+    };
+    Message { reply: Some(Box::new(model)), ..message(id, Role::Assistant, "Assistant") }
 }
 
 pub fn turn(id: &str, alternates: Vec<Message>, active: u16) -> Turn {
@@ -106,8 +87,7 @@ pub fn turn(id: &str, alternates: Vec<Message>, active: u16) -> Turn {
 }
 
 pub fn user_turn(name: &str, messages: &[&str]) -> Turn {
-    let user = |name: &&str| Message::Human(human(name, Role::User, "User"));
-    turn(name, messages.iter().map(user).collect(), 0)
+    turn(name, messages.iter().map(|name| user(name)).collect(), 0)
 }
 
 pub fn selection() -> Selection {

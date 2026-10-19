@@ -180,6 +180,6 @@ impl Candidate {
     }
 
     pub fn rewritten(&self) -> bool {
-        self.source_message.as_ref().is_some_and(|message| message.content() != self.content)
+        self.source_message.as_ref().is_some_and(|message| message.content.as_str() != self.content)
     }
 }

@@ -9,7 +9,7 @@ use super::{
     count_chat_prompt, endpoint, finalize_from_usage, key_credential_state, maybe_parse, non_empty, parse_answer,
     place_samplers, value,
 };
-use crate::chat::{Chat, ModelMessage, Result};
+use crate::chat::{Chat, Message, Result};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderCategory};
 use crate::context::{Estimate, Method, Overhead, Snapshot};
 use crate::prompt::Inputs;
@@ -263,11 +263,11 @@ impl Adapter for Openrouter {
     fn finalize(
         &self,
         connection: &Connection,
-        message: &mut ModelMessage,
+        message: &mut Message,
         reasoning_tokens_base: u32,
         snapshot: &Snapshot,
     ) -> runtime::Result<()> {
-        finalize_from_usage(connection.runtime, message, reasoning_tokens_base, snapshot);
+        finalize_from_usage(connection.runtime, message.reply_mut(), reasoning_tokens_base, snapshot);
         Ok(())
     }
 }

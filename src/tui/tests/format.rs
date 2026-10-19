@@ -397,7 +397,7 @@ fn edits_to_a_message_s_content_and_reasoning_show_in_the_transcript() {
     shown_chat_mut(&mut app).open = Some(true);
     assert_shows(&mut app, "    Thinks.");
     let turn = shown_chat(&app).turns[0].clone();
-    let message = turn.active().unwrap().id();
+    let message = turn.active().unwrap().id;
     app.perform(Action::EditMessage(turn.id, message, "One.\n\nThree.".to_owned()));
     assert_shows(&mut app, "Three.");
     app.perform(Action::EditReasoning(turn.id, message, "Thinks more.".to_owned()));
@@ -865,7 +865,7 @@ fn the_window_holds_its_rows_through_height_changes_above_it() {
     let first = shown_chat(&app).turns[1].clone();
     app.perform(Action::EditMessage(
         first.id,
-        first.active().unwrap().id(),
+        first.active().unwrap().id,
         "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.".to_owned(),
     ));
     assert_eq!(top(&mut app, 80), (0, true), "an edit above");

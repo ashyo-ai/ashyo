@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Chat, Message, ModelMessage, Role, Spot, Store, Turn};
+use ashyo::chat::{self, Chat, Message, Role, Spot, Store, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{Itemization, ItemizationStatus};
 use ashyo::provider::{koboldcpp, openai_compatible};
@@ -134,9 +134,9 @@ fn tail_turn(runtime: &Runtime, id: &str) -> Turn {
     Turn::clone(live_chat(runtime, id).turns.last().unwrap())
 }
 
-fn tail_model_message(runtime: &Runtime, id: &str) -> ModelMessage {
+fn tail_model_message(runtime: &Runtime, id: &str) -> Message {
     match tail_turn(runtime, id).active() {
-        Some(Message::Model(message)) => ModelMessage::clone(message),
+        Some(message) if message.reply.is_some() => message.clone(),
         message => panic!("not a model message: {message:?}"),
     }
 }
@@ -245,24 +245,24 @@ fn a_send_streams_a_new_turn_and_finalizes_it() {
         _ => true,
     }));
     assert_eq!(chat.item_count(), 2);
-    let Message::Human(sent) = &chat.turns[0].alternates[0] else {
-        panic!("the sent message is a human message");
-    };
+    let sent = &chat.turns[0].alternates[0];
+    assert!(sent.reply.is_none(), "the sent message is a human message");
     assert_eq!(*sent.content, "Hi.");
     assert_eq!(sent.content_tokens, Some(3));
     let message = tail_model_message(&runtime, &id);
+    let model = message.reply.as_deref().unwrap();
     assert_eq!(*message.content, "Hello there.");
     assert_eq!(message.role, Role::Assistant);
     assert_eq!(&*message.participant, chat.state.participants.character.preset);
-    assert_eq!(message.provider.as_deref(), Some("KoboldCPP"));
-    assert_eq!(message.model.as_deref(), Some("stub-model"));
-    assert_eq!(message.completion_tokens, 13);
+    assert_eq!(model.provider.as_deref(), Some("KoboldCPP"));
+    assert_eq!(model.model.as_deref(), Some("stub-model"));
+    assert_eq!(model.completion_tokens, 13);
     assert_eq!(message.content_tokens, Some(12));
     assert!(message.content_hash.is_some());
-    assert_eq!((message.reasoning_tokens, message.reasoning_hash), (0, None));
-    assert!(message.timing.reply_received_time.is_some());
-    assert!(message.timing.content_duration >= 0.0);
-    assert_eq!(message.finish_reason, None);
+    assert_eq!((model.reasoning_tokens, model.reasoning_hash), (0, None));
+    assert!(model.timing.reply_received_time.is_some());
+    assert!(model.timing.content_duration >= 0.0);
+    assert_eq!(model.finish_reason, None);
     assert_idle(&runtime, &id);
     let record = read_record(&runtime, &id, message.id).unwrap();
     assert_eq!(record["request_type"], "completion");
@@ -288,14 +288,14 @@ fn a_send_emits_its_turn_events_in_order() {
     let appended = turn_of(&events, 0, "append");
     assert_eq!(appended.index, 4);
     let message = appended.active().unwrap();
-    assert_eq!((message.content(), message.current_tokens().content), ("Hi.", None));
+    assert_eq!((message.content.as_str(), message.current_tokens().content), ("Hi.", None));
     let counted = turn_of(&events, 1, "update");
     assert_eq!(counted.active().unwrap().current_tokens().content, Some(3));
     let started = turn_of(&events, 2, "start");
     assert_eq!((started.index, started.message_count()), (5, 1));
     let message = started.active().unwrap();
-    assert_eq!(message.content(), "");
-    let model = message.model().unwrap();
+    assert_eq!(message.content.as_str(), "");
+    let model = message.reply.as_deref().unwrap();
     assert_eq!(model.provider.as_deref(), Some("KoboldCPP"));
     assert_eq!(model.model.as_deref(), Some("stub-model"));
     for (index, &turn) in earlier.iter().enumerate() {
@@ -305,7 +305,7 @@ fn a_send_emits_its_turn_events_in_order() {
     }
     let finished = turn_of(&events, events.len() - 1, "finished");
     assert_eq!(finished, &runtime.turn_view(&id, reply).unwrap());
-    assert_eq!(finished.active().unwrap().content(), "Hello there.");
+    assert_eq!(finished.active().unwrap().content.as_str(), "Hello there.");
 }
 
 #[test]
@@ -321,7 +321,7 @@ fn a_send_formats_the_sent_content_and_the_reply() {
     let id = brief_koboldcpp_chat(&runtime, port);
     send(&runtime, &id, "  first\n\n\n\nsecond  ");
     let chat = live_chat(&runtime, &id);
-    assert_eq!(chat.turns[0].alternates[0].content(), "first\n\nsecond");
+    assert_eq!(chat.turns[0].alternates[0].content.as_str(), "first\n\nsecond");
     assert_eq!(*tail_model_message(&runtime, &id).content, "All done.");
 }
 
@@ -333,7 +333,7 @@ fn a_send_with_nothing_to_send_replies_to_the_transcript() {
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     let chat = live_chat(&runtime, &id);
     assert_eq!(chat.item_count(), 2);
-    assert_eq!(chat.turns[1].alternates[0].content(), "Go on.");
+    assert_eq!(chat.turns[1].alternates[0].content.as_str(), "Go on.");
 }
 
 #[test]
@@ -368,14 +368,18 @@ fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_wind
     let preview = runtime.inspect_chat_send(&id, "I roll {{roll::1d1000000000}}.").unwrap();
     let Previewed::Send(Some(draft)) = &preview.previewed else { panic!("a draft: {:?}", preview.previewed) };
     let typed = draft.alternates[0].clone();
-    assert!(typed.content().starts_with("I roll ") && !typed.content().contains("{{"), "{}", typed.content());
+    assert!(typed.content.starts_with("I roll ") && !typed.content.contains("{{"), "{}", typed.content.as_str());
     let events = run(&runtime, runtime.prepare_preview(&id, preview.clone()).unwrap());
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
     let body = requests.try_iter().find(|(path, _)| path == "/api/extra/generate/stream").unwrap().1;
     assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["prompt"], preview.prompt.artifact.as_str());
     let chat = live_chat(&runtime, &id);
-    let sent = chat.find_message(typed.id()).unwrap();
-    assert_eq!((sent.content(), sent.time_created()), (typed.content(), typed.time_created()), "the draft is sent");
+    let sent = chat.find_message(typed.id).unwrap();
+    assert_eq!(
+        (sent.content.as_str(), sent.time_created),
+        (typed.content.as_str(), typed.time_created),
+        "the draft is sent"
+    );
     let reply = tail_model_message(&runtime, &id);
     assert_eq!(itemize(&runtime, &id, reply.id).prompt.unwrap().snapshot.id, preview.prompt.snapshot.id);
 
@@ -475,7 +479,7 @@ fn the_context_usage_measures_the_last_prompt_against_the_window() {
     assert_eq!((earlier.used, earlier.size), (total(first.id), Some(8192)));
     send(&runtime, &id, "And again, at more length than before.");
     let second = tail_model_message(&runtime, &id);
-    let asked = live_chat(&runtime, &id).turns.iter().rev().nth(1).unwrap().active().unwrap().id();
+    let asked = live_chat(&runtime, &id).turns.iter().rev().nth(1).unwrap().active().unwrap().id;
     assert!(total(second.id) > total(first.id));
     let before = runtime.context_usage(&id).unwrap();
     assert_eq!(before.used, total(second.id));
@@ -531,17 +535,18 @@ fn reasoning_is_split_from_the_content_and_both_are_timed() {
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(deltas(&events), [("", "Plan"), ("", " it."), ("Answer.", "")]);
     let message = tail_model_message(&runtime, &id);
+    let model = message.reply.as_deref().unwrap();
     assert_eq!(*message.content, "Answer.");
-    assert_eq!(message.reasoning.as_str(), "Plan it.");
-    assert_eq!(message.reasoning_tokens, 9);
-    assert!(message.reasoning_hash.is_some());
-    assert!(message.timing.reasoning_duration >= 0.1, "{message:?}");
-    assert!(message.timing.content_duration >= 0.1, "{message:?}");
+    assert_eq!(model.reasoning.as_str(), "Plan it.");
+    assert_eq!(model.reasoning_tokens, 9);
+    assert!(model.reasoning_hash.is_some());
+    assert!(model.timing.reasoning_duration >= 0.1, "{message:?}");
+    assert!(model.timing.content_duration >= 0.1, "{message:?}");
     let reasoning = events.iter().find_map(|event| match event {
         StreamEvent::Delta { timing, .. } => Some((timing.reasoning_duration, timing.reply_received_time)),
         _ => None,
     });
-    assert_eq!(reasoning, Some((0.0, message.timing.reply_received_time)));
+    assert_eq!(reasoning, Some((0.0, model.timing.reply_received_time)));
 }
 
 #[test]
@@ -558,7 +563,8 @@ fn a_partial_delimiter_is_flushed_at_the_stream_s_end_and_nothing_splits_without
     let id = brief_koboldcpp_chat(&runtime, port);
     send(&runtime, &id, "Hello there.");
     let message = tail_model_message(&runtime, &id);
-    assert_eq!((message.content.as_str(), message.reasoning.as_str()), ("<think>Plan.", ""));
+    let model = message.reply.as_deref().unwrap();
+    assert_eq!((message.content.as_str(), model.reasoning.as_str()), ("<think>Plan.", ""));
 }
 
 #[test]
@@ -579,10 +585,12 @@ fn rewrite_rules_change_the_finished_reply_and_its_reasoning_once_while_the_stre
     let events = send(&runtime, &id, "Hello [mood] there.");
     assert_eq!(deltas(&events), [("Answer [mood].", "Plan it.")], "streamed raw");
     let message = tail_model_message(&runtime, &id);
-    assert_eq!((message.content.as_str(), message.reasoning.as_str()), ("Answer!.", "Plan! it."));
+    let model = message.reply.as_deref().unwrap();
+    assert_eq!((message.content.as_str(), model.reasoning.as_str()), ("Answer!.", "Plan! it."));
     run(&runtime, runtime.prepare_chat_continue(&id, tail_turn(&runtime, &id).id).unwrap());
     let message = tail_model_message(&runtime, &id);
-    let continued = (message.content.as_str(), message.reasoning.as_str());
+    let model = message.reply.as_deref().unwrap();
+    let continued = (message.content.as_str(), model.reasoning.as_str());
     assert_eq!(
         continued,
         ("Answer!.Answer.", "Plan! it.Plan it."),
@@ -688,16 +696,16 @@ fn a_swipe_streams_from_its_preview_to_the_swiped_turn() {
     let preview = turn_of(&events, 0, "start");
     assert_eq!((preview.index, preview.active_message, preview.message_count()), (3, Some(1), 2));
     let message = preview.active().unwrap();
-    assert_eq!(message.content(), "");
-    assert_ne!(message.id(), source.active().unwrap().id());
+    assert_eq!(message.content.as_str(), "");
+    assert_ne!(message.id, source.active().unwrap().id);
     for (index, &turn) in earlier.iter().enumerate() {
         let updated = turn_of(&events, 1 + index, "update");
         assert_eq!(updated, &runtime.turn_view(&id, turn).unwrap());
     }
     let finished = turn_of(&events, events.len() - 1, "finished");
     assert_eq!(finished, &runtime.turn_view(&id, swiped).unwrap());
-    assert_eq!(finished.active().unwrap().id(), message.id());
-    assert_eq!(finished.active().unwrap().content(), "Another take.");
+    assert_eq!(finished.active().unwrap().id, message.id);
+    assert_eq!(finished.active().unwrap().content.as_str(), "Another take.");
 }
 
 #[test]
@@ -777,19 +785,20 @@ fn a_continue_trims_the_message_and_grows_its_usage() {
     let (runtime, id, _requests) = replying_chat("continue-bases", &[" More."]);
     add_user_turn(&runtime, &id, "Hello there.");
     let message_id = add_turn(&runtime, &id, |chat| {
-        let mut message = ModelMessage::new(chat, &Config::default());
+        let mut message = Message::model(chat, &Config::default());
         message.content = Arc::new("  Some.  \n".into());
-        message.timing.content_duration = 5.0;
-        message.completion_tokens = 7;
-        Message::Model(Box::new(message))
+        message.reply_mut().timing.content_duration = 5.0;
+        message.reply_mut().completion_tokens = 7;
+        message
     });
     let turn = tail_turn(&runtime, &id);
     let events = run(&runtime, runtime.prepare_chat_continue(&id, turn.id).unwrap());
     let message = tail_model_message(&runtime, &id);
+    let model = message.reply.as_deref().unwrap();
     assert_eq!(message.id, message_id);
     assert_eq!(*message.content, "Some. More.");
-    assert!(message.timing.content_duration >= 5.0);
-    assert_eq!(message.completion_tokens, "Some. More.".chars().count() as u32 + 1);
+    assert!(model.timing.content_duration >= 5.0);
+    assert_eq!(model.completion_tokens, "Some. More.".chars().count() as u32 + 1);
     let delta = events.iter().find(|event| matches!(event, StreamEvent::Delta { .. }));
     match delta {
         Some(StreamEvent::Delta { timing, .. }) => assert!(timing.content_duration >= 5.0),
@@ -812,17 +821,18 @@ fn a_continue_retried_after_an_overflow_still_grows_its_usage() {
     let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{port}/v1"), connection);
     add_user_turn(&runtime, &id, "Hello there.");
     add_turn(&runtime, &id, |chat| {
-        let mut message = ModelMessage::new(chat, &Config::default());
+        let mut message = Message::model(chat, &Config::default());
         message.content = Arc::new("Some.".into());
-        message.timing.content_duration = 5.0;
-        message.completion_tokens = 7;
-        Message::Model(Box::new(message))
+        message.reply_mut().timing.content_duration = 5.0;
+        message.reply_mut().completion_tokens = 7;
+        message
     });
     run(&runtime, runtime.prepare_chat_continue(&id, tail_turn(&runtime, &id).id).unwrap());
     let message = tail_model_message(&runtime, &id);
+    let model = message.reply.as_deref().unwrap();
     assert_eq!(*message.content, "Some. More.");
-    assert_eq!(message.completion_tokens, 10);
-    assert!(message.timing.content_duration >= 5.0);
+    assert_eq!(model.completion_tokens, 10);
+    assert!(model.timing.content_duration >= 5.0);
 }
 
 #[test]
@@ -841,7 +851,7 @@ fn a_continue_streams_on_from_the_trimmed_turn() {
     assert_eq!(sequence(&events), expected);
     let started = turn_of(&events, 0, "start");
     assert_eq!((started.index, started.message_count()), (4, 1));
-    let mut shown = started.active().unwrap().content().to_owned();
+    let mut shown = started.active().unwrap().content.to_string();
     assert_eq!(shown, "It was late.");
     for (content, _) in deltas(&events) {
         shown.push_str(content);
@@ -849,7 +859,7 @@ fn a_continue_streams_on_from_the_trimmed_turn() {
     assert_eq!(shown, "It was late. The dawn lingered.");
     let finished = turn_of(&events, events.len() - 1, "finished");
     assert_eq!(finished, &runtime.turn_view(&id, continued).unwrap());
-    assert_eq!(finished.active().unwrap().content(), shown);
+    assert_eq!(finished.active().unwrap().content.as_str(), shown);
 }
 
 fn moved_chat(name: &str) -> (Runtime, String) {
@@ -868,7 +878,7 @@ fn path(runtime: &Runtime, id: &str) -> Vec<Turn> {
 fn a_move_keeps_each_replys_record_under_its_marked_copy() {
     let (runtime, id) = moved_chat("move-copies");
     let [_, reply, second, _] = <[Turn; 4]>::try_from(path(&runtime, &id)).unwrap();
-    let reply_id = reply.alternates[0].id();
+    let reply_id = reply.alternates[0].id;
     let rows = |runtime: &Runtime| {
         let connection = connection(runtime, &id);
         let count = |table: &str| {
@@ -883,7 +893,7 @@ fn a_move_keeps_each_replys_record_under_its_marked_copy() {
     runtime.branch(&id, &Branching::Move(vec![second.id], 1)).unwrap();
     assert_eq!(rows(&runtime), (messages + 2, texts, records), "two copies in, the tail shared, no new text or record");
     let moved = path(&runtime, &id);
-    let copy_id = moved[2].alternates[0].id();
+    let copy_id = moved[2].alternates[0].id;
     assert_eq!(runtime.flush(), Vec::<String>::new());
     let copied = itemize(&runtime, &id, copy_id);
     assert_eq!(copied.status, ItemizationStatus::Recorded);
@@ -894,7 +904,7 @@ fn a_move_keeps_each_replys_record_under_its_marked_copy() {
     assert_eq!(record, read_record(&runtime, &id, reply_id).unwrap(), "the copy shares the original's record");
     let bundle = Store::new(scratch::saved(&runtime, &id)).open().unwrap();
     let messages = bundle.turns.iter().flat_map(|turn| &turn.alternates);
-    let saved_marks: Vec<(Uuid, bool)> = messages.map(|message| (message.id(), message.moved())).collect();
+    let saved_marks: Vec<(Uuid, bool)> = messages.map(|message| (message.id, message.moved)).collect();
     assert!(saved_marks.contains(&(copy_id, true)));
 }
 
@@ -904,13 +914,13 @@ fn a_moved_reply_stays_marked_until_a_new_generation() {
     let reply = path(&runtime, &id)[1].id;
     runtime.branch(&id, &Branching::Move(vec![reply], 3)).unwrap();
     let moved = path(&runtime, &id).remove(3);
-    let (copy, copy_id) = (moved.id, moved.alternates[0].id());
+    let (copy, copy_id) = (moved.id, moved.alternates[0].id);
     run(&runtime, runtime.prepare_chat_swipe(&id, copy).unwrap());
     let swipe = tail_model_message(&runtime, &id);
     assert!(!swipe.moved, "a swipe is a new message");
     let swiped = read_record(&runtime, &id, swipe.id).unwrap();
     assert_eq!((&swiped["request_type"], &swiped["message_id"]), (&json!("completion_swipe"), &json!(swipe.id)));
-    assert!(live_chat(&runtime, &id).find_message(copy_id).unwrap().moved());
+    assert!(live_chat(&runtime, &id).find_message(copy_id).unwrap().moved);
 
     runtime.swipe_turn(&id, copy, Direction::Left).unwrap();
     run(&runtime, runtime.prepare_chat_continue(&id, copy).unwrap());
@@ -921,14 +931,14 @@ fn a_moved_reply_stays_marked_until_a_new_generation() {
 
 #[test]
 fn a_swipe_or_continue_of_a_shared_turn_changes_only_the_active_branch_s_copy() {
-    let said = |turn: &Turn| turn.alternates.iter().map(|message| message.content().to_owned()).collect::<Vec<_>>();
+    let said = |turn: &Turn| turn.alternates.iter().map(|message| message.content.to_string()).collect::<Vec<_>>();
     for continued in [false, true] {
         let (runtime, id) = moved_chat(&format!("shared-target-{continued}"));
         let tail = path(&runtime, &id)[3].clone();
-        let tail = (tail.id, tail.alternates[0].id());
+        let tail = (tail.id, tail.alternates[0].id);
         let spaced = |live: &mut Message| {
-            if let Message::Model(message) = live {
-                message.content = Arc::new("Hi.  \n".into());
+            if live.reply.is_some() {
+                live.content = Arc::new("Hi.  \n".into());
             }
         };
         runtime.with_chat(&id, |chat| chat.change_message(tail.0, tail.1, spaced)).unwrap().unwrap();
@@ -945,7 +955,7 @@ fn a_swipe_or_continue_of_a_shared_turn_changes_only_the_active_branch_s_copy() 
         if continued {
             let at = events.iter().rposition(|event| matches!(event, StreamEvent::Start { .. })).unwrap();
             let StreamEvent::Start { turn: copy, .. } = &events[at] else { unreachable!() };
-            let mut shown = copy.active().unwrap().content().to_owned();
+            let mut shown = copy.active().unwrap().content.to_string();
             for event in &events[at..] {
                 if let StreamEvent::Delta { content, .. } = event {
                     shown.push_str(content);
@@ -1044,9 +1054,10 @@ fn stopping_keeps_the_partial_reply_and_aborts_the_backend() {
     assert!(matches!(&received[4], StreamEvent::Stopped { chat_id, .. } if *chat_id == id));
     assert_eq!(turn_of(&received, 4, "stopped"), &runtime.turn_view(&id, reply).unwrap());
     let message = tail_model_message(&runtime, &id);
+    let model = message.reply.as_deref().unwrap();
     assert_eq!(*message.content, "Partial reply.");
-    assert_eq!(message.finish_reason.as_deref(), Some("stop"));
-    assert_eq!((message.completion_tokens, message.content_tokens), (15, Some(14)), "a stopped reply is counted");
+    assert_eq!(model.finish_reason.as_deref(), Some("stop"));
+    assert_eq!((model.completion_tokens, message.content_tokens), (15, Some(14)), "a stopped reply is counted");
     assert!(read_record(&runtime, &id, message.id).is_some());
     assert_idle(&runtime, &id);
     assert!(asked_to_abort(&requests));
@@ -1063,7 +1074,8 @@ fn a_reply_reaching_a_line_the_persona_speaks_ends_there_finished_and_aborts_the
     assert_eq!(deltas(&events), [("Hi.", "")]);
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
     let message = tail_model_message(&runtime, &id);
-    assert_eq!((message.content.as_str(), message.finish_reason.as_deref()), ("Hi.", Some("stop")));
+    let model = message.reply.as_deref().unwrap();
+    assert_eq!((message.content.as_str(), model.finish_reason.as_deref()), ("Hi.", Some("stop")));
     assert!(asked_to_abort(&requests));
     assert_idle(&runtime, &id);
 }
@@ -1198,7 +1210,7 @@ fn a_send_copies_none_of_the_chats_turns() {
     let events = send(&runtime, &id, "Hi.");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
     assert_eq!(turns(&runtime), before, "the turns were copied on write");
-    let restamped = live_chat(&runtime, &id).find_message(stale).unwrap().content_tokens().0;
+    let restamped = live_chat(&runtime, &id).find_message(stale).unwrap().content_tokens;
     assert_eq!(restamped, Some(8));
 }
 
@@ -1427,9 +1439,10 @@ fn an_openai_compatible_reply_counts_the_reasoning_its_usage_leaves_out() {
     let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{port}/v1"), connection);
     send(&runtime, &id, "Hello there.");
     let message = tail_model_message(&runtime, &id);
-    assert_eq!((message.content.as_str(), message.reasoning.as_str()), ("Hi.", "A greeting."));
+    let model = message.reply.as_deref().unwrap();
+    assert_eq!((message.content.as_str(), model.reasoning.as_str()), ("Hi.", "A greeting."));
     let reasoning = u32::try_from(runtime.vocabulary("llama3").unwrap().count("A greeting.").unwrap()).unwrap();
-    assert_eq!((message.completion_tokens, message.reasoning_tokens), (40 - reasoning, reasoning));
+    assert_eq!((model.completion_tokens, model.reasoning_tokens), (40 - reasoning, reasoning));
 }
 
 #[test]
@@ -1443,7 +1456,7 @@ fn an_openai_compatible_text_reply_counts_the_reasoning_its_stream_held_to_the_e
     let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{port}/v1"), connection);
     send(&runtime, &id, "Think it over.");
     let held = u32::try_from(runtime.vocabulary("llama3").unwrap().count("</th").unwrap()).unwrap();
-    assert_eq!(tail_model_message(&runtime, &id).reasoning_tokens, held);
+    assert_eq!(tail_model_message(&runtime, &id).reply.unwrap().reasoning_tokens, held);
     assert_eq!(paths(&requests), ["/v1/completions"]);
 }
 
@@ -1490,10 +1503,11 @@ fn an_overflow_is_retried_once_and_recorded() {
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     let message = tail_model_message(&runtime, &id);
+    let model = message.reply.as_deref().unwrap();
     assert_eq!(*message.content, "Recovered.");
-    assert_eq!(message.provider.as_deref(), Some("OpenRouter"));
-    assert_eq!(message.model.as_deref(), Some("test/model-1"));
-    assert_eq!(message.finish_reason.as_deref(), Some("stop"));
+    assert_eq!(model.provider.as_deref(), Some("OpenRouter"));
+    assert_eq!(model.model.as_deref(), Some("test/model-1"));
+    assert_eq!(model.finish_reason.as_deref(), Some("stop"));
     let record = read_record(&runtime, &id, message.id).unwrap();
     assert_eq!(record["overflow_retry"], "Maximum context length exceeded.");
     let itemization = itemize(&runtime, &id, message.id);
@@ -1592,18 +1606,19 @@ fn a_codex_generation_streams_and_records_its_usage() {
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     assert_eq!(deltas(&events), [("", "Thinking."), ("Hi there.", "")]);
     let message = tail_model_message(&runtime, &id);
+    let model = message.reply.as_deref().unwrap();
     assert_eq!(*message.content, "Hi there.");
-    assert_eq!(message.reasoning.as_str(), "Thinking.");
-    assert_eq!(message.finish_reason.as_deref(), Some("stop"));
-    assert_eq!((message.completion_tokens, message.reasoning_tokens), (15, 25));
-    assert_eq!(message.model.as_deref(), Some("gpt-5.3-codex"));
+    assert_eq!(model.reasoning.as_str(), "Thinking.");
+    assert_eq!(model.finish_reason.as_deref(), Some("stop"));
+    assert_eq!((model.completion_tokens, model.reasoning_tokens), (15, 25));
+    assert_eq!(model.model.as_deref(), Some("gpt-5.3-codex"));
     let sent = live_chat(&runtime, &id)
         .turns
         .iter()
         .filter_map(|turn| turn.active())
-        .find(|m| m.content() == "Hello there.")
+        .find(|m| m.content.as_str() == "Hello there.")
         .cloned();
-    let (tokens, hash) = sent.as_ref().unwrap().content_tokens();
+    let (tokens, hash) = sent.as_ref().map(|sent| (sent.content_tokens, sent.content_hash)).unwrap();
     assert!(tokens.is_some_and(|tokens| tokens > 0), "the sent message's tokenizer count is stored");
     assert_eq!(hash, Some(chat::hash("Hello there.")));
     let record = read_record(&runtime, &id, message.id).unwrap();
@@ -1728,7 +1743,7 @@ fn changes_during_a_continue_are_written_once_it_ends() {
             runtime.set_turns_enabled(&chat.id, std::slice::from_ref(&held.id), false).unwrap();
             runtime.label_turn(&chat.id, &Spot::owned(held.id), "held").unwrap();
             runtime.label_turn(&chat.id, &Spot::owned(first.id), "first").unwrap();
-            runtime.edit_message(&chat.id, first.id, first.alternates[0].id(), "Hello again.").unwrap();
+            runtime.edit_message(&chat.id, first.id, first.alternates[0].id, "Hello again.").unwrap();
         }),
     );
 }

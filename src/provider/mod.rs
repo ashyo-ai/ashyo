@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
 use crate::auth::Method as LoginMethod;
-use crate::chat::{self, Chat, ModelMessage};
+use crate::chat::{self, Chat, Message, ModelReply};
 use crate::config::{Config, EndpointIntent, Protocol, Provider, ProviderEndpoint, request_sampler_value};
 use crate::context::{
     COLD_START_ESTIMATOR_MARGIN, Estimate, Fit, Method, Overhead, Ratio, Snapshot, hash_context_content,
@@ -193,7 +193,7 @@ pub trait Adapter: Sync {
     fn finalize(
         &self,
         connection: &Connection,
-        message: &mut ModelMessage,
+        message: &mut Message,
         reasoning_tokens_base: u32,
         snapshot: &Snapshot,
     ) -> runtime::Result<()>;
@@ -334,16 +334,14 @@ fn count_instruct_envelope(connection: &Connection, inputs: &Inputs, item: &Cand
     Some(count_fragment_tokens(connection, &prefix)? + count_fragment_tokens(connection, &suffix)?)
 }
 
-fn count_reply(
-    message: &mut ModelMessage,
-    count: impl Fn(&str) -> runtime::Result<Option<i64>>,
-) -> runtime::Result<()> {
+fn count_reply(message: &mut Message, count: impl Fn(&str) -> runtime::Result<Option<i64>>) -> runtime::Result<()> {
     let count = |text: &str| -> runtime::Result<u32> { Ok(stored_count(count(text)?.unwrap_or(0))) };
     if !message.content.is_empty() {
-        message.completion_tokens = count(&message.content)?;
+        message.reply_mut().completion_tokens = count(&message.content)?;
     }
-    if !message.reasoning.is_empty() {
-        message.reasoning_tokens = count(&message.reasoning)?;
+    let model = message.reply_mut();
+    if !model.reasoning.is_empty() {
+        model.reasoning_tokens = count(&model.reasoning)?;
     }
     Ok(())
 }
@@ -415,12 +413,12 @@ pub(crate) fn count_chat_prompt(
 
 pub(crate) fn finalize_from_usage(
     runtime: &Runtime,
-    message: &mut ModelMessage,
+    model: &mut ModelReply,
     reasoning_tokens_base: u32,
     snapshot: &Snapshot,
 ) {
-    let reasoning = message.reasoning_tokens.saturating_sub(reasoning_tokens_base);
-    message.completion_tokens = message.completion_tokens.saturating_sub(reasoning);
+    let reasoning = model.reasoning_tokens.saturating_sub(reasoning_tokens_base);
+    model.completion_tokens = model.completion_tokens.saturating_sub(reasoning);
     runtime.providers(|state| {
         state.calibration.record_prompt_envelope_sample(snapshot);
         state.parity.reconcile_prompt_parity(snapshot);

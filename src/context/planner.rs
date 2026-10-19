@@ -348,10 +348,10 @@ impl Estimator<'_> {
     }
 
     fn estimate_evicted(&self, inputs: &Inputs, message: &Message, envelopes: &mut Envelopes) -> i64 {
-        let Some(content) = message.content_tokens().0.map(i64::from) else {
+        let Some(content) = message.content_tokens.map(i64::from) else {
             return 0;
         };
-        let (role, participant) = (Role::from(message.role()), message.participant());
+        let (role, participant) = (Role::from(message.role), &*message.participant);
         let known = envelopes.iter().find(|(known, name, _)| *known == role && name == participant);
         let envelope = match known {
             Some(&(_, _, envelope)) => envelope,
@@ -375,7 +375,7 @@ impl Estimator<'_> {
         run: Range<usize>,
         envelopes: &mut Envelopes,
     ) -> EvictionRun {
-        let source_id = |index: usize| Some(transcript.message(index).id().to_string());
+        let source_id = |index: usize| Some(transcript.message(index).id.to_string());
         let estimates = run.clone().map(|index| self.estimate_evicted(inputs, transcript.message(index), envelopes));
         EvictionRun {
             kind: RejectionKind::EvictedRange,

@@ -4,7 +4,7 @@ use log::error;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, HumanMessage, Message, Role, Store, Timestamp, Turn};
+use crate::chat::{self, Chat, Message, Role, Store, Timestamp, Turn};
 use crate::config::Config;
 use crate::context::{
     self, ContextMarker, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType,
@@ -70,10 +70,8 @@ impl Runtime {
     pub fn inspect_chat_send(&self, chat_id: &str, content: &str) -> Result<Preview> {
         let (chat, config) = self.streamable_copy(chat_id)?;
         let content = typed(&chat, &config, content, Role::User)?;
-        let draft = (!content.is_empty()).then(|| Turn {
-            parent: chat.leaf(),
-            ..Turn::new(Message::Human(HumanMessage::new(&chat, &config, content)))
-        });
+        let draft = (!content.is_empty())
+            .then(|| Turn { parent: chat.leaf(), ..Turn::new(Message::human(&chat, &config, content)) });
         let connection = Connection::new(self, &chat, &config)?;
         let prompt = connection.inspect_prompt((chat, draft.as_ref(), None), RequestType::Completion, None)?;
         Ok(Preview { prompt, previewed: Previewed::Send(draft) })
@@ -104,9 +102,9 @@ impl Runtime {
             let config = shared.config.clone();
             let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
             chat.check_continuable(&config, turn, message)?;
-            let continued = continuation(chat, turn.id, message.id())?;
+            let continued = continuation(chat, turn.id, message.id)?;
             let mut chat = chat.clone();
-            chat.put_message(turn_id, Message::Model(Box::new(continued)))?;
+            chat.put_message(turn_id, continued)?;
             (chat, config)
         };
         let connection = Connection::new(self, &chat, &config)?;

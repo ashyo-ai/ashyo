@@ -3,10 +3,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::container;
-use super::{
-    Chat, Hash, HumanMessage, Message, ModelMessage, Role, SWIPE_LIMIT, SYSTEM_NAME, Stretch, Text, Timestamp, Timing,
-    Tokens, Turn,
-};
+use super::{Chat, Hash, Message, ModelReply, Role, SWIPE_LIMIT, SYSTEM_NAME, Stretch, Text, Timestamp, Tokens, Turn};
 use crate::config::{Config, Kind};
 
 pub(crate) fn participant(chat: &Chat, config: &Config, role: Role) -> String {
@@ -21,17 +18,17 @@ pub(crate) fn token_count(count: u64) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
 }
 
-impl HumanMessage {
-    pub fn new(chat: &Chat, config: &Config, content: String) -> HumanMessage {
-        HumanMessage::with_participant(Role::User, participant(chat, config, Role::User), content)
+impl Message {
+    pub fn human(chat: &Chat, config: &Config, content: String) -> Message {
+        Message::with_participant(Role::User, participant(chat, config, Role::User), content)
     }
 
-    pub fn system(content: String) -> HumanMessage {
-        HumanMessage::with_participant(Role::System, SYSTEM_NAME, content)
+    pub fn system(content: String) -> Message {
+        Message::with_participant(Role::System, SYSTEM_NAME, content)
     }
 
-    pub fn with_participant(role: Role, participant: impl Into<Arc<str>>, content: String) -> HumanMessage {
-        HumanMessage {
+    pub fn with_participant(role: Role, participant: impl Into<Arc<str>>, content: String) -> Message {
+        Message {
             id: Uuid::new_v4(),
             role,
             participant: participant.into(),
@@ -41,135 +38,56 @@ impl HumanMessage {
             content_tokens: None,
             content_hash: None,
             moved: false,
+            reply: None,
         }
     }
 
-    pub fn mark_modified(&mut self) {
-        self.time_modified = Some(Timestamp::now());
-    }
-}
-
-impl ModelMessage {
-    pub fn new(chat: &Chat, config: &Config) -> ModelMessage {
-        ModelMessage::with_role(chat, config, Role::Assistant)
+    pub fn model(chat: &Chat, config: &Config) -> Message {
+        Message::model_as(chat, config, Role::Assistant)
     }
 
-    pub fn with_role(chat: &Chat, config: &Config, role: Role) -> ModelMessage {
-        ModelMessage {
-            id: Uuid::new_v4(),
-            role,
-            participant: participant(chat, config, role).into(),
-            time_created: Timestamp::now(),
-            time_modified: None,
-            content: Arc::default(),
-            content_tokens: None,
-            content_hash: None,
-            provider: None,
-            model: None,
-            reasoning: Text::empty(),
-            completion_tokens: 0,
-            reasoning_tokens: 0,
-            reasoning_hash: None,
-            timing: Timing::default(),
-            finish_reason: None,
-            moved: false,
-        }
+    pub fn model_as(chat: &Chat, config: &Config, role: Role) -> Message {
+        let reply = Some(Box::new(ModelReply { reasoning: Text::empty(), ..ModelReply::default() }));
+        Message { reply, ..Message::with_participant(role, participant(chat, config, role), String::new()) }
     }
 
-    pub fn duration(&self) -> f64 {
-        self.timing.content_duration + self.timing.reasoning_duration
-    }
-
-    pub fn mark_modified(&mut self) {
-        self.time_modified = Some(Timestamp::now());
-    }
-
-    pub fn edit_reasoning(&mut self, reasoning: String) {
-        self.reasoning = Arc::new(Text::new(reasoning));
-        self.mark_modified();
-    }
-}
-
-impl Message {
-    pub fn id(&self) -> Uuid {
-        authored!(self, message => message.id)
-    }
-
-    pub fn role(&self) -> Role {
-        authored!(self, message => message.role)
-    }
-
-    pub fn participant(&self) -> &str {
-        authored!(self, message => &message.participant)
-    }
-
-    pub fn content(&self) -> &str {
-        authored!(self, message => &message.content)
-    }
-
-    pub fn text(&self) -> &Arc<Text> {
-        authored!(self, message => &message.content)
-    }
-
-    pub fn time_created(&self) -> Timestamp {
-        authored!(self, message => message.time_created)
-    }
-
-    pub fn time_modified(&self) -> Option<Timestamp> {
-        authored!(self, message => message.time_modified)
-    }
-
-    pub fn model(&self) -> Option<&ModelMessage> {
-        match self {
-            Message::Human(_) => None,
-            Message::Model(message) => Some(message),
-        }
+    pub fn reply_mut(&mut self) -> &mut ModelReply {
+        self.reply.get_or_insert_default()
     }
 
     pub fn current_tokens(&self) -> Tokens {
-        let current =
-            authored!(self, message => message.content_hash.is_none_or(|hash| message.content.matches(&hash)));
-        let content = authored!(self, message => message.content_tokens.filter(|_| current));
-        match self {
-            Message::Human(_) => Tokens { content, completion: None, reasoning: None },
-            Message::Model(message) => {
-                let reasoned = message.reasoning_hash.is_none_or(|hash| message.reasoning.matches(&hash));
-                Tokens {
-                    content,
-                    completion: current.then_some(message.completion_tokens),
-                    reasoning: reasoned.then_some(message.reasoning_tokens),
-                }
-            }
+        let current = self.content_hash.is_none_or(|hash| self.content.matches(&hash));
+        let model = self.reply.as_deref();
+        let reasoned = model.filter(|model| model.reasoning_hash.is_none_or(|hash| model.reasoning.matches(&hash)));
+        Tokens {
+            content: self.content_tokens.filter(|_| current),
+            completion: model.filter(|_| current).map(|model| model.completion_tokens),
+            reasoning: reasoned.map(|model| model.reasoning_tokens),
         }
-    }
-
-    pub fn content_tokens(&self) -> (Option<u32>, Option<Hash>) {
-        authored!(self, message => (message.content_tokens, message.content_hash))
     }
 
     pub fn stamp_content_tokens(&mut self, tokens: u32, hash: Hash) {
-        authored!(self, message => {
-            message.content_tokens = Some(tokens);
-            message.content_hash = Some(hash);
-        })
-    }
-
-    pub fn moved(&self) -> bool {
-        authored!(self, message => message.moved)
+        (self.content_tokens, self.content_hash) = (Some(tokens), Some(hash));
     }
 
     pub fn duration(&self) -> f64 {
-        match self {
-            Message::Human(_) => 0.0,
-            Message::Model(message) => message.duration(),
-        }
+        self.reply.as_ref().map_or(0.0, |model| model.timing.content_duration + model.timing.reasoning_duration)
+    }
+
+    pub fn mark_modified(&mut self) {
+        self.time_modified = Some(Timestamp::now());
     }
 
     pub fn edit(&mut self, content: String) {
-        authored!(self, message => {
-            message.content = Arc::new(Text::new(content));
-            message.mark_modified();
-        })
+        self.content = Arc::new(Text::new(content));
+        self.mark_modified();
+    }
+
+    pub fn edit_reasoning(&mut self, reasoning: String) {
+        if let Some(model) = &mut self.reply {
+            model.reasoning = Arc::new(Text::new(reasoning));
+            self.mark_modified();
+        }
     }
 }
 
@@ -210,7 +128,7 @@ impl Turn {
         self.id = Uuid::new_v4();
         self.copy_of = None;
         for message in &mut self.alternates {
-            authored!(message, message => message.id = Uuid::new_v4());
+            message.id = Uuid::new_v4();
         }
         self
     }
@@ -221,7 +139,7 @@ impl Turn {
 
     pub(super) fn mark_moved(&mut self) {
         for message in &mut self.alternates {
-            authored!(message, message => message.moved = true);
+            message.moved = true;
         }
     }
 
@@ -234,7 +152,7 @@ impl Turn {
     }
 
     pub(super) fn message_index(&self, id: Uuid) -> Option<usize> {
-        self.alternates.iter().position(|message| message.id() == id)
+        self.alternates.iter().position(|message| message.id == id)
     }
 
     pub fn active(&self) -> Option<&Message> {

@@ -488,15 +488,15 @@ impl<'a> Transcript<'a> {
 
     pub fn content(&self, index: usize) -> Cow<'a, str> {
         let message = self.entries[index].1;
-        let (Some((rules, macros)), Some(target)) = (self.rules, rules::target(message.role())) else {
-            return Cow::Borrowed(message.content());
+        let (Some((rules, macros)), Some(target)) = (self.rules, rules::target(message.role)) else {
+            return Cow::Borrowed(message.content.as_str());
         };
         if let Some(kept) = self.rewritten.borrow().get(&index) {
-            return kept.clone().map_or(Cow::Borrowed(message.content()), Cow::Owned);
+            return kept.clone().map_or(Cow::Borrowed(message.content.as_str()), Cow::Owned);
         }
         let after = i64::try_from(self.entries.len() - 1 - index).unwrap_or(i64::MAX);
         let depth = after - i64::from(self.continued);
-        let content = rules.apply(message.content(), (target, Stage::Sent), Some(depth), macros);
+        let content = rules.apply(message.content.as_str(), (target, Stage::Sent), Some(depth), macros);
         let kept = match &content {
             Cow::Owned(text) => Some(text.clone()),
             Cow::Borrowed(_) => None,
@@ -522,19 +522,19 @@ impl<'a> Transcript<'a> {
     }
 
     pub fn last_with_role(&self, role: chat::Role) -> Option<usize> {
-        self.entries.iter().rposition(|(_, message)| message.role() == role)
+        self.entries.iter().rposition(|(_, message)| message.role == role)
     }
 
     pub fn candidate(&self, index: usize) -> Candidate {
         let (turn, message) = self.entries[index];
         Candidate {
-            source_id: Some(message.id().to_string()),
+            source_id: Some(message.id.to_string()),
             source_message: Some(message.clone()),
-            participant: Some(message.participant().to_owned()),
+            participant: Some(message.participant.to_string()),
             parent_id: Some(turn.id.to_string()),
             ..Candidate::new(
                 CandidateKind::ChatMessage,
-                message.role().into(),
+                message.role.into(),
                 self.content(index).into_owned(),
                 CHAT_MESSAGE_PRIORITY,
                 Collector::Transcript,

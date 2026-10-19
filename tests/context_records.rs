@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ashyo::chat::{Chat, Message, Records, Store, Turn};
+use ashyo::chat::{Chat, Records, Store, Turn};
 use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
@@ -90,7 +90,7 @@ fn generate_swipe(store: &Store, config: &Config, chat: &mut Chat, content: &str
     let snapshot = freeze(chat, config, RequestType::CompletionSwipe, Some(turn_id));
     let message = model_message(chat, content);
     let id = message.id;
-    chat.append_message(turn_id, Message::Model(Box::new(message))).unwrap();
+    chat.append_message(turn_id, message).unwrap();
     chat.keep_snapshot(id, snapshot);
     chat.save(store).unwrap();
     id
@@ -240,7 +240,7 @@ fn every_texts_key_is_its_hash_and_a_load_keeps_that_hash_with_the_message() {
     }
     let loaded = Chat::load(&store, &config()).unwrap();
     for message in loaded.turns.iter().flat_map(|turn| &turn.alternates) {
-        assert_eq!(message.text().hex(), hash_context_content(message.content()), "{:?}", message.content());
+        assert_eq!(message.content.hex(), hash_context_content(&message.content), "{:?}", message.content.as_str());
     }
 }
 
@@ -377,7 +377,7 @@ fn record_swipe_skips_its_own_turn() {
     assert_eq!(record["request_type"], "completion_swipe");
     assert_eq!(record["skipped_turn_id"], skipped.id.to_string());
     assert_eq!(record["turn_id"], skipped.id.to_string());
-    assert!(!record_item_field(&store, &record, "source_id").contains(&json!(skipped.alternates[0].id())));
+    assert!(!record_item_field(&store, &record, "source_id").contains(&json!(skipped.alternates[0].id)));
     assert_eq!(count_log_entries(&store), 4);
 }
 
@@ -398,10 +398,10 @@ fn record_settings_change_forks_affected_items() {
         record_item_field(&store, &record, "source_id"),
         [
             chat.id.clone(),
-            chat.turns[0].alternates[0].id().to_string(),
-            chat.turns[1].alternates[0].id().to_string(),
-            chat.turns[2].alternates[0].id().to_string(),
-            tail.active().unwrap().id().to_string(),
+            chat.turns[0].alternates[0].id.to_string(),
+            chat.turns[1].alternates[0].id.to_string(),
+            chat.turns[2].alternates[0].id.to_string(),
+            tail.active().unwrap().id.to_string(),
         ]
     );
     assert_eq!(record_ranges(&read_record(&store, first)), [(1, 2)]);
@@ -650,7 +650,7 @@ fn a_message_a_prompt_rule_rewrote_keeps_its_rewritten_text_in_the_record_throug
     sweep(&store, &mut chat);
     let chat = Chat::load(&store, &config).unwrap();
     assert_eq!(itemized_contents(&store, &chat, reply), ["Be brief.", "Hello."]);
-    assert_eq!(chat.turns[0].alternates[0].content(), "Hello [mood].", "the stored message keeps its text");
+    assert_eq!(chat.turns[0].alternates[0].content.as_str(), "Hello [mood].", "the stored message keeps its text");
 }
 
 #[test]
@@ -811,9 +811,9 @@ fn chat_holding_snapshots(config: &mut Config) -> (Chat, Uuid, [Uuid; 2]) {
     let first = model_message(&chat, "Well met.");
     let second = model_message(&chat, "Greetings.");
     let ids = [first.id, second.id];
-    let mut turn = Turn::new(Message::Model(Box::new(first)));
+    let mut turn = Turn::new(first);
     let turn_id = turn.id;
-    turn.append_item(Message::Model(Box::new(second)));
+    turn.append_item(second);
     chat.register_turn(turn);
     for id in &ids {
         chat.prompt_snapshots.insert(*id, snapshot.clone().into());
@@ -832,7 +832,7 @@ fn a_held_snapshot_follows_its_message_onto_a_copy() {
     let mut config = config();
     let (mut chat, turn, [first, second]) = chat_holding_snapshots(&mut config);
     chat.delete_message(turn, first).unwrap();
-    let copy = chat.tail_turn().unwrap().alternates[0].id();
+    let copy = chat.tail_turn().unwrap().alternates[0].id;
     assert_eq!(held(&chat), sorted(vec![first, second, copy]), "the original keeps both");
 }
 
@@ -841,14 +841,9 @@ fn a_held_snapshot_leaves_with_its_replaced_message() {
     let mut config = config();
     let (mut chat, turn, [first, second]) = chat_holding_snapshots(&mut config);
     let replacement = model_message(&chat, "Hail.");
-    chat.change_message(turn, first, |message| *message = Message::Model(Box::new(replacement))).unwrap();
+    chat.change_message(turn, first, |message| *message = replacement).unwrap();
     assert_eq!(held(&chat), std::slice::from_ref(&second));
-    chat.change_message(turn, second, |message| {
-        if let Message::Model(message) = message {
-            message.content = Arc::new("Greetings, friend.".into());
-        }
-    })
-    .unwrap();
+    chat.change_message(turn, second, |message| message.content = Arc::new("Greetings, friend.".into())).unwrap();
     assert_eq!(held(&chat), [second]);
 }
 

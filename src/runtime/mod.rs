@@ -30,7 +30,7 @@ use log::{error, info};
 use serde_json::{Map, Value};
 
 use crate::auth;
-use crate::chat::{self, Chat, HumanMessage, Message, Records, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
+use crate::chat::{self, Chat, Message, Records, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
 use crate::config::{self, Config, ImportedItem, Kind};
 use crate::files::{io_error, write_atomic_unique};
 use crate::prompt::apply_context_formatting;
@@ -840,8 +840,8 @@ impl Runtime {
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.check_streamable()?;
         let content = typed(chat, &config, content, role)?;
-        let message = HumanMessage::with_participant(role, chat::participant(chat, &config, role), content);
-        let turn = Turn::new(Message::Human(message));
+        let message = Message::with_participant(role, chat::participant(chat, &config, role), content);
+        let turn = Turn::new(message);
         let turn_id = turn.id;
         chat.register_turn(turn);
         Ok(view_turn(chat, turn_id)?)

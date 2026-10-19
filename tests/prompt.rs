@@ -371,16 +371,14 @@ fn a_participant_s_display_name_speaks_for_it_wherever_its_name_did() {
     let select =
         |persona: &str| settings_patch!(persona: Some(persona.to_owned()), character: Some("Nyx (2)".to_owned()));
     chat.update_settings(&mut config, &select("Ada (work)")).unwrap();
+    transcript::add_turn(&mut chat, |chat| chat::Message::human(chat, &config, "Hi.".to_owned()));
     transcript::add_turn(&mut chat, |chat| {
-        chat::Message::Human(chat::HumanMessage::new(chat, &config, "Hi.".to_owned()))
-    });
-    transcript::add_turn(&mut chat, |chat| {
-        let mut message = chat::HumanMessage::new(chat, &config, "Hello.".to_owned());
+        let mut message = chat::Message::human(chat, &config, "Hello.".to_owned());
         message.participant = "Bea".into();
-        chat::Message::Human(message)
+        message
     });
     chat.update_settings(&mut config, &select("Ada (home)")).unwrap();
-    let speakers: Vec<&str> = chat.path().iter().map(|turn| turn.active().unwrap().participant()).collect();
+    let speakers: Vec<&str> = chat.path().iter().map(|turn| &*turn.active().unwrap().participant).collect();
     assert_eq!(speakers, ["Nyx", "Ada", "Bea"], "each message recorded the display name it was spoken under");
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     assert_eq!((inputs.persona.as_str(), inputs.character.as_str()), ("Ada", "Nyx"));
@@ -607,13 +605,13 @@ fn editing_a_message_applies_the_context_formatting() {
     let id = add_model_turn(&mut chat, "A reply.");
     let turn = chat.turns[1].id;
     chat.edit_message(&config, turn, id, "  spaced\n\n\n\nout reply  ").unwrap();
-    assert_eq!(chat.find_message(id).unwrap().content(), "spaced\n\nout reply");
+    assert_eq!(chat.find_message(id).unwrap().content.as_str(), "spaced\n\nout reply");
     assert!(chat.time_modified.is_some());
     assert!(chat.turns[1].time_modified.is_some());
 
     stage_context(&mut config, json!({"normalize_whitespace": false}));
     chat.edit_message(&config, turn, id, "  spaced\n\n\n\nout reply  ").unwrap();
-    assert_eq!(chat.find_message(id).unwrap().content(), "spaced\n\n\n\nout reply");
+    assert_eq!(chat.find_message(id).unwrap().content.as_str(), "spaced\n\n\n\nout reply");
     assert!(matches!(chat.edit_message(&config, turn, Uuid::nil(), "x"), Err(chat::Error::MessageNotFound)));
 }
 

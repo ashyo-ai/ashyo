@@ -207,10 +207,10 @@ impl Chat {
         if self.tail_turn().is_none_or(|tail| tail.id != turn.id) {
             return Err(Error::ContinueNotNewest);
         }
-        if !matches!(message, Message::Model(_)) {
+        if message.reply.is_none() {
             return Err(Error::ContinueNotModel);
         }
-        if trim_whitespace(message.content()).is_empty() {
+        if trim_whitespace(&message.content).is_empty() {
             return Err(Error::NothingToContinue);
         }
         Ok(())
@@ -383,10 +383,8 @@ impl Chat {
 
     pub(crate) fn latest_reply(&self) -> Option<Uuid> {
         let placed = self.placed();
-        (placed.branch().path.iter().rev()).find_map(|&index| match self.turns[index].active() {
-            Some(Message::Model(message)) => Some(message.id),
-            _ => None,
-        })
+        let reply = |&index: &usize| self.turns[index].active().filter(|message| message.reply.is_some());
+        (placed.branch().path.iter().rev()).find_map(reply).map(|message| message.id)
     }
 
     pub(crate) fn standing_turn(&self, turn: Uuid) -> Option<Uuid> {
@@ -487,7 +485,7 @@ impl Chat {
     }
 
     pub(crate) fn put_message(&mut self, turn: Uuid, message: Message) -> Result<()> {
-        let (index, at) = self.message_at(turn, message.id())?;
+        let (index, at) = self.message_at(turn, message.id)?;
         self.turn_mut(index).alternates[at] = message;
         Ok(())
     }
@@ -496,7 +494,7 @@ impl Chat {
         let Ok((turn, message)) = self.message_position(id) else {
             return false;
         };
-        if !self.turns[turn].alternates[message].text().matches(&hash) {
+        if !self.turns[turn].alternates[message].content.matches(&hash) {
             return false;
         }
         self.unsaved.change(self.turns[turn].id);
@@ -509,7 +507,7 @@ impl Chat {
             .filter_map(|(&(turn, id), (tokens, hash))| {
                 let index = self.placed_index(turn)?;
                 let message = self.turns[index].message_index(id)?;
-                let text = self.turns[index].alternates[message].text();
+                let text = &self.turns[index].alternates[message].content;
                 text.matches(hash).then_some((index, message, *tokens, *hash))
             })
             .collect();
@@ -547,8 +545,8 @@ impl Chat {
         let turn = self.turns_mut().remove(index);
         self.unsaved.remove(turn.id);
         for message in &turn.alternates {
-            self.prompt_snapshots.remove(&message.id());
-            self.snapshot_origins.remove(&message.id());
+            self.prompt_snapshots.remove(&message.id);
+            self.snapshot_origins.remove(&message.id);
         }
         turn
     }
@@ -580,15 +578,15 @@ impl Chat {
     }
 
     fn copy_turn(&mut self, turn: Turn) -> Turn {
-        let sources: Vec<Uuid> = turn.alternates.iter().map(Message::id).collect();
+        let sources: Vec<Uuid> = turn.alternates.iter().map(|message| message.id).collect();
         let copy = turn.copied();
         for (&source, made) in sources.iter().zip(&copy.alternates) {
             if let Some(snapshot) = self.prompt_snapshots.get(&source) {
-                self.prompt_snapshots.insert(made.id(), Arc::clone(snapshot));
+                self.prompt_snapshots.insert(made.id, Arc::clone(snapshot));
                 let origin = self.snapshot_origin(source);
-                self.snapshot_origins.insert(made.id(), origin);
+                self.snapshot_origins.insert(made.id, origin);
             }
-            self.unsaved.copy(made.id(), source);
+            self.unsaved.copy(made.id, source);
         }
         copy
     }
@@ -1154,9 +1152,9 @@ impl Chat {
         let (_, message) = self.message_at(turn, id)?;
         let index = self.own_turn(turn)?;
         let turn = self.turn_mut(index);
-        let before = turn.alternates[message].id();
+        let before = turn.alternates[message].id;
         let result = change(&mut turn.alternates[message]);
-        let replaced = turn.alternates[message].id() != before;
+        let replaced = turn.alternates[message].id != before;
         turn.mark_modified();
         let id = turn.id;
         self.unsaved.change(id);
@@ -1177,7 +1175,7 @@ impl Chat {
     }
 
     pub fn edit_message(&mut self, config: &Config, turn: Uuid, id: Uuid, content: &str) -> Result<()> {
-        let target = rules::target(self.turn_message(turn, id)?.role());
+        let target = rules::target(self.turn_message(turn, id)?.role);
         let content =
             apply_context_formatting(self.context_template(config)?, &self.edited(config, content, target)?, false);
         self.change_message(turn, id, |message| message.edit(content))
@@ -1185,16 +1183,12 @@ impl Chat {
 
     pub fn edit_reasoning(&mut self, config: &Config, turn: Uuid, id: Uuid, reasoning: &str) -> Result<()> {
         let message = self.turn_message(turn, id)?;
-        if !matches!(message, Message::Model(_)) {
+        if message.reply.is_none() {
             return Err(Error::ReasoningNotModel);
         }
-        let target = rules::target(message.role()).map(|_| RegexTarget::Reasoning);
+        let target = rules::target(message.role).map(|_| RegexTarget::Reasoning);
         let reasoning = self.edited(config, reasoning, target)?.into_owned();
-        self.change_message(turn, id, |message| {
-            if let Message::Model(message) = message {
-                message.edit_reasoning(reasoning);
-            }
-        })
+        self.change_message(turn, id, |message| message.edit_reasoning(reasoning))
     }
 
     pub fn rename(&mut self, name: &str) -> Result<()> {
@@ -1208,10 +1202,10 @@ impl Chat {
 mod tests {
     use super::*;
     use crate::chat::hash;
-    use crate::chat::{HumanMessage, Store};
+    use crate::chat::{Message, Store};
 
     fn said(chat: &Chat, parent: Option<Uuid>) -> Turn {
-        let turn = Turn::new(Message::Human(HumanMessage::new(chat, &Config::default(), "Hi.".to_owned())));
+        let turn = Turn::new(Message::human(chat, &Config::default(), "Hi.".to_owned()));
         Turn { parent, ..turn }
     }
 
@@ -1280,7 +1274,7 @@ mod tests {
         let mut chat = Chat::new(None);
         for _ in 0..12 {
             let mut turn = said(&chat, None);
-            turn.append_item(Message::Human(HumanMessage::new(&chat, &Config::default(), "Hey.".to_owned())));
+            turn.append_item(Message::human(&chat, &Config::default(), "Hey.".to_owned()));
             chat.register_turn(turn);
         }
         let ids: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
@@ -1331,7 +1325,7 @@ mod tests {
             fork(&format!("delete {at}"), &|chat| chat.delete_turns(&[id]));
             let to = if at + 1 < path.len() { at + 1 } else { 0 };
             fork(&format!("move {at} to {to}"), &|chat| chat.move_turns(&[id], to));
-            let swipe = shared.find_turn(id).unwrap().alternates[0].id();
+            let swipe = shared.find_turn(id).unwrap().alternates[0].id;
             fork(&format!("delete a swipe of {at}"), &|chat| chat.delete_message(id, swipe));
         }
     }
@@ -1382,8 +1376,8 @@ mod tests {
     #[test]
     fn a_chat_read_path_first_lands_its_turns_as_a_reopen_reads_them() {
         let by = |name: &str, parent: Option<Uuid>| {
-            let message = HumanMessage::with_participant(crate::chat::Role::User, name.to_owned(), "Hi.".to_owned());
-            Turn { parent, ..Turn::new(Message::Human(message)) }
+            let message = Message::with_participant(crate::chat::Role::User, name.to_owned(), "Hi.".to_owned());
+            Turn { parent, ..Turn::new(message) }
         };
         let mut chat = Chat::new(None);
         for _ in 0..6 {
@@ -1464,7 +1458,7 @@ mod tests {
         while let Some(batch) = reader.next(2).unwrap() {
             read.merge(batch);
         }
-        let message = read.find_turn(ids[2]).unwrap().alternates[0].id();
+        let message = read.find_turn(ids[2]).unwrap().alternates[0].id;
         (read, reader, link, (ids[2], message), store)
     }
 
@@ -1477,7 +1471,7 @@ mod tests {
         assert!(matches!(read.check_owning(turn), Err(Error::StillLoading)), "a continue refused up front too");
         assert_eq!((read.turns.len(), read.revision()), (rows, revision), "refused before anything changed");
         let (mut early, _reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
-        let leaf = early.path().last().map(|turn| (turn.id, turn.alternates[0].id())).unwrap();
+        let leaf = early.path().last().map(|turn| (turn.id, turn.alternates[0].id)).unwrap();
         let edited = early.edit_message(&Config::default(), leaf.0, leaf.1, "Edited.");
         assert!(matches!(edited, Err(Error::StillLoading)), "before the path and its links are in: {edited:?}");
     }
@@ -1495,7 +1489,7 @@ mod tests {
         let reopened = Chat::load(&store, &Config::default()).unwrap();
         let said = |chat: &Chat| -> Vec<String> {
             (chat.chain(Some(link)).into_iter())
-                .map(|index| chat.turns[index].alternates[0].content().to_owned())
+                .map(|index| chat.turns[index].alternates[0].content.to_string())
                 .collect()
         };
         assert_eq!(said(&reopened), ["Hi."; 5], "the link's branch reopens as it was");
@@ -1513,9 +1507,8 @@ mod tests {
         {
             let what = format!("{ending}, hung {hung}");
             let mut chat = Chat::new(None);
-            let hello =
-                HumanMessage::with_participant(crate::chat::Role::Assistant, "Ann".to_owned(), "Hi.".to_owned());
-            chat.register_turn(Turn::new(Message::Human(hello)));
+            let hello = Message::with_participant(crate::chat::Role::Assistant, "Ann".to_owned(), "Hi.".to_owned());
+            chat.register_turn(Turn::new(hello));
             let greeting = chat.turns[0].id;
             chat.switch_leaf(hung.then_some(greeting)).unwrap();
             chat.register_turn(said(&chat, None));
@@ -1526,7 +1519,7 @@ mod tests {
             for name in ["Hoot", "Nyx"] {
                 read.update_settings(&mut config, &crate::settings_patch!(character: Some(name.to_owned()))).unwrap();
             }
-            let shown: Vec<&str> = read.path().iter().map(|turn| turn.alternates[0].content()).collect();
+            let shown: Vec<&str> = read.path().iter().map(|turn| turn.alternates[0].content.as_str()).collect();
             assert_eq!((shown, read.turns.len()), (vec!["Nyx says hi."], 2), "{what}: replaced at once");
             match ending {
                 "landed" => {
@@ -1559,9 +1552,9 @@ mod tests {
     #[test]
     fn a_chat_read_in_parts_counts_its_paths_duration_and_saves_a_stored_one_that_is_off() {
         let timed = |chat: &Chat, parent: Option<Uuid>, seconds: f64| {
-            let mut message = crate::chat::ModelMessage::new(chat, &Config::default());
-            message.timing.content_duration = seconds;
-            Turn { parent, ..Turn::new(Message::Model(Box::new(message))) }
+            let mut message = crate::chat::Message::model(chat, &Config::default());
+            message.reply_mut().timing.content_duration = seconds;
+            Turn { parent, ..Turn::new(message) }
         };
         let mut chat = Chat::new(None);
         for _ in 0..4 {
@@ -1593,13 +1586,9 @@ mod tests {
         for _ in 0..4 {
             chat.register_turn(said(&chat, None));
         }
-        chat.append_message(
-            chat.turns[1].id,
-            Message::Human(HumanMessage::new(&chat, &Config::default(), "Hey.".to_owned())),
-        )
-        .unwrap();
+        chat.append_message(chat.turns[1].id, Message::human(&chat, &Config::default(), "Hey.".to_owned())).unwrap();
         chat.unsaved = Unsaved::default();
-        let id = |turn: usize, message: usize| (chat.turns[turn].id, chat.turns[turn].alternates[message].id());
+        let id = |turn: usize, message: usize| (chat.turns[turn].id, chat.turns[turn].alternates[message].id);
         let hi = hash("Hi.");
         let stale = HashMap::from([
             (id(2, 0), (5, hash("Bye."))),
@@ -1617,10 +1606,10 @@ mod tests {
         assert_eq!(chat.unsaved, Unsaved::default());
         chat.stamp_content_tokens(&stamps);
         let counts: Vec<Vec<_>> = (chat.turns.iter())
-            .map(|turn| turn.alternates.iter().map(|message| message.content_tokens().0).collect())
+            .map(|turn| turn.alternates.iter().map(|message| message.content_tokens).collect())
             .collect();
         assert_eq!(counts, [vec![Some(3)], vec![Some(4), None], vec![None], vec![None]]);
-        assert_eq!(chat.turns[1].alternates[0].content_tokens().1, Some(hi));
+        assert_eq!(chat.turns[1].alternates[0].content_hash, Some(hi));
         let touched: std::collections::HashSet<Uuid> = chat.unsaved.touched().collect();
         assert_eq!(touched, [chat.turns[0].id, chat.turns[1].id].into());
     }
@@ -1630,12 +1619,12 @@ mod tests {
         let mut chat = Chat::new(None);
         chat.register_turn(said(&chat, None));
         chat.unsaved = Unsaved::default();
-        let (id, revision) = (chat.turns[0].alternates[0].id(), chat.revision());
+        let (id, revision) = (chat.turns[0].alternates[0].id, chat.revision());
         assert!(!chat.stamp_message(id, 3, hash("Stale.")));
         assert!(!chat.stamp_message(Uuid::new_v4(), 3, hash("Hi.")));
         assert!(chat.unsaved == Unsaved::default() && chat.revision() == revision, "nothing stamped, nothing moved");
         assert!(chat.stamp_message(id, 3, hash("Hi.")));
-        assert_eq!(chat.turns[0].alternates[0].content_tokens().0, Some(3));
+        assert_eq!(chat.turns[0].alternates[0].content_tokens, Some(3));
         assert_eq!(chat.unsaved.touched().collect::<Vec<_>>(), [chat.turns[0].id]);
     }
 }

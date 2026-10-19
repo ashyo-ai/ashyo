@@ -852,7 +852,7 @@ fn each_candidate_names_its_source() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     set_character(&mut chat, &config, "example_messages", json!(["{{user}}: Hi.\n{{char}}: Hello."]));
     add_user_turn(&mut chat, "Hello there.");
-    let message = chat.turns[0].active().unwrap().id();
+    let message = chat.turns[0].active().unwrap().id;
     let sources: Vec<(CandidateKind, Option<String>)> =
         candidates(&chat, &config).into_iter().map(|item| (item.kind, item.source_id)).collect();
     let named = |kind, source: &str| (kind, Some(source.to_owned()));
@@ -1292,7 +1292,7 @@ fn example_messages_drop_before_messages() {
 }
 
 fn message_id(chat: &Chat, turn: usize) -> Option<String> {
-    Some(chat.turns[turn].active().unwrap().id().to_string())
+    Some(chat.turns[turn].active().unwrap().id.to_string())
 }
 
 fn budget_run(
@@ -1497,9 +1497,9 @@ impl ProviderCounts for StampedCounts {
     fn count_item(&self, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
         self.items.set(self.items.get() + 1);
         let message = items[index].source_message.as_ref()?;
-        let tokens = match message.content_tokens() {
-            (Some(tokens), Some(hash)) if hash == chat::hash(message.content()) => tokens as i64,
-            _ => message.content().len() as i64 / 5,
+        let tokens = match (message.content_tokens, message.content_hash) {
+            (Some(tokens), Some(hash)) if hash == chat::hash(&message.content) => tokens as i64,
+            _ => message.content.len() as i64 / 5,
         };
         Some(Self::envelope(inputs, &items[index])? + tokens)
     }
@@ -1525,7 +1525,7 @@ fn stored_sum(chat: &Chat, config: &Config, turns: Range<usize>) -> i64 {
     let messages = snapshot.plan.candidates.iter().filter(|item| item.kind == CandidateKind::ChatMessage);
     (messages.skip(turns.start).take(turns.len()))
         .filter_map(|item| {
-            Some(item.source_message.as_ref()?.content_tokens().0? as i64 + StampedCounts::envelope(inputs, item)?)
+            Some(item.source_message.as_ref()?.content_tokens? as i64 + StampedCounts::envelope(inputs, item)?)
         })
         .sum()
 }
@@ -1548,8 +1548,8 @@ fn planning_a_long_chat_counts_and_renders_only_what_it_keeps() {
     let mut stamped = chat.clone();
     for turn in Arc::make_mut(&mut stamped.turns).iter_mut().map(Arc::make_mut) {
         let message = &mut turn.alternates[0];
-        let tokens = message.content().len() as u32 / 5;
-        message.stamp_content_tokens(tokens, chat::hash(message.content()));
+        let tokens = message.content.len() as u32 / 5;
+        message.stamp_content_tokens(tokens, chat::hash(&message.content));
     }
     let stale = Arc::make_mut(&mut Arc::make_mut(&mut stamped.turns)[5]);
     stale.alternates[0].stamp_content_tokens(3, chat::hash("Stale."));
@@ -1613,7 +1613,7 @@ fn planning_a_long_chat_completions_chat_prices_only_what_it_may_send() {
     for (per_message, first_kept) in [(None, 26_237), (Some(3), 25_090)] {
         let counts = ChatCounts::new(per_message);
         let snapshot = plan(&chat, &config, &counts);
-        let kept = chat.turns[first_kept..].iter().map(|turn| turn.active().unwrap().content().to_owned());
+        let kept = chat.turns[first_kept..].iter().map(|turn| turn.active().unwrap().content.to_string());
         assert_eq!(
             selected_contents(&snapshot),
             [SYSTEM_PROMPT.to_owned()].into_iter().chain(kept).collect::<Vec<_>>()

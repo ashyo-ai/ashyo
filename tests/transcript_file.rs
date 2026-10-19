@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Role, SWIPE_LIMIT, State, Timestamp, Turn};
+use ashyo::chat::{Chat, Message, Role, SWIPE_LIMIT, State, Timestamp, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::transcript::{self, Format, Include, Part};
 use serde_json::{Value, json};
@@ -19,22 +19,22 @@ fn iso(second: &str) -> String {
 }
 
 fn said(role: Role, name: &str, content: &str, second: &str) -> Message {
-    let message = HumanMessage::with_participant(role, name.to_owned(), content.to_owned());
-    Message::Human(HumanMessage { time_created: at(second), ..message })
+    Message { time_created: at(second), ..Message::with_participant(role, name.to_owned(), content.to_owned()) }
 }
 
 fn replied(chat: &Chat, content: &str, reasoning: &str, second: &str, reply: Option<&str>) -> Message {
-    let mut message = ModelMessage::new(chat, &Config::default());
-    message.content = Arc::new(content.into());
-    message.reasoning = Arc::new(reasoning.into());
-    (message.provider, message.model) = (Some("openrouter".into()), Some("m-1".into()));
-    (message.time_created, message.timing.reply_received_time) = (at(second), reply.map(at));
+    let mut message = Message::model(chat, &Config::default());
+    (message.content, message.time_created) = (Arc::new(content.into()), at(second));
+    let model = message.reply_mut();
+    model.reasoning = Arc::new(reasoning.into());
+    (model.provider, model.model) = (Some("openrouter".into()), Some("m-1".into()));
+    model.timing.reply_received_time = reply.map(at);
     if reply.is_some() {
-        (message.completion_tokens, message.reasoning_tokens) = (10, 5);
-        (message.timing.content_duration, message.timing.reasoning_duration) = (1.0, 0.25);
-        message.finish_reason = Some("stop".to_owned());
+        (model.completion_tokens, model.reasoning_tokens) = (10, 5);
+        (model.timing.content_duration, model.timing.reasoning_duration) = (1.0, 0.25);
+        model.finish_reason = Some("stop".to_owned());
     }
-    Message::Model(Box::new(message))
+    message
 }
 
 fn add(chat: &mut Chat, messages: Vec<Message>, active: u16, enabled: bool) -> Uuid {
@@ -240,7 +240,9 @@ fn a_foreign_sillytavern_file_keeps_what_ashyo_has_and_drops_the_rest() {
     let path = chat.path();
     let shown = |index: usize| path[index].active().unwrap();
     let summary: Vec<(Role, &str, &str, bool)> = (0..path.len())
-        .map(|index| (shown(index).role(), shown(index).participant(), shown(index).content(), path[index].enabled))
+        .map(|index| {
+            (shown(index).role, &*shown(index).participant, shown(index).content.as_str(), path[index].enabled)
+        })
         .collect();
     assert_eq!(
         summary,
@@ -253,7 +255,8 @@ fn a_foreign_sillytavern_file_keeps_what_ashyo_has_and_drops_the_rest() {
         ],
         "names kept or the defaults' speakers, text through the context template, comments and hidden disabled"
     );
-    let Message::Human(first) = shown(0) else { panic!("a user message is human-written") };
+    let first = shown(0);
+    assert!(first.reply.is_none(), "a user message is human-written");
     let old = first.time_created;
     assert!(before <= old && old <= after, "an unreadable send_date with nothing to fall back to is the import time");
     let greeting = path[1];
@@ -262,18 +265,20 @@ fn a_foreign_sillytavern_file_keeps_what_ashyo_has_and_drops_the_rest() {
         (2, Some(0)),
         "an out-of-range swipe_id shows the first"
     );
-    let Message::Model(welcome) = shown(1) else { panic!("an assistant message is model-written") };
-    let replied = (welcome.time_created, welcome.timing.reply_received_time);
+    let welcome = shown(1);
+    let Some(model) = &welcome.reply else { panic!("an assistant message is model-written") };
+    let replied = (welcome.time_created, model.timing.reply_received_time);
     let why = "an unreadable send_date takes gen_started, and no time_to_first_token gives no reply time";
     assert_eq!(replied, (ts("2026-10-12T09:00:00.123000Z"), None), "{why}");
-    let Message::Model(hello) = &greeting.alternates[1] else { panic!("model-written") };
-    let replied = (hello.time_created, hello.timing.reply_received_time);
+    let hello = &greeting.alternates[1];
+    let Some(model) = &hello.reply else { panic!("model-written") };
+    let replied = (hello.time_created, model.timing.reply_received_time);
     assert_eq!(replied, (at("05.000000"), Some(at("07.000000"))), "an unreadable gen_started takes send_date");
-    let Message::Model(hidden) = shown(4) else { panic!("model-written") };
-    let fields =
-        (hidden.provider.as_deref(), hidden.model.as_deref(), hidden.reasoning.as_str(), hidden.completion_tokens);
+    let hidden = shown(4);
+    let Some(model) = &hidden.reply else { panic!("model-written") };
+    let fields = (model.provider.as_deref(), model.model.as_deref(), model.reasoning.as_str(), model.completion_tokens);
     assert_eq!(fields, (Some("kobold"), Some("m"), "Hmm.", 0));
-    let replied = (hidden.time_created, hidden.timing.reply_received_time);
+    let replied = (hidden.time_created, model.timing.reply_received_time);
     assert_eq!(replied, (at("02.000000"), Some(at("03.500000"))), "gen_started before send_date, never gen_finished");
 }
 
@@ -304,7 +309,7 @@ fn sharegpt_reads_as_an_object_an_array_or_lines_and_skips_unknown_speakers() {
     let mut chats = transcript::read(&first.to_string()).unwrap();
     let chat = transcript::chat(chats.remove(0), &Config::default(), None).unwrap();
     let said: Vec<(Role, String, bool)> = (chat.path().iter().map(|turn| turn.active().unwrap()))
-        .map(|message| (message.role(), message.participant().to_owned(), matches!(message, Message::Model(_))))
+        .map(|message| (message.role, message.participant.to_string(), message.reply.is_some()))
         .collect();
     let system = (Role::System, "System".to_owned(), false);
     let user = (Role::User, "User".to_owned(), false);
@@ -336,7 +341,7 @@ fn the_runtime_imports_each_conversation_as_a_saved_chat_with_the_defaults() {
     assert!(runtime.saving().is_empty());
     let chat = runtime.open_chat(&imported.chats[0]).unwrap();
     let spoken: Vec<(&str, &str)> =
-        chat.path().iter().map(|turn| turn.active().unwrap()).map(|m| (m.participant(), m.content())).collect();
+        chat.path().iter().map(|turn| turn.active().unwrap()).map(|m| (&*m.participant, m.content.as_str())).collect();
     assert_eq!(spoken, [("Ada", "Hi."), ("Aria", "Hello.")], "the chat defaults' speakers and no greeting");
     assert_eq!(State { leaf: None, ..chat.state.clone() }, runtime.config().defaults, "the chat defaults");
     let error = runtime.import_transcript("x", &[0xff, 0xfe]).unwrap_err();

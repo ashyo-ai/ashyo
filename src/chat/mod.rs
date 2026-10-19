@@ -1,13 +1,3 @@
-macro_rules! authored {
-    ($message:expr, $m:ident => $body:expr) => {
-        match $message {
-            $crate::chat::Message::Human($m) => $body,
-            $crate::chat::Message::Model($m) => $body,
-        }
-    };
-}
-pub(crate) use authored;
-
 mod container;
 mod content;
 mod database;
@@ -195,13 +185,7 @@ pub enum Role {
 pub const SYSTEM_NAME: &str = "System";
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Message {
-    Human(HumanMessage),
-    Model(Box<ModelMessage>),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct HumanMessage {
+pub struct Message {
     pub id: Uuid,
     pub role: Role,
     pub participant: Arc<str>,
@@ -211,18 +195,11 @@ pub struct HumanMessage {
     pub content_tokens: Option<u32>,
     pub content_hash: Option<Hash>,
     pub moved: bool,
+    pub reply: Option<Box<ModelReply>>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ModelMessage {
-    pub id: Uuid,
-    pub role: Role,
-    pub participant: Arc<str>,
-    pub time_created: Timestamp,
-    pub time_modified: Option<Timestamp>,
-    pub content: Arc<Text>,
-    pub content_tokens: Option<u32>,
-    pub content_hash: Option<Hash>,
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelReply {
     pub provider: Option<Arc<str>>,
     pub model: Option<Arc<str>>,
     pub reasoning: Arc<Text>,
@@ -231,7 +208,6 @@ pub struct ModelMessage {
     pub reasoning_hash: Option<Hash>,
     pub timing: Timing,
     pub finish_reason: Option<String>,
-    pub moved: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

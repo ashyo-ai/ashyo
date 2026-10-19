@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use crate::chat::{self, Branched, Chat, Message, Role, Text, Timestamp, TreeViewKind, Turn, authored};
+use crate::chat::{self, Branched, Chat, Role, Text, Timestamp, TreeViewKind, Turn};
 use crate::config::Config;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,10 +176,10 @@ impl TreeView {
         let turns = (order.iter().map(|&index| &chat.turns[index]))
             .map(|turn| {
                 let message = turn.active();
-                let times = message.map(|message| authored!(message, m => (m.time_created, m.time_modified)));
-                let (provider, model) = match message {
-                    Some(Message::Model(message)) => (message.provider.as_ref(), message.model.as_ref()),
-                    _ => (None, None),
+                let times = message.map(|message| (message.time_created, message.time_modified));
+                let (provider, model) = match message.and_then(|message| message.reply.as_deref()) {
+                    Some(model) => (model.provider.as_ref(), model.model.as_ref()),
+                    None => (None, None),
                 };
                 TreeTurnView {
                     id: turn.id,
@@ -187,8 +187,8 @@ impl TreeView {
                     shares: turn
                         .shares
                         .map(|stretch| TreeLink { first: find(stretch.first), last: find(stretch.last) }),
-                    role: message.map(Message::role),
-                    content: Arc::clone(message.map_or(&empty, |message| authored!(message, m => &m.content))),
+                    role: message.map(|message| message.role),
+                    content: Arc::clone(message.map_or(&empty, |message| &message.content)),
                     label: turn.label.clone(),
                     time_created: times.map_or(turn.time_created, |(created, _)| created),
                     time_modified: times.and_then(|(_, modified)| modified),

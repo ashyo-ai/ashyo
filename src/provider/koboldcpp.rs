@@ -7,7 +7,7 @@ use super::{
     Adapter, CredentialState, ProviderKey, count_instruct_envelope, count_instruct_item, count_reply, endpoint,
     key_credential_state, non_empty, parse_answer, render_text_completions_prompt, request_samplers, value,
 };
-use crate::chat::ModelMessage;
+use crate::chat::Message;
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
 use crate::context::{COLD_START_ESTIMATOR_MARGIN, Method, Snapshot};
 use crate::prompt::{Candidate, Inputs};
@@ -234,7 +234,7 @@ impl Adapter for Koboldcpp {
     fn finalize(
         &self,
         connection: &Connection,
-        message: &mut ModelMessage,
+        message: &mut Message,
         _reasoning_tokens_base: u32,
         _snapshot: &Snapshot,
     ) -> Result<()> {

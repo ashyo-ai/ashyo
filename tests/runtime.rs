@@ -5,7 +5,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, ModelMessage, Role, Spot, Store, Turn};
+use ashyo::chat::{self, Bundle, Chat, Message, Role, Spot, Store, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus, RequestType};
 use ashyo::prompt::CandidateKind;
@@ -241,12 +241,12 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
 
     runtime
         .with_chat(&id, |chat| {
-            let message = HumanMessage::new(chat, &Config::default(), "Hello.".to_owned());
-            let turn = Turn::new(Message::Human(message));
+            let message = Message::human(chat, &Config::default(), "Hello.".to_owned());
+            let turn = Turn::new(message);
             let turn_id = turn.id;
             chat.register_turn(turn);
-            let reply = ModelMessage::new(chat, &Config::default());
-            chat.append_message(turn_id, Message::Model(Box::new(reply))).unwrap();
+            let reply = Message::model(chat, &Config::default());
+            chat.append_message(turn_id, reply).unwrap();
         })
         .unwrap();
     runtime.close_chat(&id).unwrap();
@@ -349,7 +349,7 @@ fn operations_that_save_write_the_chat() {
     assert_eq!((bundle.turns.len(), bundle.state.leaf), (6, Some(copy.id)), "beside the path it left");
 
     let tail = runtime.open_chat(&id).unwrap().tail_turn().unwrap().clone();
-    let swiped = runtime.branch(&id, &Branching::DeleteSwipe(tail.id, tail.alternates[1].id())).unwrap();
+    let swiped = runtime.branch(&id, &Branching::DeleteSwipe(tail.id, tail.alternates[1].id)).unwrap();
     assert_eq!((swiped.from, swiped.copies[0].1.message_count()), (2, 1));
     assert_eq!(saved(&runtime, &id).turns.len(), 7);
 
@@ -489,8 +489,8 @@ fn editing_a_message_formats_it() {
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("a", &["a1"]))).unwrap();
     let turn = runtime.edit_message(&id, a, a1, "  Hello.\n").unwrap();
     assert_eq!(turn, runtime.turn_view(&id, a).unwrap());
-    assert_eq!(turn.active().unwrap().content(), "Hello.");
-    let content = runtime.with_chat(&id, |chat| chat.find_message(a1).unwrap().content().to_owned()).unwrap();
+    assert_eq!(turn.active().unwrap().content.as_str(), "Hello.");
+    let content = runtime.with_chat(&id, |chat| chat.find_message(a1).unwrap().content.to_string()).unwrap();
     assert_eq!(content, "Hello.");
     assert!(matches!(runtime.edit_message(&id, a, Uuid::nil(), "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
     assert!(matches!(runtime.edit_message("zz", a, a1, "x"), Err(Error::ChatNotLoaded)));
@@ -512,11 +512,11 @@ fn an_added_message_takes_its_role_and_the_formatting() {
         assert_eq!(turn, runtime.turn_view(&id, turn.id).unwrap());
         let message = turn.active().unwrap();
         assert_eq!(
-            (message.role(), message.participant().to_owned(), message.content().to_owned()),
+            (message.role, message.participant.to_string(), message.content.to_string()),
             (role, participant, content)
         );
         let counted = message.current_tokens().content;
-        assert!(message.model().is_none() && counted.is_none(), "{role:?}: written, counted later");
+        assert!(message.reply.is_none() && counted.is_none(), "{role:?}: written, counted later");
     }
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
     let before = runtime.open_chat(&id).unwrap();
@@ -535,16 +535,16 @@ fn rewrite_rules_change_a_message_by_its_role_when_added_seeded_or_edited_on_edi
     save(Kind::Character, "Nyx", json!({"description": "", "greetings": ["Hi!"], "regex_scripts": ["Theirs"]}));
     let id = runtime.create_chat(None);
     runtime.update_chat_settings(&id, &settings_patch!(character: Some("Nyx".to_owned()))).unwrap();
-    let mut said = vec![runtime.open_chat(&id).unwrap().turns[0].alternates[0].content().to_owned()];
+    let mut said = vec![runtime.open_chat(&id).unwrap().turns[0].alternates[0].content.to_string()];
     for (role, text) in [(Role::User, "Um, wow, {{char}}!"), (Role::Assistant, "Yes!"), (Role::System, "Um, no!")] {
-        said.push(runtime.add_message(&id, role, text).unwrap().active().unwrap().content().to_owned());
+        said.push(runtime.add_message(&id, role, text).unwrap().active().unwrap().content.to_string());
     }
     assert_eq!(said, ["Hi.", "wow, Nyx!", "Yes.", "Um, no!"]);
     let chat = runtime.open_chat(&id).unwrap();
     let (mine, theirs) = (&chat.turns[1], &chat.turns[2]);
-    let mine = runtime.edit_message(&id, mine.id, mine.alternates[0].id(), "Um, again!").unwrap();
-    let theirs = runtime.edit_message(&id, theirs.id, theirs.alternates[0].id(), "No!").unwrap();
-    let edited = [mine, theirs].map(|turn| turn.active().unwrap().content().to_owned());
+    let mine = runtime.edit_message(&id, mine.id, mine.alternates[0].id, "Um, again!").unwrap();
+    let theirs = runtime.edit_message(&id, theirs.id, theirs.alternates[0].id, "No!").unwrap();
+    let edited = [mine, theirs].map(|turn| turn.active().unwrap().content.to_string());
     assert_eq!(edited, ["Um, again!", "No."], "only a rule that runs on edit");
 }
 
@@ -553,8 +553,7 @@ fn a_turn_holding_the_most_swipes_refuses_another() {
     let runtime = scratch::runtime("swipe-limit");
     let id = runtime.create_chat(None);
     connect(&runtime, &id);
-    let said =
-        |n: usize| Message::Human(HumanMessage::with_participant(Role::Assistant, "Aria".to_owned(), n.to_string()));
+    let said = |n: usize| Message::with_participant(Role::Assistant, "Aria".to_owned(), n.to_string());
     let turn = runtime
         .with_chat(&id, |chat| {
             let mut turn = Turn::new(said(0));
@@ -579,10 +578,10 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     runtime
         .with_chat(&id, |chat| {
             chat.register_turn(user_turn("a", &["a1", "a2", "a3"]));
-            let mut model = ModelMessage::new(chat, &Config::default());
+            let mut model = Message::model(chat, &Config::default());
             model.id = b1;
-            model.reasoning = Arc::new("Hmm.".into());
-            chat.register_turn(Turn::new(Message::Model(Box::new(model))));
+            model.reply_mut().reasoning = Arc::new("Hmm.".into());
+            chat.register_turn(Turn::new(model));
         })
         .unwrap();
     runtime.rename_chat(&id, "Tea").unwrap();
@@ -595,7 +594,7 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     assert_eq!((left.active_message, active(&runtime)), (Some(2), Some(2)));
     let right = runtime.swipe_turn(&id, a, Direction::Right).unwrap();
     assert_eq!(right, runtime.turn_view(&id, a).unwrap());
-    assert_eq!(right.active().unwrap().id(), a1);
+    assert_eq!(right.active().unwrap().id, a1);
 
     runtime.set_turns_enabled(&id, std::slice::from_ref(&a), false).unwrap();
     let b = runtime.open_chat(&id).unwrap().turns[1].id;
@@ -615,7 +614,7 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     let edited = runtime.edit_reasoning(&id, b, b1, "Thought it through.").unwrap();
     assert_eq!(edited.id, b);
     assert_eq!(edited, runtime.turn_view(&id, edited.id).unwrap());
-    let model = edited.active().unwrap().model().unwrap();
+    let model = edited.active().unwrap().reply.as_deref().unwrap();
     assert_eq!(model.reasoning.as_str(), "Thought it through.");
 
     assert_eq!(Store::new(&path).open().unwrap(), saved_before);
@@ -656,12 +655,12 @@ fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
     let turn_id = runtime.open_chat(&id).unwrap().turns[0].id;
     assert_eq!(seeded, runtime.turn_view(&id, turn_id).unwrap());
     assert_eq!((seeded.index, seeded.message_count()), (0, 2));
-    assert_eq!(seeded.active().unwrap().content(), "Hi.");
+    assert_eq!(seeded.active().unwrap().content.as_str(), "Hi.");
     assert_eq!(runtime.update_chat_settings(&id, &character("Nyx")).unwrap(), unchanged);
     let change = runtime.update_chat_settings(&id, &character("Hoot")).unwrap();
     assert_eq!(change.removed, Some(turn_id));
     let seeded = change.seeded.unwrap();
-    assert_eq!(seeded.active().unwrap().content(), "Hoo.");
+    assert_eq!(seeded.active().unwrap().content.as_str(), "Hoo.");
     runtime.save_library_object(Kind::Persona, None, "Ada", &serde_json::Map::new()).unwrap();
     let change = runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
     assert_eq!(change.removed, Some(seeded.id), "a persona switch reseeds an untouched greeting");
@@ -745,7 +744,7 @@ fn the_context_marker_keeps_to_its_message_through_an_edit_and_a_move_hides_it()
     record_evicting_reply(&runtime, &id, 2, EvictionStrategy::OldestFirst);
     runtime.branch(&id, &Branching::Delete(vec![turns[0]])).unwrap();
     assert_eq!(runtime.context_marker(&id), Some(turns[2]), "shared into the branch the delete made");
-    let said = runtime.with_chat(&id, |chat| chat.find_turn(turns[2]).unwrap().alternates[0].id()).unwrap();
+    let said = runtime.with_chat(&id, |chat| chat.find_turn(turns[2]).unwrap().alternates[0].id).unwrap();
     let edited = runtime.edit_message(&id, turns[2], said, "Edited.").unwrap().id;
     assert_ne!(edited, turns[2], "the edit copied the shared turn");
     assert_eq!(runtime.context_marker(&id), Some(edited), "on the copy the edit made");

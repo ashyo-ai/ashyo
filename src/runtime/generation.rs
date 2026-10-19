@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::chat::{Chat, ModelMessage, Result, Timestamp, token_count};
+use crate::chat::{Chat, Message, ModelReply, Result, Timestamp, token_count};
 use crate::config::{Config, Kind, Protocol};
 use crate::context::Snapshot;
 use crate::transport::Delta;
@@ -212,11 +212,11 @@ impl GenerationState {
         })
     }
 
-    pub(super) fn seed(&mut self, message: &ModelMessage) {
-        self.content_duration_base = message.timing.content_duration;
-        self.reasoning_duration_base = message.timing.reasoning_duration;
-        self.completion_tokens_base = message.completion_tokens;
-        self.reasoning_tokens_base = message.reasoning_tokens;
+    pub(super) fn seed(&mut self, model: &ModelReply) {
+        self.content_duration_base = model.timing.content_duration;
+        self.reasoning_duration_base = model.timing.reasoning_duration;
+        self.completion_tokens_base = model.completion_tokens;
+        self.reasoning_tokens_base = model.reasoning_tokens;
         self.cleanup.continuing();
     }
 
@@ -224,7 +224,7 @@ impl GenerationState {
         self.cleanup.ended
     }
 
-    fn update_durations(&self, message: &mut ModelMessage, now: Timestamp) {
+    fn update_durations(&self, model: &mut ModelReply, now: Timestamp) {
         let mut content = self.content_duration_base;
         let mut reasoning = self.reasoning_duration_base;
         match (self.generation_start, self.reasoning_end) {
@@ -238,15 +238,15 @@ impl GenerationState {
             }
             (Some(start), None) => content += seconds_between(now, start),
         }
-        message.timing.content_duration = content;
-        message.timing.reasoning_duration = reasoning;
+        model.timing.content_duration = content;
+        model.timing.reasoning_duration = reasoning;
     }
 
-    fn time_chunk(&mut self, message: &mut ModelMessage, content: &str, reasoning: &str) {
+    fn time_chunk(&mut self, model: &mut ModelReply, content: &str, reasoning: &str) {
         let now = Timestamp::now();
         if self.generation_start.is_none() && !(content.is_empty() && reasoning.is_empty()) {
             self.generation_start = Some(now);
-            message.timing.reply_received_time.get_or_insert(now);
+            model.timing.reply_received_time.get_or_insert(now);
         }
         if !reasoning.is_empty() {
             self.seen_reasoning = true;
@@ -254,12 +254,12 @@ impl GenerationState {
         if !content.is_empty() && self.seen_reasoning && self.reasoning_end.is_none() {
             self.reasoning_end = Some(now);
         }
-        self.update_durations(message, now);
+        self.update_durations(model, now);
     }
 
     pub(super) fn apply_delta(
         &mut self,
-        message: &mut ModelMessage,
+        message: &mut Message,
         snapshot: &mut Snapshot,
         delta: &Delta,
     ) -> Option<(String, String)> {
@@ -268,15 +268,16 @@ impl GenerationState {
         } else {
             (delta.content.clone(), delta.reasoning.clone())
         };
+        let model = message.reply_mut();
         if let Some(reason) = &delta.finish_reason {
-            message.finish_reason = Some(reason.clone());
+            model.finish_reason = Some(reason.clone());
         }
         if delta.completion_tokens > 0 {
-            message.completion_tokens =
+            model.completion_tokens =
                 token_count(u64::from(self.completion_tokens_base).saturating_add(delta.completion_tokens));
         }
         if delta.reasoning_tokens > 0 {
-            message.reasoning_tokens =
+            model.reasoning_tokens =
                 token_count(u64::from(self.reasoning_tokens_base).saturating_add(delta.reasoning_tokens));
         }
         if delta.prompt_tokens > 0 {
@@ -292,18 +293,18 @@ impl GenerationState {
         if content.is_empty() && reasoning.is_empty() {
             return None;
         }
-        self.time_chunk(message, &content, &reasoning);
+        self.time_chunk(model, &content, &reasoning);
         let content = self.cleanup.push(&content);
         if content.is_empty() && reasoning.is_empty() {
             return None;
         }
         snapshot.streamed_reasoning |= !reasoning.is_empty();
+        Arc::make_mut(&mut model.reasoning).push_str(&reasoning);
         Arc::make_mut(&mut message.content).push_str(&content);
-        Arc::make_mut(&mut message.reasoning).push_str(&reasoning);
         Some((content, reasoning))
     }
 
-    pub(super) fn flush(&mut self, message: &mut ModelMessage, snapshot: &mut Snapshot) -> Option<(String, String)> {
+    pub(super) fn flush(&mut self, message: &mut Message, snapshot: &mut Snapshot) -> Option<(String, String)> {
         let (content, reasoning) = self.parser.flush();
         let content = self.cleanup.flush(&content);
         if content.is_empty() && reasoning.is_empty() {
@@ -311,18 +312,18 @@ impl GenerationState {
         }
         snapshot.streamed_reasoning |= !reasoning.is_empty();
         Arc::make_mut(&mut message.content).push_str(&content);
-        Arc::make_mut(&mut message.reasoning).push_str(&reasoning);
+        Arc::make_mut(&mut message.reply_mut().reasoning).push_str(&reasoning);
         Some((content, reasoning))
     }
 
-    pub(super) fn finish(&self, message: &mut ModelMessage) {
-        if message.timing.reply_received_time.is_none() {
-            message.timing.reply_received_time = self.generation_start;
+    pub(super) fn finish(&self, model: &mut ModelReply) {
+        if model.timing.reply_received_time.is_none() {
+            model.timing.reply_received_time = self.generation_start;
         }
         if self.cleanup.ended {
-            message.finish_reason = Some("stop".to_owned());
+            model.finish_reason = Some("stop".to_owned());
         }
-        self.update_durations(message, Timestamp::now());
+        self.update_durations(model, Timestamp::now());
     }
 }
 

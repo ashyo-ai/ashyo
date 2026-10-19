@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 
-use ashyo::chat::{self, Chat, Message, ModelMessage, SettingsPatch, Store, state_to_string};
+use ashyo::chat::{self, Chat, Message, SettingsPatch, Store, state_to_string};
 use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol, ProviderCategory};
 use ashyo::context::{
     Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot,
@@ -153,11 +153,16 @@ fn recoverable_overflow(runtime: &Runtime, id: &str, error: &TransportError, sna
     adapter.recover(&connection, error, snapshot) == Recovery::Replan
 }
 
-fn reply(runtime: &Runtime, id: &str) -> ModelMessage {
-    ModelMessage::new(&runtime.open_chat(id).unwrap(), &Config::default())
+fn reply(runtime: &Runtime, id: &str) -> Message {
+    Message::model(&runtime.open_chat(id).unwrap(), &Config::default())
 }
 
-fn finalize(connection: &Connection, message: &mut ModelMessage, base: u32, snapshot: &Snapshot) {
+fn counts(message: &Message) -> (u32, u32) {
+    let model = message.reply.as_deref().unwrap();
+    (model.completion_tokens, model.reasoning_tokens)
+}
+
+fn finalize(connection: &Connection, message: &mut Message, base: u32, snapshot: &Snapshot) {
     let adapter = connection.adapter();
     adapter.finalize(connection, message, base, snapshot).unwrap();
 }
@@ -638,14 +643,14 @@ fn openrouter_reasoning_is_not_counted_twice() {
     let snapshot = freeze(&runtime, &id);
     let mut message = reply(&runtime, &id);
     message.content = Arc::new("OK.".into());
-    message.completion_tokens = 142;
-    message.reasoning_tokens = 30;
+    message.reply_mut().completion_tokens = 142;
+    message.reply_mut().reasoning_tokens = 30;
     let adapter = runtime.connection(&id).unwrap();
     finalize(&adapter, &mut message, 0, &snapshot);
-    assert_eq!((message.completion_tokens, message.reasoning_tokens), (112, 30));
-    message.completion_tokens = 142;
+    assert_eq!(counts(&message), (112, 30));
+    message.reply_mut().completion_tokens = 142;
     finalize(&adapter, &mut message, 30, &snapshot);
-    assert_eq!(message.completion_tokens, 142);
+    assert_eq!(message.reply_mut().completion_tokens, 142);
 }
 
 #[test]
@@ -756,10 +761,10 @@ fn koboldcpp_counts_the_generated_content_and_reasoning() {
     let snapshot = freeze(&runtime, &id);
     let mut message = reply(&runtime, &id);
     message.content = Arc::new("Hi.".into());
-    message.reasoning = Arc::new("Greet.".into());
+    message.reply_mut().reasoning = Arc::new("Greet.".into());
     let connection = runtime.connection(&id).unwrap();
     finalize(&connection, &mut message, 0, &snapshot);
-    assert_eq!((message.completion_tokens, message.reasoning_tokens), (4, 7));
+    assert_eq!(counts(&message), (4, 7));
 }
 
 #[test]
@@ -836,7 +841,7 @@ fn koboldcpp_counts_each_item_and_stamps_the_messages() {
     assert_eq!(snapshot.measured_count, Some(Estimate::measured(measured, Method::TokenCount)));
     let chat = runtime.open_chat(&id).unwrap();
     let stamped = chat.find_message(message).unwrap();
-    assert_eq!(stamped.content_tokens().0, Some(12));
+    assert_eq!(stamped.content_tokens, Some(12));
     let counted: Vec<String> = received(&requests).into_iter().map(|(_, body)| counted_prompt(&body)).collect();
     freeze(&runtime, &id);
     let recounted: Vec<String> = received(&requests).into_iter().map(|(_, body)| counted_prompt(&body)).collect();
@@ -864,9 +869,8 @@ fn koboldcpp_recounts_and_restamps_a_stale_content_count() {
     runtime
         .with_chat(&id, |chat| {
             let turn = Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]);
-            let Message::Model(message) = &mut turn.alternates[0] else {
-                unreachable!("the second turn is the model's");
-            };
+            let message = &mut turn.alternates[0];
+            assert!(message.reply.is_some(), "the second turn is the model's");
             message.content_tokens = Some(7);
             message.content_hash = Some(chat::hash("An old reply."));
         })
@@ -883,8 +887,8 @@ fn koboldcpp_recounts_and_restamps_a_stale_content_count() {
     assert_eq!(turns, [count("User:\nHello.\n\n"), count("Assistant:\nA reply.\n\n")]);
     let chat = runtime.open_chat(&id).unwrap();
     let stamp = |message_id: Uuid| {
-        let (tokens, hash) = chat.find_message(message_id).unwrap().content_tokens();
-        (tokens, hash)
+        let message = chat.find_message(message_id).unwrap();
+        (message.content_tokens, message.content_hash)
     };
     assert_eq!(stamp(user), (Some(6), Some(chat::hash("Hello."))));
     assert_eq!(stamp(model), (Some(8), Some(chat::hash("A reply."))));
@@ -1620,9 +1624,9 @@ fn codex_usage_calibrates_the_envelope_and_drops_reasoning() {
         let mut snapshot = reported(&runtime, &id, overhead);
         snapshot.served_provider = Some(codex::SERVED_PROVIDER.to_owned());
         snapshot.served_model = Some("gpt-5.3-codex".into());
-        (message.completion_tokens, message.reasoning_tokens) = (40, 25);
+        (message.reply_mut().completion_tokens, message.reply_mut().reasoning_tokens) = (40, 25);
         finalize(&adapter, &mut message, 0, &snapshot);
-        assert_eq!(message.completion_tokens, 15, "reasoning dropped");
+        assert_eq!(message.reply_mut().completion_tokens, 15, "reasoning dropped");
     };
     sample(20);
     assert_ne!(freeze(&runtime, &id).budget.unwrap().margin, 500, "parity learned");
@@ -1709,20 +1713,24 @@ fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and
     let adapter = runtime.connection(&id).unwrap();
     let mut message = reply(&runtime, &id);
     message.content = Arc::new("Hello there, traveler.".into());
-    message.reasoning = Arc::new("A greeting.".into());
-    message.completion_tokens = 3;
+    message.reply_mut().reasoning = Arc::new("A greeting.".into());
+    message.reply_mut().completion_tokens = 3;
     let llama = runtime.vocabulary("llama3").unwrap();
     let count = |text: &str| u32::try_from(llama.count(text).unwrap()).unwrap();
     let streamed =
         |backend_count, streamed_reasoning| Snapshot { backend_count, streamed_reasoning, ..freeze(&runtime, &id) };
     finalize(&adapter, &mut message, 0, &streamed(None, true));
     let counted = (count("Hello there, traveler."), count("A greeting."));
-    assert_eq!((message.completion_tokens, message.reasoning_tokens), counted, "a continued reply recounted");
+    assert_eq!(counts(&message), counted, "a continued reply recounted");
     let mut sample = |overhead| {
         let snapshot = Snapshot { streamed_reasoning: true, ..reported(&runtime, &id, overhead) };
-        (message.completion_tokens, message.reasoning_tokens) = (40, 0);
+        (message.reply_mut().completion_tokens, message.reply_mut().reasoning_tokens) = (40, 0);
         finalize(&adapter, &mut message, 0, &snapshot);
-        assert_eq!(message.completion_tokens, 40 - counted.1, "the counted reasoning taken out of the usage");
+        assert_eq!(
+            message.reply_mut().completion_tokens,
+            40 - counted.1,
+            "the counted reasoning taken out of the usage"
+        );
     };
     sample(20);
     add_model_turn(&runtime, &id, "Hi.");
@@ -1736,20 +1744,20 @@ fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and
     add_user_turn(&runtime, &elsewhere, "Hello there.");
     assert_eq!(calibrated(&elsewhere), None, "a server at another port learned nothing");
     set_connection(&runtime, &id, json!({"model": "unknown-model"}));
-    (message.completion_tokens, message.reasoning_tokens) = (9, 5);
+    (message.reply_mut().completion_tokens, message.reply_mut().reasoning_tokens) = (9, 5);
     finalize(&adapter, &mut message, 5, &streamed(None, true));
-    assert_eq!((message.completion_tokens, message.reasoning_tokens), (9, 5), "no tokenizer keeps the counts");
+    assert_eq!(counts(&message), (9, 5), "no tokenizer keeps the counts");
     set_connection(&runtime, &id, json!({"model": LLAMA}));
-    (message.reasoning, message.reasoning_tokens) = (Arc::new("".into()), 500);
+    (message.reply_mut().reasoning, message.reply_mut().reasoning_tokens) = (Arc::new("".into()), 500);
     finalize(&adapter, &mut message, 500, &streamed(None, false));
-    assert_eq!(message.reasoning_tokens, 500, "unseen reasoning keeps its reported count");
-    (message.reasoning, message.completion_tokens) = (Arc::new("A greeting.".into()), 40);
+    assert_eq!(message.reply_mut().reasoning_tokens, 500, "unseen reasoning keeps its reported count");
+    (message.reply_mut().reasoning, message.reply_mut().completion_tokens) = (Arc::new("A greeting.".into()), 40);
     finalize(&adapter, &mut message, 500, &streamed(Some(100), false));
-    let kept = (message.completion_tokens, message.reasoning_tokens);
+    let kept = counts(&message);
     assert_eq!(kept, (40, 500), "a continuation adding no reasoning keeps its reported count");
-    (message.completion_tokens, message.reasoning_tokens) = (50, 1);
+    (message.reply_mut().completion_tokens, message.reply_mut().reasoning_tokens) = (50, 1);
     finalize(&adapter, &mut message, 1, &streamed(Some(100), true));
-    let recounted = (message.completion_tokens, message.reasoning_tokens);
+    let recounted = counts(&message);
     assert_eq!(recounted, (50 - (counted.1 - 1), counted.1), "a continuation reasoning again counted out of the usage");
 }
 
@@ -1857,9 +1865,9 @@ fn llamacpp_counts_through_tokenize_adding_special_tokens_only_to_the_whole_prom
     let named = asked(&["Be brief.", "User:\n", "\n\n", prompt], json!("org/second.gguf"));
     assert_eq!(sent(), named, "the fragments counted again for the named model");
     let mut message = reply(&runtime, &id);
-    (message.content, message.reasoning) = (Arc::new("Hi.".into()), Arc::new("Greet.".into()));
+    (message.content, message.reply_mut().reasoning) = (Arc::new("Hi.".into()), Arc::new("Greet.".into()));
     finalize(&runtime.connection(&id).unwrap(), &mut message, 0, &snapshot);
-    assert_eq!((message.completion_tokens, message.reasoning_tokens), (3, 6));
+    assert_eq!(counts(&message), (3, 6));
 }
 
 #[test]

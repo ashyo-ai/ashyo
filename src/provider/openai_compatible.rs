@@ -5,7 +5,7 @@ use super::{
     endpoint, finalize_from_usage, fragments::canonical_fragment, key_credential_state, names_overflow, non_empty,
     parse_answer, place_samplers, render_text_completions_prompt, request_samplers, select_tokenizer_vocabulary, value,
 };
-use crate::chat::{ModelMessage, token_count};
+use crate::chat::{Message, token_count};
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
 use crate::context::{Estimate, Method, Overhead, Snapshot};
 use crate::prompt::Inputs;
@@ -266,25 +266,26 @@ impl Adapter for OpenaiCompatible {
     fn finalize(
         &self,
         connection: &Connection,
-        message: &mut ModelMessage,
+        message: &mut Message,
         reasoning_tokens_base: u32,
         snapshot: &Snapshot,
     ) -> Result<()> {
         let count = |text: &str| reply_tokens(connection, snapshot, text);
+        let model = message.reply_mut();
         if snapshot.streamed_reasoning
-            && message.reasoning_tokens <= reasoning_tokens_base
-            && let Some(reasoning) = count(&message.reasoning)
+            && model.reasoning_tokens <= reasoning_tokens_base
+            && let Some(reasoning) = count(&model.reasoning)
         {
-            message.reasoning_tokens = reasoning;
+            model.reasoning_tokens = reasoning;
         }
         let [host] = served(snapshot);
         let calibrated = snapshot.inputs.protocol == Protocol::ChatCompletions;
         let served = Snapshot { served_provider: calibrated.then_some(host), ..snapshot.clone() };
-        finalize_from_usage(connection.runtime, message, reasoning_tokens_base, &served);
+        finalize_from_usage(connection.runtime, model, reasoning_tokens_base, &served);
         if snapshot.backend_count.is_none()
             && let Some(content) = count(&message.content)
         {
-            message.completion_tokens = content;
+            message.reply_mut().completion_tokens = content;
         }
         Ok(())
     }

@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use strum::{EnumProperty, IntoStaticStr, VariantArray};
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Text, Timestamp, Timing, Turn, participant};
+use crate::chat::{self, Chat, Message, ModelReply, Role, Text, Timestamp, Timing, Turn, participant};
 use crate::config::{Config, Ui};
 use crate::prompt::apply_context_formatting;
 
@@ -135,30 +135,29 @@ impl Said {
     }
 
     fn of(message: &Message, include: Include) -> Said {
-        let mut said = Said::new(message.role(), Some(message.participant().to_owned()), message.content().to_owned());
+        let mut said = Said::new(message.role, Some(message.participant.to_string()), message.content.to_string());
         let metadata = include.has(Part::Metadata);
-        match message {
-            Message::Human(human) => said.created = metadata.then_some(human.time_created),
-            Message::Model(model) => {
-                said.reasoning = include.has(Part::Reasoning).then(|| model.reasoning.to_string());
-                let replied = model.timing.reply_received_time;
-                if metadata {
-                    (said.created, said.started) = (Some(model.time_created), Some(model.time_created));
-                    said.finished = replied.and_then(|replied| replied.later_by(model.duration()));
-                    (said.provider, said.model) =
-                        (model.provider.as_deref().map(str::to_owned), model.model.as_deref().map(str::to_owned));
-                }
-                let diagnostics = include.has(Part::Diagnostics);
-                if diagnostics {
-                    let tokens = u64::from(model.completion_tokens) + u64::from(model.reasoning_tokens);
-                    said.tokens = (tokens > 0).then_some(tokens);
-                    let reasoning_ms = (model.timing.reasoning_duration * 1000.0).round() as u64;
-                    said.reasoning_ms = (reasoning_ms > 0).then_some(reasoning_ms);
-                }
-                if metadata || diagnostics {
-                    said.first_token_ms = replied.map(|replied| replied.milliseconds_since(model.time_created));
-                }
-            }
+        said.created = metadata.then_some(message.time_created);
+        let Some(model) = &message.reply else {
+            return said;
+        };
+        said.reasoning = include.has(Part::Reasoning).then(|| model.reasoning.to_string());
+        let replied = model.timing.reply_received_time;
+        if metadata {
+            said.started = Some(message.time_created);
+            said.finished = replied.and_then(|replied| replied.later_by(message.duration()));
+            (said.provider, said.model) =
+                (model.provider.as_deref().map(str::to_owned), model.model.as_deref().map(str::to_owned));
+        }
+        let diagnostics = include.has(Part::Diagnostics);
+        if diagnostics {
+            let tokens = u64::from(model.completion_tokens) + u64::from(model.reasoning_tokens);
+            said.tokens = (tokens > 0).then_some(tokens);
+            let reasoning_ms = (model.timing.reasoning_duration * 1000.0).round() as u64;
+            said.reasoning_ms = (reasoning_ms > 0).then_some(reasoning_ms);
+        }
+        if metadata || diagnostics {
+            said.first_token_ms = replied.map(|replied| replied.milliseconds_since(message.time_created));
         }
         said
     }
@@ -214,8 +213,8 @@ fn plain_text(entries: &[Entry]) -> String {
 }
 
 pub fn plain_messages<'a>(messages: impl IntoIterator<Item = &'a Message>) -> String {
-    let spoken = messages.into_iter().filter(|message| !message.content().is_empty());
-    spoken.map(|message| plain(message.participant(), message.content())).collect::<Vec<_>>().join("\n\n")
+    let spoken = messages.into_iter().filter(|message| !message.content.is_empty());
+    spoken.map(|message| plain(&message.participant, message.content.as_str())).collect::<Vec<_>>().join("\n\n")
 }
 
 fn markdown(title: &str, entries: &[Entry]) -> String {
@@ -259,20 +258,18 @@ pub fn read(text: &str) -> Option<Vec<Conversation>> {
 fn message(said: Said, chat: &Chat, config: &Config, content: String, now: Timestamp) -> Message {
     let name = said.name.unwrap_or_else(|| participant(chat, config, said.role));
     let created = said.created.unwrap_or(now);
+    let message = Message { time_created: created, ..Message::with_participant(said.role, name, content) };
     if said.role != Role::Assistant {
-        let message = HumanMessage::with_participant(said.role, name, content);
-        return Message::Human(HumanMessage { time_created: created, ..message });
+        return message;
     }
-    Message::Model(Box::new(ModelMessage {
-        participant: name.into(),
-        time_created: created,
-        content: Arc::new(Text::new(content)),
+    let model = ModelReply {
         provider: said.provider.map(Arc::from),
         model: said.model.map(Arc::from),
         reasoning: said.reasoning.map_or_else(Text::empty, |reasoning| Arc::new(Text::new(reasoning))),
         timing: Timing { reply_received_time: said.replied, ..Timing::default() },
-        ..ModelMessage::new(chat, config)
-    }))
+        ..ModelReply::default()
+    };
+    Message { reply: Some(Box::new(model)), ..message }
 }
 
 pub fn chat(Conversation(entries): Conversation, config: &Config, name: Option<String>) -> chat::Result<Chat> {
@@ -286,7 +283,7 @@ pub fn chat(Conversation(entries): Conversation, config: &Config, name: Option<S
                 message(said, &chat, config, content, now)
             })
             .collect();
-        let time_created = chat::authored!(&alternates[entry.shown], message => message.time_created);
+        let time_created = alternates[entry.shown].time_created;
         chat.register_turn(Turn {
             id: Uuid::new_v4(),
             parent: None,

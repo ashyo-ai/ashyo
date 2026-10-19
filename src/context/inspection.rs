@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use strum::{EnumMessage, IntoStaticStr};
 use uuid::Uuid;
 
-use crate::chat::{Chat, Message, Records, Result, Turn};
+use crate::chat::{Chat, Records, Result, Turn};
 use crate::config::Protocol;
 use crate::prompt::Candidate;
 
@@ -126,12 +126,12 @@ pub fn read_message_itemization(
         Itemization {
             status,
             prompt: snapshot.map(numbered),
-            moved: chat.find_message(message_id).is_ok_and(Message::moved),
+            moved: chat.find_message(message_id).is_ok_and(|message| message.moved),
         }
     };
     let held_for = chat.snapshot_origin(message_id);
     let held = match chat.find_message(message_id) {
-        Ok(Message::Model(_)) => chat.prompt_snapshots.get(&message_id).map(|snapshot| &**snapshot),
+        Ok(message) if message.reply.is_some() => chat.prompt_snapshots.get(&message_id).map(|snapshot| &**snapshot),
         _ => None,
     };
     if let Some(snapshot) = held.filter(|_| chat.unsaved.holds_record(message_id)) {
@@ -159,7 +159,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::chat::{HumanMessage, ModelMessage, SettingsPatch, Store};
+    use crate::chat::{Message, SettingsPatch, Store};
     use crate::config::{Config, Kind, Protocol, ProviderKey};
     use crate::context::{LoreRolls, ParityDeltas, ProviderCounts, RequestType, Transcript};
     use crate::prompt::{Inputs, Macros};
@@ -185,18 +185,13 @@ mod tests {
             for index in 0..40 {
                 let text = format!("Message {index} tells a long story about the old lighthouse keeper.");
                 let message = match index % 2 {
-                    0 => Message::Human(HumanMessage::new(&chat, &config, text)),
-                    _ => Message::Model(Box::new(ModelMessage {
-                        content: Arc::new(text.into()),
-                        ..ModelMessage::new(&chat, &config)
-                    })),
+                    0 => Message::human(&chat, &config, text),
+                    _ => Message { content: Arc::new(text.into()), ..Message::model(&chat, &config) },
                 };
                 chat.register_turn(Turn::new(message));
             }
-            let draft = Turn {
-                parent: chat.leaf(),
-                ..Turn::new(Message::Human(HumanMessage::new(&chat, &config, "And then?".to_owned())))
-            };
+            let draft =
+                Turn { parent: chat.leaf(), ..Turn::new(Message::human(&chat, &config, "And then?".to_owned())) };
             let mut registered = chat.clone();
             registered.register_turn(draft.clone());
             let itemize = |chat: &Chat, draft: Option<&Turn>| {
@@ -244,12 +239,12 @@ mod tests {
         chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
             .unwrap();
         for text in prompts {
-            chat.register_turn(Turn::new(Message::Human(HumanMessage::new(&chat, &config, (*text).to_owned()))));
+            chat.register_turn(Turn::new(Message::human(&chat, &config, (*text).to_owned())));
         }
         let prompt = snapshot(&chat, &config, RequestType::Completion);
-        let message = ModelMessage::new(&chat, &config);
+        let message = Message::model(&chat, &config);
         let reply = message.id;
-        chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+        chat.register_turn(Turn::new(message));
         chat.keep_snapshot(reply, prompt);
         (Store::new(dir.join("chat.db")), config, chat, reply)
     }
@@ -257,7 +252,7 @@ mod tests {
     fn moved(chat: &mut Chat, from: usize, to: usize) -> Uuid {
         let id = chat.path()[from].id;
         chat.move_turns(&[id], to).unwrap();
-        chat.path()[to].alternates[0].id()
+        chat.path()[to].alternates[0].id
     }
 
     #[test]
@@ -288,7 +283,7 @@ mod tests {
         let commit = chat.take_commit(&store);
         let reply_turn = chat.message_turn(reply).unwrap().id;
         chat.move_turns(&[reply_turn], 0).unwrap();
-        let copy = chat.path()[0].alternates[0].id();
+        let copy = chat.path()[0].alternates[0].id;
         chat.restore_commit(commit);
         chat.save(&store).unwrap();
         assert!(store.records().unwrap().unwrap().record(copy).unwrap().is_some());

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ashyo::chat::{Chat, HumanMessage, Message, Turn};
+use ashyo::chat::{Chat, Message, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
     Budget, GroupWin, LoreBudget, LoreRolls, Numbers, ParityDeltas, RequestType, Roll, SkipReason, Snapshot,
@@ -128,10 +128,8 @@ fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
     assert_eq!(fired(&chat, &config, RequestType::CompletionContinue, None), ["Dragons.", "Always."]);
     let swipe = RequestType::CompletionSwipe;
     assert_eq!(fired(&chat, &config, swipe, Some(tail)), ["Always."], "the message swiped is not scanned");
-    let draft = Turn {
-        parent: chat.leaf(),
-        ..Turn::new(Message::Human(HumanMessage::new(&chat, &config, "Is the dragon gone?".to_owned())))
-    };
+    let draft =
+        Turn { parent: chat.leaf(), ..Turn::new(Message::human(&chat, &config, "Is the dragon gone?".to_owned())) };
     Arc::make_mut(&mut chat.turns).pop();
     let planned = plan((&chat, Some(&draft), None), &config, (completion, None));
     assert_eq!(lore(&planned).len(), 2, "the new user message is scanned");

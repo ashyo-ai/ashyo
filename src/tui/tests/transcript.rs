@@ -534,7 +534,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
         app.handle_event(delta(&id, continued.id, content));
     }
     assert_eq!(transcript(&app), ["Go on.", "It was late. The dawn lingered."]);
-    let model = shown_chat(&app).turns[1].active().and_then(Message::model).unwrap();
+    let model = shown_chat(&app).turns[1].active().and_then(|message| message.reply.as_deref()).unwrap();
     assert_eq!(model.timing.content_duration, 0.5);
     assert_shows(&mut app, "  It was late. The dawn lingered.");
 }
@@ -809,7 +809,7 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     assert!(app.search.is_none());
     let (blocks, turns) = (&shown_transcript(&app).blocks, &shown_chat(&app).turns);
     let block = |message: &Uuid| {
-        let turn = turns.iter().find(|turn| turn.active().unwrap().id() == *message).unwrap();
+        let turn = turns.iter().find(|turn| turn.active().unwrap().id == *message).unwrap();
         blocks.start(blocks.position(&super::chat::Key::Turn(turn.id)).unwrap())
     };
     let found: Vec<usize> =
@@ -1277,7 +1277,7 @@ fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
         add_user_turn(&app, &id, &format!("message {n}"));
     }
     let named = app.runtime.with_chat(&id, |chat| chat.path()[3].id).unwrap();
-    let reply = add_model_turn(&app, &id, "Reply.", "").active().unwrap().id();
+    let reply = add_model_turn(&app, &id, "Reply.", "").active().unwrap().id;
     let message = Candidate::new(CandidateKind::ChatMessage, Role::User, String::new(), 0, Collector::Transcript);
     let kept = Candidate { parent_id: Some(named.to_string()), ..message };
     let plan = Plan { rejected: vec![EvictionRun::default()], ..Plan::new(vec![kept]) };
@@ -1624,7 +1624,7 @@ fn the_card_header_follows_its_switches_and_its_token_figures() {
         }
         assert_eq!(header(&app), expected, "{why}");
     }
-    let Message::Model(model) = said(&mut shown_chat_mut(&mut app).turns[0]) else { unreachable!() };
+    let Some(model) = &mut said(&mut shown_chat_mut(&mut app).turns[0]).reply else { unreachable!() };
     (model.timing.content_duration, model.timing.reasoning_duration) = (0.0, -1.0);
     assert_eq!(header(&app), format!("{name} · koboldcpp · m · 15t"), "no duration above zero, none shown");
     app.ui.show_message_duration = false;
@@ -1655,7 +1655,7 @@ fn the_timing_lines_are_drawn_under_the_header() {
     let queued_at = timing_stamp(queued());
     assert_eq!(card_rows(&app)[1], "   Answer.", "hidden by default");
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
-    let model = shown_chat(&app).turns[0].active().and_then(Message::model).unwrap();
+    let model = shown_chat(&app).turns[0].active().and_then(|message| message.reply.as_deref()).unwrap();
     let received = model.timing.reply_received_time;
     let received_at = timing_stamp(received.unwrap());
     assert_eq!(
@@ -1728,8 +1728,7 @@ fn a_continue_shows_the_reply_s_counts_from_before_it_until_it_finishes() {
     let id = figured_chat(&mut app, figures);
     let stamp = |chat: &mut ashyo::chat::Chat| {
         let turn = Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[0]);
-        let Message::Model(message) = &mut turn.alternates[0] else { unreachable!() };
-        message.content_hash = Some(ashyo::chat::hash("Answer."));
+        turn.alternates[0].content_hash = Some(ashyo::chat::hash("Answer."));
         turn.id
     };
     let started = app.runtime.turn_view(&id, app.runtime.with_chat(&id, stamp).unwrap()).unwrap();
@@ -1785,14 +1784,14 @@ fn the_message_commands_add_a_message_under_their_role() {
     assert_eq!(refused(&mut app), None);
     let added: Vec<(Role, &str)> = (shown_chat(&app).turns.iter())
         .map(|turn| turn.active().unwrap())
-        .map(|message| (message.role(), message.content()))
+        .map(|message| (message.role, message.content.as_str()))
         .collect();
     let expected = [(Role::User, "Hello."), (Role::Assistant, "Hi."), (Role::System, "Night\nfalls.")];
     assert_eq!(added, expected, "the argument spans lines");
     let reply = add_turn(&app, &id, |chat| {
-        let mut message = ModelMessage::with_role(chat, &Config::default(), Role::System);
+        let mut message = Message::model_as(chat, &Config::default(), Role::System);
         message.content = Arc::new("The storm passes.".into());
-        Message::Model(Box::new(message))
+        message
     });
     shown_chat_mut(&mut app).put(reply);
     mark(&mut app, 3);
@@ -1830,11 +1829,11 @@ fn a_cards_text_starts_at_its_roles_column() {
         "#9 the highest"
     );
     let reply = add_turn(&app, &id, |chat| {
-        let mut message = ModelMessage::new(chat, &Config::default());
+        let mut message = Message::model(chat, &Config::default());
         message.content = Arc::new("Here's a story.".into());
-        message.reasoning = Arc::new("Hmm.".into());
-        message.timing.content_duration = 1.5;
-        Message::Model(Box::new(message))
+        message.reply_mut().reasoning = Arc::new("Hmm.".into());
+        message.reply_mut().timing.content_duration = 1.5;
+        message
     });
     events.send(turn_event!(Append, &id, reply)).unwrap();
     app.drain_events();
@@ -1985,9 +1984,9 @@ fn remove_reasoning_asks_then_empties_it_keeping_the_thinking_time() {
     let id = app.runtime.create_chat(None);
     add_turn(&app, &id, |chat| {
         let mut message = model_message(chat, "Answer.");
-        message.reasoning = Arc::new("Pondering.".into());
-        message.timing.reasoning_duration = 3.0;
-        Message::Model(Box::new(message))
+        message.reply_mut().reasoning = Arc::new("Pondering.".into());
+        message.reply_mut().timing.reasoning_duration = 3.0;
+        message
     });
     open_chat(&mut app, &id);
     mark(&mut app, 0);
@@ -1995,7 +1994,7 @@ fn remove_reasoning_asks_then_empties_it_keeping_the_thinking_time() {
     let question = (Some("Remove reasoning?".to_owned()), None, vec!["Keep".to_owned(), "Remove".to_owned()]);
     assert_eq!((asked(&app), highlighted(&app).as_deref()), (question, Some("Keep")));
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    let model = shown_chat(&app).turns[0].active().and_then(Message::model).cloned().unwrap();
+    let model = shown_chat(&app).turns[0].active().and_then(|message| message.reply.as_deref()).cloned().unwrap();
     assert_eq!((model.reasoning.as_str(), model.timing.reasoning_duration), ("", 3.0));
     assert_hides(&mut app, "Thought for");
     assert_eq!(offered(&mut app), ["Disable", "Delete", "Copy", "Edit", "Edit reasoning", "Itemization"]);
@@ -2028,16 +2027,17 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     let id = app.runtime.create_chat(None);
     add_long_turns(&app, &id, 0..198);
     let figured = add_turn(&app, &id, |chat| {
-        let mut message = ModelMessage::new(chat, &Config::default());
+        let mut message = Message::model(chat, &Config::default());
         message.content = Arc::new("Answer.".into());
-        message.reasoning = Arc::new("Pondering deeply.".into());
-        message.provider = Some("koboldcpp".into());
-        message.model = Some("modelname".into());
         message.time_created = queued();
-        message.completion_tokens = 20;
-        message.timing.content_duration = 2.0;
-        message.timing.reasoning_duration = 3.0;
-        Message::Model(Box::new(message))
+        let model = message.reply_mut();
+        model.reasoning = Arc::new("Pondering deeply.".into());
+        model.provider = Some("koboldcpp".into());
+        model.model = Some("modelname".into());
+        model.completion_tokens = 20;
+        model.timing.content_duration = 2.0;
+        model.timing.reasoning_duration = 3.0;
+        message
     });
     add_user_turn(&app, &id, "The last word.");
     open_chat(&mut app, &id);
@@ -2148,9 +2148,9 @@ fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
         let lines = turns.map(|turn| {
             let message = turn.active().unwrap();
             let mut rendering = Rendering::new(flags, Style::new());
-            rendering.update(message.content(), Style::new(), flags, false);
+            rendering.update(message.content.as_str(), Style::new(), flags, false);
             let lines = rendering.lines().iter().map(|line| line.text()).collect::<Vec<_>>();
-            (turn.id, message.id(), lines)
+            (turn.id, message.id, lines)
         });
         lines.collect::<Vec<_>>()
     };
@@ -2242,7 +2242,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     find(&mut app, "needle");
     let message = |app: &App, said: &str| {
         let turn = shown_chat(app).turns.iter().find(|turn| turn.id == turn_id(app, said)).cloned();
-        turn.unwrap().active().unwrap().id()
+        turn.unwrap().active().unwrap().id
     };
     let deleted = message(&app, "needle 2");
     app.transcript_mut().expect("a chat is shown").current = 4;
@@ -2257,7 +2257,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
         |app: &App, id: Uuid| shown_transcript(app).matches.iter().filter(|(_, message, _)| *message == id).count();
     assert_eq!((shown_transcript(&app).matches.len(), found(&app, deleted)), (4, 0), "the deleted message's are gone");
     app.perform(Action::EditMessage(edited_turn, edited, "One needle.\n\nNo match.\n\nTwo needles.".to_owned()));
-    let copy = shown_chat(&app).turns[2].active().unwrap().id();
+    let copy = shown_chat(&app).turns[2].active().unwrap().id;
     assert_ne!(copy, edited, "the shared message edited on a copy of its own");
     press(&mut app, &[KeyCode::Char('N')]);
     assert_eq!(shown_transcript(&app).matches.len(), 5);
@@ -2266,8 +2266,8 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
         press(&mut app, &[KeyCode::Char('n')]);
         let (_, message, line) = shown_transcript(&app).matches[shown_transcript(&app).current];
         let buffer = draw(&mut app, 80, 24);
-        let said = shown_chat(&app).turns.iter().find_map(|turn| turn.active().filter(|m| m.id() == message));
-        let first = said.unwrap().content().split("\n\n").nth(line / 2).unwrap().to_owned();
+        let said = shown_chat(&app).turns.iter().find_map(|turn| turn.active().filter(|m| m.id == message));
+        let first = said.unwrap().content.split("\n\n").nth(line / 2).unwrap().to_owned();
         assert!(rows(&buffer).iter().any(|row| row.ends_with(&first)), "{first:?} shown");
     }
 }
@@ -2279,9 +2279,9 @@ fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_
     let first = add_user_turn(&app, &id, "first").id;
     let reply = add_model_turn(&app, &id, "other words", "").id;
     let swiped = app.runtime.with_chat(&id, |chat| {
-        let mut message = ModelMessage::new(chat, &Config::default());
+        let mut message = Message::model(chat, &Config::default());
         message.content = Arc::new("needle here".into());
-        chat.append_message(reply, Message::Model(Box::new(message))).unwrap();
+        chat.append_message(reply, message).unwrap();
         chat.delete_turns(&[first]).unwrap();
     });
     swiped.unwrap();
@@ -2293,9 +2293,9 @@ fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_
     app.perform(Action::CycleTurn(reply, ashyo::runtime::Direction::Left));
     settle(&mut app);
     let shown = shown_chat(&app).turns[0].active().unwrap();
-    assert_eq!(shown.content(), "other words");
+    assert_eq!(shown.content.as_str(), "other words");
     assert!(
-        shown_transcript(&app).matches.iter().all(|(_, message, _)| *message != shown.id()),
+        shown_transcript(&app).matches.iter().all(|(_, message, _)| *message != shown.id),
         "no match on the shown alternate"
     );
 }
@@ -2306,7 +2306,7 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     let id = app.runtime.create_chat(None);
     let first = add_user_turn(&app, &id, "first").id;
     let said = add_model_turn(&app, &id, "needle here", "");
-    let (said_turn, said) = (said.id, said.active().unwrap().id());
+    let (said_turn, said) = (said.id, said.active().unwrap().id);
     app.runtime.with_chat(&id, |chat| chat.delete_turns(&[first]).map(drop)).unwrap().unwrap();
     open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
@@ -2334,7 +2334,7 @@ fn a_continue_that_fails_shows_its_message_as_the_chat_keeps_it() {
     app.handle_event(turn_event!(Start, &id, trimmed));
     app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
     let shown = shown_chat(&app).turns.iter().find(|turn| turn.id == reply.id).cloned();
-    assert_eq!(shown.unwrap().active().unwrap().content(), "It was late.  \n");
+    assert_eq!(shown.unwrap().active().unwrap().content.as_str(), "It was late.  \n");
 }
 
 #[test]
@@ -2346,7 +2346,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
     find(&mut app, "needle");
     assert!(shown_transcript(&app).matches.is_empty());
     let turn = shown_chat(&app).turns[3].clone();
-    let message = turn.active().unwrap().id();
+    let message = turn.active().unwrap().id;
     app.perform(Action::EditMessage(turn.id, message, "A needle.".to_owned()));
     press(&mut app, &[KeyCode::Char('n')]);
     assert_eq!(shown_transcript(&app).matches, [(turn.id, message, 0)], "the edit's match is found");

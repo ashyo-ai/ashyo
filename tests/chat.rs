@@ -2,9 +2,9 @@ use std::fs;
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
-    SWIPE_LIMIT, SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing,
-    TreeViewKind, Turn, parse_state, state_to_string,
+    Bundle, Chat, Error, Message, Meta, ModelReply, ParticipantSelection, Participants, Prompt, Role, SWIPE_LIMIT,
+    SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
+    parse_state, state_to_string,
 };
 use ashyo::config::Config;
 use ashyo::config::{LoreInsertionStrategy, LoreSettings};
@@ -76,7 +76,7 @@ fn state() -> State {
 }
 
 fn human(role: Role, participant: &str, content: &str) -> Message {
-    Message::Human(HumanMessage {
+    Message {
         id: parsed("b1d2c3e4-0000-4000-8000-000000000001"),
         role,
         participant: participant.into(),
@@ -86,19 +86,12 @@ fn human(role: Role, participant: &str, content: &str) -> Message {
         content_tokens: Some(4),
         content_hash: Some([0xab; 16]),
         moved: false,
-    })
+        reply: None,
+    }
 }
 
 fn generated(content: &str) -> Message {
-    Message::Model(Box::new(ModelMessage {
-        id: parsed("b1d2c3e4-0000-4000-8000-000000000001"),
-        role: Role::Assistant,
-        participant: "Assistant".into(),
-        time_created: ts("2026-08-02T10:04:15.289931Z"),
-        time_modified: Some(ts("2026-08-02T10:04:16.000001Z")),
-        content: Arc::new(content.into()),
-        content_tokens: Some(4),
-        content_hash: Some([0xab; 16]),
+    let model = ModelReply {
         provider: Some("KoboldCpp".into()),
         model: Some("mistral".into()),
         reasoning: Arc::new("Think.".into()),
@@ -111,8 +104,8 @@ fn generated(content: &str) -> Message {
             reply_received_time: Some(ts("2026-08-02T10:04:17.123456Z")),
         },
         finish_reason: Some("stop".to_owned()),
-        moved: false,
-    }))
+    };
+    Message { reply: Some(Box::new(model)), ..human(Role::Assistant, "Assistant", content) }
 }
 
 fn turn(enabled: bool, active_message: Option<u16>, alternates: Vec<Message>) -> Turn {
@@ -146,12 +139,9 @@ fn full_bundle() -> Bundle {
 
 fn null_bundle() -> Bundle {
     let (id, at) = (parsed("b1d2c3e4-0000-4000-8000-000000000002"), ts("2026-08-02T10:04:15.289931Z"));
-    let null_human = HumanMessage {
-        id,
-        time_created: at,
-        ..HumanMessage::with_participant(Role::Assistant, "Assistant", String::new())
-    };
-    let null_model = ModelMessage { id, time_created: at, ..ModelMessage::new(&Chat::new(None), &Config::default()) };
+    let null_human =
+        Message { id, time_created: at, ..Message::with_participant(Role::Assistant, "Assistant", String::new()) };
+    let null_model = Message { id, time_created: at, ..Message::model(&Chat::new(None), &Config::default()) };
     let null_selection = || Selection { preset: None, overrides: Map::new() };
     let null_sampler = || SamplerSelection { preset: None, overrides: Map::new() };
     let mut state = state();
@@ -173,10 +163,7 @@ fn null_bundle() -> Bundle {
         state,
         turns: shared(vec![
             Turn { time_modified: None, ..turn(true, None, Vec::new()) },
-            Turn {
-                time_modified: None,
-                ..turn(true, Some(0), vec![Message::Model(Box::new(null_model)), Message::Human(null_human)])
-            },
+            Turn { time_modified: None, ..turn(true, Some(0), vec![null_model, null_human]) },
         ]),
         draft: String::new(),
     }
@@ -194,11 +181,7 @@ fn unique_ids(bundle: &Bundle) -> Bundle {
         turn.id = parsed(&format!("a38c453f-749b-4fdd-9b10-{t:012}"));
         turn.parent = turn.parent.map(|parent| renamed(parent, &turns));
         for (m, message) in turn.alternates.iter_mut().enumerate() {
-            let id = parsed(&format!("b1d2c3e4-0000-4000-8000-{t:06}{m:06}"));
-            match message {
-                Message::Human(message) => message.id = id,
-                Message::Model(message) => message.id = id,
-            }
+            message.id = parsed(&format!("b1d2c3e4-0000-4000-8000-{t:06}{m:06}"));
         }
     }
     bundle
@@ -226,9 +209,7 @@ fn a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn() 
     let id = |n: usize| parsed(&format!("a38c453f-749b-4fdd-9b10-{n:012}"));
     let said = |n: usize, parent: usize, text: String| {
         let mut said = human(if n.is_multiple_of(2) { Role::User } else { Role::Assistant }, "Ada", &text);
-        if let Message::Human(message) = &mut said {
-            message.id = parsed(&format!("b1d2c3e4-0000-4000-8000-{n:012}"));
-        }
+        said.id = parsed(&format!("b1d2c3e4-0000-4000-8000-{n:012}"));
         Turn { id: id(n), parent: parent.checked_sub(1).map(id), ..turn(true, Some(0), vec![said]) }
     };
     let mut turns: Vec<Turn> = (0..8200).map(|n| said(n, n, format!("Line {}.", n % 8000))).collect();
@@ -245,7 +226,7 @@ fn a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn() 
 #[test]
 fn a_summed_duration_round_trips_to_the_same_bits() {
     let mut bundle = full_bundle();
-    let Message::Model(model) = &mut Arc::make_mut(&mut bundle.turns[2]).alternates[0] else {
+    let Some(model) = &mut Arc::make_mut(&mut bundle.turns[2]).alternates[0].reply else {
         panic!("a generated message");
     };
     model.timing.content_duration = 1.4004539999999999;
@@ -260,10 +241,11 @@ fn a_token_count_past_the_largest_a_message_holds_reads_as_the_largest() {
     let huge = "UPDATE message SET content_tokens = ?1, completion_tokens = ?1, reasoning_tokens = ?1 WHERE generated";
     rusqlite::Connection::open(store.path()).unwrap().execute(huge, [1_i64 << 40]).unwrap();
     let saved = store.open().unwrap();
-    let Message::Model(model) = &saved.turns[2].alternates[0] else {
+    let message = &saved.turns[2].alternates[0];
+    let Some(model) = &message.reply else {
         panic!("a generated message");
     };
-    let counts = (model.content_tokens, model.completion_tokens, model.reasoning_tokens);
+    let counts = (message.content_tokens, model.completion_tokens, model.reasoning_tokens);
     assert_eq!(counts, (Some(u32::MAX), u32::MAX, u32::MAX));
 }
 
@@ -366,9 +348,7 @@ fn tree_bundle() -> Bundle {
     turns[1].parent = Some(turns[0].id);
     turns[1].label = Some("Kept — ✓".to_owned());
     turns[1].copy_of = Some(parsed("a38c453f-749b-4fdd-9b10-1fc566c03e19"));
-    if let Message::Model(message) = &mut turns[1].alternates[0] {
-        message.moved = true;
-    }
+    turns[1].alternates[0].moved = true;
     let state = State { leaf: Some(turns[1].id), tree_view: TreeViewKind::ActiveBranch, ..state() };
     Bundle { meta: meta(), state, turns: shared(turns), draft: String::new() }
 }
@@ -562,8 +542,8 @@ fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_ea
     let mut chat = Chat::new(None);
     let add = |chat: &mut Chat, seeds: std::ops::Range<usize>| {
         for seed in seeds {
-            let message = HumanMessage::new(chat, &ashyo::config::Config::default(), passage(seed));
-            chat.register_turn(Turn::new(Message::Human(message)));
+            let message = Message::human(chat, &ashyo::config::Config::default(), passage(seed));
+            chat.register_turn(Turn::new(message));
         }
     };
     add(&mut chat, 0..300);
@@ -606,37 +586,40 @@ fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_co
     let store = scratch::store("shared-names");
     let mut chat = Chat::new(None);
     for (content, reasoning) in [("Why.", "Hmm."), ("Hmm.", "Why."), ("A.", ""), ("B.", "")] {
-        let mut message = ModelMessage::new(&chat, &ashyo::config::Config::default());
+        let mut message = Message::model(&chat, &ashyo::config::Config::default());
         message.content = Arc::new(content.into());
-        message.reasoning = Arc::new(reasoning.into());
-        (message.provider, message.model) = (Some("KoboldCpp".into()), Some("m".into()));
-        chat.register_turn(Turn::new(Message::Model(Box::new(message))));
+        let model = message.reply_mut();
+        model.reasoning = Arc::new(reasoning.into());
+        (model.provider, model.model) = (Some("KoboldCpp".into()), Some("m".into()));
+        chat.register_turn(Turn::new(message));
     }
     chat.save(&store).unwrap();
     let loaded = Chat::load(&store, &ashyo::config::Config::default()).unwrap();
-    let models: Vec<&ModelMessage> = (loaded.turns.iter())
+    let models: Vec<(&Message, &ModelReply)> = (loaded.turns.iter())
         .map(|turn| match turn.active() {
-            Some(Message::Model(message)) => &**message,
+            Some(message @ Message { reply: Some(model), .. }) => (message, &**model),
             message => panic!("not a model message: {message:?}"),
         })
         .collect();
-    let [first, second, third, fourth] = models[..] else { panic!("four turns") };
+    let [(first, first_model), (second, second_model), (_, third), (_, fourth)] = models[..] else {
+        panic!("four turns")
+    };
     assert!(Arc::ptr_eq(&first.participant, &second.participant), "one participant name");
-    let shared = |name: fn(&ModelMessage) -> &Option<Arc<str>>| match (name(first), name(second)) {
+    let shared = |name: fn(&ModelReply) -> &Option<Arc<str>>| match (name(first_model), name(second_model)) {
         (Some(first), Some(second)) => Arc::ptr_eq(first, second),
         _ => false,
     };
-    assert!(shared(|message| &message.provider) && shared(|message| &message.model), "one provider and model name");
-    assert!(Arc::ptr_eq(&first.reasoning, &second.content), "one text as reasoning and as content");
-    assert!(Arc::ptr_eq(&first.content, &second.reasoning), "one text as content and as reasoning");
-    assert_eq!((first.content.as_str(), first.reasoning.as_str()), ("Why.", "Hmm."));
+    assert!(shared(|model| &model.provider) && shared(|model| &model.model), "one provider and model name");
+    assert!(Arc::ptr_eq(&first_model.reasoning, &second.content), "one text as reasoning and as content");
+    assert!(Arc::ptr_eq(&first.content, &second_model.reasoning), "one text as content and as reasoning");
+    assert_eq!((first.content.as_str(), first_model.reasoning.as_str()), ("Why.", "Hmm."));
     assert!(Arc::ptr_eq(&third.reasoning, &fourth.reasoning), "one empty reasoning, not one each");
 }
 
 #[test]
 fn a_turn_holding_more_messages_than_a_turn_can_is_refused() {
     let store = scratch::store("too-many-swipes");
-    let said = |_| Message::Human(HumanMessage::with_participant(Role::User, "Ada".to_owned(), "Hi.".to_owned()));
+    let said = |_| Message::with_participant(Role::User, "Ada".to_owned(), "Hi.".to_owned());
     let turn = turn(true, Some(0), (0..=SWIPE_LIMIT).map(said).collect());
     let bundle = Bundle { state: State { leaf: Some(turn.id), ..state() }, turns: shared(vec![turn]), ..full_bundle() };
     store.save(&bundle).unwrap();
@@ -649,8 +632,8 @@ fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
     let store = scratch::store("database-loop");
     let mut chat = Chat::new(None);
     for text in ["Hello.", "Again.", "Bye."] {
-        let message = HumanMessage::new(&chat, &ashyo::config::Config::default(), text.to_owned());
-        chat.register_turn(Turn::new(Message::Human(message)));
+        let message = Message::human(&chat, &ashyo::config::Config::default(), text.to_owned());
+        chat.register_turn(Turn::new(message));
     }
     let first = chat.turns[0].id;
     chat.delete_turns(&[first]).unwrap();

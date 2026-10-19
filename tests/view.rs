@@ -1,4 +1,4 @@
-use ashyo::chat::{self, Bundle, HumanMessage, Message, ModelMessage, Role, Spot, Timing, Tokens, Turn};
+use ashyo::chat::{self, Bundle, Message, ModelReply, Role, Spot, Timing, Tokens, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::provider::{CredentialState, koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
@@ -792,18 +792,18 @@ fn human(id: Uuid, content: &str) -> Message {
     let at = ts("2026-08-02T10:01:00.000000Z");
     let (content_tokens, content_hash) = (Some(2), Some(chat::hash(content)));
     let content = Arc::new(content.into());
-    let base = bundle::human("m", Role::User, "User");
-    Message::Human(HumanMessage { id, time_created: at, content, content_tokens, content_hash, ..base })
+    let base = bundle::message("m", Role::User, "User");
+    Message { id, time_created: at, content, content_tokens, content_hash, ..base }
 }
 
-fn model(id: Uuid, content: &str) -> ModelMessage {
+fn model(id: Uuid, content: &str) -> Message {
     let reply_received_time = Some(ts("2026-08-02T10:02:01.500000Z"));
     let timing = Timing { content_duration: 1.5, reasoning_duration: 0.0, reply_received_time };
     let (provider, model) = (Some("KoboldCPP".into()), Some("tiny".into()));
     let (content, finish_reason) = (Arc::new(content.into()), Some("stop".to_owned()));
-    let base = ModelMessage { reasoning: Arc::default(), ..bundle::model("m", 0.0, 0.0) };
-    let time_created = ts("2026-08-02T10:02:00.000000Z");
-    ModelMessage { id, time_created, content, provider, model, completion_tokens: 3, timing, finish_reason, ..base }
+    let model = ModelReply { provider, model, completion_tokens: 3, timing, finish_reason, ..ModelReply::default() };
+    let (time_created, base) = (ts("2026-08-02T10:02:00.000000Z"), bundle::message("m", Role::Assistant, "Assistant"));
+    Message { id, time_created, content, reply: Some(Box::new(model)), ..base }
 }
 
 fn turn(id: Uuid, messages: Vec<Message>) -> Turn {
@@ -822,10 +822,7 @@ fn a_chat_view_lists_its_path_s_active_messages() {
     let c1 = uuid("c1").to_string();
     let [t1, t2, m1, m2, m3] = ["t1", "t2", "m1", "m2", "m3"].map(uuid);
     let (paths, runtime) = seeded("chat-view", &config_value());
-    let turns = vec![
-        turn(t1, vec![human(m1, "Hello.")]),
-        turn(t2, vec![Message::Model(Box::new(model(m2, "Hi."))), Message::Model(Box::new(model(m3, "Hey.")))]),
-    ];
+    let turns = vec![turn(t1, vec![human(m1, "Hello.")]), turn(t2, vec![model(m2, "Hi."), model(m3, "Hey.")])];
     write(&paths, &bundle(&c1, turns));
     let runtime = {
         drop(runtime);
@@ -840,15 +837,18 @@ fn a_chat_view_lists_its_path_s_active_messages() {
         (t1, 0, true, Some(0), 1)
     );
     let message = first.active().unwrap();
-    assert_eq!((message.id(), message.role(), message.participant()), (m1, Role::User, "User"));
+    assert_eq!((message.id, message.role, &*message.participant), (m1, Role::User, "User"));
     let tokens = Tokens { content: Some(2), completion: None, reasoning: None };
-    assert_eq!((message.content(), message.current_tokens(), message.model()), ("Hello.", tokens, None));
+    assert_eq!(
+        (message.content.as_str(), message.current_tokens(), message.reply.as_deref()),
+        ("Hello.", tokens, None)
+    );
     assert_eq!((second.id, second.index, second.active_message, second.message_count()), (t2, 1, Some(1), 2));
     let message = second.active().unwrap();
-    assert_eq!((message.id(), message.role(), message.content()), (m3, Role::Assistant, "Hey."));
+    assert_eq!((message.id, message.role, message.content.as_str()), (m3, Role::Assistant, "Hey."));
     let tokens = Tokens { content: None, completion: Some(3), reasoning: Some(0) };
     assert_eq!(message.current_tokens(), tokens);
-    let model = message.model().unwrap();
+    let model = message.reply.as_deref().unwrap();
     assert_eq!(
         (model.provider.as_deref(), model.model.as_deref(), model.reasoning.as_str()),
         (Some("KoboldCPP"), Some("tiny"), "")
@@ -878,7 +878,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
     empty.time_created = ts("2026-08-02T10:05:00.000000Z");
     let turns = vec![
         turn(t1, vec![human(m1, "Hello,\n\n  there.")]),
-        turn(t2, vec![Message::Model(Box::new(model(m2, "Hi."))), Message::Model(Box::new(model(m3, "Hey.")))]),
+        turn(t2, vec![model(m2, "Hi."), model(m3, "Hey.")]),
         turn(t3, vec![human(m4, "Tell me a story.")]),
     ];
     write(&paths, &bundle(&c1, turns));
@@ -925,8 +925,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
     let tree = runtime.tree_view(&c1).unwrap();
     let shared = runtime.with_chat(&c1, |chat| {
         (tree.turns.iter().zip(chat.turns.iter())).all(|(view, turn)| match turn.active() {
-            Some(Message::Human(message)) => Arc::ptr_eq(&view.content, &message.content),
-            Some(Message::Model(message)) => Arc::ptr_eq(&view.content, &message.content),
+            Some(message) => Arc::ptr_eq(&view.content, &message.content),
             None => view.content.is_empty(),
         })
     });
@@ -1014,10 +1013,10 @@ fn the_frontend_view_hides_stale_counts() {
     let [t1, t2, m1, m2] = ["t1", "t2", "m1", "m2"].map(uuid);
     let (paths, runtime) = seeded("stale-counts", &config_value());
     let mut message = model(m2, "A reply.");
-    message.completion_tokens = 7;
-    message.reasoning = Arc::new("Thinking.".into());
-    message.reasoning_tokens = 3;
-    let turns = vec![turn(t1, vec![human(m1, "Hello.")]), turn(t2, vec![Message::Model(Box::new(message))])];
+    message.reply_mut().completion_tokens = 7;
+    message.reply_mut().reasoning = Arc::new("Thinking.".into());
+    message.reply_mut().reasoning_tokens = 3;
+    let turns = vec![turn(t1, vec![human(m1, "Hello.")]), turn(t2, vec![message])];
     write(&paths, &bundle(&c1, turns));
     drop(runtime);
     let runtime = scratch::prepare(paths);
@@ -1029,26 +1028,24 @@ fn the_frontend_view_hides_stale_counts() {
     assert_eq!(tokens(), (Some(7), Some(3)));
     let stamp = |chat: &mut ashyo::chat::Chat| {
         let turn = Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]);
-        let Message::Model(message) = &mut turn.alternates[0] else { unreachable!() };
+        let message = &mut turn.alternates[0];
+        let Some(model) = &mut message.reply else { unreachable!() };
         message.content_hash = Some(chat::hash("A reply."));
-        message.reasoning_hash = Some(chat::hash("Thinking."));
+        model.reasoning_hash = Some(chat::hash("Thinking."));
     };
     runtime.with_chat(&c1, stamp).unwrap();
     assert_eq!(tokens(), (Some(7), Some(3)));
     runtime.edit_message(&c1, t2, m2, "An edited reply.").unwrap();
     assert_eq!(tokens(), (None, Some(3)));
     let edit_reasoning = |chat: &mut ashyo::chat::Chat| {
-        chat.change_message(t2, m2, |message| {
-            let Message::Model(message) = message else { unreachable!() };
-            message.edit_reasoning("Edited thinking.".to_owned());
-        })
+        chat.change_message(t2, m2, |message| message.edit_reasoning("Edited thinking.".to_owned()))
     };
     runtime.with_chat(&c1, edit_reasoning).unwrap().unwrap();
     assert_eq!(tokens(), (None, None));
     let content = runtime.turn_view(&c1, t2).unwrap().active().unwrap().current_tokens();
     assert_eq!(content.content, None);
     let chat = runtime.open_chat(&c1).unwrap();
-    let Message::Model(kept) = &chat.turns[1].alternates[0] else { unreachable!() };
+    let Some(kept) = &chat.turns[1].alternates[0].reply else { unreachable!() };
     assert_eq!((kept.completion_tokens, kept.reasoning_tokens), (7, 3));
 }
 

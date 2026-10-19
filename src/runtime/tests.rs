@@ -102,7 +102,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     let exported =
         runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &path.with_extension("txt"));
     assert!(matches!(exported, Err(Error::Chat(chat::Error::StillLoading))), "no export until it is in: {exported:?}");
-    let message = runtime.with_chat(&id, |chat| chat.turns[0].alternates[0].id()).unwrap();
+    let message = runtime.with_chat(&id, |chat| chat.turns[0].alternates[0].id).unwrap();
     let itemized = runtime.read_message_itemization(&id, message).map(|_| ());
     assert!(matches!(itemized, Err(Error::Chat(chat::Error::StillLoading))), "nor Itemization: {itemized:?}");
     runtime.close_chat(&id).unwrap();
@@ -322,7 +322,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     let id = runtime.create_chat(None);
     let said = |text: &str| {
         let turn = runtime.add_message(&id, chat::Role::User, text).unwrap();
-        (turn.id, turn.active().unwrap().id())
+        (turn.id, turn.active().unwrap().id)
     };
     let hello = said("Hello.");
     assert!(runtime.flush().is_empty());

@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, Spot, Store, Timing, TreeViewKind, Turn};
+use ashyo::chat::{LABEL_LIMIT, Message, Spot, Store, Timing, TreeViewKind, Turn};
 use ashyo::config::{Backend, ChatSortBy, ColorScheme, Config, ContextRow, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
@@ -662,8 +662,8 @@ fn add_user_turn(app: &App, id: &str, content: &str) -> TurnView {
 fn add_model_turn(app: &App, id: &str, content: &str, reasoning: &str) -> TurnView {
     add_turn(app, id, |chat| {
         let mut message = model_message(chat, content);
-        message.reasoning = Arc::new(reasoning.into());
-        Message::Model(Box::new(message))
+        message.reply_mut().reasoning = Arc::new(reasoning.into());
+        message
     })
 }
 
@@ -673,11 +673,7 @@ fn said(turn: &mut TurnView) -> &mut Message {
 }
 
 fn reword(turn: &mut TurnView, content: &str) {
-    let content = Arc::new(content.into());
-    match said(turn) {
-        Message::Human(message) => message.content = content,
-        Message::Model(message) => message.content = content,
-    }
+    said(turn).content = Arc::new(content.into());
 }
 
 macro_rules! turn_event {
@@ -698,7 +694,7 @@ fn delta(chat_id: &str, turn_id: Uuid, content: &str) -> StreamEvent {
 
 fn transcript(app: &App) -> Vec<String> {
     let turns = &shown_chat(app).turns;
-    turns.iter().map(|turn| turn.active().map_or_else(String::new, |message| message.content().to_owned())).collect()
+    turns.iter().map(|turn| turn.active().map_or_else(String::new, |message| message.content.to_string())).collect()
 }
 
 fn chat_with_turns(app: &mut App, count: usize) -> String {
@@ -724,7 +720,7 @@ fn chat_of(app: &mut App, said: &[Said]) -> String {
         match *said {
             User(text) => drop(add_user_turn(app, &id, text)),
             Model(content, reasoning) => drop(add_model_turn(app, &id, content, reasoning)),
-            System(text) => drop(add_turn(app, &id, |_| Message::Human(HumanMessage::system(text.to_owned())))),
+            System(text) => drop(add_turn(app, &id, |_| Message::system(text.to_owned()))),
         }
     }
     open_chat(app, &id);
@@ -1249,15 +1245,16 @@ fn queued() -> ashyo::chat::Timestamp {
 
 fn add_figured_turn(app: &App, id: &str, figures: Figures) {
     add_turn(app, id, |chat| {
-        let mut message = ModelMessage::new(chat, &Config::default());
+        let mut message = Message::model(chat, &Config::default());
         message.content = Arc::new("Answer.".into());
-        message.provider = Some("koboldcpp".into());
-        message.model = Some("m".into());
         message.time_created = queued();
         message.content_tokens = figures.content_tokens;
-        message.completion_tokens = figures.completion_tokens;
-        message.reasoning_tokens = figures.reasoning_tokens;
-        message.timing = Timing {
+        let model = message.reply_mut();
+        model.provider = Some("koboldcpp".into());
+        model.model = Some("m".into());
+        model.completion_tokens = figures.completion_tokens;
+        model.reasoning_tokens = figures.reasoning_tokens;
+        model.timing = Timing {
             content_duration: figures.content_duration,
             reasoning_duration: figures.reasoning_duration,
             reply_received_time: figures.received.map(|seconds| {
@@ -1265,7 +1262,7 @@ fn add_figured_turn(app: &App, id: &str, figures: Figures) {
                     .unwrap()
             }),
         };
-        Message::Model(Box::new(message))
+        message
     });
 }
 
@@ -1286,7 +1283,7 @@ fn header(app: &App) -> String {
 
 fn participant_and_time(app: &App) -> (String, String) {
     let message = shown_chat(app).turns[0].active().unwrap();
-    (message.participant().to_owned(), super::format::time(message.time_created()))
+    (message.participant.to_string(), super::format::time(message.time_created))
 }
 
 fn timing_stamp(timestamp: ashyo::chat::Timestamp) -> String {
@@ -1407,7 +1404,7 @@ fn long_chat(app: &mut App, count: usize) -> String {
 
 fn turn_id(app: &App, said: &str) -> Uuid {
     let turns = &shown_chat(app).turns;
-    let turn = turns.iter().find(|turn| turn.active().is_some_and(|message| message.content().contains(said)));
+    let turn = turns.iter().find(|turn| turn.active().is_some_and(|message| message.content.contains(said)));
     turn.unwrap_or_else(|| panic!("no turn says {said:?}")).id
 }
 

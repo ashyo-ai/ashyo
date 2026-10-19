@@ -298,15 +298,15 @@ impl<'a> Connection<'a> {
         if let Some(count) = stamped_content_tokens(message) {
             return Some(i64::from(count));
         }
-        let count = self.adapter().count_content_tokens(self, message.content())?;
+        let count = self.adapter().count_content_tokens(self, &message.content)?;
         self.stamp(item, message, count);
         Some(count)
     }
 
     fn stamp(&self, item: &Candidate, message: &Message, count: i64) {
         if let Some(turn) = item.parent_id.as_deref().and_then(|id| Uuid::try_parse(id).ok()) {
-            let stamp = (stored_count(count), message.text().hash());
-            self.stamps.borrow_mut().insert((turn, message.id()), stamp);
+            let stamp = (stored_count(count), message.content.hash());
+            self.stamps.borrow_mut().insert((turn, message.id), stamp);
         }
     }
 }

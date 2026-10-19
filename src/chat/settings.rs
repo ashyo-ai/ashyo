@@ -4,7 +4,7 @@ use log::debug;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Chat, Error, HumanMessage, Message, Overrides, Result, Role, SWIPE_LIMIT, State, Turn};
+use super::{Chat, Error, Message, Overrides, Result, Role, SWIPE_LIMIT, State, Turn};
 use crate::config::node::{self, DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
@@ -720,8 +720,7 @@ impl Chat {
     }
 
     fn greeting_path(&self) -> Option<Uuid> {
-        let greeting =
-            |message: &Message| matches!(message, Message::Human(message) if message.role == Role::Assistant);
+        let greeting = |message: &Message| message.reply.is_none() && message.role == Role::Assistant;
         match self.path().as_slice() {
             [turn] if self.path_read() && turn.alternates.iter().all(greeting) => self.state.leaf,
             _ => None,
@@ -733,7 +732,7 @@ impl Chat {
             return Ok(());
         };
         let turn = Arc::clone(self.path()[0]);
-        if turn.alternates.iter().any(|message| message.time_modified().is_some()) {
+        if turn.alternates.iter().any(|message| message.time_modified.is_some()) {
             return Ok(());
         }
         let Some(mut seeded) = self.greetings_turn(config)? else {
@@ -799,7 +798,7 @@ impl Chat {
         let mut messages = seeded.map(|greeting| {
             let text = rules.stored(&greeting.text, Some(RegexTarget::Replies), false, &macros);
             let content = apply_context_formatting(template, &macros.expand(&text), false);
-            Message::Human(HumanMessage::with_participant(Role::Assistant, speaker.clone(), content))
+            Message::with_participant(Role::Assistant, speaker.clone(), content)
         });
         let Some(first) = messages.next() else {
             return Ok(None);
