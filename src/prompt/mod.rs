@@ -25,11 +25,7 @@ pub enum Role {
     Assistant,
 }
 
-impl Role {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-}
+crate::labels!(Role);
 
 impl From<chat::Role> for Role {
     fn from(role: chat::Role) -> Self {

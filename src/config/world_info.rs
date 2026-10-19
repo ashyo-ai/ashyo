@@ -10,50 +10,14 @@ use crate::text::{series, trim_whitespace};
 
 const FILE_KEYS: [&str; 2] = ["entries", "originalData"];
 
-const ENTRY_KEYS: [&str; 46] = [
-    "key",
-    "keysecondary",
-    "comment",
-    "content",
-    "constant",
-    "vectorized",
-    "selective",
-    "selectiveLogic",
+const EXTRA_ENTRY_KEYS: [&str; 10] = [
     "addMemo",
-    "order",
     "position",
     "disable",
-    "ignoreBudget",
-    "excludeRecursion",
-    "preventRecursion",
-    "matchPersonaDescription",
-    "matchCharacterDescription",
-    "matchCharacterPersonality",
-    "matchCharacterDepthPrompt",
-    "matchScenario",
-    "matchCreatorNotes",
-    "delayUntilRecursion",
-    "probability",
-    "useProbability",
-    "depth",
-    "outletName",
-    "group",
-    "groupOverride",
-    "groupWeight",
-    "scanDepth",
     "caseSensitive",
-    "matchWholeWords",
-    "useGroupScoring",
-    "automationId",
-    "role",
-    "sticky",
-    "cooldown",
-    "delay",
     "characterFilterNames",
     "characterFilterTags",
     "characterFilterExclude",
-    "triggers",
-    "uid",
     "displayIndex",
     "characterFilter",
     "extensions",
@@ -352,6 +316,10 @@ pub(super) fn card_source(entry: &Map<String, Value>, index: usize) -> Source {
     Source { fields, priority: number(entry.get("priority")) }
 }
 
+fn known_entry_key(key: &str) -> bool {
+    CARD_FIELDS.iter().chain(&CARD_EXTENSIONS).any(|(known, _)| *known == key) || EXTRA_ENTRY_KEYS.contains(&key)
+}
+
 fn unknown_keys(file: &Map<String, Value>) -> Vec<String> {
     let mut unknown: Vec<String> = Vec::new();
     let mut note = |key: String| {
@@ -368,7 +336,7 @@ fn unknown_keys(file: &Map<String, Value>) -> Vec<String> {
         }
         for entry in value.as_object().into_iter().flat_map(Map::values).filter_map(Value::as_object) {
             for (key, value) in entry {
-                if !ENTRY_KEYS.contains(&key.as_str()) {
+                if !known_entry_key(key) {
                     note(key.clone());
                 }
                 let filter = value.as_object().filter(|_| key == FILTER).into_iter().flat_map(Map::keys);

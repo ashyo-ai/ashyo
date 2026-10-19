@@ -22,10 +22,6 @@ pub enum RequestType {
 }
 
 impl RequestType {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-
     pub fn generation_type(self) -> GenerationType {
         match self {
             RequestType::Completion => GenerationType::Send,
@@ -43,6 +39,8 @@ impl RequestType {
         }
     }
 }
+
+crate::labels!(RequestType);
 
 #[derive(Clone, Copy)]
 pub enum Replan<'a> {

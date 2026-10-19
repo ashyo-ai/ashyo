@@ -23,10 +23,6 @@ pub enum Protocol {
 }
 
 impl Protocol {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-
     pub fn serializes_prompt(self) -> bool {
         match self {
             Protocol::ChatCompletions => false,
@@ -41,6 +37,8 @@ impl Protocol {
         }
     }
 }
+
+crate::labels!(Protocol);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
@@ -262,7 +260,7 @@ pub enum StopSequence {
     List(Vec<String>),
 }
 
-fn s(text: &str) -> String {
+pub(super) fn s(text: &str) -> String {
     text.to_owned()
 }
 
@@ -270,36 +268,38 @@ fields! {
     #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct Ui {
         "Appearance" {
-            color_scheme: ColorScheme => Enum "Theme colors" "Choose the color scheme.",
-            chat_sort_by: ChatSortBy => Enum "Chat sort criteria" "Choose the default ordering for the chat picker.",
+            color_scheme: ColorScheme = ColorScheme::AshyoDark => Enum "Theme colors" "Choose the color scheme.",
+            chat_sort_by: ChatSortBy = ChatSortBy::TimeModified => Enum
+                "Chat sort criteria" "Choose the default ordering for the chat picker.",
             chat_sort_ascending: bool => Boolean "Sort chats ascending"
                 "Choose the default sort direction for the chat picker.",
-            lore_entry_sort_by: LoreEntrySortBy => Enum "Lore entry sort criteria"
+            lore_entry_sort_by: LoreEntrySortBy = LoreEntrySortBy::BookOrder => Enum "Lore entry sort criteria"
                 "Choose the ordering for a lore book's entry list.",
-            lore_entry_sort_ascending: bool => Boolean "Sort lore entries ascending"
+            lore_entry_sort_ascending: bool = true => Boolean "Sort lore entries ascending"
                 "Choose the sort direction for a lore book's entry list.",
-            reading_format: ReadingFormat => Enum "Reading format"
+            reading_format: ReadingFormat = ReadingFormat::FullWidth => Enum "Reading format"
                 "Center the transcript at a line length from typography and accessibility standards.",
-            show_message_timestamps: bool => Boolean "Show message timestamps"
+            show_message_timestamps: bool = true => Boolean "Show message timestamps"
                 "Show the timestamp in each message header.",
-            show_message_indices: bool => Boolean "Show message indices"
+            show_message_indices: bool = true => Boolean "Show message indices"
                 "Show the numeric message index in each message header.",
             show_message_token_count: bool => Boolean "Show message token count"
                 "Show generated token counts when available.",
             show_message_duration: bool => Boolean "Show message duration" "Show generation duration when available.",
-            message_timing_display: MessageTimingDisplay => Enum "Message timing"
+            message_timing_display: MessageTimingDisplay = MessageTimingDisplay::Hidden => Enum "Message timing"
                 "Draw the timing lines under each message header when available.",
-            show_context_marker: bool => Boolean "Show context marker"
+            show_context_marker: bool = true => Boolean "Show context marker"
                 "Mark where the last prompt's chat history began.",
-            render_markdown: bool => Boolean "Render markdown"
+            render_markdown: bool = true => Boolean "Render markdown"
                 "Enable markdown rendering for message and reasoning text.",
-            reasoning_display: ReasoningDisplay => Enum "Reasoning display"
+            reasoning_display: ReasoningDisplay = ReasoningDisplay::AlwaysCollapsed => Enum "Reasoning display"
                 "Control the default expansion behavior of reasoning blocks.",
-            highlight_dialogue: bool => Boolean "Highlight dialogue"
+            highlight_dialogue: bool = true => Boolean "Highlight dialogue"
                 "Render dialogue in a distinct color from prose and action text.",
-            highlight_code_syntax: bool => Boolean "Code block syntax highlighting"
+            highlight_code_syntax: bool = true => Boolean "Code block syntax highlighting"
                 "Enable syntax highlighting for code blocks.",
-            reply_alert: ReplyAlert => Enum "Reply alert" "Notify the desktop when a reply finishes or fails.",
+            reply_alert: ReplyAlert = ReplyAlert::WhenUnfocused => Enum
+                "Reply alert" "Notify the desktop when a reply finishes or fails.",
         }
         _ {
             export_disabled_messages: bool => Boolean,
@@ -311,48 +311,13 @@ fields! {
     }
 }
 
-impl Default for Ui {
-    fn default() -> Self {
-        Ui {
-            color_scheme: ColorScheme::AshyoDark,
-            chat_sort_by: ChatSortBy::TimeModified,
-            chat_sort_ascending: false,
-            lore_entry_sort_by: LoreEntrySortBy::BookOrder,
-            lore_entry_sort_ascending: true,
-            reading_format: ReadingFormat::FullWidth,
-            show_message_timestamps: true,
-            show_message_indices: true,
-            show_message_token_count: false,
-            show_message_duration: false,
-            message_timing_display: MessageTimingDisplay::Hidden,
-            show_context_marker: true,
-            render_markdown: true,
-            reasoning_display: ReasoningDisplay::AlwaysCollapsed,
-            highlight_dialogue: true,
-            highlight_code_syntax: true,
-            reply_alert: ReplyAlert::WhenUnfocused,
-            export_disabled_messages: false,
-            export_reasoning: false,
-            export_metadata: false,
-            export_swipes: false,
-            export_diagnostics: false,
-        }
-    }
-}
-
 fields! {
     #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct Backend {
         _ {
-            connect_timeout: i64 => Number(1..),
-            read_timeout: i64 => Number(1..),
+            connect_timeout: i64 = 30 => Number(1..),
+            read_timeout: i64 = 300 => Number(1..),
         }
-    }
-}
-
-impl Default for Backend {
-    fn default() -> Self {
-        Backend { connect_timeout: 30, read_timeout: 300 }
     }
 }
 
@@ -378,8 +343,8 @@ fields! {
     pub struct ConnectionPreset {
         _ {
             name: String => Text,
-            provider: ProviderKey => Enum,
-            protocol: Protocol => Enum,
+            provider: ProviderKey = ProviderKey::all().next().expect("a provider is registered") => Enum,
+            protocol: Protocol = Protocol::TextCompletions => Enum,
         }
         "Endpoint" {
             address: Option<String> => Text,
@@ -402,32 +367,11 @@ fields! {
         "Routing" {
             model_providers: Vec<String> => ModelProviderPicker,
             model_quantizations: Vec<String> => MultiSelect,
-            allow_fallback_providers: bool => Boolean,
+            allow_fallback_providers: bool = true => Boolean,
         }
         "Context" {
             context_size: Option<i64> => Number(1..),
             context_size_auto_update: bool => Boolean "Auto-update on connect",
-        }
-    }
-}
-
-impl Default for ConnectionPreset {
-    fn default() -> Self {
-        ConnectionPreset {
-            name: String::new(),
-            provider: ProviderKey::all().next().expect("a provider is registered"),
-            protocol: Protocol::TextCompletions,
-            address: None,
-            port: None,
-            base_url: None,
-            account: None,
-            model: None,
-            extra_request_fields: None,
-            model_providers: Vec::new(),
-            model_quantizations: Vec::new(),
-            allow_fallback_providers: true,
-            context_size: None,
-            context_size_auto_update: false,
         }
     }
 }
@@ -441,29 +385,29 @@ fields! {
     #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct TextCompletionsSamplers {
         "Output" {
-            max_tokens: i64 => Number(1..) "Max length",
-            seed: i64 => Number(-1..),
+            max_tokens: i64 = 1024 => Number(1..) "Max length",
+            seed: i64 = -1 => Number(-1..),
         }
         "Sampling" {
-            temperature: f64 => Number,
-            min_p: f64 => Number(0.0..=1.0) "Min P",
-            top_p: f64 => Number(0.0..=1.0) "Top P",
+            temperature: f64 = 1.0 => Number,
+            min_p: f64 = 0.01 => Number(0.0..=1.0) "Min P",
+            top_p: f64 = 0.95 => Number(0.0..=1.0) "Top P",
             top_k: i64 => Number "Top K",
             top_a: f64 => Number(0.0..=1.0) "Top A",
-            typical_p: f64 => Number(0.0..=1.0) "Typical P",
-            tfs: f64 => Number(0.0..=1.0) "TFS",
+            typical_p: f64 = 1.0 => Number(0.0..=1.0) "Typical P",
+            tfs: f64 = 1.0 => Number(0.0..=1.0) "TFS",
             top_n_sigma: f64 => Number "Top N sigma",
         }
         "XTC" {
-            xtc_threshold: f64 => Number(0.0..=1.0) "XTC threshold",
+            xtc_threshold: f64 = 0.1 => Number(0.0..=1.0) "XTC threshold",
             xtc_probability: f64 => Number(0.0..=1.0) "XTC probability",
         }
         "DRY" {
             dry_multiplier: f64 => Number "DRY multiplier",
-            dry_base: f64 => Number "DRY base",
-            dry_allowed_length: i64 => Number "DRY allowed length",
-            dry_penalty_last_n: i64 => Number "DRY penalty last N",
-            dry_sequence_breakers: Vec<String> => Json "DRY sequence breakers",
+            dry_base: f64 = 1.75 => Number "DRY base",
+            dry_allowed_length: i64 = 2 => Number "DRY allowed length",
+            dry_penalty_last_n: i64 = -1 => Number "DRY penalty last N",
+            dry_sequence_breakers: Vec<String> = vec![s("\n"), s(":"), s("\""), s("*")] => Json "DRY sequence breakers",
         }
         "Filters / bans" {
             banned_tokens: Vec<String> => BannedTokens "Banned tokens/strings",
@@ -473,26 +417,26 @@ fields! {
         }
         "Mirostat" {
             mirostat_mode: i64 => Number(0..=2),
-            mirostat_tau: f64 => Number,
-            mirostat_eta: f64 => Number,
+            mirostat_tau: f64 = 5.0 => Number,
+            mirostat_eta: f64 = 0.1 => Number,
         }
         "Repetition" {
-            repetition_penalty: f64 => Number,
+            repetition_penalty: f64 = 1.1 => Number,
             repetition_penalty_range: i64 => Number,
-            repetition_penalty_slope: f64 => Number,
+            repetition_penalty_slope: f64 = 1.0 => Number,
             presence_penalty: f64 => Number,
         }
         "Smoothing" {
             smoothing_factor: f64 => Number,
-            smoothing_curve: f64 => Number,
+            smoothing_curve: f64 = 1.0 => Number,
         }
         "Adaptive" {
-            adaptive_target: f64 => Number(..=1.0),
-            adaptive_decay: f64 => Number(0.0..=1.0),
+            adaptive_target: f64 = -0.01 => Number(..=1.0),
+            adaptive_decay: f64 = 0.9 => Number(0.0..=1.0),
         }
         "Dynamic temperature" {
             dynamic_temperature_range: f64 => Number(0.0..),
-            dynamic_temperature_exponent: f64 => Number,
+            dynamic_temperature_exponent: f64 = 1.0 => Number,
         }
         "EOS token" {
             ban_eos_token: bool => Boolean "Ban EOS token",
@@ -503,58 +447,11 @@ fields! {
             grammar_retain_state: bool => Boolean,
         }
         "Sampler order" {
-            sampler_order: Vec<i64> => Orderable,
+            sampler_order: Vec<i64> = vec![6, 0, 1, 3, 4, 2, 5] => Orderable,
         }
         _ {
             render_special: bool => Boolean,
-            trim_stop: bool => Boolean,
-        }
-    }
-}
-
-impl Default for TextCompletionsSamplers {
-    fn default() -> Self {
-        TextCompletionsSamplers {
-            max_tokens: 1024,
-            seed: -1,
-            temperature: 1.0,
-            min_p: 0.01,
-            top_p: 0.95,
-            top_k: 0,
-            top_a: 0.0,
-            typical_p: 1.0,
-            tfs: 1.0,
-            top_n_sigma: 0.0,
-            xtc_threshold: 0.1,
-            xtc_probability: 0.0,
-            dry_multiplier: 0.0,
-            dry_base: 1.75,
-            dry_allowed_length: 2,
-            dry_penalty_last_n: -1,
-            dry_sequence_breakers: vec![s("\n"), s(":"), s("\""), s("*")],
-            banned_tokens: Vec::new(),
-            logit_bias: None,
-            stop: Vec::new(),
-            mirostat_mode: 0,
-            mirostat_tau: 5.0,
-            mirostat_eta: 0.1,
-            repetition_penalty: 1.1,
-            repetition_penalty_range: 0,
-            repetition_penalty_slope: 1.0,
-            presence_penalty: 0.0,
-            smoothing_factor: 0.0,
-            smoothing_curve: 1.0,
-            adaptive_target: -0.01,
-            adaptive_decay: 0.9,
-            dynamic_temperature_range: 0.0,
-            dynamic_temperature_exponent: 1.0,
-            ban_eos_token: false,
-            ignore_eos_token: false,
-            grammar_string: String::new(),
-            grammar_retain_state: false,
-            sampler_order: vec![6, 0, 1, 3, 4, 2, 5],
-            render_special: false,
-            trim_stop: true,
+            trim_stop: bool = true => Boolean,
         }
     }
 }
@@ -563,19 +460,19 @@ fields! {
     #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct ChatCompletionsSamplers {
         "Output" {
-            max_tokens: i64 => Number(1..),
-            seed: Option<i64> => Number(-1..),
+            max_tokens: i64 = 1024 => Number(1..),
+            seed: Option<i64> = Some(-1) => Number(-1..),
         }
         "Sampling" {
             min_p: Option<f64> => Number(0.0..=1.0) "Min P",
-            temperature: Option<f64> => Number(0.0..=2.0),
+            temperature: Option<f64> = Some(1.0) => Number(0.0..=2.0),
             top_a: Option<f64> => Number(0.0..=1.0) "Top A",
             top_k: Option<i64> => Number(0..) "Top K",
-            top_p: Option<f64> => Number(0.0..=1.0) "Top P",
+            top_p: Option<f64> = Some(1.0) => Number(0.0..=1.0) "Top P",
         }
         "Penalties" {
-            frequency_penalty: Option<f64> => Number(-2.0..=2.0),
-            presence_penalty: Option<f64> => Number(-2.0..=2.0),
+            frequency_penalty: Option<f64> = Some(0.0) => Number(-2.0..=2.0),
+            presence_penalty: Option<f64> = Some(0.0) => Number(-2.0..=2.0),
             repetition_penalty: Option<f64> => Number(0.0..=2.0),
         }
         "Model behavior" {
@@ -585,28 +482,7 @@ fields! {
         "Misc." {
             #[serde(deserialize_with = "v::logit_bias")]
             logit_bias: Option<BTreeMap<String, f64>> => Json,
-            stop: Option<Vec<String>> => Json,
-        }
-    }
-}
-
-impl Default for ChatCompletionsSamplers {
-    fn default() -> Self {
-        ChatCompletionsSamplers {
-            max_tokens: 1024,
-            seed: Some(-1),
-            min_p: None,
-            temperature: Some(1.0),
-            top_a: None,
-            top_k: None,
-            top_p: Some(1.0),
-            frequency_penalty: Some(0.0),
-            presence_penalty: Some(0.0),
-            repetition_penalty: None,
-            reasoning_effort: None,
-            verbosity: None,
-            logit_bias: None,
-            stop: Some(Vec::new()),
+            stop: Option<Vec<String>> = Some(Vec::new()) => Json,
         }
     }
 }
@@ -676,39 +552,19 @@ fields! {
         }
         "Context template" {
             rows: Vec<ContextRow> => CheckboxList,
-            squash_system_messages: bool => Boolean,
+            squash_system_messages: bool = true => Boolean,
             prompt_post_processing: PromptPostProcessing => Enum "Prompt post-processing",
             example_separator: String => Text,
             chat_start: String => Text,
             separators_as_stop_strings: bool => Boolean,
-            names_as_stop_strings: bool => Boolean,
-            strip_character_name: bool => Boolean "Strip the character's name from replies"
+            names_as_stop_strings: bool = true => Boolean,
+            strip_character_name: bool = true => Boolean "Strip the character's name from replies"
                 "Remove a leading “Name:” from the character's replies.",
-            end_at_persona_line: bool => Boolean "End replies where the persona speaks"
+            end_at_persona_line: bool = true => Boolean "End replies where the persona speaks"
                 "Cut a reply at a line that starts with the persona's name.",
             normalize_whitespace: bool => Boolean,
-            trim_spaces: bool => Boolean,
+            trim_spaces: bool = true => Boolean,
             trim_incomplete_sentences: bool => Boolean,
-        }
-    }
-}
-
-impl Default for ContextTemplate {
-    fn default() -> Self {
-        ContextTemplate {
-            name: String::new(),
-            rows: Vec::new(),
-            squash_system_messages: true,
-            prompt_post_processing: PromptPostProcessing::None,
-            example_separator: String::new(),
-            chat_start: String::new(),
-            separators_as_stop_strings: false,
-            names_as_stop_strings: true,
-            strip_character_name: true,
-            end_at_persona_line: true,
-            normalize_whitespace: false,
-            trim_spaces: true,
-            trim_incomplete_sentences: false,
         }
     }
 }
@@ -736,9 +592,9 @@ fields! {
             name: String => Text,
         }
         "Instruct template" {
-            sequences_as_stop_strings: bool => Boolean,
+            sequences_as_stop_strings: bool = true => Boolean,
             wrap_sequences_with_newlines: bool => Boolean "Wrap sequences in newlines",
-            include_names: IncludeNames => Enum,
+            include_names: IncludeNames = IncludeNames::PastParticipants => Enum,
             system_uses_user_format: bool => Boolean "System uses the same format as user",
             user_prefix: String => Text,
             user_suffix: String => Text,
@@ -750,7 +606,7 @@ fields! {
             system_suffix: String => Text,
             story_string_prefix: String => Text,
             story_string_suffix: String => Text,
-            stop_sequence: Option<StopSequence> => Text,
+            stop_sequence: Option<StopSequence> = Some(StopSequence::Text(String::new())) => Text,
             reasoning_prefix: String => Text,
             reasoning_suffix: String => Text,
             generation_emits_empty_reasoning: bool => Boolean "Emit empty reasoning at turn end",
@@ -758,34 +614,8 @@ fields! {
     }
 }
 
-impl Default for InstructTemplate {
-    fn default() -> Self {
-        InstructTemplate {
-            name: String::new(),
-            sequences_as_stop_strings: true,
-            wrap_sequences_with_newlines: false,
-            include_names: IncludeNames::PastParticipants,
-            system_uses_user_format: false,
-            user_prefix: String::new(),
-            user_suffix: String::new(),
-            user_filler_message: String::new(),
-            assistant_prefix: String::new(),
-            assistant_suffix: String::new(),
-            turn_end_assistant_prefix: String::new(),
-            system_prefix: String::new(),
-            system_suffix: String::new(),
-            story_string_prefix: String::new(),
-            story_string_suffix: String::new(),
-            stop_sequence: Some(StopSequence::Text(String::new())),
-            reasoning_prefix: String::new(),
-            reasoning_suffix: String::new(),
-            generation_emits_empty_reasoning: false,
-        }
-    }
-}
-
 fields! {
-    #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct SystemPrompt {
         _ {
             name: String => Text,
@@ -797,7 +627,7 @@ fields! {
 }
 
 fields! {
-    #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct Persona {
         _ {
             name: String => Text,
@@ -840,7 +670,7 @@ impl Default for Greeting {
 }
 
 fields! {
-    #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct Character {
         _ {
             name: String => Text,
@@ -965,26 +795,26 @@ fields! {
             keys: Vec<String> => Keys,
             secondary_keys: Vec<String> => Keys,
             selective: bool => Boolean,
-            selective_logic: SelectiveLogic => Enum "Secondary logic",
+            selective_logic: SelectiveLogic = SelectiveLogic::AndAny => Enum "Secondary logic",
             constant: bool => Boolean,
-            enabled: bool => Boolean,
-            insertion_order: i64 => Number,
+            enabled: bool = true => Boolean,
+            insertion_order: i64 = 100 => Number,
             priority: Option<i64> => Number,
-            probability: i64 => Number(0..=100) "Trigger %",
+            probability: i64 = 100 => Number(0..=100) "Trigger %",
             exclude_recursion: bool => Boolean "Non-recursable",
             prevent_recursion: bool => Boolean "Prevent further recursion",
             delay_until_recursion: i64 => Number(0..) "Delay until recursion",
             group: String => Text "Inclusion group",
             group_override: bool => Boolean "Prioritize",
-            group_weight: i64 => Number(1..=10000) "Group weight",
+            group_weight: i64 = 100 => Number(1..=10000) "Group weight",
             use_group_scoring: Option<bool> => Tristate "Group scoring",
             sticky: i64 => Number(0..),
             cooldown: i64 => Number(0..),
             delay: i64 => Number(0..),
             ignore_budget: bool => Boolean,
-            position: LorePosition => Enum,
-            depth: i64 => Number(0..=9999),
-            role: LoreRole => Enum,
+            position: LorePosition = LorePosition::BeforeChar => Enum,
+            depth: i64 = 4 => Number(0..=9999),
+            role: LoreRole = LoreRole::System => Enum,
             outlet_name: String => Text,
             scan_depth: Option<i64> => Number(0..=1000),
             case_sensitive: Option<bool> => Tristate "Case-sensitive",
@@ -1001,50 +831,6 @@ fields! {
     }
 }
 
-impl Default for LoreEntry {
-    fn default() -> Self {
-        LoreEntry {
-            uid: 0,
-            comment: String::new(),
-            keys: Vec::new(),
-            secondary_keys: Vec::new(),
-            selective: false,
-            selective_logic: SelectiveLogic::AndAny,
-            constant: false,
-            enabled: true,
-            insertion_order: 100,
-            priority: None,
-            probability: 100,
-            exclude_recursion: false,
-            prevent_recursion: false,
-            delay_until_recursion: 0,
-            group: String::new(),
-            group_override: false,
-            group_weight: 100,
-            use_group_scoring: None,
-            sticky: 0,
-            cooldown: 0,
-            delay: 0,
-            ignore_budget: false,
-            position: LorePosition::BeforeChar,
-            depth: 4,
-            role: LoreRole::System,
-            outlet_name: String::new(),
-            scan_depth: None,
-            case_sensitive: None,
-            match_whole_words: None,
-            match_character_description: false,
-            match_character_personality: false,
-            match_scenario: false,
-            match_persona_description: false,
-            character_filter: CharacterFilter::default(),
-            triggers: Vec::new(),
-            automation_id: String::new(),
-            content: String::new(),
-        }
-    }
-}
-
 fields! {
     #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct LoreSettings {
@@ -1052,44 +838,25 @@ fields! {
             books: Vec<String> => LoreBooks "Lore books",
         }
         "Activation" {
-            lore_scan_depth: i64 => Number(0..=1000) "Lore scan depth",
-            lore_budget_percent: i64 => Number(1..=100) "Lore budget (%)",
+            lore_scan_depth: i64 = 2 => Number(0..=1000) "Lore scan depth",
+            lore_budget_percent: i64 = 25 => Number(1..=100) "Lore budget (%)",
             lore_budget_cap: i64 => Number(0..=65536) "Lore budget cap",
             lore_min_activations: i64 => Number(0..=100) "Minimum activations",
             lore_min_activations_depth: i64 => Number(0..=100) "Minimum activations depth",
-            lore_recursive: bool => Boolean "Recursive scan",
+            lore_recursive: bool = true => Boolean "Recursive scan",
             lore_max_recursion_steps: i64 => Number(0..=10) "Maximum recursion steps",
-            lore_insertion_strategy: LoreInsertionStrategy => Enum "Lore insertion strategy",
-            lore_include_names: bool => Boolean "Scan with names",
+            lore_insertion_strategy: LoreInsertionStrategy = LoreInsertionStrategy::CharacterFirst => Enum
+                "Lore insertion strategy",
+            lore_include_names: bool = true => Boolean "Scan with names",
             lore_case_sensitive: bool => Boolean "Case-sensitive keys",
-            lore_match_whole_words: bool => Boolean "Match whole words",
+            lore_match_whole_words: bool = true => Boolean "Match whole words",
             lore_group_scoring: bool => Boolean "Group scoring",
         }
     }
 }
 
-impl Default for LoreSettings {
-    fn default() -> Self {
-        LoreSettings {
-            books: Vec::new(),
-            lore_scan_depth: 2,
-            lore_budget_percent: 25,
-            lore_budget_cap: 0,
-            lore_min_activations: 0,
-            lore_min_activations_depth: 0,
-            lore_recursive: true,
-            lore_max_recursion_steps: 0,
-            lore_insertion_strategy: LoreInsertionStrategy::CharacterFirst,
-            lore_include_names: true,
-            lore_case_sensitive: false,
-            lore_match_whole_words: true,
-            lore_group_scoring: false,
-        }
-    }
-}
-
 fields! {
-    #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct LoreBook {
         _ {
             name: String => Text,
@@ -1161,37 +928,18 @@ fields! {
             name: String => Text,
         }
         "Regex script" {
-            enabled: bool => Boolean,
+            enabled: bool = true => Boolean,
             global: bool => Boolean "Global" "Run in every chat, not only those of a character that lists it.",
             pattern: String => Text "Pattern" "Written /pattern/flags with flags from gimsuy, or bare.",
             replacement: String => TextArea "Replacement"
                 "$0 or {{match}} for the match, $1 and up for groups, $<name> for named groups.",
             trim_strings: Vec<String> => TextList "Trim strings" "Removed from each captured group.",
             applies_to: Vec<RegexTarget> => Checkboxes "Applies to",
-            mode: RegexMode => Enum,
+            mode: RegexMode = RegexMode::Rewrite => Enum,
             min_depth: Option<i64> => Number(0..) "Min depth" "Counted in messages from the newest, which is 0.",
             max_depth: Option<i64> => Number(0..) "Max depth" "Counted in messages from the newest, which is 0.",
             run_on_edit: bool => Boolean "Run on edit" "A rewrite also runs on a message saved from the editor.",
-            macros_in_pattern: PatternMacros => Enum "Macros in pattern",
-        }
-    }
-}
-
-impl Default for RegexScript {
-    fn default() -> Self {
-        RegexScript {
-            name: String::new(),
-            enabled: true,
-            global: false,
-            pattern: String::new(),
-            replacement: String::new(),
-            trim_strings: Vec::new(),
-            applies_to: Vec::new(),
-            mode: RegexMode::Rewrite,
-            min_depth: None,
-            max_depth: None,
-            run_on_edit: false,
-            macros_in_pattern: PatternMacros::None,
+            macros_in_pattern: PatternMacros = PatternMacros::None => Enum "Macros in pattern",
         }
     }
 }

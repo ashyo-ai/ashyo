@@ -9,6 +9,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use serde_json::{Value, json};
+use strum::VariantArray;
 
 use super::app::{Action, Command};
 use super::field::Target;
@@ -85,7 +86,7 @@ fn on(mut popup: Popup, item: &str, step: Step) -> Mode {
 }
 
 fn formats(format: Format, include: Include) -> Mode {
-    let labels = Format::ALL.iter().map(|format| format.label().to_owned()).collect();
+    let labels = Format::VARIANTS.iter().map(|format| format.label().to_owned()).collect();
     on(Popup::choice(EXPORT_AS, None, labels), format.label(), Step::Format(include))
 }
 
@@ -322,7 +323,7 @@ impl Picker {
             }
             Step::Delete | Step::Rename => {}
             Step::Format(include) => {
-                let format = Format::ALL[at];
+                let format = Format::VARIANTS[at];
                 if format.parts().is_empty() {
                     return self.export(format, Include::default());
                 }

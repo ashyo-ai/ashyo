@@ -54,14 +54,12 @@ pub fn library_kinds() -> Vec<LibraryKind> {
 }
 
 impl ContextSection {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-
     pub fn locked(self) -> bool {
         self.is_lore()
     }
 }
+
+crate::labels!(ContextSection);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryField<V> {

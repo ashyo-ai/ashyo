@@ -1,6 +1,17 @@
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+#[macro_export]
+macro_rules! labels {
+    ($($type:ty),* $(,)?) => {
+        $(impl $type {
+            pub fn label(self) -> &'static str {
+                self.into()
+            }
+        })*
+    };
+}
+
 pub mod auth;
 pub mod chat;
 pub mod config;

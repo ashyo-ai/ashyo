@@ -16,11 +16,7 @@ pub enum Category {
     ChatHistory,
 }
 
-impl Category {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-}
+crate::labels!(Category, Origin, Eviction, CandidateKind);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
 pub enum Origin {
@@ -34,24 +30,12 @@ pub enum Origin {
     CharacterCard,
 }
 
-impl Origin {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
 pub enum Eviction {
     #[strum(serialize = "Eviction: Never")]
     Never,
     #[strum(serialize = "Eviction: On overflow")]
     Overflow,
-}
-
-impl Eviction {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -225,10 +209,6 @@ fn category_entry(kind: CandidateKind) -> &'static CategoryEntry {
 }
 
 impl CandidateKind {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-
     pub fn overview_label(self) -> &'static str {
         self.get_str("overview").expect("every kind carries an overview label")
     }

@@ -25,14 +25,12 @@ pub enum ItemizationStatus {
 }
 
 impl ItemizationStatus {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-
     pub fn description(self) -> &'static str {
         self.get_message().expect("every status carries a message")
     }
 }
+
+crate::labels!(ItemizationStatus);
 
 fn build_prompt_artifact(snapshot: &Snapshot) -> String {
     match snapshot.inputs.protocol {

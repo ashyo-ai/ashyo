@@ -56,11 +56,7 @@ pub enum Collector {
     CharacterCard,
 }
 
-impl Collector {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-}
+crate::labels!(Collector, ScanSource);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -73,12 +69,6 @@ pub enum ScanSource {
     CharacterPersonality,
     #[strum(serialize = "the scenario")]
     Scenario,
-}
-
-impl ScanSource {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

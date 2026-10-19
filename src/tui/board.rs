@@ -286,11 +286,7 @@ pub enum Answer {
     Cancel,
 }
 
-impl Answer {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-}
+ashyo::labels!(Answer);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choosing {

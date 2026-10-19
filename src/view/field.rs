@@ -27,11 +27,7 @@ pub enum EntryAction {
     Remove,
 }
 
-impl EntryAction {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-}
+crate::labels!(EntryAction);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListEntry {

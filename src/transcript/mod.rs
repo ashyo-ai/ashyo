@@ -4,32 +4,25 @@ mod sillytavern;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
+use strum::{EnumProperty, IntoStaticStr, VariantArray};
 use uuid::Uuid;
 
 use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Text, Timestamp, Timing, Turn, participant};
 use crate::config::{Config, Ui};
 use crate::prompt::apply_context_formatting;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, VariantArray)]
 pub enum Format {
+    #[strum(serialize = "Plain text")]
     PlainText,
     Markdown,
+    #[strum(serialize = "ShareGPT")]
     ShareGpt,
+    #[strum(serialize = "SillyTavern JSONL")]
     SillyTavern,
 }
 
 impl Format {
-    pub const ALL: [Format; 4] = [Format::PlainText, Format::Markdown, Format::ShareGpt, Format::SillyTavern];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Format::PlainText => "Plain text",
-            Format::Markdown => "Markdown",
-            Format::ShareGpt => "ShareGPT",
-            Format::SillyTavern => "SillyTavern JSONL",
-        }
-    }
-
     pub fn extensions(self) -> &'static [&'static str] {
         match self {
             Format::PlainText => &["txt"],
@@ -43,42 +36,30 @@ impl Format {
         match self {
             Format::PlainText | Format::Markdown => &[],
             Format::ShareGpt => &[Part::DisabledMessages],
-            Format::SillyTavern => &Part::ALL,
+            Format::SillyTavern => Part::VARIANTS,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumProperty, VariantArray)]
 pub enum Part {
+    #[strum(serialize = "Disabled messages", props(key = "export_disabled_messages"))]
     DisabledMessages,
+    #[strum(props(key = "export_reasoning"))]
     Reasoning,
+    #[strum(props(key = "export_metadata"))]
     Metadata,
+    #[strum(props(key = "export_swipes"))]
     Swipes,
+    #[strum(props(key = "export_diagnostics"))]
     Diagnostics,
 }
 
+crate::labels!(Format, Part);
+
 impl Part {
-    pub const ALL: [Part; 5] =
-        [Part::DisabledMessages, Part::Reasoning, Part::Metadata, Part::Swipes, Part::Diagnostics];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Part::DisabledMessages => "Disabled messages",
-            Part::Reasoning => "Reasoning",
-            Part::Metadata => "Metadata",
-            Part::Swipes => "Swipes",
-            Part::Diagnostics => "Diagnostics",
-        }
-    }
-
     fn key(self) -> &'static str {
-        match self {
-            Part::DisabledMessages => "export_disabled_messages",
-            Part::Reasoning => "export_reasoning",
-            Part::Metadata => "export_metadata",
-            Part::Swipes => "export_swipes",
-            Part::Diagnostics => "export_diagnostics",
-        }
+        self.get_str("key").expect("every part has a ui key")
     }
 }
 

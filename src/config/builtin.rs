@@ -9,10 +9,6 @@ pub const DEFAULT_CHARACTER: &str = "Assistant";
 
 const FILLER: &str = "Let's get started. Please respond based on the information and instructions provided above.";
 
-fn s(text: &str) -> String {
-    text.to_owned()
-}
-
 pub fn providers() -> Vec<Provider> {
     ProviderKey::all().map(|key| key.adapter().shipped()).collect()
 }
@@ -27,45 +23,12 @@ fn row(section: ContextSection) -> ContextRow {
 
 pub fn context_templates() -> Vec<ContextTemplate> {
     use ContextSection::*;
-    vec![ContextTemplate {
-        name: s(DEFAULT_CONTEXT_TEMPLATE),
-        example_separator: String::new(),
-        chat_start: String::new(),
-        separators_as_stop_strings: false,
-        names_as_stop_strings: true,
-        strip_character_name: true,
-        end_at_persona_line: true,
-        normalize_whitespace: false,
-        trim_spaces: true,
-        trim_incomplete_sentences: false,
-        squash_system_messages: true,
-        prompt_post_processing: PromptPostProcessing::None,
-        rows: vec![row(SystemPrompt), row(LoreEarly), row(Persona), row(Character), row(Scenario), row(LoreLate)],
-    }]
+    let rows = vec![row(SystemPrompt), row(LoreEarly), row(Persona), row(Character), row(Scenario), row(LoreLate)];
+    vec![ContextTemplate { name: s(DEFAULT_CONTEXT_TEMPLATE), rows, ..Default::default() }]
 }
 
 fn instruct(name: &str) -> InstructTemplate {
-    InstructTemplate {
-        name: s(name),
-        stop_sequence: Some(StopSequence::Text(String::new())),
-        sequences_as_stop_strings: true,
-        wrap_sequences_with_newlines: false,
-        include_names: IncludeNames::PastParticipants,
-        system_uses_user_format: false,
-        user_prefix: String::new(),
-        user_suffix: String::new(),
-        user_filler_message: String::new(),
-        assistant_prefix: String::new(),
-        assistant_suffix: String::new(),
-        turn_end_assistant_prefix: String::new(),
-        system_prefix: String::new(),
-        system_suffix: String::new(),
-        story_string_prefix: String::new(),
-        story_string_suffix: String::new(),
-        reasoning_prefix: String::new(),
-        reasoning_suffix: String::new(),
-        generation_emits_empty_reasoning: false,
-    }
+    InstructTemplate { name: s(name), ..Default::default() }
 }
 
 fn stop(text: &str) -> Option<StopSequence> {
@@ -253,28 +216,16 @@ pub fn system_prompts() -> Vec<SystemPrompt> {
 }
 
 pub fn personas() -> Vec<Persona> {
-    vec![Persona {
-        name: s(DEFAULT_PERSONA),
-        display_name: s(DEFAULT_PERSONA),
-        description: s("A curious human."),
-        lore_books: Vec::new(),
-    }]
+    let description = s("A curious human.");
+    vec![Persona { name: s(DEFAULT_PERSONA), display_name: s(DEFAULT_PERSONA), description, ..Default::default() }]
 }
 
 pub fn characters() -> Vec<Character> {
+    let description = s("The assistant gives helpful, detailed, and polite answers to the human's questions.");
     vec![Character {
         name: s(DEFAULT_CHARACTER),
         display_name: s(DEFAULT_CHARACTER),
-        description: s("The assistant gives helpful, detailed, and polite answers to the human's questions."),
-        personality: String::new(),
-        scenario: String::new(),
-        system_prompt: String::new(),
-        prefer_system_prompt: false,
-        post_history_instructions: String::new(),
-        prefer_post_history_instructions: false,
-        example_messages: Vec::new(),
-        greetings: Vec::new(),
-        lore_books: Vec::new(),
-        regex_scripts: Vec::new(),
+        description,
+        ..Default::default()
     }]
 }

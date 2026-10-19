@@ -15,11 +15,7 @@ pub enum RejectionKind {
     EvictedLore,
 }
 
-impl RejectionKind {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-}
+crate::labels!(RejectionKind, EvictionStrategy);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,12 +32,6 @@ pub enum EvictionStrategy {
     #[default]
     #[strum(serialize = "Evicted oldest-first to fit the context budget.")]
     OldestFirst,
-}
-
-impl EvictionStrategy {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]

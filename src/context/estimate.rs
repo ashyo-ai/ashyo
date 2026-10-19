@@ -32,11 +32,7 @@ pub enum Method {
     Calibrated,
 }
 
-impl Method {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-}
+crate::labels!(Method);
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Estimate {

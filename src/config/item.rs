@@ -103,49 +103,32 @@ macro_rules! with_items {
     ($config:expr, $kind:expr, & $items:ident => $body:expr) => {
         with_items!(@ $config, $kind, $items, [], $body)
     };
-    (@ $config:expr, $kind:expr, $items:ident, [$($mut:tt)?], $body:expr) => {
+    (@ $config:expr, $kind:expr, $items:ident, $mut:tt, $body:expr) => {
+        with_items!(@@ $config, $kind, $items, $mut, $body;
+            Connection => connection_presets,
+            ChatCompletions => sampler_presets.chat_completions,
+            TextCompletions => sampler_presets.text_completions,
+            SystemPrompt => system_prompts,
+            ContextTemplate => context_templates,
+            InstructTemplate => instruct_templates,
+            Persona => personas,
+            Character => characters,
+            LoreBook => lore_books,
+            RegexScript => regex_scripts)
+    };
+    (@@ $config:expr, $kind:expr, $items:ident, $mut:tt, $body:expr; $($variant:ident => $($path:ident).+),*) => {
         match $kind {
-            Kind::Connection => {
-                let $items = &$($mut)? $config.connection_presets;
+            $(Kind::$variant => {
+                let $items = with_items!(@ref $mut, $config.$($path).+);
                 $body
-            }
-            Kind::ChatCompletions => {
-                let $items = &$($mut)? $config.sampler_presets.chat_completions;
-                $body
-            }
-            Kind::TextCompletions => {
-                let $items = &$($mut)? $config.sampler_presets.text_completions;
-                $body
-            }
-            Kind::SystemPrompt => {
-                let $items = &$($mut)? $config.system_prompts;
-                $body
-            }
-            Kind::ContextTemplate => {
-                let $items = &$($mut)? $config.context_templates;
-                $body
-            }
-            Kind::InstructTemplate => {
-                let $items = &$($mut)? $config.instruct_templates;
-                $body
-            }
-            Kind::Persona => {
-                let $items = &$($mut)? $config.personas;
-                $body
-            }
-            Kind::Character => {
-                let $items = &$($mut)? $config.characters;
-                $body
-            }
-            Kind::LoreBook => {
-                let $items = &$($mut)? $config.lore_books;
-                $body
-            }
-            Kind::RegexScript => {
-                let $items = &$($mut)? $config.regex_scripts;
-                $body
-            }
+            })*
         }
+    };
+    (@ref [mut], $items:expr) => {
+        &mut $items
+    };
+    (@ref [], $items:expr) => {
+        &$items
     };
 }
 

@@ -4,6 +4,7 @@ use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Role, SWIPE_LIMIT, 
 use ashyo::config::{Config, Kind};
 use ashyo::transcript::{self, Format, Include, Part};
 use serde_json::{Value, json};
+use strum::VariantArray;
 use uuid::Uuid;
 
 use crate::bundle::ts;
@@ -82,7 +83,7 @@ fn lines(text: &str) -> Vec<Value> {
 #[test]
 fn every_format_writes_the_open_path_with_only_the_parts_it_carries() {
     let chat = sample();
-    let all = including(&Part::ALL);
+    let all = including(Part::VARIANTS);
     let export = |format, include| transcript::export(&chat, "Tea party", format, include);
     assert_eq!(
         export(Format::PlainText, all),

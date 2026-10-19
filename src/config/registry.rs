@@ -237,13 +237,15 @@ macro_rules! fields {
     (@bound $type:ty; $value:literal) => {
         Some($crate::config::registry::bound(<$type as $crate::config::registry::Shape>::INTEGER, $value as f64))
     };
+    (@default $type:ty;) => { <$type as ::core::default::Default>::default() };
+    (@default $type:ty; $default:expr) => { $default };
     (
         $(#[$meta:meta])*
         $vis:vis struct $name:ident {
             $($category:tt {
                 $(
                     $(#[$attr:meta])*
-                    $field:ident: $type:ty => $control:ident
+                    $field:ident: $type:ty $(= $default:expr)? => $control:ident
                         $(($($min:literal)? $(..)? $(..= $max:literal)?))?
                         $($label:literal $($description:literal)?)?
                 ),* $(,)?
@@ -271,6 +273,12 @@ macro_rules! fields {
                 }
             }
         };
+
+        impl ::core::default::Default for $name {
+            fn default() -> Self {
+                $name { $($($field: $crate::config::registry::fields!(@default $type; $($default)?),)*)* }
+            }
+        }
 
         impl $name {
             pub const FIELDS: &'static [$crate::config::registry::Field] = &[$($(
