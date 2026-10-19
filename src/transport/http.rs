@@ -148,8 +148,20 @@ impl ContentType {
     }
 }
 
-fn headers<B>(builder: RequestBuilder<B>, headers: &[(String, String)]) -> RequestBuilder<B> {
-    (headers.iter()).fold(builder, |builder, (name, value)| builder.header(name, value))
+fn configure<B>(
+    builder: RequestBuilder<B>,
+    sent: &[(String, String)],
+    content_type: ContentType,
+    response_timeout: Duration,
+    body_timeout: Option<Duration>,
+) -> RequestBuilder<B> {
+    let builder = (sent.iter()).fold(builder, |builder, (name, value)| builder.header(name, value));
+    let config =
+        builder.header("Content-Type", content_type.mime()).config().timeout_recv_response(Some(response_timeout));
+    match body_timeout {
+        Some(timeout) => config.timeout_recv_body(Some(timeout)).build(),
+        None => config.build(),
+    }
 }
 
 fn classify<T>(error: ureq::Error) -> Reply<T> {
@@ -185,12 +197,17 @@ impl<'a> Call<'a> {
     }
 }
 
-fn finish<T>(
-    call: &Call,
-    result: Result<Response<Body>, ureq::Error>,
-    read: impl FnOnce(Body) -> Result<T, ureq::Error>,
+fn send<T>(
+    method: &'static str,
+    url: &str,
+    stop: &Stop,
+    rejecting: bool,
+    request: impl FnOnce() -> Result<Response<Body>, ureq::Error>,
+    read: impl FnOnce(&Call, u16, Body) -> Result<T, ureq::Error>,
 ) -> Reply<T> {
-    let response = match result {
+    let _cancelling = Cancelling::by(stop);
+    let call = Call::start(method, url);
+    let response = match request() {
         Ok(response) => response,
         Err(error) => {
             call.log(None);
@@ -200,12 +217,12 @@ fn finish<T>(
     let status = response.status().as_u16();
     call.log(Some(status));
     let mut body = response.into_body();
-    if status >= 400 {
+    if rejecting && status >= 400 {
         let body = body.read_to_string().unwrap_or_default();
-        trace!("{} {} rejected with body: {body}", call.method, call.url);
+        trace!("{method} {url} rejected with body: {body}");
         return Reply::Rejected { status, body };
     }
-    match read(body) {
+    match read(&call, status, body) {
         Ok(value) => Reply::Ok(value),
         Err(error) => classify(error),
     }
@@ -240,15 +257,8 @@ pub(crate) fn get(
     read_timeout: Duration,
     stop: &Stop,
 ) -> Reply<String> {
-    let _cancelling = Cancelling::by(stop);
-    let call = Call::start("GET", url);
-    let request = headers(agent.get(url), sent)
-        .header("Content-Type", ContentType::Json.mime())
-        .config()
-        .timeout_recv_response(Some(read_timeout))
-        .timeout_recv_body(Some(read_timeout))
-        .build();
-    finish(&call, request.call(), |body| read_logged(&call, body))
+    let request = configure(agent.get(url), sent, ContentType::Json, read_timeout, Some(read_timeout));
+    send("GET", url, stop, true, || request.call(), |call, _, body| read_logged(call, body))
 }
 
 pub(crate) fn post(
@@ -259,16 +269,9 @@ pub(crate) fn post(
     read_timeout: Duration,
     stop: &Stop,
 ) -> Reply<String> {
-    let _cancelling = Cancelling::by(stop);
-    let call = Call::start("POST", url);
     trace!("POST {url} sends body: {content}");
-    let request = headers(agent.post(url), sent)
-        .header("Content-Type", content_type.mime())
-        .config()
-        .timeout_recv_response(Some(read_timeout))
-        .timeout_recv_body(Some(read_timeout))
-        .build();
-    finish(&call, request.send(content), |body| read_logged(&call, body))
+    let request = configure(agent.post(url), sent, content_type, read_timeout, Some(read_timeout));
+    send("POST", url, stop, true, || request.send(content), |call, _, body| read_logged(call, body))
 }
 
 pub(crate) fn post_stream(
@@ -279,15 +282,10 @@ pub(crate) fn post_stream(
     read_timeout: Duration,
     stop: &Stop,
 ) -> Reply<StreamBody> {
-    let _cancelling = Cancelling::by(stop);
-    let call = Call::start("POST", url);
     trace!("POST {url} sends body: {content}");
-    let request = headers(agent.post(url), sent)
-        .header("Content-Type", ContentType::Json.mime())
-        .config()
-        .timeout_recv_response(Some(read_timeout))
-        .build();
-    finish(&call, request.send(content), |body| Ok(StreamBody { reader: body.into_reader(), stop: stop.clone() }))
+    let request = configure(agent.post(url), sent, ContentType::Json, read_timeout, None);
+    let stream = |_: &Call, _, body: Body| Ok(StreamBody { reader: body.into_reader(), stop: stop.clone() });
+    send("POST", url, stop, true, || request.send(content), stream)
 }
 
 pub(crate) fn post_secret(
@@ -297,29 +295,10 @@ pub(crate) fn post_secret(
     timeout: Duration,
     stop: &Stop,
 ) -> Reply<(u16, String)> {
-    let _cancelling = Cancelling::by(stop);
-    let call = Call::start("POST", url);
-    let request = agent
-        .post(url)
-        .header("Content-Type", content_type.mime())
-        .config()
-        .timeout_recv_response(Some(timeout))
-        .timeout_recv_body(Some(timeout))
-        .build();
-    let response = match request.send(content) {
-        Ok(response) => response,
-        Err(error) => {
-            call.log(None);
-            return classify(error);
-        }
-    };
-    let status = response.status().as_u16();
-    call.log(Some(status));
-    let body = response.into_body().into_with_config().limit(SECRET_BODY_LIMIT).read_to_string();
-    match body {
-        Ok(body) => Reply::Ok((status, body)),
-        Err(error) => classify(error),
-    }
+    let request = configure(agent.post(url), &[], content_type, timeout, Some(timeout));
+    let limited =
+        |_: &Call, status, body: Body| Ok((status, body.into_with_config().limit(SECRET_BODY_LIMIT).read_to_string()?));
+    send("POST", url, stop, false, || request.send(content), limited)
 }
 
 #[cfg(test)]

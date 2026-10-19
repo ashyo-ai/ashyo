@@ -170,7 +170,7 @@ impl<'a> Connection<'a> {
         let adapter = self.adapter();
         let headers = adapter.headers(self)?;
         let backend = &self.config.backend;
-        let request = Request::new(backend, adapter.label(), &url, headers, prompt, move |json: &Value| {
+        let request = Request::new(backend, adapter.key().label(), &url, headers, prompt, move |json: &Value| {
             adapter.parse_error(json)
         });
         Ok(request.decoding(move |event| adapter.decode_event(event)))

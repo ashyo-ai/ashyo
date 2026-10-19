@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 
 use crate::auth::Method as LoginMethod;
 use crate::chat::{self, Chat, Message, ModelReply};
-use crate::config::{Config, EndpointIntent, Protocol, Provider, ProviderEndpoint, request_sampler_value};
+use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderEndpoint, request_sampler_value};
 use crate::context::{
     COLD_START_ESTIMATOR_MARGIN, Estimate, Fit, Method, Overhead, Ratio, Snapshot, hash_context_content,
     sum_tokenized_context_items,
@@ -33,11 +33,14 @@ pub static ADAPTERS: &[&dyn Adapter] = &[
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ProviderKey(&'static str);
+pub struct ProviderKey {
+    name: &'static str,
+    label: &'static str,
+}
 
 impl ProviderKey {
     pub fn parse(name: &str) -> Option<ProviderKey> {
-        ProviderKey::all().find(|key| key.0 == name)
+        ProviderKey::all().find(|key| key.name == name)
     }
 
     pub fn all() -> impl Iterator<Item = ProviderKey> {
@@ -52,23 +55,23 @@ impl ProviderKey {
     }
 
     pub fn label(self) -> &'static str {
-        self.adapter().label()
+        self.label
     }
 
     pub fn name(self) -> &'static str {
-        self.0
+        self.name
     }
 }
 
 impl fmt::Debug for ProviderKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0)
+        f.write_str(self.name)
     }
 }
 
 impl Serialize for ProviderKey {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.0)
+        serializer.serialize_str(self.name)
     }
 }
 
@@ -79,22 +82,48 @@ impl<'de> Deserialize<'de> for ProviderKey {
     }
 }
 
+pub type ServerTokens = fn(&Connection, &str, bool) -> runtime::Result<Option<i64>>;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Wire {
+    pub renamed: &'static [(&'static str, &'static str)],
+    pub skipped: &'static [&'static str],
+}
+
+impl Wire {
+    pub const ALL: Wire = Wire { renamed: &[], skipped: &[] };
+}
+
 pub trait Adapter: Sync {
     fn key(&self) -> ProviderKey;
-
-    fn label(&self) -> &'static str;
 
     fn shipped(&self) -> Provider;
 
     fn connection_fields(&self) -> &'static [&'static str];
 
-    fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState;
+    fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState {
+        let api_key = learned(runtime.api_key(self.key(), account), "Reading the account's API key");
+        CredentialState::Key { present: api_key.flatten().is_some() }
+    }
 
     fn field_options(&self, _field: &str) -> Option<&'static [&'static str]> {
         None
     }
 
-    fn supported_samplers(&self, protocol: Protocol) -> &'static [(&'static str, &'static str)];
+    fn wire(&self, _protocol: Protocol) -> Option<Wire> {
+        None
+    }
+
+    fn supported_samplers(&self, protocol: Protocol) -> Vec<(&'static str, &'static str)> {
+        let Some(wire) = self.wire(protocol) else {
+            return Vec::new();
+        };
+        let name = |key: &'static str| wire.renamed.iter().find(|(from, _)| *from == key).map_or(key, |&(_, to)| to);
+        (Kind::samplers(protocol).fields().iter())
+            .filter(|field| !wire.skipped.contains(&field.key))
+            .map(|field| (field.key, name(field.key)))
+            .collect()
+    }
 
     fn encode_request(&self, snapshot: &Snapshot) -> String;
 
@@ -168,25 +197,34 @@ pub trait Adapter: Sync {
         models.into_iter().find(|entry| entry.id == model)?.context_length
     }
 
-    fn count_content_tokens(&self, _connection: &Connection, _text: &str) -> Option<i64> {
+    fn server_tokens(&self) -> Option<ServerTokens> {
         None
     }
 
-    fn count_item(
-        &self,
-        _connection: &Connection,
-        _inputs: &Inputs,
-        _items: &[Candidate],
-        _index: usize,
-    ) -> Option<i64> {
-        None
+    fn count_content_tokens(&self, connection: &Connection, text: &str) -> Option<i64> {
+        let tokens = self.server_tokens()?;
+        counted(tokens(connection, text, false), &format!("Counting content with {}", self.key().label())).flatten()
     }
 
-    fn count_envelope(&self, _connection: &Connection, _inputs: &Inputs, _item: &Candidate) -> Option<i64> {
-        None
+    fn count_item(&self, connection: &Connection, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
+        self.server_tokens()?;
+        count_instruct_item(connection, inputs, items, index)
     }
 
-    fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)>;
+    fn count_envelope(&self, connection: &Connection, inputs: &Inputs, item: &Candidate) -> Option<i64> {
+        self.server_tokens()?;
+        count_instruct_envelope(connection, inputs, item)
+    }
+
+    fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {
+        let tokens = self.server_tokens()?;
+        let prompt = render_text_completions_prompt(snapshot);
+        if prompt.is_empty() {
+            return None;
+        }
+        let count = counted(tokens(connection, &prompt, true), "Counting the prompt")??;
+        Some((count, Method::TokenCount))
+    }
 
     fn abort_generation(&self, _connection: &Connection) {}
 
@@ -196,7 +234,15 @@ pub trait Adapter: Sync {
         message: &mut Message,
         reasoning_tokens_base: u32,
         snapshot: &Snapshot,
-    ) -> runtime::Result<()>;
+    ) -> runtime::Result<()> {
+        match self.server_tokens() {
+            Some(tokens) => count_reply(message, |text| tokens(connection, text, false)),
+            None => {
+                finalize_from_usage(connection.runtime, message.reply_mut(), reasoning_tokens_base, snapshot);
+                Ok(())
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,11 +263,6 @@ pub fn bearer(key: &str) -> Vec<(String, String)> {
 pub enum CredentialState {
     Key { present: bool },
     Login { logged_in: bool },
-}
-
-fn key_credential_state(key: ProviderKey, runtime: &Runtime, account: &str) -> CredentialState {
-    let api_key = learned(runtime.api_key(key, account), "Reading the account's API key");
-    CredentialState::Key { present: api_key.flatten().is_some() }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,6 +291,17 @@ fn parse_answer(body: &str) -> Value {
         warn!("A backend answer is not JSON, so it taught nothing: {error}");
         Value::Null
     })
+}
+
+fn first_text<'a>(json: &'a Value, paths: &[&[&str]]) -> Option<&'a str> {
+    paths.iter().find_map(|path| {
+        let found = path.iter().try_fold(json, |json, key| value(json, key))?;
+        found.as_str().filter(|text| !text.is_empty())
+    })
+}
+
+fn rows<'a>(body: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    value(body, key).and_then(Value::as_array).into_iter().flatten()
 }
 
 fn request_samplers(inputs: &Inputs) -> Map<String, Value> {

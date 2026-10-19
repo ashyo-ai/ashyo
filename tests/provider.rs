@@ -1224,8 +1224,7 @@ fn the_registry_lists_each_provider_once_with_what_it_needs() {
     assert_eq!(shipped, keys);
     for adapter in ADAPTERS {
         let key = adapter.key();
-        assert_eq!(key.label(), adapter.label());
-        assert!(!adapter.label().trim().is_empty(), "{key:?}");
+        assert!(!key.label().trim().is_empty(), "{key:?}");
         let provider = adapter.shipped();
         assert_eq!(provider.key, key);
         for protocol in [Protocol::TextCompletions, Protocol::ChatCompletions] {
@@ -1372,7 +1371,7 @@ fn codex_connection<'a>(runtime: &'a Runtime, id: &str, backend: u16, issuer: u1
 #[test]
 fn codex_ships_its_endpoints_and_takes_a_login_and_model() {
     let adapter = codex::KEY.adapter();
-    assert_eq!((codex::KEY.name(), adapter.label()), ("openai-codex", "OpenAI Codex"));
+    assert_eq!((codex::KEY.name(), codex::KEY.label()), ("openai-codex", "OpenAI Codex"));
     let config = Config::default();
     let provider = config.provider(codex::KEY);
     assert_eq!(provider.category, ProviderCategory::OauthSubscription);

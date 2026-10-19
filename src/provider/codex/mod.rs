@@ -6,11 +6,10 @@ use log::warn;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, CredentialState, Model, ProviderKey, Recovery, calibrated_overhead, count_chat_prompt,
-    finalize_from_usage, fragments::canonical_fragment, names_overflow, non_empty, parse_answer, place_samplers, value,
+    Adapter, CredentialState, Model, ProviderKey, Recovery, Wire, calibrated_overhead, count_chat_prompt, first_text,
+    fragments::canonical_fragment, names_overflow, non_empty, parse_answer, place_samplers, rows, value,
 };
 use crate::auth::{self, Issuer, Method, Oauth, OauthClient, Tokens};
-use crate::chat::Message;
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory, ProviderEndpoint};
 use crate::context::{Estimate, Method as CountMethod, Overhead, Snapshot};
 use crate::prompt::Role;
@@ -19,7 +18,7 @@ use crate::transport::{self, Event};
 
 pub use stream::decode_event;
 
-pub const KEY: ProviderKey = ProviderKey("openai-codex");
+pub const KEY: ProviderKey = ProviderKey { name: "openai-codex", label: "OpenAI Codex" };
 
 const ISSUER: &str = "auth.openai.com";
 
@@ -27,7 +26,23 @@ pub const SERVED_PROVIDER: &str = "openai";
 
 const ORIGINATOR: &str = "ashyo";
 
-const SAMPLERS: &[(&str, &str)] = &[("reasoning_effort", "reasoning.effort"), ("verbosity", "text.verbosity")];
+const WIRE: Wire = Wire {
+    renamed: &[("reasoning_effort", "reasoning.effort"), ("verbosity", "text.verbosity")],
+    skipped: &[
+        "frequency_penalty",
+        "logit_bias",
+        "max_tokens",
+        "min_p",
+        "presence_penalty",
+        "repetition_penalty",
+        "seed",
+        "stop",
+        "temperature",
+        "top_a",
+        "top_k",
+        "top_p",
+    ],
+};
 
 const OVERFLOW_PHRASES: &[&str] = &["context_length_exceeded", "maximum context length", "context length exceeded"];
 
@@ -99,68 +114,13 @@ pub fn request_headers(tokens: &Tokens, session: &str) -> Vec<(String, String)> 
     .collect()
 }
 
-fn parse_error(json: &Value) -> String {
-    (value(json, "error").and_then(|error| non_empty(error, "message")))
-        .or_else(|| non_empty(json, "message"))
-        .map_or_else(|| json.to_string(), str::to_owned)
-}
-
 fn item(role: &str, kind: &str, text: String) -> Value {
     json!({"type": "message", "role": role, "content": [{"type": kind, "text": text}]})
-}
-
-fn encode_responses_request(snapshot: &Snapshot) -> String {
-    let inputs = &snapshot.inputs;
-    let messages = inputs.build_chat_completions_messages(&snapshot.plan.selected_items());
-    let mut instructions = Vec::new();
-    let mut input = Vec::new();
-    for message in messages {
-        match message.role {
-            Role::System => instructions.push(message.content),
-            Role::User => input.push(item("user", "input_text", message.content)),
-            Role::Assistant => input.push(item("assistant", "output_text", message.content)),
-        }
-    }
-    let mut body = Map::new();
-    body.insert("model".to_owned(), json!(inputs.model));
-    if !instructions.is_empty() {
-        body.insert("instructions".to_owned(), json!(instructions.join("\n\n")));
-    }
-    body.insert("input".to_owned(), Value::Array(input));
-    body.insert("stream".to_owned(), Value::Bool(true));
-    body.insert("store".to_owned(), Value::Bool(false));
-    body.insert("reasoning".to_owned(), Value::Object(Map::new()));
-    place_samplers(&mut body, inputs);
-    body["reasoning"]["summary"] = json!("auto");
-    Value::Object(body).to_string()
-}
-
-pub fn decode_model_list(body: &str) -> Vec<Model> {
-    let body = parse_answer(body);
-    let rows = value(&body, "models").and_then(Value::as_array);
-    let text = |row: &Value, key| non_empty(row, key).map(str::to_owned);
-    let window = |row: &Value, key| value(row, key).and_then(Value::as_i64).filter(|n| *n > 0);
-    (rows.into_iter().flatten())
-        .filter(|row| value(row, "visibility").and_then(Value::as_str) != Some("hide"))
-        .filter_map(|row| {
-            let id = text(row, "slug").or_else(|| text(row, "id"))?;
-            let name = text(row, "display_name").map_or_else(|| id.clone(), |n| n.replace('-', " "));
-            Some(Model {
-                context_length: window(row, "context_window").or_else(|| window(row, "max_context_window")),
-                id,
-                name,
-            })
-        })
-        .collect()
 }
 
 impl Adapter for Codex {
     fn key(&self) -> ProviderKey {
         KEY
-    }
-
-    fn label(&self) -> &'static str {
-        "OpenAI Codex"
     }
 
     fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState {
@@ -192,19 +152,39 @@ impl Adapter for Codex {
         &["model"]
     }
 
-    fn supported_samplers(&self, protocol: Protocol) -> &'static [(&'static str, &'static str)] {
-        match protocol {
-            Protocol::ChatCompletions => SAMPLERS,
-            Protocol::TextCompletions => &[],
-        }
+    fn wire(&self, protocol: Protocol) -> Option<Wire> {
+        (protocol == Protocol::ChatCompletions).then_some(WIRE)
     }
 
     fn encode_request(&self, snapshot: &Snapshot) -> String {
-        encode_responses_request(snapshot)
+        let inputs = &snapshot.inputs;
+        let messages = inputs.build_chat_completions_messages(&snapshot.plan.selected_items());
+        let mut instructions = Vec::new();
+        let mut input = Vec::new();
+        for message in messages {
+            match message.role {
+                Role::System => instructions.push(message.content),
+                Role::User => input.push(item("user", "input_text", message.content)),
+                Role::Assistant => input.push(item("assistant", "output_text", message.content)),
+            }
+        }
+        let mut body = Map::new();
+        body.insert("model".to_owned(), json!(inputs.model));
+        if !instructions.is_empty() {
+            body.insert("instructions".to_owned(), json!(instructions.join("\n\n")));
+        }
+        body.insert("input".to_owned(), Value::Array(input));
+        body.insert("stream".to_owned(), Value::Bool(true));
+        body.insert("store".to_owned(), Value::Bool(false));
+        body.insert("reasoning".to_owned(), Value::Object(Map::new()));
+        place_samplers(&mut body, inputs);
+        body["reasoning"]["summary"] = json!("auto");
+        Value::Object(body).to_string()
     }
 
     fn parse_error(&self, json: &Value) -> String {
-        parse_error(json)
+        let paths: &[&[&str]] = &[&["error", "message"], &["message"]];
+        first_text(json, paths).map_or_else(|| json.to_string(), str::to_owned)
     }
 
     fn headers(&self, connection: &Connection) -> Result<Vec<(String, String)>> {
@@ -232,8 +212,7 @@ impl Adapter for Codex {
     }
 
     fn login(&self, runtime: &Runtime, account: &str, method: Method, notify: &Notify) -> Result<()> {
-        let provider = runtime.config().provider(KEY).clone();
-        let oauth = oauth(runtime, &provider, account);
+        let oauth = oauth(runtime, runtime.config().provider(KEY), account);
         let notice = |text: String| notify.notice(text);
         match method {
             Method::Browser => oauth.browser_login(notify.stop(), &notice, &auth::open_browser)?,
@@ -243,13 +222,11 @@ impl Adapter for Codex {
     }
 
     fn logout(&self, runtime: &Runtime, account: &str) -> Result<()> {
-        let provider = runtime.config().provider(KEY).clone();
-        Ok(oauth(runtime, &provider, account).logout()?)
+        Ok(oauth(runtime, runtime.config().provider(KEY), account).logout()?)
     }
 
     fn revoke(&self, runtime: &Runtime, entry: &Value) -> Result<()> {
-        let provider = runtime.config().provider(KEY).clone();
-        Ok(oauth(runtime, &provider, "").revoke(entry)?)
+        Ok(oauth(runtime, runtime.config().provider(KEY), "").revoke(entry)?)
     }
 
     fn canonicalize_model_name(&self, _runtime: &Runtime, model: &str) -> Option<&'static str> {
@@ -261,21 +238,23 @@ impl Adapter for Codex {
     }
 
     fn decode_model_list(&self, _runtime: &Runtime, body: &str) -> Vec<Model> {
-        decode_model_list(body)
+        let text = |row: &Value, key| non_empty(row, key).map(str::to_owned);
+        let window = |row: &Value, key| value(row, key).and_then(Value::as_i64).filter(|n| *n > 0);
+        rows(&parse_answer(body), "models")
+            .filter(|row| value(row, "visibility").and_then(Value::as_str) != Some("hide"))
+            .filter_map(|row| {
+                let id = text(row, "slug").or_else(|| text(row, "id"))?;
+                let name = text(row, "display_name").map_or_else(|| id.clone(), |n| n.replace('-', " "));
+                Some(Model {
+                    context_length: window(row, "context_window").or_else(|| window(row, "max_context_window")),
+                    id,
+                    name,
+                })
+            })
+            .collect()
     }
 
     fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, CountMethod)> {
         count_chat_prompt(connection, snapshot, &[SERVED_PROVIDER.to_owned()])
-    }
-
-    fn finalize(
-        &self,
-        connection: &Connection,
-        message: &mut Message,
-        reasoning_tokens_base: u32,
-        snapshot: &Snapshot,
-    ) -> Result<()> {
-        finalize_from_usage(connection.runtime, message.reply_mut(), reasoning_tokens_base, snapshot);
-        Ok(())
     }
 }

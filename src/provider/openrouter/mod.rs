@@ -5,20 +5,19 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, CredentialState, Model, ModelProvider, ProviderKey, Recovery, calibrated_overhead, chat_messages,
-    count_chat_prompt, endpoint, finalize_from_usage, key_credential_state, maybe_parse, non_empty, parse_answer,
-    place_samplers, value,
+    Adapter, Model, ModelProvider, ProviderKey, Recovery, Wire, calibrated_overhead, chat_messages, count_chat_prompt,
+    endpoint, maybe_parse, non_empty, parse_answer, place_samplers, rows, value,
 };
-use crate::chat::{Chat, Message, Result};
+use crate::chat::{Chat, Result};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderCategory};
 use crate::context::{Estimate, Method, Overhead, Snapshot};
 use crate::prompt::Inputs;
-use crate::runtime::{self, Connection, Runtime};
+use crate::runtime::{Connection, Runtime};
 use crate::transport::Error;
 
 pub use models::{ModelSlugs, canonicalize_model_name};
 
-pub const KEY: ProviderKey = ProviderKey("openrouter");
+pub const KEY: ProviderKey = ProviderKey { name: "openrouter", label: "OpenRouter" };
 
 const PSEUDO_MODELS: &[&str] = &["openrouter/auto", "openrouter/free"];
 
@@ -27,22 +26,7 @@ pub const MODEL_QUANTIZATIONS: &[&str] =
 
 const FIELDS: &[&str] = &["model", "model_providers", "model_quantizations", "allow_fallback_providers"];
 
-const SAMPLERS: &[(&str, &str)] = &[
-    ("frequency_penalty", "frequency_penalty"),
-    ("logit_bias", "logit_bias"),
-    ("max_tokens", "max_tokens"),
-    ("min_p", "min_p"),
-    ("presence_penalty", "presence_penalty"),
-    ("reasoning_effort", "reasoning.effort"),
-    ("repetition_penalty", "repetition_penalty"),
-    ("seed", "seed"),
-    ("stop", "stop"),
-    ("temperature", "temperature"),
-    ("top_a", "top_a"),
-    ("top_k", "top_k"),
-    ("top_p", "top_p"),
-    ("verbosity", "verbosity"),
-];
+const WIRE: Wire = Wire { renamed: &[("reasoning_effort", "reasoning.effort")], skipped: &[] };
 
 #[derive(Default)]
 struct Learned {
@@ -51,76 +35,13 @@ struct Learned {
 
 pub struct Openrouter;
 
-fn parse_error(json: &Value) -> String {
-    let error = value(json, "error");
-    if let Some(Value::String(error)) = error {
-        return error.clone();
-    }
-    let message = error.and_then(|error| non_empty(error, "message"));
-    let raw = error.and_then(|error| value(error, "metadata")).and_then(|metadata| non_empty(metadata, "raw"));
-    let with_message = |text: &str| match message {
-        Some(message) => format!("{message}\n{text}"),
-        None => text.to_owned(),
-    };
-    match (raw, message) {
-        (Some(raw), _) if raw.starts_with('{') => {
-            let inner = maybe_parse(raw);
-            match (message, value(&inner, "error")) {
-                (Some(_), Some(Value::String(inner))) => with_message(inner),
-                _ => with_message(raw),
-            }
-        }
-        (Some(raw), _) => with_message(raw),
-        (None, Some(message)) => message.to_owned(),
-        (None, None) => String::new(),
-    }
-}
-
-fn encode_chat_request(snapshot: &Snapshot) -> String {
-    let inputs = &snapshot.inputs;
-    let mut body = Map::new();
-    body.insert("stream".to_owned(), Value::Bool(true));
-    body.insert("model".to_owned(), json!(inputs.model));
-    place_samplers(&mut body, inputs);
-    if let Some(reasoning) = body.get_mut("reasoning")
-        && reasoning["effort"] == "none"
-    {
-        *reasoning = json!({"enabled": false});
-    }
-    if !inputs.routing.is_empty() {
-        body.insert("provider".to_owned(), Value::Object(inputs.routing.clone()));
-    }
-    body.insert("plugins".to_owned(), json!([{"id": "context-compression", "enabled": false}]));
-    body.insert("messages".to_owned(), chat_messages(snapshot));
-    Value::Object(body).to_string()
-}
-
-fn assemble_routing(chat: &Chat, config: &Config) -> Result<Map<String, Value>> {
-    let setting = |key| -> Result<Value> { Ok(chat.setting(config, Kind::Connection, key)?.value) };
-    let listed = |value: &Value| value.as_array().is_some_and(|items| !items.is_empty());
-    let mut routing = Map::new();
-    let providers = setting("model_providers")?;
-    if listed(&providers) {
-        routing.insert("only".to_owned(), providers);
-    }
-    if setting("allow_fallback_providers")?.as_bool() != Some(true) {
-        routing.insert("allow_fallbacks".to_owned(), Value::Bool(false));
-    }
-    let quantizations = setting("model_quantizations")?;
-    if listed(&quantizations) {
-        routing.insert("quantizations".to_owned(), quantizations);
-    }
-    Ok(routing)
-}
-
 fn unresolvable_alias(id: &str, slug: Option<&str>) -> bool {
     id.starts_with('~') && slug.is_none_or(|slug| slug.is_empty() || slug == id)
 }
 
 pub fn decode_model_list(body: &str, slugs: &mut ModelSlugs) -> Vec<Model> {
-    let body = parse_answer(body);
     let mut models = Vec::new();
-    for item in value(&body, "data").and_then(Value::as_array).into_iter().flatten() {
+    for item in rows(&parse_answer(body), "data") {
         let Some(id) = non_empty(item, "id") else {
             continue;
         };
@@ -144,19 +65,6 @@ pub fn decode_model_list(body: &str, slugs: &mut ModelSlugs) -> Vec<Model> {
     models
 }
 
-pub fn decode_model_provider_list(body: &str) -> Vec<ModelProvider> {
-    let body = parse_answer(body);
-    value(&body, "data")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            let slug = non_empty(item, "slug")?;
-            Some(ModelProvider { id: slug.to_owned(), name: non_empty(item, "name").unwrap_or(slug).to_owned() })
-        })
-        .collect()
-}
-
 fn envelope_candidate_providers(inputs: &Inputs, names: &HashMap<String, String>) -> Vec<String> {
     let only = inputs.routing.get("only").and_then(Value::as_array);
     only.into_iter()
@@ -178,14 +86,6 @@ fn recoverable_overflow(error: &Error, snapshot: &Snapshot) -> bool {
 impl Adapter for Openrouter {
     fn key(&self) -> ProviderKey {
         KEY
-    }
-
-    fn label(&self) -> &'static str {
-        "OpenRouter"
-    }
-
-    fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState {
-        key_credential_state(KEY, runtime, account)
     }
 
     fn shipped(&self) -> Provider {
@@ -212,23 +112,70 @@ impl Adapter for Openrouter {
         (field == "model_quantizations").then_some(MODEL_QUANTIZATIONS)
     }
 
-    fn supported_samplers(&self, protocol: Protocol) -> &'static [(&'static str, &'static str)] {
-        match protocol {
-            Protocol::ChatCompletions => SAMPLERS,
-            Protocol::TextCompletions => &[],
-        }
+    fn wire(&self, protocol: Protocol) -> Option<Wire> {
+        (protocol == Protocol::ChatCompletions).then_some(WIRE)
     }
 
     fn encode_request(&self, snapshot: &Snapshot) -> String {
-        encode_chat_request(snapshot)
+        let inputs = &snapshot.inputs;
+        let mut body = Map::new();
+        body.insert("stream".to_owned(), Value::Bool(true));
+        body.insert("model".to_owned(), json!(inputs.model));
+        place_samplers(&mut body, inputs);
+        if let Some(reasoning) = body.get_mut("reasoning")
+            && reasoning["effort"] == "none"
+        {
+            *reasoning = json!({"enabled": false});
+        }
+        if !inputs.routing.is_empty() {
+            body.insert("provider".to_owned(), Value::Object(inputs.routing.clone()));
+        }
+        body.insert("plugins".to_owned(), json!([{"id": "context-compression", "enabled": false}]));
+        body.insert("messages".to_owned(), chat_messages(snapshot));
+        Value::Object(body).to_string()
     }
 
     fn parse_error(&self, json: &Value) -> String {
-        parse_error(json)
+        let error = value(json, "error");
+        if let Some(Value::String(error)) = error {
+            return error.clone();
+        }
+        let message = error.and_then(|error| non_empty(error, "message"));
+        let raw = error.and_then(|error| value(error, "metadata")).and_then(|metadata| non_empty(metadata, "raw"));
+        let with_message = |text: &str| match message {
+            Some(message) => format!("{message}\n{text}"),
+            None => text.to_owned(),
+        };
+        match (raw, message) {
+            (Some(raw), _) if raw.starts_with('{') => {
+                let inner = maybe_parse(raw);
+                match (message, value(&inner, "error")) {
+                    (Some(_), Some(Value::String(inner))) => with_message(inner),
+                    _ => with_message(raw),
+                }
+            }
+            (Some(raw), _) => with_message(raw),
+            (None, Some(message)) => message.to_owned(),
+            (None, None) => String::new(),
+        }
     }
 
     fn assemble_routing(&self, chat: &Chat, config: &Config) -> Result<Map<String, Value>> {
-        assemble_routing(chat, config)
+        let setting = |key| -> Result<Value> { Ok(chat.setting(config, Kind::Connection, key)?.value) };
+        let listed = |value: &Value| value.as_array().is_some_and(|items| !items.is_empty());
+        let mut routing = Map::new();
+        let providers = setting("model_providers")?;
+        if listed(&providers) {
+            routing.insert("only".to_owned(), providers);
+        }
+        if setting("allow_fallback_providers")?.as_bool() != Some(true) {
+            routing.insert("allow_fallbacks".to_owned(), Value::Bool(false));
+        }
+        let quantizations = setting("model_quantizations")?;
+        if listed(&quantizations) {
+            routing.insert("quantizations".to_owned(), quantizations);
+        }
+        Ok(routing)
     }
 
     fn recover(&self, _connection: &Connection, error: &Error, snapshot: &Snapshot) -> Recovery {
@@ -251,22 +198,16 @@ impl Adapter for Openrouter {
     }
 
     fn decode_model_provider_list(&self, body: &str) -> Vec<ModelProvider> {
-        decode_model_provider_list(body)
+        rows(&parse_answer(body), "data")
+            .filter_map(|item| {
+                let slug = non_empty(item, "slug")?;
+                Some(ModelProvider { id: slug.to_owned(), name: non_empty(item, "name").unwrap_or(slug).to_owned() })
+            })
+            .collect()
     }
 
     fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {
         let providers = served_providers(connection.runtime, snapshot);
         count_chat_prompt(connection, snapshot, &providers)
-    }
-
-    fn finalize(
-        &self,
-        connection: &Connection,
-        message: &mut Message,
-        reasoning_tokens_base: u32,
-        snapshot: &Snapshot,
-    ) -> runtime::Result<()> {
-        finalize_from_usage(connection.runtime, message.reply_mut(), reasoning_tokens_base, snapshot);
-        Ok(())
     }
 }

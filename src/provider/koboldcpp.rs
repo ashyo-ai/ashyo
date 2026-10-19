@@ -4,105 +4,45 @@ use log::warn;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, CredentialState, ProviderKey, count_instruct_envelope, count_instruct_item, count_reply, endpoint,
-    key_credential_state, non_empty, parse_answer, render_text_completions_prompt, request_samplers, value,
+    Adapter, ProviderKey, ServerTokens, Wire, endpoint, first_text, non_empty, parse_answer,
+    render_text_completions_prompt, request_samplers, value,
 };
-use crate::chat::Message;
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
-use crate::context::{COLD_START_ESTIMATOR_MARGIN, Method, Snapshot};
-use crate::prompt::{Candidate, Inputs};
+use crate::context::{COLD_START_ESTIMATOR_MARGIN, Snapshot};
 use crate::report::Chain;
-use crate::runtime::{Connection, Result, Runtime, counted, learned};
+use crate::runtime::{Connection, Result, counted, learned};
 
-pub const KEY: ProviderKey = ProviderKey("koboldcpp");
+pub const KEY: ProviderKey = ProviderKey { name: "koboldcpp", label: "KoboldCPP" };
 
 const MODEL_PREFIX: &str = "koboldcpp/";
 
-const SAMPLERS: &[(&str, &str)] = &[
-    ("adaptive_decay", "adaptive_decay"),
-    ("adaptive_target", "adaptive_target"),
-    ("ban_eos_token", "ban_eos_token"),
-    ("banned_tokens", "banned_tokens"),
-    ("dry_allowed_length", "dry_allowed_length"),
-    ("dry_base", "dry_base"),
-    ("dry_multiplier", "dry_multiplier"),
-    ("dry_penalty_last_n", "dry_penalty_last_n"),
-    ("dry_sequence_breakers", "dry_sequence_breakers"),
+const RENAMED: &[(&str, &str)] = &[
     ("dynamic_temperature_exponent", "dynatemp_exponent"),
     ("dynamic_temperature_range", "dynatemp_range"),
-    ("grammar_retain_state", "grammar_retain_state"),
     ("grammar_string", "grammar"),
     ("ignore_eos_token", "bypass_eos"),
-    ("logit_bias", "logit_bias"),
     ("max_tokens", "max_length"),
-    ("min_p", "min_p"),
-    ("mirostat_eta", "mirostat_eta"),
     ("mirostat_mode", "mirostat"),
-    ("mirostat_tau", "mirostat_tau"),
-    ("presence_penalty", "presence_penalty"),
-    ("render_special", "render_special"),
     ("repetition_penalty", "rep_pen"),
     ("repetition_penalty_range", "rep_pen_range"),
     ("repetition_penalty_slope", "rep_pen_slope"),
-    ("sampler_order", "sampler_order"),
     ("seed", "sampler_seed"),
-    ("smoothing_curve", "smoothing_curve"),
-    ("smoothing_factor", "smoothing_factor"),
     ("stop", "stop_sequence"),
-    ("temperature", "temperature"),
-    ("tfs", "tfs"),
-    ("top_a", "top_a"),
-    ("top_k", "top_k"),
     ("top_n_sigma", "nsigma"),
-    ("top_p", "top_p"),
-    ("trim_stop", "trim_stop"),
     ("typical_p", "typical"),
-    ("xtc_probability", "xtc_probability"),
-    ("xtc_threshold", "xtc_threshold"),
 ];
 
 pub struct Koboldcpp;
 
-fn parse_error(json: &Value) -> String {
-    let detail = value(json, "detail");
-    let message = detail
-        .and_then(|detail| value(detail, "msg"))
-        .or_else(|| value(json, "msg"))
-        .or_else(|| value(json, "message"))
-        .or_else(|| value(json, "error"));
-    match (message.and_then(Value::as_str), detail) {
-        (Some(message), _) if !message.is_empty() => message.to_owned(),
-        (_, Some(Value::String(detail))) => detail.clone(),
-        _ => "KoboldCPP returned an error.".to_owned(),
-    }
-}
-
-fn encode_text_request(snapshot: &Snapshot) -> String {
-    let mut body: Map<String, Value> = request_samplers(&snapshot.inputs);
-    body.insert("prompt".to_owned(), Value::String(render_text_completions_prompt(snapshot)));
-    Value::Object(body).to_string()
-}
-
-fn encode_token_count(prompt: &str) -> String {
-    json!({"prompt": prompt}).to_string()
-}
-
 fn decode_count(body: &str) -> Option<i64> {
     value(&parse_answer(body), "value").and_then(Value::as_i64)
-}
-
-fn decode_current_model(body: &str) -> Option<String> {
-    let body = parse_answer(body);
-    let model = non_empty(&body, "result").unwrap_or_default();
-    let model = model.strip_prefix(MODEL_PREFIX).unwrap_or(model);
-    (!model.is_empty()).then(|| model.to_owned())
 }
 
 fn token_count(connection: &Connection, text: &str) -> Result<Option<i64>> {
     let Some(url) = connection.url(EndpointIntent::TokenCount)? else {
         return Ok(None);
     };
-    let body = connection.http_post(&url, &encode_token_count(text), "Token count failed.")?;
+    let body = connection.http_post(&url, &json!({"prompt": text}).to_string(), "Token count failed.")?;
     Ok(decode_count(&body))
 }
 
@@ -122,14 +62,6 @@ fn count_offset(connection: &Connection, url: &str) -> Result<Option<i64>> {
 impl Adapter for Koboldcpp {
     fn key(&self) -> ProviderKey {
         KEY
-    }
-
-    fn label(&self) -> &'static str {
-        "KoboldCPP"
-    }
-
-    fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState {
-        key_credential_state(KEY, runtime, account)
     }
 
     fn shipped(&self) -> Provider {
@@ -154,19 +86,19 @@ impl Adapter for Koboldcpp {
         &["address", "port"]
     }
 
-    fn supported_samplers(&self, protocol: Protocol) -> &'static [(&'static str, &'static str)] {
-        match protocol {
-            Protocol::TextCompletions => SAMPLERS,
-            Protocol::ChatCompletions => &[],
-        }
+    fn wire(&self, protocol: Protocol) -> Option<Wire> {
+        (protocol == Protocol::TextCompletions).then_some(Wire { renamed: RENAMED, skipped: &[] })
     }
 
     fn encode_request(&self, snapshot: &Snapshot) -> String {
-        encode_text_request(snapshot)
+        let mut body: Map<String, Value> = request_samplers(&snapshot.inputs);
+        body.insert("prompt".to_owned(), Value::String(render_text_completions_prompt(snapshot)));
+        Value::Object(body).to_string()
     }
 
     fn parse_error(&self, json: &Value) -> String {
-        parse_error(json)
+        let paths: &[&[&str]] = &[&["detail", "msg"], &["msg"], &["message"], &["error"], &["detail"]];
+        first_text(json, paths).map_or_else(|| "KoboldCPP returned an error.".to_owned(), str::to_owned)
     }
 
     fn estimator_margin(&self, protocol: Protocol) -> i64 {
@@ -180,14 +112,20 @@ impl Adapter for Koboldcpp {
         let Some(url) = connection.url(EndpointIntent::CurrentModel)? else {
             return Ok(None);
         };
-        let body = connection.http_get(&url, "Model detection failed.")?;
-        Ok(decode_current_model(&body))
+        let body = parse_answer(&connection.http_get(&url, "Model detection failed.")?);
+        let model = non_empty(&body, "result").unwrap_or_default();
+        let model = model.strip_prefix(MODEL_PREFIX).unwrap_or(model);
+        Ok((!model.is_empty()).then(|| model.to_owned()))
     }
 
     fn max_context_size(&self, connection: &Connection) -> Option<i64> {
         let url = connection.url(EndpointIntent::MaxContext).ok()??;
         let body = connection.http_get(&url, "Context window detection failed.");
         decode_count(&learned(body, "Fetching the context size")?)
+    }
+
+    fn server_tokens(&self) -> Option<ServerTokens> {
+        Some(|connection, text, _| token_count(connection, text))
     }
 
     fn count_content_tokens(&self, connection: &Connection, text: &str) -> Option<i64> {
@@ -206,38 +144,11 @@ impl Adapter for Koboldcpp {
         counted(count(), "Counting content with KoboldCPP").flatten()
     }
 
-    fn count_item(&self, connection: &Connection, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
-        count_instruct_item(connection, inputs, items, index)
-    }
-
-    fn count_envelope(&self, connection: &Connection, inputs: &Inputs, item: &Candidate) -> Option<i64> {
-        count_instruct_envelope(connection, inputs, item)
-    }
-
-    fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        let prompt = render_text_completions_prompt(snapshot);
-        if prompt.is_empty() {
-            return None;
-        }
-        let count = counted(token_count(connection, &prompt), "Counting the prompt")??;
-        Some((count, Method::TokenCount))
-    }
-
     fn abort_generation(&self, connection: &Connection) {
         if let Ok(Some(url)) = connection.url(EndpointIntent::Abort)
             && let Err(error) = connection.http_post(&url, "{}", "Abort failed.")
         {
             warn!("Asking KoboldCPP to abort failed: {}", Chain(&error));
         }
-    }
-
-    fn finalize(
-        &self,
-        connection: &Connection,
-        message: &mut Message,
-        _reasoning_tokens_base: u32,
-        _snapshot: &Snapshot,
-    ) -> Result<()> {
-        count_reply(message, |text| token_count(connection, text))
     }
 }

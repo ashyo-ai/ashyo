@@ -1,19 +1,14 @@
 use serde_json::{Value, json};
 
 use super::openai_compatible::OpenaiCompatible;
-use super::{
-    Adapter, CredentialState, Model, ProviderKey, Recovery, count_instruct_envelope, count_instruct_item, count_reply,
-    endpoint, key_credential_state, parse_answer, render_text_completions_prompt, value,
-};
+use super::{Adapter, Model, ProviderKey, Recovery, ServerTokens, Wire, endpoint, parse_answer, value};
 use crate::auth::form;
-use crate::chat::Message;
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
-use crate::context::{Method, Snapshot};
-use crate::prompt::{Candidate, Inputs};
-use crate::runtime::{Connection, Result, Runtime, counted, learned};
+use crate::context::Snapshot;
+use crate::runtime::{Connection, Result, Runtime, learned};
 use crate::transport::Error;
 
-pub const KEY: ProviderKey = ProviderKey("llamacpp");
+pub const KEY: ProviderKey = ProviderKey { name: "llamacpp", label: "llama.cpp" };
 
 const FIELDS: &[&str] = &["address", "port", "model", "extra_request_fields"];
 
@@ -43,10 +38,6 @@ impl Adapter for Llamacpp {
         KEY
     }
 
-    fn label(&self) -> &'static str {
-        "llama.cpp"
-    }
-
     fn shipped(&self) -> Provider {
         use EndpointIntent::*;
         Provider {
@@ -68,14 +59,10 @@ impl Adapter for Llamacpp {
         FIELDS
     }
 
-    fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState {
-        key_credential_state(KEY, runtime, account)
-    }
-
-    fn supported_samplers(&self, protocol: Protocol) -> &'static [(&'static str, &'static str)] {
+    fn wire(&self, protocol: Protocol) -> Option<Wire> {
         match protocol {
-            Protocol::TextCompletions => OpenaiCompatible.supported_samplers(protocol),
-            Protocol::ChatCompletions => &[],
+            Protocol::TextCompletions => OpenaiCompatible.wire(protocol),
+            Protocol::ChatCompletions => None,
         }
     }
 
@@ -128,34 +115,7 @@ impl Adapter for Llamacpp {
         decode_context_size(&learned(body, "Fetching the context size")?)
     }
 
-    fn count_content_tokens(&self, connection: &Connection, text: &str) -> Option<i64> {
-        counted(tokenize(connection, text, false), "Counting content with llama.cpp").flatten()
-    }
-
-    fn count_item(&self, connection: &Connection, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
-        count_instruct_item(connection, inputs, items, index)
-    }
-
-    fn count_envelope(&self, connection: &Connection, inputs: &Inputs, item: &Candidate) -> Option<i64> {
-        count_instruct_envelope(connection, inputs, item)
-    }
-
-    fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        let prompt = render_text_completions_prompt(snapshot);
-        if prompt.is_empty() {
-            return None;
-        }
-        let count = counted(tokenize(connection, &prompt, true), "Counting the prompt")??;
-        Some((count, Method::TokenCount))
-    }
-
-    fn finalize(
-        &self,
-        connection: &Connection,
-        message: &mut Message,
-        _reasoning_tokens_base: u32,
-        _snapshot: &Snapshot,
-    ) -> Result<()> {
-        count_reply(message, |text| tokenize(connection, text, false))
+    fn server_tokens(&self) -> Option<ServerTokens> {
+        Some(tokenize)
     }
 }

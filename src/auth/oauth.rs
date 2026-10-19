@@ -222,17 +222,14 @@ struct DeviceCode {
 }
 
 impl Oauth<'_> {
-    fn post(
-        &self,
-        call: &str,
-        url: &str,
-        body: (ContentType, &str),
-        timeout: Duration,
-        stop: &Stop,
-    ) -> Result<(u16, String)> {
-        self.http.post(url, body, timeout, stop).map_err(|error| {
+    fn post(&self, call: &str, url: &str, body: (ContentType, &str), timeout: Duration, stop: &Stop) -> Result<String> {
+        let (status, answer) = self.http.post(url, body, timeout, stop).map_err(|error| {
             if stop.stopped() { Error::Cancelled } else { Error::Oauth(format!("{call} failed at {url}: {error}")) }
-        })
+        })?;
+        if !is_success(status) {
+            return Err(failure(call, url, status));
+        }
+        Ok(answer)
     }
 
     fn decode(&self, call: &str, body: &str, previous: Option<&Tokens>) -> Result<Tokens> {
@@ -314,10 +311,7 @@ impl Oauth<'_> {
             ("client_id", self.client.client_id),
         ]);
         let refreshed = (self.post(call, url, (ContentType::Form, &body), self.client.refresh_timeout, &Stop::never()))
-            .and_then(|(status, body)| match is_success(status) {
-                true => self.decode(call, &body, Some(old)),
-                false => Err(failure(call, url, status)),
-            });
+            .and_then(|answer| self.decode(call, &answer, Some(old)));
         match refreshed {
             Err(error) if old.account_id.is_empty() => Err(Error::Oauth(format!(
                 "The login carries no account id, and refreshing it produced none; log in \
@@ -337,11 +331,7 @@ impl Oauth<'_> {
             ("client_id", self.client.client_id),
             ("code_verifier", verifier),
         ]);
-        let body = (ContentType::Form, body.as_str());
-        let (status, answer) = self.post(call, url, body, self.client.request_timeout, stop)?;
-        if !is_success(status) {
-            return Err(failure(call, url, status));
-        }
+        let answer = self.post(call, url, (ContentType::Form, &body), self.client.request_timeout, stop)?;
         self.decode(call, &answer, None)
     }
 
@@ -394,11 +384,7 @@ impl Oauth<'_> {
         let call = "The device code request";
         let url = &self.issuer.device_user_code;
         let body = json!({"client_id": self.client.client_id}).to_string();
-        let body = (ContentType::Json, body.as_str());
-        let (status, answer) = self.post(call, url, body, self.client.request_timeout, stop)?;
-        if !is_success(status) {
-            return Err(failure(call, url, status));
-        }
+        let answer = self.post(call, url, (ContentType::Json, &body), self.client.request_timeout, stop)?;
         let malformed = |reason: &str| Error::Oauth(format!("{call} failed at {url}: {reason}."));
         let payload: Value =
             serde_json::from_str(&answer).map_err(|error| malformed(&format!("the answer is not JSON: {error}")))?;
@@ -490,11 +476,7 @@ impl Oauth<'_> {
         let call = "Revoking the token";
         let url = &self.issuer.revoke;
         let body = form(&[("token", &tokens.refresh_token), ("client_id", self.client.client_id)]);
-        let body = (ContentType::Form, body.as_str());
-        let (status, _) = self.post(call, url, body, self.client.revoke_timeout, &Stop::never())?;
-        if !is_success(status) {
-            return Err(failure(call, url, status));
-        }
+        self.post(call, url, (ContentType::Form, &body), self.client.revoke_timeout, &Stop::never())?;
         Ok(())
     }
 
