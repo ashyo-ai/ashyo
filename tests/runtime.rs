@@ -677,7 +677,7 @@ fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
     assert_eq!(change.removed, Some(said.id), "a message sent as the character alone counts as greetings");
 }
 
-const STALE_RECORD: &str = r#"{"kind":"context_record","version":0,"items":[]}"#;
+const STALE_RECORD: &str = r#"{"version":0,"items":[]}"#;
 
 fn connect(runtime: &Runtime, id: &str) {
     let patch = settings_patch!(connection_provider: Some(Some(koboldcpp::KEY)));

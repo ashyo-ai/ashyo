@@ -1,11 +1,9 @@
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{self, Chat};
-use ashyo::config::{Config, Kind, PromptPostProcessing, Protocol};
+use ashyo::config::{Config, InstructTemplate, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{Collector, RequestType};
-use ashyo::prompt::{
-    Candidate, CandidateKind, ChatMessage, Inputs, InstructValues, Placement, Role, apply_context_formatting,
-};
+use ashyo::prompt::{Candidate, CandidateKind, ChatMessage, Inputs, Placement, Role, apply_context_formatting};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
@@ -307,9 +305,8 @@ fn separators_precede_each_example_block_and_the_chat() {
     assert_eq!(render(&chat, &config, false), expected);
 }
 
-fn instruct_values(config: &Config, name: &str) -> InstructValues {
-    let template = config.instruct_templates.iter().find(|template| template.name == name).unwrap();
-    template.into()
+fn instruct_template(config: &Config, name: &str) -> InstructTemplate {
+    config.instruct_templates.iter().find(|template| template.name == name).unwrap().clone()
 }
 
 #[test]
@@ -334,7 +331,7 @@ fn freezing_takes_the_selected_templates_and_participants() {
     assert_eq!(inputs.provider, koboldcpp::KEY);
     assert_eq!(inputs.model, None);
     assert_eq!(inputs.protocol, Protocol::TextCompletions);
-    assert_eq!(inputs.instruct, Some(instruct_values(&config, "Alpaca")));
+    assert_eq!(inputs.instruct, Some(instruct_template(&config, "Alpaca")));
     assert_eq!(inputs.rows, chat.context_template(&config).unwrap().rows);
     assert_eq!(inputs.example_separator, "***");
     assert_eq!(inputs.chat_start, "---");

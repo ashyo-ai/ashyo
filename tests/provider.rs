@@ -465,8 +465,7 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
     assert_eq!(inputs["routing"], json!({"only": ["chutes"], "allow_fallbacks": false, "quantizations": ["fp8"]}));
     let itemization = runtime.read_message_itemization(&id, message).unwrap();
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
-    let routing: Map<String, Value> = itemization.prompt.unwrap().snapshot.inputs.routing.into_iter().collect();
-    assert_eq!(Value::Object(routing), inputs["routing"]);
+    assert_eq!(Value::Object(itemization.prompt.unwrap().snapshot.inputs.routing), inputs["routing"]);
     assert_eq!(
         routing_pairs(&encode(&runtime, &id)),
         [pair("only", json!(["novita", "deepinfra"])), pair("quantizations", json!(["fp8"])),]

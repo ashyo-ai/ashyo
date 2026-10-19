@@ -1,165 +1,29 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::chat::{Chat, ItemRow, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
-use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
-use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, OutletFeed, Placement, Role};
+use crate::config::{Protocol, ProviderKey};
+use crate::prompt::{Candidate, CandidateKind, Inputs};
 
 use super::{
-    Budget, Estimate, EvictionRun, EvictionStrategy, LoreReport, Plan, Provenance, RejectionKind, RequestType,
-    Snapshot, TimedEffects,
+    Budget, Estimate, EvictionRun, EvictionStrategy, LoreReport, Plan, RejectionKind, RequestType, Snapshot,
+    TimedEffects,
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum RecordKind {
-    ContextRecord,
-    SerializationInputs,
-}
 
 #[derive(Serialize, Deserialize)]
 struct ItemEntry {
-    kind: CandidateKind,
-    role: Role,
-    #[serde(default, skip_serializing_if = "Placement::is_top")]
-    placement: Placement,
-    source_id: Option<String>,
-    parent_id: Option<String>,
-    participant: Option<String>,
-    priority: i32,
     content_hash: String,
-    provenance: Provenance,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    lore: Option<Lore>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    outlets: Vec<OutletFeed>,
-    estimate: Estimate,
+    #[serde(flatten)]
+    item: Candidate,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     rewritten: bool,
 }
 
-impl ItemEntry {
-    fn of(item: &Candidate, content_hash: String, rewritten: bool) -> ItemEntry {
-        ItemEntry {
-            kind: item.kind,
-            role: item.role,
-            placement: item.placement,
-            source_id: item.source_id.clone(),
-            parent_id: item.parent_id.clone(),
-            participant: item.participant.clone(),
-            priority: item.priority,
-            content_hash,
-            provenance: item.provenance.clone(),
-            lore: item.lore.clone(),
-            outlets: item.outlets.clone(),
-            estimate: item.estimate,
-            rewritten,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct RecordRow {
-    section: ContextSection,
-    prefix: String,
-    enabled: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-struct SerializationInputs {
-    kind: RecordKind,
-    version: u64,
-    protocol: Protocol,
-    provider_key: ProviderKey,
-    model: Option<String>,
-    instruct_template_name: Option<String>,
-    persona_name: String,
-    character_name: String,
-    example_separator: String,
-    chat_start: String,
-    squash_system_messages: bool,
-    prompt_post_processing: PromptPostProcessing,
-    context_rows: Vec<RecordRow>,
-    samplers: Map<String, Value>,
-    routing: Map<String, Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    base_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
-    extra_fields: Map<String, Value>,
-    instruct_values: Map<String, Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    prefix_outlets: Vec<(usize, Vec<OutletFeed>)>,
-}
-
-impl SerializationInputs {
-    fn of(inputs: &Inputs) -> SerializationInputs {
-        let instruct_values = match &inputs.instruct {
-            Some(values) => match serde_json::to_value(values) {
-                Ok(Value::Object(values)) => values,
-                _ => unreachable!("instruct values encode as an object"),
-            },
-            None => Map::new(),
-        };
-        SerializationInputs {
-            kind: RecordKind::SerializationInputs,
-            version: RECORD_VERSION,
-            protocol: inputs.protocol,
-            provider_key: inputs.provider,
-            model: inputs.model.clone(),
-            instruct_template_name: inputs.instruct_template.clone(),
-            persona_name: inputs.persona.clone(),
-            character_name: inputs.character.clone(),
-            example_separator: inputs.example_separator.clone(),
-            chat_start: inputs.chat_start.clone(),
-            squash_system_messages: inputs.squash_system_messages,
-            prompt_post_processing: inputs.prompt_post_processing,
-            context_rows: (inputs.rows.iter())
-                .map(|row| RecordRow { section: row.section, prefix: row.prefix.clone(), enabled: row.enabled })
-                .collect(),
-            samplers: inputs.samplers.iter().cloned().collect(),
-            routing: inputs.routing.iter().cloned().collect(),
-            base_url: inputs.base_url.clone(),
-            extra_fields: inputs.extra_fields.iter().cloned().collect(),
-            instruct_values,
-            prefix_outlets: inputs.prefix_outlets.clone(),
-        }
-    }
-
-    fn into_inputs(self) -> Option<Inputs> {
-        let instruct = match self.instruct_values.is_empty() {
-            true => None,
-            false => Some(serde_json::from_value::<InstructValues>(Value::Object(self.instruct_values)).ok()?),
-        };
-        Some(Inputs {
-            provider: self.provider_key,
-            model: self.model,
-            protocol: self.protocol,
-            samplers: self.samplers.into_iter().collect(),
-            routing: self.routing.into_iter().collect(),
-            base_url: self.base_url,
-            extra_fields: self.extra_fields.into_iter().collect(),
-            instruct_template: self.instruct_template_name,
-            instruct,
-            rows: (self.context_rows.into_iter())
-                .map(|row| ContextRow { section: row.section, prefix: row.prefix, enabled: row.enabled })
-                .collect(),
-            example_separator: self.example_separator,
-            chat_start: self.chat_start,
-            squash_system_messages: self.squash_system_messages,
-            prompt_post_processing: self.prompt_post_processing,
-            persona: self.persona_name,
-            character: self.character_name,
-            prefix_outlets: self.prefix_outlets,
-        })
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct ContextRecord {
-    kind: RecordKind,
     version: u64,
     snapshot_id: String,
     message_id: String,
@@ -189,7 +53,6 @@ impl ContextRecord {
     fn of(message_id: Uuid, turn_id: Uuid, snapshot: &Snapshot, inputs_hash: String) -> Self {
         let inputs = &snapshot.inputs;
         ContextRecord {
-            kind: RecordKind::ContextRecord,
             version: RECORD_VERSION,
             snapshot_id: snapshot.id.clone(),
             message_id: message_id.to_string(),
@@ -244,16 +107,17 @@ impl Snapshot {
             .map(|item| {
                 let key = hash(&item.content);
                 let rewritten = item.rewritten();
-                let entry = ItemEntry::of(&item, hex(&key), rewritten);
+                let held = item.kind != CandidateKind::ChatMessage || rewritten;
+                let entry = ItemEntry { content_hash: hex(&key), item, rewritten };
                 ItemRow {
                     entry: serde_json::to_string(&entry).expect("an item entry encodes as JSON"),
-                    held: item.kind != CandidateKind::ChatMessage || rewritten,
+                    held,
                     key,
-                    content: item.content,
+                    content: entry.item.content,
                 }
             })
             .collect();
-        let inputs = serde_json::to_string(&SerializationInputs::of(&self.inputs)).expect("inputs encode as JSON");
+        let inputs = serde_json::to_string(&self.inputs).expect("inputs encode as JSON");
         let inputs_key = hash(&inputs);
         let record = match serde_json::to_value(ContextRecord::of(message_id, turn_id, self, hex(&inputs_key))) {
             Ok(Value::Object(record)) => record,
@@ -273,10 +137,10 @@ fn resolve_context_item_content(records: &Records, chat: &Chat, entry: &ItemEntr
     if let Some(content) = records.text(&entry.content_hash)? {
         return Ok(content);
     }
-    if entry.kind != CandidateKind::ChatMessage {
+    if entry.item.kind != CandidateKind::ChatMessage {
         return Ok(UNAVAILABLE_CONTENT.to_owned());
     }
-    let message = entry.source_id.as_deref().and_then(|id| chat.find_message(Uuid::try_parse(id).ok()?).ok());
+    let message = entry.item.source_id.as_deref().and_then(|id| chat.find_message(Uuid::try_parse(id).ok()?).ok());
     Ok(match message {
         None => DELETED_CONTENT,
         Some(message) if message.content.hex() == entry.content_hash => UNAVAILABLE_CONTENT,
@@ -285,28 +149,13 @@ fn resolve_context_item_content(records: &Records, chat: &Chat, entry: &ItemEntr
     .to_owned())
 }
 
-fn decode_context_item(records: &Records, chat: &Chat, entry: ItemEntry) -> Result<Candidate> {
-    let content = resolve_context_item_content(records, chat, &entry)?;
-    let collector = entry.provenance.collector;
-    Ok(Candidate {
-        placement: entry.placement,
-        source_id: entry.source_id,
-        participant: entry.participant,
-        parent_id: entry.parent_id,
-        lore: entry.lore,
-        outlets: entry.outlets,
-        estimate: entry.estimate,
-        provenance: entry.provenance,
-        ..Candidate::new(entry.kind, entry.role, content, entry.priority, collector)
-    })
-}
-
 fn resolve_context_record_items(records: &Records, chat: &Chat, ranges: &[(u64, u64)]) -> Result<Vec<Candidate>> {
     let mut items = Vec::new();
     for &(from, to) in ranges {
         for (_, entry) in records.items(from, to)? {
             if let Ok(entry) = ItemEntry::deserialize(&entry) {
-                items.push(decode_context_item(records, chat, entry)?);
+                let content = resolve_context_item_content(records, chat, &entry)?;
+                items.push(Candidate { content, ..entry.item });
             }
         }
     }
@@ -323,8 +172,7 @@ pub(crate) fn decode_context_record(records: &Records, chat: &Chat, record: &Val
     let Some(blob) = records.text(&record.inputs_hash)? else {
         return Ok(None);
     };
-    let inputs = serde_json::from_str::<SerializationInputs>(&blob).ok().and_then(SerializationInputs::into_inputs);
-    let Some(inputs) = inputs else {
+    let Ok(inputs) = serde_json::from_str::<Inputs>(&blob) else {
         return Ok(None);
     };
     let items = resolve_context_record_items(records, chat, &record.items)?;
@@ -364,10 +212,10 @@ pub(crate) fn read_history_start(records: &Records, record: &Value) -> Result<Op
     }
     for (from, to) in items {
         for (_, entry) in records.items(from, to)? {
-            if let Ok(entry) = ItemEntry::deserialize(&entry)
-                && entry.kind == CandidateKind::ChatMessage
+            if let Ok(ItemEntry { item, .. }) = ItemEntry::deserialize(&entry)
+                && item.kind == CandidateKind::ChatMessage
             {
-                return Ok(history_turn(entry.parent_id.as_deref()));
+                return Ok(history_turn(item.parent_id.as_deref()));
             }
         }
     }
@@ -458,7 +306,7 @@ mod tests {
         let record: ContextRecord = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_string(&record).unwrap(), text);
         let blob = records.text(&record.inputs_hash).unwrap().unwrap();
-        let inputs: SerializationInputs = serde_json::from_str(&blob).unwrap();
+        let inputs: Inputs = serde_json::from_str(&blob).unwrap();
         assert_eq!(serde_json::to_string(&inputs).unwrap(), blob);
         let entries = records.items(0, u64::MAX >> 1).unwrap();
         assert!(!entries.is_empty());

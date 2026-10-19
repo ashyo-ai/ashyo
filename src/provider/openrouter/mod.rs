@@ -88,28 +88,27 @@ fn encode_chat_request(snapshot: &Snapshot) -> String {
         *reasoning = json!({"enabled": false});
     }
     if !inputs.routing.is_empty() {
-        let routing: Map<String, Value> = inputs.routing.iter().cloned().collect();
-        body.insert("provider".to_owned(), Value::Object(routing));
+        body.insert("provider".to_owned(), Value::Object(inputs.routing.clone()));
     }
     body.insert("plugins".to_owned(), json!([{"id": "context-compression", "enabled": false}]));
     body.insert("messages".to_owned(), chat_messages(snapshot));
     Value::Object(body).to_string()
 }
 
-fn assemble_routing(chat: &Chat, config: &Config) -> Result<Vec<(String, Value)>> {
+fn assemble_routing(chat: &Chat, config: &Config) -> Result<Map<String, Value>> {
     let setting = |key| -> Result<Value> { Ok(chat.setting(config, Kind::Connection, key)?.value) };
     let listed = |value: &Value| value.as_array().is_some_and(|items| !items.is_empty());
-    let mut routing = Vec::new();
+    let mut routing = Map::new();
     let providers = setting("model_providers")?;
     if listed(&providers) {
-        routing.push(("only".to_owned(), providers));
+        routing.insert("only".to_owned(), providers);
     }
     if setting("allow_fallback_providers")?.as_bool() != Some(true) {
-        routing.push(("allow_fallbacks".to_owned(), Value::Bool(false)));
+        routing.insert("allow_fallbacks".to_owned(), Value::Bool(false));
     }
     let quantizations = setting("model_quantizations")?;
     if listed(&quantizations) {
-        routing.push(("quantizations".to_owned(), quantizations));
+        routing.insert("quantizations".to_owned(), quantizations);
     }
     Ok(routing)
 }
@@ -159,7 +158,7 @@ pub fn decode_model_provider_list(body: &str) -> Vec<ModelProvider> {
 }
 
 fn envelope_candidate_providers(inputs: &Inputs, names: &HashMap<String, String>) -> Vec<String> {
-    let only = inputs.routing.iter().find(|(key, _)| key == "only").and_then(|(_, slugs)| slugs.as_array());
+    let only = inputs.routing.get("only").and_then(Value::as_array);
     only.into_iter()
         .flatten()
         .filter_map(Value::as_str)
@@ -228,7 +227,7 @@ impl Adapter for Openrouter {
         parse_error(json)
     }
 
-    fn assemble_routing(&self, chat: &Chat, config: &Config) -> Result<Vec<(String, Value)>> {
+    fn assemble_routing(&self, chat: &Chat, config: &Config) -> Result<Map<String, Value>> {
         assemble_routing(chat, config)
     }
 

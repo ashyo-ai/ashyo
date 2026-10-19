@@ -3,9 +3,9 @@ use std::borrow::Cow;
 use log::trace;
 
 use super::placement::arrange_items;
-use super::{Candidate, CandidateKind, Inputs, InstructValues, OutletFeed, Role};
+use super::{Candidate, CandidateKind, Inputs, OutletFeed, Role};
 use crate::chat::SYSTEM_NAME;
-use crate::config::{ContextSection, IncludeNames};
+use crate::config::{ContextSection, IncludeNames, InstructTemplate};
 use crate::context::RequestType;
 use crate::text::{WHITESPACE, trim_whitespace};
 
@@ -125,7 +125,7 @@ impl Inputs {
         item.participant.is_some_and(|participant| participant != current)
     }
 
-    fn include_speaker_name(&self, instruct: &InstructValues, item: Speech) -> bool {
+    fn include_speaker_name(&self, instruct: &InstructTemplate, item: Speech) -> bool {
         matches!(item.role, Role::User | Role::Assistant)
             && match instruct.include_names {
                 IncludeNames::Always => true,
@@ -135,7 +135,7 @@ impl Inputs {
     }
 }
 
-impl InstructValues {
+impl InstructTemplate {
     fn separator(&self) -> &'static str {
         if self.wrap_sequences_with_newlines { "\n" } else { "" }
     }
@@ -310,7 +310,7 @@ impl InstructValues {
     }
 }
 
-impl InstructValues {
+impl InstructTemplate {
     pub fn render_story_string(&self, inputs: &Inputs, selected: &[Candidate]) -> String {
         let mut out = String::new();
         self.write_story_string(&mut out, &inputs.render_rows(selected));

@@ -100,8 +100,8 @@ pub trait Adapter: Sync {
 
     fn parse_error(&self, json: &Value) -> String;
 
-    fn assemble_routing(&self, _chat: &Chat, _config: &Config) -> chat::Result<Vec<(String, Value)>> {
-        Ok(Vec::new())
+    fn assemble_routing(&self, _chat: &Chat, _config: &Config) -> chat::Result<Map<String, Value>> {
+        Ok(Map::new())
     }
 
     fn headers(&self, connection: &Connection) -> runtime::Result<Vec<(String, String)>> {

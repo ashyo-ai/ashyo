@@ -108,7 +108,7 @@ impl ParityKey {
             provider: inputs.provider,
             protocol: inputs.protocol,
             model: inputs.model.clone(),
-            instruct_template: inputs.instruct_template.clone(),
+            instruct_template: inputs.instruct.as_ref().map(|template| template.name.clone()),
         }
     }
 }

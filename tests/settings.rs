@@ -1732,7 +1732,7 @@ fn a_rename_follows_every_reference_to_the_preset() {
         let after = inputs(&sites);
         let deltas = runtime.parity(|parity| (parity.delta(&before), parity.delta(&after)));
         if kind == Kind::InstructTemplate {
-            assert_eq!(after.instruct_template.as_deref(), Some("Plain 2"));
+            assert_eq!(after.instruct.unwrap().name, "Plain 2");
             assert_eq!(deltas, (None, Some(12)));
         } else {
             assert_eq!(deltas.0, Some(12), "{kind:?}");

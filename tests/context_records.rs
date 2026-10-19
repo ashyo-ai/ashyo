@@ -250,7 +250,6 @@ fn record_send_first_generation() {
     let user = add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
     let record = read_record(&store, message);
-    assert_eq!(record["kind"], "context_record");
     assert_eq!(record["version"], 0);
     assert_eq!(record["message_id"], message.to_string());
     assert_eq!(record["turn_id"], chat.tail_turn().unwrap().id.to_string());
@@ -290,16 +289,14 @@ fn record_writes_the_snapshot_and_its_frozen_inputs() {
     assert!(record.get("budget").is_none());
     assert_eq!(record["rejected"], json!([]));
     let inputs: Value = serde_json::from_str(&text(&store, record["inputs_hash"].as_str().unwrap()).unwrap()).unwrap();
-    assert_eq!(inputs["kind"], "serialization_inputs");
-    assert_eq!(inputs["version"], 0);
-    assert_eq!(inputs["provider_key"], "koboldcpp");
-    assert_eq!(inputs["instruct_template_name"], "Raw role labels");
-    assert_eq!(inputs["persona_name"], "User");
-    assert_eq!(inputs["character_name"], "Assistant");
-    assert_eq!(inputs["context_rows"], json!([{"section": "system_prompt", "prefix": "", "enabled": true}]));
+    assert_eq!(inputs["provider"], "koboldcpp");
+    assert_eq!(inputs["instruct"]["name"], "Raw role labels");
+    assert_eq!(inputs["persona"], "User");
+    assert_eq!(inputs["character"], "Assistant");
+    assert_eq!(inputs["rows"], json!([{"section": "system_prompt", "prefix": "", "enabled": true}]));
     let instruct = snapshot.inputs.instruct.as_ref().unwrap();
-    assert_eq!(inputs["instruct_values"].as_object().unwrap().len(), 16);
-    assert_eq!(inputs["instruct_values"]["user_prefix"], instruct.user_prefix.as_str());
+    assert_eq!(inputs["instruct"].as_object().unwrap().len(), 19);
+    assert_eq!(inputs["instruct"]["user_prefix"], instruct.user_prefix.as_str());
 }
 
 fn generate_with_evictions(name: &str) -> (Store, Chat, Uuid, Snapshot) {
@@ -529,7 +526,7 @@ fn gc_crash_uninterpretable_record_aborts_blob_gc() {
     let orphan = orphan_text(&store, &mut chat, "Written by a process that then died.");
     let texts = count_texts(&store);
     write_record(&store, first, "{\"version\":0,\"items\":[[1,");
-    write_record(&store, third, "{\"kind\":\"context_record\",\"version\":99}");
+    write_record(&store, third, "{\"version\":99}");
     sweep(&store, &mut chat);
     assert_eq!(count_texts(&store), texts);
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6]);
@@ -798,7 +795,7 @@ fn itemization_falls_back_to_memory_for_an_unreadable_record() {
     let itemization = itemize(&store, &chat, message);
     assert_eq!(itemization.status, ItemizationStatus::InMemory);
     assert_eq!(artifact(&itemization.prompt.unwrap()), request_prompt(&snapshot));
-    write_record(&store, message, "{\"kind\":\"context_record\",\"version\":99,\"items\":[[1,2]]}");
+    write_record(&store, message, "{\"version\":99,\"items\":[[1,2]]}");
     assert_eq!(itemize(&store, &chat, message).status, ItemizationStatus::InMemory);
     chat.prompt_snapshots.clear();
     assert_eq!(itemize(&store, &chat, message).status, ItemizationStatus::Unavailable);
@@ -848,7 +845,7 @@ fn a_held_snapshot_leaves_with_its_replaced_message() {
 }
 
 #[test]
-fn a_chat_completions_record_reads_back_freezing_no_instruct_values_and_ignoring_instruct_edits() {
+fn a_chat_completions_record_reads_back_freezing_no_instruct_template_and_ignoring_instruct_edits() {
     let store = scratch::store("itemization-chat-completions");
     let mut config = config();
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
@@ -860,17 +857,16 @@ fn a_chat_completions_record_reads_back_freezing_no_instruct_values_and_ignoring
     assert_eq!(inputs.protocol.label(), "Chat Completions");
     assert_eq!(inputs.provider.label(), "OpenRouter");
     assert_eq!(inputs.model.as_deref(), Some("test/model-1"));
-    assert_eq!(inputs.instruct_template, None);
+    assert_eq!(inputs.instruct, None);
     assert_eq!(artifact(&prompt), request_prompt(&snapshot));
     assert_eq!(contents(&prompt), ["Answer in one sentence.", "What is the tallest mountain?"]);
     let record = read_record(&store, message);
     let blob = text(&store, record["inputs_hash"].as_str().unwrap()).unwrap();
     let inputs: Value = serde_json::from_str(&blob).unwrap();
-    assert_eq!(inputs["instruct_values"], json!({}));
-    assert!(!inputs["context_rows"].as_array().unwrap().is_empty());
+    assert_eq!(inputs["instruct"], Value::Null);
+    assert!(!inputs["rows"].as_array().unwrap().is_empty());
     assert_eq!(inputs["squash_system_messages"], true);
     assert_eq!(inputs["prompt_post_processing"], "none");
-    assert_eq!(inputs["instruct_template_name"], Value::Null);
     add_user_turn(&mut chat, "And the deepest ocean trench?");
     stage_instruct(&mut config, json!({"assistant_prefix": "### Reply:\n"}));
     let second = generate(&store, &config, &mut chat, "The Mariana Trench.");

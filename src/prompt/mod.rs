@@ -7,7 +7,7 @@ mod text;
 pub(crate) use crate::text::trim_whitespace;
 pub use format::{Macros, apply_context_formatting};
 pub(crate) use format::{fill_outlets, holds_original};
-pub use inputs::{Inputs, InstructValues};
+pub use inputs::Inputs;
 pub use messages::ChatMessage;
 pub use placement::Placement;
 
@@ -139,18 +139,23 @@ impl OutletFeed {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Candidate {
     pub kind: CandidateKind,
     pub source_id: Option<String>,
     pub role: Role,
+    #[serde(default, skip_serializing_if = "Placement::is_top")]
     pub placement: Placement,
     pub participant: Option<String>,
     pub parent_id: Option<String>,
+    #[serde(skip)]
     pub content: String,
     pub priority: i32,
+    #[serde(skip)]
     pub source_message: Option<chat::Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lore: Option<Lore>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outlets: Vec<OutletFeed>,
     pub estimate: Estimate,
     pub provenance: Provenance,

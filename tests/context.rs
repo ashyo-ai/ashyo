@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ashyo::chat::{self, Chat};
-use ashyo::config::{Config, Kind, Protocol, ProviderKey};
+use ashyo::config::{Config, InstructTemplate, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Estimator, Eviction,
     EvictionPolicy, EvictionRun, EvictionStrategy, Item, Method, Numbers, Origin, Overhead, Overview, OverviewKey,
@@ -955,7 +955,10 @@ fn an_over_count_clamps_the_margin_to_zero() {
 fn renaming_an_instruct_template_rekeys_only_its_deltas() {
     let (config, chat) = greeting_chat();
     let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let renamed = |name: &str| Inputs { instruct_template: Some(name.to_owned()), ..inputs.clone() };
+    let renamed = |name: &str| {
+        let instruct = InstructTemplate { name: name.to_owned(), ..inputs.instruct.clone().unwrap() };
+        Inputs { instruct: Some(instruct), ..inputs.clone() }
+    };
     let mut other = renamed("Other");
     other.model = Some("m".to_owned());
     let mut parity = ParityDeltas::default();

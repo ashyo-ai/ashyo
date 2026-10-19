@@ -374,7 +374,7 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         ("Provider", inputs.provider.label().to_owned()),
         ("Protocol", inputs.protocol.label().to_owned()),
         ("Model", model.clone()),
-        ("Instruct template", inputs.instruct_template.clone().unwrap_or_default()),
+        ("Instruct template", inputs.instruct.as_ref().map(|template| template.name.clone()).unwrap_or_default()),
         ("Served by", snapshot.served_provider.clone().unwrap_or_default()),
         ("Served model", if served_model == model { String::new() } else { served_model }),
         ("Persona", inputs.persona.clone()),
