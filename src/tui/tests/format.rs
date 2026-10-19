@@ -819,6 +819,11 @@ fn a_change_lays_out_only_what_it_changed_and_leaves_what_a_whole_layout_would()
         .filter(|turn| turn.active().and_then(Message::model).is_some_and(|model| !model.reasoning.is_empty()))
         .count();
     assert_eq!(step(&mut app, "Ctrl+O", &|app| ctrl(app, 'o')), reasoned, "the blocks with reasoning alone");
+    let fold = |app: &mut App| {
+        mark(app, shown_chat(app).place(turn_id(app, "Turn 17 ")).unwrap());
+        act(app, "Fold reasoning");
+    };
+    assert_eq!(step(&mut app, "one block's fold", &fold), 1, "that block alone");
     step(&mut app, "a switch back to the leaf", &|app| app.perform(Action::SwitchLeaf(leaf)));
     let newest = shown_chat(&app).turns.back().unwrap().id;
     let laid = step(&mut app, "deleting the newest", &|app| app.perform(Action::DeleteTurns(vec![newest])));

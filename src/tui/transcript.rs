@@ -145,8 +145,8 @@ fn turn_above(blocks: &Blocks, block: usize) -> Option<usize> {
     (0..=block).rev().find(|&at| matches!(list[at].key, Key::Turn(_)))
 }
 
-fn action_labels(chat: &Chat, turns: &[Uuid]) -> Vec<String> {
-    chat.actions(turns).iter().map(|action| action.label().to_owned()).collect()
+fn action_labels(chat: &Chat, turns: &[Uuid], ui: &Ui) -> Vec<String> {
+    chat.actions(turns, ui).iter().map(|action| action.label().to_owned()).collect()
 }
 
 fn built(chat: &Chat, blocks: &mut Blocks, at: usize, look: &Look) -> Rows {
@@ -688,7 +688,7 @@ impl App {
         let Some(turns) = menu.as_ref().map(|menu| &menu.turns) else {
             return;
         };
-        let labels = action_labels(chat, turns);
+        let labels = action_labels(chat, turns, &self.ui);
         match menu {
             _ if labels.is_empty() => *menu = None,
             Some(menu) if menu.pending.is_none() => {
@@ -708,27 +708,29 @@ impl App {
         let Some(Session { chat, menu, .. }) = &mut self.shown else {
             return;
         };
-        let labels = action_labels(chat, &turns);
+        let labels = action_labels(chat, &turns, &self.ui);
         if !labels.is_empty() {
             *menu = Some(MessageMenu { turns, popup: Popup::menu(labels), pending: None });
         }
     }
 
     fn delete_marked(&mut self) {
-        self.confirm_deletion(self.selected(), MessageAction::Delete, None);
+        self.confirm(self.selected(), MessageAction::Delete, None);
     }
 
-    fn confirm_deletion(&mut self, turns: Vec<Uuid>, action: MessageAction, back: Option<usize>) {
+    fn confirm(&mut self, turns: Vec<Uuid>, action: MessageAction, back: Option<usize>) {
         let Some(Session { chat, menu, .. }) = &mut self.shown else {
             return;
         };
-        if let Some(deletion) = chat.deletion(&turns, action) {
-            let title = match turns.len() {
-                1 => "Delete?".to_owned(),
-                count => format!("Delete {}?", format::count(count, "message")),
+        if let Some(confirmed) = chat.confirmed(&turns, action) {
+            let popup = match (action, turns.len()) {
+                (MessageAction::RemoveReasoning, _) => {
+                    Popup::choice("Remove reasoning?", None, vec!["Keep".to_owned(), "Remove".to_owned()])
+                }
+                (_, 1) => Popup::confirm("Delete?", None),
+                (_, count) => Popup::confirm(format!("Delete {}?", format::count(count, "message")), None),
             };
-            let popup = Popup::confirm(title, None);
-            *menu = Some(MessageMenu { turns, popup, pending: Some((Asked::Deletion(deletion), back)) });
+            *menu = Some(MessageMenu { turns, popup, pending: Some((Asked::Confirm(confirmed), back)) });
         }
     }
 
@@ -760,12 +762,12 @@ impl App {
             (Outcome::None | Outcome::Gave(_), pending) => menu.pending = pending,
             (Outcome::Back, Some((_, Some(back)))) => {
                 let turns = menu.turns.clone();
-                let labels = action_labels(chat, &turns);
+                let labels = action_labels(chat, &turns, &self.ui);
                 let cursor = back.min(labels.len().saturating_sub(1));
                 let popup = Popup { cursor, ..Popup::menu(labels) };
                 *open = (!popup.items.is_empty()).then_some(MessageMenu { turns, popup, pending: None });
             }
-            (Outcome::Chose(popup::DELETE), Some((Asked::Deletion(action), _))) => {
+            (Outcome::Chose(popup::DELETE), Some((Asked::Confirm(action), _))) => {
                 *open = None;
                 self.perform(action);
             }
@@ -776,7 +778,7 @@ impl App {
             (Outcome::Back, _) | (Outcome::Chose(_), Some(_)) => *open = None,
             (Outcome::Chose(index), None) => {
                 let turns = menu.turns.clone();
-                match chat.actions(&turns).get(index) {
+                match chat.actions(&turns, &self.ui).get(index) {
                     Some(&action) => self.run_action(turns, action, index),
                     None => *open = None,
                 }
@@ -785,8 +787,8 @@ impl App {
     }
 
     fn run_action(&mut self, turns: Vec<Uuid>, action: MessageAction, index: usize) {
-        if matches!(action, MessageAction::Delete | MessageAction::DeleteSwipe) {
-            return self.confirm_deletion(turns, action, Some(index));
+        if matches!(action, MessageAction::Delete | MessageAction::DeleteSwipe | MessageAction::RemoveReasoning) {
+            return self.confirm(turns, action, Some(index));
         }
         if action == MessageAction::CopyCode {
             return self.copy_code(turns, index);

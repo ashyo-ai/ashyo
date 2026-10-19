@@ -884,7 +884,8 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
         (menu.title.as_deref(), menu.detail.as_deref(), highlighted(&app).as_deref()),
         (None, None, Some("Disable"))
     );
-    let offers = ["Disable", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Copy reasoning", "Itemization"];
+    let reasoning = ["Edit reasoning", "Unfold reasoning", "Copy reasoning", "Remove reasoning"];
+    let offers = [&["Disable", "Delete", "Move up", "Copy", "Edit"][..], &reasoning, &["Itemization"]].concat();
     assert_eq!(offered(&mut app), offers);
     press(&mut app, &[KeyCode::Tab]);
     for (keys, label, why) in [
@@ -964,7 +965,8 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     set_live(&mut app, Generate::Send(String::new()));
     app.refresh();
     let items = popup(&app).map(|popup| popup.items.clone()).unwrap_or_default();
-    assert_eq!(items, ["Copy", "Copy reasoning", "Itemization"], "while a reply streams, copies and Itemization");
+    let streaming = ["Copy", "Unfold reasoning", "Copy reasoning", "Itemization"];
+    assert_eq!(items, streaming, "while a reply streams, copies, folding and Itemization, never Remove reasoning");
     press(&mut app, &[KeyCode::Esc]);
     shown_chat_mut(&mut app).live = None;
     press(&mut app, &[KeyCode::Tab]);
@@ -1007,8 +1009,9 @@ fn the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
     app.ui.render_markdown = false;
     draw(&mut app, 80, 40);
     mark(&mut app, 1);
-    let offers = ["Disable", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Copy reasoning", "Copy code"];
-    assert_eq!(offered(&mut app), [&offers[..], &["Itemization"]].concat());
+    let offers =
+        ["Disable", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Unfold reasoning", "Copy reasoning"];
+    assert_eq!(offered(&mut app), [&offers[..], &["Remove reasoning", "Copy code", "Itemization"]].concat());
     act(&mut app, "Copy");
     let copied = (app.output.pop(), app.notice.take(), app.menu().is_none());
     assert_eq!(copied, (Some(clipboard::copy(said)), Some(Report::Notice("Copied.".to_owned())), true));
@@ -1900,6 +1903,89 @@ fn ctrl_o_toggles_the_reasoning_blocks_until_the_display_changes() {
         }
         assert_eq!(open(&app), expected, "{why}");
     }
+}
+
+#[test]
+fn the_menu_folds_one_messages_reasoning_until_ctrl_o_or_the_display_changes() {
+    let (mut app, events) = start("card-reasoning-one");
+    app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
+    let id = app.runtime.create_chat(None);
+    for n in 1..=3 {
+        add_model_turn(&app, &id, &format!("Answer {n}."), &format!("Thought {n}."));
+    }
+    open_chat(&mut app, &id);
+    let open = |app: &App| -> Vec<usize> {
+        let rows = card_rows(app);
+        (1..=3).filter(|n| rows.contains(&format!("     Thought {n}."))).collect()
+    };
+    let swiped = shown_chat(&app).turns[2].id;
+    set_live(&mut app, Generate::Swipe(swiped));
+    mark(&mut app, 1);
+    press(&mut app, &[KeyCode::Tab]);
+    let fold = |app: &App| popup(app).map(|popup| popup.items[1].clone());
+    assert_eq!(fold(&app).as_deref(), Some("Fold reasoning"), "the last block while the swipe has no reasoning");
+    let mut thought = delta(&id, swiped, "");
+    if let StreamEvent::Delta { reasoning, .. } = &mut thought {
+        *reasoning = "Live thought.".to_owned();
+    }
+    events.send(thought).unwrap();
+    app.drain_events();
+    assert_eq!(fold(&app).as_deref(), Some("Unfold reasoning"), "relisted once the swipe reasons");
+    press(&mut app, &[KeyCode::Esc]);
+    shown_chat_mut(&mut app).live = None;
+    act(&mut app, "Unfold reasoning");
+    assert_eq!((open(&app), app.menu().is_none()), (vec![2, 3], true), "that block alone");
+    act(&mut app, "Fold reasoning");
+    assert_eq!(open(&app), [3], "and back");
+    mark(&mut app, 2);
+    act(&mut app, "Fold reasoning");
+    assert_eq!(open(&app), [0usize; 0], "the last block, open by the display");
+    ctrl(&mut app, 'o');
+    mark(&mut app, 1);
+    act(&mut app, "Fold reasoning");
+    assert_eq!(open(&app), [1, 3], "over what Ctrl-O did");
+    ctrl(&mut app, 'o');
+    ctrl(&mut app, 'o');
+    assert_eq!(open(&app), [1, 2, 3], "Ctrl-O clears the choice");
+    act(&mut app, "Fold reasoning");
+    open_settings(&mut app, Category::Appearance);
+    pick(&mut app, "Reasoning display", 0, "Always expanded");
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(open(&app), [1, 2, 3], "and so does a new display");
+    mark(&mut app, 1);
+    act(&mut app, "Fold reasoning");
+    assert_eq!(open(&app), [1, 3], "over the display");
+    let moved = shown_chat(&app).turns[1].id;
+    app.perform(Action::MoveTurns(vec![moved], 0));
+    settle(&mut app);
+    assert_eq!((open(&app), shown_chat(&app).place(moved)), (vec![1, 3], None), "kept on the copy a move makes");
+    let shared = shown_chat(&app).turns[2].id;
+    mark(&mut app, 2);
+    act(&mut app, "Fold reasoning");
+    act(&mut app, "Disable");
+    assert_eq!((open(&app), shown_chat(&app).place(shared)), (vec![1], None), "and on the copy a change makes");
+}
+
+#[test]
+fn remove_reasoning_asks_then_empties_it_keeping_the_thinking_time() {
+    let (mut app, _events) = start("remove-reasoning");
+    let id = app.runtime.create_chat(None);
+    add_turn(&app, &id, |chat| {
+        let mut message = model_message(chat, "Answer.");
+        message.reasoning = Arc::new("Pondering.".into());
+        message.timing.reasoning_duration = 3.0;
+        Message::Model(Box::new(message))
+    });
+    open_chat(&mut app, &id);
+    mark(&mut app, 0);
+    act(&mut app, "Remove reasoning");
+    let question = (Some("Remove reasoning?".to_owned()), None, vec!["Keep".to_owned(), "Remove".to_owned()]);
+    assert_eq!((asked(&app), highlighted(&app).as_deref()), (question, Some("Keep")));
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    let model = shown_chat(&app).turns[0].active().and_then(Message::model).cloned().unwrap();
+    assert_eq!((model.reasoning.as_str(), model.timing.reasoning_duration), ("", 3.0));
+    assert_hides(&mut app, "Thought for");
+    assert_eq!(offered(&mut app), ["Disable", "Delete", "Copy", "Edit", "Edit reasoning", "Itemization"]);
 }
 
 #[test]

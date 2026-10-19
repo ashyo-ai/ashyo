@@ -1104,7 +1104,9 @@ pub enum MessageAction {
     Copy,
     Edit,
     EditReasoning,
+    FoldReasoning(bool),
     CopyReasoning,
+    RemoveReasoning,
     CopyCode,
     Itemization,
     DeleteSwipe,
@@ -1122,7 +1124,10 @@ impl MessageAction {
             MessageAction::Copy => "Copy",
             MessageAction::Edit => "Edit",
             MessageAction::EditReasoning => "Edit reasoning",
+            MessageAction::FoldReasoning(true) => "Fold reasoning",
+            MessageAction::FoldReasoning(false) => "Unfold reasoning",
             MessageAction::CopyReasoning => "Copy reasoning",
+            MessageAction::RemoveReasoning => "Remove reasoning",
             MessageAction::CopyCode => "Copy code",
             MessageAction::Itemization => "Itemization",
             MessageAction::DeleteSwipe => "Delete swipe",
@@ -1158,6 +1163,7 @@ pub struct Chat {
     pub anchor: Option<usize>,
     pub inspector: bool,
     pub open: Option<bool>,
+    opens: HashMap<Uuid, bool>,
     pub edit: Option<Edit>,
     pub pending: Option<(u64, Branching)>,
     pub notes: Vec<Note>,
@@ -1186,12 +1192,6 @@ pub struct Chat {
 
 fn blank(text: &str) -> bool {
     text.trim().is_empty()
-}
-
-fn copies(message: &Message) -> impl Iterator<Item = MessageAction> {
-    let reasoned = message.model().is_some_and(|model| !model.reasoning.is_empty());
-    let coded = !markdown::code_blocks(message.content()).is_empty();
-    [reasoned.then_some(MessageAction::CopyReasoning), coded.then_some(MessageAction::CopyCode)].into_iter().flatten()
 }
 
 fn counts(turn: &TurnView) -> bool {
@@ -1228,6 +1228,7 @@ impl Chat {
             anchor: None,
             inspector: false,
             open: None,
+            opens: HashMap::new(),
             edit: None,
             pending: None,
             notes: Vec::new(),
@@ -1619,6 +1620,9 @@ impl Chat {
             if let Some(body) = self.bodies.get_mut().remove(&said.id()) {
                 self.bodies.get_mut().insert(message.id(), body);
             }
+            if let Some(open) = self.opens.remove(&said.id()) {
+                self.opens.insert(message.id(), open);
+            }
         }
         if let Some(revision) = self.revisions.remove(&was) {
             self.revisions.insert(id, revision);
@@ -1774,6 +1778,7 @@ impl Chat {
         let mut renamed = HashMap::new();
         for (&(original, ref copy), (said, alike)) in copies.iter().zip(found) {
             let body = said.and_then(|said| self.bodies.get_mut().remove(&said));
+            let open = said.and_then(|said| self.opens.remove(&said));
             let revision = self.revisions.remove(&original);
             if alike {
                 if let (Some(said), Some(message)) = (said, copy.active())
@@ -1783,6 +1788,9 @@ impl Chat {
                 }
                 if let (Some(body), Some(message)) = (body, copy.active()) {
                     self.bodies.get_mut().insert(message.id(), body);
+                }
+                if let (Some(open), Some(message)) = (open, copy.active()) {
+                    self.opens.insert(message.id(), open);
                 }
                 if let Some(revision) = revision {
                     self.revisions.insert(copy.id, revision);
@@ -1873,7 +1881,17 @@ impl Chat {
     pub fn toggle_reasoning(&mut self, display: ReasoningDisplay) {
         let open = (self.open).unwrap_or(display == ReasoningDisplay::AlwaysExpanded);
         self.open = Some(!open);
+        self.opens.clear();
         self.change(Change::Open);
+    }
+
+    pub fn reset_reasoning(&mut self) {
+        self.open = None;
+        self.opens.clear();
+    }
+
+    fn reasoning_open(&self, message: &Message, last: bool, ui: &Ui) -> bool {
+        opened(self.opens.get(&message.id()).copied().or(self.open), last, ui)
     }
 
     fn swipeable(&self) -> Option<&TurnView> {
@@ -1906,7 +1924,26 @@ impl Chat {
         turns.iter().filter_map(|&id| self.place(id).map(|at| (at, &self.turns[at]))).collect()
     }
 
-    pub fn actions(&self, turns: &[Uuid]) -> Vec<MessageAction> {
+    fn message_actions(
+        &self,
+        (at, message): (usize, &Message),
+        ui: &Ui,
+        editable: bool,
+    ) -> impl Iterator<Item = MessageAction> {
+        let reasoned = message.model().is_some_and(|model| !model.reasoning.is_empty());
+        let open = reasoned && self.reasoning_open(message, self.last_reasoning() == Some(at), ui);
+        let coded = !markdown::code_blocks(message.content()).is_empty();
+        [
+            reasoned.then_some(MessageAction::FoldReasoning(open)),
+            reasoned.then_some(MessageAction::CopyReasoning),
+            (reasoned && editable).then_some(MessageAction::RemoveReasoning),
+            coded.then_some(MessageAction::CopyCode),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    pub fn actions(&self, turns: &[Uuid], ui: &Ui) -> Vec<MessageAction> {
         let found = self.find_all(turns);
         let (Some(&(first, turn)), Some(&(last, _))) = (found.first(), found.last()) else {
             return Vec::new();
@@ -1918,7 +1955,9 @@ impl Chat {
             let mut actions = Vec::new();
             if !found.iter().any(|(_, turn)| self.streams(turn.id)) {
                 actions.push(MessageAction::Copy);
-                actions.extend(single.into_iter().flat_map(copies));
+                if let Some(message) = single {
+                    actions.extend(self.message_actions((first, message), ui, false));
+                }
             }
             actions.extend(itemized.then_some(MessageAction::Itemization));
             return actions;
@@ -1939,7 +1978,7 @@ impl Chat {
         if message.model().is_some() {
             actions.push(MessageAction::EditReasoning);
         }
-        actions.extend(copies(message));
+        actions.extend(self.message_actions((first, message), ui, true));
         if itemized {
             actions.push(MessageAction::Itemization);
         }
@@ -1983,12 +2022,22 @@ impl Chat {
                 Some(message) => message.content().to_owned(),
                 None => transcript::plain_messages(found.iter().filter_map(|(_, turn)| turn.active())),
             })),
+            MessageAction::FoldReasoning(open) => {
+                if let Some(message) = shown().map(Message::id) {
+                    self.opens.insert(message, !open);
+                    self.change(Change::Turn(index));
+                }
+                Command::None
+            }
             MessageAction::CopyReasoning => match shown().and_then(Message::model) {
                 Some(model) => Command::Do(Action::Copy(model.reasoning.to_string())),
                 None => Command::None,
             },
             MessageAction::Continue => self.generate(Generate::Continue(id)),
-            MessageAction::Delete | MessageAction::DeleteSwipe | MessageAction::CopyCode => Command::None,
+            MessageAction::Delete
+            | MessageAction::DeleteSwipe
+            | MessageAction::RemoveReasoning
+            | MessageAction::CopyCode => Command::None,
         }
     }
 
@@ -1999,10 +2048,13 @@ impl Chat {
         }
     }
 
-    pub fn deletion(&self, turns: &[Uuid], action: MessageAction) -> Option<Action> {
+    pub fn confirmed(&self, turns: &[Uuid], action: MessageAction) -> Option<Action> {
         match (&self.find_all(turns)[..], action) {
             ([(_, turn)], MessageAction::DeleteSwipe) => {
                 turn.active().map(|message| Action::DeleteMessage(turn.id, message.id()))
+            }
+            ([(_, turn)], MessageAction::RemoveReasoning) => {
+                turn.active().map(|message| Action::EditReasoning(turn.id, message.id(), String::new()))
             }
             (found @ [_, ..], MessageAction::Delete) => {
                 Some(Action::DeleteTurns(found.iter().map(|(_, turn)| turn.id).collect()))
@@ -2614,9 +2666,10 @@ impl Chat {
         Shape::new(self.revisions.get(&turn).copied().unwrap_or(0), look, column)
     }
 
-    fn card_shape(&self, turn: Uuid, last: bool, look: &Look, column: usize) -> (Shape, bool) {
-        let editing_reasoning = self.edit.as_ref().is_some_and(|edit| edit.turn == turn && edit.reasoning);
-        (self.shape(turn, look, column), opened(self.open, last, look.ui) || editing_reasoning)
+    fn card_shape(&self, turn: &TurnView, last: bool, look: &Look, column: usize) -> (Shape, bool) {
+        let editing_reasoning = self.edit.as_ref().is_some_and(|edit| edit.turn == turn.id && edit.reasoning);
+        let open = turn.active().is_some_and(|message| self.reasoning_open(message, last, look.ui));
+        (self.shape(turn.id, look, column), open || editing_reasoning)
     }
 
     fn with_body<R>(&self, (id, reasoning): Which, f: impl FnOnce(&mut Option<Body>) -> R) -> R {
@@ -2653,7 +2706,7 @@ impl Chat {
     fn card_height(&self, turn: &TurnView, last: bool, look: &Look, column: usize) -> Height {
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
         let swipe = self.swipeable().is_some_and(|tail| tail.id == turn.id);
-        let (shape, open) = self.card_shape(turn.id, last, look, column);
+        let (shape, open) = self.card_shape(turn, last, look, column);
         let said = turn
             .active()
             .map(|message| (self.shown_text(turn.id, message, false), self.shown_text(turn.id, message, true)));
@@ -2767,7 +2820,7 @@ impl Chat {
         };
         let id = swiping.is_none().then_some(message.id());
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
-        let (shape, open) = self.card_shape(turn.id, last, look, column);
+        let (shape, open) = self.card_shape(turn, last, look, column);
         if !reasoning.is_empty() {
             let summary = if swiping.is_some() && blank(&content) {
                 "Thinking...".to_owned()

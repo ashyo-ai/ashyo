@@ -198,7 +198,7 @@ pub struct Transcript {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Asked {
-    Deletion(Action),
+    Confirm(Action),
     Code(Vec<String>),
 }
 
@@ -1437,7 +1437,7 @@ impl App {
                 self.ui = self.runtime.config().ui;
                 if self.ui.reasoning_display != display {
                     for session in self.shown.iter_mut().chain(&mut self.parked) {
-                        session.chat.open = None;
+                        session.chat.reset_reasoning();
                     }
                 }
                 return Ok(());
@@ -1490,8 +1490,13 @@ impl App {
     }
 
     pub fn drain_events(&mut self) {
+        let mut handled = false;
         while let Some(event) = self.deferred.pop_front().or_else(|| self.events.try_recv().ok()) {
             self.handle_event(event);
+            handled = true;
+        }
+        if handled {
+            self.relist_menu();
         }
         self.lay_down();
         self.merge_estimates();
