@@ -1578,7 +1578,7 @@ impl Chat {
         self.turns.len() + usize::from(self.sending())
     }
 
-    fn sending(&self) -> bool {
+    pub fn sending(&self) -> bool {
         self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Send(_) | Generate::Sysgen(_)))
     }
 

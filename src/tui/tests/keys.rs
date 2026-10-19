@@ -315,6 +315,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
             "/delete",
             "/disable",
             "/enable",
+            "/goto",
             "/inspector",
             "/library",
             "/model",
@@ -333,7 +334,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     let top = app.layout.dock_top();
     assert_eq!(app.layout.dock, 10);
     assert_eq!(text_row(&buffer, top), "❯ chat       Open a chat, or start a temporary one");
-    assert_eq!(text_row(&buffer, top + 5), "  inspector  Inspector: off");
+    assert_eq!(text_row(&buffer, top + 6), "  inspector  Inspector: off");
     assert_eq!(
         (buffer[(0, top)].fg, buffer[(10, top)].bg, fg_at(&buffer, 13, top + 1)),
         (P.accent, P.selected_bg, P.muted),
@@ -341,7 +342,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     );
     assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
     press(&mut app, &[KeyCode::Down; 19]);
-    assert_eq!(app.dock.as_ref().unwrap().cursor, 16, "the highlight stops at the end");
+    assert_eq!(app.dock.as_ref().unwrap().cursor, 17, "the highlight stops at the end");
     type_text(&mut app, "set");
     assert_eq!(names(&app), ["/settings"], "typing narrows");
     press(&mut app, &[KeyCode::Tab]);
@@ -643,6 +644,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
         "/delete",
         "/disable",
         "/enable",
+        "/goto",
         "/inspector",
         "/tree",
         "/send",

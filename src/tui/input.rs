@@ -5,7 +5,6 @@ use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use serde_json::Value;
-use uuid::Uuid;
 
 use super::app::{
     Action, App, Awaiting, Capture, Command, Drag, End, Failure, Focus, Generate, Input, Listing, Selection,
@@ -13,8 +12,8 @@ use super::app::{
 use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
-    CHAT, CLOSE, COMMANDS, DELETE, DISABLE, ENABLE, INSPECTOR, LIBRARY, MODEL, NEW, QUIT, RENAME, SEND, SENDAS,
-    SETTINGS, SYS, SYSGEN, TEMP, TREE, Unnumbered, lookup, message_numbers,
+    CHAT, CLOSE, COMMANDS, DELETE, DISABLE, ENABLE, GOTO, INSPECTOR, LIBRARY, MODEL, NEW, QUIT, RENAME, SEND, SENDAS,
+    SETTINGS, SYS, SYSGEN, TEMP, TREE, Unnumbered, lookup, message_number, message_numbers,
 };
 use super::completion::{Dock, Source};
 use super::editor::{EditKind, line_breaks};
@@ -93,7 +92,10 @@ fn needs_chat(text: &str) -> bool {
         return !text.is_empty();
     }
     let name = text.split_whitespace().next().unwrap_or_default();
-    matches!(name, RENAME | CLOSE | MODEL | DELETE | DISABLE | ENABLE | INSPECTOR | TREE | SEND | SENDAS | SYS | SYSGEN)
+    matches!(
+        name,
+        RENAME | CLOSE | MODEL | DELETE | DISABLE | ENABLE | GOTO | INSPECTOR | TREE | SEND | SENDAS | SYS | SYSGEN
+    )
 }
 
 fn usage_hinted(name: &str) -> Failure {
@@ -774,6 +776,7 @@ impl App {
                     self.command(Action::Set(Target::Connection("model"), model));
                 }
                 DELETE | DISABLE | ENABLE => self.by_number(name, argument),
+                GOTO => self.goto(argument),
                 INSPECTOR if argument.is_empty() => {
                     if let Some(chat) = self.chat_mut() {
                         chat.inspector = !chat.inspector;
@@ -812,28 +815,51 @@ impl App {
         match text.split_whitespace().next().unwrap_or_default() {
             SEND | SENDAS | SYS | SYSGEN | DELETE | DISABLE | ENABLE => chat.busy(),
             TREE => chat.loading(),
+            GOTO => chat.partial(),
             _ => false,
         }
     }
 
+    fn messages(&self) -> Vec<usize> {
+        let Some(chat) = self.chat() else {
+            return Vec::new();
+        };
+        (0..chat.turns.len()).filter(|&at| chat.turns[at].active().is_some()).collect()
+    }
+
+    fn unnumbered(&mut self, name: &str, unnumbered: Unnumbered, count: usize) {
+        self.refuse_command(match unnumbered {
+            Unnumbered::Malformed => usage_hinted(name),
+            Unnumbered::Missing(number) => {
+                let count = format::count(count, "message");
+                Failure::refusal(format!("no message #{number}; the chat has {count}"))
+            }
+        });
+    }
+
     fn by_number(&mut self, name: &str, argument: &str) {
+        let messages = self.messages();
+        let numbers = match message_numbers(argument, messages.len()) {
+            Ok(numbers) => numbers,
+            Err(unnumbered) => return self.unnumbered(name, unnumbered, messages.len()),
+        };
         let Some(chat) = self.chat() else {
             return;
         };
-        let messages: Vec<Uuid> =
-            (chat.turns.iter()).filter(|turn| turn.active().is_some()).map(|turn| turn.id).collect();
-        let turns = match message_numbers(argument, messages.len()) {
-            Ok(numbers) => numbers.into_iter().map(|number| messages[number - 1]).collect(),
-            Err(Unnumbered::Malformed) => return self.refuse_command(usage_hinted(name)),
-            Err(Unnumbered::Missing(number)) => {
-                let count = format::count(messages.len(), "message");
-                return self.refuse_command(Failure::refusal(format!("no message #{number}; the chat has {count}")));
-            }
-        };
+        let turns = numbers.into_iter().map(|number| chat.turns[messages[number - 1]].id).collect();
         self.command(match name {
             DELETE => Action::DeleteTurns(turns),
             _ => Action::SetTurnsEnabled(turns, name == ENABLE),
         });
+    }
+
+    fn goto(&mut self, argument: &str) {
+        let messages = self.messages();
+        let count = messages.len() + usize::from(self.chat().is_some_and(Chat::sending));
+        match message_number(argument, count) {
+            Ok(number) => self.goto_message(messages.get(number - 1).copied()),
+            Err(unnumbered) => self.unnumbered(GOTO, unnumbered, count),
+        }
     }
 
     fn refuse_command(&mut self, failure: Failure) {

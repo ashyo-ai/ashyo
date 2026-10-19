@@ -489,6 +489,20 @@ impl App {
         session.bring_into_view(next, &look, visible);
     }
 
+    pub fn goto_message(&mut self, turn: Option<usize>) {
+        self.set_focus(Focus::Transcript);
+        let Some((session, look, visible)) = self.session() else {
+            return;
+        };
+        session.lay_out(&look, visible);
+        session.transcript.follow = false;
+        session.chat.mark = turn.or(session.chat.turns.len().checked_sub(1));
+        match turn {
+            Some(turn) => session.bring_into_view(turn, &look, visible),
+            None => session.transcript.pinned = true,
+        }
+    }
+
     fn select(&mut self, delta: isize) {
         if let Some((session, look, visible)) = self.session() {
             session.lay_out(&look, visible);
