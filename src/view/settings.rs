@@ -1,14 +1,15 @@
 use serde_json::{Map, Value};
 
-use super::connection::{self, ChatValue, ConnectionFields};
-use super::field::{Control, Group, LabeledOption, NamedOption, Valued, display, grouped, sections, step, valued};
+use super::connection::{self, ChatValue};
+use super::field::{Control, Group, NamedOption, ViewField, display, grouped, ungrouped};
 use super::library::{self, ItemValue, LibraryField};
-use super::sampler::{self, SamplerChatValue, SamplerFields};
+use super::sampler::{self, SamplerChatValue, SamplerExtra};
 use crate::chat::{Result, Setting, State};
 use crate::config::node::fields;
-use crate::config::registry::{Field, Lookup};
-use crate::config::{Config, ConnectionPreset, Kind, LoreSettings, Number, Protocol, ProviderKey};
+use crate::config::registry::Lookup;
+use crate::config::{Config, ConnectionPreset, Kind, LoreSettings, Protocol, ProviderKey};
 use crate::prompt::holds_original;
+use crate::provider::CredentialState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParticipantOption {
@@ -29,41 +30,11 @@ pub struct SystemPromptOption {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct LoreField<V> {
-    pub key: &'static str,
-    pub label: String,
-    pub control: Control,
-    pub integer: bool,
-    pub min: Option<Number>,
-    pub max: Option<Number>,
-    pub step: Option<Number>,
-    pub options: Vec<LabeledOption>,
-    pub value: V,
-}
-
-valued! { LoreField { key, label, control, integer, min, max, step, options } }
-
-fn lore_field(field: &Field) -> LoreField<()> {
-    LoreField {
-        key: field.key,
-        label: field.label(),
-        control: field.control,
-        integer: field.integer,
-        min: field.min,
-        max: field.max,
-        step: step(field),
-        options: field.options(),
-        value: (),
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CredentialRow {
     NoAccount,
     UnknownAccount(String),
-    Key { account: String, present: bool },
-    Login { account: String, logged_in: bool },
+    Known { account: String, state: CredentialState },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -91,14 +62,13 @@ pub struct ChatSettings {
     pub instruct_templates: Vec<String>,
     pub instruct_template_fields: Vec<LibraryField<ItemValue>>,
     pub system_prompts: Vec<SystemPromptOption>,
-    pub connection: ConnectionFields<ChatValue>,
+    pub connection: Vec<Group<ChatValue>>,
     pub connection_credential: Option<CredentialRow>,
     pub sampler_preset: Option<String>,
     pub sampler_presets: Vec<String>,
-    pub samplers: SamplerFields<SamplerChatValue>,
+    pub samplers: Vec<Group<SamplerChatValue, SamplerExtra>>,
     pub lore_books: ItemValue,
-    pub lore_groups: Vec<Group>,
-    pub lore_fields: Vec<LoreField<ItemValue>>,
+    pub lore_settings: Vec<Group<ItemValue>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,8 +99,7 @@ impl ChatStatus {
 
 impl ChatSettings {
     pub fn connection_account(&self) -> Option<&str> {
-        let fields = &self.connection.connection_fields;
-        let field = fields.iter().find(|field| field.key == "account")?;
+        let field = ungrouped(&self.connection).find(|field| field.key == "account")?;
         field.value.value.as_str()
     }
 
@@ -139,14 +108,7 @@ impl ChatSettings {
         let provider = provider_key.map(|key| config.provider(key));
         let protocol = state.protocol(config);
         let system_prompt = state.setting(config, Kind::SystemPrompt, "content")?;
-        let template_fields = |kind: Kind, template: Map<String, Value>| -> Vec<LibraryField<ItemValue>> {
-            (library::library_fields(kind).into_iter())
-                .map(|field| {
-                    let value = library::item_value(config, &template, &field);
-                    field.with_value(value)
-                })
-                .collect()
-        };
+        let template_fields = |kind, template: Map<String, Value>| library::item_fields(config, kind, &template);
         let banned_tokens = Value::from(config.sampler_globals.banned_tokens.clone());
         let connection = connection::connection_fields(provider, |field| connection::chat_value(state, config, field))?;
         let (sampler_preset, sampler_presets, samplers) = match protocol {
@@ -161,11 +123,11 @@ impl ChatSettings {
                     })?,
                 )
             }
-            None => (None, Vec::new(), SamplerFields { sampler_groups: Vec::new(), sampler_fields: Vec::new() }),
+            None => (None, Vec::new(), Vec::new()),
         };
-        let (lore_groups, lore_fields) = grouped(
-            sections(LoreSettings::FIELDS, lore_field),
-            |_| true,
+        let lore_settings = grouped(
+            LoreSettings::FIELDS,
+            |field| Some(ViewField::new(field, ())),
             |field| {
                 let value = state.lore.lookup(field.key).unwrap_or(Value::Null);
                 let display = display(&value, field.control, &field.options, &[]);
@@ -229,8 +191,7 @@ impl ChatSettings {
             sampler_presets,
             samplers,
             lore_books: library::lore_books_value(config, &state.lore.books),
-            lore_groups,
-            lore_fields,
+            lore_settings,
         })
     }
 }

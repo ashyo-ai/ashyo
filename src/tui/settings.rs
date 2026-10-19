@@ -2,12 +2,13 @@ use std::borrow::Cow;
 
 use ashyo::chat::{Chat, Setting};
 use ashyo::config::registry::Field as ConfigField;
-use ashyo::config::{Kind, ProviderKey};
+use ashyo::config::{Kind, Protocol, ProviderKey};
+use ashyo::provider::CredentialState;
 use ashyo::runtime::{self, Runtime};
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
-    AppearanceField, ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, LoreField,
-    SamplerChatValue, SamplerField, appearance_values, setting_value,
+    ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, SamplerChatValue, SamplerField,
+    ViewField, appearance_values, setting_value, ungrouped,
 };
 use ratatui::style::Color;
 use ratatui::text::Line;
@@ -110,7 +111,7 @@ pub struct Settings {
     pub settings: ChatSettings,
     pub participants: Vec<ChatValue>,
     pub transport: TransportStatus,
-    pub ui: Vec<(AppearanceField, ItemValue)>,
+    pub ui: Vec<ViewField<ItemValue>>,
     pub endpoint: Option<String>,
     pub verdict: Option<Result<(), String>>,
     pub judged: Option<Status>,
@@ -119,7 +120,7 @@ pub struct Settings {
     pub logging_out: Option<u64>,
 }
 
-type Read = (ChatSettings, Vec<ChatValue>, Vec<(AppearanceField, ItemValue)>, Option<String>);
+type Read = (ChatSettings, Vec<ChatValue>, Vec<ViewField<ItemValue>>, Option<String>);
 
 fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
     let config = runtime.config();
@@ -148,7 +149,7 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
 
 fn without_learned(settings: &ChatSettings) -> ChatSettings {
     let mut settings = settings.clone();
-    settings.connection.connection_fields.retain(|field| field.key != "context_size");
+    settings.connection.iter_mut().for_each(|group| group.fields.retain(|field| field.key != "context_size"));
     settings
 }
 
@@ -371,10 +372,10 @@ impl Settings {
 
     fn appearance_rows(&self) -> Vec<Row> {
         (self.ui.iter())
-            .map(|(spec, value)| {
-                let edit = Field::new(Target::Ui(spec.key), spec.control, value.value.clone())
-                    .options(field::choices(&spec.options));
-                Row::field(spec.label.clone(), value.display.clone(), edit).note(spec.description)
+            .map(|spec| {
+                let options = field::choices(&spec.options);
+                let row = Row::of(Target::Ui(spec.key), spec, &spec.value.value, &spec.value.display, options);
+                row.note(spec.description.unwrap_or_default())
             })
             .collect()
     }
@@ -399,7 +400,7 @@ impl Settings {
                 if self.dirty(kind) {
                     acts.push(Act::ResetAll);
                 }
-                if !self.settings.samplers.sampler_fields.is_empty() {
+                if !self.settings.samplers.is_empty() {
                     acts.push(Act::Neutralize);
                 }
             }
@@ -438,12 +439,12 @@ impl Settings {
         let s = &self.settings;
         match kind {
             Kind::Connection => {
-                let fields = s.connection.connection_fields.iter();
+                let fields = ungrouped(&s.connection);
                 let (provider, protocol) = self.route_overridden();
                 fields.filter(|field| field.value.overridden).count() + usize::from(provider) + usize::from(protocol)
             }
             Kind::ChatCompletions | Kind::TextCompletions => {
-                (s.samplers.sampler_fields.iter()).filter(|field| field.value.overridden).count()
+                ungrouped(&s.samplers).filter(|field| field.value.overridden).count()
             }
             Kind::SystemPrompt => usize::from(s.system_prompt.is_some()),
             Kind::ContextTemplate | Kind::InstructTemplate | Kind::LoreBook | Kind::RegexScript => 0,
@@ -538,24 +539,19 @@ impl Settings {
             route.push(row);
         }
         sections.push(Section::new("Route", route));
-        let fields = &s.connection.connection_fields;
-        for group in &s.connection.connection_groups {
+        for group in &s.connection {
             let mut rows = Vec::new();
-            for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
+            for field in &group.fields {
                 let value = &field.value;
                 let inherited = value.overridden.then(|| format!("Inherits: {}", truncate(&value.inherited_display)));
-                let options = field::choices(&field.options);
                 let hint = (field.control == Control::MultiSelect).then(|| {
-                    let labels: Vec<&str> = options.iter().map(|(_, label)| label.as_str()).collect();
+                    let labels: Vec<&str> = field.options.iter().map(|option| option.label).collect();
                     format!("one per line, of: {}", labels.join(", "))
                 });
-                let edit = Field::new(Target::Connection(field.key), field.control, value.value.clone())
-                    .integer(field.integer, field.min, field.max, field.step)
-                    .options(options);
-                let row = Row::field(field.label.clone(), value.display.clone(), edit)
-                    .kind(Kind::Connection)
-                    .overridden(value.overridden);
-                rows.push(row.note_if(notes([inherited, limits(field.min, field.max, field.step), hint])));
+                let options = field::choices(&field.options);
+                let row = Row::of(Target::Connection(field.key), field, &value.value, &value.display, options);
+                let row = row.kind(Kind::Connection).overridden(value.overridden);
+                rows.push(row.note_if(notes([inherited, limits(field), hint])));
                 if field.control == Control::Account {
                     rows.extend(self.credential_row());
                 }
@@ -577,13 +573,13 @@ impl Settings {
         let s = &self.settings;
         let provider = s.connection_provider?;
         Some(match s.connection_credential.as_ref()? {
-            CredentialRow::Key { account, present } => {
+            CredentialRow::Known { account, state: CredentialState::Key { present } } => {
                 let target = Target::Credential(provider, account.clone());
                 let shown = if *present { SAVED_KEY } else { NO_KEY };
                 let edit = Field::new(target, Control::Secret, Value::Null);
                 Row::field(API_KEY, shown, edit).note(KEY_NOTE)
             }
-            CredentialRow::Login { account, logged_in } => {
+            CredentialRow::Known { account, state: CredentialState::Login { logged_in } } => {
                 let login = self.login.as_ref();
                 let pending = login.is_some_and(|login| login.provider == provider && login.account == *account);
                 let (shown, state) = match (login, pending, logged_in) {
@@ -616,12 +612,11 @@ impl Settings {
         let presets = (s.sampler_presets.iter()).map(|name| (name.clone(), name.clone())).collect();
         let preset = self.selector(kind, presets, Some("None"));
         let mut sections = vec![Section::new(format!("Preset ({})", protocol.label()), vec![preset])];
-        let fields = &s.samplers.sampler_fields;
-        for group in &s.samplers.sampler_groups {
+        for group in &s.samplers {
             let mut rows = Vec::new();
-            for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
+            for field in &group.fields {
                 rows.push(sampler_row(kind, field));
-                for related in &field.value.related {
+                if let Some(related) = field.extra.related {
                     let bans = &s.global_banned_tokens;
                     let edit = Field::new(Target::GlobalBans, related.control, bans.value.clone());
                     rows.push(
@@ -683,9 +678,8 @@ impl Settings {
         let edit = Field::new(Target::LoreBooks, Control::LoreBooks, books.value.clone()).options(options);
         let mut sections =
             vec![Section::top(Row::field("Lore books", books.display.clone(), edit).with_entries(&books.entries))];
-        for group in &s.lore_groups {
-            let rows = (s.lore_fields.iter()).filter(|field| group.keys.contains(&field.key)).map(lore_row).collect();
-            sections.push(Section::new(group.title, rows));
+        for group in &s.lore_settings {
+            sections.push(Section::new(group.title, group.fields.iter().map(lore_row).collect()));
         }
         sections
     }
@@ -726,35 +720,27 @@ fn reading(endpoint: Option<&EndpointReport>) -> (String, Color) {
 
 fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
     let value = &field.value;
-    let order = (!field.order.is_empty()).then(|| {
+    let order = (!field.extra.order.is_empty()).then(|| {
         let entries: Vec<String> =
-            (field.order.iter().enumerate()).map(|(index, label)| format!("{index} {label}")).collect();
+            (field.extra.order.iter().enumerate()).map(|(index, label)| format!("{index} {label}")).collect();
         format!("a JSON list of: {}", entries.join(", "))
     });
     let default = value.overridden.then(|| format!("Default: {}", truncate(&value.default_display)));
-    let edit = Field::new(Target::Sampler(field.key), field.control, value.value.clone())
-        .integer(field.integer, field.min, field.max, field.step)
-        .options(field::sampler_options(field));
-    let row = Row::field(field.label.clone(), value.display.clone(), edit).kind(kind).overridden(value.overridden);
-    row.note_if(notes([default, limits(field.min, field.max, field.step), order]))
+    let row = Row::of(Target::Sampler(field.key), field, &value.value, &value.display, field::sampler_options(field));
+    row.kind(kind).overridden(value.overridden).note_if(notes([default, limits(field), order]))
 }
 
-fn lore_row(field: &LoreField<ItemValue>) -> Row {
-    let edit = Field::new(Target::LoreSetting(field.key), field.control, field.value.value.clone())
-        .integer(field.integer, field.min, field.max, field.step)
-        .options(field::choices(&field.options));
-    Row::field(field.label.clone(), field.value.display.clone(), edit).note_if(limits(field.min, field.max, field.step))
+fn lore_row(field: &ViewField<ItemValue>) -> Row {
+    let (value, options) = (&field.value, field::choices(&field.options));
+    Row::of(Target::LoreSetting(field.key), field, &value.value, &value.display, options).note_if(limits(field))
 }
 
 fn template_row(kind: Kind, name: &str, spec: &LibraryField<ItemValue>) -> Row {
-    let applies = if spec.text_only {
-        Some("Text completions only".to_owned())
-    } else if spec.chat_only {
-        Some("Chat completions only".to_owned())
-    } else {
-        None
-    };
+    let applies = spec.extra.map(|protocol| match protocol {
+        Protocol::TextCompletions => "Text completions only".to_owned(),
+        Protocol::ChatCompletions => "Chat completions only".to_owned(),
+    });
     let target = Target::Item(kind, name.to_owned(), spec.key.to_owned());
-    let edit = Field::new(target, spec.control, spec.value.value.clone()).options(field::choices(&spec.options));
-    Row::field(spec.label.clone(), spec.value.display.clone(), edit).kind(kind).note_if(applies)
+    let row = Row::of(target, spec, &spec.value.value, &spec.value.display, field::choices(&spec.options));
+    row.kind(kind).note_if(applies)
 }

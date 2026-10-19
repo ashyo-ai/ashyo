@@ -8,7 +8,7 @@ use ashyo::prompt::Inputs;
 use ashyo::provider::{koboldcpp, openai_compatible, openrouter};
 use ashyo::runtime::{self, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::view::{Control, LabeledOption, LibraryItem, Number, appearance_fields};
+use ashyo::view::{Control, LabeledOption, LibraryItem, Number, appearance_fields, ungrouped};
 use serde_json::{Map, Value, json};
 use strum::IntoEnumIterator;
 
@@ -1072,9 +1072,9 @@ fn every_refusal_uses_its_field_label_through_every_path() {
         else {
             panic!("a connection and a sampler preset")
         };
-        let connection = (connection.fields.connection_fields.iter())
+        let connection = ungrouped(&connection.groups)
             .map(|field| ((Kind::Connection, preset), field.key, cases(&field.label, field.min, field.max, &[])));
-        let samplers = (sampler.fields.sampler_fields.iter())
+        let samplers = ungrouped(&sampler.groups)
             .map(|field| ((samplers, presets), field.key, cases(&field.label, field.min, field.max, &field.options)));
         for (item, key, cases) in connection.chain(samplers) {
             for via in ["chat", "defaults", "library"] {
@@ -1150,7 +1150,7 @@ fn every_refusal_uses_its_field_label_through_every_path() {
             }
         }
     }
-    for field in runtime.chat_settings(&chat).unwrap().lore_fields {
+    for field in ungrouped(&runtime.chat_settings(&chat).unwrap().lore_settings) {
         let mut cases = cases(&field.label, field.min, field.max, &field.options);
         if field.control == Control::Boolean {
             cases.push((json!("yes"), format!("{} must be true or false.", field.label)));
@@ -1581,13 +1581,13 @@ fn a_new_chat_shows_the_default_settings_view() {
     let view = runtime.default_settings().unwrap();
     assert_ne!(view, runtime.chat_settings(&id).unwrap());
     assert_eq!(view.lore_books.value, json!(["World"]), "a new chat copies the defaults' books");
-    let depth = view.lore_fields.iter().find(|field| field.key == "lore_scan_depth").unwrap();
+    let depth = ungrouped(&view.lore_settings).find(|field| field.key == "lore_scan_depth").unwrap();
     assert_eq!(depth.value.display, "6", "and their lore settings");
     assert_eq!(view.connection_preset.as_deref(), Some("Local"));
     assert_eq!(view.connection_protocol, Some(Protocol::TextCompletions));
     assert_eq!(view.sampler_preset.as_deref(), Some("Precise"));
     assert_eq!(view.persona, "Ada");
-    assert!(!view.samplers.sampler_fields.is_empty());
+    assert!(!view.samplers.is_empty());
     let id = runtime.create_chat(None);
     assert_eq!(view, runtime.chat_settings(&id).unwrap());
 }

@@ -1,5 +1,5 @@
 use ashyo::config::{Kind, ProviderKey, join_keys, split_keys};
-use ashyo::view::{Control, LabeledOption, ListEntry, NamedOption, Number, SamplerField, UNSET};
+use ashyo::view::{Control, LabeledOption, ListEntry, NamedOption, Number, SamplerField, UNSET, ViewField};
 use ratatui::style::Color;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -200,6 +200,17 @@ impl Row {
         Row { field: Some(field), ..Row::info(label, value) }
     }
 
+    pub fn of<V, X>(
+        target: Target,
+        field: &ViewField<V, X>,
+        value: &Value,
+        display: &str,
+        options: Vec<(Value, String)>,
+    ) -> Row {
+        let edit = Field::new(target, field.control, value.clone()).options(options);
+        Row::field(field.label.clone(), display, edit.integer(field.integer, field.min, field.max, field.step))
+    }
+
     pub fn note(self, note: impl Into<String>) -> Row {
         Row { note: Some(note.into()), ..self }
     }
@@ -264,8 +275,8 @@ pub fn truncate(text: &str) -> String {
     }
 }
 
-pub fn limits(min: Option<Number>, max: Option<Number>, step: Option<Number>) -> Option<String> {
-    let parts: Vec<String> = [("min", min), ("max", max), ("step", step)]
+pub fn limits<V, X>(field: &ViewField<V, X>) -> Option<String> {
+    let parts: Vec<String> = [("min", field.min), ("max", field.max), ("step", field.step)]
         .into_iter()
         .filter_map(|(name, number)| number.map(|number| format!("{name} {number}")))
         .collect();
@@ -298,7 +309,7 @@ pub fn choices<'a, C: Choice + 'a>(options: impl IntoIterator<Item = &'a C>) -> 
 }
 
 pub fn sampler_options<V>(field: &SamplerField<V>) -> Vec<(Value, String)> {
-    let unset = field.unsettable().then(|| (Value::Null, UNSET.to_owned()));
+    let unset = (field.nullable && !field.options.is_empty()).then(|| (Value::Null, UNSET.to_owned()));
     unset.into_iter().chain(choices(&field.options)).collect()
 }
 

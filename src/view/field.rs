@@ -1,3 +1,5 @@
+use std::ops::Deref;
+
 use serde_json::Value;
 use strum::IntoStaticStr;
 
@@ -55,74 +57,73 @@ pub struct NamedOption<T> {
     pub name: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Group {
+#[derive(Debug, Clone)]
+pub struct ViewField<V, X = ()> {
+    pub(super) field: Field,
+    pub label: String,
+    pub step: Option<Number>,
+    pub options: Vec<LabeledOption>,
+    pub extra: X,
+    pub value: V,
+}
+
+impl<X> ViewField<(), X> {
+    pub(super) fn new(field: &Field, extra: X) -> Self {
+        let step = if field.integer { Number::Integer(1) } else { Number::Real(0.01) };
+        let step = (field.control == Control::Number).then_some(step);
+        ViewField { field: *field, label: field.label(), step, options: field.options(), extra, value: () }
+    }
+
+    pub(super) fn with<V>(self, value: V) -> ViewField<V, X> {
+        let ViewField { field, label, step, options, extra, value: () } = self;
+        ViewField { field, label, step, options, extra, value }
+    }
+}
+
+impl<V, X> Deref for ViewField<V, X> {
+    type Target = Field;
+
+    fn deref(&self) -> &Field {
+        &self.field
+    }
+}
+
+impl<V: PartialEq, X: PartialEq> PartialEq for ViewField<V, X> {
+    fn eq(&self, other: &Self) -> bool {
+        let field = |f: &Field| (f.key, f.description, f.control, f.min, f.max, f.nullable, f.integer);
+        field(&self.field) == field(&other.field)
+            && (&self.label, self.step, &self.options, &self.extra, &self.value)
+                == (&other.label, other.step, &other.options, &other.extra, &other.value)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group<V, X = ()> {
     pub title: &'static str,
-    pub keys: Vec<&'static str>,
+    pub fields: Vec<ViewField<V, X>>,
 }
 
-pub(super) type Spec<F> = Vec<(&'static str, Vec<F>)>;
-
-pub(super) fn sections<F>(fields: &[Field], each: impl Fn(&Field) -> F) -> Spec<F> {
-    (fields.chunk_by(|a, b| a.category == b.category))
-        .filter_map(|group| Some((group.first()?.category?, group.iter().map(&each).collect())))
-        .collect()
+pub fn ungrouped<V, X>(groups: &[Group<V, X>]) -> impl Iterator<Item = &ViewField<V, X>> {
+    groups.iter().flat_map(|group| &group.fields)
 }
 
-pub(super) fn step(field: &Field) -> Option<Number> {
-    let step = if field.integer { Number::Integer(1) } else { Number::Real(0.01) };
-    (field.control == Control::Number).then_some(step)
-}
-
-pub(super) trait Valued {
-    type With<V>;
-
-    fn key(&self) -> &'static str;
-
-    fn with_value<V>(self, value: V) -> Self::With<V>;
-}
-
-macro_rules! valued {
-    ($field:ident { $($part:ident),+ $(,)? }) => {
-        impl super::field::Valued for $field<()> {
-            type With<V> = $field<V>;
-
-            fn key(&self) -> &'static str {
-                self.key
-            }
-
-            fn with_value<V>(self, value: V) -> $field<V> {
-                $field {
-                    $($part: self.$part,)+
-                    value,
-                }
-            }
-        }
-    };
-}
-pub(super) use valued;
-
-pub(super) type Grouped<F, V> = (Vec<Group>, Vec<<F as Valued>::With<V>>);
-
-pub(super) fn grouped<F: Valued, V>(
-    spec: Spec<F>,
-    keep: impl Fn(&F) -> bool,
-    mut value: impl FnMut(&F) -> Result<V>,
-) -> Result<Grouped<F, V>> {
+pub(super) fn grouped<V, X>(
+    fields: &[Field],
+    view: impl Fn(&Field) -> Option<ViewField<(), X>>,
+    mut value: impl FnMut(&ViewField<(), X>) -> Result<V>,
+) -> Result<Vec<Group<V, X>>> {
     let mut groups = Vec::new();
-    let mut valued = Vec::new();
-    for (title, fields) in spec {
-        let kept: Vec<F> = fields.into_iter().filter(|field| keep(field)).collect();
-        if kept.is_empty() {
+    for chunk in fields.chunk_by(|a, b| a.category == b.category) {
+        let Some(title) = chunk[0].category else {
             continue;
-        }
-        groups.push(Group { title, keys: kept.iter().map(Valued::key).collect() });
-        for field in kept {
-            let value = value(&field)?;
-            valued.push(field.with_value(value));
+        };
+        let views = chunk.iter().filter_map(&view);
+        let fields = views.map(|field| value(&field).map(|value| field.with(value))).collect::<Result<Vec<_>>>()?;
+        if !fields.is_empty() {
+            groups.push(Group { title, fields });
         }
     }
-    Ok((groups, valued))
+    Ok(groups)
 }
 
 pub(super) const DEFAULT: &str = "Default";

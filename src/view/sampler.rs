@@ -1,9 +1,10 @@
 use serde_json::{Map, Value};
 
-use super::field::{Control, Group, LabeledOption, display, grouped, sections, step, valued};
+use super::field::{Control, Group, ViewField, display, grouped};
+use super::library::ItemValue;
 use crate::chat::{Result, State};
 use crate::config::registry::Field;
-use crate::config::{Config, Kind, Number, Protocol, request_sampler_value};
+use crate::config::{Config, Kind, Protocol, request_sampler_value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Related {
@@ -16,26 +17,12 @@ pub const UNSET: &str = "Unset";
 const GLOBAL_BANNED_TOKENS: Related = Related { label: "Global bans", control: Control::BannedTokens };
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SamplerField<V> {
-    pub key: &'static str,
-    pub label: String,
-    pub control: Control,
-    pub integer: bool,
-    pub nullable: bool,
-    pub min: Option<Number>,
-    pub max: Option<Number>,
-    pub step: Option<Number>,
-    pub options: Vec<LabeledOption>,
+pub struct SamplerExtra {
     pub order: &'static [&'static str],
-    related: Option<Related>,
-    pub value: V,
+    pub related: Option<Related>,
 }
 
-impl<V> SamplerField<V> {
-    pub fn unsettable(&self) -> bool {
-        self.nullable && !self.options.is_empty()
-    }
-}
+pub type SamplerField<V> = ViewField<V, SamplerExtra>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SamplerChatValue {
@@ -43,61 +30,27 @@ pub struct SamplerChatValue {
     pub display: String,
     pub default_display: String,
     pub overridden: bool,
-    pub related: Vec<Related>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SamplerLibraryValue {
-    pub value: Value,
-    pub display: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SamplerFields<V> {
-    pub sampler_groups: Vec<Group>,
-    pub sampler_fields: Vec<SamplerField<V>>,
 }
 
 const SAMPLER_ORDER: &[&str] = &["Top K", "Top A", "Top P", "TFS", "Typical P", "Temperature", "Repetition penalty"];
 
-fn sampler(field: &Field) -> SamplerField<()> {
-    SamplerField {
-        key: field.key,
-        label: field.label(),
-        control: field.control,
-        integer: field.integer,
-        nullable: field.nullable,
-        min: field.min,
-        max: field.max,
-        step: step(field),
-        options: field.options(),
-        order: if field.key == "sampler_order" { SAMPLER_ORDER } else { &[] },
-        related: (field.key == "banned_tokens").then_some(GLOBAL_BANNED_TOKENS),
-        value: (),
-    }
-}
-
-valued! {
-    SamplerField {
-        key, label, control, integer, nullable,
-        min, max, step, options, order, related
-    }
-}
-
 pub(super) fn sampler_fields<V>(
     protocol: Protocol,
     value: impl FnMut(&SamplerField<()>) -> Result<V>,
-) -> Result<SamplerFields<V>> {
-    let spec = sections(Kind::samplers(protocol).fields(), sampler);
-    let (sampler_groups, sampler_fields) = grouped(spec, |_| true, value)?;
-    Ok(SamplerFields { sampler_groups, sampler_fields })
+) -> Result<Vec<Group<V, SamplerExtra>>> {
+    let view = |field: &Field| {
+        let order = if field.key == "sampler_order" { SAMPLER_ORDER } else { &[] };
+        let related = (field.key == "banned_tokens").then_some(GLOBAL_BANNED_TOKENS);
+        Some(ViewField::new(field, SamplerExtra { order, related }))
+    };
+    grouped(Kind::samplers(protocol).fields(), view, value)
 }
 
 fn resolve_order(field: &SamplerField<()>, value: Value) -> Value {
-    let (false, Value::Array(ids)) = (field.order.is_empty(), &value) else {
+    let (false, Value::Array(ids)) = (field.extra.order.is_empty(), &value) else {
         return value;
     };
-    let count = field.order.len() as i64;
+    let count = field.extra.order.len() as i64;
     let mut result: Vec<i64> = Vec::new();
     let ids = ids.iter().filter_map(Value::as_i64).chain(0..count);
     for id in ids {
@@ -126,23 +79,18 @@ pub(super) fn chat_value(
         value,
         default_display: shown(field, &default_value),
         overridden: overridden.is_some(),
-        related: field.related.into_iter().collect(),
     })
 }
 
-pub(super) fn library_value(
-    protocol: Protocol,
-    fields: &Map<String, Value>,
-    field: &SamplerField<()>,
-) -> SamplerLibraryValue {
+pub(super) fn library_value(protocol: Protocol, fields: &Map<String, Value>, field: &SamplerField<()>) -> ItemValue {
     let value = fields.get(field.key).unwrap_or(&Value::Null);
     let value = resolve_order(field, request_sampler_value(protocol, field.key, value));
-    SamplerLibraryValue { display: shown(field, &value), value }
+    ItemValue { display: shown(field, &value), value, ..ItemValue::default() }
 }
 
 fn shown(field: &SamplerField<()>, value: &Value) -> String {
     match value {
         Value::Null if field.nullable => UNSET.to_owned(),
-        _ => display(value, field.control, &[], field.order),
+        _ => display(value, field.control, &[], field.extra.order),
     }
 }

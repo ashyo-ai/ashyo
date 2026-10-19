@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use ashyo::config::{Kind, LoreEntrySortBy, ProviderKey, join_keys};
 use ashyo::runtime::{self, Runtime};
 use ashyo::view::{
-    Control, EntryAction, ItemValue, LibraryField, LibraryItem, LibraryKind, Number, library_kinds, lore_entry_fields,
+    Control, EntryAction, ItemValue, LibraryField, LibraryItem, LibraryKind, library_kinds, lore_entry_fields,
     tristate_options,
 };
 use ratatui::text::Line;
@@ -318,24 +318,15 @@ impl Content for Library {
     }
 }
 
-fn number_field(field: Field, (min, max): (Option<Number>, Option<Number>)) -> (Field, Option<String>) {
-    let step = Some(Number::Integer(1));
-    (field.integer(true, min, max, step), limits(min, max, step))
-}
-
 fn field_rows(target: Target, field: &LibraryField<ItemValue>) -> Vec<Row> {
-    let options = match (&field.value.choices, field.control) {
+    let value = &field.value;
+    let options = match (&value.choices, field.control) {
         (Some(choices), _) => choices.iter().map(|name| (Value::String(name.clone()), name.clone())).collect(),
         (None, Control::Tristate) => tristate_options().map(|(value, label)| (value, label.to_owned())).to_vec(),
         (None, _) => field::choices(&field.options),
     };
-    let edit = Field::new(target, field.control, field.value.value.clone()).options(options);
-    let (edit, limits) = match field.control {
-        Control::Number => number_field(edit, (field.min, field.max)),
-        _ => (edit, None),
-    };
-    let note = notes([field.description.map(str::to_owned), limits]);
-    Row::field(field.label.clone(), field.value.display.clone(), edit).note_if(note).with_entries(&field.value.entries)
+    let row = Row::of(target, field, &value.value, &value.display, options);
+    row.note_if(notes([field.description.map(str::to_owned), limits(field)])).with_entries(&value.entries)
 }
 
 fn entry_sections(book: &str, index: usize, entry: &Value, characters: &[String]) -> Vec<Section> {
@@ -353,17 +344,12 @@ fn item_sections(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Section> {
             sections.push(Section::top(rows.collect()));
         }
         LibraryItem::Samplers(item) => {
-            let fields = &item.fields.sampler_fields;
-            for group in &item.fields.sampler_groups {
-                let mut rows = Vec::new();
-                for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
-                    let edit = Field::new(target(field.key), field.control, field.value.value.clone())
-                        .integer(field.integer, field.min, field.max, field.step)
-                        .options(field::sampler_options(field));
-                    let row = Row::field(field.label.clone(), field.value.display.clone(), edit);
-                    rows.push(row.note_if(limits(field.min, field.max, field.step)));
-                }
-                sections.push(Section::new(group.title, rows));
+            for group in &item.groups {
+                let rows = group.fields.iter().map(|field| {
+                    let (value, options) = (&field.value, field::sampler_options(field));
+                    Row::of(target(field.key), field, &value.value, &value.display, options).note_if(limits(field))
+                });
+                sections.push(Section::new(group.title, rows.collect()));
             }
         }
         LibraryItem::Connection(item) => {
@@ -382,17 +368,12 @@ fn item_sections(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Section> {
                 route.push(Row::field("Protocol", label, protocol.options(protocols)));
             }
             sections.push(Section::new("Route", route));
-            let fields = &item.fields.connection_fields;
-            for group in &item.fields.connection_groups {
-                let mut rows = Vec::new();
-                for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
-                    let edit = Field::new(target(field.key), field.control, field.value.value.clone())
-                        .integer(field.integer, field.min, field.max, field.step)
-                        .options(field::choices(&field.options));
-                    let row = Row::field(field.label.clone(), field.value.display.clone(), edit);
-                    rows.push(row.note_if(limits(field.min, field.max, field.step)));
-                }
-                sections.push(Section::new(group.title, rows));
+            for group in &item.groups {
+                let rows = group.fields.iter().map(|field| {
+                    let (value, options) = (&field.value, field::choices(&field.options));
+                    Row::of(target(field.key), field, &value.value, &value.display, options).note_if(limits(field))
+                });
+                sections.push(Section::new(group.title, rows.collect()));
             }
         }
     }

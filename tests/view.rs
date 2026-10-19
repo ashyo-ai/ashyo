@@ -1,14 +1,13 @@
 use ashyo::chat::{self, Bundle, HumanMessage, Message, ModelMessage, Role, Spot, Timing, Tokens, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
-use ashyo::provider::{koboldcpp, openrouter};
+use ashyo::provider::{CredentialState, koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
-    ADD_CHARACTER, ADD_LORE_BOOK, ADD_REGEX_SCRIPT, ConnectionField, ConnectionPresetOption, Control, CredentialRow,
-    EntryAction, Group, ItemValue, LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem,
-    LibrarySamplers, ListEntry, LoreField, NEW_ENTRY, NEW_EXAMPLE, NEW_TRIM_STRING, NamedOption, Number,
-    ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields, display, library_kinds,
-    lore_entry_fields,
+    ADD_CHARACTER, ADD_LORE_BOOK, ADD_REGEX_SCRIPT, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group,
+    ItemValue, LabeledOption, LibraryConnection, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, NEW_ENTRY,
+    NEW_EXAMPLE, NEW_TRIM_STRING, NamedOption, Number, ParticipantOption, SystemPromptOption, TurnView, ViewField,
+    appearance_fields, display, library_kinds, lore_entry_fields, ungrouped,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -53,32 +52,28 @@ fn chat(runtime: &Runtime, preset: &str) -> String {
     id
 }
 
-trait Keyed {
-    fn key(&self) -> &str;
+trait Fields<V, X> {
+    fn all(&self) -> Vec<&ViewField<V, X>>;
 }
 
-macro_rules! keyed {
-    ($($field:ident),*) => {
-        $(impl<V> Keyed for $field<V> {
-            fn key(&self) -> &str {
-                self.key
-            }
-        })*
-    };
+impl<V, X> Fields<V, X> for Vec<ViewField<V, X>> {
+    fn all(&self) -> Vec<&ViewField<V, X>> {
+        self.iter().collect()
+    }
 }
 
-keyed!(ConnectionField, SamplerField, LibraryField, LoreField);
-
-fn keys<F: Keyed>(fields: &[F]) -> Vec<&str> {
-    fields.iter().map(Keyed::key).collect()
+impl<V, X> Fields<V, X> for Vec<Group<V, X>> {
+    fn all(&self) -> Vec<&ViewField<V, X>> {
+        ungrouped(self).collect()
+    }
 }
 
-fn find<'a, F: Keyed>(fields: &'a [F], key: &str) -> &'a F {
-    fields.iter().find(|field| field.key() == key).unwrap_or_else(|| panic!("no field {key}"))
+fn keys<V, X>(fields: &impl Fields<V, X>) -> Vec<&str> {
+    fields.all().into_iter().map(|field| field.key).collect()
 }
 
-fn group_keys(groups: &[Group]) -> Vec<&str> {
-    groups.iter().flat_map(|group| group.keys.iter().copied()).collect()
+fn find<'a, V, X>(fields: &'a impl Fields<V, X>, key: &str) -> &'a ViewField<V, X> {
+    fields.all().into_iter().find(|field| field.key == key).unwrap_or_else(|| panic!("no field {key}"))
 }
 
 fn connection_item(runtime: &Runtime, name: Option<&str>, provider: Option<Option<ProviderKey>>) -> LibraryConnection {
@@ -108,10 +103,7 @@ fn connection_fields_agree_between_a_chat_and_the_library() {
     let id = chat(&runtime, "Router");
     let settings = runtime.chat_settings(&id).unwrap();
     let item = connection_item(&runtime, None, Some(Some(openrouter::KEY)));
-    let chat_keys = keys(&settings.connection.connection_fields);
-    assert_eq!(chat_keys, keys(&item.fields.connection_fields));
-    assert_eq!(group_keys(&settings.connection.connection_groups), chat_keys);
-    assert_eq!(group_keys(&item.fields.connection_groups), chat_keys);
+    assert_eq!(keys(&settings.connection), keys(&item.groups));
 }
 
 #[test]
@@ -120,13 +112,13 @@ fn connection_fields_offer_the_quantizations_and_type_the_port() {
     let id = chat(&runtime, "Router");
     let settings = runtime.chat_settings(&id).unwrap();
     let item = connection_item(&runtime, None, Some(Some(openrouter::KEY)));
-    let options = &find(&item.fields.connection_fields, "model_quantizations").options;
+    let options = &find(&item.groups, "model_quantizations").options;
     assert!(!options.is_empty());
-    assert!(options.iter().all(|option| option.value == option.name));
-    assert_eq!(&find(&settings.connection.connection_fields, "model_quantizations").options, options);
-    assert_eq!(options[0], NamedOption { value: "int4", name: "int4" });
+    assert!(options.iter().all(|option| option.value == option.label));
+    assert_eq!(&find(&settings.connection, "model_quantizations").options, options);
+    assert_eq!(options[0], LabeledOption { value: "int4".to_owned(), label: "int4" });
     let local = connection_item(&runtime, Some("Local"), None);
-    let port = find(&local.fields.connection_fields, "port");
+    let port = find(&local.groups, "port");
     assert!(port.integer);
     assert_eq!(
         (port.min, port.max, port.step),
@@ -138,15 +130,13 @@ fn connection_fields_offer_the_quantizations_and_type_the_port() {
 fn a_connection_without_a_provider_has_no_fields() {
     let (_, runtime) = seeded("no-provider", &config_value());
     let item = connection_item(&runtime, Some("Local"), Some(None));
-    assert!(item.fields.connection_groups.is_empty());
-    assert!(item.fields.connection_fields.is_empty());
+    assert!(item.groups.is_empty());
     assert_eq!(item.connection_provider, None);
     assert!(item.connection_protocols.is_empty());
     let id = runtime.create_chat(None);
     let settings = runtime.chat_settings(&id).unwrap();
-    assert!(settings.connection.connection_fields.is_empty());
-    assert!(settings.samplers.sampler_fields.is_empty());
-    assert!(settings.samplers.sampler_groups.is_empty());
+    assert!(settings.connection.is_empty());
+    assert!(settings.samplers.is_empty());
     assert!(settings.sampler_presets.is_empty());
 }
 
@@ -155,31 +145,29 @@ fn chat_sampler_fields_are_grouped_and_related() {
     let (_, runtime) = seeded("sampler-structure", &config_value());
     let id = chat(&runtime, "Local");
     let settings = runtime.chat_settings(&id).unwrap();
-    let fields = &settings.samplers.sampler_fields;
-    assert_eq!(group_keys(&settings.samplers.sampler_groups), keys(fields));
+    let fields = &settings.samplers;
     let max_tokens = find(fields, "max_tokens");
     assert!(max_tokens.integer);
     assert_eq!(max_tokens.min, Some(Number::Integer(1)));
     assert!(!max_tokens.value.overridden);
-    assert_eq!(find(fields, "banned_tokens").value.related.len(), 1);
+    assert!(find(fields, "banned_tokens").extra.related.is_some());
 }
 
 #[test]
 fn chat_completions_sampler_fields_are_grouped_and_bounded() {
     let (_, runtime) = seeded("chat-completions-samplers", &config_value());
-    let fields = samplers_item(&runtime, Kind::ChatCompletions).fields;
-    let titles: Vec<&str> = fields.sampler_groups.iter().map(|group| group.title).collect();
+    let fields = samplers_item(&runtime, Kind::ChatCompletions).groups;
+    let titles: Vec<&str> = fields.iter().map(|group| group.title).collect();
     assert_eq!(titles, ["Output", "Sampling", "Penalties", "Model behavior", "Misc."]);
-    let min_p = find(&fields.sampler_fields, "min_p");
+    let min_p = find(&fields, "min_p");
     assert_eq!(
         (min_p.label.as_str(), min_p.min, min_p.max),
         ("Min P", Some(Number::Real(0.0)), Some(Number::Real(1.0)))
     );
-    let required: Vec<&str> =
-        (fields.sampler_fields.iter()).filter(|field| !field.nullable).map(|field| field.key).collect();
+    let required: Vec<&str> = ungrouped(&fields).filter(|field| !field.nullable).map(|field| field.key).collect();
     assert_eq!(required, ["max_tokens"], "every other sampler can be unset");
     let unset: Vec<&str> =
-        (fields.sampler_fields.iter()).filter(|field| field.value.display == "Unset").map(|field| field.key).collect();
+        ungrouped(&fields).filter(|field| field.value.display == "Unset").map(|field| field.key).collect();
     let neutral = ["min_p", "top_a", "top_k", "repetition_penalty"];
     assert_eq!(unset, [&neutral[..], &["reasoning_effort", "verbosity", "logit_bias"]].concat(), "unset by default");
 }
@@ -588,7 +576,8 @@ fn the_appearance_fields_offer_each_preference_with_its_options() {
             ("reply_alert", Enum, vec!["off", "when_unfocused", "always"]),
         ]
     );
-    assert!(appearance_fields().iter().all(|field| !field.label.is_empty() && !field.description.is_empty()));
+    let described = |field: &ViewField<()>| field.description.is_some_and(|text| !text.is_empty());
+    assert!(appearance_fields().iter().all(|field| !field.label.is_empty() && described(field)));
 }
 
 #[test]
@@ -624,7 +613,7 @@ fn chat_connection_fields_carry_their_override_and_inherited_values() {
     stage_account(&runtime, openrouter::KEY, "Work", "work-key");
     let settings = runtime.chat_settings(&id).unwrap();
     assert_eq!(
-        group_keys(&settings.connection.connection_groups),
+        keys(&settings.connection),
         [
             "account",
             "model",
@@ -635,12 +624,13 @@ fn chat_connection_fields_carry_their_override_and_inherited_values() {
             "context_size_auto_update"
         ]
     );
-    let account = find(&settings.connection.connection_fields, "account");
+    let account = find(&settings.connection, "account");
     assert_eq!((account.label.as_str(), account.control), ("Account", Control::Account));
     assert_eq!((&account.value.value, account.value.overridden), (&json!("Work"), true));
     assert_eq!((account.value.display.as_str(), account.value.inherited_display.as_str()), ("Work", "Personal"));
-    assert_eq!(settings.connection_credential, Some(CredentialRow::Key { account: "Work".to_owned(), present: true }));
-    let model = find(&settings.connection.connection_fields, "model");
+    let state = CredentialState::Key { present: true };
+    assert_eq!(settings.connection_credential, Some(CredentialRow::Known { account: "Work".to_owned(), state }));
+    let model = find(&settings.connection, "model");
     assert_eq!(model.control, Control::ModelPicker);
     assert_eq!(
         (&model.value.value, model.value.inherited_display.as_str(), model.value.overridden),
@@ -660,9 +650,9 @@ fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_d
     let settings = runtime.chat_settings(&id).unwrap();
     assert_eq!(settings.sampler_preset.as_deref(), Some("Precise"));
     assert_eq!(settings.sampler_presets, ["Precise"]);
-    let group = |title, keys| Group { title, keys };
+    let group = |title, keys| (title, keys);
     assert_eq!(
-        settings.samplers.sampler_groups,
+        settings.samplers.iter().map(|group| (group.title, keys(&group.fields))).collect::<Vec<_>>(),
         [
             group("Output", vec!["max_tokens", "seed"]),
             group(
@@ -688,7 +678,7 @@ fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_d
             group("Sampler order", vec!["sampler_order"]),
         ]
     );
-    let fields = &settings.samplers.sampler_fields;
+    let fields = &settings.samplers;
     let temperature = find(fields, "temperature");
     assert_eq!(temperature.label, "Temperature");
     assert_eq!((temperature.control, temperature.integer, temperature.nullable), (Control::Number, false, false));
@@ -701,7 +691,7 @@ fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_d
     assert_eq!((&value.value, value.default_display.as_str(), value.overridden), (&json!(0.7), "1.0", true));
     let order = find(fields, "sampler_order");
     assert_eq!((order.label.as_str(), order.control), ("Sampler order", Control::Orderable));
-    assert_eq!(order.order, ["Top K", "Top A", "Top P", "TFS", "Typical P", "Temperature", "Repetition penalty"]);
+    assert_eq!(order.extra.order, ["Top K", "Top A", "Top P", "TFS", "Typical P", "Temperature", "Repetition penalty"]);
     let value = &order.value;
     assert_eq!(
         (&value.value, value.default_display.as_str(), value.overridden),
@@ -715,11 +705,11 @@ fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_d
     assert_eq!((banned.label.as_str(), banned.control), ("Banned tokens/strings", Control::BannedTokens));
     let value = &banned.value;
     assert_eq!((&value.value, value.default_display.as_str(), value.overridden), (&json!([]), "None", false));
-    let related: Vec<(&str, Control)> = value.related.iter().map(|related| (related.label, related.control)).collect();
+    let related: Vec<(&str, Control)> =
+        banned.extra.related.iter().map(|related| (related.label, related.control)).collect();
     assert_eq!(related, [("Global bans", Control::BannedTokens)]);
-    let library = samplers_item(&runtime, Kind::TextCompletions).fields;
-    assert_eq!(group_keys(&library.sampler_groups), keys(&library.sampler_fields));
-    let temperature = find(&library.sampler_fields, "temperature");
+    let library = samplers_item(&runtime, Kind::TextCompletions).groups;
+    let temperature = find(&library, "temperature");
     assert_eq!((&temperature.value.value, temperature.value.display.as_str()), (&json!(1.0), "1.0"));
 }
 
@@ -772,21 +762,14 @@ fn chat_settings_list_the_choices() {
     assert_eq!(settings.system_prompts, [prompt("Default"), prompt("Neutral")]);
     assert_eq!(settings.context_templates, ["Default", "Story"]);
     assert!(settings.instruct_templates.contains(&"Plain".to_owned()));
+    let start = find(&settings.context_template_fields, "chat_start");
     assert_eq!(
-        *find(&settings.context_template_fields, "chat_start"),
-        LibraryField {
-            key: "chat_start",
-            label: "Chat start".to_owned(),
-            description: None,
-            control: Control::Text,
-            text_only: true,
-            chat_only: false,
-            options: Vec::new(),
-            min: None,
-            max: None,
-            value: ItemValue { value: json!(""), display: "None".to_owned(), entries: Vec::new(), choices: None },
-        }
+        (start.key, start.label.as_str(), start.description, start.control, start.extra, &start.options),
+        ("chat_start", "Chat start", None, Control::Text, Some(Protocol::TextCompletions), &Vec::new())
     );
+    assert_eq!((start.min, start.max, start.step), (None, None, None));
+    let value = ItemValue { value: json!(""), display: "None".to_owned(), entries: Vec::new(), choices: None };
+    assert_eq!(start.value, value);
     assert_eq!(
         find(&settings.context_template_fields, "prompt_post_processing").options[1],
         LabeledOption { value: "merge_consecutive".to_owned(), label: "Merge consecutive" }
@@ -1130,19 +1113,19 @@ fn the_chat_list_follows_the_chosen_sort_ties_breaking_on_the_id() {
 fn a_chat_shows_the_connection_fields_its_provider_takes() {
     let (_, runtime) = seeded("gating", &config_value());
     let local = runtime.chat_settings(&chat(&runtime, "Local")).unwrap();
-    let fields = &local.connection.connection_fields;
+    let fields = &local.connection;
     assert_eq!(keys(fields), ["address", "port", "account", "context_size", "context_size_auto_update"]);
     let auto_update = find(fields, "context_size_auto_update");
     assert_eq!((auto_update.control, auto_update.label.as_str()), (Control::Boolean, "Auto-update on connect"));
     assert_eq!(auto_update.value.value, json!(false));
     let router = runtime.chat_settings(&chat(&runtime, "Router")).unwrap();
-    let fields = &router.connection.connection_fields;
+    let fields = &router.connection;
     let keys = keys(fields);
     assert!(!keys.contains(&"address"));
     assert!(keys.contains(&"model"));
     let quantizations = find(fields, "model_quantizations");
     assert_eq!(quantizations.control, Control::MultiSelect);
-    let values: Vec<&str> = quantizations.options.iter().map(|option| option.value).collect();
+    let values: Vec<&str> = quantizations.options.iter().map(|option| option.value.as_str()).collect();
     assert_eq!(
         values,
         ["int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32", "unknown"]
@@ -1164,21 +1147,20 @@ fn a_saved_routing_preset_shows_its_routing() {
     }));
     let name = runtime.save_library_object(Kind::Connection, None, "Routing preset", &values).unwrap();
     let item = connection_item(&runtime, Some(&name), None);
-    let providers = find(&item.fields.connection_fields, "model_providers");
+    let providers = find(&item.groups, "model_providers");
     assert_eq!(providers.value.value, json!(["chutes"]));
     assert_eq!(providers.value.display, "chutes");
-    assert!(item.fields.connection_groups.iter().any(|group| group.title == "Routing"));
+    assert!(item.groups.iter().any(|group| group.title == "Routing"));
 }
 
 #[test]
 fn the_lore_settings_are_one_group_of_labelled_fields_at_sillytavern_s_defaults() {
     let (_, runtime) = seeded("lore-settings", &config_value());
     let settings = runtime.chat_settings(&runtime.create_chat(None)).unwrap();
-    let fields = &settings.lore_fields;
-    assert_eq!(settings.lore_groups.iter().map(|group| group.title).collect::<Vec<_>>(), ["Activation"]);
-    assert_eq!(group_keys(&settings.lore_groups), keys(fields));
+    let fields = &settings.lore_settings;
+    assert_eq!(fields.iter().map(|group| group.title).collect::<Vec<_>>(), ["Activation"]);
     let shown: Vec<(&str, &str)> =
-        fields.iter().map(|field| (field.label.as_str(), field.value.display.as_str())).collect();
+        ungrouped(fields).map(|field| (field.label.as_str(), field.value.display.as_str())).collect();
     assert_eq!(
         shown,
         [
@@ -1207,12 +1189,13 @@ fn the_lore_settings_are_one_group_of_labelled_fields_at_sillytavern_s_defaults(
 fn context_template_fields_mark_their_protocol() {
     let (_, runtime) = seeded("template-fields", &config_value());
     let settings = runtime.chat_settings(&runtime.create_chat(None)).unwrap();
-    let marked = |marker: fn(&LibraryField<ItemValue>) -> bool| -> Vec<&str> {
-        settings.context_template_fields.iter().filter(|field| marker(field)).map(|field| field.key).collect()
+    let marked = |protocol| -> Vec<&str> {
+        let fields = settings.context_template_fields.iter();
+        fields.filter(|field| field.extra == Some(protocol)).map(|field| field.key).collect()
     };
     assert_eq!(
-        marked(|field| field.text_only),
+        marked(Protocol::TextCompletions),
         ["example_separator", "chat_start", "separators_as_stop_strings", "names_as_stop_strings"]
     );
-    assert_eq!(marked(|field| field.chat_only), ["squash_system_messages", "prompt_post_processing"]);
+    assert_eq!(marked(Protocol::ChatCompletions), ["squash_system_messages", "prompt_post_processing"]);
 }

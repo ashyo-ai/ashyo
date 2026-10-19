@@ -1,19 +1,19 @@
 use log::warn;
 use serde_json::{Map, Value, json};
 
-use super::connection::{self, ConnectionFields, LibraryValue};
+use super::connection;
 use super::field::{
-    ALL_GENERATION_TYPES, Control, DEFAULT, EntryAction, LabeledOption, ListEntry, NamedOption, Valued, display, valued,
+    ALL_GENERATION_TYPES, Control, DEFAULT, EntryAction, Group, LabeledOption, ListEntry, NamedOption, ViewField,
+    display,
 };
 use super::listing::folded;
-use super::sampler::{self, SamplerFields, SamplerLibraryValue};
+use super::sampler::{self, SamplerExtra};
 use crate::chat::Result;
 use crate::config::node::{fields, load_vec};
 use crate::config::registry::Field;
 use crate::config::value as v;
 use crate::config::{
-    Config, ContextRow, ContextSection, Greeting, Kind, LoreEntry, LoreEntrySortBy, Number, Protocol, Provider,
-    ProviderKey, Ui,
+    Config, ContextRow, ContextSection, Greeting, Kind, LoreEntry, LoreEntrySortBy, Protocol, Provider, ProviderKey, Ui,
 };
 
 pub const NEW_EXAMPLE: &str = "New example";
@@ -61,19 +61,7 @@ impl ContextSection {
 
 crate::labels!(ContextSection);
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct LibraryField<V> {
-    pub key: &'static str,
-    pub label: String,
-    pub description: Option<&'static str>,
-    pub control: Control,
-    pub text_only: bool,
-    pub chat_only: bool,
-    pub options: Vec<LabeledOption>,
-    pub min: Option<Number>,
-    pub max: Option<Number>,
-    pub value: V,
-}
+pub type LibraryField<V> = ViewField<V, Option<Protocol>>;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ItemValue {
@@ -87,33 +75,24 @@ const TEXT_ONLY: &[&str] = &["example_separator", "chat_start", "separators_as_s
 
 const CHAT_ONLY: &[&str] = &["squash_system_messages", "prompt_post_processing"];
 
-fn shown(fields: &[Field]) -> Vec<LibraryField<()>> {
-    (fields.iter().filter(|field| field.shown()))
-        .map(|field| LibraryField {
-            key: field.key,
-            label: field.label(),
-            description: field.description,
-            control: field.control,
-            text_only: TEXT_ONLY.contains(&field.key),
-            chat_only: CHAT_ONLY.contains(&field.key),
-            options: field.options(),
-            min: field.min,
-            max: field.max,
-            value: (),
+fn shown(fields: &[Field]) -> impl Iterator<Item = LibraryField<()>> {
+    let only = |key| {
+        let text = TEXT_ONLY.contains(&key).then_some(Protocol::TextCompletions);
+        text.or_else(|| CHAT_ONLY.contains(&key).then_some(Protocol::ChatCompletions))
+    };
+    (fields.iter().filter(|field| field.shown())).map(move |field| ViewField::new(field, only(field.key)))
+}
+
+pub(super) fn item_fields(config: &Config, kind: Kind, values: &Map<String, Value>) -> Vec<LibraryField<ItemValue>> {
+    (shown(kind.fields()))
+        .map(|field| {
+            let value = item_value(config, values, &field);
+            field.with(value)
         })
         .collect()
 }
 
-pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
-    match kind {
-        Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions => Vec::new(),
-        _ => shown(kind.fields()),
-    }
-}
-
-valued! { LibraryField { key, label, description, control, text_only, chat_only, options, min, max } }
-
-pub(super) fn item_value(config: &Config, fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
+fn item_value(config: &Config, fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
     let value = fields.get(field.key).cloned().unwrap_or(Value::Null);
     let (value, entries) = match (field.control, field.key) {
         (Control::CheckboxList, "rows") => context_row_entries(&value),
@@ -183,9 +162,10 @@ fn character_filter_fields(
     let exclude = Value::Bool(filter["exclude"] == Value::Bool(true));
     let switch =
         ItemValue { display: display(&exclude, Control::Boolean, &[], &[]), value: exclude, ..ItemValue::default() };
-    let label = EXCLUDE_LISTED_CHARACTERS.to_owned();
-    let excluding = LibraryField { key: "character_filter.exclude", label, control: Control::Boolean, ..field.clone() };
-    [LibraryField { key: "character_filter.names", ..field }.with_value(list), excluding.with_value(switch)]
+    let (mut names, mut excluding) = (field.clone(), field);
+    (names.field.key, excluding.field.key) = ("character_filter.names", "character_filter.exclude");
+    (excluding.field.control, excluding.label) = (Control::Boolean, EXCLUDE_LISTED_CHARACTERS.to_owned());
+    [names.with(list), excluding.with(switch)]
 }
 
 fn checkbox_entries(value: &Value, options: &[LabeledOption]) -> Vec<ListEntry> {
@@ -217,7 +197,7 @@ pub fn lore_entry_fields(entry: &Value, characters: &[String]) -> Vec<LibraryFie
                 };
                 let entries =
                     if control == Control::Checkboxes { checkbox_entries(&value, &field.options) } else { Vec::new() };
-                fields.push(field.with_value(ItemValue { value, display, entries, choices: None }));
+                fields.push(field.with(ItemValue { value, display, entries, choices: None }));
             }
         }
     }
@@ -329,12 +309,12 @@ pub struct LibraryConnection {
     pub connection_protocol_label: Option<&'static str>,
     pub connection_providers: Vec<NamedOption<ProviderKey>>,
     pub connection_protocols: Vec<NamedOption<Protocol>>,
-    pub fields: ConnectionFields<LibraryValue>,
+    pub groups: Vec<Group<ItemValue>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibrarySamplers {
-    pub fields: SamplerFields<SamplerLibraryValue>,
+    pub groups: Vec<Group<ItemValue, SamplerExtra>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -390,7 +370,7 @@ pub(crate) fn library_item(
                 connection_protocol_label: protocol.map(Protocol::label),
                 connection_providers: provider_options(config),
                 connection_protocols: protocol_options(provider),
-                fields: connection::connection_fields(provider, |field| {
+                groups: connection::connection_fields(provider, |field| {
                     Ok(connection::library_value(&fields, own, field))
                 })?,
             }))
@@ -401,19 +381,11 @@ pub(crate) fn library_item(
                 _ => Protocol::TextCompletions,
             };
             Ok(LibraryItem::Samplers(LibrarySamplers {
-                fields: sampler::sampler_fields(protocol, |field| {
+                groups: sampler::sampler_fields(protocol, |field| {
                     Ok(sampler::library_value(protocol, &fields, field))
                 })?,
             }))
         }
-        _ => Ok(LibraryItem::Fields(LibraryFields {
-            fields: library_fields(kind)
-                .into_iter()
-                .map(|field| {
-                    let value = item_value(config, &fields, &field);
-                    field.with_value(value)
-                })
-                .collect(),
-        })),
+        _ => Ok(LibraryItem::Fields(LibraryFields { fields: item_fields(config, kind, &fields) })),
     }
 }

@@ -3,7 +3,6 @@ use serde_json::{Value, json};
 
 use crate::auth::{API_KEY, OAUTH};
 use crate::config::ProviderKey;
-use crate::provider::CredentialState;
 use crate::report::Chain;
 use crate::text::is_blank;
 use crate::view::CredentialRow;
@@ -89,11 +88,8 @@ impl Runtime {
         if !self.accounts(provider)?.iter().any(|name| name == account) {
             return Ok(Some(CredentialRow::UnknownAccount(account.to_owned())));
         }
-        let account = account.to_owned();
-        Ok(Some(match provider.adapter().credential_state(self, &account) {
-            CredentialState::Key { present } => CredentialRow::Key { account, present },
-            CredentialState::Login { logged_in } => CredentialRow::Login { account, logged_in },
-        }))
+        let state = provider.adapter().credential_state(self, account);
+        Ok(Some(CredentialRow::Known { account: account.to_owned(), state }))
     }
 
     pub fn save_api_key(&self, provider: ProviderKey, account: &str, key: &str) -> Result<()> {
