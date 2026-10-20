@@ -413,10 +413,10 @@ mod tests {
     use std::collections::{BTreeSet, HashSet};
 
     use super::*;
-    use crate::chat::Message;
+    use crate::chat::{Message, Source};
 
     fn said(role: Role, at: &str) -> Message {
-        let mut message = Message::with_participant(role, "Anyone", String::new());
+        let mut message = Message::with_participant(role, "Anyone", String::new(), &Source::default());
         message.time_created = Timestamp::from_jiff(at.parse().unwrap()).unwrap();
         message
     }

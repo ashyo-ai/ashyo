@@ -486,7 +486,7 @@ fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     let greetings = shown_chat(&app).turns[0].clone();
     let mut preview = greetings.clone();
     let swiped = said(&mut preview).clone();
-    Arc::make_mut(&mut preview.turn).append_item(swiped);
+    Arc::make_mut(&mut preview.turn).append_item(swiped, ashyo::chat::Timestamp::now());
     reword(&mut preview, "");
     set_live(&mut app, Generate::Swipe(greetings.id));
     assert_shows(&mut app, "‹ 3/3 ›");

@@ -30,10 +30,9 @@ impl Rewrite {
 }
 
 impl Runtime {
-    pub(super) fn write_due(&self) {
+    pub(super) fn write_due(&self, now: Instant) {
         {
             let mut shared = self.lock();
-            let now = Instant::now();
             if now < shared.next_write {
                 return;
             }

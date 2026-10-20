@@ -561,7 +561,7 @@ fn another_character_replaces_a_greeting_a_delete_left_alone_and_drops_the_link_
     add_hoot(&mut config);
     let mut chat = Chat::new(None);
     say_hello(&mut chat, &config);
-    let hi = chat::Message::with_participant(chat::Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned());
+    let hi = chat::Message::with_participant(chat::Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned(), &chat.source);
     chat.register_turn(chat::Turn::new(hi));
     let before = chat.turns.clone();
     chat.delete_turns(&[before[0].id]).unwrap();

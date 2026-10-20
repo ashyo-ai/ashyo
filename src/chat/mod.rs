@@ -8,6 +8,7 @@ mod place;
 mod read;
 mod records;
 mod settings;
+mod source;
 #[cfg(test)]
 pub(crate) mod tests;
 mod timestamp;
@@ -40,6 +41,7 @@ pub(crate) use read::parse_settings;
 pub use read::parse_state;
 pub(crate) use records::{ItemRow, RECORD_VERSION, RecordRows};
 pub use settings::{Patch, SLOTS, Setting, SettingsPatch, Slot};
+pub use source::Source;
 pub use timestamp::Timestamp;
 pub(crate) use turn::{participant, token_count};
 pub(crate) use unsaved::Commit;

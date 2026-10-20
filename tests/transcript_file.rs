@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ashyo::chat::{Chat, Message, Role, SWIPE_LIMIT, State, Timestamp, Turn};
+use ashyo::chat::{Chat, Message, Role, SWIPE_LIMIT, Source, State, Timestamp, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::transcript::{self, Conversation, Format, Include, Part};
 use serde_json::{Value, json};
@@ -19,7 +19,10 @@ fn iso(second: &str) -> String {
 }
 
 fn said(role: Role, name: &str, content: &str, second: &str) -> Message {
-    Message { time_created: at(second), ..Message::with_participant(role, name.to_owned(), content.to_owned()) }
+    Message {
+        time_created: at(second),
+        ..Message::with_participant(role, name.to_owned(), content.to_owned(), &Source::default())
+    }
 }
 
 fn replied(chat: &Chat, content: &str, reasoning: &str, second: &str, reply: Option<&str>) -> Message {
@@ -41,7 +44,7 @@ fn add(chat: &mut Chat, messages: Vec<Message>, active: u16, enabled: bool) -> U
     let mut messages = messages.into_iter();
     let mut turn = Turn::new(messages.next().unwrap());
     for message in messages {
-        turn.append_item(message);
+        turn.append_item(message, chat.source.now());
     }
     (turn.active_message, turn.enabled) = (Some(active), enabled);
     let id = turn.id;
@@ -174,9 +177,10 @@ fn a_sillytavern_export_imports_back_to_the_chat_it_was_written_from() {
     let chat = sample();
     let kept = including(&[Part::DisabledMessages, Part::Reasoning, Part::Metadata, Part::Swipes]);
     let written = transcript::export(&chat, "", Format::SillyTavern, kept);
-    let mut read = transcript::read(&written).unwrap();
+    let mut read = transcript::read(&written, Timestamp::now()).unwrap();
     assert_eq!(read.len(), 1);
-    let imported = transcript::chat(read.remove(0), &Config::default(), Some("Back".to_owned())).unwrap();
+    let imported =
+        transcript::chat(read.remove(0), &Config::default(), Some("Back".to_owned()), Source::default()).unwrap();
     let unfinished = |text: &str| {
         let mut lines = lines(text);
         for line in lines.iter_mut().filter_map(Value::as_object_mut) {
@@ -199,8 +203,8 @@ fn a_sillytavern_export_imports_back_to_the_chat_it_was_written_from() {
 fn an_entry_with_more_swipes_than_a_turn_holds_is_not_a_transcript() {
     let header = json!({"user_name": "Mike", "character_name": "Nyx"});
     let file = |swipes: usize| format!("{header}\n{}\n", json!({"mes": "Hi.", "swipes": vec!["Hi."; swipes]}));
-    assert_eq!(transcript::read(&file(SWIPE_LIMIT)).map(|read| read.len()), Some(1));
-    assert!(transcript::read(&file(SWIPE_LIMIT + 1)).is_none());
+    assert_eq!(transcript::read(&file(SWIPE_LIMIT), Timestamp::now()).map(|read| read.len()), Some(1));
+    assert!(transcript::read(&file(SWIPE_LIMIT + 1), Timestamp::now()).is_none());
 }
 
 #[test]
@@ -232,11 +236,11 @@ fn a_foreign_sillytavern_file_keeps_what_ashyo_has_and_drops_the_rest() {
     ];
     let text = file.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n";
     let before = Timestamp::now();
-    let conversation = transcript::read(&text).unwrap().remove(0);
+    let conversation = transcript::read(&text, Timestamp::now()).unwrap().remove(0);
     let after = Timestamp::now();
     let mut config = Config::default();
     config.update_item(Kind::Character, "Assistant", &crate::json::map(json!({"display_name": "Aria"}))).unwrap();
-    let chat = transcript::chat(conversation, &config, None).unwrap();
+    let chat = transcript::chat(conversation, &config, None, Source::default()).unwrap();
     let path = chat.path();
     let shown = |index: usize| path[index].active().unwrap();
     let summary: Vec<(Role, &str, &str, bool)> = (0..path.len())
@@ -294,16 +298,18 @@ fn sharegpt_reads_as_an_object_an_array_or_lines_and_skips_unknown_speakers() {
         ("model", "Truly."),
     ]);
     let second = conversation(&[("human", "Again?")]);
-    let read =
-        |text: String| transcript::read(&text).map(|read| read.iter().map(Conversation::messages).collect::<Vec<_>>());
+    let read = |text: String| {
+        transcript::read(&text, Timestamp::now())
+            .map(|read| read.iter().map(Conversation::messages).collect::<Vec<_>>())
+    };
     assert_eq!(read(serde_json::to_string_pretty(&first).unwrap()), Some(vec![6]));
     assert_eq!(read(json!([first, second]).to_string()), Some(vec![6, 1]));
     assert_eq!(read(format!("{first}\n\n{second}\n")), Some(vec![6, 1]));
     for refused in ["", "{}", "[]", "Plain words.", "{\"conversations\": [{\"from\": \"human\", \"value\": 1}]}"] {
         assert!(read(refused.to_owned()).is_none(), "{refused:?}");
     }
-    let mut chats = transcript::read(&first.to_string()).unwrap();
-    let chat = transcript::chat(chats.remove(0), &Config::default(), None).unwrap();
+    let mut chats = transcript::read(&first.to_string(), Timestamp::now()).unwrap();
+    let chat = transcript::chat(chats.remove(0), &Config::default(), None, Source::default()).unwrap();
     let said: Vec<(Role, String, bool)> = (chat.path().iter().map(|turn| turn.active().unwrap()))
         .map(|message| (message.role, message.participant.to_string(), message.reply.is_some()))
         .collect();

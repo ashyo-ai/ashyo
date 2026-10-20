@@ -773,14 +773,14 @@ impl Chat {
         let mut messages = seeded.map(|greeting| {
             let text = rules.stored(&greeting.text, Some(RegexTarget::Replies), false, &macros);
             let content = apply_context_formatting(template, &macros.expand(&text), false);
-            Message::with_participant(Role::Assistant, speaker.clone(), content)
+            Message::with_participant(Role::Assistant, speaker.clone(), content, &self.source)
         });
         let Some(first) = messages.next() else {
             return Ok(None);
         };
-        let mut turn = Turn::new(first);
+        let mut turn = Turn::with_source(first, &self.source);
         for message in messages {
-            turn.append_item(message);
+            turn.append_item(message, self.source.now());
         }
         turn.active_message = Some(0);
         Ok(Some(turn))

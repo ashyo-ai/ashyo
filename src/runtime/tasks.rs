@@ -8,12 +8,12 @@ use super::Runtime;
 
 const CONTEXT_GC_INTERVAL: Duration = Duration::from_secs(300);
 
-pub(super) type Task = (&'static str, fn(&Runtime));
+pub(super) type Task = (&'static str, fn(&Runtime, Instant));
 
 pub(super) const TASKS: &[Task] = &[("write-chats", write_chats), ("context-gc", context_gc)];
 
-pub(super) fn run_task(runtime: &Runtime, (name, task): &Task) {
-    if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| task(runtime))) {
+pub(super) fn run_task(runtime: &Runtime, (name, task): &Task, now: Instant) {
+    if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| task(runtime, now))) {
         error!("[ashyo state task {name}] panicked: {}", panic_message(&*payload));
     }
 }
@@ -26,12 +26,11 @@ pub(super) fn panic_message(payload: &(dyn Any + Send)) -> &str {
         .unwrap_or("Box<dyn Any>")
 }
 
-fn write_chats(runtime: &Runtime) {
-    runtime.write_due();
+fn write_chats(runtime: &Runtime, now: Instant) {
+    runtime.write_due(now);
 }
 
-fn context_gc(runtime: &Runtime) {
-    let now = Instant::now();
+fn context_gc(runtime: &Runtime, now: Instant) {
     {
         let mut shared = runtime.lock();
         if shared.context_gc_last_run.is_some_and(|last| now - last < CONTEXT_GC_INTERVAL) {
@@ -59,12 +58,12 @@ mod tests {
     use crate::support::scratch::runtime;
     use crate::support::staging::{awaited, populate, sql};
 
-    fn panic_holding_lock(runtime: &Runtime) {
+    fn panic_holding_lock(runtime: &Runtime, _: Instant) {
         let _shared = runtime.lock();
         panic!("a task panicked on purpose");
     }
 
-    fn panic_with_string(_: &Runtime) {
+    fn panic_with_string(_: &Runtime, _: Instant) {
         panic!("{} panicked on purpose", "a formatted task");
     }
 
@@ -72,9 +71,9 @@ mod tests {
     fn a_panicking_task_is_logged_and_the_next_still_runs() {
         let mark = logs::mark();
         let runtime = runtime("panicking-task");
-        run_task(&runtime, &("panic-holding-lock", panic_holding_lock));
-        run_task(&runtime, &("panic-with-string", panic_with_string));
-        run_task(&runtime, &("context-gc", context_gc));
+        run_task(&runtime, &("panic-holding-lock", panic_holding_lock), Instant::now());
+        run_task(&runtime, &("panic-with-string", panic_with_string), Instant::now());
+        run_task(&runtime, &("context-gc", context_gc), Instant::now());
         assert!(runtime.lock().context_gc_last_run.is_some());
         let panics: Vec<_> = logs::messages_since(mark).into_iter().filter(|e| e.contains("panicked")).collect();
         assert_eq!(
@@ -118,8 +117,10 @@ mod tests {
         check("a new turn");
         add_turn(&runtime, &chat_id, "b", &["b1"], None);
         check("a new reply");
-        let grow =
-            |chat: &mut Chat| chat.find_message_mut(uuid("b"), uuid("b1")).unwrap().1.edit("Once upon".to_owned());
+        let grow = |chat: &mut Chat| {
+            let now = chat.source.now();
+            chat.find_message_mut(uuid("b"), uuid("b1")).unwrap().1.edit("Once upon".to_owned(), now);
+        };
         runtime.with_chat(&chat_id, grow).unwrap();
         check("a streamed reply growing");
         let path = runtime.catalog_entry(&chat_id).unwrap().path;
@@ -180,12 +181,6 @@ mod tests {
         assert_eq!((saved.meta, saved.state, saved.turns, saved.draft), stands, "a fork");
     }
 
-    fn run_tasks(runtime: &Runtime) {
-        for task in TASKS {
-            run_task(runtime, task);
-        }
-    }
-
     #[test]
     fn the_writer_commits_on_a_fixed_clock() {
         let runtime = runtime("writer-clock");
@@ -193,12 +188,10 @@ mod tests {
         let tick = runtime.lock().next_write;
         runtime.rename_chat(&chat_id, "Tea").unwrap();
         assert_eq!(runtime.lock().next_write, tick, "a change does not restart the clock");
-        run_tasks(&runtime);
+        runtime.write_due(tick.checked_sub(Duration::from_nanos(1)).unwrap());
         assert!(runtime.catalog_entry(&chat_id).is_none(), "nothing before the tick");
-        runtime.lock().next_write = Instant::now().checked_sub(WRITE_INTERVAL * 2).unwrap();
-        run_tasks(&runtime);
-        let next = runtime.lock().next_write;
-        assert!(next > Instant::now() && next <= Instant::now() + WRITE_INTERVAL, "the clock steps on in whole ticks");
+        runtime.write_due(tick + WRITE_INTERVAL * 2);
+        assert_eq!(runtime.lock().next_write, tick + WRITE_INTERVAL * 3, "the clock steps on in whole ticks");
         assert_eq!(saved(&runtime, &chat_id).meta.name.as_deref(), Some("Tea"), "written on the tick");
     }
 

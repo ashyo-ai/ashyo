@@ -46,8 +46,10 @@ impl Runtime {
             Generate::Send(ref content) => {
                 let chat = Runtime::streamable_chat(&mut shared, chat_id)?.clone();
                 let content = typed(&chat, &config, content, Role::User)?;
-                let draft = (!content.is_empty())
-                    .then(|| Turn { parent: chat.leaf(), ..Turn::new(Message::human(&chat, &config, content)) });
+                let draft = (!content.is_empty()).then(|| Turn {
+                    parent: chat.leaf(),
+                    ..Turn::with_source(Message::human(&chat, &config, content), &chat.source)
+                });
                 (chat, draft, None, (RequestType::Completion, None))
             }
             Generate::Sysgen(ref prompt) => {

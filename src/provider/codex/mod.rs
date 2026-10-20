@@ -91,6 +91,7 @@ pub fn oauth<'a>(runtime: &'a Runtime, provider: &Provider, account: &'a str) ->
         store: runtime.credentials(),
         provider: KEY,
         account,
+        source: runtime.source(),
     }
 }
 

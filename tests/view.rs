@@ -745,7 +745,7 @@ fn the_frontend_view_hides_stale_counts() {
     runtime.edit_message(&c1, t2, m2, false, "An edited reply.").unwrap();
     assert_eq!(tokens(), (None, Some(3)));
     let edit_reasoning = |chat: &mut ashyo::chat::Chat| {
-        chat.change_message(t2, m2, |message| message.edit_reasoning("Edited thinking.".to_owned()))
+        chat.change_message(t2, m2, |message, now| message.edit_reasoning("Edited thinking.".to_owned(), now))
     };
     runtime.with_chat(&c1, edit_reasoning).unwrap().unwrap();
     assert_eq!(tokens(), (None, None));

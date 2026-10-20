@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use strum::IntoStaticStr;
 use uuid::Uuid;
 
-use crate::chat::{Chat, Result, Timestamp};
+use crate::chat::{Chat, Result, Source, Timestamp};
 use crate::config::{Config, GenerationType};
 use crate::prompt::{Candidate, Inputs, Macros, Role};
 
@@ -100,7 +100,8 @@ impl Snapshot {
         let Collected { candidates, lore, prompt } =
             collect_fixed_candidates((chat, config), &mut inputs, scanned, (macros, budget), rolls)?;
         let plan = Plan::new(candidates);
-        Ok((Snapshot { lore, ..Snapshot::from_plan(plan, inputs, budget, request_type, skipped_turn) }, prompt))
+        let snapshot = Snapshot::with_source(plan, inputs, budget, request_type, skipped_turn, &chat.source);
+        Ok((Snapshot { lore, ..snapshot }, prompt))
     }
 
     pub fn from_plan(
@@ -110,8 +111,19 @@ impl Snapshot {
         request_type: RequestType,
         skipped_turn: Option<Uuid>,
     ) -> Snapshot {
+        Snapshot::with_source(plan, inputs, budget, request_type, skipped_turn, &Source::default())
+    }
+
+    pub fn with_source(
+        plan: Plan,
+        inputs: Inputs,
+        budget: Option<Budget>,
+        request_type: RequestType,
+        skipped_turn: Option<Uuid>,
+        source: &Source,
+    ) -> Snapshot {
         Snapshot {
-            id: Uuid::new_v4().to_string(),
+            id: source.id().to_string(),
             plan,
             inputs,
             budget,
@@ -126,7 +138,7 @@ impl Snapshot {
             resent: false,
             request_type,
             skipped_turn_id: skipped_turn,
-            time_created: Timestamp::now(),
+            time_created: source.now(),
         }
     }
 }

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::callback::Callback;
 use super::{Error, OAUTH, Result, Store};
+use crate::chat::Source;
 use crate::provider::ProviderKey;
 use crate::transport::{self, ContentType, Stop};
 
@@ -213,6 +214,7 @@ pub struct Oauth<'a> {
     pub store: &'a Store,
     pub provider: ProviderKey,
     pub account: &'a str,
+    pub source: &'a Source,
 }
 
 struct DeviceCode {
@@ -233,7 +235,7 @@ impl Oauth<'_> {
     }
 
     fn decode(&self, call: &str, body: &str, previous: Option<&Tokens>) -> Result<Tokens> {
-        decode_tokens(body, previous, Timestamp::now(), self.client.account_claim)
+        decode_tokens(body, previous, self.source.now().jiff(), self.client.account_claim)
             .map_err(|reason| Error::Oauth(format!("{call} failed: {reason}.")))
     }
 
@@ -246,7 +248,7 @@ impl Oauth<'_> {
 
     fn needs_refresh(&self, tokens: &Tokens, force: bool) -> bool {
         let window = SignedDuration::try_from(self.client.refresh_window).unwrap_or_default();
-        let soon = Timestamp::now().checked_add(window).unwrap_or(Timestamp::MAX);
+        let soon = self.source.now().jiff().checked_add(window).unwrap_or(Timestamp::MAX);
         force || tokens.account_id.is_empty() || tokens.expires_at <= soon
     }
 

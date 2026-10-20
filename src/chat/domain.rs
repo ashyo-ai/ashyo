@@ -9,7 +9,9 @@ use uuid::Uuid;
 use super::load::{Tally, Unloaded};
 use super::place::{Branch, Grown, Joins, Key, Links, Placed, Placement, Remembered};
 use super::walk::{self, Join, Walker};
-use super::{Direction, Error, Hash, Message, Result, Spot, State, Stretch, Timestamp, TreeViewKind, Turn, Unsaved};
+use super::{
+    Direction, Error, Hash, Message, Result, Source, Spot, State, Stretch, Timestamp, TreeViewKind, Turn, Unsaved,
+};
 use crate::config::{Config, Protocol, RegexTarget};
 use crate::context::{ContextMarker, Snapshot};
 use crate::prompt::apply_context_formatting;
@@ -40,6 +42,7 @@ pub struct Chat {
     pub unloaded: Option<Unloaded>,
     pub joins: Joins,
     pub draft: String,
+    pub source: Source,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -98,10 +101,14 @@ pub(crate) fn chat_name(name: &str) -> Result<String> {
 
 impl Chat {
     pub fn new(name: Option<String>) -> Chat {
+        Chat::with_source(name, Source::default())
+    }
+
+    pub fn with_source(name: Option<String>, source: Source) -> Chat {
         Chat {
-            id: Uuid::new_v4().to_string(),
+            id: source.id().to_string(),
             name,
-            time_created: Timestamp::now(),
+            time_created: source.now(),
             time_modified: None,
             time_saved: None,
             state: State::default(),
@@ -120,13 +127,14 @@ impl Chat {
             unloaded: None,
             joins: Joins::default(),
             draft: String::new(),
+            source,
         }
     }
 
     #[must_use]
     pub fn without_turns(&self) -> Chat {
         let (id, name, state) = (self.id.clone(), self.name.clone(), self.state.clone());
-        Chat { id, name, state, opening: self.opening, ..Chat::new(None) }
+        Chat { id, name, state, opening: self.opening, ..Chat::with_source(None, self.source.clone()) }
     }
 
     pub fn check_streamable(&self) -> Result<()> {
@@ -488,7 +496,7 @@ impl Chat {
     }
 
     pub fn mark_modified(&mut self) {
-        self.time_modified = Some(Timestamp::now());
+        self.time_modified = Some(self.source.now());
         self.unsaved.change_state();
     }
 
@@ -535,7 +543,7 @@ impl Chat {
 
     fn copy_turn(&mut self, turn: Turn) -> Turn {
         let sources: Vec<Uuid> = turn.alternates.iter().map(|message| message.id).collect();
-        let copy = turn.copied();
+        let copy = turn.copied(&self.source);
         for (&source, made) in sources.iter().zip(&copy.alternates) {
             if let Some(snapshot) = self.prompt_snapshots.get(&source) {
                 self.prompt_snapshots.insert(made.id, Arc::clone(snapshot));
@@ -585,7 +593,7 @@ impl Chat {
             let first = next.ok_or(Error::TurnNotFound)?;
             let link = &self.turns[frame];
             let stretch = link.shares.ok_or(Error::TurnNotFound)?;
-            let upper = Turn::link(stretch.first, self.turns[naming].id, link.parent);
+            let upper = Turn::link(stretch.first, self.turns[naming].id, link.parent, &self.source);
             let id = link.id;
             let turn = self.turn_mut(frame);
             turn.shares = Some(Stretch { first, last: stretch.last });
@@ -672,7 +680,7 @@ impl Chat {
         let (id, parent) = (self.turns[link].id, self.turns[link].parent);
         let upper = if position > join.first {
             let named = self.name(position - 1)?;
-            Some(Turn::link(stretch.first, self.turns[named].id, parent))
+            Some(Turn::link(stretch.first, self.turns[named].id, parent, &self.source))
         } else {
             None
         };
@@ -856,7 +864,7 @@ impl Chat {
                     let ids = (first..=last).map(|at| Ok(self.turns[self.turn_at(at)?].id));
                     let ids = ids.collect::<Result<Vec<Uuid>>>()?;
                     let end = ends.next().expect("each share named its end");
-                    let link = Turn::link(ids[0], self.turns[end].id, leaf.take());
+                    let link = Turn::link(ids[0], self.turns[end].id, leaf.take(), &self.source);
                     leaf = Some(link.id);
                     copies.extend(ids.into_iter().map(|id| (id, id)));
                     grown.push(Grown::Share(self.push_turn(link), first, last));
@@ -899,7 +907,7 @@ impl Chat {
             return self.delete_turns(&[turn]);
         }
         let mut copy = Turn::clone(&self.turns[index]);
-        copy.delete_item(message);
+        copy.delete_item(message, self.source.now());
         let mut items = vec![Item::Copy(Box::new(copy))];
         let end = self.item_count();
         if from + 1 < end {
@@ -1018,9 +1026,9 @@ impl Chat {
     }
 
     fn relabel(&mut self, spot: &Spot, label: Option<String>) -> Result<Spot> {
-        let owned = self.change_at(spot, |turn| {
+        let owned = self.change_at(spot, |turn, now| {
             turn.label = label;
-            turn.mark_modified();
+            turn.mark_modified(now);
         })?;
         Ok(Spot::owned(owned))
     }
@@ -1051,20 +1059,21 @@ impl Chat {
             turns: Arc::new(turns),
             placement: Placement(std::cell::RefCell::new(Some(Arc::new(placed)))),
             tally,
-            ..Chat::new(self.name.clone())
+            ..Chat::with_source(self.name.clone(), self.source.clone())
         })
     }
 
-    fn change_at(&mut self, spot: &Spot, change: impl FnOnce(&mut Turn)) -> Result<Uuid> {
+    fn change_at(&mut self, spot: &Spot, change: impl FnOnce(&mut Turn, Timestamp)) -> Result<Uuid> {
         let owned = self.own(spot)?;
         let index = self.turn_index(owned)?;
-        change(self.turn_mut(index));
+        let now = self.source.now();
+        change(self.turn_mut(index), now);
         self.unsaved.change(owned);
         self.mark_modified();
         Ok(owned)
     }
 
-    fn change_turn(&mut self, id: Uuid, change: impl FnOnce(&mut Turn)) -> Result<()> {
+    fn change_turn(&mut self, id: Uuid, change: impl FnOnce(&mut Turn, Timestamp)) -> Result<()> {
         let spot = self.spot(self.follow(id))?;
         self.change_at(&spot, change).map(drop)
     }
@@ -1078,7 +1087,7 @@ impl Chat {
         if self.find_turn(id)?.item_count() < 2 {
             return Ok(());
         }
-        self.change_turn(id, |turn| turn.cycle(direction))
+        self.change_turn(id, |turn, now| turn.cycle(direction, now))
     }
 
     pub fn check_swipe_room(&self, turn_id: Uuid) -> Result<()> {
@@ -1087,17 +1096,23 @@ impl Chat {
 
     pub fn append_message(&mut self, turn_id: Uuid, message: Message) -> Result<()> {
         self.check_swipe_room(turn_id)?;
-        self.change_turn(turn_id, |turn| turn.append_item(message))
+        self.change_turn(turn_id, |turn, now| turn.append_item(message, now))
     }
 
-    pub fn change_message<R>(&mut self, turn: Uuid, id: Uuid, change: impl FnOnce(&mut Message) -> R) -> Result<R> {
+    pub fn change_message<R>(
+        &mut self,
+        turn: Uuid,
+        id: Uuid,
+        change: impl FnOnce(&mut Message, Timestamp) -> R,
+    ) -> Result<R> {
         let (_, message) = self.message_at(turn, id)?;
         let index = self.own_turn(turn)?;
+        let source = self.source.clone();
         let turn = self.turn_mut(index);
         let before = turn.alternates[message].id;
-        let result = change(&mut turn.alternates[message]);
+        let result = change(&mut turn.alternates[message], source.now());
         let replaced = turn.alternates[message].id != before;
-        turn.mark_modified();
+        turn.mark_modified(source.now());
         let id = turn.id;
         self.unsaved.change(id);
         if replaced {
@@ -1123,7 +1138,7 @@ impl Chat {
             &self.edited(config, content, target)?,
             false,
         );
-        self.change_message(turn, id, |message| message.edit(content))
+        self.change_message(turn, id, |message, now| message.edit(content, now))
     }
 
     pub fn edit_reasoning(&mut self, config: &Config, turn: Uuid, id: Uuid, reasoning: &str) -> Result<()> {
@@ -1133,7 +1148,7 @@ impl Chat {
         }
         let target = rules::target(message.role).map(|_| RegexTarget::Reasoning);
         let reasoning = self.edited(config, reasoning, target)?.into_owned();
-        self.change_message(turn, id, |message| message.edit_reasoning(reasoning))
+        self.change_message(turn, id, |message, now| message.edit_reasoning(reasoning, now))
     }
 
     pub fn rename(&mut self, name: &str) -> Result<()> {
@@ -1220,7 +1235,7 @@ mod tests {
         let mut chat = Chat::new(None);
         for _ in 0..12 {
             let mut turn = said(&chat, None);
-            turn.append_item(Message::human(&chat, &Config::default(), "Hey.".to_owned()));
+            turn.append_item(Message::human(&chat, &Config::default(), "Hey.".to_owned()), chat.source.now());
             chat.register_turn(turn);
         }
         let ids: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
@@ -1322,7 +1337,12 @@ mod tests {
     #[test]
     fn a_chat_read_path_first_lands_its_turns_as_a_reopen_reads_them() {
         let by = |name: &str, parent: Option<Uuid>| {
-            let message = Message::with_participant(crate::chat::Role::User, name.to_owned(), "Hi.".to_owned());
+            let message = Message::with_participant(
+                crate::chat::Role::User,
+                name.to_owned(),
+                "Hi.".to_owned(),
+                &Source::default(),
+            );
             Turn { parent, ..Turn::new(message) }
         };
         let mut chat = Chat::new(None);
@@ -1449,7 +1469,12 @@ mod tests {
         {
             let what = format!("{ending}, hung {hung}");
             let mut chat = Chat::new(None);
-            let hello = Message::with_participant(crate::chat::Role::Assistant, "Ann".to_owned(), "Hi.".to_owned());
+            let hello = Message::with_participant(
+                crate::chat::Role::Assistant,
+                "Ann".to_owned(),
+                "Hi.".to_owned(),
+                &chat.source,
+            );
             chat.register_turn(Turn::new(hello));
             let greeting = chat.turns[0].id;
             chat.switch_leaf(hung.then_some(greeting)).unwrap();

@@ -212,7 +212,7 @@ impl Chat {
     pub(crate) fn take_commit(&mut self, store: &Store) -> Commit {
         let whole = !store.path().exists();
         let saved_before = self.time_saved;
-        self.time_saved = Some(Timestamp::now());
+        self.time_saved = Some(self.source.now());
         let meta = self.meta();
         let unsaved = self.unsaved.take();
         let records = (unsaved.records.iter())

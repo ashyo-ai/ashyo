@@ -140,7 +140,7 @@ fn orphan_text(runtime: &Runtime, chat: &mut Chat, text: &str) -> String {
     let id = add_user_turn(chat, text);
     save(runtime, chat);
     let turn = chat.message_turn(id).unwrap().id;
-    chat.change_message(turn, id, |message| message.edit(String::new())).unwrap();
+    chat.change_message(turn, id, |message, now| message.edit(String::new(), now)).unwrap();
     save(runtime, chat);
     hash_context_content(text)
 }
@@ -703,7 +703,7 @@ fn chat_holding_snapshots(config: &mut Config) -> (Chat, Uuid, [Uuid; 2]) {
     let ids = [first.id, second.id];
     let mut turn = Turn::new(first);
     let turn_id = turn.id;
-    turn.append_item(second);
+    turn.append_item(second, chat.source.now());
     chat.register_turn(turn);
     for id in &ids {
         chat.prompt_snapshots.insert(*id, snapshot.clone().into());
@@ -731,9 +731,9 @@ fn a_held_snapshot_leaves_with_its_replaced_message() {
     let mut config = config();
     let (mut chat, turn, [first, second]) = chat_holding_snapshots(&mut config);
     let replacement = model_message(&chat, "Hail.");
-    chat.change_message(turn, first, |message| *message = replacement).unwrap();
+    chat.change_message(turn, first, |message, _| *message = replacement).unwrap();
     assert_eq!(held(&chat), std::slice::from_ref(&second));
-    chat.change_message(turn, second, |message| message.content = Arc::new("Greetings, friend.".into())).unwrap();
+    chat.change_message(turn, second, |message, _| message.content = Arc::new("Greetings, friend.".into())).unwrap();
     assert_eq!(held(&chat), [second]);
 }
 

@@ -5,7 +5,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Bundle, Chat, Message, Meta, Patch, Role, Spot, Store, Turn};
+use ashyo::chat::{self, Bundle, Chat, Message, Meta, Patch, Role, Source, Spot, Store, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus, RequestType};
 use ashyo::prompt::CandidateKind;
@@ -498,7 +498,8 @@ fn a_turn_holding_the_most_swipes_refuses_another() {
     let runtime = scratch::runtime("swipe-limit");
     let id = runtime.create_chat(None, false);
     connect(&runtime, &id);
-    let said = |n: usize| Message::with_participant(Role::Assistant, "Aria".to_owned(), n.to_string());
+    let said =
+        |n: usize| Message::with_participant(Role::Assistant, "Aria".to_owned(), n.to_string(), &Source::default());
     let turn = runtime
         .with_chat(&id, |chat| {
             let mut turn = Turn::new(said(0));

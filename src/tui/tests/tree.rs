@@ -215,7 +215,7 @@ fn the_footer_notes_the_highlighted_row_s_times_swipes_and_model() {
             message
         };
         let mut swiped = Turn::new(reply("05:00:00", Some("tiny")));
-        swiped.append_item(reply("06:00:00", Some("tiny")));
+        swiped.append_item(reply("06:00:00", Some("tiny")), chat.source.now());
         for turn in [swiped, Turn::new(reply("07:00:00", None))] {
             chat.register_turn(turn);
         }

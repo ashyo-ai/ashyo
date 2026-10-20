@@ -918,7 +918,7 @@ fn a_swipe_or_continue_of_a_shared_turn_changes_only_the_active_branch_s_copy() 
         let (runtime, id) = moved_chat(&format!("shared-target-{continued}"));
         let tail = path(&runtime, &id)[3].clone();
         let tail = (tail.id, tail.alternates[0].id);
-        let spaced = |live: &mut Message| {
+        let spaced = |live: &mut Message, _| {
             if live.reply.is_some() {
                 live.content = Arc::new("Hi.  \n".into());
             }

@@ -4,7 +4,8 @@ use uuid::Uuid;
 
 use super::container;
 use super::{
-    Chat, Direction, Hash, Message, ModelReply, Role, SWIPE_LIMIT, SYSTEM_NAME, Stretch, Text, Timestamp, Tokens, Turn,
+    Chat, Direction, Hash, Message, ModelReply, Role, SWIPE_LIMIT, SYSTEM_NAME, Source, Stretch, Text, Timestamp,
+    Tokens, Turn,
 };
 use crate::config::{Config, Kind};
 
@@ -22,19 +23,19 @@ pub(crate) fn token_count(count: u64) -> u32 {
 
 impl Message {
     pub fn human(chat: &Chat, config: &Config, content: String) -> Message {
-        Message::with_participant(Role::User, participant(chat, config, Role::User), content)
+        Message::with_participant(Role::User, participant(chat, config, Role::User), content, &chat.source)
     }
 
     pub fn system(content: String) -> Message {
-        Message::with_participant(Role::System, SYSTEM_NAME, content)
+        Message::with_participant(Role::System, SYSTEM_NAME, content, &Source::default())
     }
 
-    pub fn with_participant(role: Role, participant: impl Into<Arc<str>>, content: String) -> Message {
+    pub fn with_participant(role: Role, participant: impl Into<Arc<str>>, content: String, source: &Source) -> Message {
         Message {
-            id: Uuid::new_v4(),
+            id: source.id(),
             role,
             participant: participant.into(),
-            time_created: Timestamp::now(),
+            time_created: source.now(),
             time_modified: None,
             content: Arc::new(Text::new(content)),
             content_tokens: None,
@@ -50,7 +51,10 @@ impl Message {
 
     pub fn model_as(chat: &Chat, config: &Config, role: Role) -> Message {
         let reply = Some(Box::new(ModelReply { reasoning: Text::empty(), ..ModelReply::default() }));
-        Message { reply, ..Message::with_participant(role, participant(chat, config, role), String::new()) }
+        Message {
+            reply,
+            ..Message::with_participant(role, participant(chat, config, role), String::new(), &chat.source)
+        }
     }
 
     pub fn reply_mut(&mut self) -> &mut ModelReply {
@@ -76,41 +80,45 @@ impl Message {
         self.reply.as_ref().map_or(0.0, |model| model.timing.content_duration + model.timing.reasoning_duration)
     }
 
-    pub fn mark_modified(&mut self) {
-        self.time_modified = Some(Timestamp::now());
+    pub fn mark_modified(&mut self, now: Timestamp) {
+        self.time_modified = Some(now);
     }
 
-    pub fn edit(&mut self, content: String) {
+    pub fn edit(&mut self, content: String, now: Timestamp) {
         self.content = Arc::new(Text::new(content));
-        self.mark_modified();
+        self.mark_modified(now);
     }
 
-    pub fn edit_reasoning(&mut self, reasoning: String) {
+    pub fn edit_reasoning(&mut self, reasoning: String, now: Timestamp) {
         if let Some(model) = &mut self.reply {
             model.reasoning = Arc::new(Text::new(reasoning));
-            self.mark_modified();
+            self.mark_modified(now);
         }
     }
 }
 
 impl Turn {
     pub fn new(message: Message) -> Turn {
-        let mut turn = Turn::bare(None, None);
-        turn.append_item(message);
+        Turn::with_source(message, &Source::default())
+    }
+
+    pub fn with_source(message: Message, source: &Source) -> Turn {
+        let mut turn = Turn::bare(None, None, source);
+        turn.append_item(message, source.now());
         turn
     }
 
-    pub(super) fn link(first: Uuid, last: Uuid, parent: Option<Uuid>) -> Turn {
-        Turn::bare(parent, Some(Stretch { first, last }))
+    pub(super) fn link(first: Uuid, last: Uuid, parent: Option<Uuid>, source: &Source) -> Turn {
+        Turn::bare(parent, Some(Stretch { first, last }), source)
     }
 
-    fn bare(parent: Option<Uuid>, shares: Option<Stretch>) -> Turn {
+    fn bare(parent: Option<Uuid>, shares: Option<Stretch>, source: &Source) -> Turn {
         Turn {
-            id: Uuid::new_v4(),
+            id: source.id(),
             parent,
             label: None,
             enabled: true,
-            time_created: Timestamp::now(),
+            time_created: source.now(),
             time_modified: None,
             active_message: None,
             alternates: Vec::new(),
@@ -119,11 +127,11 @@ impl Turn {
         }
     }
 
-    pub(super) fn copied(mut self) -> Turn {
-        self.id = Uuid::new_v4();
+    pub(super) fn copied(mut self, source: &Source) -> Turn {
+        self.id = source.id();
         self.copy_of = None;
         for message in &mut self.alternates {
-            message.id = Uuid::new_v4();
+            message.id = source.id();
         }
         self
     }
@@ -154,27 +162,27 @@ impl Turn {
         self.active_message.map(|index| &self.alternates[usize::from(index)])
     }
 
-    pub fn mark_modified(&mut self) {
-        self.time_modified = Some(Timestamp::now());
+    pub fn mark_modified(&mut self, now: Timestamp) {
+        self.time_modified = Some(now);
     }
 
-    pub fn delete_item(&mut self, index: usize) -> Message {
+    pub fn delete_item(&mut self, index: usize, now: Timestamp) -> Message {
         let message = container::delete(&mut self.alternates, &mut self.active_message, index);
-        self.mark_modified();
+        self.mark_modified(now);
         message
     }
 
-    pub fn append_item(&mut self, message: Message) {
+    pub fn append_item(&mut self, message: Message, now: Timestamp) {
         container::append(&mut self.alternates, &mut self.active_message, message);
-        self.mark_modified();
+        self.mark_modified(now);
     }
 
-    pub fn toggle(&mut self) {
+    pub fn toggle(&mut self, now: Timestamp) {
         self.enabled = !self.enabled;
-        self.mark_modified();
+        self.mark_modified(now);
     }
 
-    pub fn cycle(&mut self, direction: Direction) {
+    pub fn cycle(&mut self, direction: Direction, now: Timestamp) {
         if let Some(active) = self.active_message.map(usize::from) {
             let count = self.item_count();
             let next = match direction {
@@ -182,7 +190,7 @@ impl Turn {
                 Direction::Right => active + 1,
             };
             self.active_message = Some(container::swipe(next % count));
-            self.mark_modified();
+            self.mark_modified(now);
         }
     }
 

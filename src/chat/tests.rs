@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    Bundle, Chat, Error, Message, Meta, ModelReply, Role, SLOTS, SWIPE_LIMIT, Selection, State, Store, Timestamp,
-    Timing, TreeViewKind, Turn, parse_state, state_to_string,
+    Bundle, Chat, Error, Message, Meta, ModelReply, Role, SLOTS, SWIPE_LIMIT, Selection, Source, State, Store,
+    Timestamp, Timing, TreeViewKind, Turn, parse_state, state_to_string,
 };
 use crate::config::{Config, Kind, LoreInsertionStrategy, LoreSettings};
 use crate::support::bundle::{shared, ts};
@@ -143,8 +143,10 @@ fn full_bundle() -> Bundle {
 
 fn null_bundle() -> Bundle {
     let at = ts("2026-08-02T10:04:15.289931Z");
-    let null_human =
-        Message { time_created: at, ..Message::with_participant(Role::Assistant, "Assistant", String::new()) };
+    let null_human = Message {
+        time_created: at,
+        ..Message::with_participant(Role::Assistant, "Assistant", String::new(), &Source::default())
+    };
     let null_model = Message { time_created: at, ..Message::model(&Chat::new(None), &Config::default()) };
     let mut state = state();
     for slot in SLOTS.iter().filter(|slot| !slot.required) {
@@ -435,7 +437,7 @@ fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_ea
     for id in compressed {
         let id = Uuid::from_slice(&id).unwrap();
         let turn = chat.message_turn(id).unwrap().id;
-        chat.change_message(turn, id, |message| message.edit(String::new())).unwrap();
+        chat.change_message(turn, id, |message, now| message.edit(String::new(), now)).unwrap();
     }
     committed(&mut chat, &store);
     let before = fs::metadata(store.path()).unwrap().len();
@@ -484,7 +486,7 @@ fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_co
 #[test]
 fn a_turn_holding_more_messages_than_a_turn_can_is_refused() {
     let store = scratch::store("too-many-swipes");
-    let said = |_| Message::with_participant(Role::User, "Ada".to_owned(), "Hi.".to_owned());
+    let said = |_| Message::with_participant(Role::User, "Ada".to_owned(), "Hi.".to_owned(), &Source::default());
     let turn = turn(true, Some(0), (0..=SWIPE_LIMIT).map(said).collect());
     let bundle = Bundle { state: State { leaf: Some(turn.id), ..state() }, turns: shared(vec![turn]), ..full_bundle() };
     committed(&mut Chat::from_bundle(bundle), &store);

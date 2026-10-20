@@ -128,7 +128,7 @@ fn start_view(chat: &Chat, target: &Target, message: &Message) -> Result<TurnVie
         Target::Swipe(id) | Target::Continue(id) => (Turn::clone(chat.find_turn(*id)?), chat.turn_position(*id)?),
     };
     match target {
-        Target::Swipe(_) => turn.append_item(generated),
+        Target::Swipe(_) => turn.append_item(generated, chat.source.now()),
         Target::New(_) | Target::Continue(_) => {
             if let Some(live) = (turn.alternates.iter_mut()).find(|m| m.id == message.id) {
                 *live = generated;
@@ -223,7 +223,8 @@ impl Runtime {
                     draft
                 } else {
                     let content = typed(chat, &config, content, Role::User)?;
-                    (!content.is_empty()).then(|| Turn::new(Message::human(chat, &config, content)))
+                    (!content.is_empty())
+                        .then(|| Turn::with_source(Message::human(chat, &config, content), &chat.source))
                 };
                 let sent = match draft {
                     Some(turn) => {
@@ -402,8 +403,8 @@ impl Runtime {
                 Some(changed(chat, turn_id, append)?.1)
             }
             Target::Continue(_) => {
-                chat.change_message(turn_id, message_id, |live| {
-                    message.mark_modified();
+                chat.change_message(turn_id, message_id, |live, now| {
+                    message.mark_modified(now);
                     message.moved = false;
                     *live = message;
                 })?;
@@ -484,7 +485,7 @@ impl<'a> Connection<'a> {
     ) -> Result<()> {
         let prepared = self.prepare_stream_message(chat_id, (request_type, None, prompt), None, frozen)?;
         let message = Message::model_as(&prepared.connection.chat, &prepared.connection.config, role);
-        let mut turn = Turn::new(message.clone());
+        let mut turn = Turn::with_source(message.clone(), &prepared.connection.chat.source);
         turn.parent = prepared.connection.chat.leaf();
         self.stream_message(chat_id, prepared, message, Target::New(Box::new(turn)));
         Ok(())
@@ -742,7 +743,7 @@ impl<'a> Connection<'a> {
             drop(shared);
             streamed = self.stream_phase(chat_id, target, request, snapshot, state, message);
         }
-        state.finish(message.reply_mut());
+        state.finish(message.reply_mut(), self.runtime.source.now());
         let finalized = (self.adapter()).finalize(&self, message, state.reasoning_tokens_base, snapshot);
         if request.stop_requested() {
             counted(finalized, "Counting the stopped reply");
@@ -786,7 +787,7 @@ impl<'a> Connection<'a> {
     ) -> transport::Result<()> {
         let runtime = self.runtime;
         runtime.run_request_stream(request, |delta| {
-            if let Some(text) = state.apply_delta(message, snapshot, delta) {
+            if let Some(text) = state.apply_delta(message, snapshot, delta, runtime.source.now()) {
                 runtime.publish_delta(chat_id, target, message, text);
             }
             if state.ended() && !request.stop_requested() {

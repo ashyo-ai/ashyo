@@ -5,9 +5,8 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use strum::{EnumProperty, IntoStaticStr, VariantArray};
-use uuid::Uuid;
 
-use crate::chat::{self, Chat, Message, ModelReply, Role, Text, Timestamp, Timing, Turn, participant};
+use crate::chat::{self, Chat, Message, ModelReply, Role, Source, Text, Timestamp, Timing, Turn, participant};
 use crate::config::{Config, Ui};
 use crate::prompt::apply_context_formatting;
 
@@ -240,8 +239,7 @@ impl Conversation {
     }
 }
 
-pub fn read(text: &str) -> Option<Vec<Conversation>> {
-    let now = Timestamp::now();
+pub fn read(text: &str, now: Timestamp) -> Option<Vec<Conversation>> {
     if let Some(conversations) = serde_json::from_str(text).ok().and_then(|value| sharegpt::read(&value)) {
         return Some(conversations);
     }
@@ -258,7 +256,8 @@ pub fn read(text: &str) -> Option<Vec<Conversation>> {
 fn message(said: Said, chat: &Chat, config: &Config, content: String, now: Timestamp) -> Message {
     let name = said.name.unwrap_or_else(|| participant(chat, config, said.role));
     let created = said.created.unwrap_or(now);
-    let message = Message { time_created: created, ..Message::with_participant(said.role, name, content) };
+    let message =
+        Message { time_created: created, ..Message::with_participant(said.role, name, content, &chat.source) };
     if said.role != Role::Assistant {
         return message;
     }
@@ -272,10 +271,15 @@ fn message(said: Said, chat: &Chat, config: &Config, content: String, now: Times
     Message { reply: Some(Box::new(model)), ..message }
 }
 
-pub fn chat(Conversation(entries): Conversation, config: &Config, name: Option<String>) -> chat::Result<Chat> {
-    let mut chat = Chat { state: config.defaults.clone(), ..Chat::new(name) };
+pub fn chat(
+    Conversation(entries): Conversation,
+    config: &Config,
+    name: Option<String>,
+    source: Source,
+) -> chat::Result<Chat> {
+    let mut chat = Chat { state: config.defaults.clone(), ..Chat::with_source(name, source) };
     let template = chat.state.context_template(config)?;
-    let now = Timestamp::now();
+    let now = chat.source.now();
     for entry in entries {
         let alternates: Vec<Message> = (entry.said.into_iter())
             .map(|said| {
@@ -285,7 +289,7 @@ pub fn chat(Conversation(entries): Conversation, config: &Config, name: Option<S
             .collect();
         let time_created = alternates[entry.shown].time_created;
         chat.register_turn(Turn {
-            id: Uuid::new_v4(),
+            id: chat.source.id(),
             parent: None,
             label: None,
             enabled: entry.enabled,

@@ -221,6 +221,7 @@ pub struct Runtime {
     vocabularies: Arc<Vocabularies>,
     _folder_locks: Arc<[File]>,
     first_run: bool,
+    source: chat::Source,
 }
 
 fn folder(path: &Path) -> &Path {
@@ -351,14 +352,24 @@ impl Runtime {
             vocabularies,
             _folder_locks: folder_locks,
             first_run,
+            source: chat::Source::default(),
         })
+    }
+
+    #[must_use]
+    pub fn stepping(self, start: chat::Timestamp, step: Duration) -> Runtime {
+        Runtime { source: chat::Source::stepping(start, step), ..self }
+    }
+
+    pub(crate) fn source(&self) -> &chat::Source {
+        &self.source
     }
 
     pub fn run(&self) {
         let _teardown = Teardown(&self.stopped);
         while !self.stopped.load(Ordering::SeqCst) {
             for task in tasks::TASKS {
-                tasks::run_task(self, task);
+                tasks::run_task(self, task, Instant::now());
             }
             thread::sleep(PASS_INTERVAL);
         }
@@ -440,7 +451,7 @@ impl Runtime {
 
     pub fn create_chat(&self, name: Option<String>, temporary: bool) -> String {
         let mut shared = self.lock();
-        let chat = shared.new_chat(Chat::new(name));
+        let chat = shared.new_chat(Chat::with_source(name, self.source.clone()));
         let id = chat.id.clone();
         let chat = shared.opening(chat);
         if temporary {
@@ -616,6 +627,7 @@ impl Runtime {
             Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
             result => result?,
         };
+        chat.source = self.source.clone();
         chat.prompt_total = self.recorded_prompt_total(&chat, &store)?;
         let view = viewed.then(|| ChatView::new(&chat, &config, false));
         let opening;
@@ -826,8 +838,8 @@ impl Runtime {
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.check_streamable()?;
         let content = typed(chat, &config, content, role)?;
-        let message = Message::with_participant(role, chat::participant(chat, &config, role), content);
-        let turn = Turn::new(message);
+        let message = Message::with_participant(role, chat::participant(chat, &config, role), content, &chat.source);
+        let turn = Turn::with_source(message, &chat.source);
         let turn_id = turn.id;
         chat.register_turn(turn);
         Ok(view_turn(chat, turn_id)?)
@@ -884,7 +896,7 @@ impl Runtime {
             shared.writing.push(chat_id.to_owned());
             Store::new(path)
         };
-        let renamed = store.rename(&name, chat::Timestamp::now());
+        let renamed = store.rename(&name, self.source.now());
         let stamp = catalog::stamp(store.path());
         let mut shared = self.lock();
         shared.writing.retain(|writing| writing != chat_id);

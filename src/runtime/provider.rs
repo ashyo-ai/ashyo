@@ -266,7 +266,8 @@ impl<'a> Connection<'a> {
                 Collector::ConnectionTest,
             )
         });
-        Ok(Snapshot::from_plan(Plan::new(candidates), inputs, None, RequestType::Completion, None))
+        let plan = Plan::new(candidates);
+        Ok(Snapshot::with_source(plan, inputs, None, RequestType::Completion, None, &self.chat.source))
     }
 
     pub fn test_connection(&self) -> Result<()> {
@@ -367,7 +368,7 @@ impl Runtime {
 
     pub fn default_connection(&self) -> Result<Connection<'_>> {
         let config = self.config();
-        let mut chat = Chat::new(None);
+        let mut chat = Chat::with_source(None, self.source.clone());
         chat.state = config.defaults.clone();
         Connection::new(self, &chat, &config)
     }
@@ -470,7 +471,7 @@ impl Runtime {
         values: &Map<String, Value>,
     ) -> Result<Vec<Model>> {
         let config = self.config();
-        let mut chat = Chat::new(None);
+        let mut chat = Chat::with_source(None, self.source.clone());
         let patch = settings_patch!(
             connection_preset: Patch::from(name.map(str::to_owned)),
             connection_overrides: values.clone(),

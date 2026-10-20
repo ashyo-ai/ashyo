@@ -242,8 +242,7 @@ impl GenerationState {
         model.timing.reasoning_duration = reasoning;
     }
 
-    fn time_chunk(&mut self, model: &mut ModelReply, content: &str, reasoning: &str) {
-        let now = Timestamp::now();
+    fn time_chunk(&mut self, model: &mut ModelReply, content: &str, reasoning: &str, now: Timestamp) {
         if self.generation_start.is_none() && !(content.is_empty() && reasoning.is_empty()) {
             self.generation_start = Some(now);
             model.timing.reply_received_time.get_or_insert(now);
@@ -262,6 +261,7 @@ impl GenerationState {
         message: &mut Message,
         snapshot: &mut Snapshot,
         delta: &Delta,
+        now: Timestamp,
     ) -> Option<(String, String)> {
         let (content, reasoning) = if self.parser.delimiters.is_some() {
             self.parser.split(&delta.content)
@@ -293,7 +293,7 @@ impl GenerationState {
         if content.is_empty() && reasoning.is_empty() {
             return None;
         }
-        self.time_chunk(model, &content, &reasoning);
+        self.time_chunk(model, &content, &reasoning, now);
         let content = self.cleanup.push(&content);
         if content.is_empty() && reasoning.is_empty() {
             return None;
@@ -316,14 +316,14 @@ impl GenerationState {
         Some((content, reasoning))
     }
 
-    pub(super) fn finish(&self, model: &mut ModelReply) {
+    pub(super) fn finish(&self, model: &mut ModelReply, now: Timestamp) {
         if model.timing.reply_received_time.is_none() {
             model.timing.reply_received_time = self.generation_start;
         }
         if self.cleanup.ended {
             model.finish_reason = Some("stop".to_owned());
         }
-        self.update_durations(model, Timestamp::now());
+        self.update_durations(model, now);
     }
 }
 

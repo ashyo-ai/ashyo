@@ -49,7 +49,7 @@ impl Runtime {
 
     pub fn import_transcript(&self, name: &str, body: &[u8]) -> Result<Imported> {
         let text = std::str::from_utf8(body).map_err(|_| Error::NotATranscript)?;
-        let conversations = transcript::read(text).ok_or(Error::NotATranscript)?;
+        let conversations = transcript::read(text, self.source.now()).ok_or(Error::NotATranscript)?;
         let config = self.config();
         let numbered = conversations.len() > 1;
         let mut imported = Imported { chats: Vec::new(), messages: 0 };
@@ -57,7 +57,7 @@ impl Runtime {
             let named = if numbered { format!("{name} {}", number + 1) } else { name.to_owned() };
             let named = Some(collapse_extra_whitespace(&named)).filter(|named| !named.is_empty());
             imported.messages += conversation.messages();
-            let chat = transcript::chat(conversation, &config, named)?;
+            let chat = transcript::chat(conversation, &config, named, self.source.clone())?;
             let id = chat.id.clone();
             let mut shared = self.lock();
             let entry = catalog::entry(chat.meta(), self.chat_path(&shared, &chat), None);

@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
-    Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, Store, TreeViewKind, Turn,
-    Unsaved,
+    Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, Store, Timestamp, TreeViewKind,
+    Turn, Unsaved,
 };
 use ashyo::config::{Config, Kind};
 use ashyo::runtime::Runtime;
@@ -65,7 +65,7 @@ fn deleting_an_alternate_keeps_the_active_one_or_its_neighbor() {
     ];
     for (ids, active, index, ids_after, active_after) in cases {
         let mut turn = alternates(ids, active);
-        assert_eq!(name(turn.delete_item(index).id), ids[index]);
+        assert_eq!(name(turn.delete_item(index, Timestamp::now()).id), ids[index]);
         assert_eq!(alternate_ids(&turn), ids_after, "{ids:?} with {active} active, deleting {index}");
         assert_eq!(turn.active_message, active_after, "{ids:?} with {active} active, deleting {index}");
         assert!(turn.time_modified.is_some());
@@ -150,7 +150,7 @@ fn append_message_activates_it() {
 #[test]
 fn editing_marks_the_message_turn_and_chat() {
     let mut chat = chat(vec![turn("t", vec![user("u"), generated("g", 0.0, 0.0)], 0)]);
-    chat.change_message(id("t"), id("u"), |message| message.edit("  as given\n".to_owned())).unwrap();
+    chat.change_message(id("t"), id("u"), |message, now| message.edit("  as given\n".to_owned(), now)).unwrap();
     let message = &chat.turns[0].alternates[0];
     assert!(message.reply.is_none(), "a human message");
     assert_eq!(*message.content, "  as given\n");
@@ -160,20 +160,20 @@ fn editing_marks_the_message_turn_and_chat() {
 #[test]
 fn editing_reasoning_marks_the_model_message_turn_and_chat() {
     let mut message = generated("g", 0.0, 0.0);
-    message.edit_reasoning("alone".to_owned());
+    message.edit_reasoning("alone".to_owned(), Timestamp::now());
     assert_eq!(message.reply.as_ref().unwrap().reasoning.as_str(), "alone");
     assert!(message.time_modified.is_some());
 
     let mut chat = chat(vec![turn("t", vec![generated("g", 0.0, 0.0)], 0)]);
-    chat.change_message(id("t"), id("g"), |message| message.edit_reasoning("because".to_owned())).unwrap();
+    chat.change_message(id("t"), id("g"), |message, now| message.edit_reasoning("because".to_owned(), now)).unwrap();
     let message = &chat.turns[0].alternates[0];
     let Some(model) = &message.reply else {
         panic!("a model message");
     };
     assert_eq!(model.reasoning.as_str(), "because");
     assert!(message.time_modified.is_some() && chat.turns[0].time_modified.is_some() && chat.time_modified.is_some());
-    assert!(matches!(chat.change_message(id("t"), id("zz"), |_| ()), Err(Error::MessageNotFound)));
-    assert!(matches!(chat.change_message(id("zz"), id("g"), |_| ()), Err(Error::TurnNotFound)));
+    assert!(matches!(chat.change_message(id("t"), id("zz"), |_, _| ()), Err(Error::MessageNotFound)));
+    assert!(matches!(chat.change_message(id("zz"), id("g"), |_, _| ()), Err(Error::TurnNotFound)));
 }
 
 #[test]
@@ -346,7 +346,7 @@ fn a_change_named_by_a_turn_or_message_a_copy_replaced_lands_on_the_active_branc
     let shared = chat.find_turn(id("y")).unwrap().clone();
     chat.cycle_turn(id("y"), Direction::Left).unwrap();
     let copy = chat.path().last().unwrap().id;
-    chat.change_message(copy, id("y-n"), |message| *message = user("y-edited")).unwrap();
+    chat.change_message(copy, id("y-n"), |message, _| *message = user("y-edited")).unwrap();
     chat.append_message(id("y"), user("y-o")).unwrap();
     assert_eq!(chat.find_turn(id("y")).unwrap(), &shared, "the branch it was shared with as it was");
     let own = chat.path().last().unwrap().alternates.iter().map(|message| message.id).collect::<Vec<_>>();
