@@ -6,7 +6,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 use crate::chat::{self, Chat};
-use crate::config::{Kind, Protocol, ProviderKey};
+use crate::config::Kind;
 use crate::rules::Shown;
 use crate::view::{self, ChatSettings, ChatStatus, ChatView, LibraryItem, LoadView, TreeView, TurnView};
 
@@ -142,14 +142,8 @@ impl Runtime {
         view::list_chats(&shared.catalog, &shared.config.ui)
     }
 
-    pub fn library_item(
-        &self,
-        kind: Kind,
-        name: Option<&str>,
-        provider: Option<Option<ProviderKey>>,
-        protocol: Option<Protocol>,
-    ) -> Result<LibraryItem> {
+    pub fn library_item(&self, kind: Kind, name: Option<&str>) -> Result<LibraryItem> {
         let config = &self.lock().config;
-        Ok(view::library_item(config, kind, name, provider, protocol)?)
+        Ok(view::library_item(config, kind, name)?)
     }
 }

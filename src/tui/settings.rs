@@ -108,7 +108,7 @@ pub struct Login {
 
 pub struct Settings {
     pub chat_id: Option<String>,
-    pub settings: ChatSettings,
+    pub view: ChatSettings,
     pub participants: Vec<ChatValue>,
     pub transport: TransportStatus,
     pub ui: Vec<ViewField<ItemValue>>,
@@ -136,13 +136,12 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
         Ok(setting_value(setting, participant_field(kind, key).control))
     };
     let participants = PARTICIPANT_FIELDS.iter().map(participant).collect::<runtime::Result<_>>()?;
-    let endpoint = match chat_id {
-        Some(id) => runtime.with_chat(id, |chat| runtime::endpoint_label(chat, &config)).ok().flatten(),
-        None => {
-            let mut chat = Chat::new(None);
-            chat.state = config.defaults.clone();
-            runtime::endpoint_label(&chat, &config)
-        }
+    let endpoint = if let Some(id) = chat_id {
+        runtime.with_chat(id, |chat| runtime::endpoint_label(chat, &config)).ok().flatten()
+    } else {
+        let mut chat = Chat::new(None);
+        chat.state = config.defaults.clone();
+        runtime::endpoint_label(&chat, &config)
     };
     Ok((settings, participants, appearance_values(&config.ui.values()), endpoint))
 }
@@ -166,7 +165,7 @@ impl Board {
         let (settings, participants, ui, endpoint) = read(runtime, chat_id.as_deref())?;
         Ok(Board::new(Settings {
             chat_id,
-            settings,
+            view: settings,
             participants,
             transport: runtime.transport_status(),
             ui,
@@ -198,7 +197,7 @@ impl Content for Settings {
     }
 
     fn offered(&self, index: usize) -> bool {
-        CATEGORIES[index] != Category::Samplers || self.settings.connection_protocol.is_some()
+        CATEGORIES[index] != Category::Samplers || self.view.connection_protocol.is_some()
     }
 
     fn sections(&self, index: usize) -> Vec<Section> {
@@ -285,7 +284,7 @@ impl Content for Settings {
     }
 
     fn provider(&self) -> Option<ProviderKey> {
-        self.settings.connection_provider
+        self.view.connection_provider
     }
 
     fn chat_id(&self) -> Option<&str> {
@@ -297,13 +296,13 @@ impl Content for Settings {
             Ok(read) => read,
             Err(error) => return Reread::Nothing(error),
         };
-        if settings != self.settings {
+        if settings != self.view {
             self.verdict = None;
-            if self.testing.is_some() && without_learned(&settings) != without_learned(&self.settings) {
+            if self.testing.is_some() && without_learned(&settings) != without_learned(&self.view) {
                 self.testing = None;
             }
         }
-        self.settings = settings;
+        self.view = settings;
         self.participants = participants;
         self.ui = ui;
         self.endpoint = endpoint;
@@ -360,7 +359,7 @@ fn selecting(row: &Row) -> Option<Kind> {
 
 impl Settings {
     pub fn changes_in(&self, category: Category) -> Option<usize> {
-        let s = &self.settings;
+        let s = &self.view;
         Some(match category {
             Category::Appearance | Category::Lore => return None,
             Category::Connection => self.changes(Kind::Connection),
@@ -400,7 +399,7 @@ impl Settings {
                 if self.dirty(kind) {
                     acts.push(Act::ResetAll);
                 }
-                if !self.settings.samplers.is_empty() {
+                if !self.view.samplers.is_empty() {
                     acts.push(Act::Neutralize);
                 }
             }
@@ -422,7 +421,7 @@ impl Settings {
     }
 
     pub fn selected(&self, kind: Kind) -> Option<String> {
-        let s = &self.settings;
+        let s = &self.view;
         match kind {
             Kind::Connection => s.connection_preset.clone(),
             Kind::ChatCompletions | Kind::TextCompletions => s.sampler_preset.clone(),
@@ -436,7 +435,7 @@ impl Settings {
     }
 
     fn changes(&self, kind: Kind) -> usize {
-        let s = &self.settings;
+        let s = &self.view;
         match kind {
             Kind::Connection => {
                 let fields = ungrouped(&s.connection);
@@ -480,7 +479,7 @@ impl Settings {
     }
 
     fn route_overridden(&self) -> (bool, bool) {
-        let s = &self.settings;
+        let s = &self.view;
         let preset = (s.connection_presets.iter()).find(|preset| Some(&preset.name) == s.connection_preset.as_ref());
         match preset {
             Some(preset) => (
@@ -504,7 +503,7 @@ impl Settings {
     }
 
     fn connection_sections(&self) -> Vec<Section> {
-        let s = &self.settings;
+        let s = &self.view;
         let presets = (s.connection_presets.iter())
             .map(|p| {
                 let label = format!("{} · {} · {}", p.name, p.provider_label, p.protocol_label);
@@ -570,7 +569,7 @@ impl Settings {
     }
 
     fn credential_row(&self) -> Option<Row> {
-        let s = &self.settings;
+        let s = &self.view;
         let provider = s.connection_provider?;
         Some(match s.connection_credential.as_ref()? {
             CredentialRow::Known { account, state: CredentialState::Key { present } } => {
@@ -604,7 +603,7 @@ impl Settings {
     }
 
     fn sampler_sections(&self) -> Vec<Section> {
-        let s = &self.settings;
+        let s = &self.view;
         let Some(protocol) = s.connection_protocol else {
             return vec![Section::new("Select a provider to set its samplers.", Vec::new())];
         };
@@ -631,7 +630,7 @@ impl Settings {
     }
 
     fn prompt_sections(&self) -> Vec<Section> {
-        let s = &self.settings;
+        let s = &self.view;
         let prompts = (s.system_prompts.iter()).map(|p| (p.name.clone(), p.name.clone())).collect();
         let selector = self.selector(Kind::SystemPrompt, prompts, Some("None"));
         let content = s.system_prompt.as_deref().unwrap_or(&s.system_prompt_default);
@@ -672,7 +671,7 @@ impl Settings {
     }
 
     fn lore_sections(&self) -> Vec<Section> {
-        let s = &self.settings;
+        let s = &self.view;
         let books = &s.lore_books;
         let options = books.choices.iter().flatten().map(|name| (Value::String(name.clone()), name.clone())).collect();
         let edit = Field::new(Target::LoreBooks, Control::LoreBooks, books.value.clone()).options(options);
@@ -685,7 +684,7 @@ impl Settings {
     }
 
     fn participant_sections(&self) -> Vec<Section> {
-        let s = &self.settings;
+        let s = &self.view;
         let mut sections = Vec::new();
         for (kind, title, options) in
             [(Kind::Persona, "Persona", &s.personas), (Kind::Character, "Character", &s.characters)]

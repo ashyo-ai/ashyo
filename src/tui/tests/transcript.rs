@@ -186,7 +186,7 @@ fn the_status_line_reads_the_chat_model_and_context() {
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), ("User / Assistant".to_owned(), P.user));
     let connection = json!({"model": "z-ai/glm-4.6", "context_size": 8192}).as_object().unwrap().clone();
-    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: connection);
+    let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: connection);
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.runtime.rename_chat(&id, "Picnic").unwrap();
     shown_chat_mut(&mut app).name = Some("Picnic".to_owned());
@@ -448,7 +448,9 @@ fn a_generation_s_end_notifies_the_desktop_by_the_setting_and_the_terminal_s_foc
     let reply = add_model_turn(&app, &id, "Hi.", "");
     let end = |app: &mut App, events: Vec<StreamEvent>| {
         set_live(app, Generate::Send(String::new()));
-        events.into_iter().for_each(|event| app.handle_event(event));
+        for event in events {
+            app.handle_event(event);
+        }
         settle(app);
         std::mem::take(&mut *sent.lock().unwrap())
     };
@@ -1790,7 +1792,7 @@ fn a_cards_text_starts_at_its_roles_column() {
     let buffer = draw(&mut app, 80, 40);
     let header = row_of(&buffer, "#10 Assistant");
     assert!(text_row(&buffer, header).starts_with("  #10 Assistant"), "{}", text_row(&buffer, header));
-    let lines: Vec<(usize, String)> = (header + 1..)
+    let lines: Vec<(usize, String)> = (header + 1..buffer.area.height)
         .map(|y| text_row(&buffer, y))
         .take_while(|line| !line.is_empty())
         .map(|line| {
@@ -2105,7 +2107,7 @@ fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
         (app.ui.render_markdown, app.ui.highlight_dialogue) = (markdown, dialogue);
         for line in lines(&app).into_iter().flat_map(|(.., lines)| lines) {
             let words: Vec<&str> = line.split_whitespace().collect();
-            needles.extend(words.iter().map(|word| word.to_string()));
+            needles.extend(words.iter().map(ToString::to_string));
             needles.extend(words.windows(2).map(|pair| pair.join(" ")));
             needles.push(line);
         }
@@ -2409,7 +2411,7 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
         view.turns.drain(..view.turns.len() - 3);
         (view.above, view.loading) = (above, Some(Loading::Path(3, 12)));
         let chat = chat::Chat::viewed(&app.runtime, id.clone(), view).unwrap();
-        app.shown = Some(Session { transcript: Transcript::default(), ..Session::new(chat, Default::default()) });
+        app.shown = Some(Session { transcript: Transcript::default(), ..Session::new(chat, chat::Blocks::default()) });
     };
     let top = |app: &mut App| row(&draw(app, 80, 24), 0).trim_start().to_owned();
     partial(&mut app, 9);

@@ -251,10 +251,7 @@ impl Store {
             }
             let entries = std::mem::take(accounts);
             *accounts = (entries.into_iter())
-                .map(|(name, entry)| match name == from {
-                    true => (to.clone(), entry),
-                    false => (name, entry),
-                })
+                .map(|(name, entry)| if name == from { (to.clone(), entry) } else { (name, entry) })
                 .collect();
             let key = |name: &str| (provider.name().to_owned(), name.to_owned());
             Ok((to.clone(), vec![key(from), key(&to)]))

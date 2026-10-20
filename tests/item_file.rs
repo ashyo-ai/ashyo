@@ -12,11 +12,11 @@ fn without(mut fields: Map<String, Value>, keys: &[&str]) -> Map<String, Value> 
     fields
 }
 
-fn import(config: &mut Config, file: Value) -> Result<(Kind, String), Error> {
+fn import(config: &mut Config, file: &Value) -> Result<(Kind, String), Error> {
     config.import_item("item", file.to_string().as_bytes(), false).map(|imported| (imported.kind, imported.name))
 }
 
-pub(crate) fn refusal(file: Value) -> String {
+pub(crate) fn refusal(file: &Value) -> String {
     let mut config = Config::default();
     let error = import(&mut config, file).unwrap_err();
     assert!(error.is_refusal(), "{error}");
@@ -103,39 +103,39 @@ fn an_imported_book_numbers_its_entries_without_a_uid_past_its_highest() {
 fn an_item_file_is_refused_for_anything_its_export_would_not_write() {
     let invalid = Config::default().import_item("item", b"{\"kind\": ", false).unwrap_err();
     assert_eq!(invalid.to_string(), "Not a valid item file.");
-    assert_eq!(refusal(json!({"kind": "lorebook", "name": "Lore"})), "Unknown item kind \"lorebook\".");
+    assert_eq!(refusal(&json!({"kind": "lorebook", "name": "Lore"})), "Unknown item kind \"lorebook\".");
     for (version, named) in [(json!(1), "1"), (json!("0"), "\"0\"")] {
         let file = json!({"version": version, "kind": "persona", "name": "Ada", "description": ""});
-        assert_eq!(refusal(file), format!("Unsupported item file version {named}."));
+        assert_eq!(refusal(&file), format!("Unsupported item file version {named}."));
     }
     assert_eq!(
-        refusal(json!({"kind": "persona", "name": "Ada", "description": "", "colour.hue": "red"})),
+        refusal(&json!({"kind": "persona", "name": "Ada", "description": "", "colour.hue": "red"})),
         "Unknown key \"colour.hue\" in this persona."
     );
     assert_eq!(
-        refusal(json!({"kind": "context_template", "name": "Rows", "rows": [{"section": "persona", "bogus": 1}]})),
+        refusal(&json!({"kind": "context_template", "name": "Rows", "rows": [{"section": "persona", "bogus": 1}]})),
         "Unknown key \"bogus\" in this context template."
     );
-    assert_eq!(refusal(json!({"kind": "persona", "name": "Ada"})), "Missing key \"description\" in this persona.");
+    assert_eq!(refusal(&json!({"kind": "persona", "name": "Ada"})), "Missing key \"description\" in this persona.");
     assert_eq!(
-        refusal(json!({"kind": "context_template", "name": "Rows", "rows": [{"prefix": "x"}]})),
+        refusal(&json!({"kind": "context_template", "name": "Rows", "rows": [{"prefix": "x"}]})),
         "Missing key \"section\" in this context template."
     );
     let preset = json!({"kind": "connection_preset", "name": "Local", "provider": "koboldcpp"});
-    assert_eq!(refusal(preset.clone()), "Missing key \"protocol\" in this connection preset.");
+    assert_eq!(refusal(&preset.clone()), "Missing key \"protocol\" in this connection preset.");
     let mut preset = preset;
     preset["protocol"] = json!("text_completions");
     for (key, value) in [("account", json!("Work")), ("api_key", json!("sk-1")), ("model", json!("m"))] {
         let mut file = preset.clone();
         file[key] = value;
-        assert_eq!(refusal(file), format!("Unknown key \"{key}\" in this connection preset."));
+        assert_eq!(refusal(&file), format!("Unknown key \"{key}\" in this connection preset."));
     }
-    assert_eq!(refusal(json!({"kind": "system_prompt", "name": "  "})), "Name is required.");
+    assert_eq!(refusal(&json!({"kind": "system_prompt", "name": "  "})), "Name is required.");
     let greetings = vec!["Hi."; 65_536];
     let character = json!({"kind": "character", "name": "Nyx", "description": "", "greetings": greetings});
-    assert_eq!(refusal(character), "Greetings can hold at most 65535 entries.");
+    assert_eq!(refusal(&character), "Greetings can hold at most 65535 entries.");
     assert_eq!(
-        refusal(json!({"kind": "chat_completions_sampler_preset", "name": "Hot", "temperature": 5})),
+        refusal(&json!({"kind": "chat_completions_sampler_preset", "name": "Hot", "temperature": 5})),
         "Temperature must be between 0.0 and 2.0."
     );
 }
@@ -145,10 +145,10 @@ fn an_absent_field_takes_its_type_s_default_and_a_display_name_the_file_s_own_na
     let mut config = Config::default();
     config.create_item(Kind::Character, None, "Nyx", &map(json!({"description": "A courier."}))).unwrap();
     let character = json!({"kind": "character", "name": " Nyx ", "description": "Cat."});
-    assert_eq!(import(&mut config, character).unwrap(), (Kind::Character, "Nyx (2)".to_owned()));
+    assert_eq!(import(&mut config, &character).unwrap(), (Kind::Character, "Nyx (2)".to_owned()));
     let nyx = config.characters.iter().find(|character| character.name == "Nyx (2)").unwrap();
     assert_eq!((nyx.display_name.as_str(), nyx.personality.as_str()), ("Nyx", ""), "the file's own name");
-    import(&mut config, json!({"kind": "context_template", "name": "Bare"})).unwrap();
+    import(&mut config, &json!({"kind": "context_template", "name": "Bare"})).unwrap();
     let bare = config.context_templates.iter().find(|template| template.name == "Bare").unwrap();
     assert!(bare.rows.is_empty(), "the type's default, not the built-in's");
 }
@@ -165,9 +165,9 @@ fn a_book_or_script_list_travels_by_name_and_drops_a_name_nothing_has() {
             let fields = config.current_fields(kind, Some(name)).unwrap();
             serde_json::from_value(fields[list].clone()).unwrap()
         };
-        let (_, name) = import(&mut config, file(json!(["World"]))).unwrap();
+        let (_, name) = import(&mut config, &file(json!(["World"]))).unwrap();
         assert_eq!(names(&config, &name), ["World"]);
-        let (_, name) = import(&mut config, file(json!(["Elsewhere", "World"]))).unwrap();
+        let (_, name) = import(&mut config, &file(json!(["Elsewhere", "World"]))).unwrap();
         assert_eq!(names(&config, &name), ["World"], "the {kind:?} arrives without the {list} it names alone");
     }
 }

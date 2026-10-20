@@ -26,6 +26,7 @@ impl Ratio {
         Ratio { numerator: numerator / divisor, denominator: denominator / divisor }
     }
 
+    #[must_use]
     pub fn abs(self) -> Ratio {
         Ratio { numerator: self.numerator.abs(), ..self }
     }

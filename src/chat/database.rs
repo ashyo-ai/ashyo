@@ -242,7 +242,7 @@ pub(crate) fn hex(hash: &Hash) -> String {
     format!("{:032x}", u128::from_be_bytes(*hash))
 }
 
-fn hash_column(hash: &Option<Hash>) -> Column {
+fn hash_column(hash: Option<Hash>) -> Column {
     hash.map_or(Column::Null, |bytes| Column::Blob(bytes.to_vec()))
 }
 
@@ -560,7 +560,7 @@ fn turn_values(turn: &Turn) -> Vec<Column> {
         Column::Integer(i64::from(turn.enabled)),
         Column::Integer(turn.time_created.as_microsecond()),
         turn.time_modified.map_or(Column::Null, |time| Column::Integer(time.as_microsecond())),
-        turn.active_message.map_or(Column::Null, |active| Column::Integer(active as i64)),
+        turn.active_message.map_or(Column::Null, |active| Column::Integer(i64::from(active))),
         id_column(stretch.map(|stretch| stretch.first)),
         id_column(stretch.map(|stretch| stretch.last)),
         id_column(turn.copy_of),
@@ -615,14 +615,14 @@ fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, exist
             message.time_modified.map(Timestamp::as_microsecond),
             content,
             message.content_tokens.map(i64::from),
-            hash_column(&message.content_hash),
+            hash_column(message.content_hash),
             message.moved,
             model.and_then(|model| model.provider.clone()),
             model.and_then(|model| model.model.clone()),
             reasoning,
             model_tokens(|model| model.completion_tokens),
             model_tokens(|model| model.reasoning_tokens),
-            model.map_or(Column::Null, |model| hash_column(&model.reasoning_hash)),
+            model.map_or(Column::Null, |model| hash_column(model.reasoning_hash)),
             model.map(|model| model.timing.content_duration),
             model.map(|model| model.timing.reasoning_duration),
             model.and_then(|model| model.timing.reply_received_time).map(Timestamp::as_microsecond),
@@ -745,9 +745,10 @@ impl Store {
     }
 
     pub(crate) fn commit(&self, commit: &Commit) -> Result<bool> {
-        self.done(match commit.whole {
-            true => create(&self.path, |tx| write_commit(tx, commit)),
-            false => update(&self.path, |tx| write_commit(tx, commit)),
+        self.done(if commit.whole {
+            create(&self.path, |tx| write_commit(tx, commit))
+        } else {
+            update(&self.path, |tx| write_commit(tx, commit))
         })
     }
 
@@ -772,8 +773,8 @@ impl Store {
             if !change(&mut state) {
                 return Ok(None);
             }
-            meta.persona = state.selection(Kind::Persona).unwrap_or_default().to_owned();
-            meta.character = state.selection(Kind::Character).unwrap_or_default().to_owned();
+            state.selection(Kind::Persona).unwrap_or_default().clone_into(&mut meta.persona);
+            state.selection(Kind::Character).unwrap_or_default().clone_into(&mut meta.character);
             update_chat(tx, &meta, &state)?;
             Ok(Some(meta))
         }))
@@ -953,13 +954,14 @@ impl Messages {
     fn gather(&mut self, connection: &Connection, row: &Row, placed: &mut Placed, slot: usize) -> Done<()> {
         let content = match row.get::<_, Option<i64>>(8)? {
             None => Arc::default(),
-            Some(id) => match self.shared.get(&id) {
-                Some(content) => Arc::clone(content),
-                None => {
+            Some(id) => {
+                if let Some(content) = self.shared.get(&id) {
+                    Arc::clone(content)
+                } else {
                     self.unread.push((slot, placed[slot].len(), id));
                     Arc::clone(&self.pending)
                 }
-            },
+            }
         };
         let message = self.read(connection, row, content)?;
         placed[slot].push(message);
@@ -1017,9 +1019,8 @@ impl Messages {
             content_tokens: row.get::<_, Option<i64>>(9)?.map(|count| tokens(Some(count))).transpose()?,
             content_hash: stored_hash(row.get(10)?)?,
             moved: row.get(11)?,
-            reply: match row.get(3)? {
-                false => None,
-                true => Some(Box::new(ModelReply {
+            reply: if row.get(3)? {
+                Some(Box::new(ModelReply {
                     provider: self.optional_name(row, 12)?,
                     model: self.optional_name(row, 13)?,
                     reasoning: self.reasoning(connection, row)?,
@@ -1032,7 +1033,9 @@ impl Messages {
                         reply_received_time: row.get::<_, Option<i64>>(20)?.map(time).transpose()?,
                     },
                     finish_reason: row.get(21)?,
-                })),
+                }))
+            } else {
+                None
             },
         };
         Ok((row.get(2)?, message))
@@ -1490,7 +1493,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::chat::{Chat, Message, SettingsPatch};
+    use crate::chat::{Chat, Message, Patch, SettingsPatch};
     use crate::config::{Config, ProviderKey};
     use crate::context::{LoreRolls, Plan, RequestType, Snapshot, Transcript};
     use crate::prompt::{Inputs, Macros};
@@ -1551,7 +1554,8 @@ mod tests {
     fn a_save_calls_for_a_scan_only_when_it_can_leave_rows_that_nothing_holds() {
         let mut config = Config::default();
         let mut chat = Chat::new(None);
-        let provider = SettingsPatch { connection_provider: Some(ProviderKey::all().next()), ..Default::default() };
+        let provider =
+            SettingsPatch { connection_provider: Patch::from(ProviderKey::all().next()), ..Default::default() };
         chat.update_settings(&mut config, &provider).unwrap();
         let store = file("changes");
         let hello = say(&mut chat, &config, "Hello.");

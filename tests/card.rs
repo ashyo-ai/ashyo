@@ -25,7 +25,7 @@ fn import_error(body: &[u8]) -> Error {
     Config::default().import_character_card(body, false).unwrap_err()
 }
 
-fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+fn png_chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
     let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
     chunk.extend(kind);
     chunk.extend(data);
@@ -35,14 +35,14 @@ fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
 
 fn png_with_text(chunks: &[(&str, &[u8])]) -> Vec<u8> {
     let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10];
-    png.extend(png_chunk(b"IHDR", &[0; 13]));
+    png.extend(png_chunk(*b"IHDR", &[0; 13]));
     for (keyword, text) in chunks {
         let mut data = keyword.as_bytes().to_vec();
         data.push(0);
         data.extend(*text);
-        png.extend(png_chunk(b"tEXt", &data));
+        png.extend(png_chunk(*b"tEXt", &data));
     }
-    png.extend(png_chunk(b"IEND", &[]));
+    png.extend(png_chunk(*b"IEND", &[]));
     png
 }
 
@@ -53,7 +53,7 @@ fn png_card(cards: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 pub(crate) fn strings(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| value.to_string()).collect()
+    values.iter().map(ToString::to_string).collect()
 }
 
 fn enabled(texts: &[&str]) -> Vec<Greeting> {

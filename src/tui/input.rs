@@ -261,7 +261,7 @@ impl App {
         let built: Vec<Rows> = (start.0..=end.0).map(|at| chat.block_rows(&blocks.list()[at], &look)).collect();
         let mut slices: Vec<(usize, usize, usize, usize)> = Vec::new();
         for (block, rows) in built.iter().enumerate() {
-            for (row, each) in rows.rows.iter().enumerate() {
+            for (row, each) in rows.drawn.iter().enumerate() {
                 let spot = (start.0 + block, row);
                 let (first, last) = (spot == (start.0, start.1), spot == (end.0, end.1));
                 let Some(source) =
@@ -306,14 +306,13 @@ impl App {
     }
 
     fn clear_selection(&mut self) {
-        match self.boxes.last_mut() {
-            Some(surface) => surface.clear_selection(),
-            None => {
-                if let Some(session) = &mut self.shown {
-                    session.selection = Selection::default();
-                }
-                self.composer.editor.clear_selection();
+        if let Some(surface) = self.boxes.last_mut() {
+            surface.clear_selection();
+        } else {
+            if let Some(session) = &mut self.shown {
+                session.selection = Selection::default();
             }
+            self.composer.editor.clear_selection();
         }
     }
 
@@ -452,7 +451,7 @@ impl App {
         }
         match self.runtime.history().read() {
             Ok(history) => self.history = history,
-            Err(e) => self.history_failure(e),
+            Err(e) => self.history_failure(&e),
         }
         let text = self.composer.text();
         if let Some(dock) = Dock::history(&self.history, text, self.wall_now()) {
@@ -484,7 +483,7 @@ impl App {
             self.recall = None;
         }
         let text = self.composer.text();
-        if !(self.recall.as_ref()).is_some_and(|(_, recalled)| recalled == text) {
+        if self.recall.as_ref().is_none_or(|(_, recalled)| recalled != text) {
             self.recall = None;
             if !text.is_empty() {
                 return false;
@@ -532,7 +531,7 @@ impl App {
                 let text = text.to_owned();
                 self.history.insert(0, HistoryEntry { text, at });
                 self.history.truncate(HISTORY_LIMIT);
-                self.history_failure(e);
+                self.history_failure(&e);
             }
         }
     }
@@ -560,12 +559,11 @@ impl App {
     }
 
     pub fn paste_key(&mut self) {
-        match (self.read_clipboard)() {
-            Ok(text) => self.paste(&text),
-            Err(_) => {
-                self.output.push(clipboard::QUERY.to_owned());
-                self.capture = Some(Capture::Asked);
-            }
+        if let Ok(text) = (self.read_clipboard)() {
+            self.paste(&text);
+        } else {
+            self.output.push(clipboard::QUERY.to_owned());
+            self.capture = Some(Capture::Asked);
         }
     }
 
@@ -894,7 +892,7 @@ impl App {
         let kept = session.kept(&self.look(), usize::from(self.layout.transcript), self.scheme());
         let placed = match kept.and_then(|rows| rows.iter().find(|(spot, ..)| *spot == (at, row))) {
             Some((_, each, _)) => each.x,
-            None => session.chat.block_rows(block, &self.look()).rows.get(row).and_then(|each| each.x),
+            None => session.chat.block_rows(block, &self.look()).drawn.get(row).and_then(|each| each.x),
         };
         let start = placed.map_or(self.transcript_left(), |x| x as u16);
         Some(End { key: block.key, at, row, column: usize::from(x.saturating_sub(start)) })

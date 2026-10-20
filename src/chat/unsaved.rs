@@ -171,7 +171,7 @@ impl Chat {
 
     pub fn set_draft(&mut self, draft: &str) {
         if self.draft != draft {
-            self.draft = draft.to_owned();
+            draft.clone_into(&mut self.draft);
             self.unsaved.draft = true;
         }
     }
@@ -238,10 +238,7 @@ impl Chat {
                 Some((id, made_for, turn.id, Arc::clone(snapshot)))
             })
             .collect();
-        let (turns, removed) = match whole {
-            true => (Arc::clone(&self.turns), Vec::new()),
-            false => self.touched_turns(&unsaved),
-        };
+        let (turns, removed) = if whole { (Arc::clone(&self.turns), Vec::new()) } else { self.touched_turns(&unsaved) };
         let (state, draft) = (self.state.clone(), self.draft.clone());
         Commit { meta, state, whole, turns, removed, unsaved, records, draft, saved_before }
     }

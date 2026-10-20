@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use ashyo::chat::Chat;
+use ashyo::chat::{Chat, Patch};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::provider::openrouter;
 use ashyo::settings_patch;
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::json::map;
 
-pub fn config(rows: Value) -> Config {
+pub fn config(rows: &Value) -> Config {
     let mut config = Config::default();
     stage_context(&mut config, json!({"rows": rows, "trim_spaces": false}));
     config
@@ -25,8 +25,8 @@ pub fn stage_instruct(config: &mut Config, values: Value) {
 pub fn chat(config: &mut Config, provider: ProviderKey, system_prompt: Option<&str>) -> Chat {
     let mut chat = Chat::new(None);
     let patch = settings_patch!(
-        connection_provider: Some(Some(provider)),
-        system_prompt: system_prompt.map(|text| Some(text.to_owned())),
+        connection_provider: Patch::Set(provider),
+        system_prompt: system_prompt.map_or(Patch::Keep, |text| Patch::Set(text.to_owned())),
     );
     chat.update_settings(config, &patch).unwrap();
     chat

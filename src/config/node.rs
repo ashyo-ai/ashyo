@@ -112,23 +112,20 @@ pub(crate) fn load_fields<T: Node>(object: &Map<String, Value>, base: Option<&T>
     if base.is_none() && merged.contains_key(DISPLAY_NAME) && !object.contains_key(DISPLAY_NAME) {
         merged.insert(DISPLAY_NAME.to_owned(), merged["name"].clone());
     }
-    match serde_json::from_value::<T>(Value::Object(merged.clone())) {
-        Ok(node) => {
-            match base.is_none().then(|| T::REQUIRED.iter().find(|key| !object.contains_key(**key))).flatten() {
-                Some(key) => Err(Error::MissingKey { path: field_path(path, key) }),
-                None => node.check(path).map(|()| node),
+    if let Ok(node) = serde_json::from_value::<T>(Value::Object(merged.clone())) {
+        match base.is_none().then(|| T::REQUIRED.iter().find(|key| !object.contains_key(**key))).flatten() {
+            Some(key) => Err(Error::MissingKey { path: field_path(path, key) }),
+            None => node.check(path).map(|()| node),
+        }
+    } else {
+        for key in known.iter().filter(|key| object.contains_key(*key)) {
+            let mut probe = reference.clone();
+            probe.insert(key.clone(), merged[key].clone());
+            if serde_json::from_value::<T>(Value::Object(probe.clone())).is_err() {
+                return Err(invalid(field_path(path, key), field_refusal::<T>(probe, key)));
             }
         }
-        Err(_) => {
-            for key in known.iter().filter(|key| object.contains_key(*key)) {
-                let mut probe = reference.clone();
-                probe.insert(key.clone(), merged[key].clone());
-                if serde_json::from_value::<T>(Value::Object(probe.clone())).is_err() {
-                    return Err(invalid(field_path(path, key), field_refusal::<T>(probe, key)));
-                }
-            }
-            Err(invalid(path, Refusal::WrongType))
-        }
+        Err(invalid(path, Refusal::WrongType))
     }
 }
 

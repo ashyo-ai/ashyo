@@ -45,10 +45,9 @@ fn fate(effect: &TimedEffect, count: i64, length: Option<i64>) -> Fate {
     }
     match length {
         None if count >= effect.end => Fate::Gone,
-        None => Fate::Running,
         Some(0) => Fate::Gone,
         Some(_) if count >= effect.end => Fate::Ended,
-        Some(_) => Fate::Running,
+        _ => Fate::Running,
     }
 }
 

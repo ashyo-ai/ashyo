@@ -293,9 +293,10 @@ impl Window {
         while self.ends.len() < depth.min(count) {
             let index = count - 1 - self.ends.len();
             let content = transcript.content(index);
-            let line = match names {
-                true => format!("{}: {content}", transcript.message(index).participant),
-                false => content.into_owned(),
+            let line = if names {
+                format!("{}: {content}", transcript.message(index).participant)
+            } else {
+                content.into_owned()
             };
             let lines = &mut self.lines;
             if !self.ends.is_empty() {
@@ -328,9 +329,10 @@ fn locate(
     }
     let (haystack, key): (&str, Cow<str>) =
         if case_sensitive { (text, key.into()) } else { (folded, key.to_lowercase().into()) };
-    let at = match whole_words && key.split_whitespace().nth(1).is_none() {
-        true => standalone(haystack, &key),
-        false => haystack.find(key.as_ref()),
+    let at = if whole_words && key.split_whitespace().nth(1).is_none() {
+        standalone(haystack, &key)
+    } else {
+        haystack.find(key.as_ref())
     };
     Some((at?, !case_sensitive))
 }
@@ -382,22 +384,26 @@ struct Haystack<'a> {
 }
 
 impl Haystack<'_> {
-    fn find(&self, key: &str) -> Option<Option<FoundIn>> {
+    fn find(&self, key: &str) -> Option<(usize, bool)> {
         let expanded = self.macros.expand(key);
         let expanded = trim_whitespace(&expanded);
         if expanded.is_empty() {
             return None;
         }
         let mut regexes = self.regexes.borrow_mut();
-        let regex = match expanded.starts_with('/') {
-            true => regexes.entry(expanded.to_owned()).or_insert_with(|| parse_regex(expanded)).as_ref(),
-            false => None,
+        let regex = if expanded.starts_with('/') {
+            regexes.entry(expanded.to_owned()).or_insert_with(|| parse_regex(expanded)).as_ref()
+        } else {
+            None
         };
         let haystack = (self.text.as_ref(), self.folded.as_ref());
-        let (at, folded) = locate((expanded, regex), haystack, self.case_sensitive, self.whole_words)?;
+        locate((expanded, regex), haystack, self.case_sensitive, self.whole_words)
+    }
+
+    fn place(&self, (at, folded): (usize, bool)) -> Option<FoundIn> {
         let start = |&(_, text, folded_at): &(Part, usize, usize)| if folded { folded_at } else { text };
         let part = self.parts.iter().rev().find(|part| start(part) <= at).map(|&(part, ..)| part);
-        Some(match part {
+        match part {
             Some(Part::Field(source)) => Some(FoundIn::Field(source)),
             Some(Part::Entry(label)) => Some(FoundIn::Entry { entry: label.to_owned() }),
             None => {
@@ -405,7 +411,7 @@ impl Haystack<'_> {
                 let depth = (self.ends.partition_point(|line| end(line) <= at) + 1).min(self.ends.len());
                 (depth > self.base).then_some(FoundIn::Widened { depth })
             }
-        })
+        }
     }
 }
 
@@ -527,7 +533,8 @@ fn trigger(entry: &LoreEntry, decorators: &[&str], sticky: Option<i64>, matching
         return Some(Trigger::Sticky { remaining });
     }
     let haystack = matching.haystack(entry)?;
-    let (key, found_in) = keys(&entry.keys).find_map(|key| Some((key.to_owned(), haystack.find(key)?)))?;
+    let (key, at) = keys(&entry.keys).find_map(|key| Some((key.to_owned(), haystack.find(key)?)))?;
+    let found_in = haystack.place(at);
     let secondaries: Vec<&str> = keys(&entry.secondary_keys).collect();
     if !entry.selective || secondaries.is_empty() {
         return Some(Trigger::Matched { key, found_in });
@@ -535,7 +542,8 @@ fn trigger(entry: &LoreEntry, decorators: &[&str], sticky: Option<i64>, matching
     let mut found = secondaries.iter().map(|&secondary| (secondary, haystack.find(secondary)));
     match entry.selective_logic {
         SelectiveLogic::AndAny => {
-            let (secondary, secondary_found_in) = found.find_map(|(secondary, at)| Some((secondary, at?)))?;
+            let (secondary, at) = found.find_map(|(secondary, at)| Some((secondary, at?)))?;
+            let secondary_found_in = haystack.place(at);
             Some(Trigger::MatchedWith { key, secondary: secondary.to_owned(), found_in, secondary_found_in })
         }
         SelectiveLogic::NotAll => {
@@ -962,9 +970,10 @@ impl Outlets {
         for fired in activated.reversed(LorePosition::Outlet) {
             let entry = fired.entry();
             let name = entry.outlet_name.trim().to_owned();
-            let reason = match name.is_empty() {
-                true => SkipReason::NoOutletName,
-                false => SkipReason::OutletUnused { name: name.clone() },
+            let reason = if name.is_empty() {
+                SkipReason::NoOutletName
+            } else {
+                SkipReason::OutletUnused { name: name.clone() }
             };
             outlets.entries.push(SkippedEntry::of(fired.book, fired.index, reason));
             if name.is_empty() || fired.content.is_empty() {

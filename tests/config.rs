@@ -2,9 +2,9 @@ use std::fs;
 
 use ashyo::chat::Chat;
 use ashyo::config::{
-    ChatCompletionsPreset, ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind,
-    LoreEntry, LoreEntrySortBy, LorePosition, MessageTimingDisplay, Number, Persona, Protocol, ReadingFormat,
-    ReasoningDisplay, Refusal, ReplyAlert, StopSequence, builtin, join_keys, split_keys,
+    ChatCompletionsPreset, ChatCompletionsSamplers, ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting,
+    InstructTemplate, Kind, LoreEntry, LoreEntrySortBy, LorePosition, MessageTimingDisplay, Number, Persona, Protocol,
+    ReadingFormat, ReasoningDisplay, Refusal, ReplyAlert, StopSequence, builtin, join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
 use ashyo::view::appearance_fields;
@@ -13,15 +13,15 @@ use serde_json::{Map, Value, json};
 use crate::json::map;
 use crate::scratch;
 
-fn load(value: Value) -> Result<Config, Error> {
-    Config::from_value(&value)
+fn load(value: &Value) -> Result<Config, Error> {
+    Config::from_value(value)
 }
 
-fn round_trip(value: Value) -> Value {
+fn round_trip(value: &Value) -> Value {
     load(value).unwrap().to_value()
 }
 
-fn error_path(value: Value) -> (Error, String) {
+fn error_path(value: &Value) -> (Error, String) {
     let error = load(value).unwrap_err();
     let path = error.path().expect("a validation error").to_owned();
     (error, path)
@@ -30,7 +30,7 @@ fn error_path(value: Value) -> (Error, String) {
 macro_rules! refused {
     ($variant:ident: $($file:expr => $path:literal),+ $(,)?) => {
         for (file, expected) in [$(($file, $path)),+] {
-            let (error, path) = error_path(file);
+            let (error, path) = error_path(&file);
             assert!(matches!(error, Error::$variant { .. }), "{error}");
             assert_eq!(path, expected);
         }
@@ -43,7 +43,7 @@ fn keys(value: &Value) -> Vec<&str> {
 
 fn kobold_preset(extra: Value) -> Value {
     let mut preset = json!({"name": "Local", "provider": "koboldcpp", "protocol": "text_completions"});
-    preset.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    preset.as_object_mut().unwrap().extend(map(extra));
     preset
 }
 
@@ -59,8 +59,8 @@ fn loading_fills_in_the_defaults_and_never_writes_the_file() {
     assert_eq!(config, Config::default());
     assert!(!dir.exists(), "nothing written for a missing file");
     assert_eq!(config.to_value(), json!({"version": 0}));
-    assert_eq!(load(json!({"version": 0})).unwrap(), config);
-    assert_eq!(load(json!({})).unwrap(), config);
+    assert_eq!(load(&json!({"version": 0})).unwrap(), config);
+    assert_eq!(load(&json!({})).unwrap(), config);
     fs::create_dir_all(&dir).unwrap();
     let text = r#"{"backend": {"read_timeout": 60}}"#;
     fs::write(&path, text).unwrap();
@@ -81,7 +81,7 @@ fn the_ui_preferences_defaults() {
         "export_reasoning": false, "export_metadata": false, "export_swipes": false, "export_diagnostics": false
     });
     assert_eq!(json!(Config::default().ui), ui);
-    assert_eq!(load(json!({"ui": {}})).unwrap(), Config::default());
+    assert_eq!(load(&json!({"ui": {}})).unwrap(), Config::default());
 }
 
 #[test]
@@ -94,8 +94,8 @@ fn the_chat_defaults_default_to_a_new_chat_s_settings() {
     assert_eq!(defaults.selection(Kind::SystemPrompt), Some(builtin::DEFAULT_SYSTEM_PROMPT));
     assert_eq!(defaults.selection(Kind::Persona), Some(builtin::DEFAULT_PERSONA));
     assert_eq!(defaults.leaf, None);
-    assert_eq!(load(json!({"defaults": {}})).unwrap(), Config::default());
-    assert_eq!(load(json!({"defaults": {"connection": {"preset": null}}})).unwrap(), Config::default());
+    assert_eq!(load(&json!({"defaults": {}})).unwrap(), Config::default());
+    assert_eq!(load(&json!({"defaults": {"connection": {"preset": null}}})).unwrap(), Config::default());
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
     });
     let mut every = items.clone();
     every["defaults"] = defaults;
-    let config = load(every.clone()).unwrap();
+    let config = load(&every.clone()).unwrap();
     let state = &config.defaults;
     assert_eq!(state.selection(Kind::Connection), Some("Local"));
     assert_eq!(state.overrides(Kind::Connection).unwrap()["port"], json!(5002));
@@ -125,9 +125,9 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
     assert_eq!(state.selection(Kind::ContextTemplate), Some(builtin::DEFAULT_CONTEXT_TEMPLATE));
     assert_eq!(state.selection(Kind::Character), Some(builtin::DEFAULT_CHARACTER));
     assert_eq!(config.to_value(), every);
-    assert_eq!(load(config.to_value()).unwrap(), config);
+    assert_eq!(load(&config.to_value()).unwrap(), config);
 
-    let mut config = load(items.clone()).unwrap();
+    let mut config = load(&items.clone()).unwrap();
     config.defaults.select(Kind::Persona, Some("Ada".to_owned()));
     config.defaults.select(Kind::ContextTemplate, Some(builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned()));
     let mut expected = items;
@@ -146,7 +146,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
         "show_context_marker": false, "show_message_duration": true, "show_message_indices": false,
         "show_message_timestamps": false, "show_message_token_count": true
     }});
-    let config = load(every.clone()).unwrap();
+    let config = load(&every.clone()).unwrap();
     assert_eq!(config.ui.chat_sort_by, ChatSortBy::FileSize);
     assert_eq!(config.ui.lore_entry_sort_by, LoreEntrySortBy::InsertionOrder);
     assert_eq!(config.ui.color_scheme, ColorScheme::VioletMist);
@@ -162,7 +162,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     config.ui.reasoning_display = ReasoningDisplay::AlwaysCollapsed;
     assert_eq!(config.to_value(), json!({"version": 0, "ui": {"show_message_token_count": true}}));
     assert_eq!(
-        round_trip(json!({"ui": {"color_scheme": "ashyo_dark", "render_markdown": true}})),
+        round_trip(&json!({"ui": {"color_scheme": "ashyo_dark", "render_markdown": true}})),
         json!({"version": 0})
     );
 }
@@ -193,14 +193,14 @@ fn a_customized_built_in_is_its_name_plus_changed_fields() {
             "instruct_templates": [{"name": "ChatML", "user_prefix": "<|user|>"}]
         })
     );
-    let loaded = load(saved.clone()).unwrap();
+    let loaded = load(&saved.clone()).unwrap();
     assert_eq!(loaded, config);
     assert_eq!(loaded.to_value(), saved);
 }
 
 #[test]
 fn a_value_set_back_to_its_default_disappears() {
-    let mut config = load(json!({
+    let mut config = load(&json!({
         "backend": {"connect_timeout": 10}, "instruct_templates": [{"name": "ChatML", "stop_sequence": "</s>"}]
     }))
     .unwrap();
@@ -212,7 +212,7 @@ fn a_value_set_back_to_its_default_disappears() {
         "sampler_presets": {"text_completions": [{"name": "tc", "temperature": 1, "top_p": 0.95}]}
     });
     assert_eq!(
-        round_trip(equal_to_default),
+        round_trip(&equal_to_default),
         json!({"version": 0, "sampler_presets": {"text_completions": [{"name": "tc"}]}})
     );
 }
@@ -223,7 +223,7 @@ fn empty_vectors_singletons_and_untouched_built_ins_are_omitted() {
     config
         .sampler_presets
         .chat_completions
-        .push(ChatCompletionsPreset { name: "cc".to_owned(), samplers: Default::default() });
+        .push(ChatCompletionsPreset { name: "cc".to_owned(), samplers: ChatCompletionsSamplers::default() });
     config.sampler_globals.banned_tokens = vec!["x".to_owned()];
     assert_eq!(
         config.to_value(),
@@ -250,26 +250,27 @@ fn rows_are_written_whole_when_they_differ() {
             {"section": "lore_late", "enabled": false}
         ]}])
     );
-    assert_eq!(load(config.to_value()).unwrap(), config);
+    assert_eq!(load(&config.to_value()).unwrap(), config);
 }
 
 #[test]
 fn plain_string_greetings_load_and_save_as_enabled_greetings() {
     let greetings = json!(["Hi.", {"text": "Back?", "enabled": false}]);
-    let config = load(json!({"characters": [{"name": "Nyx", "description": "Cat.", "greetings": greetings}]})).unwrap();
+    let config =
+        load(&json!({"characters": [{"name": "Nyx", "description": "Cat.", "greetings": greetings}]})).unwrap();
     let nyx = config.characters.iter().find(|character| character.name == "Nyx").unwrap();
     let greeting = |text: &str, enabled| Greeting { text: text.to_owned(), enabled };
     assert_eq!(nyx.greetings, [greeting("Hi.", true), greeting("Back?", false)]);
     let saved = config.to_value();
     let nyx = saved["characters"].as_array().unwrap().iter().find(|character| character["name"] == "Nyx").unwrap();
     assert_eq!(nyx["greetings"], json!([{"text": "Hi.", "enabled": true}, {"text": "Back?", "enabled": false}]));
-    assert_eq!(load(saved).unwrap(), config);
+    assert_eq!(load(&saved).unwrap(), config);
 }
 
 #[test]
 fn absent_scalars_take_defaults_and_built_ins_are_seeded() {
     let config =
-        load(json!({"backend": {"read_timeout": 5}, "personas": [{"name": "Ada", "description": "Me."}]})).unwrap();
+        load(&json!({"backend": {"read_timeout": 5}, "personas": [{"name": "Ada", "description": "Me."}]})).unwrap();
     assert_eq!(config.backend.connect_timeout, 30);
     assert_eq!(config.personas.len(), 2);
     assert!(config.personas.iter().any(|p| p.name == "User"));
@@ -278,10 +279,10 @@ fn absent_scalars_take_defaults_and_built_ins_are_seeded() {
 
 #[test]
 fn a_partial_built_in_fills_in_from_its_shipped_values() {
-    let mut config = load(json!({"instruct_templates": [{"name": "ChatML"}]})).unwrap();
+    let mut config = load(&json!({"instruct_templates": [{"name": "ChatML"}]})).unwrap();
     let shipped = builtin::instruct_templates().into_iter().find(|t| t.name == "ChatML").unwrap();
     assert_eq!(chatml(&mut config), &shipped);
-    let config = load(json!({"personas": [{"name": "User"}]})).unwrap();
+    let config = load(&json!({"personas": [{"name": "User"}]})).unwrap();
     assert_eq!(config.personas, builtin::personas());
 }
 
@@ -308,7 +309,7 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
             "story_string_prefix": "<|im_start|>system", "story_string_suffix": "<|im_end|>\n"
         }])
     );
-    let loaded = load(saved).unwrap();
+    let loaded = load(&saved).unwrap();
     let copy = loaded.instruct_templates.iter().find(|t| t.name == "My ChatML").unwrap();
     assert_eq!(copy.stop_sequence, Some(StopSequence::Text("<|im_end|>".to_owned())));
     config.connection_presets.push(ConnectionPreset {
@@ -326,7 +327,7 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
 
 #[test]
 fn a_display_name_reads_as_the_library_name_until_one_is_set_apart() {
-    let config = load(json!({
+    let config = load(&json!({
         "personas": [{"name": "Ada", "description": ""}],
         "characters": [
             {"name": "Ivy", "description": "", "personality": "Shy.", "scenario": "Tea."},
@@ -341,7 +342,7 @@ fn a_display_name_reads_as_the_library_name_until_one_is_set_apart() {
     let saved = config.to_value();
     assert_eq!(saved["characters"][1], json!({"name": "Nyx", "display_name": "Night", "description": ""}));
     assert_eq!(keys(&saved["characters"][0]), ["name", "description", "personality", "scenario"], "the rest in order");
-    let (error, path) = error_path(json!({"personas": [{"name": "Ada", "display_name": " ", "description": ""}]}));
+    let (error, path) = error_path(&json!({"personas": [{"name": "Ada", "display_name": " ", "description": ""}]}));
     assert!(matches!(error, Error::InvalidValue { reason: Refusal::Required, .. }), "{error:?}");
     assert_eq!(path, "config.personas[0].display_name");
 }
@@ -368,7 +369,7 @@ fn the_display_name_follows_the_library_name_while_the_two_match() {
 #[test]
 fn named_vectors_sort_case_insensitively_at_load() {
     let persona = |name: &str| json!({"name": name, "description": ""});
-    let config = load(json!({"personas": [
+    let config = load(&json!({"personas": [
         persona("bob"),
         persona("Alice"),
         persona("carol"),
@@ -418,7 +419,7 @@ fn unknown_keys_are_errors_at_every_level() {
 }
 #[test]
 fn connection_presets_persist_only_their_provider_fields() {
-    let mut config = load(json!({"connection_presets": [
+    let mut config = load(&json!({"connection_presets": [
         kobold_preset(json!({"port": 5001})),
         {
             "name": "Router",
@@ -450,7 +451,7 @@ fn connection_presets_persist_only_their_provider_fields() {
 
 #[test]
 fn numbers_keep_their_types() {
-    let config = load(json!({"sampler_presets": {"text_completions": [
+    let config = load(&json!({"sampler_presets": {"text_completions": [
         {"name": "tc", "temperature": 1, "dry_multiplier": 2.0}
     ]}}))
     .unwrap();
@@ -459,7 +460,7 @@ fn numbers_keep_their_types() {
     assert_eq!(samplers.dry_multiplier, 2.0);
     let saved = config.to_value();
     assert_eq!(saved["sampler_presets"]["text_completions"][0]["dry_multiplier"], json!(2));
-    let (_, path) = error_path(json!({"backend": {"read_timeout": 60.0}}));
+    let (_, path) = error_path(&json!({"backend": {"read_timeout": 60.0}}));
     assert_eq!(path, "config.backend.read_timeout");
 }
 
@@ -499,22 +500,22 @@ fn the_backend_timeouts_refuse_a_value_under_their_minimum() {
         (json!({"backend": {"connect_timeout": 0}}), "config.backend.connect_timeout", under(1)),
         (json!({"backend": {"read_timeout": 0}}), "config.backend.read_timeout", under(1)),
     ] {
-        let (error, path) = error_path(file);
+        let (error, path) = error_path(&file);
         assert_eq!(path, expected);
         assert!(matches!(error, Error::InvalidValue { reason, .. } if reason == refusal), "{path}");
     }
-    let config = load(json!({"backend": {"connect_timeout": 1, "read_timeout": 1}})).unwrap();
+    let config = load(&json!({"backend": {"connect_timeout": 1, "read_timeout": 1}})).unwrap();
     assert_eq!((config.backend.connect_timeout, config.backend.read_timeout), (1, 1));
 }
 
 #[test]
 fn version_other_than_zero_is_invalid() {
     for version in [json!(11), json!(1), json!("0"), json!(null)] {
-        let (error, path) = error_path(json!({"version": version}));
+        let (error, path) = error_path(&json!({"version": version}));
         assert!(matches!(error, Error::InvalidValue { .. }));
         assert_eq!(path, "config.version");
     }
-    assert_eq!(load(json!({})).unwrap().version, 0);
+    assert_eq!(load(&json!({})).unwrap().version, 0);
     assert_eq!(Config::default().to_value()["version"], 0);
 }
 
@@ -537,7 +538,7 @@ fn duplicate_names_within_a_vector_are_errors() {
             => "config.instruct_templates[1].name",
     }
     let ok = json!({"system_prompts": [{"name": "Same"}], "personas": [{"name": "Same", "description": ""}]});
-    assert!(load(ok).is_ok());
+    assert!(load(&ok).is_ok());
 }
 #[test]
 fn connection_preset_keys_outside_the_provider_field_set_are_errors() {
@@ -554,7 +555,7 @@ fn parse_errors_and_non_object_roots_are_reported() {
     let path = scratch::made("parse").join("ashyo.json");
     fs::write(&path, "{").unwrap();
     assert!(matches!(Config::load(&path), Err(Error::Parse(_))));
-    assert_eq!(error_path(json!([])).1, "config");
+    assert_eq!(error_path(&json!([])).1, "config");
 }
 
 #[test]
@@ -567,8 +568,8 @@ fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
     let defaults = json!({"lore": {"books": ["World"]}});
     let value =
         json!({"version": 0, "personas": [ada], "characters": [nyx], "lore_books": books, "defaults": defaults});
-    assert_eq!(round_trip(value.clone()), value);
-    let config = load(value).unwrap();
+    assert_eq!(round_trip(&value), value);
+    let config = load(&value).unwrap();
     let world = config.lore_book("World").unwrap();
     assert_eq!((world.entries[1].insertion_order, world.entries[1].enabled), (100, true));
     assert_eq!(config.defaults.lore.books, ["World"]);
@@ -584,7 +585,7 @@ fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
             "config.defaults.lore.books[1]",
         ),
     ] {
-        let (error, path) = error_path(value);
+        let (error, path) = error_path(&value);
         assert!(matches!(error, Error::InvalidValue { reason: Refusal::WrongType, .. }));
         assert_eq!(path, at, "a list naming a missing book is refused");
     }
@@ -593,16 +594,16 @@ fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
 #[test]
 fn every_entry_of_a_book_holds_a_uid_of_its_own_and_a_new_one_takes_the_book_s_next() {
     let book = |entries: Value| json!({"lore_books": [{"name": "World", "entries": entries}]});
-    let (error, path) = error_path(book(json!([{"uid": 0}, {"content": "No uid."}])));
+    let (error, path) = error_path(&book(json!([{"uid": 0}, {"content": "No uid."}])));
     assert!(matches!(error, Error::MissingKey { .. }));
     assert_eq!(path, "config.lore_books[0].entries[1].uid", "the loader requires one");
-    let (error, path) = error_path(book(json!([{"uid": 4}, {"uid": 2}, {"uid": 4}])));
+    let (error, path) = error_path(&book(json!([{"uid": 4}, {"uid": 2}, {"uid": 4}])));
     assert!(matches!(error, Error::DuplicateUid { uid: 4, .. }));
     assert_eq!(path, "config.lore_books[0].entries[2].uid", "and refuses a repeat");
     let highest = json!({"lore_books": [{"name": "World", "next_uid": 1, "entries": [{"uid": 2_147_483_646i64}]}]});
     let raised = "a mark below an entry's uid is raised past it, the highest uid leaving it room";
-    assert_eq!(load(highest).unwrap().lore_book("World").unwrap().next_uid, 2_147_483_647, "{raised}");
-    let (error, path) = error_path(json!({"lore_books": [{"name": "World", "next_uid": 2_147_483_648i64}]}));
+    assert_eq!(load(&highest).unwrap().lore_book("World").unwrap().next_uid, 2_147_483_647, "{raised}");
+    let (error, path) = error_path(&json!({"lore_books": [{"name": "World", "next_uid": 2_147_483_648i64}]}));
     assert!(matches!(error, Error::InvalidValue { .. }));
     assert_eq!(path, "config.lore_books[0].next_uid", "a mark past the bound is refused, so numbering never overflows");
     let mut config = Config::default();
@@ -662,7 +663,7 @@ fn a_chat_cannot_override_its_character_s_or_persona_s_books() {
         assert_eq!(error.to_string(), "Cannot override config key \"lore_books\".");
         let defaults = json!({slot: {"overrides": {"lore_books": ["World"]}}});
         let value = json!({"lore_books": [{"name": "World"}], "defaults": defaults});
-        let (_, path) = error_path(value);
+        let (_, path) = error_path(&value);
         assert_eq!(path, format!("config.defaults.{slot}.overrides.lore_books"));
     }
 }
@@ -676,7 +677,7 @@ fn a_regex_script_starts_inert_and_a_character_lists_scripts_that_exist_followin
     let error = config.create_item(Kind::RegexScript, None, "Bad", &map(json!({"pattern": "/[/g"}))).unwrap_err();
     assert!(error.is_refusal() && error.to_string().starts_with("Not a valid pattern: "), "{error}");
     assert!(!error.to_string().ends_with(".."), "{error}");
-    let (_, path) = error_path(json!({"regex_scripts": [{"name": "Bad", "pattern": "["}]}));
+    let (_, path) = error_path(&json!({"regex_scripts": [{"name": "Bad", "pattern": "["}]}));
     assert_eq!(path, "config.regex_scripts[0].pattern");
     config.create_item(Kind::RegexScript, None, "Trim", &Map::new()).unwrap();
     let error =
@@ -685,8 +686,8 @@ fn a_regex_script_starts_inert_and_a_character_lists_scripts_that_exist_followin
     config.update_item(Kind::Character, "Assistant", &map(json!({"regex_scripts": ["Trim", "Hide"]}))).unwrap();
     let value = config.to_value();
     assert_eq!(value["characters"][0]["regex_scripts"], json!(["Trim", "Hide"]));
-    assert_eq!(load(value).unwrap(), config, "the scripts and the list load back");
-    let (_, path) = error_path(json!({"characters": [{"name": "Nyx", "description": "", "regex_scripts": ["Hide"]}]}));
+    assert_eq!(load(&value).unwrap(), config, "the scripts and the list load back");
+    let (_, path) = error_path(&json!({"characters": [{"name": "Nyx", "description": "", "regex_scripts": ["Hide"]}]}));
     assert_eq!(path, "config.characters[0].regex_scripts[0]", "a list naming a missing script is refused");
     config.rename_item(Kind::RegexScript, "Hide", "Veil").unwrap();
     assert_eq!(config.characters[0].regex_scripts, ["Trim", "Veil"], "in place");

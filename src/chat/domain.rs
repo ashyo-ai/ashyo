@@ -123,6 +123,7 @@ impl Chat {
         }
     }
 
+    #[must_use]
     pub fn without_turns(&self) -> Chat {
         let (id, name, state) = (self.id.clone(), self.name.clone(), self.state.clone());
         Chat { id, name, state, opening: self.opening, ..Chat::new(None) }
@@ -668,49 +669,43 @@ impl Chat {
     fn shield(&mut self, link: usize, join: &Join, position: usize, source: usize) -> Result<()> {
         let stretch = self.turns[link].shares.ok_or(Error::TurnNotFound)?;
         let (id, parent) = (self.turns[link].id, self.turns[link].parent);
-        let upper = match position > join.first {
-            true => {
-                let named = self.name(position - 1)?;
-                Some(Turn::link(stretch.first, self.turns[named].id, parent))
-            }
-            false => None,
+        let upper = if position > join.first {
+            let named = self.name(position - 1)?;
+            Some(Turn::link(stretch.first, self.turns[named].id, parent))
+        } else {
+            None
         };
-        let lower = match position < join.end {
-            true => Some(self.turns[self.turn_at(position + 1)?].id),
-            false => join.below,
-        };
+        let lower = if position < join.end { Some(self.turns[self.turn_at(position + 1)?].id) } else { join.below };
         let above = upper.as_ref().map(|upper| upper.id).or(parent);
         if let Some(upper) = upper {
             let end = position - 1;
             self.joins.0.insert(upper.id, Join { first: join.first, end, below: None });
             self.push_turn(upper);
         }
-        match lower {
-            Some(first) => {
-                let held = self.turns[source].id;
-                let starting = self.starting_through(source, link);
-                let mut copy = self.copy_turn(Turn::clone(&self.turns[source]));
-                (copy.parent, copy.copy_of) = (above, Some(held));
-                let copy_id = copy.id;
-                self.push_turn(copy);
-                let turn = self.turn_mut(link);
-                turn.shares = Some(Stretch { first, last: stretch.last });
-                turn.parent = Some(copy_id);
-                self.relink(link);
-                self.start_at(starting, held, copy_id);
-                self.unsaved.change(id);
-                match position < join.end {
-                    true => self.joins.0.insert(id, Join { first: position + 1, ..join.clone() }),
-                    false => self.joins.0.remove(&id),
-                };
-                self.reshape();
-            }
-            None => {
-                self.turn_mut(link).parent = above;
-                self.relink(link);
+        if let Some(first) = lower {
+            let held = self.turns[source].id;
+            let starting = self.starting_through(source, link);
+            let mut copy = self.copy_turn(Turn::clone(&self.turns[source]));
+            (copy.parent, copy.copy_of) = (above, Some(held));
+            let copy_id = copy.id;
+            self.push_turn(copy);
+            let turn = self.turn_mut(link);
+            turn.shares = Some(Stretch { first, last: stretch.last });
+            turn.parent = Some(copy_id);
+            self.relink(link);
+            self.start_at(starting, held, copy_id);
+            self.unsaved.change(id);
+            if position < join.end {
+                self.joins.0.insert(id, Join { first: position + 1, ..join.clone() });
+            } else {
                 self.joins.0.remove(&id);
-                self.convert(link, source);
             }
+            self.reshape();
+        } else {
+            self.turn_mut(link).parent = above;
+            self.relink(link);
+            self.joins.0.remove(&id);
+            self.convert(link, source);
         }
         Ok(())
     }
@@ -723,9 +718,10 @@ impl Chat {
             return Err(Error::StillLoading);
         }
         let index = self.turn_at(position)?;
-        match self.starting_from(index).into_iter().any(|link| self.reaches_through(link, index, None).is_none()) {
-            true => Err(Error::StillLoading),
-            false => Ok(()),
+        if self.starting_from(index).into_iter().any(|link| self.reaches_through(link, index, None).is_none()) {
+            Err(Error::StillLoading)
+        } else {
+            Ok(())
         }
     }
 
@@ -1039,9 +1035,10 @@ impl Chat {
             .map(|index| {
                 let turn = &self.turns[index];
                 let above = parent.replace(turn.id);
-                match turn.parent == above {
-                    true => Arc::clone(turn),
-                    false => Arc::new(Turn { parent: above, ..Turn::clone(turn) }),
+                if turn.parent == above {
+                    Arc::clone(turn)
+                } else {
+                    Arc::new(Turn { parent: above, ..Turn::clone(turn) })
                 }
             })
             .collect();
@@ -1083,10 +1080,7 @@ impl Chat {
     }
 
     pub fn check_swipe_room(&self, turn_id: Uuid) -> Result<()> {
-        match self.find_turn(self.follow(turn_id))?.has_room() {
-            true => Ok(()),
-            false => Err(Error::SwipesFull),
-        }
+        if self.find_turn(self.follow(turn_id))?.has_room() { Ok(()) } else { Err(Error::SwipesFull) }
     }
 
     pub fn append_message(&mut self, turn_id: Uuid, message: Message) -> Result<()> {
@@ -1466,19 +1460,16 @@ mod tests {
             }
             let shown: Vec<&str> = read.path().iter().map(|turn| turn.alternates[0].content.as_str()).collect();
             assert_eq!((shown, read.turns.len()), (vec!["Nyx says hi."], 2), "{what}: replaced at once");
-            match ending {
-                "landed" => {
-                    while reader.branches(1).unwrap() {}
-                    read.finish_load(reader).unwrap();
-                    check(&read, "landed with its turns placed");
-                    assert_eq!(read.find_turn(greeting).is_ok(), hung, "{what}: kept only as a branch");
+            if ending == "landed" {
+                while reader.branches(1).unwrap() {}
+                read.finish_load(reader).unwrap();
+                check(&read, "landed with its turns placed");
+                assert_eq!(read.find_turn(greeting).is_ok(), hung, "{what}: kept only as a branch");
+            } else {
+                if let Some(unloaded) = read.unloaded.as_mut() {
+                    unloaded.failed = ending == "failed";
                 }
-                _ => {
-                    if let Some(unloaded) = read.unloaded.as_mut() {
-                        unloaded.failed = ending == "failed";
-                    }
-                    read.close_load();
-                }
+                read.close_load();
             }
             let kept = hung || ending == "failed";
             let taken = read.take_commit(&store);

@@ -218,9 +218,10 @@ fn a_delete_refuses_while_the_chat_saves() {
     for closed in [true, false] {
         {
             let mut shared = runtime.lock();
-            match closed {
-                true => drop(shared.closed.insert(id.clone(), Chat::new(None))),
-                false => shared.writing.push(id.clone()),
+            if closed {
+                shared.closed.insert(id.clone(), Chat::new(None));
+            } else {
+                shared.writing.push(id.clone());
             }
         }
         assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatSaving)), "closed {closed}");

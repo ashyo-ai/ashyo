@@ -49,7 +49,7 @@ impl Endpoints {
             let key = (host.to_owned(), port, *id);
             thread::Builder::new()
                 .name(format!("ashyo-endpoint {}", endpoint.label()))
-                .spawn(move || supervise(state, key, received))
+                .spawn(move || supervise(&state, key, &received))
                 .expect("the OS starts a thread");
             Entry { id: *id, endpoint, orders }
         })
@@ -65,7 +65,7 @@ impl Endpoints {
     }
 }
 
-fn supervise(state: Weak<State>, (host, port, id): (String, u16, u64), orders: Receiver<u64>) {
+fn supervise(state: &Weak<State>, (host, port, id): (String, u16, u64), orders: &Receiver<u64>) {
     while let Ok(token) = orders.recv() {
         let verdict = transport::run_probe(&host, port);
         let Some(state) = state.upgrade() else {

@@ -43,7 +43,7 @@ impl Runtime {
 
     pub fn rename_account(&self, provider: ProviderKey, from: &str, to: &str) -> Result<String> {
         let referent = Referent::Account(provider, from.to_owned());
-        self.propagate(referent, Op::Rename(to.to_owned()), |_, _| Ok(()))
+        self.propagate(&referent, Op::Rename(to.to_owned()), |_, _| Ok(()))
     }
 
     pub fn remove_account(&self, provider: ProviderKey, name: &str) -> Result<()> {
@@ -63,7 +63,7 @@ impl Runtime {
             self.spawn_worker("revoke", revoke, |_, _| {});
         }
         let referent = Referent::Account(provider, name.to_owned());
-        self.propagate(referent, Op::Delete, |_, _| Ok(())).map(drop)
+        self.propagate(&referent, Op::Delete, |_, _| Ok(())).map(drop)
     }
 
     pub fn api_key(&self, provider: ProviderKey, account: &str) -> Result<Option<String>> {

@@ -110,7 +110,7 @@ impl Rendered {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rows {
-    pub rows: Vec<Row>,
+    pub drawn: Vec<Row>,
     pub texts: Vec<String>,
     pub fences: Vec<Vec<Fenced>>,
     pub cursor: Option<usize>,
@@ -119,14 +119,14 @@ pub struct Rows {
 
 impl Rows {
     fn push(&mut self, line: Line<'static>) {
-        self.rows.push(Row { line, source: None, marked: false, content: None, x: None });
+        self.drawn.push(Row { line, source: None, marked: false, content: None, x: None });
     }
 
     fn text(&mut self, text: String, indent: usize, width: usize, style: Style) {
         let index = self.texts.len();
         for range in wrap_ranges(&text, width.saturating_sub(indent)) {
             let shown = format!("{}{}", " ".repeat(indent), &text[range.clone()]);
-            self.rows.push(Row {
+            self.drawn.push(Row {
                 line: Line::styled(shown, style),
                 source: Some(Source { text: index, range, indent, rendered: None }),
                 marked: false,
@@ -144,7 +144,7 @@ impl Rows {
             return;
         }
         let index = self.texts.len();
-        self.rows.extend(wrapped.rows.iter().cloned().map(|mut row| {
+        self.drawn.extend(wrapped.rows.iter().cloned().map(|mut row| {
             if let Some(source) = &mut row.source {
                 source.text = index;
             }
@@ -160,7 +160,7 @@ impl Rows {
         let at = editor.cursor_row(columns);
         for (row, range) in editor.layout(columns).into_iter().enumerate() {
             if row == at {
-                self.cursor = Some(self.rows.len());
+                self.cursor = Some(self.drawn.len());
             }
             let mut line = editor.row(range, cursor);
             line.spans.insert(0, Span::raw(" ".repeat(indent)));
@@ -956,7 +956,6 @@ impl Held {
         match kept.map(|searched| &searched.folded) {
             Some(Folded::Lines(text, starts)) => return lines_holding(text, starts, needle),
             Some(Folded::Source(source)) if !source.contains(bare) => return Vec::new(),
-            Some(Folded::Source(_)) => {}
             None if unmarked(said.text) => {
                 let source = stripped(&folded(said.text));
                 if !source.contains(bare) {
@@ -964,7 +963,7 @@ impl Held {
                     return Vec::new();
                 }
             }
-            None => {}
+            _ => {}
         }
         let (text, starts) = self.fold_lines(said, flags);
         let lines = lines_holding(&text, &starts, needle);
@@ -1130,6 +1129,7 @@ impl Edit {
 }
 
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools)]
 pub struct Chat {
     pub id: String,
     pub name: Option<String>,
@@ -1558,12 +1558,11 @@ impl Chat {
     }
 
     pub fn put(&mut self, turn: TurnView) -> HashMap<Uuid, Uuid> {
-        let renamed = match turn.was.filter(|&was| was != turn.id && self.place(was).is_some()) {
-            Some(was) => self.put_copy(was, turn),
-            None => {
-                self.put_view(turn);
-                HashMap::new()
-            }
+        let renamed = if let Some(was) = turn.was.filter(|&was| was != turn.id && self.place(was).is_some()) {
+            self.put_copy(was, turn)
+        } else {
+            self.put_view(turn);
+            HashMap::new()
         };
         self.reclass();
         renamed
@@ -1770,7 +1769,7 @@ impl Chat {
         let place = |id: Uuid| self.place(renamed.get(&id).copied().unwrap_or(id));
         match (anchor.map(place), mark.map(place)) {
             (anchor @ (Some(Some(_)) | None), Some(Some(at))) => {
-                (self.anchor, self.mark) = (anchor.flatten(), Some(at))
+                (self.anchor, self.mark) = (anchor.flatten(), Some(at));
             }
             (_, Some(None)) | (Some(None), _) => (self.anchor, self.mark) = (None, first),
             _ => {}
@@ -2116,12 +2115,11 @@ impl Chat {
         let lost = lost.or_else(|| within(old?));
         match (old, lost) {
             (_, Some(start)) if found.is_some_and(|found| found >= start) => found,
-            (_, Some(_)) => self.last_reasoning(),
             (None, None) => found,
             (Some(at), None) if at >= self.turns.len() => self.last_reasoning(),
             (Some(at), None) if self.reasoned(at) => found.max(Some(at)),
             (Some(at), None) if found.is_some_and(|found| found > at) => found,
-            (Some(_), None) => self.last_reasoning(),
+            _ => self.last_reasoning(),
         }
     }
 
@@ -2511,7 +2509,7 @@ impl Chat {
         format!("#{highest} ").len()
     }
 
-    fn index(&self, ui: &Ui, number: usize, column: usize) -> Option<Span<'static>> {
+    fn index(ui: &Ui, number: usize, column: usize) -> Option<Span<'static>> {
         let width = column.saturating_sub(1);
         ui.show_message_indices.then(|| Span::styled(format!("{:>width$} ", format!("#{number}")), fg(P.muted)))
     }
@@ -2529,7 +2527,7 @@ impl Chat {
             Key::Empty => fixed(1),
             _ => {
                 let rows = self.built(block, look, Rows { counted: Some(0), ..Rows::default() });
-                (rows.rows.len() + rows.counted.unwrap_or(0), None)
+                (rows.drawn.len() + rows.counted.unwrap_or(0), None)
             }
         }
     }
@@ -2541,7 +2539,7 @@ impl Chat {
     pub fn rendered_line(&self, block: &Block, line: usize) -> Option<String> {
         let bodies = self.bodies.borrow();
         let rendering = bodies.get(&self.message_id(block)?)?.slots[0].as_ref()?.rendering.as_ref()?;
-        rendering.line(line).map(|line| line.text())
+        rendering.line(line).map(markdown::Line::text)
     }
 
     fn block_turn(&self, block: &Block) -> Option<&TurnView> {
@@ -2581,14 +2579,14 @@ impl Chat {
                 if self.divides(turn.id, look.ui) {
                     divide(&mut rows, look.width);
                 }
-                let top = rows.rows.len();
+                let top = rows.drawn.len();
                 let swiping = self.swiping(turn.id);
                 let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
                 let card = Card { turn: shown, number: block.number, swiping, look, last: block.last, column };
                 self.card(&mut rows, &card);
                 let at = self.place(turn.id);
                 if self.selection().zip(at).is_some_and(|((first, last), at)| (first..=last).contains(&at)) {
-                    for row in &mut rows.rows[top..] {
+                    for row in &mut rows.drawn[top..] {
                         row.marked = true;
                     }
                 }
@@ -2596,7 +2594,7 @@ impl Chat {
             }
         }
         if matches!(block.key, Key::Note(_) | Key::Empty) {
-            for row in &mut rows.rows {
+            for row in &mut rows.drawn {
                 row.x = look.page.map(|page| page.x);
             }
         }
@@ -2609,7 +2607,7 @@ impl Chat {
             return self.card(rows, &card);
         }
         let mut header = Vec::new();
-        header.extend(self.index(look.ui, block.number, column));
+        header.extend(Self::index(look.ui, block.number, column));
         header.push(match live.generate {
             Generate::Sysgen(_) => Span::styled(SYSTEM_NAME, bold(P.system)),
             _ => Span::styled(self.character.clone(), bold(P.assistant)),
@@ -2720,7 +2718,7 @@ impl Chat {
         };
         let mut header = Vec::new();
         let apart = |header: &Vec<Span<'static>>| if header.is_empty() { "" } else { " · " };
-        header.extend(self.index(ui, number, column));
+        header.extend(Self::index(ui, number, column));
         if !message.participant.is_empty() {
             header.push(Span::styled(message.participant.to_string(), role_style));
         }
@@ -2806,12 +2804,11 @@ impl Chat {
         if let Some(edit) = editing_reasoning {
             rows.field(edit, edit.indent(column), width, focused);
         }
-        match edit.filter(|edit| !edit.reasoning) {
-            Some(edit) => rows.field(edit, edit.indent(column), width, focused),
-            None => {
-                let said = Said { which: (id, false), text: &content, streaming, base: Style::new() };
-                self.body(rows, said, shape, flags);
-            }
+        if let Some(edit) = edit.filter(|edit| !edit.reasoning) {
+            rows.field(edit, edit.indent(column), width, focused);
+        } else {
+            let said = Said { which: (id, false), text: &content, streaming, base: Style::new() };
+            self.body(rows, said, shape, flags);
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
             let (active, count) = match swiping {
@@ -2867,12 +2864,14 @@ fn timing_lines(queued: Timestamp, timing: Timing, tokens: Option<u64>) -> Vec<S
         format!("Thinking time: {}", format::seconds(positive(timing.reasoning_duration))),
     ];
     if let (Some(tokens), Some(seconds)) = (tokens, measured(timing)) {
+        #[expect(clippy::cast_precision_loss)]
         let rate = format::fixed(tokens as f64 / seconds, 1);
         lines.push(format!("Token rate: {rate} t/s"));
     }
     lines
 }
 
+#[derive(Clone, Copy)]
 struct Said<'a> {
     which: Which,
     text: &'a str,

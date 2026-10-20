@@ -9,6 +9,7 @@ const MAX_BAR_CELLS: usize = 24;
 
 const RIGHT_GAP: usize = 2;
 
+#[expect(clippy::cast_precision_loss)]
 pub fn count(tokens: i64) -> String {
     if tokens < 1000 {
         return tokens.to_string();
@@ -27,6 +28,12 @@ fn aligned(tokens: i64) -> String {
     format!("{count:>6}")
 }
 
+#[expect(clippy::cast_precision_loss)]
+pub fn percent_of(part: i64, whole: i64) -> f64 {
+    if whole > 0 { part as f64 * 100.0 / whole as f64 } else { 0.0 }
+}
+
+#[expect(clippy::cast_precision_loss)]
 pub fn bar(percent: f64, cells: usize) -> Vec<Span<'static>> {
     let fill = percent.clamp(0.0, 100.0) / 100.0 * cells as f64;
     let full = fill as usize;
@@ -74,7 +81,7 @@ pub fn line(chat: Option<&Chat>, columns: usize) -> Line<'static> {
         if let Some((used, size)) =
             status.usage.and_then(|usage| usage.used.zip(usage.size)).filter(|&(_, size)| size > 0)
         {
-            let percent = used.max(0) as f64 * 100.0 / size as f64;
+            let percent = percent_of(used.max(0), size);
             right = Some((percent, format!(" {} / {} ({}%)", aligned(used), count(size), percent.floor() as i64)));
         }
     }

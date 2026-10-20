@@ -1,4 +1,4 @@
-use ashyo::chat::{self, Bundle, Message, ModelReply, Role, Spot, Timing, Tokens, Turn};
+use ashyo::chat::{self, Bundle, Message, ModelReply, Patch, Role, Spot, Timing, Tokens, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::provider::{CredentialState, koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
@@ -47,7 +47,7 @@ fn config_value() -> Value {
 
 fn chat(runtime: &Runtime, preset: &str) -> String {
     let id = runtime.create_chat(None, false);
-    let patch = settings_patch!(connection_preset: Some(Some(preset.to_owned())));
+    let patch = settings_patch!(connection_preset: Patch::Set(preset.to_owned()));
     runtime.update_chat_settings(&id, &patch).unwrap();
     id
 }
@@ -76,22 +76,22 @@ fn find<'a, V, X>(fields: &'a impl Fields<V, X>, key: &str) -> &'a ViewField<V, 
     fields.all().into_iter().find(|field| field.key == key).unwrap_or_else(|| panic!("no field {key}"))
 }
 
-fn connection_item(runtime: &Runtime, name: Option<&str>, provider: Option<Option<ProviderKey>>) -> LibraryConnection {
-    match runtime.library_item(Kind::Connection, name, provider, None).unwrap() {
+fn connection_item(runtime: &Runtime, name: &str) -> LibraryConnection {
+    match runtime.library_item(Kind::Connection, Some(name)).unwrap() {
         LibraryItem::Connection(item) => item,
         other => panic!("not a connection: {other:?}"),
     }
 }
 
 fn samplers_item(runtime: &Runtime, kind: Kind) -> LibrarySamplers {
-    match runtime.library_item(kind, None, None, None).unwrap() {
+    match runtime.library_item(kind, None).unwrap() {
         LibraryItem::Samplers(item) => item,
         other => panic!("not a sampler preset: {other:?}"),
     }
 }
 
 fn fields_item(runtime: &Runtime, kind: Kind, name: Option<&str>) -> LibraryFields {
-    match runtime.library_item(kind, name, None, None).unwrap() {
+    match runtime.library_item(kind, name).unwrap() {
         LibraryItem::Fields(item) => item,
         other => panic!("not a fields item: {other:?}"),
     }
@@ -102,7 +102,7 @@ fn connection_fields_agree_between_a_chat_and_the_library() {
     let (_, runtime) = seeded("connection-agreement", &config_value());
     let id = chat(&runtime, "Router");
     let settings = runtime.chat_settings(&id).unwrap();
-    let item = connection_item(&runtime, None, Some(Some(openrouter::KEY)));
+    let item = connection_item(&runtime, "Router");
     assert_eq!(keys(&settings.connection), keys(&item.groups));
 }
 
@@ -111,13 +111,13 @@ fn connection_fields_offer_the_quantizations_and_type_the_port() {
     let (_, runtime) = seeded("quantizations", &config_value());
     let id = chat(&runtime, "Router");
     let settings = runtime.chat_settings(&id).unwrap();
-    let item = connection_item(&runtime, None, Some(Some(openrouter::KEY)));
+    let item = connection_item(&runtime, "Router");
     let options = &find(&item.groups, "model_quantizations").options;
     assert!(!options.is_empty());
     assert!(options.iter().all(|option| option.value == option.label));
     assert_eq!(&find(&settings.connection, "model_quantizations").options, options);
     assert_eq!(options[0], LabeledOption { value: "int4".to_owned(), label: "int4" });
-    let local = connection_item(&runtime, Some("Local"), None);
+    let local = connection_item(&runtime, "Local");
     let port = find(&local.groups, "port");
     assert!(port.integer);
     assert_eq!(
@@ -127,11 +127,8 @@ fn connection_fields_offer_the_quantizations_and_type_the_port() {
 }
 
 #[test]
-fn a_connection_without_a_provider_has_no_fields() {
+fn a_chat_without_a_connection_has_no_fields() {
     let (_, runtime) = seeded("no-provider", &config_value());
-    let item = connection_item(&runtime, Some("Local"), Some(None));
-    assert!(item.groups.is_empty() && item.connection_protocols.is_empty());
-    assert_eq!(item.connection_provider, None);
     let id = runtime.create_chat(None, false);
     let settings = runtime.chat_settings(&id).unwrap();
     assert!(settings.connection.is_empty() && settings.samplers.is_empty() && settings.sampler_presets.is_empty());
@@ -219,6 +216,7 @@ fn every_control_displays_a_value_as_its_one_text() {
 
 #[test]
 fn each_list_entry_hands_its_text_flag_title_and_actions() {
+    use Control::{Boolean, Checkboxes, Enum, Number, Text, TextArea, TextList};
     use EntryAction::{Delete, EditPrefix, EditText, MoveDown, MoveUp, Remove};
     let entry =
         |index, enabled: Option<bool>, (text, title): (&str, &str), locked, actions: &[EntryAction]| ListEntry {
@@ -315,7 +313,6 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
     let rule = fields_item(&runtime, Kind::RegexScript, Some("Hide"));
     let rows: Vec<(&str, Control, &str)> =
         rule.fields.iter().map(|field| (field.label.as_str(), field.control, field.value.display.as_str())).collect();
-    use Control::{Boolean, Checkboxes, Enum, Number, Text, TextArea, TextList};
     assert_eq!(
         rows,
         [
@@ -530,11 +527,11 @@ fn the_library_kinds_name_their_items() {
 
 #[test]
 fn the_appearance_fields_offer_each_preference_with_its_options() {
+    use Control::{Boolean, Enum};
     let appearance = appearance_fields();
     let fields: Vec<(&str, Control, Vec<&str>)> = (appearance.iter())
         .map(|field| (field.key, field.control, field.options.iter().map(|option| option.value.as_str()).collect()))
         .collect();
-    use Control::{Boolean, Enum};
     let schemes = vec![
         "blue_graphite",
         "blue_mist",
@@ -595,7 +592,7 @@ fn every_appearance_option_saves_as_a_ui_preference() {
 #[test]
 fn an_unknown_library_item_is_refused() {
     let (_, runtime) = seeded("unknown-item", &config_value());
-    let error = runtime.library_item(Kind::Persona, Some("Nobody"), None, None).unwrap_err();
+    let error = runtime.library_item(Kind::Persona, Some("Nobody")).unwrap_err();
     assert_eq!(error.to_string(), "No persona is named \"Nobody\".");
 }
 
@@ -640,7 +637,7 @@ fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_d
     let (_, runtime) = seeded("chat-samplers", &config_value());
     let id = chat(&runtime, "Local");
     let patch = settings_patch!(
-        sampler_preset: Some(Some("Precise".to_owned())),
+        sampler_preset: Patch::Set("Precise".to_owned()),
         sampler_overrides: map(json!({"temperature": 0.7, "sampler_order": [5, 5, 9, 0]})),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
@@ -715,8 +712,8 @@ fn chat_settings_list_the_choices() {
     let (_, runtime) = seeded("chat-settings", &config_value());
     let id = chat(&runtime, "Router");
     let patch = settings_patch!(
-        system_prompt_preset: Some(Some("Neutral".to_owned())),
-        system_prompt: Some(Some("Be terse.".to_owned())),
+        system_prompt_preset: Patch::Set("Neutral".to_owned()),
+        system_prompt: Patch::Set("Be terse.".to_owned()),
         persona: Some("Ada".to_owned()),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
@@ -865,6 +862,7 @@ fn a_chat_view_lists_its_path_s_active_messages() {
 
 #[test]
 fn the_tree_lists_every_branch_and_the_leaf() {
+    type Row = (Uuid, Option<Uuid>, String, Option<String>);
     let c1 = uuid("c1").to_string();
     let [t0, t1, t2, t3, x1, m0, m1, m2, m3, m4, m5] =
         ["t0", "t1", "t2", "t3", "x1", "m0", "m1", "m2", "m3", "m4", "m5"].map(uuid);
@@ -894,7 +892,6 @@ fn the_tree_lists_every_branch_and_the_leaf() {
     runtime.label_turn(&c1, &Spot::owned(t2), "first reply").unwrap();
     let fork = runtime.fork_chat(&c1, &Spot::owned(x1)).unwrap();
     runtime.label_turn(&fork, &Spot::owned(x1), "the other way").unwrap();
-    type Row = (Uuid, Option<Uuid>, String, Option<String>);
     let rows = |id: &str| -> (Vec<Row>, Option<Uuid>) {
         let tree = runtime.tree_view(id).unwrap();
         let id = |at: usize| tree.turns[at].id;
@@ -1138,7 +1135,7 @@ fn a_saved_routing_preset_shows_its_routing() {
         "allow_fallback_providers": false
     }));
     let name = runtime.save_library_object(Kind::Connection, None, "Routing preset", &values).unwrap();
-    let item = connection_item(&runtime, Some(&name), None);
+    let item = connection_item(&runtime, &name);
     let providers = find(&item.groups, "model_providers");
     assert_eq!((&providers.value.value, providers.value.display.as_str()), (&json!(["chutes"]), "chutes"));
     assert!(item.groups.iter().any(|group| group.title == "Routing"));

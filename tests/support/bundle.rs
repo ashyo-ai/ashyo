@@ -9,10 +9,12 @@ use ashyo::runtime::Paths;
 use uuid::Uuid;
 
 pub fn uuid(name: &str) -> Uuid {
-    let hex: String = name.bytes().map(|byte| format!("{byte:02x}")).collect();
-    assert!(hex.len() <= 20, "{name} is too long for an id");
-    let hex = format!("{hex:0<20}");
-    Uuid::parse_str(&format!("{}-0000-4000-8000-{}", &hex[..8], &hex[8..])).unwrap()
+    assert!(name.len() <= 10, "{name} is too long for an id");
+    let mut bytes = [0, 0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 0];
+    for (slot, byte) in (0..4).chain(10..16).zip(name.bytes()) {
+        bytes[slot] = byte;
+    }
+    Uuid::from_bytes(bytes)
 }
 
 pub fn name(id: Uuid) -> String {

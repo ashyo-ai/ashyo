@@ -21,24 +21,48 @@ pub struct Setting {
     pub base: Value,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Patch<T> {
+    #[default]
+    Keep,
+    Clear,
+    Set(T),
+}
+
+impl<T> From<Option<T>> for Patch<T> {
+    fn from(value: Option<T>) -> Patch<T> {
+        value.map_or(Patch::Clear, Patch::Set)
+    }
+}
+
+impl<T> Patch<T> {
+    pub fn changes(&self) -> bool {
+        !matches!(self, Patch::Keep)
+    }
+
+    pub fn value(&self) -> Option<&T> {
+        if let Patch::Set(value) = self { Some(value) } else { None }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SettingsPatch {
     pub global_banned_tokens: Option<Vec<String>>,
-    pub connection_preset: Option<Option<String>>,
-    pub connection_provider: Option<Option<ProviderKey>>,
+    pub connection_preset: Patch<String>,
+    pub connection_provider: Patch<ProviderKey>,
     pub connection_protocol: Option<Protocol>,
     pub connection_resets: Vec<String>,
     pub connection_overrides: Overrides,
-    pub sampler_preset: Option<Option<String>>,
+    pub sampler_preset: Patch<String>,
     pub discard_sampler_overrides: bool,
     pub sampler_resets: Vec<String>,
     pub use_sampler_defaults: bool,
     pub sampler_overrides: Overrides,
-    pub system_prompt_preset: Option<Option<String>>,
+    pub system_prompt_preset: Patch<String>,
     pub discard_system_prompt_override: bool,
-    pub system_prompt: Option<Option<String>>,
-    pub context_template: Option<Option<String>>,
-    pub instruct_template: Option<Option<String>>,
+    pub system_prompt: Patch<String>,
+    pub context_template: Patch<String>,
+    pub instruct_template: Patch<String>,
     pub persona: Option<String>,
     pub character: Option<String>,
     pub persona_resets: Vec<String>,
@@ -370,10 +394,10 @@ impl State {
         let provider = self.provider(config);
         self.patch_connection(config, patch)?;
         if self.provider(config) != provider && !patch.connection_overrides.contains_key(ACCOUNT) {
-            if self.provider(config) != self.preset_provider(config) {
-                self.override_account(config, Value::Null);
-            } else {
+            if self.provider(config) == self.preset_provider(config) {
                 self.connection_overrides().shift_remove(ACCOUNT);
+            } else {
+                self.override_account(config, Value::Null);
             }
         }
         Ok(())
@@ -385,16 +409,16 @@ impl State {
 
     fn patch_connection(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
         let kind = Kind::Connection;
-        if let Some(name) = &patch.connection_preset {
+        if patch.connection_preset.changes() {
             self.clear_overrides(kind);
-            self.select_existing(config, kind, name.clone())?;
+            self.select_existing(config, kind, patch.connection_preset.value().cloned())?;
         }
-        if let Some(provider) = patch.connection_provider {
+        if patch.connection_provider.changes() {
             self.clear_overrides(kind);
-            match provider {
+            match patch.connection_provider.value() {
                 None => self.select(kind, None),
                 Some(provider) => {
-                    self.set_value(config, kind, "provider", &v::encode(&provider))?;
+                    self.set_value(config, kind, "provider", &v::encode(provider))?;
                     self.refresh_connection(config)?;
                 }
             }
@@ -427,7 +451,7 @@ impl State {
     }
 
     fn update_samplers(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
-        let changes = patch.sampler_preset.is_some()
+        let changes = patch.sampler_preset.changes()
             || patch.discard_sampler_overrides
             || !patch.sampler_resets.is_empty()
             || patch.use_sampler_defaults
@@ -436,13 +460,13 @@ impl State {
             return if changes { Err(Error::NoProvider) } else { Ok(()) };
         };
         let kind = Kind::samplers(protocol);
-        let changed = match &patch.sampler_preset {
-            Some(name) => {
-                let changed = self.selection(kind) != name.as_deref();
-                self.select_existing(config, kind, name.clone())?;
-                changed
-            }
-            None => true,
+        let changed = if patch.sampler_preset.changes() {
+            let name = patch.sampler_preset.value().cloned();
+            let changed = self.selection(kind) != name.as_deref();
+            self.select_existing(config, kind, name)?;
+            changed
+        } else {
+            true
         };
         if changed && patch.discard_sampler_overrides {
             self.clear_overrides(kind);
@@ -464,18 +488,18 @@ impl State {
 
     fn update_system_prompt(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
         let kind = Kind::SystemPrompt;
-        if let Some(name) = &patch.system_prompt_preset {
-            self.select_existing(config, kind, name.clone())?;
+        if patch.system_prompt_preset.changes() {
+            self.select_existing(config, kind, patch.system_prompt_preset.value().cloned())?;
         }
         if patch.discard_system_prompt_override {
             self.reset_value(config, kind, "content")?;
         }
         match &patch.system_prompt {
-            Some(Some(content)) => {
+            Patch::Set(content) => {
                 self.set_value(config, kind, "content", &Value::String(content.clone()))?;
             }
-            Some(None) => self.reset_value(config, kind, "content")?,
-            None => {}
+            Patch::Clear => self.reset_value(config, kind, "content")?,
+            Patch::Keep => {}
         }
         Ok(())
     }
@@ -544,16 +568,16 @@ impl State {
 
     pub(crate) fn update_settings(&mut self, config: &mut Config, patch: &SettingsPatch) -> Result<()> {
         if let Some(tokens) = &patch.global_banned_tokens {
-            config.sampler_globals.banned_tokens = tokens.clone();
+            config.sampler_globals.banned_tokens.clone_from(tokens);
         }
         self.update_connection(config, patch)?;
         self.update_samplers(config, patch)?;
         self.update_system_prompt(config, patch)?;
-        if let Some(name) = &patch.context_template {
-            self.select_existing(config, Kind::ContextTemplate, name.clone())?;
+        if patch.context_template.changes() {
+            self.select_existing(config, Kind::ContextTemplate, patch.context_template.value().cloned())?;
         }
-        if let Some(name) = &patch.instruct_template {
-            self.select_existing(config, Kind::InstructTemplate, name.clone())?;
+        if patch.instruct_template.changes() {
+            self.select_existing(config, Kind::InstructTemplate, patch.instruct_template.value().cloned())?;
         }
         if let Some(name) = &patch.persona {
             self.select_participant(config, Kind::Persona, name)?;

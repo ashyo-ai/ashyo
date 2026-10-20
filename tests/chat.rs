@@ -211,7 +211,7 @@ fn a_summed_duration_round_trips_to_the_same_bits() {
     let Some(model) = &mut Arc::make_mut(&mut bundle.turns[2]).alternates[0].reply else {
         panic!("a generated message");
     };
-    model.timing.content_duration = 1.4004539999999999;
+    model.timing.content_duration = 1.400_453_999_999_999_9;
     model.timing.reasoning_duration = 0.1 + 0.2;
     round_trip("summed-durations", &bundle);
 }
@@ -484,10 +484,10 @@ fn passage(seed: usize) -> String {
         "lantern", "river", "quietly", "the", "mill", "beyond", "copper", "village", "wind", "and", "stone", "night",
         "a", "bridge", "under", "climbs", "old", "pass", "warm", "of", "glass", "slowly", "tower", "over",
     ];
-    let mut state = (seed as u64).wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    let mut state = (seed as u64).wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
     let mut text = format!("Passage {seed}.");
     while text.len() < 8192 {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         text.push(' ');
         text.push_str(WORDS[(state >> 33) as usize % WORDS.len()]);
     }

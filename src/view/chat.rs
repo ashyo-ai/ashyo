@@ -5,7 +5,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::chat::{self, Branched, Chat, Role, Text, Timestamp, TreeViewKind, Turn};
-use crate::config::Config;
+use crate::config::{Config, Protocol};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatView {
@@ -115,9 +115,8 @@ impl BranchView {
 }
 
 fn loading(chat: &Chat) -> Option<Loading> {
-    chat.unloaded.as_ref().map(|unloaded| match unloaded.path {
-        true => Loading::Branches,
-        false => Loading::Path(unloaded.read, unloaded.read + unloaded.above),
+    chat.unloaded.as_ref().map(|unloaded| {
+        if unloaded.path { Loading::Branches } else { Loading::Path(unloaded.read, unloaded.read + unloaded.above) }
     })
 }
 
@@ -128,7 +127,7 @@ impl ChatView {
         ChatView {
             name: chat.name.clone(),
             temporary,
-            can_continue: chat.state.protocol(config).is_some_and(|protocol| protocol.continues_message()),
+            can_continue: chat.state.protocol(config).is_some_and(Protocol::continues_message),
             turns: path.map(|(index, turn)| TurnView::new(turn, above + index)).collect(),
             above,
             loading: loading(chat),

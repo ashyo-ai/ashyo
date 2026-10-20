@@ -126,8 +126,8 @@ fn on_panic(info: &PanicHookInfo, main: ThreadId, previous: &dyn Fn(&PanicHookIn
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, PoisonError};
 
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
@@ -137,7 +137,7 @@ mod tests {
     use crate::support::logs;
 
     fn probe(name: &'static str, message: &'static str, main: bool) -> bool {
-        let _hook = crate::PANIC_HOOK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _hook = crate::PANIC_HOOK.lock().unwrap_or_else(PoisonError::into_inner);
         let previous_ran = Arc::new(AtomicBool::new(false));
         let original: Arc<dyn Fn(&PanicHookInfo) + Send + Sync> = Arc::from(panic::take_hook());
         let this = thread::current().id();

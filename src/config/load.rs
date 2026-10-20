@@ -7,8 +7,11 @@ use super::node::{
     Item, Node, Shipped, as_array, as_object, check_keys, decode, field_path, invalid, load_node, sort_by_name,
 };
 use super::refusal::Refusal;
-use super::schema::*;
+use super::schema::{
+    Backend, ConnectionPreset, LoreBook, Provider, SamplerDefaults, SamplerGlobals, SamplerPresets, Ui,
+};
 use super::{Config, Error, Kind, Result, VERSION, builtin, defaults};
+use crate::chat::State;
 use crate::files::read_optional;
 
 const TOP_LEVEL_KEYS: &[&str] = &[
@@ -68,6 +71,7 @@ fn items<T: Item>(
     Ok(items)
 }
 
+#[expect(clippy::unnecessary_wraps)]
 fn no_check(_: &Map<String, Value>, _: &str) -> Result<()> {
     Ok(())
 }
@@ -167,7 +171,7 @@ impl Config {
             characters: Vec::new(),
             lore_books,
             regex_scripts,
-            defaults: Default::default(),
+            defaults: State::default(),
         };
         config.personas = with_lists(root, Kind::Persona, &config)?;
         config.characters = with_lists(root, Kind::Character, &config)?;

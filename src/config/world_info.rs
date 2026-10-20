@@ -186,9 +186,10 @@ fn lore_entry(entry: &Map<String, Value>, priority: Option<i64>, dropped: &mut D
         Some(3) => "and_all",
         _ => "and_any",
     };
-    let probability = match flag(entry, "useProbability", true) {
-        true => number(entry.get("probability")).map_or(100, |percent| percent.clamp(0, 100)),
-        false => 100,
+    let probability = if flag(entry, "useProbability", true) {
+        number(entry.get("probability")).map_or(100, |percent| percent.clamp(0, 100))
+    } else {
+        100
     };
     let delay_until_recursion = match entry.get("delayUntilRecursion") {
         Some(Value::Bool(true)) => 1,
@@ -266,6 +267,7 @@ fn book_order(source: &Source) -> (bool, Option<i64>, bool, Option<i64>) {
 pub(super) fn book_entries(mut sources: Vec<Source>, dropped: &mut Dropped) -> Vec<Value> {
     sources.sort_by_key(book_order);
     let uid = LoreEntry::FIELDS.iter().find(|field| field.key == "uid");
+    #[expect(clippy::cast_precision_loss)]
     let room = uid.and_then(|field| field.max).map_or(0.0, Number::as_f64) - sources.len() as f64;
     let mut kept = HashSet::new();
     (sources.iter())

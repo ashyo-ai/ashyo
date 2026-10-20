@@ -16,6 +16,7 @@ impl Number {
         self.as_f64() < 0.0
     }
 
+    #[expect(clippy::cast_precision_loss)]
     pub fn as_f64(self) -> f64 {
         match self {
             Number::Integer(value) => value as f64,
@@ -106,7 +107,7 @@ impl de::Error for Refused {
 
 struct Probe(Value);
 
-impl<'de> IntoDeserializer<'de, Refused> for Probe {
+impl IntoDeserializer<'_, Refused> for Probe {
     type Deserializer = Probe;
 
     fn into_deserializer(self) -> Probe {

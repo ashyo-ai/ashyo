@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Chat};
+use ashyo::chat::{self, Chat, Patch};
 use ashyo::config::{Config, InstructTemplate, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{Collector, RequestType};
 use ashyo::prompt::{Candidate, CandidateKind, ChatMessage, Inputs, Placement, Role, apply_context_formatting};
@@ -25,13 +25,13 @@ use transcript::{
 use uuid::Uuid;
 
 fn config() -> Config {
-    let mut config = chats::config(json!([{"section": "system_prompt"}]));
+    let mut config = chats::config(&json!([{"section": "system_prompt"}]));
     stage_context(&mut config, json!({"names_as_stop_strings": false}));
     config
 }
 
 fn select_instruct_template(chat: &mut Chat, config: &mut Config, name: &str) {
-    let patch = settings_patch!(instruct_template: Some(Some(name.to_owned())));
+    let patch = settings_patch!(instruct_template: Patch::Set(name.to_owned()));
     chat.update_settings(config, &patch).unwrap();
 }
 
@@ -233,7 +233,7 @@ fn without_history_inserted_items_form_it_deepest_first() {
     assert_eq!(render_placed(&chat, &config, &items, RequestType::Completion), expected);
 }
 
-fn rows_chat(config: &mut Config, rows: Value) -> Chat {
+fn rows_chat(config: &mut Config, rows: &Value) -> Chat {
     stage_context(config, json!({"rows": rows}));
     config
         .update_item(Kind::InstructTemplate, "Raw role labels", &map(json!({"story_string_suffix": "\n\n"})))
@@ -250,7 +250,7 @@ fn rows_render_in_row_order_with_prefixes_and_expanded_tokens() {
         {"section": "persona", "prefix": "About {{user}}:\n"},
         {"section": "character", "prefix": "About {{char}}:\n"}
     ]);
-    let mut chat = rows_chat(&mut config, rows);
+    let mut chat = rows_chat(&mut config, &rows);
     for (key, value) in [("personality", "Warm and wry."), ("scenario", "A rainy border town.")] {
         chat.set_setting(&config, Kind::Character, key, &json!(value)).unwrap();
     }
@@ -268,7 +268,7 @@ fn disabled_and_empty_rows_render_nothing() {
         {"section": "character", "prefix": "Character: ", "enabled": false},
         {"section": "scenario", "prefix": "Scenario: "}
     ]);
-    let mut chat = rows_chat(&mut config, rows);
+    let mut chat = rows_chat(&mut config, &rows);
     add_user_turn(&mut chat, "Hello.");
     assert_eq!(render(&chat, &config, false), golden("instruct/rows.disabled-and-empty-rows-emit-nothing"));
 }
@@ -280,7 +280,7 @@ fn no_rendered_rows_leave_out_the_story_string_suffix() {
         {"section": "system_prompt", "enabled": false},
         {"section": "persona", "enabled": false}
     ]);
-    let mut chat = rows_chat(&mut config, rows);
+    let mut chat = rows_chat(&mut config, &rows);
     add_user_turn(&mut chat, "Hello.");
     assert_eq!(render(&chat, &config, false), golden("instruct/rows.no-emitted-rows-suppress-wrap"));
 }
@@ -409,7 +409,7 @@ fn roles(messages: &[ChatMessage]) -> Vec<Role> {
     messages.iter().map(|message| message.role).collect()
 }
 
-fn messages_chat(config: &mut Config, rows: Value) -> Chat {
+fn messages_chat(config: &mut Config, rows: &Value) -> Chat {
     stage_context(config, json!({"rows": rows}));
     chat(config, openrouter::KEY, Some("Be brief."))
 }
@@ -425,7 +425,7 @@ const NARRATION: &str = "Pure narration with no speakers.";
 fn squashing_merges_the_leading_system_messages() {
     let mut config = config();
     let rows = json!([{"section": "system_prompt"}, {"section": "persona"}, {"section": "character"}]);
-    let mut chat = messages_chat(&mut config, rows);
+    let mut chat = messages_chat(&mut config, &rows);
     add_model_turn(&mut chat, "Welcome, traveler.");
     add_user_turn(&mut chat, "Hello.");
     let messages = build_messages(&chat, &config);
@@ -441,7 +441,7 @@ fn squashing_merges_the_leading_system_messages() {
 fn squashing_leaves_example_messages_apart() {
     let mut config = config();
     let rows = json!([{"section": "system_prompt"}, {"section": "character"}]);
-    let mut chat = messages_chat(&mut config, rows);
+    let mut chat = messages_chat(&mut config, &rows);
     add_user_turn(&mut chat, "Hello.");
     set_examples(&mut chat, &config, &[NARRATION]);
     let messages = build_messages(&chat, &config);
@@ -453,7 +453,7 @@ fn squashing_leaves_example_messages_apart() {
 fn without_squashing_each_system_candidate_is_a_message() {
     let mut config = config();
     let rows = json!([{"section": "system_prompt"}, {"section": "persona"}]);
-    let mut chat = messages_chat(&mut config, rows);
+    let mut chat = messages_chat(&mut config, &rows);
     stage_context(&mut config, json!({"squash_system_messages": false}));
     add_user_turn(&mut chat, "Hello.");
     let messages = build_messages(&chat, &config);
@@ -464,7 +464,7 @@ fn without_squashing_each_system_candidate_is_a_message() {
 fn row_candidates_take_their_row_prefix_with_expanded_tokens() {
     let mut config = config();
     let rows = json!([{"section": "system_prompt"}, {"section": "persona", "prefix": "{{user}}'s persona: "}]);
-    let mut chat = messages_chat(&mut config, rows);
+    let mut chat = messages_chat(&mut config, &rows);
     add_user_turn(&mut chat, "Hello.");
     let messages = build_messages(&chat, &config);
     assert_eq!(messages[0].content, "Be brief.\n\nUser's persona: A curious human.");
@@ -474,7 +474,7 @@ fn row_candidates_take_their_row_prefix_with_expanded_tokens() {
 fn merge_consecutive_joins_runs_of_one_role() {
     let mut config = config();
     let rows = json!([{"section": "system_prompt"}, {"section": "character"}]);
-    let mut chat = messages_chat(&mut config, rows);
+    let mut chat = messages_chat(&mut config, &rows);
     stage_context(&mut config, json!({"prompt_post_processing": "merge_consecutive"}));
     add_user_turn(&mut chat, "Hello.");
     add_user_turn(&mut chat, "Anyone?");
@@ -489,7 +489,7 @@ fn merge_consecutive_joins_runs_of_one_role() {
 fn semi_strict_demotes_later_system_messages() {
     let mut config = config();
     let rows = json!([{"section": "system_prompt"}, {"section": "character"}]);
-    let mut chat = messages_chat(&mut config, rows);
+    let mut chat = messages_chat(&mut config, &rows);
     stage_context(&mut config, json!({"prompt_post_processing": "semi_strict"}));
     add_model_turn(&mut chat, "Welcome, traveler.");
     add_user_turn(&mut chat, "Hello.");
@@ -502,7 +502,7 @@ fn semi_strict_demotes_later_system_messages() {
 #[test]
 fn strict_inserts_a_leading_user_message() {
     let mut config = config();
-    let mut chat = messages_chat(&mut config, json!([{"section": "system_prompt"}]));
+    let mut chat = messages_chat(&mut config, &json!([{"section": "system_prompt"}]));
     stage_context(&mut config, json!({"prompt_post_processing": "strict"}));
     add_model_turn(&mut chat, "Welcome, traveler.");
     add_user_turn(&mut chat, "Hello.");
@@ -510,7 +510,7 @@ fn strict_inserts_a_leading_user_message() {
     assert_eq!(roles(&messages), [Role::System, Role::User, Role::Assistant, Role::User]);
     assert_eq!(messages[1].content, "[Start a new chat]");
 
-    let mut chat = messages_chat(&mut config, json!([{"section": "system_prompt"}]));
+    let mut chat = messages_chat(&mut config, &json!([{"section": "system_prompt"}]));
     add_user_turn(&mut chat, "Hello.");
     let messages = build_messages(&chat, &config);
     assert_eq!(roles(&messages), [Role::System, Role::User]);
@@ -519,7 +519,7 @@ fn strict_inserts_a_leading_user_message() {
 #[test]
 fn single_user_collapses_everything_into_one_user_message_labelled_by_speaker() {
     let mut config = config();
-    let mut chat = messages_chat(&mut config, json!([{"section": "system_prompt"}, {"section": "character"}]));
+    let mut chat = messages_chat(&mut config, &json!([{"section": "system_prompt"}, {"section": "character"}]));
     stage_context(&mut config, json!({"prompt_post_processing": "single_user"}));
     set_examples(&mut chat, &config, &["{{user}}: Any rooms?\n{{char}}: One, upstairs.", NARRATION]);
     populate_past_participant_transcript(&mut chat);
@@ -551,7 +551,7 @@ fn single_user_collapses_everything_into_one_user_message_labelled_by_speaker() 
 #[test]
 fn each_inserted_item_is_its_own_message_where_it_lands() {
     let mut config = config();
-    let mut chat = messages_chat(&mut config, json!([{"section": "system_prompt"}]));
+    let mut chat = messages_chat(&mut config, &json!([{"section": "system_prompt"}]));
     stage_context(&mut config, json!({"squash_system_messages": false}));
     add_user_turn(&mut chat, "Hello.");
     add_model_turn(&mut chat, "Welcome.");
@@ -583,7 +583,7 @@ fn each_inserted_item_is_its_own_message_where_it_lands() {
 #[test]
 fn a_system_message_is_sent_in_place() {
     let mut config = config();
-    let mut chat = messages_chat(&mut config, json!([{"section": "system_prompt"}]));
+    let mut chat = messages_chat(&mut config, &json!([{"section": "system_prompt"}]));
     add_user_turn(&mut chat, "Hello.");
     add_system_turn(&mut chat, "The storm passes.");
     add_system_turn(&mut chat, "Night falls.");
@@ -634,7 +634,7 @@ fn normalizing_caps_line_feed_runs_at_two_and_trims() {
 
 #[test]
 fn rendering_each_chat_completions_item_does_not_scan_the_whole_prompt() {
-    let mut config = chats::config(json!([{"section": "system_prompt"}, {"section": "scenario"}]));
+    let mut config = chats::config(&json!([{"section": "system_prompt"}, {"section": "scenario"}]));
     let mut chat = chat(&mut config, openrouter::KEY, Some(SYSTEM_PROMPT));
     populate_long_transcript(&mut chat, 20_000);
     let inputs = Inputs::freeze(&chat, &config).unwrap();

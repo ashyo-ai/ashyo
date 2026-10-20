@@ -45,7 +45,7 @@ fn create_temp(path: &Path, mode: u32) -> Result<(fs::File, PathBuf), FileError>
         let temp = dir.map_or_else(|| PathBuf::from(&unique), |dir| dir.join(&unique));
         match OpenOptions::new().write(true).create_new(true).mode(mode).open(&temp) {
             Ok(file) => return Ok((file, temp)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(io_error(path)(error)),
         }
     }

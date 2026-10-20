@@ -52,12 +52,11 @@ fn collapse_context_item_ranges(seqs: &[u64]) -> Vec<(u64, u64)> {
 fn item_seq(connection: &Connection, entry: &str) -> Done<u64> {
     let key = hash(entry);
     let known = connection.query_row("SELECT max(seq) FROM item WHERE key = ?1", [&key[..]], |row| row.get(0))?;
-    let seq: i64 = match known {
-        Some(seq) => seq,
-        None => {
-            connection.execute("INSERT INTO item (key, entry) VALUES (?1, ?2)", params![&key[..], entry])?;
-            connection.last_insert_rowid()
-        }
+    let seq: i64 = if let Some(seq) = known {
+        seq
+    } else {
+        connection.execute("INSERT INTO item (key, entry) VALUES (?1, ?2)", params![&key[..], entry])?;
+        connection.last_insert_rowid()
     };
     Ok(u64::try_from(seq).expect("an item seq is positive"))
 }

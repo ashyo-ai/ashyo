@@ -116,7 +116,7 @@ fn the_report_shows_the_wait_and_why() {
     let status = runtime.transport_status();
     let labels: Vec<&str> = status.endpoints.iter().map(|r| r.label.as_str()).collect();
     let mut sorted = labels.clone();
-    sorted.sort();
+    sorted.sort_unstable();
     assert_eq!(labels, sorted);
     let report = status_of(&runtime, second);
     assert_eq!(report.status, Status::Refused);

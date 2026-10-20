@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ashyo::chat::{Chat, Message, Role, SWIPE_LIMIT, State, Timestamp, Turn};
 use ashyo::config::{Config, Kind};
-use ashyo::transcript::{self, Format, Include, Part};
+use ashyo::transcript::{self, Conversation, Format, Include, Part};
 use serde_json::{Value, json};
 use strum::VariantArray;
 use uuid::Uuid;
@@ -295,7 +295,7 @@ fn sharegpt_reads_as_an_object_an_array_or_lines_and_skips_unknown_speakers() {
     ]);
     let second = conversation(&[("human", "Again?")]);
     let read =
-        |text: String| transcript::read(&text).map(|read| read.iter().map(|chat| chat.messages()).collect::<Vec<_>>());
+        |text: String| transcript::read(&text).map(|read| read.iter().map(Conversation::messages).collect::<Vec<_>>());
     assert_eq!(read(serde_json::to_string_pretty(&first).unwrap()), Some(vec![6]));
     assert_eq!(read(json!([first, second]).to_string()), Some(vec![6, 1]));
     assert_eq!(read(format!("{first}\n\n{second}\n")), Some(vec![6, 1]));

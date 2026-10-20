@@ -4,21 +4,17 @@ use std::time::{Duration, Instant};
 
 use log::error;
 
-use crate::report::Chain;
-
-use super::{Result, Runtime};
+use super::Runtime;
 
 const CONTEXT_GC_INTERVAL: Duration = Duration::from_secs(300);
 
-pub(super) type Task = (&'static str, fn(&Runtime) -> Result<()>);
+pub(super) type Task = (&'static str, fn(&Runtime));
 
 pub(super) const TASKS: &[Task] = &[("write-chats", write_chats), ("context-gc", context_gc)];
 
 pub(super) fn run_task(runtime: &Runtime, (name, task): &Task) {
-    match panic::catch_unwind(AssertUnwindSafe(|| task(runtime))) {
-        Ok(Ok(())) => {}
-        Ok(Err(failure)) => error!("Task {name} failed: {}", Chain(&failure)),
-        Err(payload) => error!("[ashyo state task {name}] panicked: {}", panic_message(&*payload)),
+    if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| task(runtime))) {
+        error!("[ashyo state task {name}] panicked: {}", panic_message(&*payload));
     }
 }
 
@@ -30,22 +26,20 @@ pub(super) fn panic_message(payload: &(dyn Any + Send)) -> &str {
         .unwrap_or("Box<dyn Any>")
 }
 
-fn write_chats(runtime: &Runtime) -> Result<()> {
+fn write_chats(runtime: &Runtime) {
     runtime.write_due();
-    Ok(())
 }
 
-fn context_gc(runtime: &Runtime) -> Result<()> {
+fn context_gc(runtime: &Runtime) {
     let now = Instant::now();
     {
         let mut shared = runtime.lock();
         if shared.context_gc_last_run.is_some_and(|last| now - last < CONTEXT_GC_INTERVAL) {
-            return Ok(());
+            return;
         }
         shared.context_gc_last_run = Some(now);
     }
     runtime.sweep_open_chats();
-    Ok(())
 }
 
 #[cfg(test)]
@@ -65,12 +59,12 @@ mod tests {
     use crate::support::scratch::runtime;
     use crate::support::staging::{awaited, populate, sql};
 
-    fn panic_holding_lock(runtime: &Runtime) -> Result<()> {
+    fn panic_holding_lock(runtime: &Runtime) {
         let _shared = runtime.lock();
         panic!("a task panicked on purpose");
     }
 
-    fn panic_with_string(_: &Runtime) -> Result<()> {
+    fn panic_with_string(_: &Runtime) {
         panic!("{} panicked on purpose", "a formatted task");
     }
 
@@ -194,10 +188,10 @@ mod tests {
         let tick = runtime.lock().next_write;
         runtime.rename_chat(&chat_id, "Tea").unwrap();
         assert_eq!(runtime.lock().next_write, tick, "a change does not restart the clock");
-        write_chats(&runtime).unwrap();
+        write_chats(&runtime);
         assert!(runtime.catalog_entry(&chat_id).is_none(), "nothing before the tick");
-        runtime.lock().next_write = Instant::now() - WRITE_INTERVAL * 2;
-        write_chats(&runtime).unwrap();
+        runtime.lock().next_write = Instant::now().checked_sub(WRITE_INTERVAL * 2).unwrap();
+        write_chats(&runtime);
         let next = runtime.lock().next_write;
         assert!(next > Instant::now() && next <= Instant::now() + WRITE_INTERVAL, "the clock steps on in whole ticks");
         assert_eq!(saved(&runtime, &chat_id).meta.name.as_deref(), Some("Tea"), "written on the tick");

@@ -1,3 +1,4 @@
+avoid-breaking-exported-api = false
 disallowed-methods = [
     { path = "serde_json::map::Map::remove", reason = "under preserve_order it moves the last key into the removed key's place; use shift_remove to keep the keys in order, or swap_remove on a map thrown away straight afterwards" },
     { path = "serde_json::map::Map::remove_entry", reason = "under preserve_order it moves the last key into the removed key's place; use shift_remove_entry to keep the keys in order, or swap_remove_entry on a map thrown away straight afterwards" },

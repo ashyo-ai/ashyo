@@ -1,5 +1,8 @@
 use super::ProviderKey;
-use super::schema::*;
+use super::schema::{
+    Character, ContextRow, ContextSection, ContextTemplate, IncludeNames, InstructTemplate, Persona, Provider,
+    StopSequence, SystemPrompt, s,
+};
 
 pub const DEFAULT_CONTEXT_TEMPLATE: &str = "Default";
 pub const DEFAULT_INSTRUCT_TEMPLATE: &str = "Raw role labels";
@@ -31,8 +34,8 @@ fn instruct(name: &str) -> InstructTemplate {
     InstructTemplate { name: s(name), ..Default::default() }
 }
 
-fn stop(text: &str) -> Option<StopSequence> {
-    Some(StopSequence::Text(s(text)))
+fn stop(text: &str) -> StopSequence {
+    StopSequence::Text(s(text))
 }
 
 pub fn instruct_templates() -> Vec<InstructTemplate> {
@@ -56,7 +59,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             ..instruct("Alpaca")
         },
         InstructTemplate {
-            stop_sequence: stop("<|im_end|>"),
+            stop_sequence: Some(stop("<|im_end|>")),
             wrap_sequences_with_newlines: true,
             user_prefix: s("<|im_start|>user"),
             user_suffix: s("<|im_end|>\n"),
@@ -69,7 +72,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             ..instruct("ChatML")
         },
         InstructTemplate {
-            stop_sequence: stop("<end_of_turn>"),
+            stop_sequence: Some(stop("<end_of_turn>")),
             wrap_sequences_with_newlines: true,
             system_uses_user_format: true,
             user_prefix: s("<start_of_turn>user"),
@@ -81,7 +84,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             ..instruct("Gemma 2")
         },
         InstructTemplate {
-            stop_sequence: stop("<turn|>"),
+            stop_sequence: Some(stop("<turn|>")),
             user_prefix: s("<|turn>user\n"),
             user_suffix: s("<turn|>\n"),
             assistant_prefix: s("<|turn>model\n"),
@@ -96,7 +99,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             ..instruct("Gemma 4")
         },
         InstructTemplate {
-            stop_sequence: stop("<turn|>"),
+            stop_sequence: Some(stop("<turn|>")),
             user_prefix: s("<|turn>user\n"),
             user_suffix: s("<turn|>\n"),
             assistant_prefix: s("<|turn>model\n"),
@@ -120,7 +123,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             ..instruct("Llama 2 Chat")
         },
         InstructTemplate {
-            stop_sequence: stop("<|eot_id|>"),
+            stop_sequence: Some(stop("<|eot_id|>")),
             user_prefix: s("<|start_header_id|>user<|end_header_id|>\n\n"),
             user_suffix: s("<|eot_id|>"),
             assistant_prefix: s("<|start_header_id|>assistant<|end_header_id|>\n\n"),
@@ -132,7 +135,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             ..instruct("Llama 3 Instruct")
         },
         InstructTemplate {
-            stop_sequence: stop("<|eot|>"),
+            stop_sequence: Some(stop("<|eot|>")),
             system_uses_user_format: true,
             user_prefix: s("<|header_start|>user<|header_end|>\n\n"),
             user_suffix: s("<|eot|>"),
@@ -174,7 +177,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             ..instruct("Mistral V3 Tekken")
         },
         InstructTemplate {
-            stop_sequence: stop("</s>"),
+            stop_sequence: Some(stop("</s>")),
             user_prefix: s("[INST] "),
             user_suffix: s("[/INST]"),
             assistant_prefix: s(" "),
@@ -186,7 +189,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             ..instruct("Mistral V7")
         },
         InstructTemplate {
-            stop_sequence: stop("</s>"),
+            stop_sequence: Some(stop("</s>")),
             user_prefix: s("[INST]"),
             user_suffix: s("[/INST]"),
             assistant_suffix: s("</s>"),
@@ -197,7 +200,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             ..instruct("Mistral V7 Tekken")
         },
         InstructTemplate {
-            stop_sequence: stop("<|end|>"),
+            stop_sequence: Some(stop("<|end|>")),
             user_prefix: s("<|user|>\n"),
             user_suffix: s("<|end|>\n"),
             assistant_prefix: s("<|assistant|>\n"),

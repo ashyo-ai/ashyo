@@ -83,9 +83,10 @@ pub struct ChatStatus {
 impl ChatStatus {
     pub(crate) fn new(state: &State, config: &Config) -> Result<ChatStatus> {
         let provider = state.provider(config);
-        let model = match provider.is_some_and(|key| ConnectionPreset::persists("model", config.provider(key))) {
-            true => state.setting(config, Kind::Connection, "model")?.value.as_str().map(str::to_owned),
-            false => None,
+        let model = if provider.is_some_and(|key| ConnectionPreset::persists("model", config.provider(key))) {
+            state.setting(config, Kind::Connection, "model")?.value.as_str().map(str::to_owned)
+        } else {
+            None
         };
         Ok(ChatStatus {
             persona: state.persona(config)?.name.clone(),

@@ -198,6 +198,7 @@ pub(super) fn decode_values<T: Node>(
         .collect()
 }
 
+#[expect(clippy::maybe_infinite_iter)]
 pub(super) fn free_name<T: Item>(items: &[T], name: &str) -> String {
     let taken = |name: &str| position(items, name).is_some();
     if !taken(name) {

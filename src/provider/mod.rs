@@ -5,7 +5,7 @@ pub mod llamacpp;
 pub mod openai_compatible;
 pub mod openrouter;
 
-use std::fmt;
+use std::fmt::{self, Write};
 
 use log::{trace, warn};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -235,12 +235,11 @@ pub trait Adapter: Sync {
         reasoning_tokens_base: u32,
         snapshot: &Snapshot,
     ) -> runtime::Result<()> {
-        match self.server_tokens() {
-            Some(tokens) => count_reply(message, |text| tokens(connection, text, false)),
-            None => {
-                finalize_from_usage(connection.runtime, message.reply_mut(), reasoning_tokens_base, snapshot);
-                Ok(())
-            }
+        if let Some(tokens) = self.server_tokens() {
+            count_reply(message, |text| tokens(connection, text, false))
+        } else {
+            finalize_from_usage(connection.runtime, message.reply_mut(), reasoning_tokens_base, snapshot);
+            Ok(())
         }
     }
 }
@@ -369,9 +368,10 @@ fn count_instruct_item(connection: &Connection, inputs: &Inputs, items: &[Candid
     let instruct = inputs.instruct.as_ref()?;
     let item = &items[index];
     if item.kind == CandidateKind::ChatMessage {
-        let content = match item.rewritten() {
-            true => count_fragment_tokens(connection, &item.content)?,
-            false => connection.resolve_content_tokens(item)?,
+        let content = if item.rewritten() {
+            count_fragment_tokens(connection, &item.content)?
+        } else {
+            connection.resolve_content_tokens(item)?
         };
         Some(content + count_instruct_envelope(connection, inputs, item)?)
     } else if item.is_context_row() {
@@ -416,7 +416,7 @@ pub fn render_proxy_prompt(snapshot: &Snapshot) -> String {
             Role::User => "user",
             Role::Assistant => "assistant",
         };
-        prompt.push_str(&format!("<|im_start|>{role}\n{}<|im_end|>\n", message.content));
+        write!(prompt, "<|im_start|>{role}\n{}<|im_end|>\n", message.content).unwrap();
     }
     prompt.push_str("<|im_start|>assistant\n");
     trace!("Rendered the proxy prompt: {prompt}");
@@ -436,7 +436,7 @@ pub(crate) fn calibrated_overhead(
     let messages = Ratio::from(snapshot.plan.selected.len() as i64);
     Some(vec![
         (Overhead::MessageEnvelope, Estimate::measured((fit.envelope * messages).ceil(), Method::Calibrated)),
-        (Overhead::RequestOverhead, Estimate::measured(fit.fixed.ceil(), Method::Calibrated)),
+        (Overhead::Request, Estimate::measured(fit.fixed.ceil(), Method::Calibrated)),
     ])
 }
 
@@ -448,17 +448,14 @@ pub(crate) fn count_chat_prompt(
     let runtime = connection.runtime;
     let name = select_tokenizer_vocabulary(connection.adapter(), runtime, &snapshot.inputs)?;
     let vocabulary = counted(runtime.vocabulary(name), "Counting the prompt")?;
-    let count = match envelope_fit(runtime, snapshot, providers) {
-        Some(fit) => {
-            let messages = snapshot.plan.selected.len() as i64;
-            let items = Ratio::from(sum_tokenized_context_items(snapshot));
-            (items + fit.predict(messages)).ceil()
-        }
-        None => {
-            let prompt = render_proxy_prompt(snapshot);
-            let count = counted(vocabulary.count(&prompt), "Counting the prompt")?;
-            i64::try_from(count).ok()?
-        }
+    let count = if let Some(fit) = envelope_fit(runtime, snapshot, providers) {
+        let messages = snapshot.plan.selected.len() as i64;
+        let items = Ratio::from(sum_tokenized_context_items(snapshot));
+        (items + fit.predict(messages)).ceil()
+    } else {
+        let prompt = render_proxy_prompt(snapshot);
+        let count = counted(vocabulary.count(&prompt), "Counting the prompt")?;
+        i64::try_from(count).ok()?
     };
     Some((count, Method::Tokenizer))
 }

@@ -3,6 +3,7 @@ use serde_json::{Map, Value};
 use super::item::with_items;
 use super::item_file::{ROOT, import};
 use super::node::{Node, decode_field};
+use super::registry::Field;
 use super::value::normalize;
 use super::{Config, Error, ImportedItem, InstructTemplate, Kind, Result, SystemPrompt, TextCompletionsPreset};
 use crate::text::series;
@@ -222,8 +223,7 @@ fn breakers(value: &Value) -> Value {
 }
 
 fn label(kind: Kind, key: &str) -> String {
-    let label =
-        kind.fields().iter().find(|field| field.key == key).map_or_else(|| key.to_owned(), |field| field.label());
+    let label = kind.fields().iter().find(|field| field.key == key).map_or_else(|| key.to_owned(), Field::label);
     let mut chars = label.chars();
     match (chars.next(), chars.next()) {
         (Some(first), Some(second)) if !second.is_uppercase() => {
@@ -258,18 +258,18 @@ impl Notice {
 
     fn text(&self) -> String {
         let items: Vec<String> = self.imported.iter().map(|(kind, name)| format!("{kind} \"{name}\"")).collect();
-        let mut text = format!("Imported {}", series(&items));
+        let mut clauses = vec![format!("Imported {}", series(&items))];
         if !self.skipped.is_empty() {
-            text.push_str(&format!("; skipped {}", series(&self.skipped)));
+            clauses.push(format!("skipped {}", series(&self.skipped)));
         }
         if !self.left_out.is_empty() {
-            text.push_str(&format!("; left out: {}", self.left_out.join(", ")));
+            clauses.push(format!("left out: {}", self.left_out.join(", ")));
         }
         if !self.macros.is_empty() {
             let macros = self.macros.join(", ");
-            text.push_str(&format!("; its sequences hold SillyTavern macros Ashyo doesn't expand: {macros}"));
+            clauses.push(format!("its sequences hold SillyTavern macros Ashyo doesn't expand: {macros}"));
         }
-        text + "."
+        clauses.join("; ") + "."
     }
 }
 
@@ -307,7 +307,7 @@ impl<'a> Draft<'a> {
             let [low, high] =
                 DYNAMIC_TEMPERATURE.map(|(key, unset)| preset.get(key).map_or(Some(unset), Value::as_f64));
             match low.zip(high) {
-                Some((low, high)) => (Some(Value::from((low + high) / 2.0)), Value::from((high - low) / 2.0)),
+                Some((low, high)) => (Some(Value::from(low.midpoint(high))), Value::from((high - low) / 2.0)),
                 None => (Some(Value::Null), Value::Null),
             }
         } else {

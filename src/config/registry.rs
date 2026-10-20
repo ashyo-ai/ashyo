@@ -8,7 +8,13 @@ use strum::VariantArray;
 use super::error;
 use super::item::Kind;
 use super::refusal::Number;
-use super::schema::*;
+use super::schema::{
+    Character, CharacterFilter, ChatCompletionsSamplers, ChatSortBy, ColorScheme, ConnectionPreset, ContextRow,
+    ContextTemplate, GenerationType, Greeting, IncludeNames, InstructTemplate, LoreBook, LoreEntry, LoreEntrySortBy,
+    LoreInsertionStrategy, LorePosition, LoreRole, LoreSettings, MessageTimingDisplay, PatternMacros, Persona,
+    PromptPostProcessing, Protocol, ReadingFormat, ReasoningDisplay, ReasoningEffort, RegexMode, RegexScript,
+    RegexTarget, ReplyAlert, SelectiveLogic, StopSequence, SystemPrompt, TextCompletionsSamplers, Ui, Verbosity,
+};
 use super::value::{encode, out_of_range};
 use crate::json::plain;
 use crate::provider::ProviderKey;
@@ -135,6 +141,7 @@ pub(crate) trait Shape {
 impl Shape for i64 {
     const INTEGER: bool = true;
 
+    #[expect(clippy::cast_precision_loss)]
     fn number(&self) -> Option<f64> {
         Some(*self as f64)
     }

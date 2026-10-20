@@ -77,10 +77,10 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
 
 #[test]
 fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
+    use After::*;
     let (mut app, _events) = start();
     forked_chat(&mut app);
     command(&mut app, "/tree");
-    use After::*;
     for (keys, after, why) in [
         (&[][..], Cursor(4), "the highlight opens on the leaf"),
         (&[KeyCode::Up], Cursor(3), "up"),
@@ -483,7 +483,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree");
     let landed = |app: &mut App| {
-        wait_until(app, |app| !matches!(app.boxes.last(), Some(Surface::Tree(tree)) if tree.searching()))
+        wait_until(app, |app| !matches!(app.boxes.last(), Some(Surface::Tree(tree)) if tree.searching()));
     };
     let hold = Arc::clone(&tree(&mut app).hold);
     type_text(&mut app, "zzz");

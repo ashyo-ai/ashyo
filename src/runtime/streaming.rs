@@ -82,16 +82,16 @@ impl Shared {
         }
     }
 
-    fn publish_failure(&mut self, chat_id: String, error: Error) {
-        let stopped = (self.generation_stops.get(&chat_id)).is_some_and(|stop| stop.load(Ordering::SeqCst));
+    fn publish_failure(&mut self, chat_id: &str, error: Error) {
+        let stopped = (self.generation_stops.get(chat_id)).is_some_and(|stop| stop.load(Ordering::SeqCst));
         let event = if stopped {
             info!("Generation in chat {chat_id} discarded: stopped before it streamed; {}", Chain(&error));
-            StreamEvent::Discarded { chat_id: chat_id.clone(), turn: None, stopped: true }
+            StreamEvent::Discarded { chat_id: chat_id.to_owned(), turn: None, stopped: true }
         } else {
-            log_failure(&chat_id, &error);
-            StreamEvent::Failed { chat_id: chat_id.clone(), error }
+            log_failure(chat_id, &error);
+            StreamEvent::Failed { chat_id: chat_id.to_owned(), error }
         };
-        Runtime::end_generation(self, &chat_id);
+        Runtime::end_generation(self, chat_id);
         self.publish(event);
     }
 }
@@ -219,12 +219,11 @@ impl Runtime {
         let intent = match *generate {
             Generate::Send(ref content) => {
                 let chat = Runtime::streamable_chat(&mut shared, chat_id)?;
-                let draft = match drafted {
-                    Some(draft) => draft,
-                    None => {
-                        let content = typed(chat, &config, content, Role::User)?;
-                        (!content.is_empty()).then(|| Turn::new(Message::human(chat, &config, content)))
-                    }
+                let draft = if let Some(draft) = drafted {
+                    draft
+                } else {
+                    let content = typed(chat, &config, content, Role::User)?;
+                    (!content.is_empty()).then(|| Turn::new(Message::human(chat, &config, content)))
                 };
                 let sent = match draft {
                     Some(turn) => {
@@ -312,7 +311,7 @@ impl Runtime {
             if let Err(error) = streamed
                 && shared.generation_stops.get(&ended).is_some_and(own)
             {
-                shared.publish_failure(ended, error);
+                shared.publish_failure(&ended, error);
             }
         };
         let streaming = self.spawn_worker("stream", work, done);
@@ -322,7 +321,7 @@ impl Runtime {
     pub fn stream(&self, generation: Generation) {
         match self.connection(&generation.chat_id) {
             Ok(connection) => connection.stream(generation),
-            Err(error) => self.lock().publish_failure(generation.chat_id, error),
+            Err(error) => self.lock().publish_failure(&generation.chat_id, error),
         }
     }
 
@@ -366,7 +365,6 @@ impl Runtime {
     }
 
     fn keep_message(
-        &self,
         shared: &mut Shared,
         chat_id: &str,
         target: Target,
@@ -434,7 +432,7 @@ impl<'a> Connection<'a> {
         let generation_stop = self.runtime.lock().generation_stops.get(&chat_id).cloned();
         self.stop = Stop::with_runtime(generation_stop, &self.runtime.stopped);
         if let Err(error) = self.start(&chat_id, intent, frozen) {
-            self.runtime.lock().publish_failure(chat_id, error);
+            self.runtime.lock().publish_failure(&chat_id, error);
         }
     }
 
@@ -447,7 +445,7 @@ impl<'a> Connection<'a> {
                 self.stream_reply(chat_id, (RequestType::Completion, None), Role::Assistant, frozen)?;
             }
             Intent::Sysgen { prompt } => {
-                self.stream_reply(chat_id, (RequestType::Sysgen, Some(&prompt.0)), Role::System, frozen)?
+                self.stream_reply(chat_id, (RequestType::Sysgen, Some(&prompt.0)), Role::System, frozen)?;
             }
             Intent::Swipe { turn_id, message_id } => {
                 let (role, swipeable) = self.swiped(chat_id, turn_id, message_id)?;
@@ -651,7 +649,7 @@ impl<'a> Connection<'a> {
         }
         let stopped = request.stop_requested() && !state.ended();
         let event = generated
-            .and_then(|()| runtime.keep_message(&mut shared, chat_id, target, message, stopped, &snapshot))
+            .and_then(|()| Runtime::keep_message(&mut shared, chat_id, target, message, stopped, &snapshot))
             .unwrap_or_else(|error| StreamEvent::Failed { chat_id: chat_id.to_owned(), error });
         match &event {
             StreamEvent::Finished { turn, .. } => {

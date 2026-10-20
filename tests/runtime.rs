@@ -5,7 +5,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Bundle, Chat, Message, Role, Spot, Store, Turn};
+use ashyo::chat::{self, Bundle, Chat, Message, Patch, Role, Spot, Store, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus, RequestType};
 use ashyo::prompt::CandidateKind;
@@ -681,7 +681,7 @@ fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
 const STALE_RECORD: &str = r#"{"version":0,"items":[]}"#;
 
 fn connect(runtime: &Runtime, id: &str) {
-    let patch = settings_patch!(connection_provider: Some(Some(koboldcpp::KEY)));
+    let patch = settings_patch!(connection_provider: Patch::Set(koboldcpp::KEY));
     runtime.update_chat_settings(id, &patch).unwrap();
 }
 
@@ -929,7 +929,7 @@ fn held_backend(first: i64, later: i64) -> Held {
 fn closed_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
     let id = runtime.create_chat(None, false);
     let patch = settings_patch!(
-        connection_provider: Some(Some(koboldcpp::KEY)),
+        connection_provider: Patch::Set(koboldcpp::KEY),
         connection_overrides: map(json!({"address": "127.0.0.1", "port": port})),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
@@ -1136,7 +1136,7 @@ fn a_chat_s_status_reuses_a_passed_settings_check_until_they_or_the_auth_file_s_
     let id = runtime.create_chat(None, false);
     stage_stub_account(&runtime);
     let connection = map(json!({"model": "m", "account": "Stub"}));
-    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: connection);
+    let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: connection);
     runtime.update_chat_settings(&id, &patch).unwrap();
     let status = runtime.chat_status(&id).unwrap();
     let named = (status.persona.as_str(), status.character.as_str(), status.model.as_deref(), status.can_continue);

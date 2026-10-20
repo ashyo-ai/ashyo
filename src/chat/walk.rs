@@ -64,17 +64,14 @@ impl<K: Clone + PartialEq> Walker<K> {
             self.next = Some(last);
             return Visit { level, frame, top, closed: Vec::new() };
         }
-        let closed = match self.frames.iter().position(|frame| frame.first == node) {
-            Some(at) => {
-                let outer = self.frames[at].parent.clone();
-                let closed = self.frames.drain(at..).map(|frame| frame.link).collect();
-                self.next = if self.bounded && self.frames.is_empty() { None } else { outer };
-                closed
-            }
-            None => {
-                self.next = parent;
-                Vec::new()
-            }
+        let closed = if let Some(at) = self.frames.iter().position(|frame| frame.first == node) {
+            let outer = self.frames[at].parent.clone();
+            let closed = self.frames.drain(at..).map(|frame| frame.link).collect();
+            self.next = if self.bounded && self.frames.is_empty() { None } else { outer };
+            closed
+        } else {
+            self.next = parent;
+            Vec::new()
         };
         Visit { level, frame, top, closed }
     }

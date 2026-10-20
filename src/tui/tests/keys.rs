@@ -500,7 +500,7 @@ fn the_mouse_is_taken_and_released_even_on_a_panic() {
     assert!(given.iter().all(|escape| left.contains(escape)), "{left:?}");
     let released = Arc::new(Mutex::new(Vec::new()));
     let reported = Arc::new(Mutex::new(false));
-    let _hook = crate::PANIC_HOOK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _hook = crate::PANIC_HOOK.lock().unwrap_or_else(PoisonError::into_inner);
     let original = panic::take_hook();
     panic::set_hook(terminal::release_on_panic(
         {
@@ -772,7 +772,7 @@ fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
     refused(&mut app, "an inspection", no_provider);
     command(&mut app, "/model");
     refused(&mut app, "/model", no_provider);
-    let local = settings_patch!(connection_preset: Some(Some("Local".to_owned())));
+    let local = settings_patch!(connection_preset: Patch::Set("Local".to_owned()));
     app.runtime.update_chat_settings(&id, &local).unwrap();
     command(&mut app, "/model");
     refused(&mut app, "/model", "Model picker is not available for provider \"KoboldCPP\".");

@@ -327,7 +327,7 @@ mod tests {
 
     use super::*;
 
-    fn rules(scripts: Value, listed: &[&str]) -> Rules {
+    fn rules(scripts: &Value, listed: &[&str]) -> Rules {
         let mut config = Config::default();
         for script in scripts.as_array().unwrap() {
             let mut values = script.as_object().unwrap().clone();
@@ -367,11 +367,11 @@ mod tests {
             ),
         ] {
             let script = json!([{"name": "R", "global": true, "pattern": pattern, "replacement": replacement, "applies_to": ["replies"]}]);
-            assert_eq!(reply(&rules(script, &[]), text), rewritten, "{pattern}");
+            assert_eq!(reply(&rules(&script, &[]), text), rewritten, "{pattern}");
         }
         let trimmed = json!([{"name": "R", "global": true, "pattern": "/(.+)/", "replacement": "[$1]",
                               "trim_strings": ["{{char}}", "!"], "applies_to": ["replies"]}]);
-        assert_eq!(reply(&rules(trimmed, &[]), "Nyx says hi!"), "[ says hi]");
+        assert_eq!(reply(&rules(&trimmed, &[]), "Nyx says hi!"), "[ says hi]");
     }
 
     #[test]
@@ -382,7 +382,7 @@ mod tests {
             (r"/\*/", ("waves* hi *smiles*", 9), "waves* hi *smiles*"),
         ] {
             let script = json!([{"name": "R", "global": true, "pattern": pattern, "replacement": "X", "applies_to": ["replies"]}]);
-            let added = rules(script, &[]).added(text, from, RegexTarget::Replies, &macros("Ada")).into_owned();
+            let added = rules(&script, &[]).added(text, from, RegexTarget::Replies, &macros("Ada")).into_owned();
             assert_eq!(added, rewritten, "{pattern}");
         }
     }
@@ -395,7 +395,7 @@ mod tests {
             let script = json!([{"name": "R", "global": true, "pattern": "/{{user}}/g", "replacement": "_",
                                  "macros_in_pattern": macros_in_pattern, "applies_to": ["replies"]}]);
             let stage = (RegexTarget::Replies, Stage::Stored { edited: false });
-            let applied = rules(script, &[]).apply("{{user}} AxB A.B", stage, None, &macros("A.B"));
+            let applied = rules(&script, &[]).apply("{{user}} AxB A.B", stage, None, &macros("A.B"));
             assert_eq!(applied, rewritten, "{macros_in_pattern}");
         }
     }
@@ -406,7 +406,7 @@ mod tests {
         let disabled = json!({"name": "D", "global": true, "enabled": false, "pattern": "/$/", "replacement": "D",
                               "applies_to": ["replies"]});
         let scripts = json!([rule("C", true), rule("Z", false), rule("A", true), rule("B", false), disabled]);
-        let rules = rules(scripts, &["Z", "B", "A"]);
+        let rules = rules(&scripts, &["Z", "B", "A"]);
         assert_eq!((reply(&rules, "x"), reply(&rules, "")), ("xACZB".to_owned(), String::new()), "empty text is left");
     }
 

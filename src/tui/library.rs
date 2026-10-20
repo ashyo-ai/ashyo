@@ -77,7 +77,7 @@ impl Library {
             }
             self.items[index] = match &shown {
                 None => Vec::new(),
-                Some(name) => match runtime.library_item(kind.key, Some(name), None, None) {
+                Some(name) => match runtime.library_item(kind.key, Some(name)) {
                     Ok(item) => {
                         match &item {
                             LibraryItem::Connection(item) => self.provider = item.connection_provider,
@@ -299,9 +299,10 @@ impl Content for Library {
             return None;
         }
         let (by, ascending) = self.sort;
-        Some(match reverse {
-            false => Action::Set(Target::Ui(LORE_SORT_BY), json!(by.next())),
-            true => Action::Set(Target::Ui(LORE_ASCENDING), Value::Bool(!ascending)),
+        Some(if reverse {
+            Action::Set(Target::Ui(LORE_ASCENDING), Value::Bool(!ascending))
+        } else {
+            Action::Set(Target::Ui(LORE_SORT_BY), json!(by.next()))
         })
     }
 

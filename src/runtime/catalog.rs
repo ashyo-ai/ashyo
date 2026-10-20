@@ -78,16 +78,12 @@ pub(super) fn scan(chats_dir: &Path, listed: impl Fn(&Path) -> Option<CatalogEnt
 
 impl Runtime {
     pub fn start_rescan(&self) {
-        self.spawn_worker(
-            "rescan",
-            |runtime| runtime.rescan(),
-            |runtime, done| {
-                if let Ok(Err(failure)) = &done {
-                    error!("Could not rescan the chats: {}", Chain(failure));
-                }
-                runtime.lock().publish(StreamEvent::Rescanned);
-            },
-        );
+        self.spawn_worker("rescan", Runtime::rescan, |runtime, done| {
+            if let Ok(Err(failure)) = &done {
+                error!("Could not rescan the chats: {}", Chain(failure));
+            }
+            runtime.lock().publish(StreamEvent::Rescanned);
+        });
     }
 
     pub(super) fn rescan(&self) -> Result<()> {

@@ -677,7 +677,7 @@ fn to_bundle_derives_the_metadata() {
 
 fn bundle() -> Bundle {
     let mut chat = chat(transcript());
-    chat.id = "c".to_owned();
+    "c".clone_into(&mut chat.id);
     chat.time_created = ts("2026-08-02T10:00:00.000000Z");
     chat.time_modified = Some(ts("2026-08-02T10:04:00.000000Z"));
     chat.time_saved = Some(ts("2026-08-02T10:05:00.000000Z"));

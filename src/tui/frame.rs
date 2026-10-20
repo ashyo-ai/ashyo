@@ -11,7 +11,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 use super::app::{App, Focus, Report, Selection};
 use super::chat::Page;
 use super::commands::{COMMANDS, argument_hint};
-use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
+use super::completion::{Dock, LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{cut, spans_width, truncate, width, wrap_words};
 use super::scroll::{draw_list, draw_rows, follow_row, scrollbar};
 use super::status;
@@ -272,7 +272,7 @@ impl App {
     pub fn lay_out(&mut self) {
         let width = self.text_width();
         self.composer.editor.set_width(width);
-        let rows = self.dock.as_ref().map_or(0, |dock| dock.height());
+        let rows = self.dock.as_ref().map_or(0, Dock::height);
         self.layout = self.layout_with(rows);
         if self.dock.is_some() && self.layout.dock == 0 {
             self.dock = None;

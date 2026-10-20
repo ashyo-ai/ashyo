@@ -120,9 +120,8 @@ struct Card {
 
 fn read_card(body: &[u8], dropped: &mut Dropped) -> Result<Card> {
     let text = resolve_payload(body)?;
-    let card = match serde_json::from_str(&text) {
-        Ok(Value::Object(card)) => card,
-        _ => return Err(Error::CardNotObject),
+    let Ok(Value::Object(card)) = serde_json::from_str(&text) else {
+        return Err(Error::CardNotObject);
     };
     let content = match card.get("data") {
         Some(Value::Object(data)) => data,

@@ -16,7 +16,7 @@ pub enum Overhead {
     FillerMessage,
     GenerationPrefix,
     MessageEnvelope,
-    RequestOverhead,
+    Request,
 }
 
 pub trait ProviderCounts {

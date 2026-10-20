@@ -333,34 +333,22 @@ pub(super) fn protocol_options(provider: Option<&Provider>) -> Vec<NamedOption<P
         .collect()
 }
 
-pub(crate) fn library_item(
-    config: &Config,
-    kind: Kind,
-    name: Option<&str>,
-    provider: Option<Option<ProviderKey>>,
-    protocol: Option<Protocol>,
-) -> Result<LibraryItem> {
+pub(crate) fn library_item(config: &Config, kind: Kind, name: Option<&str>) -> Result<LibraryItem> {
     config.check_item(kind, name)?;
     let fields = config.current_fields(kind, name)?;
     match kind {
         Kind::Connection => {
-            let own = v::decode::<Option<ProviderKey>>(&fields["provider"]).flatten();
-            let key = provider.unwrap_or(own);
+            let key = v::decode::<Option<ProviderKey>>(&fields["provider"]).flatten();
             let provider = key.map(|key| config.provider(key));
             let preset_protocol = v::decode::<Option<Protocol>>(&fields["protocol"]).flatten();
-            let protocol = provider.and_then(|provider| provider.protocol(protocol.or(preset_protocol)));
-            let mut fields = fields;
-            if key != own {
-                fields.insert("account".to_owned(), Value::Null);
-            }
-            let own = own.map(|key| config.provider(key));
+            let protocol = provider.and_then(|provider| provider.protocol(preset_protocol));
             Ok(LibraryItem::Connection(LibraryConnection {
                 connection_provider: key,
                 connection_protocol: protocol,
                 connection_providers: provider_options(config),
                 connection_protocols: protocol_options(provider),
                 groups: connection::connection_fields(provider, |field| {
-                    Ok(connection::library_value(&fields, own, field))
+                    Ok(connection::library_value(&fields, provider, field))
                 })?,
             }))
         }

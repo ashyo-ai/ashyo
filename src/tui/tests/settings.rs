@@ -140,7 +140,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     let bar = cells(&buffer, window.y, window.right() - 1, window.right());
     assert!(bar == "█" || bar == "│", "the rows' bar: {bar:?}");
     open_category(&mut app, Category::Samplers);
-    app.runtime.update_chat_settings(&id, &settings_patch!(connection_preset: Some(None))).unwrap();
+    app.runtime.update_chat_settings(&id, &settings_patch!(connection_preset: Patch::Clear)).unwrap();
     app.refresh();
     assert_eq!(settings_category(&mut app), Category::Connection, "the highlight leaves a tab no longer offered");
     esc_closes(&mut app);
@@ -485,7 +485,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     let warm = json!({"temperature": 0.5}).as_object().unwrap().clone();
     app.runtime.save_library_object(Kind::ChatCompletions, None, "Warm", &warm).unwrap();
     let id = new_chat(&mut app);
-    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)));
+    let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY));
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
     open_settings(&mut app, Category::Samplers);
@@ -556,8 +556,8 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
 
 #[test]
 fn a_test_learning_the_context_size_keeps_its_verdict() {
-    let (mut app, _events) = start();
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    let (mut app, _events) = start();
     let answering = Arc::new(AtomicBool::new(false));
     let asked = Arc::new(AtomicUsize::new(0));
     let (switch, count) = (Arc::clone(&answering), Arc::clone(&asked));
@@ -673,7 +673,7 @@ fn a_compatible_model_picker_takes_a_typed_id_and_notes_a_failed_listing() {
     let id = new_chat(&mut app);
     let connection = json!({"base_url": base_url(serve(200, models.to_owned()))}).as_object().unwrap().clone();
     let patch =
-        settings_patch!(connection_provider: Some(Some(openai_compatible::KEY)), connection_overrides: connection);
+        settings_patch!(connection_provider: Patch::Set(openai_compatible::KEY), connection_overrides: connection);
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
     open_settings(&mut app, Category::Connection);
@@ -701,7 +701,7 @@ fn a_loaded_model_row_heads_both_model_lists_and_empties_the_model() {
     let id = new_chat(&mut app);
     let connection = json!({"address": "127.0.0.1", "port": port, "model": "first.gguf"});
     let patch = settings_patch!(
-        connection_provider: Some(Some(llamacpp::KEY)),
+        connection_provider: Patch::Set(llamacpp::KEY),
         connection_overrides: connection.as_object().unwrap().clone(),
     );
     app.runtime.update_chat_settings(&id, &patch).unwrap();
@@ -756,7 +756,7 @@ fn a_switch_over_unsaved_changes_asks_in_a_popup() {
     choose(&mut app, "Terse");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Terse");
-    assert_eq!(settings(&mut app).settings.system_prompt, None, "discard and switch");
+    assert_eq!(settings(&mut app).view.system_prompt, None, "discard and switch");
     edit(&mut app, "Saved first.");
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, &selected);
@@ -946,7 +946,7 @@ fn the_verdict_waits_out_a_probe_and_yields_only_to_a_settled_change() {
 fn the_settings_and_library_boxes_lay_out_sections_alike() {
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
-    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)));
+    let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY));
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
     command(&mut app, "/library");
@@ -997,7 +997,7 @@ fn each_scheme_paints_its_base_text_and_selection_band() {
     chat_of(&mut app, &[User("The quick brown fox")]);
     for (scheme, base, text, selection) in SCHEMES {
         app.ui.color_scheme = scheme;
-        app.shown.as_mut().expect("a chat is shown").selection = Default::default();
+        app.shown.as_mut().expect("a chat is shown").selection = Selection::default();
         let buffer = draw(&mut app, 40, 20);
         let y = row_of(&buffer, "The quick");
         let bands = [base, palette(scheme).selected_bg, selection];
@@ -1022,13 +1022,13 @@ fn each_role_under_blue_graphite_follows_its_rule() {
     let rgb = |c: u32| Color::Rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
     let p = palette(ColorScheme::BlueGraphite);
     for (color, expected, rule) in [
-        (p.muted, 0x676a70, "the text 45% into the base"),
-        (p.dim, 0x9599a0, "the text 68% into the base"),
-        (p.border_accent, 0x41729b, "the highlight 62% into the base"),
-        (p.selected_bg, 0x23262b, "the undertone 45% into the base"),
-        (p.selection, 0x2a465f, "the highlight 35% into the base"),
-        (p.code_fill, 0x22252a, "the undertone 43% into the base"),
-        (p.search, 0x447ba7, "the highlight 70% into black"),
+        (p.muted, 0x67_6a_70, "the text 45% into the base"),
+        (p.dim, 0x95_99_a0, "the text 68% into the base"),
+        (p.border_accent, 0x41_72_9b, "the highlight 62% into the base"),
+        (p.selected_bg, 0x23_26_2b, "the undertone 45% into the base"),
+        (p.selection, 0x2a_46_5f, "the highlight 35% into the base"),
+        (p.code_fill, 0x22_25_2a, "the undertone 43% into the base"),
+        (p.search, 0x44_7b_a7, "the highlight 70% into black"),
     ] {
         assert_eq!(color, rgb(expected), "{rule}");
     }
@@ -1038,8 +1038,8 @@ fn each_role_under_blue_graphite_follows_its_rule() {
 fn the_ashyo_palettes_mix_their_dim_border_and_accent_text_from_doom_one_s_colors() {
     let rgb = |c: u32| Color::Rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
     for (scheme, dim, border_accent, on_accent) in [
-        (ColorScheme::AshyoDark, 0x838893, 0x36729b, 0x000000),
-        (ColorScheme::AshyoLight, 0x76777d, 0x87a9f5, 0x000000),
+        (ColorScheme::AshyoDark, 0x83_88_93, 0x36_72_9b, 0x00_00_00),
+        (ColorScheme::AshyoLight, 0x76_77_7d, 0x87_a9_f5, 0x00_00_00),
     ] {
         let p = palette(scheme);
         assert_eq!(
@@ -1182,7 +1182,7 @@ fn the_account_row_manages_the_provider_s_accounts() {
 fn an_account_the_provider_lacks_shows_an_inert_credential_row() {
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
-    let patch = settings_patch!(connection_preset: Some(Some("Local".to_owned())));
+    let patch = settings_patch!(connection_preset: Patch::Set("Local".to_owned()));
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     let patch = settings_patch!(connection_overrides: Map::from_iter([("account".to_owned(), json!("Gone"))]));
     app.runtime.update_chat_settings(&id, &patch).unwrap();

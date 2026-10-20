@@ -1,7 +1,10 @@
 use serde_json::{Map, Value};
 
 use super::node::{check_keys, exact_field, fields, is_known, load_fields};
-use super::schema::*;
+use super::schema::{
+    ChatCompletionsSamplers, ConnectionPreset, EndpointIntent, Protocol, Provider, ProviderCategory, ProviderEndpoint,
+    TextCompletionsSamplers, Ui,
+};
 use super::{Config, Field, ProviderKey, Result};
 use crate::json::plain;
 

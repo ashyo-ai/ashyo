@@ -527,7 +527,7 @@ fn fenced(events: &[Event<'static>], (text, range): (&str, Range<usize>)) -> Vec
 }
 
 mod look {
-    use super::*;
+    use super::{Color, Modifier, P, Style, fg};
 
     pub fn emphasis() -> Style {
         Style::new().add_modifier(Modifier::ITALIC)
@@ -962,8 +962,8 @@ impl Renderer<'_> {
     ) {
         let (mut lead, mut hang) = self.leads(true);
         let width = format::spans_width(&before);
-        lead.extend(before.iter().cloned());
         hang.push(Span::styled(" ".repeat(width), before.last().map_or(Style::new(), |span| span.style)));
+        lead.extend(before);
         self.lines.push(Line { lead, hang, spans, fill, rule: false, cut, source, map });
     }
 
@@ -1006,16 +1006,13 @@ impl Renderer<'_> {
         if inlines.is_empty() {
             return;
         }
-        let (rendered, before) = match self.heading {
-            Some(level) => {
-                let style = self.style().patch(look::heading());
-                let marks = Span::styled(format!("{} ", "#".repeat(level)), look::mark());
-                (inline_lines(&inlines, style, false), vec![marks])
-            }
-            None => {
-                let style = self.style();
-                (inline_lines(&inlines, style, self.flags.dialogue), Vec::new())
-            }
+        let (rendered, before) = if let Some(level) = self.heading {
+            let style = self.style().patch(look::heading());
+            let marks = Span::styled(format!("{} ", "#".repeat(level)), look::mark());
+            (inline_lines(&inlines, style, false), vec![marks])
+        } else {
+            let style = self.style();
+            (inline_lines(&inlines, style, self.flags.dialogue), Vec::new())
         };
         let sources = self.source_lines(span, rendered.len());
         for (spans, source) in rendered.into_iter().zip(sources) {
@@ -1138,7 +1135,7 @@ impl Renderer<'_> {
                 self.frames.push((Frame::Image(dest_url.to_string()), Vec::new()));
             }
             Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link | TagEnd::Image) => {
-                self.end_frame()
+                self.end_frame();
             }
             _ => {}
         }
@@ -1178,7 +1175,7 @@ impl Renderer<'_> {
 
     fn start(&mut self, tag: &Tag<'static>) {
         match tag {
-            Tag::Paragraph => self.begin_block(),
+            Tag::Paragraph | Tag::HtmlBlock => self.begin_block(),
             Tag::Heading { level, .. } => {
                 self.begin_block();
                 self.heading = Some(*level as usize);
@@ -1195,7 +1192,6 @@ impl Renderer<'_> {
                 };
                 self.fence = Some(Fence { language, text: String::new(), at: Vec::new() });
             }
-            Tag::HtmlBlock => self.begin_block(),
             Tag::List(start) => {
                 if self.in_item() {
                     self.flush_inline();
@@ -1239,7 +1235,7 @@ impl Renderer<'_> {
 
     fn end(&mut self, end: TagEnd) {
         match end {
-            TagEnd::Paragraph => self.end_block(),
+            TagEnd::Paragraph | TagEnd::HtmlBlock => self.end_block(),
             TagEnd::Heading(_) => {
                 self.flush_inline();
                 self.heading = None;
@@ -1250,7 +1246,6 @@ impl Renderer<'_> {
                 self.containers.pop();
                 self.gap = true;
             }
-            TagEnd::HtmlBlock => self.end_block(),
             TagEnd::List(_) => {
                 self.flush_inline();
                 self.lists.pop();
@@ -1262,7 +1257,7 @@ impl Renderer<'_> {
             }
             TagEnd::Table => {
                 if let Some(table) = self.table.take() {
-                    self.table_lines(table);
+                    self.table_lines(&table);
                 }
                 self.gap = true;
             }
@@ -1299,7 +1294,7 @@ impl Renderer<'_> {
         }
     }
 
-    fn table_lines(&mut self, table: Table) {
+    fn table_lines(&mut self, table: &Table) {
         let width = |cell: &Spans| format::spans_width(&cell.0);
         let columns = (table.rows.iter()).chain([&table.head]).map(Vec::len).max().unwrap_or(0);
         let widths: Vec<usize> = (0..columns)

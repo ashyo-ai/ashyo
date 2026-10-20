@@ -63,6 +63,7 @@ impl Request {
         }
     }
 
+    #[must_use]
     pub fn decoding(self, decode: impl Fn(Option<&str>) -> Result<Event> + Send + Sync + 'static) -> Request {
         Request { decode: Box::new(decode), ..self }
     }

@@ -12,12 +12,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
     assert_eq!(app.dock.as_ref().unwrap().rows[0].description, "Inspector: on");
 
     for path in ["send", "sysgen", "swipe", "continue"] {
-        let (mut app, _events) = match path {
-            "send" => start(),
-            "sysgen" => start(),
-            "swipe" => start(),
-            _ => start(),
-        };
+        let (mut app, _events) = start();
         let id = app.runtime.create_chat(None, false);
         add_user_turn(&app, &id, "Go on.");
         let tail = add_model_turn(&app, &id, "It was late.", "");
@@ -315,7 +310,10 @@ fn the_prompt_as_sent_selects_and_copies_exactly() {
 fn a_drag_in_the_itemization_scrolls_and_selects_past_the_window() {
     let (mut app, _events) = start();
     let mut prompt = synthetic_prompt();
-    prompt.artifact = (0..1000).map(|i| format!("Word {i}. ")).collect();
+    prompt.artifact = (0..1000).fold(String::new(), |mut text, i| {
+        write!(text, "Word {i}. ").unwrap();
+        text
+    });
     app.boxes = vec![itemized(prompt, false)];
     for key in [KeyCode::Tab, KeyCode::Down, KeyCode::Enter, KeyCode::Enter, KeyCode::Tab] {
         draw(&mut app, 120, 40);

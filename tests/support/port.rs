@@ -8,7 +8,7 @@ use ashyo::config::Provider;
 use ashyo::runtime::Runtime;
 
 pub fn point_at_loopback(provider: &mut Provider, port: u16, issuer: Option<u16>) {
-    provider.address = "127.0.0.1".to_owned();
+    "127.0.0.1".clone_into(&mut provider.address);
     provider.port = Some(port.into());
     provider.ssl = false;
     if let Some(issuer) = issuer {
@@ -53,7 +53,7 @@ fn closed_socket() -> (u16, OwnedFd) {
         let socket = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
         assert!(socket >= 0);
         assert_eq!(libc::bind(socket, (&raw const address).cast(), length), 0);
-        assert_eq!(libc::getsockname(socket, (&raw mut address).cast(), &mut length), 0);
+        assert_eq!(libc::getsockname(socket, (&raw mut address).cast(), &raw mut length), 0);
         OwnedFd::from_raw_fd(socket)
     };
     (u16::from_be(address.sin_port), socket)

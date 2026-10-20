@@ -29,7 +29,7 @@ use super::theme::{P, band, bold, fg};
 pub struct Entry {
     pub id: String,
     pub label: String,
-    pub entry: Option<CatalogEntry>,
+    pub catalog: Option<CatalogEntry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -147,7 +147,7 @@ impl Picker {
         (self.sort_by, self.ascending) = (ui.chat_sort_by, ui.chat_sort_ascending);
         let arrow = if self.ascending { '↑' } else { '↓' };
         self.name = format!("Chats — {} {arrow}", <&str>::from(self.sort_by));
-        self.place(was.clone());
+        self.place(was.as_deref());
         if self.chosen().map(|entry| &entry.id) != was.as_ref() {
             self.mode = Mode::Rows;
         }
@@ -155,7 +155,7 @@ impl Picker {
 
     pub fn highlight(&mut self, id: &str) {
         self.search.clear();
-        self.place(Some(id.to_owned()));
+        self.place(Some(id));
     }
 
     pub fn ask_format(&mut self, include: Include, loading: &[String]) {
@@ -165,7 +165,7 @@ impl Picker {
     }
 
     fn menu(&self) -> Popup {
-        let saved = self.chosen().is_some_and(|entry| entry.entry.is_some());
+        let saved = self.chosen().is_some_and(|entry| entry.catalog.is_some());
         let items: &[&str] = if saved { &[DETAILS, RENAME, IMPORT, EXPORT, DELETE] } else { &[IMPORT] };
         Popup::menu(items.iter().map(|&item| item.to_owned()).collect())
     }
@@ -184,12 +184,12 @@ impl Picker {
     fn narrow(&mut self, change: impl FnOnce(&mut Picker)) {
         let was = self.chosen().map(|entry| entry.id.clone());
         change(self);
-        self.place(was);
+        self.place(was.as_deref());
     }
 
-    fn place(&mut self, was: Option<String>) {
+    fn place(&mut self, was: Option<&str>) {
         let rows = self.rows();
-        let at = rows.iter().position(|row| matches!(row, Row::Chat(entry) if Some(&entry.id) == was.as_ref()));
+        let at = rows.iter().position(|row| matches!(row, Row::Chat(entry) if Some(entry.id.as_str()) == was));
         let chat = |i: usize| matches!(rows[i], Row::Chat(_));
         self.cursor = at.unwrap_or_else(|| nearest_row(0, 1, rows.len(), chat));
     }
@@ -339,7 +339,7 @@ impl Picker {
             _ => {
                 let was = self.chosen().map(|entry| entry.id.clone());
                 if self.search.handle_key(key) == Some(true) {
-                    self.place(was);
+                    self.place(was.as_deref());
                 }
             }
         }
@@ -347,7 +347,7 @@ impl Picker {
     }
 
     fn details(&self, columns: usize) -> Vec<Line<'static>> {
-        let Some(entry) = self.chosen().and_then(|entry| entry.entry.as_ref()) else {
+        let Some(entry) = self.chosen().and_then(|entry| entry.catalog.as_ref()) else {
             return Vec::new();
         };
         let meta = &entry.meta;

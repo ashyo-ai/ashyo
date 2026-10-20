@@ -399,10 +399,8 @@ fn says(text: &str, lowered: &str, words: &[(String, bool)]) -> bool {
 }
 
 fn words(search: &str) -> Vec<(String, bool)> {
-    let typed = |word: &str| match word.chars().any(char::is_uppercase) {
-        true => (word.to_owned(), true),
-        false => (lower(word), false),
-    };
+    let typed =
+        |word: &str| if word.chars().any(char::is_uppercase) { (word.to_owned(), true) } else { (lower(word), false) };
     search.split_whitespace().map(typed).collect()
 }
 
@@ -414,7 +412,7 @@ pub struct Kept {
 }
 
 pub struct Tree {
-    tree: Arc<TreeView>,
+    shown: Arc<TreeView>,
     pub built: (u64, Option<Uuid>),
     pub view: TreeViewKind,
     pub search: Search,
@@ -446,7 +444,7 @@ impl Tree {
     pub fn opened(kept: Kept) -> Tree {
         let mut this = Tree {
             view: kept.view,
-            tree: kept.tree,
+            shown: kept.tree,
             built: kept.built,
             search: Search::default(),
             expanded: HashSet::new(),
@@ -466,38 +464,38 @@ impl Tree {
             stopped: Arc::default(),
         };
         this.rows = this.laid();
-        let leaf = this.lineage().leaf(&this.tree);
+        let leaf = this.lineage().leaf(&this.shown);
         this.cursor = this.rows.iter().position(|row| row.node == leaf.node && row.via == leaf.via).unwrap_or(0);
         this.offset = this.cursor;
         this
     }
 
     pub fn kept(self) -> Kept {
-        Kept { built: self.built, tree: self.tree, lineage: self.lineage, view: self.view }
+        Kept { built: self.built, tree: self.shown, lineage: self.lineage, view: self.view }
     }
 
     pub fn refresh(&mut self, tree: TreeView) {
-        if self.tree.turns == tree.turns && self.tree.leaf == tree.leaf && self.tree.names == tree.names {
+        if self.shown.turns == tree.turns && self.shown.leaf == tree.leaf && self.shown.names == tree.names {
             return;
         }
         self.narrow(|this| {
-            if !this.tree.turns.iter().map(|turn| &turn.content).eq(tree.turns.iter().map(|turn| &turn.content)) {
+            if !this.shown.turns.iter().map(|turn| &turn.content).eq(tree.turns.iter().map(|turn| &turn.content)) {
                 this.lowered = Lowercase::default();
             }
-            if !this.tree.turns.iter().map(shape).eq(tree.turns.iter().map(shape)) {
+            if !this.shown.turns.iter().map(shape).eq(tree.turns.iter().map(shape)) {
                 this.lineage = Arc::default();
             }
-            this.tree = Arc::new(tree);
+            this.shown = Arc::new(tree);
         });
     }
 
     fn turn(&self, node: usize) -> Option<&TreeTurnView> {
-        node.checked_sub(1).map(|at| &self.tree.turns[at])
+        node.checked_sub(1).map(|at| &self.shown.turns[at])
     }
 
     fn mark(&self, node: usize, via: Option<usize>) -> Mark {
         let turn = self.turn(node)?;
-        Some(Spot { turn: turn.id, via: via.map(|link| self.tree.turns[link].id) })
+        Some(Spot { turn: turn.id, via: via.map(|link| self.shown.turns[link].id) })
     }
 
     fn spot(&self, row: &TreeRow) -> Option<Spot> {
@@ -508,7 +506,7 @@ impl Tree {
         match (self.turn(row.node), mark) {
             (None, None) => true,
             (Some(turn), Some(spot)) => {
-                turn.id == spot.turn && row.via.map(|link| self.tree.turns[link].id) == spot.via
+                turn.id == spot.turn && row.via.map(|link| self.shown.turns[link].id) == spot.via
             }
             _ => false,
         }
@@ -527,11 +525,11 @@ impl Tree {
     }
 
     fn lineage(&self) -> &Lineage {
-        self.lineage.get_or_init(|| Lineage::new(&self.tree))
+        self.lineage.get_or_init(|| Lineage::new(&self.shown))
     }
 
     fn laid(&self) -> Vec<TreeRow> {
-        let walk = Walk::new(&self.tree, self.lineage());
+        let walk = Walk::new(&self.shown, self.lineage());
         match self.view {
             TreeViewKind::All => walk.tree_rows(|at| self.expanded.contains(&self.mark(at.node, at.via))),
             TreeViewKind::ActiveBranch => walk.path_rows(None, &NEVER).unwrap_or_default(),
@@ -559,7 +557,7 @@ impl Tree {
     pub fn job(&self) -> Option<impl FnOnce() -> Answer + Send + 'static> {
         let pending = self.searching.as_ref().filter(|search| search.request.is_none())?;
         let search = Searching {
-            tree: Arc::clone(&self.tree),
+            tree: Arc::clone(&self.shown),
             lineage: Arc::clone(&self.lineage),
             slot: Arc::clone(&self.lowered.0),
             view: self.view,
@@ -587,6 +585,7 @@ impl Tree {
     }
 
     #[cfg(not(test))]
+    #[expect(clippy::unused_self)]
     pub fn patience(&self) -> Duration {
         PATIENCE
     }
@@ -700,7 +699,7 @@ impl Tree {
         };
         let text = text.trim();
         let named = |shown: &&TreeTurnView| shown.id == turn.turn;
-        let shown = self.tree.turns.get(at).filter(named).or_else(|| self.tree.turns.iter().find(named));
+        let shown = self.shown.turns.get(at).filter(named).or_else(|| self.shown.turns.iter().find(named));
         if !text.is_empty() {
             Command::Do(Action::LabelTurn(turn, text.to_owned()))
         } else if shown.is_some_and(|shown| shown.label.is_some()) {
@@ -713,7 +712,7 @@ impl Tree {
 
     fn note(&self, node: usize) -> String {
         let Some(turn) = self.turn(node) else {
-            return format!("Chat created {}", format::time(self.tree.time_created));
+            return format!("Chat created {}", format::time(self.shown.time_created));
         };
         let mut parts = vec![format!("Created {}", format::time(turn.time_created))];
         if let Some(edited) = turn.time_modified {
@@ -723,7 +722,7 @@ impl Tree {
             parts.push(format!("swipe {}/{}", turn.active_message.map_or(0, |at| at + 1), turn.message_count));
         }
         if let (Some(provider), Some(model)) = (turn.provider, turn.model) {
-            parts.push(format!("{} · {}", self.tree.names[provider], self.tree.names[model]));
+            parts.push(format!("{} · {}", self.shown.names[provider], self.shown.names[model]));
         }
         parts.join(" · ")
     }
@@ -845,7 +844,7 @@ impl Pane for Tree {
             }
             KeyCode::Enter => match chosen {
                 Some(row) if row.node == ROOT => return Command::Do(Action::RestartChat),
-                Some(row) if self.lineage().leaf(&self.tree).is(At { node: row.node, via: row.via, step: 0 }) => {
+                Some(row) if self.lineage().leaf(&self.shown).is(At { node: row.node, via: row.via, step: 0 }) => {
                     return Command::Back;
                 }
                 Some(row) => return Command::Do(Action::SwitchLeaf(self.spot(&row))),

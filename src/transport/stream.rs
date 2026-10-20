@@ -82,8 +82,7 @@ pub(crate) fn decode(event: Option<&str>) -> Result<Event> {
     }
     let mut delta = Delta { model: string(&data, "model"), provider: string(&data, "provider"), ..Delta::default() };
     if let Some(Value::String(token)) = value(&data, "token") {
-        delta.content = token.clone();
-        return Ok(Event::Delta(delta));
+        return Ok(Event::Delta(Delta { content: token.clone(), ..delta }));
     }
     if let Some(usage) = value(&data, "usage") {
         delta.completion_tokens = count(usage, "completion_tokens");
@@ -95,11 +94,13 @@ pub(crate) fn decode(event: Option<&str>) -> Result<Event> {
     let choice_delta = choice.and_then(|choice| value(choice, "delta"));
     let content =
         choice.and_then(|choice| value(choice, "text")).or_else(|| choice_delta.and_then(|d| value(d, "content")));
-    delta.content = content.and_then(Value::as_str).unwrap_or_default().to_owned();
     let reasoning = choice_delta.and_then(|d| non_empty(d, "reasoning_content").or_else(|| non_empty(d, "reasoning")));
-    delta.reasoning = reasoning.unwrap_or_default().to_owned();
-    delta.finish_reason = choice.and_then(|choice| string(choice, "finish_reason"));
-    Ok(Event::Delta(delta))
+    Ok(Event::Delta(Delta {
+        content: content.and_then(Value::as_str).unwrap_or_default().to_owned(),
+        reasoning: reasoning.unwrap_or_default().to_owned(),
+        finish_reason: choice.and_then(|choice| string(choice, "finish_reason")),
+        ..delta
+    }))
 }
 
 #[cfg(test)]

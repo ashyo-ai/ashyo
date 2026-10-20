@@ -22,7 +22,7 @@ pub fn read_tool() -> Result<String, String> {
                 return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
             }
             Ok(output) => return Err(String::from_utf8_lossy(&output.stderr).into_owned()),
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error.to_string()),
         }
     }

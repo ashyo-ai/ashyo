@@ -219,7 +219,7 @@ impl Callback {
         })
     }
 
-    fn listen(self, shared: Arc<Shared>, claimed: Sender<Claimed>) {
+    fn listen(self, shared: &Arc<Shared>, claimed: &Sender<Claimed>) {
         loop {
             let ended = *shared.ended.lock().unwrap_or_else(PoisonError::into_inner);
             if ended.is_some_and(|ended| ended.elapsed() >= LINGER) {
@@ -229,7 +229,7 @@ impl Callback {
                 thread::sleep(WAIT_INTERVAL);
                 continue;
             };
-            let (shared, claimed) = (Arc::clone(&shared), claimed.clone());
+            let (shared, claimed) = (Arc::clone(shared), claimed.clone());
             let answering = thread::Builder::new()
                 .name("ashyo-login-arrival".to_owned())
                 .spawn(move || answer(stream, &shared, &claimed));
@@ -250,7 +250,7 @@ impl Callback {
         let listening = Arc::clone(&shared);
         thread::Builder::new()
             .name("ashyo-login-callback".to_owned())
-            .spawn(move || self.listen(listening, claims))
+            .spawn(move || self.listen(&listening, &claims))
             .map_err(|error| Error::Oauth(format!("Listening for the login's callback failed: {error}")))?;
         let outcome = loop {
             if stop.stopped() && shared.take(BY_END) {

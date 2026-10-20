@@ -28,7 +28,7 @@ fn reason(vocabularies: &Vocabularies, name: &str) -> String {
             assert_eq!(vocabulary, name);
             reason
         }
-        error => panic!("not a rejection: {error}"),
+        error @ Error::Encode { .. } => panic!("not a rejection: {error}"),
     }
 }
 

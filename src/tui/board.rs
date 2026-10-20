@@ -328,7 +328,7 @@ impl List {
         List { loading: Some(request), ..List::new(field, choosing, Vec::new(), 0) }
     }
 
-    fn accounts(field: Field, accounts: Vec<String>) -> List {
+    fn accounts(field: Field, accounts: &[String]) -> List {
         let mut choices: Vec<Choice<Value>> =
             (accounts.iter()).map(|name| Choice::new(Value::String(name.clone()), name)).collect();
         choices.push(Choice::new(Value::Null, "None"));
@@ -360,7 +360,7 @@ impl List {
         self.choosing == Choosing::Accounts && self.cursor + 1 == self.choices.len()
     }
 
-    fn models(field: Field, models: Vec<Model>, typed: bool) -> List {
+    fn models(field: Field, models: &[Model], typed: bool) -> List {
         let current = field.value.as_str().unwrap_or_default().to_owned();
         let choices: Vec<Choice<Value>> =
             models.iter().map(|model| Choice::model(model, &current).map(Value::String)).collect();
@@ -764,7 +764,7 @@ impl Board {
         }
     }
 
-    pub fn list_accounts(&mut self, field: Field, accounts: Vec<String>) {
+    pub fn list_accounts(&mut self, field: Field, accounts: &[String]) {
         self.mode = Mode::List(List::accounts(field, accounts));
         self.follow = true;
     }
@@ -1629,12 +1629,10 @@ impl Pane for Board {
         let typed = list.choosing == Choosing::Models
             && self.content.provider().is_some_and(|key| key.adapter().takes_typed_model());
         let mut filled = match answer {
-            Ok(runtime::Answer::Models(models)) => List::models(list.field, models, typed),
+            Ok(runtime::Answer::Models(models)) => List::models(list.field, &models, typed),
             Ok(runtime::Answer::ModelProviders(providers)) => List::providers(list.field, providers),
             Ok(_) => return Answered::Kept,
-            Err(error) if typed => {
-                List { note: Some(error.to_string()), ..List::models(list.field, Vec::new(), typed) }
-            }
+            Err(error) if typed => List { note: Some(error.to_string()), ..List::models(list.field, &[], typed) },
             Err(error) => return Answered::Failed(error),
         };
         if !list.search.is_empty() {

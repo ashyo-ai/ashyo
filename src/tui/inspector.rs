@@ -14,7 +14,7 @@ use super::format::{self, wrap, wrap_ranges};
 use super::frame::Footer;
 use super::reader::{Built, Reader, Rows, scrolled};
 use super::scroll::follow_row;
-use super::status::bar;
+use super::status::{bar, percent_of};
 use super::surface::{Answered, Pane};
 use super::tabs;
 use super::theme::{P, band, bold, fg};
@@ -111,7 +111,7 @@ pub enum View {
 }
 
 pub struct Itemization {
-    pub itemization: context::Itemization,
+    pub inspected: context::Itemization,
     pub view: View,
     pub reader: Reader,
     pub cursor: usize,
@@ -131,7 +131,7 @@ impl Itemization {
     pub fn new(itemization: context::Itemization) -> Itemization {
         let count = itemization.prompt.as_ref().map_or(0, |prompt| prompt.items.len());
         Itemization {
-            itemization,
+            inspected: itemization,
             view: View::Overview,
             reader: Reader::default(),
             cursor: 0,
@@ -141,7 +141,7 @@ impl Itemization {
     }
 
     fn prompt(&self) -> Option<&ItemizedPrompt> {
-        prompted(&self.itemization)
+        prompted(&self.inspected)
     }
 
     fn items(&self) -> &[context::Item] {
@@ -152,7 +152,7 @@ impl Itemization {
         match view {
             View::Overview => true,
             View::Breakdown => self.prompt().is_some(),
-            View::Prompt => !artifact(&self.itemization).is_empty(),
+            View::Prompt => !artifact(&self.inspected).is_empty(),
         }
     }
 
@@ -173,10 +173,10 @@ impl Itemization {
     }
 
     fn lines(&self, width: usize) -> Built {
-        let status = self.itemization.status;
+        let status = self.inspected.status;
         let mut lines = wrapped(status.label(), width, bold(P.text));
         lines.extend(wrapped(status.description(), width, fg(P.muted)));
-        if self.itemization.moved && self.itemization.prompt.is_some() {
+        if self.inspected.moved && self.inspected.prompt.is_some() {
             lines.extend(wrapped(MOVED_NOTE, width, fg(P.muted)));
         }
         lines.push(Line::default());
@@ -205,7 +205,7 @@ impl Itemization {
     }
 
     pub fn select_all(&mut self) {
-        self.reader.select_all(artifact(&self.itemization));
+        self.reader.select_all(artifact(&self.inspected));
     }
 
     fn breakdown(&self, prompt: &ItemizedPrompt, width: usize) -> (Vec<Line<'static>>, usize) {
@@ -278,7 +278,7 @@ impl Pane for Itemization {
             self.reader.offset = follow_row(self.reader.offset, cursor, visible, total);
         }
         self.follow = false;
-        let artifact = artifact(&self.itemization);
+        let artifact = artifact(&self.inspected);
         self.reader.offset = self.reader.rows.draw(buffer, window, artifact, self.reader.offset);
         self.reader.paint_selection(buffer, window, artifact);
     }
@@ -319,7 +319,7 @@ impl Pane for Itemization {
     }
 
     fn text(&self) -> Option<&str> {
-        self.reader.selected(artifact(&self.itemization))
+        self.reader.selected(artifact(&self.inspected))
     }
 
     fn clear_selection(&mut self) {
@@ -331,7 +331,7 @@ impl Pane for Itemization {
         self.reader.clear();
         let dragging = if self.view == View::Prompt {
             self.fit(window);
-            self.reader.select_at(artifact(&self.itemization), x, y, window)
+            self.reader.select_at(artifact(&self.inspected), x, y, window)
         } else {
             false
         };
@@ -344,7 +344,7 @@ impl Pane for Itemization {
     fn drag_to(&mut self, x: u16, y: u16, window: Rect) {
         let window = tabs::split(window).1;
         self.fit(window);
-        self.reader.extend_to(artifact(&self.itemization), x, y, window);
+        self.reader.extend_to(artifact(&self.inspected), x, y, window);
     }
 }
 
@@ -388,18 +388,16 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         }
     }
     let overview = &prompt.overview;
-    let total = overview.total as f64;
     lines.push(Line::default());
     for category in &overview.categories {
         let label = match category.count {
             Some(count) if count > 0 => format!("{} ({count})", category.key.label()),
             _ => category.key.label().to_owned(),
         };
-        let value = category.total as f64;
-        let share = if total > 0.0 { value / total * 100.0 } else { 0.0 };
-        lines.extend(row(&label, format!("{} tokens ({share:.0}%)", thousands(value))));
+        let share = percent_of(category.total, overview.total);
+        lines.extend(row(&label, format!("{} tokens ({share:.0}%)", thousands(category.total))));
         for child in &category.children {
-            lines.extend(row(&format!("  {}", child.kind.overview_label()), thousands(child.total as f64)));
+            lines.extend(row(&format!("  {}", child.kind.overview_label()), thousands(child.total)));
         }
     }
     lines.push(Line::default());
@@ -408,20 +406,20 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     if let Some(budget) = &prompt.budget
         && budget.budget.effective > 0
     {
-        let percent = budget.used as f64 / budget.budget.effective as f64 * 100.0;
+        let percent = percent_of(budget.used, budget.budget.effective);
         let label = format!(" {percent:.0}%");
         let cells = width.saturating_sub(format::width(&label)).min(BAR_CELLS);
         let mut spans = bar(percent, cells);
         spans.push(Span::raw(label));
         lines.push(Line::from(spans));
     }
-    lines.extend(row(Overview::LABEL, thousands(total)).into_iter().map(bolded));
+    lines.extend(row(Overview::LABEL, thousands(overview.total)).into_iter().map(bolded));
     if let Some(budget) = &prompt.budget {
         let rows = budget.rows();
         for (index, budget_row) in rows.iter().enumerate() {
-            let value = thousands(budget_row.value as f64);
+            let value = thousands(budget_row.value);
             let value = match budget_row.of {
-                Some(of) => format!("{value} of {}", thousands(of as f64)),
+                Some(of) => format!("{value} of {}", thousands(of)),
                 None => value,
             };
             let last = index + 1 == rows.len();
@@ -433,10 +431,10 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     }
     for run in &snapshot.plan.rejected {
         let label = format!("{} ({})", run.kind.label(), run.count);
-        lines.extend(row(&label, format!("{} tokens", thousands(run.estimate_sum as f64))));
+        lines.extend(row(&label, format!("{} tokens", thousands(run.estimate_sum))));
         lines.extend(hanging(&format!("  {}", run.strategy.label()), usize::MAX, width));
         for entry in &run.entries {
-            lines.extend(row(&format!("  {}", entry.header), format!("{} tokens", thousands(entry.estimate as f64))));
+            lines.extend(row(&format!("  {}", entry.header), format!("{} tokens", thousands(entry.estimate))));
         }
     }
     let skipped = &snapshot.lore.skipped;
@@ -445,7 +443,7 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         for entry in skipped {
             let reason = match &entry.reason {
                 SkipReason::OverBudget { budget } => {
-                    format!("Over the lore budget ({} tokens)", thousands(*budget as f64))
+                    format!("Over the lore budget ({} tokens)", thousands(*budget))
                 }
                 SkipReason::DelayedUntilRecursion { level: ..=1 } => "Delayed until recursion".to_owned(),
                 SkipReason::DelayedUntilRecursion { level } => format!("Delayed until recursion level {level}"),
@@ -455,7 +453,7 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
                 SkipReason::OnCooldown { remaining } => format!("On cooldown, {remaining} more messages"),
                 SkipReason::Delayed { messages: 1 } => "Delayed until the chat holds 1 message".to_owned(),
                 SkipReason::Delayed { messages } => {
-                    format!("Delayed until the chat holds {} messages", thousands(*messages as f64))
+                    format!("Delayed until the chat holds {} messages", thousands(*messages))
                 }
                 SkipReason::OutletUnused { name } => format!("Outlet “{name}” is not used in the prompt"),
                 SkipReason::NoOutletName => "No outlet name".to_owned(),
@@ -467,8 +465,8 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-fn thousands(value: f64) -> String {
-    let digits = (value.round() as i64).abs().to_string();
+fn thousands(value: i64) -> String {
+    let digits = value.unsigned_abs().to_string();
     let mut out = String::new();
     for (index, digit) in digits.chars().enumerate() {
         if index > 0 && (digits.len() - index).is_multiple_of(3) {
@@ -476,7 +474,7 @@ fn thousands(value: f64) -> String {
         }
         out.push(digit);
     }
-    if value < 0.0 {
+    if value < 0 {
         out.insert(0, '-');
     }
     out

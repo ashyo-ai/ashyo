@@ -96,6 +96,7 @@ pub fn maybe_time(timestamp: Option<Timestamp>) -> String {
     timestamp.map_or_else(|| "—".to_owned(), time)
 }
 
+#[expect(clippy::cast_precision_loss)]
 pub fn size(bytes: u64) -> String {
     let units = ["KiB", "MiB", "GiB"];
     let mut value = bytes as f64;
@@ -217,7 +218,7 @@ pub fn wrap_words(text: &str, width: usize) -> Vec<String> {
             continue;
         }
         if line.is_empty() {
-            line = word.to_owned();
+            line.push_str(word);
         } else if self::width(&line) + 1 + self::width(word) <= width {
             line.push(' ');
             line.push_str(word);

@@ -159,7 +159,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::chat::{Message, SettingsPatch, Store};
+    use crate::chat::{Message, Patch, SettingsPatch, Store};
     use crate::config::{Config, Kind, Protocol, ProviderKey};
     use crate::context::{LoreRolls, ParityDeltas, ProviderCounts, RequestType, Transcript};
     use crate::prompt::{Inputs, Macros};
@@ -177,7 +177,7 @@ mod tests {
             let mut config = Config::default();
             let provider = ProviderKey::all().find(|&key| config.provider(key).protocols().contains(&protocol));
             let mut chat = Chat::new(None);
-            let patch = SettingsPatch { connection_provider: Some(provider), ..Default::default() };
+            let patch = SettingsPatch { connection_provider: Patch::from(provider), ..Default::default() };
             chat.update_settings(&mut config, &patch).unwrap();
             chat.set_setting(&config, Kind::Connection, "context_size", &json!(1200)).unwrap();
             chat.set_setting(&config, Kind::Connection, "protocol", &json!(protocol)).unwrap();
@@ -235,7 +235,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut config = Config::default();
         let mut chat = Chat::new(None);
-        let provider = Some(ProviderKey::all().next());
+        let provider = Patch::from(ProviderKey::all().next());
         chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
             .unwrap();
         for text in prompts {

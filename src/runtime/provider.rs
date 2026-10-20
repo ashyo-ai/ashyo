@@ -7,7 +7,7 @@ use log::{Level, debug, log, warn};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, Message, token_count};
+use crate::chat::{self, Chat, Message, Patch, token_count};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
     Calibration, Collector, Estimate, Estimator, Method, Overhead, ParityDeltas, Plan, ProviderCounts, Replan,
@@ -476,7 +476,7 @@ impl Runtime {
         let config = self.config();
         let mut chat = Chat::new(None);
         let patch = settings_patch!(
-            connection_preset: Some(name.map(str::to_owned)),
+            connection_preset: Patch::from(name.map(str::to_owned)),
             connection_overrides: values.clone(),
         );
         chat.update_settings(&mut config.clone(), &patch)?;

@@ -313,13 +313,15 @@ impl Chat {
         let (bundle, mut reader) = store.reader(rows)?;
         let read: f64 = bundle.turns.iter().map(|turn| duration(turn)).sum();
         let positions = reader.positions();
+        #[expect(clippy::cast_precision_loss)]
+        let unread = bundle.meta.duration as f64 - read;
         let unloaded = Unloaded {
             above: if reader.path_read() { 0 } else { (bundle.meta.turn_count as usize).saturating_sub(positions) },
             path: reader.path_read(),
             read: positions,
             failed: false,
             nodes: reader.read(),
-            seconds: if reader.path_read() { 0.0 } else { bundle.meta.duration as f64 - read },
+            seconds: if reader.path_read() { 0.0 } else { unread },
             stored: bundle.meta.duration,
             personas: bundle.meta.personas.clone(),
             characters: bundle.meta.characters.clone(),
@@ -327,12 +329,11 @@ impl Chat {
         };
         let joins = reader.take_joins().unwrap_or_default();
         let mut chat = Chat { unloaded: Some(unloaded), joins, ..Chat::from_bundle(bundle) };
-        let reader = match reader.read() < reader.total {
-            true => Some(reader),
-            false => {
-                chat.finish_load(reader)?;
-                None
-            }
+        let reader = if reader.read() < reader.total {
+            Some(reader)
+        } else {
+            chat.finish_load(reader)?;
+            None
         };
         if amend(&mut chat.state) {
             chat.unsaved.change_state();

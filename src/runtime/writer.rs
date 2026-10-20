@@ -45,14 +45,10 @@ impl Runtime {
     }
 
     pub fn start_flush(&self) {
-        self.spawn_worker(
-            "flush",
-            |runtime| runtime.flush(),
-            |runtime, failures| {
-                let failures = failures.unwrap_or_else(|error| vec![error.to_string()]);
-                runtime.lock().publish(StreamEvent::Flushed { failures });
-            },
-        );
+        self.spawn_worker("flush", Runtime::flush, |runtime, failures| {
+            let failures = failures.unwrap_or_else(|error| vec![error.to_string()]);
+            runtime.lock().publish(StreamEvent::Flushed { failures });
+        });
     }
 
     pub fn flush(&self) -> Vec<String> {
@@ -77,7 +73,7 @@ impl Runtime {
                 })
                 .collect();
             shared.writing.extend(commits.iter().map(|(_, commit)| commit.meta.id.clone()));
-            let rewrites: Vec<Rewrite> = shared.rewrites.to_vec();
+            let rewrites: Vec<Rewrite> = shared.rewrites.clone();
             (commits, rewrites, std::mem::take(&mut shared.cleanups))
         };
         let mut failures = Vec::new();

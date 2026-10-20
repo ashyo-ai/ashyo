@@ -166,15 +166,14 @@ impl Editor {
     fn laid<R>(&self, width: usize, read: impl FnOnce(&[Range<usize>]) -> R) -> R {
         let mut laid = self.laid.borrow_mut();
         laid.retain(|&(changed, ..)| changed == self.changed);
-        let at = match laid.iter().position(|&(_, at, _)| at == width) {
-            Some(at) => at,
-            None => {
-                if laid.len() > 1 {
-                    laid.remove(0);
-                }
-                laid.push((self.changed, width, wrap_ranges(&self.text, width)));
-                laid.len() - 1
+        let at = if let Some(at) = laid.iter().position(|&(_, at, _)| at == width) {
+            at
+        } else {
+            if laid.len() > 1 {
+                laid.remove(0);
             }
+            laid.push((self.changed, width, wrap_ranges(&self.text, width)));
+            laid.len() - 1
         };
         read(&laid[at].2)
     }

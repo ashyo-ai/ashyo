@@ -10,6 +10,7 @@ use super::app::{Action, App, Asked, End, Focus, MessageMenu, Selection};
 use super::chat::{Blocks, Chat, Content, Key, Look, Match, MessageAction, Page, Row, Rows};
 use super::editor::Editor;
 use super::format::{self, width};
+use super::markdown::Code;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::follow_row;
 use super::session::Session;
@@ -146,13 +147,13 @@ fn action_labels(chat: &Chat, turns: &[Uuid], ui: &Ui) -> Vec<String> {
 }
 
 fn marked_end(rows: &Rows) -> usize {
-    let lead = rows.rows.iter().take_while(|row| !row.marked).count();
-    lead + rows.rows[lead..].iter().take_while(|row| row.marked).count()
+    let lead = rows.drawn.iter().take_while(|row| !row.marked).count();
+    lead + rows.drawn[lead..].iter().take_while(|row| row.marked).count()
 }
 
 fn built(chat: &Chat, blocks: &mut Blocks, at: usize, look: &Look) -> Rows {
     let rows = chat.block_rows(&blocks.list()[at], look);
-    blocks.measure(at, rows.rows.len());
+    blocks.measure(at, rows.drawn.len());
     rows
 }
 
@@ -253,7 +254,7 @@ impl Session {
             scheme,
             zone: jiff::tz::TimeZone::system(),
             query: view.query.clone(),
-            current: view.matches.get(view.current).cloned(),
+            current: view.matches.get(view.current).copied(),
         })
     }
 
@@ -302,7 +303,7 @@ impl Session {
             let (pinned, count) = (view.pinned, blocks.len());
             let (mut at, row) =
                 if pinned { (count - 1, usize::MAX) } else { blocks.locate(view.top).unwrap_or((0, 0)) };
-            let mut above = built(chat, blocks, at, look).rows;
+            let mut above = built(chat, blocks, at, look).drawn;
             let mut row = row.min(above.len());
             if !pinned {
                 row = row.min(above.len().saturating_sub(1));
@@ -311,7 +312,7 @@ impl Session {
             let mut next = at;
             while shown.len() < visible && next + 1 < count {
                 next += 1;
-                let rows = built(chat, blocks, next, look).rows;
+                let rows = built(chat, blocks, next, look).drawn;
                 shown.extend(rows.into_iter().enumerate().map(|(n, each)| ((next, n), each)));
             }
             while shown.len() < visible {
@@ -320,7 +321,7 @@ impl Session {
                     shown.push_front(((at, row), each));
                 } else if at > 0 {
                     at -= 1;
-                    above = built(chat, blocks, at, look).rows;
+                    above = built(chat, blocks, at, look).drawn;
                     row = above.len();
                 } else {
                     break;
@@ -347,7 +348,7 @@ impl Session {
         };
         let rows = built(chat, &mut view.blocks, at, look);
         view.blocks.settle();
-        let Some(first) = rows.rows.iter().position(|row| row.content.as_ref().is_some_and(|said| said.line == line))
+        let Some(first) = rows.drawn.iter().position(|row| row.content.as_ref().is_some_and(|said| said.line == line))
         else {
             return;
         };
@@ -360,7 +361,7 @@ impl Session {
         let Some((mut at, row)) = blocks.locate(self.transcript.top) else {
             return;
         };
-        let height = |blocks: &mut Blocks, at: usize| built(chat, blocks, at, look).rows.len() as isize;
+        let height = |blocks: &mut Blocks, at: usize| built(chat, blocks, at, look).drawn.len() as isize;
         let mut row = row as isize + rows;
         while row < 0 && at > 0 {
             at -= 1;
@@ -379,10 +380,10 @@ impl Session {
         let (chat, view) = (&self.chat, &mut self.transcript);
         let blocks = &mut view.blocks;
         if let Some((mut at, row)) = blocks.locate(offset) {
-            let mut covered = built(chat, blocks, at, look).rows.len().saturating_sub(row);
+            let mut covered = built(chat, blocks, at, look).drawn.len().saturating_sub(row);
             while covered < visible && at + 1 < blocks.len() {
                 at += 1;
-                covered += built(chat, blocks, at, look).rows.len();
+                covered += built(chat, blocks, at, look).drawn.len();
             }
             blocks.settle();
         }
@@ -751,7 +752,7 @@ impl App {
             }
             return;
         }
-        let popup = Popup::choice("Copy code", None, codes.iter().map(|code| code.row()).collect());
+        let popup = Popup::choice("Copy code", None, codes.iter().map(Code::row).collect());
         let texts = codes.into_iter().map(|code| code.text).collect();
         *menu = Some(MessageMenu { turns, popup, pending: Some((Asked::Code(texts), Some(back))) });
     }

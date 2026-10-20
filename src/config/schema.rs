@@ -218,6 +218,7 @@ pub enum ChatSortBy {
 }
 
 impl ChatSortBy {
+    #[must_use]
     pub fn next(self) -> ChatSortBy {
         match self {
             ChatSortBy::DisplayName => ChatSortBy::TimeCreated,
@@ -242,6 +243,7 @@ pub enum LoreEntrySortBy {
 }
 
 impl LoreEntrySortBy {
+    #[must_use]
     pub fn next(self) -> LoreEntrySortBy {
         match self {
             LoreEntrySortBy::BookOrder => LoreEntrySortBy::Comment,
@@ -770,7 +772,7 @@ fields! {
     #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct LoreEntry {
         _ {
-            uid: i64 => Number(0..=2147483646),
+            uid: i64 => Number(0..=2_147_483_646),
         }
         "Lore entry" {
             comment: String => Text,
@@ -842,7 +844,7 @@ fields! {
     pub struct LoreBook {
         _ {
             name: String => Text,
-            next_uid: i64 => Number(0..=2147483647),
+            next_uid: i64 => Number(0..=2_147_483_647),
         }
         "Lore book" {
             entries: Vec<LoreEntry> => CheckboxList,

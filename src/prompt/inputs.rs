@@ -59,9 +59,10 @@ fn samplers(chat: &Chat, config: &Config, provider: ProviderKey, protocol: Proto
 }
 
 fn connection_value(chat: &Chat, config: &Config, provider: ProviderKey, key: &str) -> Result<Value> {
-    match ConnectionPreset::persists(key, config.provider(provider)) {
-        true => Ok(chat.state.setting(config, Kind::Connection, key)?.value),
-        false => Ok(Value::Null),
+    if ConnectionPreset::persists(key, config.provider(provider)) {
+        Ok(chat.state.setting(config, Kind::Connection, key)?.value)
+    } else {
+        Ok(Value::Null)
     }
 }
 

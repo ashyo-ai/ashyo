@@ -152,21 +152,21 @@ fn humanize(seconds: f64) -> String {
     let (minutes, hours, months) = (round(seconds / 60.0), round(seconds / 3600.0), round(days * 4800.0 / 146_097.0));
     let (years, days) = (round(days * 400.0 / 146_097.0), round(days));
     match () {
-        _ if round(seconds) < 45 => "a few seconds".to_owned(),
-        _ if minutes <= 1 => "a minute".to_owned(),
-        _ if minutes < 45 => format!("{minutes} minutes"),
-        _ if hours <= 1 => "an hour".to_owned(),
-        _ if hours < 22 => format!("{hours} hours"),
-        _ if days <= 1 => "a day".to_owned(),
-        _ if days < 26 => format!("{days} days"),
-        _ if months <= 1 => "a month".to_owned(),
-        _ if months < 11 => format!("{months} months"),
-        _ if years <= 1 => "a year".to_owned(),
-        _ => format!("{years} years"),
+        () if round(seconds) < 45 => "a few seconds".to_owned(),
+        () if minutes <= 1 => "a minute".to_owned(),
+        () if minutes < 45 => format!("{minutes} minutes"),
+        () if hours <= 1 => "an hour".to_owned(),
+        () if hours < 22 => format!("{hours} hours"),
+        () if days <= 1 => "a day".to_owned(),
+        () if days < 26 => format!("{days} days"),
+        () if months <= 1 => "a month".to_owned(),
+        () if months < 11 => format!("{months} months"),
+        () if years <= 1 => "a year".to_owned(),
+        () => format!("{years} years"),
     }
 }
 
-fn plain_spaces(text: String) -> String {
+fn plain_spaces(text: &str) -> String {
     text.replace(['\u{202F}', '\u{A0}'], " ")
 }
 
@@ -374,7 +374,7 @@ impl Macros {
         let shown = Time::try_new(time.hour() as u8, time.minute() as u8, 0, 0).ok();
         let formatter = NoCalendarFormatter::try_new((&self.locale).into(), T::hm()).ok();
         match (formatter, shown) {
-            (Some(formatter), Some(shown)) => plain_spaces(formatter.format(&shown).to_string()),
+            (Some(formatter), Some(shown)) => plain_spaces(&formatter.format(&shown).to_string()),
             _ => time.strftime("%H:%M").to_string(),
         }
     }
@@ -387,7 +387,7 @@ impl Macros {
     fn date(&self) -> String {
         let formatter = FixedCalendarDateTimeFormatter::<Gregorian, _>::try_new((&self.locale).into(), YMD::long());
         match (formatter.ok(), self.calendar_date()) {
-            (Some(formatter), Some(date)) => plain_spaces(formatter.format(&date).to_string()),
+            (Some(formatter), Some(date)) => plain_spaces(&formatter.format(&date).to_string()),
             _ => self.now.strftime("%B %-d, %Y").to_string(),
         }
     }
@@ -395,7 +395,7 @@ impl Macros {
     fn weekday(&self) -> String {
         let formatter = FixedCalendarDateTimeFormatter::<Gregorian, _>::try_new((&self.locale).into(), E::long());
         match (formatter.ok(), self.calendar_date()) {
-            (Some(formatter), Some(date)) => plain_spaces(formatter.format(&date).to_string()),
+            (Some(formatter), Some(date)) => plain_spaces(&formatter.format(&date).to_string()),
             _ => self.now.strftime("%A").to_string(),
         }
     }

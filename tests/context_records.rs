@@ -9,7 +9,7 @@ use ashyo::context::{
     SkipReason, Snapshot, Trigger, estimate_token_weight, freeze_context_budget, hash_context_content,
     measure_token_weight, read_message_itemization,
 };
-use ashyo::prompt::{CandidateKind, Inputs, Placement, Role};
+use ashyo::prompt::{CandidateKind, Inputs, OutletFeed, Placement, Role};
 use ashyo::provider::koboldcpp;
 use rusqlite::params;
 use serde_json::{Map, Value, json};
@@ -29,7 +29,7 @@ use json::map;
 use transcript::{add_model_turn, add_user_turn, model_message, populate_long_transcript};
 
 fn config() -> Config {
-    chats::config(json!([{"section": "system_prompt"}]))
+    chats::config(&json!([{"section": "system_prompt"}]))
 }
 
 fn scratch_chat(name: &str, system_prompt: Option<&str>) -> (Store, Config, Chat) {
@@ -1110,7 +1110,7 @@ fn an_outlet_s_feeds_reach_the_itemization_through_the_record() {
     assert_eq!(system["outlets"], feed, "{record}");
     let prompt = itemized(&store, &chat, message);
     let system = prompt.items.iter().find(|item| item.candidate.kind == CandidateKind::SystemPrompt).unwrap();
-    let feeds: Vec<String> = system.candidate.outlets.iter().map(|feed| feed.header()).collect();
+    let feeds: Vec<String> = system.candidate.outlets.iter().map(OutletFeed::header).collect();
     assert_eq!(
         (system.candidate.content.as_str(), feeds),
         ("Rules. A cup.", vec!["Outlet “Trophies” · Cup".to_owned()])
@@ -1141,9 +1141,7 @@ fn a_lore_row_prefix_s_outlet_entries_follow_the_prefix_through_eviction_and_are
     let prompt = itemized(&store, &chat, message);
     let headed: Vec<(String, Vec<String>)> = (prompt.items.iter())
         .filter(|item| item.candidate.kind == CandidateKind::LoreEarly)
-        .map(|item| {
-            (item.presentation.header.clone(), item.candidate.outlets.iter().map(|feed| feed.header()).collect())
-        })
+        .map(|item| (item.presentation.header.clone(), item.candidate.outlets.iter().map(OutletFeed::header).collect()))
         .collect();
     assert_eq!(headed, [("Lore (early) · Road".to_owned(), vec!["Outlet “Trophies” · Cup".to_owned()])]);
     assert!(prompt.artifact.contains("A cup. The road is old."), "{}", prompt.artifact);

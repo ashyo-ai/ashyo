@@ -1,3 +1,4 @@
+use std::fmt::Write;
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -5,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Chat, Message, Role, Spot, Store, Turn};
+use ashyo::chat::{self, Chat, Message, Patch, Role, Spot, Store, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{Itemization, ItemizationStatus};
 use ashyo::provider::{koboldcpp, openai_compatible};
@@ -364,7 +365,7 @@ fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_wind
     let runtime = staged("preview-send");
     let (port, requests) = koboldcpp_tokens(&["OK."]);
     let id = brief_koboldcpp_chat(&runtime, port);
-    let rolled = settings_patch!(system_prompt: Some(Some("Roll {{roll::1d1000000000}}.".to_owned())));
+    let rolled = settings_patch!(system_prompt: Patch::Set("Roll {{roll::1d1000000000}}.".to_owned()));
     runtime.update_chat_settings(&id, &rolled).unwrap();
     let send = Generate::Send("I roll {{roll::1d1000000000}}.".to_owned());
     let preview = runtime.inspect(&id, &send).unwrap();
@@ -396,8 +397,8 @@ fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_wind
 #[test]
 fn a_reopened_chat_reads_its_lore_periods_from_the_file_for_previews_and_sends() {
     let runtime = staged("lore-timed-reopen");
-    stage_rows(&runtime, json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
-    stage_book(&runtime, json!([{"keys": ["dragon"], "sticky": 4, "content": "A dragon circles."}]));
+    stage_rows(&runtime, &json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
+    stage_book(&runtime, &json!([{"keys": ["dragon"], "sticky": 4, "content": "A dragon circles."}]));
     let (port, _requests) = koboldcpp_tokens(&["OK."]);
     let id = brief_koboldcpp_chat(&runtime, port);
     assert!(matches!(outcome(&send(&runtime, &id, "A dragon lands.")), StreamEvent::Finished { .. }));
@@ -444,8 +445,8 @@ fn a_temporary_chat_records_nothing() {
     let (port, _requests) = koboldcpp_tokens(&["Hi."]);
     let id = runtime.create_chat(None, true);
     let patch = settings_patch!(
-        connection_provider: Some(Some(koboldcpp::KEY)),
-        system_prompt: Some(Some("Temporary.".to_owned())),
+        connection_provider: Patch::Set(koboldcpp::KEY),
+        system_prompt: Patch::Set("Temporary.".to_owned()),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
     set_connection(&runtime, &id, json!({"address": "127.0.0.1", "port": port, "context_size": 8192}));
@@ -927,10 +928,8 @@ fn a_swipe_or_continue_of_a_shared_turn_changes_only_the_active_branch_s_copy() 
         let reply = path(&runtime, &id)[1].id;
         runtime.branch(&id, &Branching::Delete(vec![reply])).unwrap();
         let shared = path(&runtime, &id).remove(2);
-        let generation = match continued {
-            false => runtime.prepare_stream(&id, &Generate::Swipe(shared.id), None),
-            true => runtime.prepare_stream(&id, &Generate::Continue(shared.id), None),
-        };
+        let generate = if continued { Generate::Continue(shared.id) } else { Generate::Swipe(shared.id) };
+        let generation = runtime.prepare_stream(&id, &generate, None);
         let events = run(&runtime, generation.unwrap());
         let own = path(&runtime, &id).remove(2);
         assert!(own.id != shared.id && said(&own) != said(&shared), "continued {continued}: the change on a copy");
@@ -1112,10 +1111,8 @@ fn stopping_a_swipe_or_continue_still_preparing_sends_nothing_and_leaves_the_cha
         assert_eq!(runtime.flush(), Vec::<String>::new());
         let before = live_chat(&runtime, &id).turns.clone();
         let turn = path(&runtime, &id).remove(0);
-        let generation = match continued {
-            false => runtime.prepare_stream(&id, &Generate::Swipe(turn.id), None),
-            true => runtime.prepare_stream(&id, &Generate::Continue(turn.id), None),
-        };
+        let generate = if continued { Generate::Continue(turn.id) } else { Generate::Swipe(turn.id) };
+        let generation = runtime.prepare_stream(&id, &generate, None);
         runtime.stop_streaming(&id).unwrap();
         let events = run(&runtime, generation.unwrap());
         assert!(
@@ -1311,7 +1308,7 @@ fn discarding_a_streaming_temporary_chat_stops_it_first() {
     let runtime = Arc::new(staged("streaming-discard"));
     let (port, requests) = koboldcpp_holding(&["Partial."]);
     let id = runtime.create_chat(None, true);
-    let patch = settings_patch!(connection_provider: Some(Some(koboldcpp::KEY)));
+    let patch = settings_patch!(connection_provider: Patch::Set(koboldcpp::KEY));
     runtime.update_chat_settings(&id, &patch).unwrap();
     set_connection(&runtime, &id, json!({"address": "127.0.0.1", "port": port, "context_size": 8192}));
     let (events, worker) =
@@ -1566,8 +1563,10 @@ fn codex_stream(content: &str) -> String {
         }),
     ]
     .iter()
-    .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap()))
-    .collect()
+    .fold(String::new(), |mut stream, event| {
+        write!(stream, "event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap()).unwrap();
+        stream
+    })
 }
 
 fn codex_backend(generate: impl Fn(usize) -> Answer + Send + Sync + 'static) -> (u16, Receiver<http::Request>) {

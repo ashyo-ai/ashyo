@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 
-use ashyo::chat::{self, Chat, Message, SettingsPatch, Store, state_to_string};
+use ashyo::chat::{self, Chat, Message, Patch, SettingsPatch, Store, state_to_string};
 use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol, ProviderCategory};
 use ashyo::context::{
     Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot,
@@ -64,8 +64,8 @@ fn character_counter(path: &str, body: &str) -> (u16, String) {
     (200, json!({"value": count}).to_string())
 }
 
-fn update(runtime: &Runtime, id: &str, patch: SettingsPatch) {
-    runtime.update_chat_settings(id, &patch).unwrap();
+fn update(runtime: &Runtime, id: &str, patch: &SettingsPatch) {
+    runtime.update_chat_settings(id, patch).unwrap();
 }
 
 fn estimated_candidates(snapshot: &Snapshot) -> i64 {
@@ -169,12 +169,12 @@ fn vocabulary(model: &str, slugs: &ModelSlugs) -> Option<&'static str> {
     canonicalize_model_name(model, slugs).and_then(find_canonical_vocabulary)
 }
 
-fn loopback_openrouter<'a>(runtime: &'a Runtime, port: u16, connection: Value) -> (Chat, Connection<'a>) {
+fn loopback_openrouter(runtime: &Runtime, port: u16, connection: Value) -> (Chat, Connection<'_>) {
     let config = loopback_openrouter_config(runtime, port);
     let mut chat = Chat::new(None);
     let patch = settings_patch!(
-        connection_provider: Some(Some(openrouter::KEY)),
-        system_prompt: Some(Some("Be brief.".to_owned())),
+        connection_provider: Patch::Set(openrouter::KEY),
+        system_prompt: Patch::Set("Be brief.".to_owned()),
     );
     chat.update_settings(&mut config.clone(), &patch).unwrap();
     let patch = settings_patch!(connection_overrides: map(connection));
@@ -193,7 +193,7 @@ fn koboldcpp_sends_swipes_tests_the_connection_and_budgets_as_its_goldens() {
     assert_inspection(&inspect(&runtime, &id), "03_kobold_text_inspect_send");
     let swipe = runtime.inspect(&id, &Generate::Swipe(tail_turn_id(&runtime, &id))).unwrap().prompt;
     assert_inspection(&swipe, "04_kobold_text_inspect_swipe");
-    update(&runtime, &id, settings_patch!(sampler_overrides: map(json!({"temperature": 0.5}))));
+    update(&runtime, &id, &settings_patch!(sampler_overrides: map(json!({"temperature": 0.5}))));
     assert_eq!(encode_connection_test(&runtime, &id), golden("15_kobold_text_connection_test"));
     let budgeted = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     set_connection(&runtime, &budgeted, json!({"context_size": 4096}));
@@ -277,7 +277,7 @@ fn koboldcpp_injection_rows_send_as_their_golden() {
     );
     stage_rows(
         &runtime,
-        json!([
+        &json!([
             {"section": "system_prompt"},
             {"section": "persona", "prefix": "About {{user}}:\n"},
             {"section": "character", "prefix": "About {{char}}:\n"},
@@ -292,7 +292,7 @@ fn koboldcpp_injection_rows_send_as_their_golden() {
             "example_messages": ["{{user}}: Any rooms left?\n{{char}}: One, upstairs."],
         })),
     );
-    update(&runtime, &id, patch);
+    update(&runtime, &id, &patch);
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("12_kobold_text_injection_rows"));
 }
@@ -302,7 +302,7 @@ fn a_saved_context_template_applies_its_rows_as_its_golden() {
     let runtime = staged("golden-template-save");
     let id = koboldcpp_chat(&runtime, closed_port(), Some("Stay in character."));
     let patch = settings_patch!(character_overrides: map(json!({"personality": "Warm and wry."})));
-    update(&runtime, &id, patch);
+    update(&runtime, &id, &patch);
     let rows = json!([
         {"section": "character", "prefix": "About {{char}}:\n", "enabled": true},
         {"section": "system_prompt", "prefix": "", "enabled": true},
@@ -349,7 +349,7 @@ fn koboldcpp_sampler_overrides_bans_and_stops_send_as_their_golden() {
             "grammar_string": "",
         })),
     );
-    update(&runtime, &id, patch);
+    update(&runtime, &id, &patch);
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("14_kobold_text_sampler_overrides"));
 }
@@ -479,7 +479,7 @@ fn the_context_size_never_reaches_the_openrouter_request() {
     let budgeted = freeze(&runtime, &id);
     assert!(budgeted.budget.is_some());
     let patch = settings_patch!(connection_resets: vec!["context_size".to_owned()]);
-    update(&runtime, &id, patch);
+    update(&runtime, &id, &patch);
     let unbudgeted = freeze(&runtime, &id);
     assert_eq!(unbudgeted.budget, None);
     assert_eq!(encode_request(&budgeted), encode_request(&unbudgeted));
@@ -673,7 +673,7 @@ fn openrouter_usage_calibrates_the_envelope() {
     let adapter = runtime.connection(&id).unwrap();
     let mut message = reply(&runtime, &id);
     let mut sample = |snapshot| {
-        finalize(&adapter, &mut message, 0, &Snapshot { served_provider: Some("DeepInfra".into()), ..snapshot })
+        finalize(&adapter, &mut message, 0, &Snapshot { served_provider: Some("DeepInfra".into()), ..snapshot });
     };
     let two = reported(&runtime, &id, 20);
     assert!(two.plan.candidates.iter().all(|item| item.estimate.method == Method::Tokenizer));
@@ -732,10 +732,7 @@ fn a_pinned_slug_selects_the_fit_of_its_learned_name() {
     let id = pinned_alpha_chat(&runtime);
     assert_eq!(
         priced_overhead(&runtime, &id),
-        [
-            (Overhead::MessageEnvelope, Some(10), Method::Calibrated),
-            (Overhead::RequestOverhead, Some(10), Method::Calibrated),
-        ]
+        [(Overhead::MessageEnvelope, Some(10), Method::Calibrated), (Overhead::Request, Some(10), Method::Calibrated),]
     );
 }
 
@@ -800,7 +797,7 @@ fn context_lengths(body: &str) -> Vec<Option<i64>> {
 
 #[test]
 fn openrouter_prefers_the_top_providers_window() {
-    assert_eq!(context_lengths(&fixture("openrouter/models.json")), [Some(262144), Some(2000000), Some(8192)]);
+    assert_eq!(context_lengths(&fixture("openrouter/models.json")), [Some(262_144), Some(2_000_000), Some(8192)]);
 }
 
 #[test]
@@ -813,8 +810,8 @@ fn openrouter_reads_the_selected_models_window() {
         connection.insert("account".to_owned(), json!(STUB_ACCOUNT));
         loopback_openrouter(&runtime, port, Value::Object(connection)).1.max_context_size()
     };
-    assert_eq!(size(json!({"model": "test/model-1"})), Some(262144));
-    assert_eq!(size(json!({"model": "openrouter/auto"})), Some(2000000));
+    assert_eq!(size(json!({"model": "test/model-1"})), Some(262_144));
+    assert_eq!(size(json!({"model": "openrouter/auto"})), Some(2_000_000));
     assert_eq!(size(json!({"model": "test/absent"})), None);
     assert_eq!(size(json!({})), None);
     let paths: Vec<String> = received(&requests).into_iter().map(|(path, _)| path).collect();
@@ -1089,7 +1086,7 @@ fn fixed_counter(count: i64) -> impl Fn(&str, &str) -> (u16, String) + Send + Sy
 
 fn set_samplers(runtime: &Runtime, id: &str, values: Value) {
     let patch = settings_patch!(sampler_overrides: map(values));
-    update(runtime, id, patch);
+    update(runtime, id, &patch);
 }
 
 fn inspect(runtime: &Runtime, id: &str) -> ItemizedPrompt {
@@ -1433,7 +1430,7 @@ fn codex_places_its_two_samplers_and_sends_no_other() {
         "temperature": 0.5,
         "max_tokens": 1,
     })));
-    update(&runtime, &id, patch);
+    update(&runtime, &id, &patch);
     let body = decode(&encode(&runtime, &id));
     assert_eq!(body["reasoning"], json!({"effort": "high", "summary": "auto"}));
     assert_eq!(body["text"], json!({"verbosity": "low"}));

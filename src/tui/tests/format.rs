@@ -296,11 +296,11 @@ fn ashyo_dark_draws_headings_and_roleplay_in_doom_one_s_hues() {
 
 #[test]
 fn dialogue_is_highlighted_as_the_parser_reads_it() {
+    type Case<'a> = (&'a str, &'a str, Vec<(String, Style)>, &'a str);
     let (mut app, _events) = start();
     let plain = Style::new();
     let quote = Style::new().fg(P.dim);
     let s = |text: &str, style: Style| (text.to_owned(), style);
-    type Case<'a> = (&'a str, &'a str, Vec<(String, Style)>, &'a str);
     let cases: [Case; 6] = [
         (
             "\"Hi,\" she said.",
@@ -462,7 +462,7 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_said() {
     }
     assert_eq!(
         drag_select(&mut app, (7, at("a │ b")), (7, at("1 │ 2"))),
-        &said[from("a |")..from("1 |") + 1],
+        &said[from("a |")..=from("1 |")],
         "the border keeps the selection whole"
     );
     let cut = "let a = \"a code line far too wide for its room\";";

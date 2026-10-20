@@ -329,7 +329,7 @@ fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
     assert!(app.boxes.is_empty());
 }
 
-fn save_books(app: &App, books: Value) {
+fn save_books(app: &App, books: &Value) {
     for (name, entries) in books.as_object().unwrap() {
         let values = json!({"entries": entries});
         app.runtime.save_library_object(Kind::LoreBook, None, name, values.as_object().unwrap()).unwrap();
@@ -361,7 +361,7 @@ fn an_entry_duplicates_below_itself_and_moves_or_copies_to_another_book() {
     let (mut app, _events) = start();
     save_books(
         &app,
-        json!({"World": [{"comment": "Mill", "keys": ["mill"], "priority": 3}, {"comment": "Road"}],
+        &json!({"World": [{"comment": "Mill", "keys": ["mill"], "priority": 3}, {"comment": "Road"}],
                "Kingdoms": [], "Realm": []}),
     );
     open_book(&mut app, "World");
@@ -402,7 +402,7 @@ fn typing_on_a_book_s_entry_list_filters_it_until_esc_another_book_tab_or_box() 
     let (mut app, _events) = start();
     save_books(
         &app,
-        json!({"World": [{"comment": "Mill", "content": "Flour."}, {"keys": ["road"], "secondary_keys": ["Bridge"]},
+        &json!({"World": [{"comment": "Mill", "content": "Flour."}, {"keys": ["road"], "secondary_keys": ["Bridge"]},
                          {"comment": "Inn", "content": "The old MILL road."}],
                "Kingdoms": []}),
     );
@@ -460,7 +460,7 @@ fn typing_on_a_book_s_entry_list_filters_it_until_esc_another_book_tab_or_box() 
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!((filter_text(&mut app), listed_entries(&mut app).len()), (String::new(), 4), "another box clears it");
     let long: Vec<Value> = (0..40).map(|at| json!({"comment": format!("Entry {at}")})).collect();
-    save_books(&app, json!({"Long": long}));
+    save_books(&app, &json!({"Long": long}));
     app.refresh();
     pick(&mut app, "Lore book", 0, "Long");
     select_row(&mut app, "Entries", 0);
@@ -476,7 +476,7 @@ fn ctrl_o_and_ctrl_t_sort_a_book_s_entries_in_view_and_save_the_choice() {
     let (mut app, _events) = start();
     save_books(
         &app,
-        json!({"World": [{"comment": "beta", "priority": 1}, {"comment": "Alpha"}, {"comment": "gamma", "priority": 5}]}),
+        &json!({"World": [{"comment": "beta", "priority": 1}, {"comment": "Alpha"}, {"comment": "gamma", "priority": 5}]}),
     );
     command(&mut app, "/library");
     assert_eq!(box_title(&mut app), "Library");

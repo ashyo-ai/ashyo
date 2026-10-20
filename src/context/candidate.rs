@@ -120,7 +120,7 @@ pub enum Trigger {
     },
 }
 
-fn found(key: &str, found_in: &Option<FoundIn>) -> String {
+fn found(key: &str, found_in: Option<&FoundIn>) -> String {
     match found_in {
         Some(FoundIn::Field(source)) => format!("“{key}” in {}", source.label()),
         Some(FoundIn::Entry { entry }) => format!("“{key}” in “{entry}”"),
@@ -135,16 +135,22 @@ impl Trigger {
             Trigger::Always => "Always included".to_owned(),
             Trigger::Constant => "Constant".to_owned(),
             Trigger::Decorator => "Decorator @@activate".to_owned(),
-            Trigger::Matched { key, found_in } => format!("Matched {}", found(key, found_in)),
+            Trigger::Matched { key, found_in } => format!("Matched {}", found(key, found_in.as_ref())),
             Trigger::MatchedWith { key, secondary, found_in, secondary_found_in } => {
-                format!("Matched {} and {}", found(key, found_in), found(secondary, secondary_found_in))
+                format!(
+                    "Matched {} and {}",
+                    found(key, found_in.as_ref()),
+                    found(secondary, secondary_found_in.as_ref())
+                )
             }
             Trigger::MatchedEvery { key, found_in } => {
-                format!("Matched {} and every secondary key", found(key, found_in))
+                format!("Matched {} and every secondary key", found(key, found_in.as_ref()))
             }
-            Trigger::MatchedNone { key, found_in } => format!("Matched {} and no secondary key", found(key, found_in)),
+            Trigger::MatchedNone { key, found_in } => {
+                format!("Matched {} and no secondary key", found(key, found_in.as_ref()))
+            }
             Trigger::MatchedWithout { key, secondary, found_in } => {
-                format!("Matched {} without “{secondary}”", found(key, found_in))
+                format!("Matched {} without “{secondary}”", found(key, found_in.as_ref()))
             }
             Trigger::Sticky { remaining: 1 } => "Sticky, 1 more message".to_owned(),
             Trigger::Sticky { remaining } => format!("Sticky, {remaining} more messages"),
@@ -478,6 +484,7 @@ impl<'a> Transcript<'a> {
         Transcript { entries, rules: None, continued: false, rewritten: RefCell::default() }
     }
 
+    #[must_use]
     pub fn with_rules(self, rules: &'a Rules, macros: &'a Macros, continued: bool) -> Transcript<'a> {
         Transcript { rules: (!rules.is_empty()).then_some((rules, macros)), continued, ..self }
     }

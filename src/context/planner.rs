@@ -348,17 +348,16 @@ impl Estimator<'_> {
         };
         let (role, participant) = (message.role, &*message.participant);
         let known = envelopes.iter().find(|(known, name, _)| *known == role && name == participant);
-        let envelope = match known {
-            Some(&(_, _, envelope)) => envelope,
-            None => {
-                let item = Candidate {
-                    participant: Some(participant.to_owned()),
-                    ..Candidate::new(CandidateKind::ChatMessage, role, String::new(), 0, Collector::Transcript)
-                };
-                let envelope = self.provider.count_envelope(inputs, &item);
-                envelopes.push((role, participant.to_owned(), envelope));
-                envelope
-            }
+        let envelope = if let Some(&(_, _, envelope)) = known {
+            envelope
+        } else {
+            let item = Candidate {
+                participant: Some(participant.to_owned()),
+                ..Candidate::new(CandidateKind::ChatMessage, role, String::new(), 0, Collector::Transcript)
+            };
+            let envelope = self.provider.count_envelope(inputs, &item);
+            envelopes.push((role, participant.to_owned(), envelope));
+            envelope
         };
         content + envelope.unwrap_or(0)
     }

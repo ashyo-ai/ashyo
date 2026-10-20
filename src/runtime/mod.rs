@@ -578,7 +578,7 @@ impl Runtime {
     fn fail_load(&self, id: &str, opening: u64, error: Error) -> Option<Error> {
         let mut guard = self.lock();
         let shared = &mut *guard;
-        if !shared.registered_chats.get(id).is_some_and(|chat| chat.opening == opening) {
+        if shared.registered_chats.get(id).is_none_or(|chat| chat.opening != opening) {
             return None;
         }
         let mut chat = shared.registered_chats.remove(id).expect("the chat is open");
@@ -952,7 +952,7 @@ impl Runtime {
 
     pub fn delete_preset(&self, kind: Kind, name: &str) -> Result<()> {
         let referent = Referent::Preset(kind, name.to_owned());
-        self.propagate(referent, Op::Delete, |_, _| Ok(())).map(drop)
+        self.propagate(&referent, Op::Delete, |_, _| Ok(())).map(drop)
     }
 
     pub fn update_lore_entry(&self, book: &str, index: usize, values: &Map<String, Value>) -> Result<()> {
@@ -1038,7 +1038,7 @@ impl Runtime {
             return Ok(saved);
         };
         let referent = Referent::Preset(kind, name.to_owned());
-        self.propagate(referent, Op::Rename(new_name.to_owned()), |config, saved| {
+        self.propagate(&referent, Op::Rename(new_name.to_owned()), |config, saved| {
             config.update_item(kind, saved, values)
         })
     }

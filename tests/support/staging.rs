@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{Chat, Message};
+use ashyo::chat::{Chat, Message, Patch};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{LoreRolls, Snapshot};
 use ashyo::provider::{codex, koboldcpp, llamacpp, openai_compatible, openrouter};
@@ -78,19 +78,19 @@ pub fn stage_context(runtime: &Runtime, values: Value) {
     runtime.save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &map(values)).unwrap();
 }
 
-pub fn stage_rows(runtime: &Runtime, rows: Value) {
+pub fn stage_rows(runtime: &Runtime, rows: &Value) {
     stage_context(runtime, json!({"rows": rows, "trim_spaces": false, "names_as_stop_strings": false}));
 }
 
-pub fn stage_book(runtime: &Runtime, entries: Value) {
+pub fn stage_book(runtime: &Runtime, entries: &Value) {
     runtime.save_library_object(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
     let books = map(json!({"lore_books": ["World"]}));
     runtime.save_library_object(Kind::Character, Some("Assistant"), "Assistant", &books).unwrap();
 }
 
 pub fn stage_rain_book(runtime: &Runtime) {
-    stage_rows(runtime, json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
-    stage_book(runtime, json!([{"constant": true, "probability": 30, "content": "Rain falls."}]));
+    stage_rows(runtime, &json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
+    stage_book(runtime, &json!([{"constant": true, "probability": 30, "content": "Rain falls."}]));
 }
 
 pub fn roll_rain(snapshot: &mut Snapshot, roll: i64) {
@@ -104,7 +104,7 @@ pub fn rain_trigger(snapshot: &Snapshot) -> String {
 
 pub fn stage(runtime: &Runtime, values: Value) {
     stage_instruct(runtime, values);
-    stage_rows(runtime, json!([{"section": "system_prompt"}]));
+    stage_rows(runtime, &json!([{"section": "system_prompt"}]));
 }
 
 #[track_caller]
@@ -117,8 +117,8 @@ pub fn staged(name: &str) -> Runtime {
 pub fn open_chat(runtime: &Runtime, provider: ProviderKey, system_prompt: Option<&str>, connection: Value) -> String {
     let id = runtime.create_chat(None, false);
     let patch = settings_patch!(
-        connection_provider: Some(Some(provider)),
-        system_prompt: system_prompt.map(|text| Some(text.to_owned())),
+        connection_provider: Patch::Set(provider),
+        system_prompt: system_prompt.map_or(Patch::Keep, |text| Patch::Set(text.to_owned())),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
     set_connection(runtime, &id, connection);

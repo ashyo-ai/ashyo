@@ -95,7 +95,7 @@ const fn linear(channel: u32) -> f64 {
 const fn on(accent: u32) -> Color {
     let luminance = 0.2126 * linear(accent >> 16) + 0.7152 * linear(accent >> 8) + 0.0722 * linear(accent);
     let lit = luminance + 0.05;
-    if lit / 0.05 >= 1.05 / lit { rgb(0x000000) } else { rgb(0xffffff) }
+    if lit / 0.05 >= 1.05 / lit { rgb(0x00_00_00) } else { rgb(0xff_ff_ff) }
 }
 
 const PLAIN: Markdown = Markdown { heading: None, list: None, link: None, quote: None, code: None, markup: None };
@@ -165,65 +165,65 @@ impl Doom {
 }
 
 const ASHYO_DARK_SYNTAX: Syntax = Syntax {
-    keyword: rgb(0x51afef),
-    operator: rgb(0x51afef),
-    function: rgb(0xc678dd),
-    method: rgb(0x46d9ff),
-    builtin: rgb(0xc678dd),
-    kind: rgb(0xecbe7b),
-    string: rgb(0x98be65),
-    number: rgb(0xda8548),
-    constant: rgb(0xa9a1e1),
-    variable: rgb(0xddaeeb),
-    comment: rgb(0x5b6268),
-    doc: rgb(0x84898e),
+    keyword: rgb(0x51_af_ef),
+    operator: rgb(0x51_af_ef),
+    function: rgb(0xc6_78_dd),
+    method: rgb(0x46_d9_ff),
+    builtin: rgb(0xc6_78_dd),
+    kind: rgb(0xec_be_7b),
+    string: rgb(0x98_be_65),
+    number: rgb(0xda_85_48),
+    constant: rgb(0xa9_a1_e1),
+    variable: rgb(0xdd_ae_eb),
+    comment: rgb(0x5b_62_68),
+    doc: rgb(0x84_89_8e),
 };
 
 const ASHYO_LIGHT_SYNTAX: Syntax = Syntax {
-    keyword: rgb(0xe45649),
-    operator: rgb(0x4078f2),
-    function: rgb(0xa626a4),
-    method: rgb(0x0184bc),
-    builtin: rgb(0xa626a4),
-    kind: rgb(0x986801),
-    string: rgb(0x50a14f),
-    number: rgb(0xda8548),
-    constant: rgb(0xb751b6),
-    variable: rgb(0x6a1869),
-    comment: rgb(0x9ca0a4),
-    doc: rgb(0x85888b),
+    keyword: rgb(0xe4_56_49),
+    operator: rgb(0x40_78_f2),
+    function: rgb(0xa6_26_a4),
+    method: rgb(0x01_84_bc),
+    builtin: rgb(0xa6_26_a4),
+    kind: rgb(0x98_68_01),
+    string: rgb(0x50_a1_4f),
+    number: rgb(0xda_85_48),
+    constant: rgb(0xb7_51_b6),
+    variable: rgb(0x6a_18_69),
+    comment: rgb(0x9c_a0_a4),
+    doc: rgb(0x85_88_8b),
 };
 
 const fn graphite(highlight: u32) -> Palette {
     Source {
-        base: 0x0c0e12,
-        undertone: 0x3e4349,
+        base: 0x0c_0e_12,
+        undertone: 0x3e_43_49,
         highlight,
-        text: 0xd6dbe3,
-        error: 0xe06c75,
-        warning: 0xe5c07b,
-        success: 0x98c379,
+        text: 0xd6_db_e3,
+        error: 0xe0_6c_75,
+        warning: 0xe5_c0_7b,
+        success: 0x98_c3_79,
     }
-    .palette(mix(highlight, 70, 0x000000), None)
+    .palette(mix(highlight, 70, 0x00_00_00), None)
 }
 
 const fn mist(highlight: u32) -> Palette {
     let source = Source {
-        base: 0xd6dbe3,
-        undertone: 0xabb2bf,
+        base: 0xd6_db_e3,
+        undertone: 0xab_b2_bf,
         highlight,
-        text: 0x0c0e12,
-        error: 0xbe5046,
-        warning: 0x8a5f1f,
-        success: 0x4f6f3a,
+        text: 0x0c_0e_12,
+        error: 0xbe_50_46,
+        warning: 0x8a_5f_1f,
+        success: 0x4f_6f_3a,
     };
     source.palette(mix(highlight, 30, source.base), Some(ASHYO_LIGHT_SYNTAX))
 }
 
-const BLUE: u32 = 0x61afef;
-const ROSE: u32 = 0xda6ba6;
-const VIOLET: u32 = 0x866bda;
-const NEUTRAL: u32 = 0x616366;
+const BLUE: u32 = 0x61_af_ef;
+const ROSE: u32 = 0xda_6b_a6;
+const VIOLET: u32 = 0x86_6b_da;
+const NEUTRAL: u32 = 0x61_63_66;
 
 static BLUE_GRAPHITE: Palette = graphite(BLUE);
 static BLUE_MIST: Palette = mist(BLUE);
@@ -235,37 +235,37 @@ static GRAPHITE: Palette = graphite(NEUTRAL);
 static MIST: Palette = mist(NEUTRAL);
 static ASHYO_DARK: Palette = Doom {
     source: Source {
-        base: 0x0b0e12,
-        undertone: 0x3f444a,
-        highlight: 0x51afef,
-        text: 0xbbc2cf,
-        error: 0xff6c6b,
-        warning: 0xecbe7b,
-        success: 0x98be65,
+        base: 0x0b_0e_12,
+        undertone: 0x3f_44_4a,
+        highlight: 0x51_af_ef,
+        text: 0xbb_c2_cf,
+        error: 0xff_6c_6b,
+        warning: 0xec_be_7b,
+        success: 0x98_be_65,
     },
-    muted: 0x5b6268,
-    fill: 0x21242b,
-    selection: 0x2257a0,
-    search: 0x397aa7,
-    search_text: 0xdfdfdf,
+    muted: 0x5b_62_68,
+    fill: 0x21_24_2b,
+    selection: 0x22_57_a0,
+    search: 0x39_7a_a7,
+    search_text: 0xdf_df_df,
     syntax: ASHYO_DARK_SYNTAX,
 }
 .palette();
 static ASHYO_LIGHT: Palette = Doom {
     source: Source {
-        base: 0xfafafa,
-        undertone: 0xc6c7c7,
-        highlight: 0x4078f2,
-        text: 0x383a42,
-        error: 0xe45649,
-        warning: 0x986801,
-        success: 0x50a14f,
+        base: 0xfa_fa_fa,
+        undertone: 0xc6_c7_c7,
+        highlight: 0x40_78_f2,
+        text: 0x38_3a_42,
+        error: 0xe4_56_49,
+        warning: 0x98_68_01,
+        success: 0x50_a1_4f,
     },
-    muted: 0x9ca0a4,
-    fill: 0xf0f0f0,
-    selection: 0xa0bcf8,
-    search: 0xc2d3f8,
-    search_text: 0x383a42,
+    muted: 0x9c_a0_a4,
+    fill: 0xf0_f0_f0,
+    selection: 0xa0_bc_f8,
+    search: 0xc2_d3_f8,
+    search_text: 0x38_3a_42,
     syntax: ASHYO_LIGHT_SYNTAX,
 }
 .palette();

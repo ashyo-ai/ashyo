@@ -1,14 +1,15 @@
 use std::any::Any;
 use std::cell::Cell;
+use std::fmt::Write;
 use std::fs;
 use std::panic;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{LABEL_LIMIT, Message, Spot, Store, Timing, TreeViewKind, Turn};
+use ashyo::chat::{LABEL_LIMIT, Message, Patch, Spot, Store, Timing, TreeViewKind, Turn};
 use ashyo::config::{Backend, ChatSortBy, ColorScheme, Config, ContextRow, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
@@ -31,11 +32,11 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::app::{
-    Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Listing, Live, Report, Transcript,
+    Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Listing, Live, Report, Selection, Transcript,
 };
 use super::board::{
-    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, Content, DELETE_ENTRY, LOG_IN_BROWSER, LOG_IN_DEVICE, LOG_OUT,
-    List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
+    ACCOUNT_DELETION, ADD_ACCOUNT, Act, Board, CANCEL_LOGIN, Content, DELETE_ENTRY, LOG_IN_BROWSER, LOG_IN_DEVICE,
+    LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
 };
 use super::chat::{self, EDIT_HINT};
 use super::clipboard;
@@ -641,7 +642,7 @@ fn backs_to_menu(app: &mut App, act: &str) {
 }
 
 fn acts(app: &mut App) -> Vec<String> {
-    board(app).actions().iter().map(|act| act.label()).collect()
+    board(app).actions().iter().map(Act::label).collect()
 }
 
 fn tail_view(app: &App, id: &str) -> TurnView {
@@ -792,7 +793,7 @@ fn act(app: &mut App, label: &str) {
 fn connect(app: &mut App, id: &str) {
     let port = port::closed_port();
     let patch = settings_patch!(
-        connection_preset: Some(Some("Local".to_owned())),
+        connection_preset: Patch::Set("Local".to_owned()),
         connection_overrides: Map::from_iter([("port".to_owned(), json!(port))]),
     );
     app.runtime.update_chat_settings(id, &patch).unwrap();
@@ -1064,7 +1065,7 @@ fn on_koboldcpp(app: &mut App, port: u16) {
     let id = shown_chat(app).id.clone();
     let connection = json!({"address": "127.0.0.1", "port": port});
     let patch = settings_patch!(
-        connection_preset: Some(Some("Local".to_owned())),
+        connection_preset: Patch::Set("Local".to_owned()),
         connection_overrides: connection.as_object().unwrap().clone(),
     );
     app.runtime.update_chat_settings(&id, &patch).unwrap();
@@ -1083,7 +1084,7 @@ fn loopback_models(port: u16) -> ListModels {
             }
             Listing::Preset(name) => {
                 let mut chat = ashyo::chat::Chat::new(None);
-                let patch = settings_patch!(connection_preset: Some(Some(name.clone())));
+                let patch = settings_patch!(connection_preset: Patch::Set(name.clone()));
                 chat.update_settings(&mut config.clone(), &patch)?;
                 chat
             }
@@ -1109,7 +1110,7 @@ fn on_openrouter(app: &mut App, model: &str) {
     let id = shown_chat(app).id.clone();
     stage_stub_account(&app.runtime);
     let connection = json!({"model": model, "account": STUB_ACCOUNT}).as_object().unwrap().clone();
-    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: connection);
+    let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: connection);
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
 }
@@ -1117,7 +1118,7 @@ fn on_openrouter(app: &mut App, model: &str) {
 fn on_openrouter_defaults(app: &App) {
     stage_stub_account(&app.runtime);
     let account = Map::from_iter([("account".to_owned(), json!(STUB_ACCOUNT))]);
-    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: account);
+    let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: account);
     app.runtime.update_defaults(&patch).unwrap();
 }
 
@@ -1185,7 +1186,7 @@ enum After {
 
 fn all_rows(app: &App) -> Vec<super::chat::Row> {
     let (chat, look) = (shown_chat(app), app.look());
-    (chat.blocks(&look).list().iter()).flat_map(|block| chat.block_rows(block, &look).rows).collect()
+    (chat.blocks(&look).list().iter()).flat_map(|block| chat.block_rows(block, &look).drawn).collect()
 }
 
 fn rendered(app: &App) -> Vec<String> {
@@ -1337,7 +1338,7 @@ fn on_codex(app: &mut App, issuer: u16) {
     runtime.set_provider(provider);
     runtime.add_account(codex::KEY, "Work").unwrap();
     let id = shown_chat(app).id.clone();
-    let patch = settings_patch!(connection_provider: Some(Some(codex::KEY)));
+    let patch = settings_patch!(connection_provider: Patch::Set(codex::KEY));
     runtime.update_chat_settings(&id, &patch).unwrap();
     let patch = settings_patch!(connection_overrides: Map::from_iter([("account".to_owned(), json!("Work"))]));
     runtime.update_chat_settings(&id, &patch).unwrap();

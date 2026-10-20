@@ -15,6 +15,7 @@ pub const BELL: &str = "\x07";
 
 pub type Notifier = Arc<dyn Fn(&str) -> io::Result<()> + Send + Sync>;
 
+#[derive(Clone, Copy)]
 pub enum Ending<'a> {
     Replied(&'a TurnView),
     Empty,
@@ -24,9 +25,10 @@ pub enum Ending<'a> {
 pub fn notify_send(body: &str) -> io::Result<()> {
     let sent =
         Command::new("notify-send").args(["--app-name=Ashyo", "--", "Ashyo", body]).stdin(Stdio::null()).output()?;
-    match sent.status.success() {
-        true => Ok(()),
-        false => Err(io::Error::other(format!("{}; {}", sent.status, String::from_utf8_lossy(&sent.stderr).trim()))),
+    if sent.status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("{}; {}", sent.status, String::from_utf8_lossy(&sent.stderr).trim())))
     }
 }
 

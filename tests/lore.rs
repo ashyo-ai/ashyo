@@ -3,8 +3,8 @@ use std::sync::Arc;
 use ashyo::chat::{Chat, Message, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, ParityDeltas, RequestType, Roll, SkipReason, Snapshot,
-    TimedEffect, TimedEffects, Transcript, Trigger, estimate_token_weight, measure_token_weight,
+    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, ParityDeltas, RequestType, Roll, SkipReason, SkippedEntry,
+    Snapshot, TimedEffect, TimedEffects, Transcript, Trigger, estimate_token_weight, measure_token_weight,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, OutletFeed, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
@@ -23,20 +23,20 @@ use json::map;
 use transcript::{add_model_turn, add_user_turn, tail_turn_id};
 use uuid::Uuid;
 
-fn book_config(entries: Value) -> Config {
+fn book_config(entries: &Value) -> Config {
     let rows = json!([
         {"section": "system_prompt"},
         {"section": "lore_early", "prefix": "Lore: "},
         {"section": "character"},
         {"section": "lore_late", "prefix": "Late: "}
     ]);
-    let mut config = chats::config(rows);
+    let mut config = chats::config(&rows);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
     config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     config
 }
 
-fn book_chat(entries: Value, said: &[&str]) -> (Config, Chat) {
+fn book_chat(entries: &Value, said: &[&str]) -> (Config, Chat) {
     let mut config = book_config(entries);
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
     for line in said {
@@ -87,7 +87,7 @@ fn keys_match_as_sillytavern_s_defaults_do() {
         keyed("A slash left unescaped.", &["/a/b/"])
     ]);
     let (mut config, mut chat) =
-        book_chat(entries, &["The Old Mill stands by the RIVER, where a catalog-keeper waits."]);
+        book_chat(&entries, &["The Old Mill stands by the RIVER, where a catalog-keeper waits."]);
     let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
     assert_eq!(
         lore(&snapshot),
@@ -110,7 +110,7 @@ fn keys_match_as_sillytavern_s_defaults_do() {
 #[test]
 fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
     let entries = json!([keyed("Dragons.", &["dragon"]), {"constant": true, "content": "Always."}]);
-    let (mut config, mut chat) = book_chat(entries, &["A dragon circles the tower."]);
+    let (mut config, mut chat) = book_chat(&entries, &["A dragon circles the tower."]);
     add_model_turn(&mut chat, "It lands on the wall.");
     add_user_turn(&mut chat, "Then?");
     let completion = RequestType::Completion;
@@ -147,7 +147,7 @@ fn rendered_book() -> Value {
 
 #[test]
 fn entries_render_under_their_row_in_order_with_the_prefix_once() {
-    let mut config = book_config(rendered_book());
+    let mut config = book_config(&rendered_book());
     let rows = json!([
         {"section": "lore_early", "prefix": "Lore: ", "enabled": false},
         {"section": "lore_late", "prefix": "Late: ", "enabled": false}
@@ -169,7 +169,7 @@ fn messages(config: &Config, chat: &Chat) -> Vec<(Role, String)> {
 
 #[test]
 fn chat_completions_sends_each_entry_as_a_system_message() {
-    let mut config = book_config(rendered_book());
+    let mut config = book_config(&rendered_book());
     stage_context(&mut config, json!({"rows": [{"section": "lore_early", "prefix": "Lore: "}]}));
     let mut chat = chat(&mut config, openrouter::KEY, None);
     add_user_turn(&mut chat, "Hello.");
@@ -184,7 +184,7 @@ fn chat_completions_sends_each_entry_as_a_system_message() {
 
 #[test]
 fn the_persona_s_the_character_s_and_the_chat_s_books_merge_with_each_book_once() {
-    let mut config = chats::config(json!([{"section": "lore_early", "prefix": "Lore: "}]));
+    let mut config = chats::config(&json!([{"section": "lore_early", "prefix": "Lore: "}]));
     let constant = |order: i64, content: &str| json!({"constant": true, "insertion_order": order, "content": content});
     for (book, entries) in [
         ("Persona's", json!([constant(100, "Persona.")])),
@@ -213,7 +213,7 @@ fn the_persona_s_the_character_s_and_the_chat_s_books_merge_with_each_book_once(
 
 #[test]
 fn the_insertion_strategy_merges_the_chat_s_list_after_before_or_among_the_character_s_books() {
-    let mut config = chats::config(json!([{"section": "lore_early"}]));
+    let mut config = chats::config(&json!([{"section": "lore_early"}]));
     let constant = |order: i64, content: &str| json!({"constant": true, "insertion_order": order, "content": content});
     for (book, entries) in [
         ("Persona's", json!([constant(100, "Persona.")])),
@@ -258,7 +258,7 @@ fn secondary_keys_combine_by_the_entry_s_logic() {
         selective("not_all", &["river", "road"], "Not all missed."),
         {"keys": ["mill"], "selective_logic": "not_any", "secondary_keys": ["river"], "content": "Not selective."}
     ]);
-    let (config, chat) = book_chat(entries, &["The old mill stands by the river road."]);
+    let (config, chat) = book_chat(&entries, &["The old mill stands by the river road."]);
     assert_eq!(
         lore(&full_snapshot(&chat, &config, RequestType::Completion, None)),
         [
@@ -284,7 +284,7 @@ fn an_entry_s_depth_case_and_whole_word_switches_override_the_chat_s() {
         {"keys": ["/Tow/"], "match_whole_words": true, "content": "A pattern inside a word."},
         {"keys": ["/tower/"], "case_sensitive": false, "content": "A pattern's own case."}
     ]);
-    let (mut config, mut chat) = book_chat(entries, &["A dragon circles."]);
+    let (mut config, mut chat) = book_chat(&entries, &["A dragon circles."]);
     add_model_turn(&mut chat, "It lands.");
     add_user_turn(&mut chat, "Then the Tower?");
     let completion = RequestType::Completion;
@@ -311,7 +311,7 @@ fn an_entry_fires_only_for_its_characters_and_generation_types() {
         {"constant": true, "triggers": ["continue"], "content": "Continues."},
         {"constant": true, "triggers": ["send"], "content": "Sends."}
     ]);
-    let (config, chat) = book_chat(entries, &["Hello."]);
+    let (config, chat) = book_chat(&entries, &["Hello."]);
     let shared = ["Listed.", "Not someone else's.", "Every character."];
     let kinds = [
         (RequestType::Completion, "Sends."),
@@ -339,7 +339,7 @@ fn an_entry_matches_the_fields_it_names_as_the_prompt_carries_them() {
          "content": "Secondary."},
         {"keys": ["User keeps"], "match_scenario": true, "scan_depth": 0, "content": "Depth 0."}
     ]);
-    let (mut config, mut chat) = book_chat(entries, &[]);
+    let (mut config, mut chat) = book_chat(&entries, &[]);
     let character = map(json!({"scenario": "{{user}} keeps the light at high tide.", "personality": "A gull.",
                                 "description": "The beacon."}));
     let persona = map(json!({"description": "A keeper."}));
@@ -376,7 +376,7 @@ fn leading_decorators_activate_or_suppress_an_entry_and_never_render() {
         {"enabled": false, "content": "@@activate\nDisabled."},
         {"triggers": ["swipe"], "content": "@@activate\nFiltered."}
     ]);
-    let (config, chat) = book_chat(entries, &["The mill."]);
+    let (config, chat) = book_chat(&entries, &["The mill."]);
     assert_eq!(
         lore(&full_snapshot(&chat, &config, RequestType::Completion, None)),
         [
@@ -419,7 +419,7 @@ fn entries_past_the_lore_budget_are_skipped_in_merge_order_and_only_those_ignori
         entry("Mill", 400, mill),
         {"keys": ["mill"], "ignore_budget": true, "content": "Recursed."}
     ]);
-    let (mut config, mut chat) = book_chat(entries, &["Hello."]);
+    let (mut config, mut chat) = book_chat(&entries, &["Hello."]);
     let cap = tokens(mill) + tokens(road) + tokens(tower);
     set_lore(&mut chat, &mut config, json!({"lore_budget_cap": cap}));
     let snapshot = framed(&chat, &config, Some(Budget::new(8192, 512, 0)));
@@ -444,7 +444,7 @@ fn entries_past_the_lore_budget_are_skipped_in_merge_order_and_only_those_ignori
 
 #[test]
 fn the_lore_budget_is_a_share_of_the_context_less_the_reply_rounded_and_capped() {
-    let (mut config, mut chat) = book_chat(json!([{"constant": true, "content": "Always."}]), &["Hello."]);
+    let (mut config, mut chat) = book_chat(&json!([{"constant": true, "content": "Always."}]), &["Hello."]);
     let mut budget_of = |values: Value, budget: Budget| {
         set_lore(&mut chat, &mut config, values);
         framed(&chat, &config, Some(budget)).lore.budget.map(|lore| lore.budget)
@@ -474,7 +474,7 @@ fn an_activated_entry_s_content_brings_in_others_until_a_pass_activates_nothing_
         {"keys": ["rivertown"], "scan_depth": 0, "content": "Depth 0."},
         keyed("Across.", &["/Mara\\?[\\s\\S]*Rivertown sits/"])
     ]);
-    let (mut config, mut chat) = book_chat(entries, &["Where is Mara?"]);
+    let (mut config, mut chat) = book_chat(&entries, &["Where is Mara?"]);
     let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
     assert_eq!(
         lore(&snapshot),
@@ -510,7 +510,7 @@ fn delay_levels_open_in_ascending_order_and_held_entries_that_never_fire_are_lis
         {"comment": "Probe", "keys": ["ships"], "selective": true, "selective_logic": "not_any",
          "secondary_keys": ["bell"], "delay_until_recursion": 1, "content": "Probe."}
     ]);
-    let (mut config, mut chat) = book_chat(entries, &["Any ships?"]);
+    let (mut config, mut chat) = book_chat(&entries, &["Any ships?"]);
     let mut scan = |values: Value| {
         set_lore(&mut chat, &mut config, values);
         let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
@@ -552,7 +552,7 @@ fn an_entry_fires_when_its_roll_lands_at_or_under_its_trigger_percentage() {
         {"comment": "Never", "constant": true, "probability": 0, "content": "Never."},
         {"constant": true, "content": "Always."}
     ]);
-    let (config, chat) = book_chat(entries, &["Will the rain stop?"]);
+    let (config, chat) = book_chat(&entries, &["Will the rain stop?"]);
     let rolls = preset(&[(0, 23), (1, 71), (2, 30), (3, 1)]);
     let snapshot = rolled(&chat, &config, None, rolls.clone());
     let placed = [
@@ -572,7 +572,7 @@ fn an_entry_rolls_before_the_lore_budget_and_not_once_the_budget_has_overflowed(
     let entry = |comment: &str, probability: i64, content: &str| json!({"comment": comment, "constant": true, "probability": probability, "content": content});
     let entries =
         json!([entry("Big", 50, huge), entry("Small", 100, small), entry("Huge", 100, huge), entry("Late", 50, small)]);
-    let (mut config, mut chat) = book_chat(entries, &["Hello."]);
+    let (mut config, mut chat) = book_chat(&entries, &["Hello."]);
     let cap = tokens(small) + 1;
     set_lore(&mut chat, &mut config, json!({"lore_budget_cap": cap}));
     let rolls = preset(&[(0, 90)]);
@@ -611,7 +611,7 @@ fn one_member_of_a_group_fires_as_prioritized_or_by_weighted_pick_and_wins_its_o
         member("Hall too", "tavern", "Hall", prioritized(200)),
         member("Plain hall", "tavern", "Hall", json!({}))
     ]);
-    let (config, chat) = book_chat(entries, &["The tavern."]);
+    let (config, chat) = book_chat(&entries, &["The tavern."]);
     let brawl = rolled(&chat, &config, None, picked(&[("Tavern", 1, 1)]));
     let won = "Matched “tavern”, won group “Tavern” by weighted pick";
     let placed = [
@@ -669,7 +669,7 @@ fn with_group_scoring_a_member_drops_when_another_matched_more_keys() {
         member("Pair", "road", "Road", json!({"keys": ["road", "river"], "use_group_scoring": true})),
         member("Unscored", "road", "Road", json!({"use_group_scoring": false}))
     ]);
-    let (mut config, mut chat) = book_chat(entries, &["The old mill by the river road."]);
+    let (mut config, mut chat) = book_chat(&entries, &["The old mill by the river road."]);
     set_lore(&mut chat, &mut config, json!({"lore_group_scoring": true}));
     let scored = rolled(&chat, &config, None, picked(&[("Road", 1, 6)]));
     let placed = [
@@ -697,7 +697,7 @@ fn a_group_with_a_member_activated_in_an_earlier_pass_drops_its_new_members_firs
         member("Gale", "harbor", "Sea, Weather", json!({})),
         member("Tide", "harbor", "Sea", json!({}))
     ]);
-    let (config, chat) = book_chat(entries, &["Mara arrives."]);
+    let (config, chat) = book_chat(&entries, &["Mara arrives."]);
     let rolls = LoreRolls { picks: picked(&[("Place", 1, 3)]).picks, ..preset(&[(3, 90)]) };
     let snapshot = rolled(&chat, &config, None, rolls);
     let placed = [
@@ -721,7 +721,7 @@ fn when_two_kept_members_meet_the_later_group_chooses_and_leaves_the_loser_s_gro
         member("Xeno", "bell", "Sea, Coast", json!({})),
         member("Wren", "bell", "Sky, Coast", json!({}))
     ]);
-    let (config, chat) = book_chat(entries, &["The bell."]);
+    let (config, chat) = book_chat(&entries, &["The bell."]);
     let snapshot = rolled(&chat, &config, None, picked(&[("Sky", 1, 2), ("Coast", 1, 1)]));
     assert_eq!(lore(&snapshot), [activated("Xeno.", "Matched “bell”, won group “Coast” by weighted pick")]);
     assert_eq!(skips(&snapshot), [lost("Vane", "Sky", "Wren"), lost("Wren", "Coast", "Xeno")]);
@@ -743,7 +743,7 @@ fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
         {"keys": ["beacon"], "match_character_description": true, "content": "Beacon."}
     ]);
     let (mut config, mut chat) =
-        book_chat(entries, &["The harbor sleeps.", "A bell rings.", "Gulls cry.", "Mara waves.", "Hello.", "Hi."]);
+        book_chat(&entries, &["The harbor sleeps.", "A bell rings.", "Gulls cry.", "Mara waves.", "Hello.", "Hi."]);
     let always = activated("Always.", "Constant");
     let mara = activated("Mara.", "Matched “Mara” at depth 3 (minimum activations)");
     let bell = activated("Bell.", "Matched “/bel+/” at depth 5 (minimum activations)");
@@ -793,7 +793,7 @@ fn a_widened_pass_scans_messages_alone_and_a_recursion_pass_follows_it() {
          "secondary_keys": ["lights"], "content": "Calm."},
         keyed("Quay.", &["quay"])
     ]);
-    let (mut config, mut chat) = book_chat(entries, &["The harbor bell tolls.", "Gulls circle.", "Hello.", "Hi."]);
+    let (mut config, mut chat) = book_chat(&entries, &["The harbor bell tolls.", "Gulls circle.", "Hello.", "Hi."]);
     let keeper = activated("Mara keeps the harbor lights.", "Constant");
     let gulls = activated(
         "Gulls cry over the quay.",
@@ -814,7 +814,7 @@ fn a_widened_pass_with_no_activated_content_to_rescan_runs_no_recursion_pass() {
         {"comment": "Docks", "keys": ["harbor"], "delay_until_recursion": 1, "content": "Docks."},
         keyed("Mara sails.", &["Mara"])
     ]);
-    let (mut config, mut chat) = book_chat(entries, &["Mara waves.", "The harbor.", "Hello.", "Hi."]);
+    let (mut config, mut chat) = book_chat(&entries, &["Mara waves.", "The harbor.", "Hello.", "Hi."]);
     let placed = [
         activated("Docks.", "Matched “harbor” at depth 3 (minimum activations)"),
         activated("Mara sails.", "Matched “Mara” at depth 4 (minimum activations)"),
@@ -841,7 +841,7 @@ fn a_sticky_entry_fires_without_its_keys_skips_its_roll_and_delay_and_wins_its_g
         {"comment": "Quiet", "keys": ["dragon"], "sticky": 3, "content": "@@dont_activate\nQuiet."},
         {"comment": "Steady", "constant": true, "sticky": 3, "probability": 30, "content": "Steady."}
     ]);
-    let (config, chat) = book_chat(entries, &["The wyrm lets out a roar."]);
+    let (config, chat) = book_chat(&entries, &["The wyrm lets out a roar."]);
     let periods: Vec<TimedEffect> = [0, 2, 3, 4].map(|uid| effect(uid, (0, 3), false)).to_vec();
     let rolls = LoreRolls { rolls: preset(&[(0, 99), (4, 99)]).rolls, ..running(periods.clone(), Vec::new()) };
     let snapshot = rolled(&chat, &config, None, rolls);
@@ -859,7 +859,7 @@ fn two_sticky_members_of_a_group_compete_and_the_members_they_drop_lose_to_the_w
         member("Blaze", "smoke", "Fire", json!({"sticky": 3})),
         member("Cinder", "smoke", "Fire", json!({}))
     ]);
-    let (config, chat) = book_chat(entries, &["Smoke rises."]);
+    let (config, chat) = book_chat(&entries, &["Smoke rises."]);
     let periods = vec![effect(0, (0, 3), false), effect(1, (0, 3), false)];
     let rolls = LoreRolls { picks: picked(&[("Fire", 1, 1)]).picks, ..running(periods, Vec::new()) };
     let snapshot = rolled(&chat, &config, None, rolls);
@@ -875,7 +875,7 @@ fn a_sticky_member_that_loses_its_group_leaves_its_other_groups_to_their_other_m
         member("Torch", "smoke", "Fire", json!({"sticky": 3, "group_override": true})),
         member("Kettle", "smoke", "Hearth", json!({}))
     ]);
-    let (config, chat) = book_chat(entries, &["Smoke rises."]);
+    let (config, chat) = book_chat(&entries, &["Smoke rises."]);
     let periods = vec![effect(0, (0, 3), false), effect(1, (0, 3), false)];
     let snapshot = rolled(&chat, &config, None, running(periods, Vec::new()));
     let torch = activated("Torch.", "Sticky, 2 more messages, won group “Fire” as prioritized");
@@ -889,7 +889,7 @@ fn sticky_entries_are_counted_against_the_lore_budget_first() {
         {"comment": "Wall", "constant": true, "content": "The wall stands."},
         {"comment": "Gate", "keys": ["gate"], "sticky": 2, "content": "The gate holds."}
     ]);
-    let (mut config, mut chat) = book_chat(entries, &["Hello."]);
+    let (mut config, mut chat) = book_chat(&entries, &["Hello."]);
     let cap = tokens("The gate holds.") + 1;
     set_lore(&mut chat, &mut config, json!({"lore_budget_cap": cap}));
     let snapshot =
@@ -908,7 +908,7 @@ fn cooldown_and_delay_hold_an_entry_back_and_its_firing_starts_its_periods() {
         {"comment": "Mist", "keys": ["mist"], "cooldown": 2, "content": "Mist."},
         {"comment": "Fog", "keys": ["frost"], "cooldown": 2, "probability": 50, "content": "Fog."}
     ]);
-    let (config, mut chat) = book_chat(entries, &["One.", "Two.", "Ember and frost."]);
+    let (config, mut chat) = book_chat(&entries, &["One.", "Two.", "Ember and frost."]);
     let cooling = vec![effect(0, (1, 4), false), effect(1, (1, 4), false), effect(4, (2, 4), false)];
     let rolls = LoreRolls { rolls: preset(&[(5, 90)]).rolls, ..running(vec![effect(0, (1, 3), false)], cooling) };
     let held = rolled(&chat, &config, None, rolls);
@@ -950,7 +950,7 @@ fn a_period_ends_at_its_count_unless_the_chat_has_not_reached_its_start_or_its_e
         {"comment": "Frost", "keys": ["frost"], "content": "Frost."},
         {"comment": "Gale", "keys": ["gale"], "cooldown": 3, "content": "Gale."}
     ]);
-    let (config, chat) = book_chat(entries, &["One.", "Two.", "Three."]);
+    let (config, chat) = book_chat(&entries, &["One.", "Two.", "Three."]);
     let elsewhere = |uid: i64, end: i64| TimedEffect { book: "Elsewhere".to_owned(), ..effect(uid, (0, end), false) };
     let sticky = vec![effect(0, (3, 6), false), effect(1, (0, 5), false), elsewhere(0, 4), elsewhere(1, 3)];
     let cooldown = vec![effect(2, (3, 6), true)];
@@ -979,7 +979,7 @@ fn prompt_rules_rewrite_the_messages_in_their_depths_the_scan_and_every_activate
         keyed("Unseen.", &["two [mood]"]),
         keyed("Seen.", &["three [mood]"])
     ]);
-    let mut config = book_config(entries);
+    let mut config = book_config(&entries);
     let everywhere = json!(["your_messages", "replies", "lore_content"]);
     for (name, rule) in [
         ("Old", json!({"pattern": "/ \\[mood\\]/g", "mode": "prompt_only", "min_depth": 1, "applies_to": everywhere})),
@@ -1013,7 +1013,7 @@ fn a_build_reads_the_state_recorded_by_the_nearest_reply_up_its_path() {
         {"comment": "Dragon", "keys": ["dragon"], "sticky": 4, "content": "Dragon."},
         {"comment": "Bell", "keys": ["bell"], "cooldown": 9, "content": "Bell."}
     ]);
-    let (config, mut chat) = book_chat(entries, &[]);
+    let (config, mut chat) = book_chat(&entries, &[]);
     let reply = |chat: &mut Chat, said: &str| {
         add_user_turn(chat, said);
         let snapshot = plan((chat, None, None), &config, (RequestType::Completion, None));
@@ -1041,7 +1041,7 @@ fn an_entry_at_depth_goes_into_the_history_as_its_role() {
         {"comment": "Wave", "constant": true, "position": "at_depth", "depth": 0, "role": "user", "content": "{{user}} waves."},
         {"comment": "Empty", "constant": true, "position": "at_depth", "content": ""}
     ]);
-    let (config, chat) = book_chat(entries, &["One.", "Two.", "Three.", "Four.", "Five."]);
+    let (config, chat) = book_chat(&entries, &["One.", "Two.", "Three.", "Four.", "Five."]);
     let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
     let placed: Vec<(String, Placement, Role, String)> = (snapshot.plan.candidates.iter())
         .filter(|item| item.kind == CandidateKind::LoreAtDepth)
@@ -1070,7 +1070,7 @@ fn entries_beside_the_examples_split_into_blocks_around_the_character_s_own_in_s
         beside("Last", "after_examples", 300, "{{char}}: Last."),
         beside("Late", "after_examples", 100, "{{char}}: Late.")
     ]);
-    let mut config = book_config(entries);
+    let mut config = book_config(&entries);
     stage_context(&mut config, json!({"example_separator": "***"}));
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
     chat.set_setting(&config, Kind::Character, "example_messages", &json!(["{{user}}: Own?\n{{char}}: Own."])).unwrap();
@@ -1137,7 +1137,7 @@ fn an_outlet_fills_each_prompt_text_naming_it_and_lists_the_entries_that_fed_it(
         {"comment": "Echo", "keys": ["bronze"], "match_persona_description": true, "exclude_recursion": true, "content": "Echoed."},
         {"comment": "Inner", "constant": true, "content": "Inside {{outlet::Trophies}} lore."}
     ]);
-    let mut config = book_config(entries);
+    let mut config = book_config(&entries);
     let rows = json!([
         {"section": "system_prompt"},
         {"section": "lore_early"},
@@ -1185,6 +1185,6 @@ fn an_outlet_fills_each_prompt_text_naming_it_and_lists_the_entries_that_fed_it(
     let sysgen = plan((&chat, None, Some("Describe {{outlet::Nowhere}}")), &config, (RequestType::Sysgen, None));
     let prompt = sysgen.plan.candidates.iter().find(|item| item.kind == CandidateKind::SysgenPrompt).unwrap();
     assert_eq!(fed(prompt), ("Describe Lost.".to_owned(), feeds(&["Outlet “Nowhere” · Lost"])));
-    let skipped: Vec<String> = sysgen.lore.skipped.iter().map(|skipped| skipped.header()).collect();
+    let skipped: Vec<String> = sysgen.lore.skipped.iter().map(SkippedEntry::header).collect();
     assert_eq!(skipped, ["Lore outlet · Nameless"], "the /sysgen prompt uses the outlet");
 }

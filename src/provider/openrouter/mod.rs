@@ -179,10 +179,7 @@ impl Adapter for Openrouter {
     }
 
     fn recover(&self, _connection: &Connection, error: &Error, snapshot: &Snapshot) -> Recovery {
-        match recoverable_overflow(error, snapshot) {
-            true => Recovery::Replan,
-            false => Recovery::No,
-        }
+        if recoverable_overflow(error, snapshot) { Recovery::Replan } else { Recovery::No }
     }
 
     fn canonicalize_model_name(&self, runtime: &Runtime, model: &str) -> Option<&'static str> {

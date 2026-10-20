@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use ashyo::auth::Method;
-use ashyo::chat::{Role, SettingsPatch, Spot, Timing, TreeViewKind};
+use ashyo::chat::{Patch, Role, SettingsPatch, Spot, Timing, TreeViewKind};
 use ashyo::config::{ImportedItem, Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 pub use ashyo::runtime::Generate;
@@ -249,6 +249,7 @@ pub enum Awaiting {
     Alert,
 }
 
+#[expect(clippy::struct_excessive_bools)]
 pub struct App {
     pub runtime: Arc<Runtime>,
     events: Receiver<StreamEvent>,
@@ -424,7 +425,7 @@ impl App {
         };
         match app.runtime.history().read() {
             Ok(history) => app.history = history,
-            Err(e) => app.history_failure(e),
+            Err(e) => app.history_failure(&e),
         }
         app.open_picker();
         if app.runtime.first_run() {
@@ -442,7 +443,7 @@ impl App {
         wall.checked_add(elapsed).unwrap_or(wall)
     }
 
-    pub fn history_failure(&mut self, error: runtime::Error) {
+    pub fn history_failure(&mut self, error: &runtime::Error) {
         let text = format!("input history: {error}; messages are sent as usual and nothing is recalled");
         if let Some(failure) = unseen(&mut self.history_failed, Some(Failure { text, refusal: error.is_refusal() })) {
             self.fail(failure);
@@ -506,12 +507,12 @@ impl App {
                 label: (chat.name.clone())
                     .or_else(|| self.runtime.participants(&chat.id).ok())
                     .unwrap_or_else(|| chat.name().to_owned()),
-                entry: self.runtime.catalog_entry(&chat.id),
+                catalog: self.runtime.catalog_entry(&chat.id),
             })
             .collect();
         let disk = (self.runtime.list_chats().into_iter())
             .filter(|entry| !open.iter().any(|open| open.id == entry.meta.id))
-            .map(|entry| Entry { id: entry.meta.id.clone(), label: entry.display_name.clone(), entry: Some(entry) })
+            .map(|entry| Entry { id: entry.meta.id.clone(), label: entry.display_name.clone(), catalog: Some(entry) })
             .collect();
         (open, disk)
     }
@@ -877,13 +878,13 @@ impl App {
                 let sent = if moving { "Moved" } else { "Copied" };
                 self.report(Report::Notice(format!("{sent} “{label}” to {to}.")));
             }
-            Action::Reset(target) => self.reset(target)?,
+            Action::Reset(target) => self.reset(&target)?,
             Action::Select(kind, name, discard) => {
                 let board = self.boxes.last().and_then(Surface::board);
                 let dirty = !discard && board.is_some_and(|board| board.content.dirty(kind));
                 match self.board_mut() {
                     Some(board) if dirty => board.ask_switch(kind, name),
-                    _ => self.patch(select_patch(kind, name, discard)?)?,
+                    _ => self.patch(&select_patch(kind, name, discard)?)?,
                 }
             }
             Action::SaveThenSelect(kind, name) => {
@@ -891,7 +892,7 @@ impl App {
                     Some(id) => runtime.save_preset(&id, kind),
                     None => runtime.save_default_preset(kind),
                 }?;
-                self.patch(select_patch(kind, name, false)?)?;
+                self.patch(&select_patch(kind, name, false)?)?;
             }
             Action::SavePreset(kind) => {
                 match self.subject()? {
@@ -954,7 +955,7 @@ impl App {
             Action::PickAccount(provider, field) => {
                 let accounts = runtime.accounts(provider)?;
                 if let Some(board) = self.board_mut() {
-                    board.list_accounts(*field, accounts);
+                    board.list_accounts(*field, &accounts);
                 }
             }
             Action::AddAccount(provider, name, target) => {
@@ -1014,8 +1015,8 @@ impl App {
                 self.pending.insert(request, Awaiting::Test);
                 *testing = Some(request);
             }
-            Action::ResetSamplers => self.patch(settings_patch!(discard_sampler_overrides: true))?,
-            Action::Neutralize => self.patch(settings_patch!(use_sampler_defaults: true))?,
+            Action::ResetSamplers => self.patch(&settings_patch!(discard_sampler_overrides: true))?,
+            Action::Neutralize => self.patch(&settings_patch!(use_sampler_defaults: true))?,
             Action::OpenLibrary => {
                 self.open_box(Surface::Board(Box::new(Board::library(&runtime))));
             }
@@ -1143,9 +1144,10 @@ impl App {
     }
 
     fn refuse_streaming(&self) -> Outcome {
-        match self.streaming() {
-            true => Err(runtime::Error::from(ashyo::chat::Error::StreamingInProgress).into()),
-            false => Ok(()),
+        if self.streaming() {
+            Err(runtime::Error::from(ashyo::chat::Error::StreamingInProgress).into())
+        } else {
+            Ok(())
         }
     }
 
@@ -1162,13 +1164,12 @@ impl App {
         self.close_picker();
         self.set_focus(Focus::Composer);
         let picked = self.opening.iter().position(|(opening, _)| *opening == id);
-        let opening = match picked {
-            Some(at) => self.opening.remove(at),
-            None => {
-                self.runtime.start_open_chat(&id, self.transcript_rows());
-                let label = self.chat_label(&id);
-                (id, label)
-            }
+        let opening = if let Some(at) = picked {
+            self.opening.remove(at)
+        } else {
+            self.runtime.start_open_chat(&id, self.transcript_rows());
+            let label = self.chat_label(&id);
+            (id, label)
         };
         self.opening.push(opening);
     }
@@ -1433,11 +1434,11 @@ impl App {
         }
     }
 
-    fn patch(&mut self, patch: SettingsPatch) -> Outcome {
+    fn patch(&mut self, patch: &SettingsPatch) -> Outcome {
         let Some(id) = self.subject()? else {
-            return Ok(self.runtime.update_defaults(&patch)?);
+            return Ok(self.runtime.update_defaults(patch)?);
         };
-        let change = self.runtime.update_chat_settings(&id, &patch)?;
+        let change = self.runtime.update_chat_settings(&id, patch)?;
         self.runtime.start_connection_metadata_refresh(&id);
         let Some(chat) = self.chat_mut().filter(|chat| chat.id == id) else {
             return Ok(());
@@ -1458,7 +1459,7 @@ impl App {
                 return self.act(Action::Select(kind, decode(value)?, false));
             }
             Target::Provider => settings_patch!(
-                connection_provider: Some(decode::<Option<ProviderKey>>(value)?),
+                connection_provider: Patch::from(decode::<Option<ProviderKey>>(value)?),
             ),
             Target::Protocol => {
                 settings_patch!(connection_protocol: Some(decode::<Protocol>(value)?))
@@ -1466,7 +1467,7 @@ impl App {
             Target::Connection(key) => settings_patch!(connection_overrides: one(key, value)),
             Target::Sampler(key) => settings_patch!(sampler_overrides: one(key, value)),
             Target::GlobalBans => settings_patch!(global_banned_tokens: Some(decode(value)?)),
-            Target::SystemPrompt => settings_patch!(system_prompt: Some(Some(decode(value)?))),
+            Target::SystemPrompt => settings_patch!(system_prompt: Patch::Set(decode(value)?)),
             Target::Participant(Kind::Persona, key) => {
                 settings_patch!(persona_overrides: one(key, value))
             }
@@ -1500,22 +1501,22 @@ impl App {
                 return Ok(());
             }
         };
-        self.patch(patch)
+        self.patch(&patch)
     }
 
-    fn reset(&mut self, target: Target) -> Outcome {
+    fn reset(&mut self, target: &Target) -> Outcome {
         let keys = |key: &str| vec![key.to_owned()];
         let patch = match target {
             Target::Provider => settings_patch!(connection_resets: keys("provider")),
             Target::Protocol => settings_patch!(connection_resets: keys("protocol")),
             Target::Connection(key) => settings_patch!(connection_resets: keys(key)),
             Target::Sampler(key) => settings_patch!(sampler_resets: keys(key)),
-            Target::SystemPrompt => settings_patch!(system_prompt: Some(None)),
+            Target::SystemPrompt => settings_patch!(system_prompt: Patch::Clear),
             Target::Participant(Kind::Persona, key) => settings_patch!(persona_resets: keys(key)),
             Target::Participant(_, key) => settings_patch!(character_resets: keys(key)),
             _ => return Err(Failure::refusal("Nothing to reset.")),
         };
-        self.patch(patch)
+        self.patch(&patch)
     }
 
     pub fn start_listing(&self, listing: Listing) -> u64 {
@@ -1737,7 +1738,7 @@ impl App {
                     self.logged(answer);
                 }
             }
-            Awaiting::Test => self.tested(request, answer),
+            Awaiting::Test => self.tested(request, &answer),
             Awaiting::Alert => {
                 if let Err(error) = answer {
                     self.alert_failed(&error);
@@ -1759,7 +1760,7 @@ impl App {
                 self.refresh();
                 self.report(Report::Notice(format!("Exported to {}.", path.display())));
             }
-            Answered::Transcribed(imported) => self.transcribed(at, imported),
+            Answered::Transcribed(imported) => self.transcribed(at, &imported),
             Answered::Imported(ImportedItem { kind, name, notice }) => {
                 self.boxes.remove(at);
                 if let Some(board) = self.board_mut() {
@@ -1780,7 +1781,7 @@ impl App {
         }
     }
 
-    fn tested(&mut self, request: u64, answer: runtime::Result<Answer>) {
+    fn tested(&mut self, request: u64, answer: &runtime::Result<Answer>) {
         let testing = |board: &mut Board| board.content.testing().is_some_and(|testing| *testing == Some(request));
         if !self.boxes.iter_mut().filter_map(Surface::board_mut).any(testing) {
             return;
@@ -1792,7 +1793,7 @@ impl App {
         }
     }
 
-    fn transcribed(&mut self, at: usize, imported: runtime::Imported) {
+    fn transcribed(&mut self, at: usize, imported: &runtime::Imported) {
         self.boxes.remove(at);
         self.refresh();
         if let (Some(Surface::Picker(picker)), Some(first)) = (self.boxes.last_mut(), imported.chats.first()) {
@@ -1837,17 +1838,17 @@ impl App {
 
 fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<SettingsPatch, Failure> {
     Ok(match kind {
-        Kind::Connection => settings_patch!(connection_preset: Some(name)),
+        Kind::Connection => settings_patch!(connection_preset: Patch::from(name)),
         Kind::ChatCompletions | Kind::TextCompletions => settings_patch!(
-            sampler_preset: Some(name),
+            sampler_preset: Patch::from(name),
             discard_sampler_overrides: discard,
         ),
         Kind::SystemPrompt => settings_patch!(
-            system_prompt_preset: Some(name),
+            system_prompt_preset: Patch::from(name),
             discard_system_prompt_override: discard,
         ),
-        Kind::ContextTemplate => settings_patch!(context_template: Some(name)),
-        Kind::InstructTemplate => settings_patch!(instruct_template: Some(name)),
+        Kind::ContextTemplate => settings_patch!(context_template: Patch::from(name)),
+        Kind::InstructTemplate => settings_patch!(instruct_template: Patch::from(name)),
         Kind::Persona => {
             settings_patch!(persona: Some(name.ok_or(Failure::refusal("A persona is always selected."))?))
         }

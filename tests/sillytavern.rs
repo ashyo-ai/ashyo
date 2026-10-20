@@ -176,16 +176,16 @@ fn a_file_is_told_apart_by_sillytavern_s_own_keys_and_refused_when_ashyo_has_no_
     let notice = "Imported system prompt \"Actor\".";
     assert_eq!(import(&mut config, "file", &file), imported(Kind::SystemPrompt, "Actor", notice));
     assert_eq!(
-        refusal(json!({"name": "Default", "story_string": "{{system}}"})),
+        refusal(&json!({"name": "Default", "story_string": "{{system}}"})),
         "SillyTavern context templates can't be imported: Ashyo's context template is a list of rows."
     );
     assert_eq!(
-        refusal(json!({"name": "DeepSeek", "prefix": "<think>", "suffix": "</think>", "separator": "\n"})),
+        refusal(&json!({"name": "DeepSeek", "prefix": "<think>", "suffix": "</think>", "separator": "\n"})),
         "A SillyTavern reasoning template has no Ashyo kind; its prefix and suffix import with an instruct template \
          in a master file."
     );
     for file in [json!({"prompts": []}), json!({"chat_completion_source": "openai", "temperature": 1})] {
-        assert_eq!(refusal(file), "SillyTavern Chat Completion presets can't be imported.");
+        assert_eq!(refusal(&file), "SillyTavern Chat Completion presets can't be imported.");
     }
     let nothing = [
         json!({"context": {"name": "Default", "story_string": ""}, "srw": {"value": "Sure", "show": true}}),
@@ -193,6 +193,6 @@ fn a_file_is_told_apart_by_sillytavern_s_own_keys_and_refused_when_ashyo_has_no_
         json!({"reasoning": {"name": "DeepSeek", "prefix": "", "suffix": "", "separator": ""}}),
     ];
     for file in nothing {
-        assert_eq!(refusal(file), "This SillyTavern file holds nothing Ashyo imports.");
+        assert_eq!(refusal(&file), "This SillyTavern file holds nothing Ashyo imports.");
     }
 }

@@ -5,7 +5,7 @@ use log::info;
 use serde_json::{Map, Value};
 
 use super::node::{DISPLAY_NAME, Item, Shipped, allow_all, save_node};
-use super::schema::*;
+use super::schema::ConnectionPreset;
 use super::{Config, Result, builtin, defaults};
 use crate::files::{io_error, write_atomic};
 

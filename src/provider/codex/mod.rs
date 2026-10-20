@@ -58,11 +58,11 @@ pub const OAUTH_CLIENT: OauthClient = OauthClient {
     device_verification_url: "https://auth.openai.com/codex/device",
     device_redirect: "https://auth.openai.com/deviceauth/callback",
     account_claim: ("https://api.openai.com/auth", "chatgpt_account_id"),
-    refresh_window: Duration::from_secs(5 * 60),
+    refresh_window: Duration::from_mins(5),
     request_timeout: Duration::from_secs(30),
     refresh_timeout: Duration::from_secs(15),
     revoke_timeout: Duration::from_secs(10),
-    device_deadline: Duration::from_secs(15 * 60),
+    device_deadline: Duration::from_mins(15),
     device_poll_floor: Duration::from_secs(5),
 };
 
@@ -114,7 +114,7 @@ pub fn request_headers(tokens: &Tokens, session: &str) -> Vec<(String, String)> 
     .collect()
 }
 
-fn item(role: &str, kind: &str, text: String) -> Value {
+fn item(role: &str, kind: &str, text: &str) -> Value {
     json!({"type": "message", "role": role, "content": [{"type": kind, "text": text}]})
 }
 
@@ -164,8 +164,8 @@ impl Adapter for Codex {
         for message in messages {
             match message.role {
                 Role::System => instructions.push(message.content),
-                Role::User => input.push(item("user", "input_text", message.content)),
-                Role::Assistant => input.push(item("assistant", "output_text", message.content)),
+                Role::User => input.push(item("user", "input_text", &message.content)),
+                Role::Assistant => input.push(item("assistant", "output_text", &message.content)),
             }
         }
         let mut body = Map::new();

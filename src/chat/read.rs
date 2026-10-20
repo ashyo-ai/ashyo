@@ -85,10 +85,8 @@ fn parse_json(text: &str, path: &str) -> Result<Value> {
 fn selection(object: &Object<'_>, slot: &Slot) -> Result<Selection> {
     let known: &[&str] = if slot.overrides { &["preset", "overrides"] } else { &["preset"] };
     let object = object.object(slot.key, known)?;
-    let preset = match slot.required {
-        true => Some(object.decode("preset", string)?),
-        false => object.nullable("preset", string)?,
-    };
+    let preset =
+        if slot.required { Some(object.decode("preset", string)?) } else { object.nullable("preset", string)? };
     let overrides = if slot.overrides { object.decode("overrides", overrides)? } else { Overrides::new() };
     Ok(Selection { preset, overrides })
 }

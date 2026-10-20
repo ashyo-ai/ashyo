@@ -6,7 +6,7 @@ pub enum Error {
     InvalidUrl(String),
     #[error("{label} is not accepting connections ({}). Is the server running?", .message.as_deref().unwrap_or("connection refused"))]
     EndpointRefused { label: String, message: Option<String> },
-    #[error("{label} did not accept a connection within {seconds} second{}{}.", plural(.seconds), parenthesized(.message))]
+    #[error("{label} did not accept a connection within {seconds} second{}{}.", plural(*.seconds), parenthesized(.message.as_deref()))]
     EndpointUnavailable { label: String, message: Option<String>, seconds: u64 },
     #[error("{message}")]
     RequestFailed { message: String, status: u16, body: String },
@@ -28,12 +28,12 @@ pub enum Error {
     Decode(serde_json::Error),
 }
 
-fn plural(seconds: &u64) -> &'static str {
-    if *seconds == 1 { "" } else { "s" }
+fn plural(seconds: u64) -> &'static str {
+    if seconds == 1 { "" } else { "s" }
 }
 
-fn parenthesized(message: &Option<String>) -> String {
-    message.as_ref().map_or_else(String::new, |message| format!(" ({message})"))
+fn parenthesized(message: Option<&str>) -> String {
+    message.map_or_else(String::new, |message| format!(" ({message})"))
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

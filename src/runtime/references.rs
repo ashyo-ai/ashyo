@@ -106,7 +106,7 @@ impl Referent {
 impl Runtime {
     pub(crate) fn propagate(
         &self,
-        referent: Referent,
+        referent: &Referent,
         op: Op,
         amend: impl FnOnce(&mut Config, &str) -> config::Result<()>,
     ) -> Result<String> {

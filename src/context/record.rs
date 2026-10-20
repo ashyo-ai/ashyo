@@ -119,9 +119,10 @@ impl Snapshot {
             .collect();
         let inputs = serde_json::to_string(&self.inputs).expect("inputs encode as JSON");
         let inputs_key = hash(&inputs);
-        let record = match serde_json::to_value(ContextRecord::of(message_id, turn_id, self, hex(&inputs_key))) {
-            Ok(Value::Object(record)) => record,
-            _ => unreachable!("a record encodes as an object"),
+        let Ok(Value::Object(record)) =
+            serde_json::to_value(ContextRecord::of(message_id, turn_id, self, hex(&inputs_key)))
+        else {
+            unreachable!("a record encodes as an object")
         };
         RecordRows { items, inputs, inputs_key, record }
     }
@@ -269,7 +270,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::chat::{Message, SettingsPatch, Store, Turn};
+    use crate::chat::{Message, Patch, SettingsPatch, Store, Turn};
     use crate::config::Config;
     use crate::context::{EvictionStrategy, LoreRolls, Method, TimedEffect, Transcript};
     use crate::prompt::Macros;
@@ -281,7 +282,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let mut config = Config::default();
         let mut chat = Chat::new(None);
-        let provider = Some(ProviderKey::all().next());
+        let provider = Patch::from(ProviderKey::all().next());
         chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
             .unwrap();
         chat.register_turn(Turn::new(Message::human(&chat, &config, "Hello there.".to_owned())));
@@ -323,7 +324,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let mut config = Config::default();
         let mut chat = Chat::new(None);
-        let provider = Some(ProviderKey::all().next());
+        let provider = Patch::from(ProviderKey::all().next());
         chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
             .unwrap();
         chat.register_turn(Turn::new(Message::human(&chat, &config, "One.".to_owned())));

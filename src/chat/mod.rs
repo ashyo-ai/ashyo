@@ -37,7 +37,7 @@ pub use load::Unloaded;
 pub(crate) use read::parse_settings;
 pub use read::parse_state;
 pub(crate) use records::{ItemRow, RECORD_VERSION, RecordRows};
-pub use settings::{SLOTS, Setting, SettingsPatch, Slot};
+pub use settings::{Patch, SLOTS, Setting, SettingsPatch, Slot};
 pub use timestamp::Timestamp;
 pub(crate) use turn::{participant, token_count};
 pub(crate) use unsaved::Commit;
@@ -95,6 +95,7 @@ pub enum TreeViewKind {
 }
 
 impl TreeViewKind {
+    #[expect(clippy::trivially_copy_pass_by_ref)]
     fn is_all(&self) -> bool {
         *self == TreeViewKind::All
     }
