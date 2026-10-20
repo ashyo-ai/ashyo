@@ -36,8 +36,6 @@ pub struct EvictedEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct EvictionRun {
     pub kind: RejectionKind,
-    pub first_source_id: Option<String>,
-    pub last_source_id: Option<String>,
     pub count: usize,
     pub estimate_sum: i64,
     pub strategy: EvictionStrategy,
@@ -50,8 +48,6 @@ impl EvictionRun {
         let estimates: Vec<Estimate> = items.iter().map(|item| item.estimate).collect();
         EvictionRun {
             kind: RejectionKind::EvictedRange,
-            first_source_id: items.first().and_then(|item| item.source_id.clone()),
-            last_source_id: items.last().and_then(|item| item.source_id.clone()),
             count: items.len(),
             estimate_sum: sum_context_estimates(&estimates),
             strategy,

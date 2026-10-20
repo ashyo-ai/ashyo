@@ -369,11 +369,8 @@ impl Estimator<'_> {
         run: Range<usize>,
         envelopes: &mut Envelopes,
     ) -> EvictionRun {
-        let source_id = |index: usize| Some(transcript.message(index).id.to_string());
         let estimates = run.clone().map(|index| self.estimate_evicted(inputs, transcript.message(index), envelopes));
         EvictionRun {
-            first_source_id: source_id(run.start),
-            last_source_id: source_id(run.end - 1),
             count: run.len(),
             estimate_sum: estimates.sum(),
             ..EvictionRun::new(&[], EvictionStrategy::OldestFirst)

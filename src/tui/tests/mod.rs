@@ -852,7 +852,6 @@ fn synthetic_prompt() -> ItemizedPrompt {
         estimate_sum: 120,
         strategy: context::EvictionStrategy::Priority,
         entries: vec![dragons],
-        ..EvictionRun::default()
     };
     snapshot.plan.rejected = vec![EvictionRun { count: 2, estimate_sum: 1500, ..EvictionRun::default() }, lore];
     let skipped = |label: &str, reason| context::SkippedEntry {

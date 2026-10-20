@@ -1045,22 +1045,11 @@ fn example_messages_drop_before_messages() {
         panic!("one run expected: {:?}", snapshot.plan.rejected);
     };
     assert_eq!((run.count, run.strategy), (2, EvictionStrategy::Priority));
-    assert_eq!(run.first_source_id.as_deref(), Some("Assistant"));
     assert!(row_item_estimates_current(&snapshot));
 }
 
-fn message_id(chat: &Chat, turn: usize) -> String {
-    chat.turns[turn].active().unwrap().id.to_string()
-}
-
-fn budget_run(
-    (first_source_id, last_source_id): (Option<String>, Option<String>),
-    count: usize,
-    estimate_sum: i64,
-    strategy: EvictionStrategy,
-) -> EvictionRun {
-    let kind = RejectionKind::EvictedRange;
-    EvictionRun { kind, first_source_id, last_source_id, count, estimate_sum, strategy, entries: Vec::new() }
+fn budget_run(count: usize, estimate_sum: i64, strategy: EvictionStrategy) -> EvictionRun {
+    EvictionRun { kind: RejectionKind::EvictedRange, count, estimate_sum, strategy, entries: Vec::new() }
 }
 
 #[test]
@@ -1074,21 +1063,10 @@ fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
     let asides = (37..=100).map(|index| format!("Aside {index}: the mill wheel turns."));
     let kept = [SYSTEM_PROMPT, DESCRIPTION, LAST_QUESTION].map(str::to_owned).into_iter().chain(asides);
     assert_eq!(selected_contents(&snapshot), kept.collect::<Vec<_>>());
-    let examples = (Some("Assistant".to_owned()), Some("Assistant".to_owned()));
     let rejected = [
-        budget_run(examples, 2, 16, EvictionStrategy::Priority),
-        budget_run(
-            (Some(message_id(&chat, 0)), Some(message_id(&chat, 9_999))),
-            10_000,
-            0,
-            EvictionStrategy::OldestFirst,
-        ),
-        budget_run(
-            (Some(message_id(&chat, 10_001)), Some(message_id(&chat, 10_036))),
-            36,
-            0,
-            EvictionStrategy::OldestFirst,
-        ),
+        budget_run(2, 16, EvictionStrategy::Priority),
+        budget_run(10_000, 0, EvictionStrategy::OldestFirst),
+        budget_run(36, 0, EvictionStrategy::OldestFirst),
     ];
     assert_eq!(snapshot.plan.rejected, rejected);
     assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (2, Some(1011)));
@@ -1317,8 +1295,7 @@ fn planning_a_long_chat_prices_and_renders_only_what_it_may_send_on_either_proto
         let kept = chat.turns[first_kept..].iter().map(|turn| turn.active().unwrap().content.to_string());
         let contents: Vec<String> = fixed.iter().copied().map(str::to_owned).chain(kept).collect();
         assert_eq!(selected_contents(&snapshot), contents);
-        let evicted = (Some(message_id(chat, 0)), Some(message_id(chat, first_kept - 1)));
-        assert_eq!(snapshot.plan.rejected, [budget_run(evicted, first_kept, sum, EvictionStrategy::OldestFirst)]);
+        assert_eq!(snapshot.plan.rejected, [budget_run(first_kept, sum, EvictionStrategy::OldestFirst)]);
         assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), measured);
         let (items, widest, sent) = (counts.items.get(), counts.widest.get(), snapshot.plan.selected.len());
         match snapshot.inputs.protocol {
