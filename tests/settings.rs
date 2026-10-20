@@ -38,8 +38,7 @@ fn config_value() -> Value {
         "context_templates": [{"name": "Story", "chat_start": "---"}],
         "instruct_templates": [{"name": "Plain", "user_prefix": "U: "}],
         "personas": [{"name": "Ada", "description": "Me."}],
-        "characters": [{"name": "Aria", "description": "Her."}],
-        "lore_books": [{"name": "World"}, {"name": "Kingdoms"}]
+        "characters": [{"name": "Aria", "description": "Her."}], "lore_books": [{"name": "World"}, {"name": "Kingdoms"}]
     })
 }
 
@@ -328,12 +327,7 @@ fn a_sampler_preset_change_discards_overrides_only_when_asked() {
     let mut chat = local_chat(&mut config);
     let overrides = map(json!({"top_p": 0.5}));
     *chat.state.overrides_mut(Kind::TextCompletions).unwrap() = overrides.clone();
-    let select = |preset: Option<&str>, discard| {
-        settings_patch!(
-            sampler_preset: preset.map(name),
-            discard_sampler_overrides: discard,
-        )
-    };
+    let select = |preset: Option<&str>, discard| settings_patch!(sampler_preset: preset.map(name), discard_sampler_overrides: discard);
     update(&mut chat, &mut config, select(Some("Precise"), false)).unwrap();
     assert_eq!(chat.state.selection(Kind::TextCompletions), Some("Precise"));
     assert_eq!(*chat.state.overrides(Kind::TextCompletions).unwrap(), overrides);
@@ -360,10 +354,7 @@ fn sampler_resets_defaults_and_overrides() {
     update(
         &mut chat,
         &mut config,
-        settings_patch!(
-            sampler_resets: vec!["top_k".to_owned()],
-            sampler_overrides: map(json!({"stop": ["END"]})),
-        ),
+        settings_patch!(sampler_resets: vec!["top_k".to_owned()], sampler_overrides: map(json!({"stop": ["END"]}))),
     )
     .unwrap();
     assert_eq!(*chat.state.overrides(Kind::TextCompletions).unwrap(), map(json!({"temperature": 1, "stop": ["END"]})));
@@ -404,10 +395,7 @@ fn templates_select_by_name_or_fall_back_to_the_default() {
     update(
         &mut chat,
         &mut config,
-        settings_patch!(
-            context_template: Some(name("Story")),
-            instruct_template: Some(name("Plain")),
-        ),
+        settings_patch!(context_template: Some(name("Story")), instruct_template: Some(name("Plain"))),
     )
     .unwrap();
     assert_eq!(chat.state.selection(Kind::ContextTemplate), Some("Story"));
@@ -449,10 +437,7 @@ fn selecting_another_participant_clears_its_overrides() {
     update(
         &mut chat,
         &mut config,
-        settings_patch!(
-            persona_resets: vec!["description".to_owned()],
-            character_resets: vec!["scenario".to_owned()],
-        ),
+        settings_patch!(persona_resets: vec!["description".to_owned()], character_resets: vec!["scenario".to_owned()]),
     )
     .unwrap();
     assert!(chat.state.overrides(Kind::Persona).unwrap().is_empty());
@@ -558,8 +543,7 @@ fn greetings_seed_only_an_empty_chat_on_a_character_selection() {
     let mut chat = Chat::new(None);
     chat.state.select(Kind::Character, Some("Nyx".to_owned()));
     let patch = settings_patch!(
-        persona: Some("Ada".to_owned()),
-        character_overrides: map(json!({"scenario": "Roof."})),
+        persona: Some("Ada".to_owned()), character_overrides: map(json!({"scenario": "Roof."})),
     );
     update(&mut chat, &mut config, patch).unwrap();
     assert_eq!(chat.item_count(), 0);
@@ -765,72 +749,18 @@ fn providers_expose_their_endpoints_protocols_and_connection_fields() {
 #[test]
 fn sampler_keys_are_the_protocols_schema_fields_in_order() {
     let config = Config::default();
-    assert_eq!(
-        config.sampler_keys(Protocol::ChatCompletions),
-        [
-            "max_tokens",
-            "seed",
-            "min_p",
-            "temperature",
-            "top_a",
-            "top_k",
-            "top_p",
-            "frequency_penalty",
-            "presence_penalty",
-            "repetition_penalty",
-            "reasoning_effort",
-            "verbosity",
-            "logit_bias",
-            "stop"
-        ]
-    );
+    let chat = "max_tokens seed min_p temperature top_a top_k top_p frequency_penalty presence_penalty \
+                repetition_penalty reasoning_effort verbosity logit_bias stop";
+    assert_eq!(config.sampler_keys(Protocol::ChatCompletions).join(" "), chat);
     let text = config.sampler_keys(Protocol::TextCompletions);
     assert_eq!(text.len(), 40);
-    assert_eq!(
-        text,
-        [
-            "max_tokens",
-            "seed",
-            "temperature",
-            "min_p",
-            "top_p",
-            "top_k",
-            "top_a",
-            "typical_p",
-            "tfs",
-            "top_n_sigma",
-            "xtc_threshold",
-            "xtc_probability",
-            "dry_multiplier",
-            "dry_base",
-            "dry_allowed_length",
-            "dry_penalty_last_n",
-            "dry_sequence_breakers",
-            "banned_tokens",
-            "logit_bias",
-            "stop",
-            "mirostat_mode",
-            "mirostat_tau",
-            "mirostat_eta",
-            "repetition_penalty",
-            "repetition_penalty_range",
-            "repetition_penalty_slope",
-            "presence_penalty",
-            "smoothing_factor",
-            "smoothing_curve",
-            "adaptive_target",
-            "adaptive_decay",
-            "dynamic_temperature_range",
-            "dynamic_temperature_exponent",
-            "ban_eos_token",
-            "ignore_eos_token",
-            "grammar_string",
-            "grammar_retain_state",
-            "sampler_order",
-            "render_special",
-            "trim_stop"
-        ]
-    );
+    let keys = "max_tokens seed temperature min_p top_p top_k top_a typical_p tfs top_n_sigma xtc_threshold \
+                xtc_probability dry_multiplier dry_base dry_allowed_length dry_penalty_last_n dry_sequence_breakers \
+                banned_tokens logit_bias stop mirostat_mode mirostat_tau mirostat_eta repetition_penalty \
+                repetition_penalty_range repetition_penalty_slope presence_penalty smoothing_factor smoothing_curve \
+                adaptive_target adaptive_decay dynamic_temperature_range dynamic_temperature_exponent ban_eos_token \
+                ignore_eos_token grammar_string grammar_retain_state sampler_order render_special trim_stop";
+    assert_eq!(text.join(" "), keys);
 }
 
 #[test]
@@ -1186,10 +1116,7 @@ fn every_refusal_uses_its_field_label_through_every_path() {
 fn a_settings_patch_saves_the_chat_and_config_it_changed() {
     let (paths, runtime) = seeded("patch", &config_value());
     let id = runtime.create_chat(None, false);
-    let patch = settings_patch!(
-        global_banned_tokens: Some(vec!["ban".to_owned()]),
-        persona: Some("Ada".to_owned()),
-    );
+    let patch = settings_patch!(global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()));
     runtime.update_chat_settings(&id, &patch).unwrap();
     assert_eq!(saved_config(&paths).sampler_globals.banned_tokens, ["ban"]);
     assert_eq!(runtime.config(), saved_config(&paths));
@@ -1212,8 +1139,7 @@ fn a_failing_settings_patch_changes_nothing() {
     let id = runtime.create_chat(None, false);
     let before = live_chat(&runtime, &id).to_bundle();
     let patch = settings_patch!(
-        global_banned_tokens: Some(vec!["ban".to_owned()]),
-        persona: Some("Ada".to_owned()),
+        global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()),
         character: Some("Nobody".to_owned()),
     );
     assert!(runtime.update_chat_settings(&id, &patch).is_err());
@@ -1243,10 +1169,7 @@ fn a_character_selection_saves_its_greetings_to_the_transcript() {
 fn saving_a_preset_writes_the_overrides_into_it() {
     let (paths, runtime) = seeded("save-preset", &config_value());
     let id = runtime.create_chat(None, false);
-    let patch = settings_patch!(
-        system_prompt_preset: Some(name("Neutral")),
-        system_prompt: Some(name("Be terse.")),
-    );
+    let patch = settings_patch!(system_prompt_preset: Some(name("Neutral")), system_prompt: Some(name("Be terse.")));
     runtime.update_chat_settings(&id, &patch).unwrap();
     runtime.save_preset(&id, Kind::SystemPrompt).unwrap();
     let saved = saved_config(&paths);
@@ -1271,8 +1194,7 @@ fn saving_a_preset_as_a_new_item_selects_it() {
     let (paths, runtime) = seeded("save-as", &config_value());
     let id = runtime.create_chat(None, false);
     let patch = settings_patch!(
-        connection_provider: Some(Some(koboldcpp::KEY)),
-        connection_overrides: map(json!({"port": 6000})),
+        connection_provider: Some(Some(koboldcpp::KEY)), connection_overrides: map(json!({"port": 6000})),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
     let name = runtime.save_preset_as(&id, Kind::Connection, "  Mine  ").unwrap();
@@ -1296,10 +1218,7 @@ fn saving_a_preset_as_a_new_item_selects_it() {
 fn a_temporary_chat_changes_settings_and_follows_presets_without_saving() {
     let (paths, runtime) = seeded("temporary", &config_value());
     let id = runtime.create_chat(None, true);
-    let patch = settings_patch!(
-        global_banned_tokens: Some(vec!["ban".to_owned()]),
-        persona: Some("Ada".to_owned()),
-    );
+    let patch = settings_patch!(global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()));
     runtime.update_chat_settings(&id, &patch).unwrap();
     assert_eq!(saved_config(&paths).sampler_globals.banned_tokens, ["ban"]);
     assert_eq!(live_chat(&runtime, &id).state.selection(Kind::Persona), Some("Ada"));
@@ -1343,9 +1262,7 @@ fn library_objects_are_created_or_renamed_and_updated() {
             None,
             "Routing",
             &map(json!({
-                "provider": "openrouter",
-                "protocol": "chat_completions",
-                "model_providers": ["chutes"],
+                "provider": "openrouter", "protocol": "chat_completions", "model_providers": ["chutes"],
                 "allow_fallback_providers": false
             })),
         )
@@ -1393,12 +1310,9 @@ fn every_new_chat_starts_with_the_default_settings() {
     let (_, runtime) = seeded("defaults-new", &config_value());
     let before = runtime.create_chat(None, false);
     let patch = settings_patch!(
-        connection_preset: Some(name("Local")),
-        sampler_preset: Some(name("Precise")),
-        sampler_overrides: map(json!({"top_k": 10})),
-        system_prompt_preset: Some(name("Neutral")),
-        persona: Some("Ada".to_owned()),
-        character: Some("Aria".to_owned()),
+        connection_preset: Some(name("Local")), sampler_preset: Some(name("Precise")),
+        sampler_overrides: map(json!({"top_k": 10})), system_prompt_preset: Some(name("Neutral")),
+        persona: Some("Ada".to_owned()), character: Some("Aria".to_owned()),
     );
     runtime.update_defaults(&patch).unwrap();
     let defaults = runtime.config().defaults;
@@ -1451,10 +1365,7 @@ fn a_changed_default_reaches_no_existing_chat() {
     let closed_id = runtime.create_chat(None, false);
     runtime.close_chat(&closed_id).unwrap();
     let temporary = runtime.create_chat(None, true);
-    let patch = settings_patch!(
-        persona: Some("Ada".to_owned()),
-        context_template: Some(name("Story")),
-    );
+    let patch = settings_patch!(persona: Some("Ada".to_owned()), context_template: Some(name("Story")));
     runtime.update_defaults(&patch).unwrap();
     let fresh = Chat::new(None).state;
     assert_eq!(live_chat(&runtime, &open_id).state, fresh);
@@ -1468,12 +1379,9 @@ fn a_changed_default_reaches_no_existing_chat() {
 fn a_patch_on_the_defaults_is_saved_and_kept() {
     let (paths, runtime) = seeded("defaults-patch", &config_value());
     let patch = settings_patch!(
-        global_banned_tokens: Some(vec!["ban".to_owned()]),
-        connection_provider: Some(Some(openrouter::KEY)),
-        connection_overrides: map(json!({"model": "m/two"})),
-        sampler_overrides: map(json!({"temperature": 0.25})),
-        system_prompt: Some(name("Be terse.")),
-        character: Some("Aria".to_owned()),
+        global_banned_tokens: Some(vec!["ban".to_owned()]), connection_provider: Some(Some(openrouter::KEY)),
+        connection_overrides: map(json!({"model": "m/two"})), sampler_overrides: map(json!({"temperature": 0.25})),
+        system_prompt: Some(name("Be terse.")), character: Some("Aria".to_owned()),
         character_overrides: map(json!({"scenario": "Tea."})),
     );
     runtime.update_defaults(&patch).unwrap();
@@ -1484,11 +1392,7 @@ fn a_patch_on_the_defaults_is_saved_and_kept() {
     assert_eq!(defaults.selection(Kind::Connection), None);
     assert_eq!(
         *defaults.overrides(Kind::Connection).unwrap(),
-        map(json!({
-            "provider": "openrouter",
-            "protocol": "chat_completions",
-            "model": "m/two"
-        }))
+        map(json!({"provider": "openrouter", "protocol": "chat_completions", "model": "m/two"}))
     );
     assert_eq!(*defaults.overrides(Kind::ChatCompletions).unwrap(), map(json!({"temperature": 0.25})));
     assert_eq!(*defaults.overrides(Kind::SystemPrompt).unwrap(), map(json!({"content": "Be terse."})));
@@ -1501,8 +1405,7 @@ fn a_patch_on_the_defaults_is_saved_and_kept() {
 fn a_patch_on_the_defaults_that_fails_keeps_nothing() {
     let (paths, runtime) = seeded("defaults-patch-fails", &config_value());
     let patch = settings_patch!(
-        global_banned_tokens: Some(vec!["ban".to_owned()]),
-        persona: Some("Ada".to_owned()),
+        global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()),
         character: Some("Nobody".to_owned()),
     );
     assert!(runtime.update_defaults(&patch).is_err());
@@ -1525,10 +1428,7 @@ fn a_patch_on_the_defaults_that_fails_keeps_nothing() {
 #[test]
 fn a_preset_saved_from_the_defaults_takes_their_overrides() {
     let (paths, runtime) = seeded("defaults-save-preset", &config_value());
-    let patch = settings_patch!(
-        system_prompt_preset: Some(name("Neutral")),
-        system_prompt: Some(name("Be terse.")),
-    );
+    let patch = settings_patch!(system_prompt_preset: Some(name("Neutral")), system_prompt: Some(name("Be terse.")));
     runtime.update_defaults(&patch).unwrap();
     runtime.save_default_preset(Kind::SystemPrompt).unwrap();
     let saved = saved_config(&paths);
@@ -1538,8 +1438,7 @@ fn a_preset_saved_from_the_defaults_takes_their_overrides() {
     assert!(saved.defaults.overrides(Kind::SystemPrompt).unwrap().is_empty());
 
     let patch = settings_patch!(
-        connection_preset: Some(name("Local")),
-        sampler_overrides: map(json!({"temperature": 0.3})),
+        connection_preset: Some(name("Local")), sampler_overrides: map(json!({"temperature": 0.3})),
     );
     runtime.update_defaults(&patch).unwrap();
     let saved_as = runtime.save_default_preset_as(Kind::TextCompletions, " Cold ").unwrap();
@@ -1570,12 +1469,9 @@ fn a_new_chat_shows_the_default_settings_view() {
     let id = runtime.create_chat(None, false);
     assert_eq!(runtime.default_settings().unwrap(), runtime.chat_settings(&id).unwrap());
     let patch = settings_patch!(
-        connection_preset: Some(name("Local")),
-        sampler_preset: Some(name("Precise")),
-        sampler_overrides: map(json!({"top_k": 10})),
-        persona: Some("Ada".to_owned()),
-        lore_books: Some(vec!["World".to_owned()]),
-        lore_settings: map(json!({"lore_scan_depth": 6})),
+        connection_preset: Some(name("Local")), sampler_preset: Some(name("Precise")),
+        sampler_overrides: map(json!({"top_k": 10})), persona: Some("Ada".to_owned()),
+        lore_books: Some(vec!["World".to_owned()]), lore_settings: map(json!({"lore_scan_depth": 6})),
     );
     runtime.update_defaults(&patch).unwrap();
     let view = runtime.default_settings().unwrap();
@@ -1619,11 +1515,9 @@ fn sites(test: &str) -> Sites {
         "chat_completions": {"preset": "Creative", "overrides": {"temperature": 0.7}},
         "text_completions": {"preset": "Precise", "overrides": {"top_k": 10}},
         "system_prompt": {"preset": "Neutral", "overrides": {"content": "Be terse."}},
-        "context_template": {"preset": "Story"},
-        "instruct_template": {"preset": "Plain"},
+        "context_template": {"preset": "Story"}, "instruct_template": {"preset": "Plain"},
         "persona": {"preset": "Ada", "overrides": {"description": "Tired."}},
-        "character": {"preset": "Aria", "overrides": {"scenario": "Tea."}},
-        "lore": {"books": ["World", "Kingdoms"]}
+        "character": {"preset": "Aria", "overrides": {"scenario": "Tea."}}, "lore": {"books": ["World", "Kingdoms"]}
     });
     chat_sites(seeded(test, &value))
 }
@@ -1881,16 +1775,11 @@ fn a_rename_to_the_same_name_touches_nothing() {
 fn account_sites(test: &str) -> (Sites, String) {
     let mut value = config_value();
     value["connection_presets"] = json!([
-        {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions",
-         "account": "Personal"},
-        {"name": "Router", "provider": "openrouter", "protocol": "chat_completions",
-         "account": "Personal"},
-        {"name": "Router B", "provider": "openrouter", "protocol": "chat_completions",
-         "account": "Personal"}
+        {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions", "account": "Personal"},
+        {"name": "Router", "provider": "openrouter", "protocol": "chat_completions", "account": "Personal"},
+        {"name": "Router B", "provider": "openrouter", "protocol": "chat_completions", "account": "Personal"}
     ]);
-    value["defaults"] = json!({
-        "connection": {"preset": "Router", "overrides": {"account": "Work"}}
-    });
+    value["defaults"] = json!({"connection": {"preset": "Router", "overrides": {"account": "Work"}}});
     let (paths, runtime) = seeded(test, &value);
     runtime.set_credential(openrouter::KEY, "Personal", api_key("personal")).unwrap();
     runtime.set_credential(openrouter::KEY, "Work", api_key("work")).unwrap();

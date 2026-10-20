@@ -1,10 +1,11 @@
 use ashyo::config::{
-    Config, ImportedItem, IncludeNames, InstructTemplate, Kind, StopSequence, SystemPrompt, TextCompletionsSamplers,
+    Config, ImportedItem, IncludeNames, InstructTemplate, Kind, SystemPrompt, TextCompletionsSamplers,
 };
 use serde_json::json;
 
 use crate::card::strings;
 use crate::item_file::refusal;
+use crate::json::changed;
 use crate::world_info::import;
 
 fn imported(kind: Kind, name: &str, notice: &str) -> ImportedItem {
@@ -39,26 +40,16 @@ fn an_instruct_template_maps_its_sequences_and_names_what_it_leaves_out() {
     let notice = "Imported instruct template \"ChatML-Names\"; left out: first user prefix, last system prefix; \
                   its sequences hold SillyTavern macros Ashyo doesn't expand: {{name}}, {{user}}, {{char}}.";
     assert_eq!(import(&mut config, "file", &file), imported(Kind::InstructTemplate, "ChatML-Names", notice));
-    let expected = InstructTemplate {
-        name: "ChatML-Names".to_owned(),
-        sequences_as_stop_strings: false,
-        wrap_sequences_with_newlines: true,
-        include_names: IncludeNames::Always,
-        system_uses_user_format: true,
-        user_prefix: "<|im_start|>{{name}}".to_owned(),
-        user_suffix: "<|im_end|>\n".to_owned(),
-        user_filler_message: "Go on, {{char}}.".to_owned(),
-        assistant_prefix: "<|im_start|>{{name}}".to_owned(),
-        assistant_suffix: "<|eot|>\n".to_owned(),
-        turn_end_assistant_prefix: "<|last|>".to_owned(),
-        system_prefix: "<|system|>".to_owned(),
-        system_suffix: "<|sys_end|>\n".to_owned(),
-        story_string_prefix: "<|story|>{{user}}".to_owned(),
-        story_string_suffix: "<|story_end|>".to_owned(),
-        stop_sequence: Some(StopSequence::Text("<|im_end|>".to_owned())),
-        ..InstructTemplate::default()
-    };
-    assert_eq!(instruct(&config, "ChatML-Names"), &expected);
+    let expected = json!({
+        "name": "ChatML-Names", "sequences_as_stop_strings": false, "wrap_sequences_with_newlines": true,
+        "include_names": "always", "system_uses_user_format": true, "user_prefix": "<|im_start|>{{name}}",
+        "user_suffix": "<|im_end|>\n", "user_filler_message": "Go on, {{char}}.",
+        "assistant_prefix": "<|im_start|>{{name}}", "assistant_suffix": "<|eot|>\n",
+        "turn_end_assistant_prefix": "<|last|>", "system_prefix": "<|system|>", "system_suffix": "<|sys_end|>\n",
+        "story_string_prefix": "<|story|>{{user}}", "story_string_suffix": "<|story_end|>",
+        "stop_sequence": "<|im_end|>"
+    });
+    assert_eq!(changed(instruct(&config, "ChatML-Names")), expected);
     file["macro"] = json!(false);
     let notice = "Imported instruct template \"ChatML-Names\"; left out: first user prefix, last system prefix; \
                   its sequences hold SillyTavern macros Ashyo doesn't expand: {{user}}, {{char}}.";
@@ -120,42 +111,17 @@ fn a_text_completion_preset_is_named_after_its_file_and_maps_its_samplers() {
         import(&mut config, "Universal-Light", &preset),
         imported(Kind::TextCompletions, "Universal-Light", notice)
     );
-    let expected = TextCompletionsSamplers {
-        max_tokens: 300,
-        temperature: 0.7,
-        top_p: 0.9,
-        top_k: 40,
-        top_a: 0.2,
-        typical_p: 0.8,
-        tfs: 0.95,
-        top_n_sigma: 1.5,
-        xtc_threshold: 0.15,
-        xtc_probability: 0.5,
-        dry_multiplier: 0.8,
-        dry_base: 1.5,
-        dry_allowed_length: 3,
-        dry_penalty_last_n: 512,
-        dry_sequence_breakers: strings(&["\n", "*"]),
-        banned_tokens: strings(&["Hello", "world"]),
-        logit_bias: Some([("5".to_owned(), -2.0), ("6".to_owned(), -2.0)].into()),
-        mirostat_mode: 2,
-        mirostat_tau: 4.0,
-        mirostat_eta: 0.2,
-        repetition_penalty: 1.15,
-        repetition_penalty_range: 2048,
-        repetition_penalty_slope: 0.7,
-        presence_penalty: 0.3,
-        smoothing_factor: 0.25,
-        smoothing_curve: 1.5,
-        adaptive_target: 0.5,
-        adaptive_decay: 0.8,
-        dynamic_temperature_exponent: 1.2,
-        ignore_eos_token: true,
-        grammar_string: "root ::= \"x\"".to_owned(),
-        sampler_order: vec![5, 6, 0, 1, 2, 3, 4],
-        ..TextCompletionsSamplers::default()
-    };
-    assert_eq!(samplers(&config, "Universal-Light"), &expected);
+    let expected = json!({
+        "max_tokens": 300, "temperature": 0.7, "top_p": 0.9, "top_k": 40, "top_a": 0.2, "typical_p": 0.8, "tfs": 0.95,
+        "top_n_sigma": 1.5, "xtc_threshold": 0.15, "xtc_probability": 0.5, "dry_multiplier": 0.8, "dry_base": 1.5,
+        "dry_allowed_length": 3, "dry_penalty_last_n": 512, "dry_sequence_breakers": ["\n", "*"],
+        "banned_tokens": ["Hello", "world"], "logit_bias": {"5": -2.0, "6": -2.0}, "mirostat_mode": 2,
+        "mirostat_tau": 4.0, "mirostat_eta": 0.2, "repetition_penalty": 1.15, "repetition_penalty_range": 2048,
+        "repetition_penalty_slope": 0.7, "presence_penalty": 0.3, "smoothing_factor": 0.25, "smoothing_curve": 1.5,
+        "adaptive_target": 0.5, "adaptive_decay": 0.8, "dynamic_temperature_exponent": 1.2, "ignore_eos_token": true,
+        "grammar_string": "root ::= \"x\"", "sampler_order": [5, 6, 0, 1, 2, 3, 4]
+    });
+    assert_eq!(changed(samplers(&config, "Universal-Light")), expected);
     let kobold = json!({"temp": 0.9, "rep_pen": 1.1, "top_p": 0.92, "top_k": 0, "typical": 0.7, "mirostat": 2,
                         "use_default_badwordsids": true, "grammar": "root ::= \"y\"", "json_schema": {}});
     let notice = "Imported text-completions sampler preset \"Kobold\".";

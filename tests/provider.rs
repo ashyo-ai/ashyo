@@ -1227,10 +1227,7 @@ fn the_registry_lists_each_provider_once_with_what_it_needs() {
         assert_eq!(provider.key, key);
         for protocol in [Protocol::TextCompletions, Protocol::ChatCompletions] {
             if !adapter.supported_samplers(protocol).is_empty() {
-                assert!(
-                    provider.protocols().contains(&protocol),
-                    "{key:?} takes {protocol:?} samplers but ships no endpoint for it"
-                );
+                assert!(provider.protocols().contains(&protocol), "{key:?}: no endpoint for its {protocol:?} samplers");
             }
         }
         for &field in adapter.connection_fields() {
@@ -1722,11 +1719,7 @@ fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and
         let snapshot = Snapshot { streamed_reasoning: true, ..reported(&runtime, &id, overhead) };
         (message.reply_mut().completion_tokens, message.reply_mut().reasoning_tokens) = (40, 0);
         finalize(&adapter, &mut message, 0, &snapshot);
-        assert_eq!(
-            message.reply_mut().completion_tokens,
-            40 - counted.1,
-            "the counted reasoning taken out of the usage"
-        );
+        assert_eq!(message.reply_mut().completion_tokens, 40 - counted.1, "the counted reasoning taken from the usage");
     };
     sample(20);
     add_model_turn(&runtime, &id, "Hi.");

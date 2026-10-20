@@ -4,7 +4,7 @@ use ashyo::chat::Chat;
 use ashyo::config::{
     ChatCompletionsPreset, ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind,
     LoreEntry, LoreEntrySortBy, LorePosition, MessageTimingDisplay, Number, Persona, Protocol, ReadingFormat,
-    ReasoningDisplay, Refusal, ReplyAlert, StopSequence, Ui, builtin, join_keys, split_keys,
+    ReasoningDisplay, Refusal, ReplyAlert, StopSequence, builtin, join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
 use ashyo::view::appearance_fields;
@@ -42,11 +42,7 @@ fn keys(value: &Value) -> Vec<&str> {
 }
 
 fn kobold_preset(extra: Value) -> Value {
-    let mut preset = json!({
-        "name": "Local",
-        "provider": "koboldcpp",
-        "protocol": "text_completions"
-    });
+    let mut preset = json!({"name": "Local", "provider": "koboldcpp", "protocol": "text_completions"});
     preset.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
     preset
 }
@@ -75,34 +71,16 @@ fn loading_fills_in_the_defaults_and_never_writes_the_file() {
 
 #[test]
 fn the_ui_preferences_defaults() {
-    let ui = Config::default().ui;
-    assert_eq!(
-        ui,
-        Ui {
-            chat_sort_ascending: false,
-            chat_sort_by: ChatSortBy::TimeModified,
-            color_scheme: ColorScheme::AshyoDark,
-            export_diagnostics: false,
-            export_disabled_messages: false,
-            export_metadata: false,
-            export_reasoning: false,
-            export_swipes: false,
-            highlight_code_syntax: true,
-            highlight_dialogue: true,
-            lore_entry_sort_ascending: true,
-            lore_entry_sort_by: LoreEntrySortBy::BookOrder,
-            message_timing_display: MessageTimingDisplay::Hidden,
-            reading_format: ReadingFormat::FullWidth,
-            reasoning_display: ReasoningDisplay::AlwaysCollapsed,
-            render_markdown: true,
-            reply_alert: ReplyAlert::WhenUnfocused,
-            show_context_marker: true,
-            show_message_duration: false,
-            show_message_indices: true,
-            show_message_timestamps: true,
-            show_message_token_count: false,
-        }
-    );
+    let ui = json!({
+        "color_scheme": "ashyo_dark", "chat_sort_by": "time_modified", "chat_sort_ascending": false,
+        "lore_entry_sort_by": "book_order", "lore_entry_sort_ascending": true, "reading_format": "full_width",
+        "show_message_timestamps": true, "show_message_indices": true, "show_message_token_count": false,
+        "show_message_duration": false, "message_timing_display": "hidden", "show_context_marker": true,
+        "render_markdown": true, "reasoning_display": "always_collapsed", "highlight_dialogue": true,
+        "highlight_code_syntax": true, "reply_alert": "when_unfocused", "export_disabled_messages": false,
+        "export_reasoning": false, "export_metadata": false, "export_swipes": false, "export_diagnostics": false
+    });
+    assert_eq!(json!(Config::default().ui), ui);
     assert_eq!(load(json!({"ui": {}})).unwrap(), Config::default());
 }
 
@@ -123,8 +101,7 @@ fn the_chat_defaults_default_to_a_new_chat_s_settings() {
 #[test]
 fn the_chat_defaults_round_trip_and_write_only_what_differs() {
     let items = json!({
-        "version": 0,
-        "connection_presets": [kobold_preset(json!({}))],
+        "version": 0, "connection_presets": [kobold_preset(json!({}))],
         "sampler_presets": {"text_completions": [{"name": "Precise", "temperature": 0.5}]},
         "personas": [{"name": "Ada", "description": "Me."}]
     });
@@ -133,8 +110,7 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
         "chat_completions": {"overrides": {"temperature": 0.5}},
         "text_completions": {"preset": "Precise", "overrides": {"top_k": 40}},
         "system_prompt": {"preset": null, "overrides": {"content": "Be terse."}},
-        "instruct_template": {"preset": "ChatML"},
-        "persona": {"preset": "Ada", "overrides": {"description": "Tired."}}
+        "instruct_template": {"preset": "ChatML"}, "persona": {"preset": "Ada", "overrides": {"description": "Tired."}}
     });
     let mut every = items.clone();
     every["defaults"] = defaults;
@@ -162,28 +138,14 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
 
 #[test]
 fn the_ui_preferences_round_trip_and_write_only_what_differs() {
-    let every = json!({
-        "version": 0,
-        "ui": {
-            "chat_sort_ascending": true,
-            "chat_sort_by": "file_size",
-            "color_scheme": "violet_mist",
-            "highlight_code_syntax": false,
-            "highlight_dialogue": false,
-            "lore_entry_sort_ascending": false,
-            "lore_entry_sort_by": "insertion_order",
-            "message_timing_display": "under_header",
-            "reading_format": "classic",
-            "reasoning_display": "last_expanded",
-            "render_markdown": false,
-            "reply_alert": "always",
-            "show_context_marker": false,
-            "show_message_duration": true,
-            "show_message_indices": false,
-            "show_message_timestamps": false,
-            "show_message_token_count": true
-        }
-    });
+    let every = json!({"version": 0, "ui": {
+        "chat_sort_ascending": true, "chat_sort_by": "file_size", "color_scheme": "violet_mist",
+        "highlight_code_syntax": false, "highlight_dialogue": false, "lore_entry_sort_ascending": false,
+        "lore_entry_sort_by": "insertion_order", "message_timing_display": "under_header", "reading_format": "classic",
+        "reasoning_display": "last_expanded", "render_markdown": false, "reply_alert": "always",
+        "show_context_marker": false, "show_message_duration": true, "show_message_indices": false,
+        "show_message_timestamps": false, "show_message_token_count": true
+    }});
     let config = load(every.clone()).unwrap();
     assert_eq!(config.ui.chat_sort_by, ChatSortBy::FileSize);
     assert_eq!(config.ui.lore_entry_sort_by, LoreEntrySortBy::InsertionOrder);
@@ -227,8 +189,7 @@ fn a_customized_built_in_is_its_name_plus_changed_fields() {
     assert_eq!(
         saved,
         json!({
-            "version": 0,
-            "backend": {"read_timeout": 60},
+            "version": 0, "backend": {"read_timeout": 60},
             "instruct_templates": [{"name": "ChatML", "user_prefix": "<|user|>"}]
         })
     );
@@ -240,26 +201,19 @@ fn a_customized_built_in_is_its_name_plus_changed_fields() {
 #[test]
 fn a_value_set_back_to_its_default_disappears() {
     let mut config = load(json!({
-        "backend": {"connect_timeout": 10},
-        "instruct_templates": [{"name": "ChatML", "stop_sequence": "</s>"}]
+        "backend": {"connect_timeout": 10}, "instruct_templates": [{"name": "ChatML", "stop_sequence": "</s>"}]
     }))
     .unwrap();
     config.backend.connect_timeout = 30;
     chatml(&mut config).stop_sequence = Some(StopSequence::Text("<|im_end|>".to_owned()));
     assert_eq!(config.to_value(), json!({"version": 0}));
     let equal_to_default = json!({
-        "backend": {"connect_timeout": 30},
-        "instruct_templates": [{"name": "ChatML", "stop_sequence": "<|im_end|>"}],
-        "sampler_presets": {"text_completions": [
-            {"name": "tc", "temperature": 1, "top_p": 0.95}
-        ]}
+        "backend": {"connect_timeout": 30}, "instruct_templates": [{"name": "ChatML", "stop_sequence": "<|im_end|>"}],
+        "sampler_presets": {"text_completions": [{"name": "tc", "temperature": 1, "top_p": 0.95}]}
     });
     assert_eq!(
         round_trip(equal_to_default),
-        json!({
-            "version": 0,
-            "sampler_presets": {"text_completions": [{"name": "tc"}]}
-        })
+        json!({"version": 0, "sampler_presets": {"text_completions": [{"name": "tc"}]}})
     );
 }
 
@@ -274,8 +228,7 @@ fn empty_vectors_singletons_and_untouched_built_ins_are_omitted() {
     assert_eq!(
         config.to_value(),
         json!({
-            "version": 0,
-            "sampler_globals": {"banned_tokens": ["x"]},
+            "version": 0, "sampler_globals": {"banned_tokens": ["x"]},
             "sampler_presets": {"chat_completions": [{"name": "cc"}]}
         })
     );
@@ -288,17 +241,14 @@ fn rows_are_written_whole_when_they_differ() {
     config.context_templates[0].rows[5].enabled = false;
     assert_eq!(
         config.to_value()["context_templates"],
-        json!([{
-            "name": "Default",
-            "rows": [
-                {"section": "system_prompt"},
-                {"section": "lore_early"},
-                {"section": "persona", "prefix": "{{user}}:\n"},
-                {"section": "character"},
-                {"section": "scenario"},
-                {"section": "lore_late", "enabled": false}
-            ]
-        }])
+        json!([{"name": "Default", "rows": [
+            {"section": "system_prompt"},
+            {"section": "lore_early"},
+            {"section": "persona", "prefix": "{{user}}:\n"},
+            {"section": "character"},
+            {"section": "scenario"},
+            {"section": "lore_late", "enabled": false}
+        ]}])
     );
     assert_eq!(load(config.to_value()).unwrap(), config);
 }
@@ -318,11 +268,8 @@ fn plain_string_greetings_load_and_save_as_enabled_greetings() {
 
 #[test]
 fn absent_scalars_take_defaults_and_built_ins_are_seeded() {
-    let config = load(json!({
-        "backend": {"read_timeout": 5},
-        "personas": [{"name": "Ada", "description": "Me."}]
-    }))
-    .unwrap();
+    let config =
+        load(json!({"backend": {"read_timeout": 5}, "personas": [{"name": "Ada", "description": "Me."}]})).unwrap();
     assert_eq!(config.backend.connect_timeout, 30);
     assert_eq!(config.personas.len(), 2);
     assert!(config.personas.iter().any(|p| p.name == "User"));
@@ -354,17 +301,11 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
     assert_eq!(
         saved["instruct_templates"],
         json!([{
-            "name": "My ChatML",
-            "stop_sequence": "<|im_end|>",
-            "wrap_sequences_with_newlines": true,
-            "user_prefix": "<|im_start|>user",
-            "user_suffix": "<|im_end|>\n",
-            "assistant_prefix": "<|im_start|>assistant",
-            "assistant_suffix": "<|im_end|>\n",
-            "system_prefix": "<|im_start|>system",
-            "system_suffix": "<|im_end|>\n",
-            "story_string_prefix": "<|im_start|>system",
-            "story_string_suffix": "<|im_end|>\n"
+            "name": "My ChatML", "stop_sequence": "<|im_end|>", "wrap_sequences_with_newlines": true,
+            "user_prefix": "<|im_start|>user", "user_suffix": "<|im_end|>\n",
+            "assistant_prefix": "<|im_start|>assistant", "assistant_suffix": "<|im_end|>\n",
+            "system_prefix": "<|im_start|>system", "system_suffix": "<|im_end|>\n",
+            "story_string_prefix": "<|im_start|>system", "story_string_suffix": "<|im_end|>\n"
         }])
     );
     let loaded = load(saved).unwrap();
@@ -498,11 +439,7 @@ fn connection_presets_persist_only_their_provider_fields() {
     assert_eq!(
         saved["connection_presets"][0],
         json!({
-            "name": "Local",
-            "provider": "koboldcpp",
-            "protocol": "text_completions",
-            "port": 5001,
-            "context_size": 8192
+            "name": "Local", "provider": "koboldcpp", "protocol": "text_completions", "port": 5001, "context_size": 8192
         })
     );
     assert_eq!(

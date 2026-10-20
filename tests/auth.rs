@@ -66,11 +66,7 @@ fn the_file_lives_in_the_data_directory_beside_the_chats() {
     assert_eq!(paths.credentials_file, data.join("ashyo").join("auth.json"));
     assert_eq!(paths.credentials_file.parent(), paths.chats_dir.parent(), "beside the chats");
     let paths = scratch::paths("path-scratch");
-    assert_eq!(
-        paths.credentials_file,
-        paths.chats_dir.parent().unwrap().join("auth.json"),
-        "a test runtime's under its scratch root"
-    );
+    assert_eq!(paths.credentials_file, paths.chats_dir.parent().unwrap().join("auth.json"), "under its scratch root");
     assert_eq!(Paths::credentials_file(&paths.chats_dir), paths.credentials_file);
 }
 

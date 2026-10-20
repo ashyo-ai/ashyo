@@ -1710,10 +1710,7 @@ fn keeping_more_history_lowers_the_estimate_by_no_more_than_the_front_slack() {
         let (totals, slack) = kept_totals(chat, config);
         let mut highest = 0;
         for (kept, &total) in totals.iter().enumerate() {
-            assert!(
-                total >= highest - slack,
-                "{label}: keeping {kept} costs {total}, past the slack of {slack} below {highest}"
-            );
+            assert!(total >= highest - slack, "{label}: keeping {kept} costs {total}, over {slack} below {highest}");
             dipped[usize::from(text)] |= total < highest;
             highest = highest.max(total);
         }

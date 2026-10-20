@@ -202,10 +202,7 @@ fn a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn() 
     let bundle = Bundle { state: State { leaf: Some(id(8199)), ..state() }, turns: shared(turns), ..full_bundle() };
     store.save(&bundle).unwrap();
     let loaded = Chat::load(&store, &ashyo::config::Config::default()).unwrap();
-    assert_eq!(
-        *loaded.turns, bundle.turns,
-        "a full chunk of path turns, the rest, a branch, texts shared within and across chunks"
-    );
+    assert_eq!(*loaded.turns, bundle.turns, "a full path chunk, the rest, a branch, texts shared in and across chunks");
 }
 
 #[test]

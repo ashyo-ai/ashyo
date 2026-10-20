@@ -130,14 +130,11 @@ fn connection_fields_offer_the_quantizations_and_type_the_port() {
 fn a_connection_without_a_provider_has_no_fields() {
     let (_, runtime) = seeded("no-provider", &config_value());
     let item = connection_item(&runtime, Some("Local"), Some(None));
-    assert!(item.groups.is_empty());
+    assert!(item.groups.is_empty() && item.connection_protocols.is_empty());
     assert_eq!(item.connection_provider, None);
-    assert!(item.connection_protocols.is_empty());
     let id = runtime.create_chat(None, false);
     let settings = runtime.chat_settings(&id).unwrap();
-    assert!(settings.connection.is_empty());
-    assert!(settings.samplers.is_empty());
-    assert!(settings.sampler_presets.is_empty());
+    assert!(settings.connection.is_empty() && settings.samplers.is_empty() && settings.sampler_presets.is_empty());
 }
 
 #[test]
@@ -1002,8 +999,7 @@ fn the_temporary_chat_is_marked() {
     let (_, runtime) = seeded("temporary", &config_value());
     let id = runtime.create_chat(None, true);
     let view = runtime.chat_view(&id).unwrap();
-    assert!(view.temporary);
-    assert!(view.turns.is_empty());
+    assert!(view.temporary && view.turns.is_empty());
     assert!(matches!(runtime.chat_view("nope"), Err(Error::ChatNotLoaded)));
 }
 
@@ -1128,8 +1124,7 @@ fn a_chat_shows_the_connection_fields_its_provider_takes() {
         ["int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32", "unknown"]
     );
     let providers = find(fields, "model_providers");
-    assert_eq!(providers.control, Control::ModelProviderPicker);
-    assert!(providers.options.is_empty());
+    assert_eq!((providers.control, providers.options.is_empty()), (Control::ModelProviderPicker, true));
     assert_eq!(find(fields, "allow_fallback_providers").value.value, json!(true));
 }
 
@@ -1145,8 +1140,7 @@ fn a_saved_routing_preset_shows_its_routing() {
     let name = runtime.save_library_object(Kind::Connection, None, "Routing preset", &values).unwrap();
     let item = connection_item(&runtime, Some(&name), None);
     let providers = find(&item.groups, "model_providers");
-    assert_eq!(providers.value.value, json!(["chutes"]));
-    assert_eq!(providers.value.display, "chutes");
+    assert_eq!((&providers.value.value, providers.value.display.as_str()), (&json!(["chutes"]), "chutes"));
     assert!(item.groups.iter().any(|group| group.title == "Routing"));
 }
 

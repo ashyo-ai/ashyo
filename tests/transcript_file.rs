@@ -260,11 +260,7 @@ fn a_foreign_sillytavern_file_keeps_what_ashyo_has_and_drops_the_rest() {
     let old = first.time_created;
     assert!(before <= old && old <= after, "an unreadable send_date with nothing to fall back to is the import time");
     let greeting = path[1];
-    assert_eq!(
-        (greeting.item_count(), greeting.active_message),
-        (2, Some(0)),
-        "an out-of-range swipe_id shows the first"
-    );
+    assert_eq!((greeting.item_count(), greeting.active_message), (2, Some(0)), "out-of-range swipe_id shows the first");
     let welcome = shown(1);
     let Some(model) = &welcome.reply else { panic!("an assistant message is model-written") };
     let replied = (welcome.time_created, model.timing.reply_received_time);

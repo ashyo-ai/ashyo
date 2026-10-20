@@ -69,9 +69,7 @@ fn chat_append_adds_the_last_turn() {
     let mut chat = chat_of(&["a"]);
     chat.append_item(turn("x", vec![user("xm")], 0));
     assert_eq!(turn_ids(&chat), ["a", "x"]);
-    assert_eq!(chat.tail_turn().unwrap().id, id("x"));
-    assert_eq!(chat.item_count(), 2);
-    assert!(chat.time_modified.is_some());
+    assert_eq!((chat.tail_turn().unwrap().id, chat.item_count(), chat.time_modified.is_some()), (id("x"), 2, true));
 }
 
 #[test]
@@ -106,29 +104,17 @@ fn constructors_stamp_the_selected_persona_and_character_or_the_fixed_system_nam
     let human = Message::human(&chat, &Config::default(), "Hello.".to_owned());
     assert!(uuid_shape(human.id), "{} is not a v4 uuid", human.id);
     assert_ne!(human.id, Message::human(&chat, &Config::default(), String::new()).id);
-    assert_eq!(human.role, Role::User);
-    assert_eq!(&*human.participant, "Ada");
-    assert_eq!(*human.content, "Hello.");
-    assert_eq!(human.time_modified, None);
-    assert_eq!(human.content_tokens, None);
-    assert_eq!(human.content_hash, None);
+    assert_eq!((human.role, &*human.participant, human.content.as_str()), (Role::User, "Ada", "Hello."));
+    assert_eq!((human.time_modified, human.content_tokens, human.content_hash), (None, None, None));
 
     let reply = Message::model(&chat, &Config::default());
     assert!(uuid_shape(reply.id), "{} is not a v4 uuid", reply.id);
-    assert_eq!(reply.role, Role::Assistant);
-    assert_eq!(&*reply.participant, "Aria");
-    assert_eq!(*reply.content, "");
-    assert_eq!(reply.time_modified, None);
-    assert_eq!(reply.duration(), 0.0);
+    assert_eq!((reply.role, &*reply.participant, reply.content.as_str()), (Role::Assistant, "Aria", ""));
+    assert_eq!((reply.time_modified, reply.duration()), (None, 0.0));
     let model = reply.reply.as_deref().unwrap();
-    assert_eq!(model.provider, None);
-    assert_eq!(model.model, None);
-    assert_eq!(model.reasoning.as_str(), "");
-    assert_eq!(model.completion_tokens, 0);
-    assert_eq!(model.reasoning_tokens, 0);
-    assert_eq!(model.reasoning_hash, None);
-    assert_eq!(model.timing.reply_received_time, None);
-    assert_eq!(model.finish_reason, None);
+    assert_eq!((model.provider.as_deref(), model.model.as_deref(), model.reasoning.as_str()), (None, None, ""));
+    assert_eq!((model.completion_tokens, model.reasoning_tokens, model.reasoning_hash), (0, 0, None));
+    assert_eq!((model.timing.reply_received_time, model.finish_reason.as_deref()), (None, None));
 
     let system = Message::system("The storm passes.".to_owned());
     assert!(uuid_shape(system.id), "{} is not a v4 uuid", system.id);
@@ -143,9 +129,7 @@ fn a_human_message_can_speak_as_another_participant() {
     chat.state.select(Kind::Persona, Some("Ada".to_owned()));
     let greeting = Message::with_participant(Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned());
     assert!(uuid_shape(greeting.id), "{} is not a v4 uuid", greeting.id);
-    assert_eq!(greeting.role, Role::Assistant);
-    assert_eq!(&*greeting.participant, "Nyx");
-    assert_eq!(*greeting.content, "Hi.");
+    assert_eq!((greeting.role, &*greeting.participant, greeting.content.as_str()), (Role::Assistant, "Nyx", "Hi."));
     assert_eq!(greeting.time_modified, None);
     assert_eq!(&*Message::human(&chat, &Config::default(), String::new()).participant, "Ada");
 }
@@ -157,10 +141,8 @@ fn a_new_turn_holds_its_message_active() {
     let turn = Turn::new(message.clone());
     assert!(uuid_shape(turn.id), "{} is not a v4 uuid", turn.id);
     assert_ne!(turn.id, Turn::new(message.clone()).id);
-    assert!(turn.enabled);
     assert_eq!(turn.alternates, [message]);
-    assert_eq!(turn.active_message, Some(0));
-    assert!(turn.time_modified.is_some());
+    assert_eq!((turn.enabled, turn.active_message, turn.time_modified.is_some()), (true, Some(0), true));
 }
 
 #[test]
@@ -202,10 +184,8 @@ fn append_message_activates_it() {
     chat.append_message(id("a"), message).unwrap();
     let turn = &chat.turns[0];
     assert_eq!(turn.alternates.iter().map(|message| message.id).collect::<Vec<_>>(), [id("a-m"), made]);
-    assert_eq!(turn.active_message, Some(1));
-    assert_eq!(&*turn.alternates[1].participant, "Assistant");
-    assert!(turn.time_modified.is_some());
-    assert!(chat.time_modified.is_some());
+    assert_eq!((turn.active_message, &*turn.alternates[1].participant), (Some(1), "Assistant"));
+    assert!(turn.time_modified.is_some() && chat.time_modified.is_some());
 }
 
 #[test]
@@ -215,9 +195,7 @@ fn editing_marks_the_message_turn_and_chat() {
     let message = &chat.turns[0].alternates[0];
     assert!(message.reply.is_none(), "a human message");
     assert_eq!(*message.content, "  as given\n");
-    assert!(message.time_modified.is_some());
-    assert!(chat.turns[0].time_modified.is_some());
-    assert!(chat.time_modified.is_some());
+    assert!(message.time_modified.is_some() && chat.turns[0].time_modified.is_some() && chat.time_modified.is_some());
 
     let mut chat = self::chat(vec![turn("t", vec![generated("g", 0.0, 0.0)], 0)]);
     chat.change_message(id("t"), id("g"), |message| message.edit("new".to_owned())).unwrap();
@@ -238,9 +216,7 @@ fn editing_reasoning_marks_the_model_message_turn_and_chat() {
         panic!("a model message");
     };
     assert_eq!(model.reasoning.as_str(), "because");
-    assert!(message.time_modified.is_some());
-    assert!(chat.turns[0].time_modified.is_some());
-    assert!(chat.time_modified.is_some());
+    assert!(message.time_modified.is_some() && chat.turns[0].time_modified.is_some() && chat.time_modified.is_some());
     assert!(matches!(chat.change_message(id("t"), id("zz"), |_| ()), Err(Error::MessageNotFound)));
     assert!(matches!(chat.change_message(id("zz"), id("g"), |_| ()), Err(Error::TurnNotFound)));
 }
@@ -333,10 +309,8 @@ fn the_path_is_the_leaf_and_its_ancestors_root_first() {
     assert_eq!(chat.turn_position(id("c")).unwrap(), 2);
     let mut chat = forked("c");
     chat.state.leaf = None;
-    assert!(chat.path().is_empty());
-    assert_eq!(chat.item_count(), 0);
-    assert!(chat.tail_turn().is_none());
-    assert_eq!(chat.meta().last_message_excerpt, "");
+    assert!(chat.path().is_empty() && chat.tail_turn().is_none());
+    assert_eq!((chat.item_count(), chat.meta().last_message_excerpt.as_str()), (0, ""));
     assert_eq!(chat.turns.len(), 5, "every branch is kept");
 }
 
@@ -426,11 +400,7 @@ fn a_change_named_by_a_turn_or_message_a_copy_replaced_lands_on_the_active_branc
     cycled.delete_turns(&[id("a")]).unwrap();
     cycled.append_message(id("y"), user("y-n")).unwrap();
     cycled.cycle_turn(id("y"), Direction::Left).unwrap();
-    assert_eq!(
-        cycled.path().last().unwrap().active_message,
-        Some(0),
-        "a cycle named by the shared turn cycles its copy"
-    );
+    assert_eq!(cycled.path().last().unwrap().active_message, Some(0), "a cycle naming the shared turn cycles its copy");
 }
 
 #[test]
@@ -622,8 +592,7 @@ fn a_fork_copies_the_path_down_to_the_turn() {
     let fork = chat.fork(&Spot::owned(id("x"))).unwrap();
     assert_ne!(fork.id, chat.id);
     assert!(uuid_shape(&fork.id), "{} is not a v4 uuid", fork.id);
-    assert_eq!(fork.name.as_deref(), Some("Tea"));
-    assert_eq!(fork.leaf(), Some(id("x")));
+    assert_eq!((fork.name.as_deref(), fork.leaf()), (Some("Tea"), Some(id("x"))));
     assert_eq!(path_ids(&fork), ["a", "b", "x"]);
     assert_eq!(turn_ids(&fork), ["a", "b", "x"], "nothing off the path");
     for named in ["a", "b", "x"] {
@@ -720,10 +689,8 @@ fn bundle() -> Bundle {
 fn a_bundle_round_trips_ignoring_derived_metadata_and_selecting_defaults_for_absent_prompt_items() {
     let bundle = bundle();
     let chat = Chat::from_bundle(bundle.clone());
-    assert_eq!(chat.id, "c");
-    assert_eq!(chat.name.as_deref(), Some("Tea"));
-    assert_eq!(chat.time_modified, bundle.meta.time_modified);
-    assert_eq!(chat.time_saved, bundle.meta.time_saved);
+    assert_eq!((chat.id.as_str(), chat.name.as_deref()), ("c", Some("Tea")));
+    assert_eq!((chat.time_modified, chat.time_saved), (bundle.meta.time_modified, bundle.meta.time_saved));
     assert_eq!(chat.to_bundle(), bundle);
     assert_ne!(Chat::from_bundle(bundle.clone()).revision(), chat.revision(), "equal content, its own revision");
     let mut stale = bundle.clone();
@@ -748,14 +715,9 @@ fn a_new_chat_selects_the_shipped_defaults() {
     assert_ne!(chat.id, other.id);
     let id = uuid_shape(&chat.id);
     assert!(id, "{} is not a v4 uuid", chat.id);
-    assert_eq!(chat.name.as_deref(), Some("Tea"));
-    assert_eq!(chat.time_modified, None);
-    assert_eq!(chat.state.selection(Kind::Connection), None);
-    assert_eq!(chat.state.selection(Kind::ChatCompletions), None);
-    assert_eq!(chat.state.selection(Kind::TextCompletions), None);
-    assert_eq!(chat.state.selection(Kind::Persona), Some("User"));
-    assert_eq!(chat.state.selection(Kind::Character), Some("Assistant"));
-    assert!(chat.turns.is_empty());
+    assert_eq!((chat.name.as_deref(), chat.time_modified, chat.turns.is_empty()), (Some("Tea"), None, true));
+    let kinds = [Kind::Connection, Kind::ChatCompletions, Kind::TextCompletions, Kind::Persona, Kind::Character];
+    assert_eq!(kinds.map(|kind| chat.state.selection(kind)), [None, None, None, Some("User"), Some("Assistant")]);
 }
 
 fn uuid_shape(id: impl std::fmt::Display) -> bool {
@@ -870,11 +832,7 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
             kind => reset(&mut expected, kind),
         }
         assert_eq!(chat.state, expected, "{kind}");
-        assert_eq!(
-            *chat.state.overrides(Kind::Connection).unwrap(),
-            map(json!({"port": 5002})),
-            "{kind}: overrides stay"
-        );
+        assert_eq!(*chat.state.overrides(Kind::Connection).unwrap(), map(json!({"port": 5002})), "{kind}: kept");
         assert_eq!(*chat.turns, bundle.turns, "{kind}");
         assert_eq!(chat.unsaved(), kind != "none", "{kind}: a normalized state is left to write");
         chat.save(&store).unwrap();

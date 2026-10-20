@@ -376,11 +376,7 @@ fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_wind
     assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["prompt"], preview.prompt.artifact.as_str());
     let chat = live_chat(&runtime, &id);
     let sent = chat.find_message(typed.id).unwrap();
-    assert_eq!(
-        (sent.content.as_str(), sent.time_created),
-        (typed.content.as_str(), typed.time_created),
-        "the draft is sent"
-    );
+    assert_eq!((sent.content.as_str(), sent.time_created), (typed.content.as_str(), typed.time_created), "draft sent");
     let reply = tail_model_message(&runtime, &id);
     assert_eq!(itemize(&runtime, &id, reply.id).prompt.unwrap().snapshot.id, preview.prompt.snapshot.id);
 
@@ -490,11 +486,7 @@ fn the_context_usage_measures_the_last_prompt_against_the_window() {
     assert_eq!(runtime.flush(), Vec::<String>::new());
     runtime.open_chat(&id).unwrap();
     assert!(live_chat(&runtime, &id).prompt_snapshots.is_empty());
-    assert_eq!(
-        runtime.context_usage(&id).unwrap(),
-        before,
-        "a reopened chat reads its last prompt back from its records"
-    );
+    assert_eq!(runtime.context_usage(&id).unwrap(), before, "a reopened chat reads its last prompt from its records");
     let named = "UPDATE message SET record = (SELECT record FROM message WHERE id = ?2) WHERE id = ?1";
     let cleared = "UPDATE message SET record = NULL WHERE id = ?1";
     runtime.close_chat(&id).unwrap();
@@ -502,25 +494,13 @@ fn the_context_usage_measures_the_last_prompt_against_the_window() {
     database.execute(named, [asked.as_bytes(), second.id.as_bytes()]).unwrap();
     database.execute(cleared, [second.id.as_bytes()]).unwrap();
     runtime.open_chat(&id).unwrap();
-    assert_eq!(
-        runtime.context_usage(&id).unwrap(),
-        before,
-        "a record counts while a message other than its own names it"
-    );
+    assert_eq!(runtime.context_usage(&id).unwrap(), before, "a record counts while a message besides its own names it");
     runtime.close_chat(&id).unwrap();
     connection(&runtime, &id).execute(cleared, [asked.as_bytes()]).unwrap();
     runtime.open_chat(&id).unwrap();
-    assert_eq!(
-        runtime.context_usage(&id).unwrap(),
-        earlier,
-        "a record no message names is passed over for an older one"
-    );
+    assert_eq!(runtime.context_usage(&id).unwrap(), earlier, "a record no message names is skipped for an older one");
     connection(&runtime, &id).execute("UPDATE record SET data = 'not a record'", []).unwrap();
-    assert_eq!(
-        runtime.context_usage(&id).unwrap(),
-        earlier,
-        "the total is held from the load, the records not read again"
-    );
+    assert_eq!(runtime.context_usage(&id).unwrap(), earlier, "the total is held from the load, records not read again");
 }
 
 #[test]

@@ -1,10 +1,9 @@
 use ashyo::config::{
-    CharacterFilter, Config, Error, GenerationType, ImportedItem, Kind, LoreEntry, LorePosition, LoreRole,
-    SelectiveLogic,
+    Config, Error, GenerationType, ImportedItem, Kind, LoreEntry, LorePosition, LoreRole, SelectiveLogic,
 };
 use serde_json::{Map, Value, json};
 
-use crate::card::strings;
+use crate::json::changed;
 use crate::logs;
 use crate::scratch;
 
@@ -38,46 +37,19 @@ fn a_world_info_file_imports_as_a_lore_book_named_after_its_file() {
     let imported = import(&mut config, "Eldoria", &file);
     let notice = Some("Imported lore book Eldoria.".to_owned());
     assert_eq!(imported, ImportedItem { kind: Kind::LoreBook, name: "Eldoria".to_owned(), notice });
-    let harbor = LoreEntry {
-        uid: 12,
-        comment: "Harbor".to_owned(),
-        keys: strings(&["harbor", "/dock/i"]),
-        secondary_keys: strings(&["fog"]),
-        selective: true,
-        selective_logic: SelectiveLogic::NotAny,
-        constant: true,
-        enabled: false,
-        insertion_order: 40,
-        priority: Some(40),
-        probability: 35,
-        exclude_recursion: true,
-        prevent_recursion: true,
-        delay_until_recursion: 2,
-        group: "Places".to_owned(),
-        group_override: true,
-        group_weight: 250,
-        use_group_scoring: Some(true),
-        sticky: 2,
-        cooldown: 1,
-        delay: 5,
-        ignore_budget: true,
-        position: LorePosition::AtDepth,
-        depth: 6,
-        role: LoreRole::User,
-        outlet_name: "sea".to_owned(),
-        scan_depth: Some(3),
-        case_sensitive: Some(true),
-        match_whole_words: Some(false),
-        match_character_description: true,
-        match_character_personality: true,
-        match_scenario: true,
-        match_persona_description: true,
-        character_filter: CharacterFilter { names: strings(&["Mara"]), exclude: true },
-        triggers: vec![GenerationType::Send, GenerationType::Continue, GenerationType::Sysgen],
-        automation_id: "fog".to_owned(),
-        content: "Fog rolls in.\nAlways.".to_owned(),
-    };
-    assert_eq!(config.lore_book("Eldoria").unwrap().entries, [harbor], "its order is its priority too");
+    let harbor = json!({
+        "uid": 12, "comment": "Harbor", "keys": ["harbor", "/dock/i"], "secondary_keys": ["fog"], "selective": true,
+        "selective_logic": "not_any", "constant": true, "enabled": false, "insertion_order": 40, "priority": 40,
+        "probability": 35, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": 2,
+        "group": "Places", "group_override": true, "group_weight": 250, "use_group_scoring": true, "sticky": 2,
+        "cooldown": 1, "delay": 5, "ignore_budget": true, "position": "at_depth", "depth": 6, "role": "user",
+        "outlet_name": "sea", "scan_depth": 3, "case_sensitive": true, "match_whole_words": false,
+        "match_character_description": true, "match_character_personality": true, "match_scenario": true,
+        "match_persona_description": true, "character_filter": {"names": ["Mara"], "exclude": true},
+        "triggers": ["send", "continue", "sysgen"], "automation_id": "fog", "content": "Fog rolls in.\nAlways."
+    });
+    let entries: Vec<Value> = config.lore_book("Eldoria").unwrap().entries.iter().map(changed).collect();
+    assert_eq!(entries, [harbor], "its order is its priority too");
     let blank = import(&mut config, " ", &file);
     assert_eq!(blank.name, "Lore book", "a file named only by its extension");
     let again = import(&mut config, "Eldoria", &file);

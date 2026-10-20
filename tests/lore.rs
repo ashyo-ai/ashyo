@@ -764,11 +764,7 @@ fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
     assert_eq!(capped, [always.clone(), mara.clone()], "the window stops at the minimum activations depth");
     let whole = json!({"lore_min_activations": 10, "lore_min_activations_depth": 0, "lore_recursive": false});
     let all = vec![always.clone(), mara, bell, harbor];
-    assert_eq!(
-        scan(&mut chat, &mut config, whole),
-        all,
-        "the whole chat, recursion off, and Gulls keeping its own depth"
-    );
+    assert_eq!(scan(&mut chat, &mut config, whole), all, "the whole chat, recursion off, Gulls keeping its own depth");
     let cap = tokens("Always.") + 1;
     set_lore(&mut chat, &mut config, json!({"lore_budget_cap": cap}));
     let over = framed(&chat, &config, Some(Budget::new(8192, 512, 0)));
@@ -1006,11 +1002,7 @@ fn prompt_rules_rewrite_the_messages_in_their_depths_the_scan_and_every_activate
     let fired: Vec<String> = lore(&snapshot).into_iter().map(|(content, _)| content).collect();
     assert_eq!(fired, ["A hidden.", "Seen.", "Deep."]);
     let budgeted = framed(&chat, &config, Some(Budget::new(8192, 512, 0))).lore.budget.unwrap();
-    assert_eq!(
-        budgeted.used,
-        fired.iter().map(|content| tokens(content)).sum::<i64>(),
-        "the budget counts what is sent"
-    );
+    assert_eq!(budgeted.used, fired.iter().map(|content| tokens(content)).sum::<i64>(), "budget counts what is sent");
     let continued = plan((&chat, None, None), &config, (RequestType::CompletionContinue, None));
     assert_eq!(said(&continued), ["One.", "Two [mood].", "Three [mood]."], "the message continued is depth -1");
 }

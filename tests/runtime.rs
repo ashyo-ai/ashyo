@@ -454,11 +454,7 @@ fn labeling_a_turn_saves_it() {
     assert_eq!(runtime.label_turn(&id, &Spot::owned(b), "  start ").unwrap().spot, Spot::owned(b));
     assert_eq!(saved(&runtime, &id).turns[1].label.as_deref(), Some("start"));
     runtime.label_turn(&id, &Spot::owned(b), " ").unwrap_err();
-    assert_eq!(
-        saved(&runtime, &id).turns[1].label.as_deref(),
-        Some("start"),
-        "a refused label leaves the file as it was"
-    );
+    assert_eq!(saved(&runtime, &id).turns[1].label.as_deref(), Some("start"), "a refused label leaves the file as is");
     runtime.clear_label(&id, &Spot::owned(b)).unwrap();
     assert_eq!(saved(&runtime, &id).turns[1].label, None, "a cleared label is gone from the file");
 }
@@ -1088,11 +1084,7 @@ fn sends_are_logged_and_a_repeat_reads_at_its_newest() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600,
-            "readable and writable by the file's owner alone"
-        );
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600, "only the owner reads and writes");
     }
 }
 

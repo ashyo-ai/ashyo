@@ -1,13 +1,13 @@
 use ashyo::config::{
-    Character, Config, Error, GenerationType, Greeting, ImportedItem, Kind, LoreEntry, LorePosition, LoreRole,
-    PatternMacros, RegexMode, RegexScript, RegexTarget, SelectiveLogic, carried_scripts,
+    Character, Config, Error, Greeting, ImportedItem, Kind, LoreEntry, LorePosition, PatternMacros, RegexMode,
+    RegexScript, RegexTarget, carried_scripts,
 };
 use ashyo::runtime::{self};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 
-use crate::json::map;
+use crate::json::{changed, map};
 use crate::scratch;
 use crate::staging::fixture;
 
@@ -223,46 +223,23 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
     let (config, name) = import(body.to_string().as_bytes());
     assert_eq!(character(&config, &name).lore_books, ["Border lore"]);
     let book = config.lore_book("Border lore").unwrap();
-    let passes = LoreEntry {
-        uid: 7,
-        comment: "Passes".to_owned(),
-        secondary_keys: strings(&["snow"]),
-        selective: true,
-        selective_logic: SelectiveLogic::AndAll,
-        constant: true,
-        case_sensitive: Some(false),
-        enabled: false,
-        priority: Some(3),
-        probability: 30,
-        exclude_recursion: true,
-        prevent_recursion: true,
-        delay_until_recursion: 1,
-        group: "Passes, Snow".to_owned(),
-        group_override: true,
-        group_weight: 300,
-        use_group_scoring: Some(false),
-        sticky: 2,
-        cooldown: 3,
-        delay: 4,
-        ignore_budget: true,
-        depth: 7,
-        role: LoreRole::Assistant,
-        outlet_name: "weather".to_owned(),
-        scan_depth: Some(5),
-        match_whole_words: Some(true),
-        match_character_description: true,
-        match_character_personality: true,
-        match_scenario: true,
-        match_persona_description: true,
-        triggers: vec![GenerationType::Send, GenerationType::Swipe],
-        automation_id: "pass-snow".to_owned(),
-        ..entry(&["pass", "ridge"], 10, LorePosition::AtDepth, "Snow closes the pass.\nAlways.")
-    };
+    let passes = json!({
+        "uid": 7, "comment": "Passes", "keys": ["pass", "ridge"], "secondary_keys": ["snow"], "selective": true,
+        "selective_logic": "and_all", "constant": true, "enabled": false, "insertion_order": 10, "priority": 3,
+        "probability": 30, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": 1,
+        "group": "Passes, Snow", "group_override": true, "group_weight": 300, "use_group_scoring": false, "sticky": 2,
+        "cooldown": 3, "delay": 4, "ignore_budget": true, "position": "at_depth", "depth": 7, "role": "assistant",
+        "outlet_name": "weather", "scan_depth": 5, "case_sensitive": false, "match_whole_words": true,
+        "match_character_description": true, "match_character_personality": true, "match_scenario": true,
+        "match_persona_description": true, "triggers": ["send", "swipe"], "automation_id": "pass-snow",
+        "content": "Snow closes the pass.\nAlways."
+    });
     let gate = LoreEntry { uid: 3, case_sensitive: Some(true), ..entry(&["gate"], 100, LorePosition::AfterChar, "") };
     let inn = LoreEntry { uid: 2, ..entry(&["inn"], 100, LorePosition::BeforeChar, "") };
     let read = "extensions win over the card's own fields, a null case sensitivity reading as Default, and the \
                 entries ordered by display index, then id";
-    assert_eq!(book.entries, [inn, gate, passes], "{read}");
+    let entries: Vec<Value> = book.entries.iter().map(changed).collect();
+    assert_eq!(entries, [changed(&inn), changed(&gate), passes], "{read}");
 }
 
 #[test]
@@ -380,17 +357,11 @@ fn a_card_s_kept_regex_scripts_become_rules_its_character_lists_in_the_card_s_or
         applies_to,
         ..RegexScript::default()
     };
-    let hide = RegexScript {
-        enabled: false,
-        replacement: "x\ny".to_owned(),
-        trim_strings: strings(&["{{char}}"]),
-        mode: RegexMode::DisplayOnly,
-        min_depth: Some(1),
-        max_depth: Some(3),
-        run_on_edit: true,
-        macros_in_pattern: PatternMacros::Escaped,
-        ..rule("Hide (2)", r"/<b>.*\<\/b>/g", vec![RegexTarget::Replies, RegexTarget::Reasoning])
-    };
+    let hide = json!({
+        "name": "Hide (2)", "enabled": false, "pattern": r"/<b>.*\<\/b>/g", "replacement": "x\ny",
+        "trim_strings": ["{{char}}"], "applies_to": ["replies", "reasoning"], "mode": "display_only", "min_depth": 1,
+        "max_depth": 3, "run_on_edit": true, "macros_in_pattern": "escaped"
+    });
     let lore = RegexScript {
         mode: RegexMode::PromptOnly,
         macros_in_pattern: PatternMacros::Raw,
@@ -399,7 +370,8 @@ fn a_card_s_kept_regex_scripts_become_rules_its_character_lists_in_the_card_s_or
     let both =
         RegexScript { mode: RegexMode::DisplayAndPrompt, ..rule("Nyx regex 2", "b", vec![RegexTarget::YourMessages]) };
     let plain = rule("Hide (3)", "c", vec![RegexTarget::Replies]);
-    for expected in [hide, lore, both, plain] {
+    assert_eq!(changed(config.regex_script("Hide (2)").unwrap()), hide);
+    for expected in [lore, both, plain] {
         assert_eq!(config.regex_script(&expected.name), Some(&expected));
     }
 }
