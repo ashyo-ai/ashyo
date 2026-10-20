@@ -72,25 +72,23 @@ pub(super) fn save(defaults: &State) -> Map<String, Value> {
 }
 
 impl Config {
+    fn edit_defaults<T>(&mut self, edit: impl FnOnce(&mut State, &mut Self) -> chat::Result<T>) -> chat::Result<T> {
+        let mut defaults = self.defaults.clone();
+        let value = edit(&mut defaults, self)?;
+        self.defaults = defaults;
+        Ok(value)
+    }
+
     pub fn update_defaults(&mut self, patch: &SettingsPatch) -> chat::Result<()> {
         debug!("Patching the chat defaults: {patch:?}");
-        let mut defaults = self.defaults.clone();
-        defaults.update_settings(self, patch)?;
-        self.defaults = defaults;
-        Ok(())
+        self.edit_defaults(|defaults, config| defaults.update_settings(config, patch))
     }
 
     pub fn save_default_preset(&mut self, kind: Kind) -> chat::Result<()> {
-        let mut defaults = self.defaults.clone();
-        defaults.save_preset(self, kind)?;
-        self.defaults = defaults;
-        Ok(())
+        self.edit_defaults(|defaults, config| defaults.save_preset(config, kind))
     }
 
     pub fn save_default_preset_as(&mut self, kind: Kind, name: &str) -> chat::Result<String> {
-        let mut defaults = self.defaults.clone();
-        let name = defaults.save_preset_as(self, kind, name)?;
-        self.defaults = defaults;
-        Ok(name)
+        self.edit_defaults(|defaults, config| defaults.save_preset_as(config, kind, name))
     }
 }

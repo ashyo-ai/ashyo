@@ -31,10 +31,7 @@ impl Protocol {
     }
 
     pub fn continues_message(self) -> bool {
-        match self {
-            Protocol::ChatCompletions => false,
-            Protocol::TextCompletions => true,
-        }
+        self.serializes_prompt()
     }
 }
 
@@ -494,26 +491,17 @@ pub struct SamplerDefaults {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct TextCompletionsPreset {
+pub struct SamplerPreset<S> {
     pub name: String,
     #[serde(flatten)]
-    pub samplers: TextCompletionsSamplers,
+    pub samplers: S,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ChatCompletionsPreset {
-    pub name: String,
-    #[serde(flatten)]
-    pub samplers: ChatCompletionsSamplers,
-}
+pub type TextCompletionsPreset = SamplerPreset<TextCompletionsSamplers>;
 
-impl Lookup for TextCompletionsPreset {
-    fn lookup(&self, key: &str) -> Option<Value> {
-        if key == "name" { Some(Value::String(self.name.clone())) } else { self.samplers.lookup(key) }
-    }
-}
+pub type ChatCompletionsPreset = SamplerPreset<ChatCompletionsSamplers>;
 
-impl Lookup for ChatCompletionsPreset {
+impl<S: Lookup> Lookup for SamplerPreset<S> {
     fn lookup(&self, key: &str) -> Option<Value> {
         if key == "name" { Some(Value::String(self.name.clone())) } else { self.samplers.lookup(key) }
     }

@@ -1,3 +1,6 @@
+use base64::Engine;
+use base64::alphabet::STANDARD;
+use base64::engine::{GeneralPurpose, GeneralPurposeConfig};
 use serde_json::{Map, Value, json};
 
 use super::item::free_name;
@@ -44,51 +47,14 @@ fn find_png_card_text<'a>(body: &'a [u8], keyword: &str) -> Option<&'a [u8]> {
     None
 }
 
-fn base64_digit(byte: u8) -> Option<u32> {
-    match byte {
-        b'A'..=b'Z' => Some(u32::from(byte - b'A')),
-        b'a'..=b'z' => Some(u32::from(byte - b'a') + 26),
-        b'0'..=b'9' => Some(u32::from(byte - b'0') + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    }
-}
-
-fn decode_base64(text: &[u8]) -> Option<Vec<u8>> {
-    let mut bytes = Vec::with_capacity(text.len() / 4 * 3);
-    let mut bits = 0u32;
-    let mut count = 0u32;
-    let mut padding = 0;
-    for &byte in text {
-        match byte {
-            b' ' | b'\t' | b'\n' | b'\r' => {}
-            b'=' => {
-                padding += 1;
-                if padding > 2 || count < 2 {
-                    return None;
-                }
-                count -= 2;
-            }
-            _ if padding > 0 => return None,
-            _ => {
-                bits = (bits << 6) | base64_digit(byte)?;
-                count += 6;
-                if count >= 8 {
-                    count -= 8;
-                    bytes.push((bits >> count) as u8);
-                    bits &= 0xff;
-                }
-            }
-        }
-    }
-    (count == 0).then_some(bytes)
-}
+const BASE64: GeneralPurpose =
+    GeneralPurpose::new(&STANDARD, GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true));
 
 fn extract_png_card(body: &[u8]) -> Result<String> {
     let text =
         PNG_CARD_KEYWORDS.iter().find_map(|keyword| find_png_card_text(body, keyword)).ok_or(Error::PngWithoutCard)?;
-    decode_base64(text).and_then(|bytes| String::from_utf8(bytes).ok()).ok_or(Error::PngCardUndecodable)
+    let text: Vec<u8> = text.iter().copied().filter(|byte| !b" \t\n\r".contains(byte)).collect();
+    BASE64.decode(text).ok().and_then(|bytes| String::from_utf8(bytes).ok()).ok_or(Error::PngCardUndecodable)
 }
 
 fn resolve_payload(body: &[u8]) -> Result<String> {

@@ -59,22 +59,6 @@ impl Kind {
         }
     }
 
-    fn is_builtin(self, name: &str) -> bool {
-        fn named<T: Item>(items: Vec<T>, name: &str) -> bool {
-            items.iter().any(|item| item.name() == name)
-        }
-        match self {
-            Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions | Kind::LoreBook | Kind::RegexScript => {
-                false
-            }
-            Kind::SystemPrompt => named(builtin::system_prompts(), name),
-            Kind::ContextTemplate => named(builtin::context_templates(), name),
-            Kind::InstructTemplate => named(builtin::instruct_templates(), name),
-            Kind::Persona => named(builtin::personas(), name),
-            Kind::Character => named(builtin::characters(), name),
-        }
-    }
-
     pub(super) fn path(self) -> &'static str {
         self.get_str("path").expect("every kind has a config path")
     }
@@ -244,7 +228,7 @@ fn create<T: Item>(
 fn rename<T: Item>(items: &mut [T], kind: Kind, name: &str, new_name: &str) -> Result<String> {
     let index = index_of(items, kind, name)?;
     let new_name = validate_name(items, new_name, Some(index))?;
-    if new_name != name && kind.is_builtin(name) {
+    if new_name != name && Config::default().item_exists(kind, name) {
         return Err(Error::RenameBuiltin { kind, name: name.to_owned() });
     }
     if let Some(display) = items[index].display_name_mut()

@@ -12,10 +12,6 @@ pub enum Number {
 }
 
 impl Number {
-    pub fn is_integer(self) -> bool {
-        matches!(self, Number::Integer(_))
-    }
-
     pub fn is_negative(self) -> bool {
         self.as_f64() < 0.0
     }

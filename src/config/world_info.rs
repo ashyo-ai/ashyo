@@ -127,22 +127,20 @@ pub(super) fn notice(kind: Kind, name: &str, sentences: Vec<String>) -> String {
     iter::once(format!("Imported {kind} {name}.")).chain(sentences).collect::<Vec<_>>().join(" ")
 }
 
+fn real(value: Option<&Value>) -> Option<f64> {
+    match value? {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => trim_whitespace(text).parse().ok(),
+        _ => None,
+    }
+}
+
 pub(super) fn number(value: Option<&Value>) -> Option<i64> {
-    let real = match value? {
-        Value::Number(number) => return number.as_i64().or_else(|| number.as_f64().map(|real| real.round() as i64)),
-        Value::String(text) => trim_whitespace(text).parse::<f64>().ok()?,
-        _ => return None,
-    };
-    real.is_finite().then(|| real.round() as i64)
+    value?.as_i64().or_else(|| real(value).filter(|real| real.is_finite()).map(|real| real.round() as i64))
 }
 
 fn entry_id(value: Option<&Value>, limit: f64) -> Option<i64> {
-    let real = match value? {
-        Value::Number(number) => number.as_f64()?,
-        Value::String(text) => trim_whitespace(text).parse::<f64>().ok()?,
-        _ => return None,
-    };
-    (real.fract() == 0.0 && (0.0..=limit).contains(&real)).then_some(real as i64)
+    real(value).filter(|real| real.fract() == 0.0 && (0.0..=limit).contains(real)).map(|real| real as i64)
 }
 
 fn flag(entry: &Map<String, Value>, key: &str, default: bool) -> bool {
