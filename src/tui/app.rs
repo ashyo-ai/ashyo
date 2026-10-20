@@ -1571,9 +1571,11 @@ impl App {
     }
 
     fn await_search(&mut self, request: u64, patience: Duration) {
-        let deadline = Instant::now() + patience;
+        let deadline = Instant::now().checked_add(patience);
         while self.pending.contains_key(&request) {
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+            let Some(left) =
+                deadline.map_or(Some(patience), |deadline| deadline.checked_duration_since(Instant::now()))
+            else {
                 return;
             };
             match self.events.recv_timeout(left) {

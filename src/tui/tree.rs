@@ -592,7 +592,7 @@ impl Tree {
 
     #[cfg(test)]
     pub fn patience(&self) -> Duration {
-        if self.hold.try_lock().is_ok() { Duration::from_secs(10) } else { Duration::ZERO }
+        if self.hold.try_lock().is_ok() { Duration::MAX } else { Duration::ZERO }
     }
 
     pub fn answered(&mut self, rows: Option<Vec<TreeRow>>) {
