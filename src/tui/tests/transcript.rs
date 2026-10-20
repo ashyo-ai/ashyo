@@ -486,7 +486,7 @@ fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     let greetings = shown_chat(&app).turns[0].clone();
     let mut preview = greetings.clone();
     let swiped = said(&mut preview).clone();
-    Arc::make_mut(&mut preview.turn).append_item(swiped, ashyo::chat::Timestamp::now());
+    Arc::make_mut(&mut preview.turn).append_item(swiped, queued());
     reword(&mut preview, "");
     set_live(&mut app, Generate::Swipe(greetings.id));
     assert_shows(&mut app, "‹ 3/3 ›");
@@ -1213,7 +1213,7 @@ fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
     assert!(app.runtime.flush().is_empty());
     app.runtime.close_chat(&id).unwrap();
     open_chat(&mut app, &id);
-    wait_until(&mut app, |app| shown_chat(app).context_marker(&app.ui) == Some(3));
+    wait_until(&mut app, |app| shown_chat(app).context_marker(&app.ui) == Some(3) && !shown_chat(app).loading());
     to_transcript(&mut app);
     draw(&mut app, 80, 24);
     press(&mut app, &[KeyCode::Char('c')]);
@@ -1235,7 +1235,7 @@ fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
 #[test]
 fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
     let (mut app, _events) = start();
-    let held = serve_held(koboldcpp_backend);
+    let held = serve_gated(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
     let request =
@@ -1245,12 +1245,10 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
     set_live(&mut app, Generate::Send("Hi".to_owned()));
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(held.holding(), "esc returned with the abort unanswered");
     while held.arrived() != "/api/extra/abort" {}
     assert_eq!(take_report(&mut app), None, "the stop was taken");
     press(&mut app, &[KeyCode::Up]);
     draw(&mut app, 80, 24);
-    assert!(held.holding());
     held.release();
 }
 

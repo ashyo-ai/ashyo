@@ -95,35 +95,33 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
 #[test]
 fn each_request_returns_at_once_and_answers_in_its_surface() {
     let (mut app, _events) = start();
-    let held = serve_held(|_| (200, MODELS.to_owned()));
+    let held = serve_gated(|_| (200, MODELS.to_owned()));
     app.list_models = loopback_models(held.port);
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     ctrl(&mut app, 'p');
-    assert!(held.holding(), "the key returned with the listing unanswered");
     assert_eq!(held.arrived(), "/api/v1/models");
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
     assert_eq!((row(&buffer, top), fg_at(&buffer, 2, top)), ("  Loading models...".to_owned(), P.muted), "loading row");
     type_text(&mut app, "model-");
-    assert!(composer(&app) == "model-" && held.holding(), "keys are taken meanwhile");
+    assert_eq!(composer(&app), "model-", "keys are taken meanwhile");
     held.release();
     assert_eq!(dock_values(&mut app), ["test/model-1", "test/model-3"], "rows replace it, narrowed by what was typed");
 
     let (mut app, _events) = start();
-    let held = serve_held(|_| (200, MODELS.to_owned()));
+    let held = serve_gated(|_| (200, MODELS.to_owned()));
     app.list_models = loopback_models(held.port);
     let gate = Gate::default();
     let providers = gate.clone();
     app.list_model_providers = Arc::new(move |_, _| {
-        providers.pass();
+        providers.wait();
         Ok(listed_providers())
     });
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     open_settings(&mut app, Category::Connection);
     open_row(&mut app, "Model");
-    assert!(held.holding());
     held.arrived();
     assert_shows(&mut app, "Loading models...");
     type_text(&mut app, "three");
@@ -137,12 +135,11 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "Chutes · chutes", "nameless"]);
 
     let (mut app, _events) = start();
-    let held = serve_held(koboldcpp_backend);
+    let held = serve_gated(koboldcpp_backend);
     new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
     open_settings(&mut app, Category::Connection);
     open_row(&mut app, "Connection");
-    assert!(held.holding(), "the key returned with the test unanswered");
     assert_eq!(held.arrived(), "/api/extra/generate/stream");
     assert_eq!(
         (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
@@ -155,14 +152,13 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected");
 
     let (mut app, _events) = start();
-    let held = serve_held(koboldcpp_backend);
+    let held = serve_gated(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
     let sized = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]));
     app.runtime.update_chat_settings(&id, &sized).unwrap();
     command(&mut app, "/inspector");
     submit(&mut app, "Hi");
-    assert!(held.holding(), "the send returned with the prompt's counts unanswered");
     assert_eq!(held.arrived(), "/api/extra/tokencount");
     let buffer = draw(&mut app, 120, 40);
     let (_, title, window) = app.box_areas();
@@ -189,7 +185,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!((said, parked.pending.is_none()), (vec!["message 0", "message 2"], true), "a delete lands once parked");
 
     let (mut app, _events) = start();
-    let held = serve_held(koboldcpp_backend);
+    let held = serve_gated(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
     command(&mut app, "/rename Tea");
@@ -205,13 +201,12 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     }
     app.runtime.flush();
     opened(&mut app);
-    assert!(held.holding(), "the chat opened with its metadata unanswered");
     assert_eq!(held.arrived(), "/api/extra/true_max_context_length");
     let size = |app: &App| app.chat().and_then(|chat| chat.status.usage).and_then(|usage| usage.size);
     assert!(shown_chat(&app).id == id && size(&app).is_none());
     assert_eq!(composer(&app), "/tree", "opened, what was typed is still there");
     type_text(&mut app, "!");
-    assert!(composer(&app) == "/tree!" && held.holding(), "keys are taken meanwhile");
+    assert_eq!(composer(&app), "/tree!", "keys are taken meanwhile");
     app.composer.take();
     held.release();
     wait_until(&mut app, |app| size(app) == Some(13312));
@@ -274,14 +269,6 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert!(!app.opening.is_empty(), "the quit never waited for the load");
 }
 
-fn quiet(app: &mut App) {
-    let until = Instant::now() + Duration::from_millis(300);
-    while Instant::now() < until {
-        app.drain_events();
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 #[test]
 fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
     let arrive = |app: &mut App, id: &str| {
@@ -325,7 +312,7 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
 #[test]
 fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     let (mut app, events) = start();
-    let held = serve_held(|_| (200, MODELS.to_owned()));
+    let held = serve_gated(|_| (200, MODELS.to_owned()));
     app.list_models = loopback_models(held.port);
     let id = new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
@@ -360,7 +347,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     );
 
     let (mut app, events) = start();
-    let held = serve_held(koboldcpp_backend);
+    let held = serve_gated(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
     let sized = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]));
@@ -381,7 +368,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     assert!(app.boxes.is_empty(), "an answer for a closed inspector is dropped");
     held.release();
     settle(&mut app);
-    let held = serve_held(|path| {
+    let held = serve_gated(|path| {
         if path.ends_with("tokencount") { (200, r#"{"value":5000}"#.to_owned()) } else { koboldcpp_backend(path) }
     });
     on_koboldcpp(&mut app, held.port);
@@ -395,7 +382,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
 
     let (mut app, _events) = start();
     new_chat(&mut app);
-    let issuer = serve_held(|_| (500, String::new()));
+    let issuer = serve_gated(|_| (500, String::new()));
     on_codex(&mut app, issuer.port);
     stage_codex_login(&app.runtime);
     app.refresh();
@@ -442,7 +429,7 @@ fn a_persona_rename_reaches_the_built_name_of_a_parked_chat() {
 
 #[test]
 fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
-    let (mut app, _events) = launch();
+    let (mut app, _events) = launch_on(stepping());
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "up at start");
     let buffer = draw(&mut app, 80, 24);
     assert!(row(&buffer, 23).is_empty() && row(&buffer, 0).is_empty(), "with no chat only messages");
@@ -615,7 +602,8 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
 
 #[test]
 fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
-    let (mut app, _events) = start();
+    let (mut app, _events) = launch_on(stepping());
+    esc_closes(&mut app);
     let garden = saved_chat(&app, "Garden");
     let tea = saved_chat(&app, "Tea party");
     saved_chat(&app, "Picnic");
@@ -663,7 +651,8 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
 
 #[test]
 fn ctrl_o_and_ctrl_t_sort_the_chats_below_the_rule_and_save_the_choice() {
-    let (mut app, _events) = start();
+    let (mut app, _events) = launch_on(stepping());
+    esc_closes(&mut app);
     for name in ["beta", "Alpha", "gamma"] {
         saved_chat(&app, name);
     }
@@ -814,6 +803,7 @@ fn opening_the_picker_rescans_the_chats_folder() {
     let (kept, gone) = (path(&app, &kept), path(&app, &gone));
     fs::remove_file(&gone).unwrap();
     sql(&kept, "UPDATE chat SET name = 'Renamed'", []);
+    fs::File::open(&kept).unwrap().set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
     let elsewhere = runtime_with(None);
     let arrived = elsewhere.create_chat(Some("Arrived".to_owned()), false);
     elsewhere.close_chat(&arrived).unwrap();

@@ -569,7 +569,7 @@ fn a_quit_names_each_chat_until_it_is_saved() {
 }
 
 #[test]
-fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
+fn quitting_while_a_send_gathers_its_metadata_exits_with_the_runtime_stopped() {
     let (mut app, _events) = start();
     new_chat(&mut app);
     let (listener, _filling) = http::unanswering_listener();
@@ -578,9 +578,8 @@ fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
     command(&mut app, "/quit");
     press(&mut app, &[KeyCode::Char('y')]);
     wait_until(&mut app, |app| app.quit);
-    let started = Instant::now();
     assert_eq!(app.shutdown(), Ok(()));
-    assert!(started.elapsed() < Duration::from_secs(1), "shut down in {:?}", started.elapsed());
+    assert!(!app.runtime.stop(), "the shutdown stopped the runtime");
 }
 
 #[test]

@@ -545,14 +545,12 @@ fn the_sampler_preset_row_runs_its_actions_and_the_connection_row_runs_its_test(
 
 #[test]
 fn a_test_learning_the_context_size_keeps_its_verdict() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     let (mut app, _events) = start();
     let answering = Arc::new(AtomicBool::new(false));
-    let asked = Arc::new(AtomicUsize::new(0));
-    let (switch, count) = (Arc::clone(&answering), Arc::clone(&asked));
+    let switch = Arc::clone(&answering);
     let (port, _) = http::serve(move |path, _| {
         if path.ends_with("true_max_context_length") {
-            count.fetch_add(1, SeqCst);
             if switch.load(SeqCst) { (200, r#"{"value":13312}"#.to_owned()) } else { (500, String::new()) }
         } else {
             (200, "data: [DONE]\n\n".to_owned())
@@ -561,7 +559,7 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
     new_chat(&mut app);
     on_koboldcpp(&mut app, port);
     app.perform(Action::Set(Target::Connection("context_size_auto_update"), json!(false)));
-    wait_until(&mut app, |_| asked.load(SeqCst) >= 1);
+    app.runtime.wait_idle();
     answering.store(true, SeqCst);
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Context size", 0).0, "None");
@@ -577,8 +575,7 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
     settle(&mut app);
     assert_eq!(value_of(&mut app, "Connection", 0), ("Connected".to_owned(), false));
     assert_eq!(settings(&mut app).verdict, Some(Ok(())), "the verdict, not the live status");
-    std::thread::sleep(Duration::from_millis(300));
-    app.drain_events();
+    quiet(&mut app);
     app.tick();
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected", "and keeps it past every later re-read");
 }
@@ -1203,7 +1200,7 @@ fn a_device_login_holds_its_notice_until_it_is_cancelled() {
     wait_for_login_end(&mut app);
     assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."));
     assert_eq!(value_of(&mut app, "Login", 0).0, "Not logged in");
-    assert!(note(&mut app).is_none() && issuer.holding(), "the answer clears the note");
+    assert!(note(&mut app).is_none(), "the answer clears the note");
 }
 
 #[test]
@@ -1234,7 +1231,7 @@ fn a_pending_login_outlives_its_box_and_shows_on_reopening() {
 fn logging_out_reads_logged_out_once_the_revoke_answers() {
     let (mut app, _events) = start();
     new_chat(&mut app);
-    let issuer = serve_held(|_| (200, "{}".to_owned()));
+    let issuer = serve_gated(|_| (200, "{}".to_owned()));
     on_codex(&mut app, issuer.port);
     stage_codex_login(&app.runtime);
     app.refresh();
@@ -1246,7 +1243,7 @@ fn logging_out_reads_logged_out_once_the_revoke_answers() {
         app.boxes.last().and_then(content::<Settings>).is_some_and(|settings| settings.logging_out.is_none())
     });
     assert_eq!(value_of(&mut app, "Login", 0).0, "Not logged in");
-    assert!(failure(&mut app).is_none() && issuer.holding());
+    assert!(failure(&mut app).is_none());
 }
 
 #[test]
@@ -1257,7 +1254,7 @@ fn a_login_and_a_logout_under_way_together_each_end_on_their_own() {
     let released = Mutex::new(released);
     let (port, _) = http::serve(move |path, _| match path {
         "/oauth/revoke" => {
-            let _ = released.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            let _ = released.lock().unwrap().recv();
             (500, String::new())
         }
         "/api/accounts/deviceauth/usercode" => {

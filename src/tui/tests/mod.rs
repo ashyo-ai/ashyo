@@ -65,7 +65,7 @@ use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
 use super::theme::{P, palette};
 use super::tree::Tree;
-use crate::support::http::{self, Gate, Held, serve_held};
+use crate::support::http::{self, Gate, Held, serve_gated};
 use crate::support::logs as logfile;
 use crate::support::staging::{self, STUB_ACCOUNT, loopback_openrouter_config, sql, stage_stub_account, wait_for};
 use crate::support::transcript::{model_message, tail_turn_id};
@@ -109,11 +109,19 @@ fn paths() -> Paths {
 }
 
 fn runtime_with(config: impl Into<Option<Value>>) -> Arc<Runtime> {
+    Arc::new(prepared(config))
+}
+
+fn stepping() -> Arc<Runtime> {
+    Arc::new(prepared(config()).stepping(queued(), Duration::from_secs(1)))
+}
+
+fn prepared(config: impl Into<Option<Value>>) -> Runtime {
     let paths = scratch::layout(&fresh_root());
     if let Some(config) = config.into() {
         scratch::write_json(&paths.config_file, &config);
     }
-    Arc::new(scratch::prepare(paths))
+    scratch::prepare(paths)
 }
 
 fn launch() -> (App, mpsc::Sender<StreamEvent>) {
@@ -124,15 +132,8 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     ashyo::text::set_locale(Some("en-US"));
     format::set_zone(jiff::tz::TimeZone::UTC);
     let (sender, receiver) = mpsc::channel();
-    let from_runtime = runtime.stream_events();
-    let forward = sender.clone();
-    std::thread::spawn(move || {
-        for event in from_runtime {
-            if forward.send(event).is_err() {
-                return;
-            }
-        }
-    });
+    let forwarder = forward(&runtime, sender.clone());
+    FORWARDERS.with(|forwarders| forwarders.borrow_mut().push(forwarder));
     let mut app = App::new(runtime, receiver);
     super::theme::show(app.scheme());
     let now = Rc::new(Cell::new(Instant::now()));
@@ -143,6 +144,41 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     app.notify = Arc::new(|_| Ok(()));
     CLOCKS.with(|clocks| clocks.borrow_mut().push(now));
     (app, sender)
+}
+
+struct Forwarder {
+    runtime: std::sync::Weak<Runtime>,
+    to: mpsc::Sender<StreamEvent>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+thread_local! {
+    static FORWARDERS: std::cell::RefCell<Vec<Forwarder>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn forward(runtime: &Arc<Runtime>, to: mpsc::Sender<StreamEvent>) -> Forwarder {
+    let (from_runtime, sending) = (runtime.stream_events(), to.clone());
+    let thread = std::thread::spawn(move || {
+        for event in from_runtime {
+            if sending.send(event).is_err() {
+                return;
+            }
+        }
+    });
+    Forwarder { runtime: Arc::downgrade(runtime), to, thread }
+}
+
+fn quiet(app: &mut App) {
+    app.runtime.wait_idle();
+    let forwarded = FORWARDERS.with(|forwarders| {
+        let mut forwarders = forwarders.borrow_mut();
+        let at = (forwarders.iter().position(|forwarder| forwarder.runtime.as_ptr() == Arc::as_ptr(&app.runtime)))
+            .expect("the app's runtime forwards its events");
+        let next = forward(&app.runtime, forwarders[at].to.clone());
+        std::mem::replace(&mut forwarders[at], next)
+    });
+    forwarded.thread.join().unwrap();
+    app.drain_events();
 }
 
 fn start() -> (App, mpsc::Sender<StreamEvent>) {
@@ -1325,14 +1361,13 @@ fn on_codex(app: &mut App, issuer: u16) {
 }
 
 fn stage_codex_login(runtime: &Runtime) {
-    let expires = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_secs(3600)).unwrap();
     let entry = json!({"type": "oauth", "access_token": "access-1", "refresh_token": "refresh-1", "id_token": "a.b.c",
-                       "account_id": "acct-123", "expires_at": expires.to_string()});
+                       "account_id": "acct-123", "expires_at": jiff::Timestamp::MAX.to_string()});
     runtime.set_credential(codex::KEY, "Work", entry).unwrap();
 }
 
 fn device_issuer() -> Held {
-    serve_held(|path| match path {
+    serve_gated(|path| match path {
         "/api/accounts/deviceauth/usercode" => {
             (200, json!({"device_auth_id": "device-1", "user_code": "ABCD-1234", "interval": 1}).to_string())
         }
