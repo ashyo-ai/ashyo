@@ -209,7 +209,7 @@ impl Provenance {
 }
 
 fn text_setting(chat: &Chat, config: &Config, kind: Kind, key: &str) -> Result<String> {
-    let value = chat.setting(config, kind, key)?.value;
+    let value = chat.state.setting(config, kind, key)?.value;
     Ok(value.as_str().unwrap_or_default().to_owned())
 }
 
@@ -356,8 +356,8 @@ fn collect_example_lore_candidates(
 }
 
 fn lore_sources<'a>(chat: &'a Chat, config: &'a Config) -> Result<Vec<Vec<&'a LoreBook>>> {
-    let persona = &chat.persona(config)?.lore_books;
-    let character = &chat.character(config)?.lore_books;
+    let persona = &chat.state.persona(config)?.lore_books;
+    let character = &chat.state.character(config)?.lore_books;
     let own = &chat.state.lore.books;
     let lists = match chat.state.lore.lore_insertion_strategy {
         LoreInsertionStrategy::CharacterFirst => vec![vec![persona], vec![character], vec![own]],
@@ -428,7 +428,7 @@ fn collect_context_row_candidates(
                 collect(candidates, description, ScanSource::CharacterDescription);
                 let personality = (CandidateKind::CharacterPersonality, Collector::CharacterPersonality);
                 collect(candidates, personality, ScanSource::CharacterPersonality);
-                let blocks = chat.setting(config, Kind::Character, "example_messages")?.value;
+                let blocks = chat.state.setting(config, Kind::Character, "example_messages")?.value;
                 collect_example_lore_candidates(candidates, activated, LorePosition::BeforeExamples, names);
                 collect_example_message_candidates(candidates, filling, &blocks, names.0, names.1);
                 collect_example_lore_candidates(candidates, activated, LorePosition::AfterExamples, names);
@@ -581,7 +581,7 @@ pub(crate) fn collect_system_prompt_candidate(
     config: &Config,
     macros: &Macros,
 ) -> Result<()> {
-    let template = chat.context_template(config)?;
+    let template = chat.state.context_template(config)?;
     push_system_prompt(candidates, chat, config, &mut Filling { template, macros, outlets: Outlets::default() })
 }
 
@@ -598,7 +598,7 @@ pub(crate) fn collect_fixed_candidates(
     (macros, budget): (&Macros, Option<Budget>),
     rolls: LoreRolls,
 ) -> Result<Collected> {
-    let template = chat.context_template(config)?;
+    let template = chat.state.context_template(config)?;
     let fields = scanned_fields((chat, config), macros)?;
     let scanned: Vec<(ScanSource, String)> = (fields.iter())
         .map(|(source, raw)| (*source, apply_context_formatting(template, &without_outlets(raw), false)))
@@ -609,7 +609,7 @@ pub(crate) fn collect_fixed_candidates(
         macros,
         settings: &chat.state.lore,
         budget,
-        character: &chat.character(config)?.name,
+        character: &chat.state.character(config)?.name,
         generation: request_type.generation_type(),
         sources: &scanned,
     };

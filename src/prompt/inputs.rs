@@ -38,7 +38,7 @@ fn samplers(chat: &Chat, config: &Config, provider: ProviderKey, protocol: Proto
         let Some(&(_, name)) = supported.iter().find(|(sampler, _)| *sampler == key) else {
             continue;
         };
-        let mut value = chat.setting(config, Kind::samplers(protocol), &key)?.value;
+        let mut value = chat.state.setting(config, Kind::samplers(protocol), &key)?.value;
         if protocol == Protocol::TextCompletions {
             match key.as_str() {
                 "banned_tokens" => {
@@ -60,19 +60,19 @@ fn samplers(chat: &Chat, config: &Config, provider: ProviderKey, protocol: Proto
 
 fn connection_value(chat: &Chat, config: &Config, provider: ProviderKey, key: &str) -> Result<Value> {
     match ConnectionPreset::persists(key, config.provider(provider)) {
-        true => Ok(chat.setting(config, Kind::Connection, key)?.value),
+        true => Ok(chat.state.setting(config, Kind::Connection, key)?.value),
         false => Ok(Value::Null),
     }
 }
 
 impl Inputs {
     pub fn freeze(chat: &Chat, config: &Config) -> Result<Inputs> {
-        let provider = chat.provider(config).ok_or(Error::NoProvider)?;
-        let protocol = chat.protocol(config).ok_or(Error::NoProvider)?;
+        let provider = chat.state.provider(config).ok_or(Error::NoProvider)?;
+        let protocol = chat.state.protocol(config).ok_or(Error::NoProvider)?;
         let text = protocol == Protocol::TextCompletions;
-        let context = chat.context_template(config)?;
-        let instruct = if text { Some(chat.instruct_template(config)?) } else { None };
-        let model = chat.setting(config, Kind::Connection, "model")?.value;
+        let context = chat.state.context_template(config)?;
+        let instruct = if text { Some(chat.state.instruct_template(config)?) } else { None };
+        let model = chat.state.setting(config, Kind::Connection, "model")?.value;
         let base_url = connection_value(chat, config, provider, "base_url")?;
         let extra_fields = connection_value(chat, config, provider, "extra_request_fields")?;
         Ok(Inputs {

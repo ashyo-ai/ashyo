@@ -161,7 +161,7 @@ impl Adapter for Openrouter {
     }
 
     fn assemble_routing(&self, chat: &Chat, config: &Config) -> Result<Map<String, Value>> {
-        let setting = |key| -> Result<Value> { Ok(chat.setting(config, Kind::Connection, key)?.value) };
+        let setting = |key| -> Result<Value> { Ok(chat.state.setting(config, Kind::Connection, key)?.value) };
         let listed = |value: &Value| value.as_array().is_some_and(|items| !items.is_empty());
         let mut routing = Map::new();
         let providers = setting("model_providers")?;

@@ -274,7 +274,7 @@ fn message(said: Said, chat: &Chat, config: &Config, content: String, now: Times
 
 pub fn chat(Conversation(entries): Conversation, config: &Config, name: Option<String>) -> chat::Result<Chat> {
     let mut chat = Chat { state: config.defaults.clone(), ..Chat::new(name) };
-    let template = chat.context_template(config)?;
+    let template = chat.state.context_template(config)?;
     let now = Timestamp::now();
     for entry in entries {
         let alternates: Vec<Message> = (entry.said.into_iter())

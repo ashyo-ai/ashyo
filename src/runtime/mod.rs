@@ -65,7 +65,7 @@ const BATCH: (usize, usize) = (256, 8192);
 fn typed(chat: &Chat, config: &Config, content: &str, role: Role) -> chat::Result<String> {
     let macros = chat_macros(chat, config);
     let content = Rules::of(&chat.state, config)?.stored(content, rules::target(role), false, &macros);
-    Ok(apply_context_formatting(chat.context_template(config)?, &macros.expand(&content), false))
+    Ok(apply_context_formatting(chat.state.context_template(config)?, &macros.expand(&content), false))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -8,7 +8,7 @@ use super::registry::Lookup;
 use super::{Config, Error, Field, Protocol, ProviderKey, Result, builtin};
 use crate::text::trim_whitespace;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, EnumProperty, strum::EnumIter)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, strum::Display, EnumProperty, strum::EnumIter)]
 pub enum Kind {
     #[strum(serialize = "connection preset", props(path = "config.connection_presets", file = "connection_preset"))]
     Connection,

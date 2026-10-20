@@ -130,7 +130,7 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
     }?;
     let participant = |&(kind, key): &(Kind, &str)| -> runtime::Result<ChatValue> {
         let setting: Setting = match chat_id {
-            Some(id) => runtime.with_chat(id, |chat| chat.setting(&config, kind, key))??,
+            Some(id) => runtime.with_chat(id, |chat| chat.state.setting(&config, kind, key))??,
             None => (config.defaults).setting(&config, kind, key)?,
         };
         Ok(setting_value(setting, participant_field(kind, key).control))

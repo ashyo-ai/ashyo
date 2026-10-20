@@ -36,7 +36,7 @@ fn select_instruct_template(chat: &mut Chat, config: &mut Config, name: &str) {
 }
 
 fn set_instruct_value(chat: &Chat, config: &mut Config, key: &str, value: Value) {
-    let name = chat.instruct_template(config).unwrap().name.clone();
+    let name = chat.state.instruct_template(config).unwrap().name.clone();
     let mut values = Map::new();
     values.insert(key.to_owned(), value);
     config.update_item(Kind::InstructTemplate, &name, &values).unwrap();
@@ -332,7 +332,7 @@ fn freezing_takes_the_selected_templates_and_participants() {
     assert_eq!(inputs.model, None);
     assert_eq!(inputs.protocol, Protocol::TextCompletions);
     assert_eq!(inputs.instruct, Some(instruct_template(&config, "Alpaca")));
-    assert_eq!(inputs.rows, chat.context_template(&config).unwrap().rows);
+    assert_eq!(inputs.rows, chat.state.context_template(&config).unwrap().rows);
     assert_eq!(inputs.example_separator, "***");
     assert_eq!(inputs.chat_start, "---");
     assert!(!inputs.squash_system_messages);

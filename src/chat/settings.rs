@@ -4,7 +4,7 @@ use log::debug;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Chat, Error, Message, Overrides, Result, Role, SWIPE_LIMIT, State, Turn};
+use super::{Chat, Error, Message, Overrides, Result, Role, SWIPE_LIMIT, Selection, State, TreeViewKind, Turn};
 use crate::config::node::{self, DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
@@ -68,78 +68,41 @@ const LORE_PATH: &str = "state.lore";
 const EXCLUSIVE: [(&str, &str); 2] =
     [("lore_min_activations", "lore_max_recursion_steps"), ("lore_max_recursion_steps", "lore_min_activations")];
 
-pub(super) const SLOTS: [(Kind, &str); 8] = [
-    (Kind::Connection, "connection"),
-    (Kind::ChatCompletions, "samplers.chat_completions"),
-    (Kind::TextCompletions, "samplers.text_completions"),
-    (Kind::SystemPrompt, "prompt.system_prompt"),
-    (Kind::ContextTemplate, "prompt.context_template"),
-    (Kind::InstructTemplate, "prompt.instruct_template"),
-    (Kind::Persona, "participants.persona"),
-    (Kind::Character, "participants.character"),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slot {
+    pub kind: Kind,
+    pub key: &'static str,
+    pub overrides: bool,
+    pub required: bool,
+}
+
+const fn slot(kind: Kind, key: &'static str, overrides: bool, required: bool) -> Slot {
+    Slot { kind, key, overrides, required }
+}
+
+pub const SLOTS: [Slot; 8] = [
+    slot(Kind::Connection, "connection", true, false),
+    slot(Kind::ChatCompletions, "chat_completions", true, false),
+    slot(Kind::TextCompletions, "text_completions", true, false),
+    slot(Kind::SystemPrompt, "system_prompt", true, false),
+    slot(Kind::ContextTemplate, "context_template", false, false),
+    slot(Kind::InstructTemplate, "instruct_template", false, false),
+    slot(Kind::Persona, "persona", true, true),
+    slot(Kind::Character, "character", true, true),
 ];
 
-fn selection_path(kind: Kind) -> &'static str {
-    SLOTS.iter().find_map(|&(slot, path)| (slot == kind).then_some(path)).unwrap_or_else(|| kind.file_kind())
-}
-
-enum Preset<O, R> {
-    Optional(O),
-    Required(R),
-}
-
-impl<'a> Preset<&'a Option<String>, &'a String> {
-    fn name(self) -> Option<&'a str> {
-        match self {
-            Preset::Optional(name) => name.as_deref(),
-            Preset::Required(name) => Some(name),
-        }
+impl Slot {
+    pub fn of(kind: Kind) -> Option<Slot> {
+        SLOTS.iter().copied().find(|slot| slot.kind == kind)
     }
-}
 
-impl Preset<&mut Option<String>, &mut String> {
-    fn set(self, kind: Kind, name: Option<String>) {
-        match self {
-            Preset::Optional(preset) => *preset = name,
-            Preset::Required(preset) => {
-                *preset = name.unwrap_or_else(|| kind.default_name().unwrap_or_default().to_owned());
-            }
-        }
+    pub fn key(kind: Kind) -> &'static str {
+        Slot::of(kind).map_or_else(|| kind.file_kind(), |slot| slot.key)
     }
-}
-
-struct Slot<O, R, V> {
-    preset: Preset<O, R>,
-    overrides: Option<V>,
-}
-
-macro_rules! slot {
-    ($state:expr, $kind:expr, [$($mut:tt)?]) => {
-        match $kind {
-            Kind::Connection => slot!(@ [$($mut)?] Optional $state.connection, overrides),
-            Kind::ChatCompletions => slot!(@ [$($mut)?] Optional $state.samplers.chat_completions, overrides),
-            Kind::TextCompletions => slot!(@ [$($mut)?] Optional $state.samplers.text_completions, overrides),
-            Kind::SystemPrompt => slot!(@ [$($mut)?] Optional $state.prompt.system_prompt, overrides),
-            Kind::ContextTemplate => slot!(@ [$($mut)?] Optional $state.prompt.context_template),
-            Kind::InstructTemplate => slot!(@ [$($mut)?] Optional $state.prompt.instruct_template),
-            Kind::Persona => slot!(@ [$($mut)?] Required $state.participants.persona, overrides),
-            Kind::Character => slot!(@ [$($mut)?] Required $state.participants.character, overrides),
-            Kind::LoreBook | Kind::RegexScript => None,
-        }
-    };
-    (@ [$($mut:tt)?] $preset:ident $selection:expr, overrides) => {
-        Some(Slot {
-            preset: Preset::$preset(&$($mut)? $selection.preset),
-            overrides: Some(&$($mut)? $selection.overrides),
-        })
-    };
-    (@ [$($mut:tt)?] $preset:ident $selection:expr) => {
-        Some(Slot { preset: Preset::$preset(&$($mut)? $selection.preset), overrides: None })
-    };
 }
 
 fn state_path(kind: Kind) -> String {
-    format!("state.{}", selection_path(kind))
+    format!("state.{}", Slot::key(kind))
 }
 
 fn overrides_path(kind: Kind) -> String {
@@ -176,31 +139,47 @@ fn collect_stop_value(strings: &mut Vec<String>, value: &Value) {
     }
 }
 
-impl State {
-    fn slot(&self, kind: Kind) -> Option<Slot<&Option<String>, &String, &Overrides>> {
-        slot!(self, kind, [])
-    }
-
-    fn slot_mut(&mut self, kind: Kind) -> Option<Slot<&mut Option<String>, &mut String, &mut Overrides>> {
-        slot!(self, kind, [mut])
-    }
-
-    pub fn selection(&self, kind: Kind) -> Option<&str> {
-        self.slot(kind).and_then(|slot| slot.preset.name())
-    }
-
-    pub(super) fn select(&mut self, kind: Kind, name: Option<String>) {
-        if let Some(slot) = self.slot_mut(kind) {
-            slot.preset.set(kind, name);
+impl Default for State {
+    fn default() -> State {
+        let selection = |slot: &Slot| {
+            (slot.kind, Selection { preset: slot.kind.default_name().map(str::to_owned), ..Selection::default() })
+        };
+        State {
+            selections: SLOTS.iter().map(selection).collect(),
+            lore: LoreSettings::default(),
+            leaf: None,
+            tree_view: TreeViewKind::All,
         }
+    }
+}
+
+impl State {
+    pub fn selection(&self, kind: Kind) -> Option<&str> {
+        self.selections.get(&kind)?.preset.as_deref()
+    }
+
+    pub fn select(&mut self, kind: Kind, name: Option<String>) {
+        let Some(slot) = Slot::of(kind) else {
+            return;
+        };
+        let fallback = || slot.required.then(|| kind.default_name().unwrap_or_default().to_owned());
+        self.selections.entry(kind).or_default().preset = name.or_else(fallback);
     }
 
     pub fn overrides(&self, kind: Kind) -> Option<&Overrides> {
-        self.slot(kind).and_then(|slot| slot.overrides)
+        let slot = Slot::of(kind).filter(|slot| slot.overrides)?;
+        Some(&self.selections.get(&slot.kind)?.overrides)
     }
 
-    fn overrides_mut(&mut self, kind: Kind) -> Result<&mut Overrides> {
-        self.slot_mut(kind).and_then(|slot| slot.overrides).ok_or(Error::NoOverrides { kind })
+    pub fn overrides_mut(&mut self, kind: Kind) -> Result<&mut Overrides> {
+        match Slot::of(kind) {
+            Some(slot) if slot.overrides => Ok(&mut self.selections.entry(kind).or_default().overrides),
+            _ => Err(Error::NoOverrides { kind }),
+        }
+    }
+
+    fn connection_overrides(&mut self) -> &mut Overrides {
+        &mut self.selections.entry(Kind::Connection).or_default().overrides
     }
 
     pub(crate) fn validate(&mut self, config: &Config, root: &str) -> config::Result<()> {
@@ -208,8 +187,8 @@ impl State {
             let path = format!("{root}.lore.books[{index}]");
             return Err(config::Error::InvalidValue { path, reason: Refusal::WrongType, field: None });
         }
-        for (kind, path) in SLOTS {
-            let path = format!("{root}.{path}");
+        for Slot { kind, key, .. } in SLOTS {
+            let path = format!("{root}.{key}");
             if let Some(name) = self.selection(kind)
                 && !config.item_exists(kind, name)
             {
@@ -247,7 +226,7 @@ impl State {
 
     fn overrides_account(&self, config: &Config, provider: ProviderKey, name: &str) -> bool {
         self.provider(config) == Some(provider)
-            && self.connection.overrides.get(ACCOUNT).and_then(Value::as_str) == Some(name)
+            && self.overrides(Kind::Connection).and_then(|overrides| overrides.get(ACCOUNT)?.as_str()) == Some(name)
     }
 
     pub(crate) fn rename_account_override(
@@ -275,9 +254,9 @@ impl State {
     fn override_account(&mut self, config: &Config, account: Value) {
         let base = self.base_value(config, Kind::Connection, ACCOUNT);
         if base.is_ok_and(|base| base == account) {
-            self.connection.overrides.shift_remove(ACCOUNT);
+            self.connection_overrides().shift_remove(ACCOUNT);
         } else {
-            self.connection.overrides.insert(ACCOUNT.to_owned(), account);
+            self.connection_overrides().insert(ACCOUNT.to_owned(), account);
         }
     }
 
@@ -293,7 +272,7 @@ impl State {
     }
 
     fn provider_value(&self, config: &Config) -> Value {
-        match self.connection.overrides.get("provider") {
+        match self.overrides(Kind::Connection).and_then(|overrides| overrides.get("provider")) {
             Some(value) => value.clone(),
             None => self.preset_provider_value(config),
         }
@@ -367,7 +346,7 @@ impl State {
         Ok(())
     }
 
-    pub(super) fn clear_overrides(&mut self, kind: Kind) {
+    pub fn clear_overrides(&mut self, kind: Kind) {
         if let Ok(overrides) = self.overrides_mut(kind) {
             overrides.clear();
         }
@@ -394,7 +373,7 @@ impl State {
             if self.provider(config) != self.preset_provider(config) {
                 self.override_account(config, Value::Null);
             } else {
-                self.connection.overrides.shift_remove(ACCOUNT);
+                self.connection_overrides().shift_remove(ACCOUNT);
             }
         }
         Ok(())
@@ -407,13 +386,13 @@ impl State {
     fn patch_connection(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
         let kind = Kind::Connection;
         if let Some(name) = &patch.connection_preset {
-            self.connection.overrides.clear();
+            self.clear_overrides(kind);
             self.select_existing(config, kind, name.clone())?;
         }
         if let Some(provider) = patch.connection_provider {
-            self.connection.overrides.clear();
+            self.clear_overrides(kind);
             match provider {
-                None => self.connection.preset = None,
+                None => self.select(kind, None),
                 Some(provider) => {
                     self.set_value(config, kind, "provider", &v::encode(&provider))?;
                     self.refresh_connection(config)?;
@@ -637,10 +616,6 @@ impl State {
 }
 
 impl Chat {
-    pub fn setting(&self, config: &Config, kind: Kind, key: &str) -> Result<Setting> {
-        self.state.setting(config, kind, key)
-    }
-
     pub fn set_setting(&mut self, config: &Config, kind: Kind, key: &str, value: &Value) -> Result<Value> {
         let before = self.state.clone();
         let set = self.state.set_value(config, kind, key, value)?;
@@ -650,33 +625,9 @@ impl Chat {
         Ok(set)
     }
 
-    pub fn provider(&self, config: &Config) -> Option<ProviderKey> {
-        self.state.provider(config)
-    }
-
-    pub fn protocol(&self, config: &Config) -> Option<Protocol> {
-        self.state.protocol(config)
-    }
-
     pub fn endpoint_url(&self, config: &Config, intent: EndpointIntent) -> Result<Option<String>> {
-        let provider = config.provider(self.provider(config).ok_or(Error::NoProvider)?);
+        let provider = config.provider(self.state.provider(config).ok_or(Error::NoProvider)?);
         provider.endpoint(intent).map(|endpoint| self.state.connection_url(config, provider, endpoint)).transpose()
-    }
-
-    pub fn context_template<'a>(&self, config: &'a Config) -> Result<&'a ContextTemplate> {
-        self.state.context_template(config)
-    }
-
-    pub fn instruct_template<'a>(&self, config: &'a Config) -> Result<&'a InstructTemplate> {
-        self.state.instruct_template(config)
-    }
-
-    pub fn persona<'a>(&self, config: &'a Config) -> Result<&'a Persona> {
-        self.state.persona(config)
-    }
-
-    pub fn character<'a>(&self, config: &'a Config) -> Result<&'a Character> {
-        self.state.character(config)
     }
 
     pub fn text_completions_stop_sequences(&self, config: &Config) -> Result<Vec<String>> {
@@ -684,7 +635,7 @@ impl Chat {
         let mut strings = Vec::new();
         let stop = state.value(config, Kind::TextCompletions, "stop")?;
         collect_stop_value(&mut strings, &stop);
-        let instruct = self.instruct_template(config)?;
+        let instruct = state.instruct_template(config)?;
         match &instruct.stop_sequence {
             Some(StopSequence::Text(text)) => collect_stop(&mut strings, text),
             Some(StopSequence::List(items)) => {
@@ -705,7 +656,7 @@ impl Chat {
                 collect_stop(&mut strings, line);
             }
         }
-        let context = self.context_template(config)?;
+        let context = state.context_template(config)?;
         if context.names_as_stop_strings {
             collect_stop(&mut strings, &format!("\n{}:", state.speaker(config, Kind::Persona)));
         }
@@ -750,15 +701,15 @@ impl Chat {
 
     pub fn update_settings(&mut self, config: &mut Config, patch: &SettingsPatch) -> Result<()> {
         debug!("Patching the settings of chat {}: {patch:?}", self.id);
-        let character = self.state.participants.character.preset.clone();
-        let persona = self.state.participants.persona.preset.clone();
+        let character = self.state.selection(Kind::Character).map(str::to_owned);
+        let persona = self.state.selection(Kind::Persona).map(str::to_owned);
         self.state.update_settings(config, patch)?;
-        if self.state.participants.character.preset != character {
+        if self.state.selection(Kind::Character) != character.as_deref() {
             if let Some(greeting) = self.greeting_path() {
                 self.drop_leaf();
                 self.drop_greeting(greeting)?;
             }
-        } else if self.state.participants.persona.preset != persona {
+        } else if self.state.selection(Kind::Persona) != persona.as_deref() {
             self.refresh_greeting(config)?;
         }
         if patch.character.is_some() && self.path_read() && self.path().is_empty() {
@@ -785,10 +736,10 @@ impl Chat {
     }
 
     fn greetings_turn(&self, config: &Config) -> Result<Option<Turn>> {
-        let character = self.character(config)?;
+        let character = self.state.character(config)?;
         let persona = self.state.speaker(config, Kind::Persona);
         let speaker = self.state.speaker(config, Kind::Character);
-        let template = self.context_template(config)?;
+        let template = self.state.context_template(config)?;
         let macros = Macros::new(&persona, &speaker, &self.id, std::iter::empty());
         let rules = Rules::new(config, character);
         let seeded = character.greetings.iter().filter(|greeting| greeting.enabled && !is_blank(&greeting.text));

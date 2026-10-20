@@ -253,7 +253,7 @@ fn a_send_streams_a_new_turn_and_finalizes_it() {
     let model = message.reply.as_deref().unwrap();
     assert_eq!(*message.content, "Hello there.");
     assert_eq!(message.role, Role::Assistant);
-    assert_eq!(&*message.participant, chat.state.participants.character.preset);
+    assert_eq!(Some(&*message.participant), chat.state.selection(Kind::Character));
     assert_eq!(model.provider.as_deref(), Some("KoboldCPP"));
     assert_eq!(model.model.as_deref(), Some("stub-model"));
     assert_eq!(model.completion_tokens, 13);
@@ -734,7 +734,7 @@ fn a_swipe_keeps_the_role_of_the_message_it_replaces() {
     let message = tail_model_message(&runtime, &id);
     assert_eq!(message.role, Role::User);
     let chat = live_chat(&runtime, &id);
-    assert_eq!(&*message.participant, chat.state.participants.persona.preset);
+    assert_eq!(Some(&*message.participant), chat.state.selection(Kind::Persona));
 }
 
 #[test]
@@ -1396,7 +1396,7 @@ fn a_send_fills_a_missing_context_size() {
     let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
     let events = send(&runtime, &id, "Hello there.");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
-    let size = live_chat(&runtime, &id).setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
+    let size = live_chat(&runtime, &id).state.setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, json!(13312));
     let message = tail_model_message(&runtime, &id);
     let record = read_record(&runtime, &id, message.id).unwrap();
@@ -1414,7 +1414,7 @@ fn a_send_without_a_window_fails() {
     let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
     let events = send(&runtime, &id, "Hello there.");
     assert!(failure(&events).contains("context window"));
-    let size = live_chat(&runtime, &id).setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
+    let size = live_chat(&runtime, &id).state.setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, Value::Null);
     assert_idle(&runtime, &id);
 }

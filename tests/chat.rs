@@ -2,13 +2,11 @@ use std::fs;
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Bundle, Chat, Error, Message, Meta, ModelReply, ParticipantSelection, Participants, Prompt, Role, SWIPE_LIMIT,
-    SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
-    parse_state, state_to_string,
+    Bundle, Chat, Error, Message, Meta, ModelReply, Role, SWIPE_LIMIT, Selection, State, Store, Timestamp, Timing,
+    TreeViewKind, Turn, parse_state, state_to_string,
 };
-use ashyo::config::Config;
-use ashyo::config::{LoreInsertionStrategy, LoreSettings};
-use serde_json::{Map, Value, json};
+use ashyo::config::{Config, Kind, LoreInsertionStrategy, LoreSettings};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::bundle;
@@ -40,30 +38,21 @@ fn meta() -> Meta {
 }
 
 fn state() -> State {
+    let selected = [
+        (Kind::Connection, "Local", json!({"port": 5001})),
+        (Kind::ChatCompletions, "Creative", json!({"temperature": 1.2, "stop": ["\n"]})),
+        (Kind::TextCompletions, "Precise", json!({})),
+        (Kind::SystemPrompt, "Neutral", json!({"content": "Be brief."})),
+        (Kind::ContextTemplate, "Default", json!({})),
+        (Kind::InstructTemplate, "ChatML", json!({})),
+        (Kind::Persona, "User", json!({})),
+        (Kind::Character, "Assistant", json!({"description": "Kind."})),
+    ];
+    let selection = |(kind, preset, overrides): (Kind, &str, Value)| {
+        (kind, Selection { preset: Some(preset.to_owned()), overrides: map(overrides) })
+    };
     State {
-        connection: Selection { preset: Some("Local".to_owned()), overrides: map(json!({"port": 5001})) },
-        samplers: Samplers {
-            chat_completions: SamplerSelection {
-                preset: Some("Creative".to_owned()),
-                overrides: map(json!({"temperature": 1.2, "stop": ["\n"]})),
-            },
-            text_completions: SamplerSelection { preset: Some("Precise".to_owned()), overrides: Map::new() },
-        },
-        prompt: Prompt {
-            system_prompt: Selection {
-                preset: Some("Neutral".to_owned()),
-                overrides: map(json!({"content": "Be brief."})),
-            },
-            context_template: TemplateSelection { preset: Some("Default".to_owned()) },
-            instruct_template: TemplateSelection { preset: Some("ChatML".to_owned()) },
-        },
-        participants: Participants {
-            persona: ParticipantSelection { preset: "User".to_owned(), overrides: Map::new() },
-            character: ParticipantSelection {
-                preset: "Assistant".to_owned(),
-                overrides: map(json!({"description": "Kind."})),
-            },
-        },
+        selections: selected.into_iter().map(selection).collect(),
         lore: LoreSettings {
             books: vec!["World".to_owned(), "Kingdoms".to_owned()],
             lore_scan_depth: 4,
@@ -142,15 +131,11 @@ fn null_bundle() -> Bundle {
     let null_human =
         Message { id, time_created: at, ..Message::with_participant(Role::Assistant, "Assistant", String::new()) };
     let null_model = Message { id, time_created: at, ..Message::model(&Chat::new(None), &Config::default()) };
-    let null_selection = || Selection { preset: None, overrides: Map::new() };
-    let null_sampler = || SamplerSelection { preset: None, overrides: Map::new() };
     let mut state = state();
-    state.connection = null_selection();
-    state.samplers.chat_completions = null_sampler();
-    state.samplers.text_completions = null_sampler();
-    state.prompt.system_prompt = null_selection();
-    state.prompt.context_template.preset = None;
-    state.prompt.instruct_template.preset = None;
+    for slot in ashyo::chat::SLOTS.iter().filter(|slot| !slot.required) {
+        state.select(slot.kind, None);
+        state.clear_overrides(slot.kind);
+    }
     Bundle {
         meta: Meta {
             name: None,
@@ -265,45 +250,39 @@ const STATE_TEXT: &str = r#"{
       "port": 5001
     }
   },
-  "samplers": {
-    "chat_completions": {
-      "preset": "Creative",
-      "overrides": {
-        "temperature": 1.2,
-        "stop": [
-          "\n"
-        ]
-      }
-    },
-    "text_completions": {
-      "preset": "Precise",
-      "overrides": {}
+  "chat_completions": {
+    "preset": "Creative",
+    "overrides": {
+      "temperature": 1.2,
+      "stop": [
+        "\n"
+      ]
     }
   },
-  "prompt": {
-    "system_prompt": {
-      "preset": "Neutral",
-      "overrides": {
-        "content": "Be brief."
-      }
-    },
-    "context_template": {
-      "preset": "Default"
-    },
-    "instruct_template": {
-      "preset": "ChatML"
+  "text_completions": {
+    "preset": "Precise",
+    "overrides": {}
+  },
+  "system_prompt": {
+    "preset": "Neutral",
+    "overrides": {
+      "content": "Be brief."
     }
   },
-  "participants": {
-    "persona": {
-      "preset": "User",
-      "overrides": {}
-    },
-    "character": {
-      "preset": "Assistant",
-      "overrides": {
-        "description": "Kind."
-      }
+  "context_template": {
+    "preset": "Default"
+  },
+  "instruct_template": {
+    "preset": "ChatML"
+  },
+  "persona": {
+    "preset": "User",
+    "overrides": {}
+  },
+  "character": {
+    "preset": "Assistant",
+    "overrides": {
+      "description": "Kind."
     }
   },
   "lore": {
@@ -462,24 +441,16 @@ fn a_bad_key_or_value_is_rejected_with_its_path() {
     use Rejected::*;
     type Case<'a> = (&'a dyn Fn(&mut Value), Rejected, &'a str);
     let cases: &[Case] = &[
+        (&|v| v["text_completions"]["extra"] = json!(1), UnknownKey, "state.text_completions.extra"),
+        (&|v| v["extra"] = json!({}), UnknownKey, "state.extra"),
         (
-            &|v| v["samplers"]["text_completions"]["extra"] = json!(1),
+            &|v| v["context_template"]["overrides"] = json!({}),
             UnknownKey,
-            "state.samplers.text_completions.extra",
-        ),
-        (&|v| v["samplers"]["extra"] = json!({}), UnknownKey, "state.samplers.extra"),
-        (
-            &|v| v["prompt"]["context_template"]["overrides"] = json!({}),
-            UnknownKey,
-            "state.prompt.context_template.overrides",
+            "state.context_template.overrides",
         ),
         (&|v| remove(v, "kind"), MissingKey, "state.kind"),
-        (
-            &|v| remove(&mut v["samplers"]["chat_completions"], "preset"),
-            MissingKey,
-            "state.samplers.chat_completions.preset",
-        ),
-        (&|v| v["participants"]["persona"]["preset"] = Value::Null, InvalidValue, "state.participants.persona.preset"),
+        (&|v| remove(&mut v["chat_completions"], "preset"), MissingKey, "state.chat_completions.preset"),
+        (&|v| v["persona"]["preset"] = Value::Null, InvalidValue, "state.persona.preset"),
         (&|v| v["connection"]["overrides"] = json!([]), InvalidValue, "state.connection.overrides"),
         (&|v| remove(v, "lore"), MissingKey, "state.lore"),
         (&|v| remove(&mut v["lore"], "books"), MissingKey, "state.lore.books"),

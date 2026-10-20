@@ -181,7 +181,7 @@ mod tests {
             chat.update_settings(&mut config, &patch).unwrap();
             chat.set_setting(&config, Kind::Connection, "context_size", &json!(1200)).unwrap();
             chat.set_setting(&config, Kind::Connection, "protocol", &json!(protocol)).unwrap();
-            assert_eq!(chat.protocol(&config), Some(protocol));
+            assert_eq!(chat.state.protocol(&config), Some(protocol));
             for index in 0..40 {
                 let text = format!("Message {index} tells a long story about the old lighthouse keeper.");
                 let message = match index % 2 {

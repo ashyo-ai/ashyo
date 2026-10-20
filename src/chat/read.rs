@@ -1,24 +1,15 @@
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::settings::SLOTS;
-use super::{
-    Error, LoreSettings, Overrides, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers,
-    Selection, State, TemplateSelection, TreeViewKind,
-};
+use super::settings::{SLOTS, Slot};
+use super::{Error, LoreSettings, Overrides, Result, Selection, State, TreeViewKind};
 use crate::config::node::load_fields;
 use crate::config::{self, Refusal};
 
-const SELECTION_KEYS: &[&str] = &["preset", "overrides"];
-const TEMPLATE_SELECTION_KEYS: &[&str] = &["preset"];
 const LORE: &str = "lore";
 
-fn slot_keys(group: Option<&str>) -> Vec<&'static str> {
-    let below = |path: &'static str| match group {
-        None => path.split('.').next(),
-        Some(group) => path.strip_prefix(group)?.strip_prefix('.'),
-    };
-    SLOTS.iter().filter_map(|&(_, path)| below(path)).collect()
+fn slot_keys() -> Vec<&'static str> {
+    SLOTS.iter().map(|slot| slot.key).collect()
 }
 
 fn invalid(path: String) -> Error {
@@ -70,10 +61,6 @@ impl<'a> Object<'a> {
         Object::new(self.get(key)?, self.path(key), &[known])
     }
 
-    fn group(&self, key: &str) -> Result<Object<'a>> {
-        self.object(key, &slot_keys(Some(key)))
-    }
-
     fn kind(&self, kind: &str) -> Result<()> {
         self.decode("kind", |value| (value.as_str() == Some(kind)).then_some(()))
     }
@@ -95,27 +82,15 @@ fn parse_json(text: &str, path: &str) -> Result<Value> {
     serde_json::from_str(text).map_err(|error| Error::Parse { path: path.to_owned(), error })
 }
 
-fn selection(object: &Object<'_>, key: &str) -> Result<Selection> {
-    let object = object.object(key, SELECTION_KEYS)?;
-    Ok(Selection { preset: object.nullable("preset", string)?, overrides: object.decode("overrides", overrides)? })
-}
-
-fn sampler_selection(object: &Object<'_>, key: &str) -> Result<SamplerSelection> {
-    let Selection { preset, overrides } = selection(object, key)?;
-    Ok(SamplerSelection { preset, overrides })
-}
-
-fn template_selection(object: &Object<'_>, key: &str) -> Result<TemplateSelection> {
-    let object = object.object(key, TEMPLATE_SELECTION_KEYS)?;
-    Ok(TemplateSelection { preset: object.nullable("preset", string)? })
-}
-
-fn participant_selection(object: &Object<'_>, key: &str) -> Result<ParticipantSelection> {
-    let object = object.object(key, SELECTION_KEYS)?;
-    Ok(ParticipantSelection {
-        preset: object.decode("preset", string)?,
-        overrides: object.decode("overrides", overrides)?,
-    })
+fn selection(object: &Object<'_>, slot: &Slot) -> Result<Selection> {
+    let known: &[&str] = if slot.overrides { &["preset", "overrides"] } else { &["preset"] };
+    let object = object.object(slot.key, known)?;
+    let preset = match slot.required {
+        true => Some(object.decode("preset", string)?),
+        false => object.nullable("preset", string)?,
+    };
+    let overrides = if slot.overrides { object.decode("overrides", overrides)? } else { Overrides::new() };
+    Ok(Selection { preset, overrides })
 }
 
 fn lore(object: &Object<'_>) -> Result<LoreSettings> {
@@ -143,7 +118,7 @@ fn tree_view(value: &Value) -> Option<TreeViewKind> {
 }
 
 fn state(value: &Value) -> Result<State> {
-    let object = Object::new(value, "state".to_owned(), &[&["kind"], &slot_keys(None), &[LORE, "leaf", "tree_view"]])?;
+    let object = Object::new(value, "state".to_owned(), &[&["kind"], &slot_keys(), &[LORE, "leaf", "tree_view"]])?;
     object.kind("state")?;
     let leaf = object.optional("leaf", leaf)?;
     let tree_view = object.optional("tree_view", tree_view)?.unwrap_or_default();
@@ -151,29 +126,12 @@ fn state(value: &Value) -> Result<State> {
 }
 
 fn settings(object: &Object<'_>) -> Result<State> {
-    let connection = selection(object, "connection")?;
-    let samplers = object.group("samplers")?;
-    let samplers = Samplers {
-        chat_completions: sampler_selection(&samplers, "chat_completions")?,
-        text_completions: sampler_selection(&samplers, "text_completions")?,
-    };
-    let prompt = object.group("prompt")?;
-    let prompt = Prompt {
-        system_prompt: selection(&prompt, "system_prompt")?,
-        context_template: template_selection(&prompt, "context_template")?,
-        instruct_template: template_selection(&prompt, "instruct_template")?,
-    };
-    let participants = object.group("participants")?;
-    let participants = Participants {
-        persona: participant_selection(&participants, "persona")?,
-        character: participant_selection(&participants, "character")?,
-    };
-    let lore = lore(object)?;
-    Ok(State { connection, samplers, prompt, participants, lore, leaf: None, tree_view: TreeViewKind::All })
+    let selections = SLOTS.iter().map(|slot| Ok((slot.kind, selection(object, slot)?))).collect::<Result<_>>()?;
+    Ok(State { selections, lore: lore(object)?, leaf: None, tree_view: TreeViewKind::All })
 }
 
 pub(crate) fn parse_settings(value: &Value, path: &str) -> Result<State> {
-    settings(&Object::new(value, path.to_owned(), &[&slot_keys(None), &[LORE]])?)
+    settings(&Object::new(value, path.to_owned(), &[&slot_keys(), &[LORE]])?)
 }
 
 pub fn parse_state(text: &str) -> Result<State> {

@@ -60,12 +60,12 @@ impl PromptBudget {
 }
 
 pub fn effective_context_size(chat: &Chat, config: &Config) -> Result<Option<i64>> {
-    Ok(chat.setting(config, Kind::Connection, "context_size")?.value.as_i64())
+    Ok(chat.state.setting(config, Kind::Connection, "context_size")?.value.as_i64())
 }
 
 pub fn fetch_chat_connection_context_size(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Option<i64> {
     let auto_update =
-        chat.setting(config, Kind::Connection, "context_size_auto_update").ok()?.value.as_bool().unwrap_or(false);
+        chat.state.setting(config, Kind::Connection, "context_size_auto_update").ok()?.value.as_bool().unwrap_or(false);
     if effective_context_size(chat, config).ok()?.is_none() || auto_update {
         provider.max_context_size().filter(|&size| size > 0)
     } else {
@@ -160,7 +160,7 @@ pub fn freeze_context_budget(
         return Ok(None);
     };
     let reserve =
-        chat.setting(config, Kind::samplers(inputs.protocol), "max_tokens")?.value.as_i64().unwrap_or_default();
+        chat.state.setting(config, Kind::samplers(inputs.protocol), "max_tokens")?.value.as_i64().unwrap_or_default();
     Ok(Some(Budget::new(context_size, reserve, parity.margin(inputs))))
 }
 

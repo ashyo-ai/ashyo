@@ -10,11 +10,11 @@ use super::domain::{Revision, collapse_extra_whitespace};
 use super::place::{Links, id_hash};
 use super::settings::SLOTS;
 use super::{Bundle, Chat, Message, Meta, Result, Role, State, Store, Turn, Unsaved};
-use crate::config::{Config, Kind, builtin};
+use crate::config::{Config, Kind};
 
 impl State {
     pub(crate) fn normalize(&mut self, config: &Config) -> bool {
-        let kinds = SLOTS.into_iter().map(|(kind, _)| kind).chain([Kind::LoreBook]);
+        let kinds = SLOTS.into_iter().map(|slot| slot.kind).chain([Kind::LoreBook]);
         kinds.fold(false, |changed, kind| self.delete_selection(kind, config) | changed)
     }
 
@@ -32,8 +32,8 @@ impl State {
             }
         }
         if kind == Kind::Connection && self.refresh_connection(config).is_err() {
-            self.connection.overrides.clear();
-            self.connection.preset = None;
+            self.clear_overrides(kind);
+            self.select(kind, None);
         }
         *self != before
     }
@@ -228,10 +228,11 @@ impl Finished {
 impl Chat {
     pub fn from_bundle(bundle: Bundle) -> Chat {
         let Bundle { meta, mut state, turns, draft } = bundle;
-        let prompt = &mut state.prompt;
-        prompt.system_prompt.preset.get_or_insert_with(|| builtin::DEFAULT_SYSTEM_PROMPT.to_owned());
-        prompt.context_template.preset.get_or_insert_with(|| builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned());
-        prompt.instruct_template.preset.get_or_insert_with(|| builtin::DEFAULT_INSTRUCT_TEMPLATE.to_owned());
+        for kind in [Kind::SystemPrompt, Kind::ContextTemplate, Kind::InstructTemplate] {
+            if state.selection(kind).is_none() {
+                state.select(kind, kind.default_name().map(str::to_owned));
+            }
+        }
         Chat {
             id: meta.id,
             name: meta.name,
@@ -286,9 +287,9 @@ impl Chat {
             duration: seconds.round_ties_even() as u64,
             turn_count: self.item_count() as u64,
             last_message_excerpt: self.standing_excerpt(),
-            persona: self.state.participants.persona.preset.clone(),
+            persona: self.state.selection(Kind::Persona).unwrap_or_default().to_owned(),
             personas,
-            character: self.state.participants.character.preset.clone(),
+            character: self.state.selection(Kind::Character).unwrap_or_default().to_owned(),
             characters,
         }
     }

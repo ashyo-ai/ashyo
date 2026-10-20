@@ -110,11 +110,11 @@ fn the_ui_preferences_defaults() {
 fn the_chat_defaults_default_to_a_new_chat_s_settings() {
     let defaults = Config::default().defaults;
     assert_eq!(defaults, Chat::new(None).state);
-    assert_eq!(defaults.connection.preset, None);
-    assert_eq!(defaults.samplers.chat_completions.preset, None);
-    assert_eq!(defaults.samplers.text_completions.preset, None);
-    assert_eq!(defaults.prompt.system_prompt.preset.as_deref(), Some(builtin::DEFAULT_SYSTEM_PROMPT));
-    assert_eq!(defaults.participants.persona.preset, builtin::DEFAULT_PERSONA);
+    assert_eq!(defaults.selection(Kind::Connection), None);
+    assert_eq!(defaults.selection(Kind::ChatCompletions), None);
+    assert_eq!(defaults.selection(Kind::TextCompletions), None);
+    assert_eq!(defaults.selection(Kind::SystemPrompt), Some(builtin::DEFAULT_SYSTEM_PROMPT));
+    assert_eq!(defaults.selection(Kind::Persona), Some(builtin::DEFAULT_PERSONA));
     assert_eq!(defaults.leaf, None);
     assert_eq!(load(json!({"defaults": {}})).unwrap(), Config::default());
     assert_eq!(load(json!({"defaults": {"connection": {"preset": null}}})).unwrap(), Config::default());
@@ -130,36 +130,32 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
     });
     let defaults = json!({
         "connection": {"preset": "Local", "overrides": {"port": 5002}},
-        "samplers": {
-            "chat_completions": {"overrides": {"temperature": 0.5}},
-            "text_completions": {"preset": "Precise", "overrides": {"top_k": 40}}
-        },
-        "prompt": {
-            "system_prompt": {"preset": null, "overrides": {"content": "Be terse."}},
-            "instruct_template": {"preset": "ChatML"}
-        },
-        "participants": {"persona": {"preset": "Ada", "overrides": {"description": "Tired."}}}
+        "chat_completions": {"overrides": {"temperature": 0.5}},
+        "text_completions": {"preset": "Precise", "overrides": {"top_k": 40}},
+        "system_prompt": {"preset": null, "overrides": {"content": "Be terse."}},
+        "instruct_template": {"preset": "ChatML"},
+        "persona": {"preset": "Ada", "overrides": {"description": "Tired."}}
     });
     let mut every = items.clone();
     every["defaults"] = defaults;
     let config = load(every.clone()).unwrap();
     let state = &config.defaults;
-    assert_eq!(state.connection.preset.as_deref(), Some("Local"));
-    assert_eq!(state.connection.overrides["port"], json!(5002));
-    assert_eq!(state.samplers.chat_completions.overrides["temperature"], json!(0.5));
-    assert_eq!(state.samplers.chat_completions.preset, None);
-    assert_eq!(state.samplers.text_completions.preset.as_deref(), Some("Precise"));
-    assert_eq!(state.prompt.system_prompt.preset, None);
-    assert_eq!(state.prompt.context_template.preset.as_deref(), Some(builtin::DEFAULT_CONTEXT_TEMPLATE));
-    assert_eq!(state.participants.character.preset, builtin::DEFAULT_CHARACTER);
+    assert_eq!(state.selection(Kind::Connection), Some("Local"));
+    assert_eq!(state.overrides(Kind::Connection).unwrap()["port"], json!(5002));
+    assert_eq!(state.overrides(Kind::ChatCompletions).unwrap()["temperature"], json!(0.5));
+    assert_eq!(state.selection(Kind::ChatCompletions), None);
+    assert_eq!(state.selection(Kind::TextCompletions), Some("Precise"));
+    assert_eq!(state.selection(Kind::SystemPrompt), None);
+    assert_eq!(state.selection(Kind::ContextTemplate), Some(builtin::DEFAULT_CONTEXT_TEMPLATE));
+    assert_eq!(state.selection(Kind::Character), Some(builtin::DEFAULT_CHARACTER));
     assert_eq!(config.to_value(), every);
     assert_eq!(load(config.to_value()).unwrap(), config);
 
     let mut config = load(items.clone()).unwrap();
-    config.defaults.participants.persona.preset = "Ada".to_owned();
-    config.defaults.prompt.context_template.preset = Some(builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned());
+    config.defaults.select(Kind::Persona, Some("Ada".to_owned()));
+    config.defaults.select(Kind::ContextTemplate, Some(builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned()));
     let mut expected = items;
-    expected["defaults"] = json!({"participants": {"persona": {"preset": "Ada"}}});
+    expected["defaults"] = json!({"persona": {"preset": "Ada"}});
     assert_eq!(config.to_value(), expected);
     assert_eq!(keys(&config.to_value()).last(), Some(&"defaults"));
 }
@@ -470,12 +466,12 @@ fn unknown_keys_are_errors_at_every_level() {
         json!({"sampler_presets": {"other": []}}) => "config.sampler_presets.other",
         json!({"connection_presets": [kobold_preset(json!({"legacy": true}))]}) => "config.connection_presets[0].legacy",
         json!({"defaults": {"leaf": "t"}}) => "config.defaults.leaf",
-        json!({"defaults": {"samplers": {"chat_completions": {"hidden": []}}}})
-            => "config.defaults.samplers.chat_completions.hidden",
-        json!({"defaults": {"prompt": {"instruct_template": {"overrides": {}}}}})
-            => "config.defaults.prompt.instruct_template.overrides",
-        json!({"defaults": {"participants": {"persona": {"overrides": {"mood": "x"}}}}})
-            => "config.defaults.participants.persona.overrides.mood",
+        json!({"defaults": {"chat_completions": {"hidden": []}}})
+            => "config.defaults.chat_completions.hidden",
+        json!({"defaults": {"instruct_template": {"overrides": {}}}})
+            => "config.defaults.instruct_template.overrides",
+        json!({"defaults": {"persona": {"overrides": {"mood": "x"}}}})
+            => "config.defaults.persona.overrides.mood",
         json!({"defaults": {"connection": {"overrides": {"name": "x"}}}}) => "config.defaults.connection.overrides.name",
     }
 }
@@ -553,10 +549,10 @@ fn invalid_values_name_their_path() {
         json!({"personas": {}}) => "config.personas",
         json!({"defaults": []}) => "config.defaults",
         json!({"defaults": {"connection": {"preset": "Nowhere"}}}) => "config.defaults.connection.preset",
-        json!({"defaults": {"participants": {"character": {"preset": null}}}})
-            => "config.defaults.participants.character.preset",
-        json!({"defaults": {"samplers": {"text_completions": {"overrides": {"top_p": 2}}}}})
-            => "config.defaults.samplers.text_completions.overrides.top_p",
+        json!({"defaults": {"character": {"preset": null}}})
+            => "config.defaults.character.preset",
+        json!({"defaults": {"text_completions": {"overrides": {"top_p": 2}}}})
+            => "config.defaults.text_completions.overrides.top_p",
     }
 }
 #[test]
@@ -727,10 +723,10 @@ fn a_chat_cannot_override_its_character_s_or_persona_s_books() {
     for (kind, slot) in [(Kind::Character, "character"), (Kind::Persona, "persona")] {
         let error = chat.set_setting(&config, kind, "lore_books", &json!(["World"])).unwrap_err();
         assert_eq!(error.to_string(), "Cannot override config key \"lore_books\".");
-        let defaults = json!({"participants": {slot: {"overrides": {"lore_books": ["World"]}}}});
+        let defaults = json!({slot: {"overrides": {"lore_books": ["World"]}}});
         let value = json!({"lore_books": [{"name": "World"}], "defaults": defaults});
         let (_, path) = error_path(value);
-        assert_eq!(path, format!("config.defaults.participants.{slot}.overrides.lore_books"));
+        assert_eq!(path, format!("config.defaults.{slot}.overrides.lore_books"));
     }
 }
 

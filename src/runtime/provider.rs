@@ -42,7 +42,7 @@ fn protocol_intent(protocol: Protocol) -> EndpointIntent {
 }
 
 pub fn endpoint_label(chat: &Chat, config: &Config) -> Option<String> {
-    let protocol = chat.protocol(config)?;
+    let protocol = chat.state.protocol(config)?;
     let url = chat.endpoint_url(config, protocol_intent(protocol)).ok()??;
     let (host, port) = transport::address(&url).ok()?;
     Some(transport::label(&host, port))
@@ -90,7 +90,7 @@ pub struct Connection<'a> {
 
 impl<'a> Connection<'a> {
     pub fn new(runtime: &'a Runtime, chat: &Chat, config: &Config) -> Result<Connection<'a>> {
-        let key = chat.provider(config).ok_or(chat::Error::NoProvider)?;
+        let key = chat.state.provider(config).ok_or(chat::Error::NoProvider)?;
         Ok(Connection {
             runtime,
             chat: chat.without_turns(),
@@ -121,6 +121,7 @@ impl<'a> Connection<'a> {
 
     pub(crate) fn setting(&self, key: &str) -> String {
         self.chat
+            .state
             .setting(&self.config, Kind::Connection, key)
             .ok()
             .and_then(|setting| setting.value.as_str().map(str::to_owned))
@@ -161,7 +162,7 @@ impl<'a> Connection<'a> {
     }
 
     pub(super) fn request_url(&self) -> Result<String> {
-        let protocol = self.chat.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
+        let protocol = self.chat.state.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
         Ok(self.url(protocol_intent(protocol))?.expect("a provider has an endpoint for each protocol it speaks"))
     }
 
@@ -245,14 +246,9 @@ impl<'a> Connection<'a> {
     }
 
     pub fn connection_test_snapshot(&self) -> Result<Snapshot> {
-        let protocol = self.chat.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
+        let protocol = self.chat.state.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
         let mut chat = self.chat.clone();
-        let samplers = &mut chat.state.samplers;
-        let selection = match protocol {
-            Protocol::ChatCompletions => &mut samplers.chat_completions,
-            Protocol::TextCompletions => &mut samplers.text_completions,
-        };
-        selection.overrides = Map::from_iter([("max_tokens".to_owned(), json!(1))]);
+        *chat.state.overrides_mut(Kind::samplers(protocol))? = Map::from_iter([("max_tokens".to_owned(), json!(1))]);
         let mut inputs = Inputs::freeze(&chat, &self.config)?;
         let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, iter::empty());
         inputs.expand_row_prefixes(&macros);

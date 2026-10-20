@@ -281,37 +281,37 @@ fn opening_normalizes_the_chat_and_writes_its_state_unless_temporary() {
     write(&paths, &bundle::bundle(&a, "Ada", "Aria", Vec::new()));
     let runtime = scratch::prepare(paths.clone());
     let chat = runtime.open_chat(&a).unwrap();
-    assert_eq!(chat.state.participants.persona.preset, "User");
-    assert_eq!(chat.state.participants.character.preset, "Assistant");
+    assert_eq!(chat.state.selection(Kind::Persona), Some("User"));
+    assert_eq!(chat.state.selection(Kind::Character), Some("Assistant"));
     let saved_a = saved(&runtime, &a);
     assert_eq!(saved_a.state, chat.state);
     assert_eq!(saved_a.meta.time_modified, None, "normalizing is no modification");
 
     runtime
         .with_chat(&a, |chat| {
-            chat.state.participants.persona.preset = "Nobody".to_owned();
-            chat.state.prompt.system_prompt.preset = Some("Missing".to_owned());
+            chat.state.select(Kind::Persona, Some("Nobody".to_owned()));
+            chat.state.select(Kind::SystemPrompt, Some("Missing".to_owned()));
         })
         .unwrap();
     let chat = runtime.open_chat(&a).unwrap();
-    assert_eq!(chat.state.participants.persona.preset, "User", "open already, normalized again");
-    assert_eq!(chat.state.prompt.system_prompt.preset.as_deref(), Some("Default"));
+    assert_eq!(chat.state.selection(Kind::Persona), Some("User"), "open already, normalized again");
+    assert_eq!(chat.state.selection(Kind::SystemPrompt), Some("Default"));
     assert_eq!(saved(&runtime, &a).state, chat.state);
 
     let id = runtime.create_chat(None);
     runtime.open_chat(&id).unwrap();
-    runtime.with_chat(&id, |chat| chat.state.participants.character.preset = "Nobody".to_owned()).unwrap();
+    runtime.with_chat(&id, |chat| chat.state.select(Kind::Character, Some("Nobody".to_owned()))).unwrap();
     let chat = runtime.open_chat(&id).unwrap();
-    assert_eq!(chat.state.participants.character.preset, "Assistant");
+    assert_eq!(chat.state.selection(Kind::Character), Some("Assistant"));
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert!(scratch::listed(&runtime, &id).is_none(), "new and untouched, it waits for a change or its close");
     runtime.close_chat(&id).unwrap();
     assert_eq!(saved(&runtime, &id).state, chat.state);
 
     let id = runtime.create_temporary_chat(None);
-    runtime.with_chat(&id, |chat| chat.state.participants.persona.preset = "Nobody".to_owned()).unwrap();
+    runtime.with_chat(&id, |chat| chat.state.select(Kind::Persona, Some("Nobody".to_owned()))).unwrap();
     let chat = runtime.open_chat(&id).unwrap();
-    assert_eq!(chat.state.participants.persona.preset, "User");
+    assert_eq!(chat.state.selection(Kind::Persona), Some("User"));
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert!(scratch::listed(&runtime, &id).is_none(), "temporary, normalized in memory only");
     assert_eq!(files(&paths).len(), 2);
@@ -939,7 +939,7 @@ fn closed_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
 
 fn context_size(runtime: &Runtime, id: &str) -> Value {
     let config = runtime.config();
-    runtime.with_chat(id, |chat| chat.setting(&config, Kind::Connection, "context_size").unwrap().value).unwrap()
+    runtime.with_chat(id, |chat| chat.state.setting(&config, Kind::Connection, "context_size").unwrap().value).unwrap()
 }
 
 fn next_event(events: &mpsc::Receiver<StreamEvent>) -> StreamEvent {
@@ -955,7 +955,7 @@ fn opening_a_chat_returns_before_its_connection_answers() {
     let chat = runtime.open_chat(&id).unwrap();
     backend.arrived();
     let config = runtime.config();
-    let size = chat.setting(&config, Kind::Connection, "context_size");
+    let size = chat.state.setting(&config, Kind::Connection, "context_size");
     assert_eq!(size.unwrap().value, Value::Null, "opened with nothing learned");
     backend.release();
     assert!(matches!(

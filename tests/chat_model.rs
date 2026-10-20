@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{
     Branched, Bundle, Chat, Error, Message, Meta, Role, Spot, State, Store, TreeViewKind, Turn, Unsaved,
 };
-use ashyo::config::Config;
+use ashyo::config::{Config, Kind};
 use serde_json::json;
 
 use crate::bundle;
@@ -100,8 +100,8 @@ fn register_turn_appends_it() {
 #[test]
 fn constructors_stamp_the_selected_persona_and_character_or_the_fixed_system_name() {
     let mut chat = Chat::new(None);
-    chat.state.participants.persona.preset = "Ada".to_owned();
-    chat.state.participants.character.preset = "Aria".to_owned();
+    chat.state.select(Kind::Persona, Some("Ada".to_owned()));
+    chat.state.select(Kind::Character, Some("Aria".to_owned()));
 
     let human = Message::human(&chat, &Config::default(), "Hello.".to_owned());
     assert!(uuid_shape(human.id), "{} is not a v4 uuid", human.id);
@@ -140,7 +140,7 @@ fn constructors_stamp_the_selected_persona_and_character_or_the_fixed_system_nam
 #[test]
 fn a_human_message_can_speak_as_another_participant() {
     let mut chat = Chat::new(None);
-    chat.state.participants.persona.preset = "Ada".to_owned();
+    chat.state.select(Kind::Persona, Some("Ada".to_owned()));
     let greeting = Message::with_participant(Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned());
     assert!(uuid_shape(greeting.id), "{} is not a v4 uuid", greeting.id);
     assert_eq!(greeting.role, Role::Assistant);
@@ -613,7 +613,7 @@ fn a_label_must_be_one_line_within_48_columns() {
 fn a_fork_copies_the_path_down_to_the_turn() {
     let mut chat = forked("c");
     chat.name = Some("Tea".to_owned());
-    chat.state.participants.persona.preset = "Ada".to_owned();
+    chat.state.select(Kind::Persona, Some("Ada".to_owned()));
     chat.label_turn(&Spot::owned(id("b")), "before the fork").unwrap();
     chat.label_turn(&Spot::owned(id("y")), "elsewhere").unwrap();
     chat.append_message(id("x"), user("x2")).unwrap();
@@ -683,7 +683,7 @@ fn to_bundle_derives_the_metadata() {
     let mut chat = chat(transcript());
     chat.name = Some("Tea".to_owned());
     chat.time_saved = Some(ts("2026-08-02T10:05:00.000000Z"));
-    chat.state.participants.persona.preset = "Ada".to_owned();
+    chat.state.select(Kind::Persona, Some("Ada".to_owned()));
     let bundle = chat.to_bundle();
     assert_eq!(
         bundle.meta,
@@ -733,14 +733,13 @@ fn a_bundle_round_trips_ignoring_derived_metadata_and_selecting_defaults_for_abs
     stale.meta.last_message_excerpt = "stale".to_owned();
     assert_eq!(Chat::from_bundle(stale).to_bundle(), bundle);
     let mut unselected = bundle;
-    let prompt = &mut unselected.state.prompt;
-    prompt.system_prompt.preset = None;
-    prompt.context_template.preset = None;
-    prompt.instruct_template.preset = None;
-    let prompt = Chat::from_bundle(unselected).state.prompt;
-    assert_eq!(prompt.system_prompt.preset.as_deref(), Some("Default"));
-    assert_eq!(prompt.context_template.preset.as_deref(), Some("Default"));
-    assert_eq!(prompt.instruct_template.preset.as_deref(), Some("Raw role labels"));
+    for kind in [Kind::SystemPrompt, Kind::ContextTemplate, Kind::InstructTemplate] {
+        unselected.state.select(kind, None);
+    }
+    let state = Chat::from_bundle(unselected).state;
+    assert_eq!(state.selection(Kind::SystemPrompt), Some("Default"));
+    assert_eq!(state.selection(Kind::ContextTemplate), Some("Default"));
+    assert_eq!(state.selection(Kind::InstructTemplate), Some("Raw role labels"));
 }
 
 #[test]
@@ -752,11 +751,11 @@ fn a_new_chat_selects_the_shipped_defaults() {
     assert!(id, "{} is not a v4 uuid", chat.id);
     assert_eq!(chat.name.as_deref(), Some("Tea"));
     assert_eq!(chat.time_modified, None);
-    assert_eq!(chat.state.connection.preset, None);
-    assert_eq!(chat.state.samplers.chat_completions.preset, None);
-    assert_eq!(chat.state.samplers.text_completions.preset, None);
-    assert_eq!(chat.state.participants.persona.preset, "User");
-    assert_eq!(chat.state.participants.character.preset, "Assistant");
+    assert_eq!(chat.state.selection(Kind::Connection), None);
+    assert_eq!(chat.state.selection(Kind::ChatCompletions), None);
+    assert_eq!(chat.state.selection(Kind::TextCompletions), None);
+    assert_eq!(chat.state.selection(Kind::Persona), Some("User"));
+    assert_eq!(chat.state.selection(Kind::Character), Some("Assistant"));
     assert!(chat.turns.is_empty());
 }
 
@@ -793,20 +792,20 @@ fn full_bundle(turns: Vec<Turn>) -> Bundle {
     bundle.state.leaf = turns.last().map(|turn| turn.id);
     bundle.turns = shared(chain(turns));
     let state = &mut bundle.state;
-    state.connection.preset = Some("Local".to_owned());
-    state.connection.overrides = map(json!({"port": 5002}));
-    state.samplers.chat_completions.preset = Some("Creative".to_owned());
-    state.samplers.chat_completions.overrides = map(json!({"temperature": 1.2}));
-    state.samplers.text_completions.preset = Some("Precise".to_owned());
-    state.samplers.text_completions.overrides = map(json!({"top_k": 40}));
-    state.prompt.system_prompt.preset = Some("Neutral".to_owned());
-    state.prompt.system_prompt.overrides = map(json!({"content": "Be terse."}));
-    state.prompt.context_template.preset = Some("Story".to_owned());
-    state.prompt.instruct_template.preset = Some("Plain".to_owned());
-    state.participants.persona.preset = "Ada".to_owned();
-    state.participants.persona.overrides = map(json!({"description": "Tired."}));
-    state.participants.character.preset = "Aria".to_owned();
-    state.participants.character.overrides = map(json!({"scenario": "Tea."}));
+    state.select(Kind::Connection, Some("Local".to_owned()));
+    *state.overrides_mut(Kind::Connection).unwrap() = map(json!({"port": 5002}));
+    state.select(Kind::ChatCompletions, Some("Creative".to_owned()));
+    *state.overrides_mut(Kind::ChatCompletions).unwrap() = map(json!({"temperature": 1.2}));
+    state.select(Kind::TextCompletions, Some("Precise".to_owned()));
+    *state.overrides_mut(Kind::TextCompletions).unwrap() = map(json!({"top_k": 40}));
+    state.select(Kind::SystemPrompt, Some("Neutral".to_owned()));
+    *state.overrides_mut(Kind::SystemPrompt).unwrap() = map(json!({"content": "Be terse."}));
+    state.select(Kind::ContextTemplate, Some("Story".to_owned()));
+    state.select(Kind::InstructTemplate, Some("Plain".to_owned()));
+    state.select(Kind::Persona, Some("Ada".to_owned()));
+    *state.overrides_mut(Kind::Persona).unwrap() = map(json!({"description": "Tired."}));
+    state.select(Kind::Character, Some("Aria".to_owned()));
+    *state.overrides_mut(Kind::Character).unwrap() = map(json!({"scenario": "Tea."}));
     bundle
 }
 
@@ -844,31 +843,22 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
     let full = Chat::load(&saved("only-full", &bundle), &full_config()).unwrap();
     assert_eq!((&full.state, &*full.turns), (&bundle.state, &bundle.turns), "every item present loads as written");
     let full = full.state;
-    let reset = |expected: &mut State, kind: &str| match kind {
-        "connection" => expected.connection.preset = None,
-        "chat_completions" => {
-            expected.samplers.chat_completions.preset = None;
-            expected.samplers.chat_completions.overrides.clear();
+    let reset = |expected: &mut State, kind: &str| {
+        let (kind, preset) = match kind {
+            "connection" => (Kind::Connection, None),
+            "chat_completions" => (Kind::ChatCompletions, None),
+            "text_completions" => (Kind::TextCompletions, None),
+            "system_prompt" => (Kind::SystemPrompt, Some("Default")),
+            "context_template" => (Kind::ContextTemplate, Some("Default")),
+            "instruct_template" => (Kind::InstructTemplate, Some("Raw role labels")),
+            "persona" => (Kind::Persona, Some("User")),
+            "character" => (Kind::Character, Some("Assistant")),
+            _ => return,
+        };
+        expected.select(kind, preset.map(str::to_owned));
+        if kind != Kind::Connection {
+            expected.clear_overrides(kind);
         }
-        "text_completions" => {
-            expected.samplers.text_completions.preset = None;
-            expected.samplers.text_completions.overrides.clear();
-        }
-        "system_prompt" => {
-            expected.prompt.system_prompt.preset = Some("Default".to_owned());
-            expected.prompt.system_prompt.overrides.clear();
-        }
-        "context_template" => expected.prompt.context_template.preset = Some("Default".to_owned()),
-        "instruct_template" => expected.prompt.instruct_template.preset = Some("Raw role labels".to_owned()),
-        "persona" => {
-            expected.participants.persona.preset = "User".to_owned();
-            expected.participants.persona.overrides.clear();
-        }
-        "character" => {
-            expected.participants.character.preset = "Assistant".to_owned();
-            expected.participants.character.overrides.clear();
-        }
-        _ => {}
     };
     for (kind, remove) in cases {
         let store = saved(&format!("only-{kind}"), &full_bundle(loaded_turns()));
@@ -881,7 +871,11 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
             kind => reset(&mut expected, kind),
         }
         assert_eq!(chat.state, expected, "{kind}");
-        assert_eq!(chat.state.connection.overrides, map(json!({"port": 5002})), "{kind}: overrides stay");
+        assert_eq!(
+            *chat.state.overrides(Kind::Connection).unwrap(),
+            map(json!({"port": 5002})),
+            "{kind}: overrides stay"
+        );
         assert_eq!(*chat.turns, bundle.turns, "{kind}");
         assert_eq!(chat.unsaved(), kind != "none", "{kind}: a normalized state is left to write");
         chat.save(&store).unwrap();

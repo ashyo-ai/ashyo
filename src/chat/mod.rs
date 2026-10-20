@@ -14,6 +14,7 @@ mod unsaved;
 mod walk;
 mod write;
 
+use std::collections::BTreeMap;
 use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,7 +23,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::config::LoreSettings;
+use crate::config::{Kind, LoreSettings};
 
 pub use content::Text;
 pub(crate) use database::{Reader, file_name, hex};
@@ -36,7 +37,7 @@ pub use place::Joins;
 pub(crate) use read::parse_settings;
 pub use read::parse_state;
 pub(crate) use records::{ItemRow, RECORD_VERSION, RecordRows};
-pub use settings::{Setting, SettingsPatch};
+pub use settings::{SLOTS, Setting, SettingsPatch, Slot};
 pub use timestamp::Timestamp;
 pub(crate) use turn::{participant, token_count};
 pub(crate) use unsaved::Commit;
@@ -76,10 +77,8 @@ pub type Overrides = Map<String, Value>;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct State {
-    pub connection: Selection,
-    pub samplers: Samplers,
-    pub prompt: Prompt,
-    pub participants: Participants,
+    #[serde(flatten, serialize_with = "write::selections")]
+    pub selections: BTreeMap<Kind, Selection>,
     pub lore: LoreSettings,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leaf: Option<Uuid>,
@@ -101,45 +100,9 @@ impl TreeViewKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Selection {
     pub preset: Option<String>,
-    pub overrides: Overrides,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Samplers {
-    pub chat_completions: SamplerSelection,
-    pub text_completions: SamplerSelection,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct SamplerSelection {
-    pub preset: Option<String>,
-    pub overrides: Overrides,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Prompt {
-    pub system_prompt: Selection,
-    pub context_template: TemplateSelection,
-    pub instruct_template: TemplateSelection,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct TemplateSelection {
-    pub preset: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Participants {
-    pub persona: ParticipantSelection,
-    pub character: ParticipantSelection,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ParticipantSelection {
-    pub preset: String,
     pub overrides: Overrides,
 }
 

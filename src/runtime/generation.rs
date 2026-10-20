@@ -23,8 +23,8 @@ fn partial_delimiter_length(buffer: &str, delimiter: &str) -> usize {
 impl ReasoningParser {
     fn new(chat: &Chat, config: &Config) -> Result<ReasoningParser> {
         let mut parser = ReasoningParser::default();
-        if chat.protocol(config) == Some(Protocol::TextCompletions) {
-            let template = chat.instruct_template(config)?;
+        if chat.state.protocol(config) == Some(Protocol::TextCompletions) {
+            let template = chat.state.instruct_template(config)?;
             let (prefix, suffix) = (&template.reasoning_prefix, &template.reasoning_suffix);
             if !prefix.is_empty() && !suffix.is_empty() {
                 parser.delimiters = Some((prefix.clone(), suffix.clone()));
@@ -79,7 +79,7 @@ struct ReplyCleanup {
 
 impl ReplyCleanup {
     fn new(chat: &Chat, config: &Config) -> Result<ReplyCleanup> {
-        let template = chat.context_template(config)?;
+        let template = chat.state.context_template(config)?;
         let colon = |on: bool, kind| {
             let name = chat.state.speaker(config, kind);
             (on && !name.is_empty()).then(|| format!("{name}:"))

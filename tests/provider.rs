@@ -566,7 +566,7 @@ fn a_passing_connection_test_refreshes_the_context_size() {
     assert_eq!(paths, ["/api/extra/generate/stream", "/api/extra/true_max_context_length"]);
     let chat = runtime.open_chat(&id).unwrap();
     let config = runtime.config();
-    let size = chat.setting(&config, Kind::Connection, "context_size").unwrap();
+    let size = chat.state.setting(&config, Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, json!(13312));
 }
 
@@ -1875,7 +1875,7 @@ fn llamacpp_reads_its_window_from_props_and_names_the_loaded_or_named_model() {
     let id = llamacpp_chat(&runtime, port, json!({}));
     runtime.test_chat_connection(&id).unwrap();
     let config = runtime.config();
-    let size = runtime.open_chat(&id).unwrap().setting(&config, Kind::Connection, "context_size").unwrap();
+    let size = runtime.open_chat(&id).unwrap().state.setting(&config, Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, json!(8192), "refreshed once connected");
     let adapter = llamacpp::KEY.adapter();
     let connection = runtime.connection(&id).unwrap();

@@ -208,7 +208,7 @@ impl Runtime {
             _ => shared.registered_chats.get_mut(chat_id).ok_or(Error::ChatNotLoaded)?,
         };
         chat.check_streamable()?;
-        chat.provider(config).ok_or(chat::Error::NoProvider)?;
+        chat.state.provider(config).ok_or(chat::Error::NoProvider)?;
         Ok(chat)
     }
 
@@ -577,6 +577,7 @@ impl<'a> Connection<'a> {
     fn ensure_model_provider_names(&self) {
         let listed = self
             .chat
+            .state
             .setting(&self.config, Kind::Connection, "model_providers")
             .ok()
             .and_then(|setting| setting.value.as_array().map(|items| !items.is_empty()));
@@ -783,7 +784,7 @@ impl<'a> Connection<'a> {
         } else {
             finalized?;
         }
-        let template = self.chat.context_template(&self.config)?;
+        let template = self.chat.state.context_template(&self.config)?;
         let rules = Rules::of(&self.chat.state, &self.config)?;
         let content = match rules::target(message.role).filter(|_| !rules.is_empty()) {
             Some(said) => {

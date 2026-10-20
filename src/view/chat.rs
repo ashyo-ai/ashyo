@@ -128,7 +128,7 @@ impl ChatView {
         ChatView {
             name: chat.name.clone(),
             temporary,
-            can_continue: chat.protocol(config).is_some_and(|protocol| protocol.continues_message()),
+            can_continue: chat.state.protocol(config).is_some_and(|protocol| protocol.continues_message()),
             turns: path.map(|(index, turn)| TurnView::new(turn, above + index)).collect(),
             above,
             loading: loading(chat),

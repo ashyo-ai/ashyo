@@ -3,13 +3,9 @@
 use std::fs;
 use std::sync::Arc;
 
-use ashyo::chat::{
-    Bundle, Message, Meta, ModelReply, ParticipantSelection, Participants, Prompt, Role, SamplerSelection, Samplers,
-    Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
-};
-use ashyo::config::LoreSettings;
+use ashyo::chat::{Bundle, Message, Meta, ModelReply, Role, State, Store, Timestamp, Timing, Turn};
+use ashyo::config::Kind;
 use ashyo::runtime::Paths;
-use serde_json::Map;
 use uuid::Uuid;
 
 pub fn uuid(name: &str) -> Uuid {
@@ -90,32 +86,14 @@ pub fn user_turn(name: &str, messages: &[&str]) -> Turn {
     turn(name, messages.iter().map(|name| user(name)).collect(), 0)
 }
 
-pub fn selection() -> Selection {
-    Selection { preset: None, overrides: Map::new() }
-}
-
-pub fn sampler_selection() -> SamplerSelection {
-    SamplerSelection { preset: None, overrides: Map::new() }
-}
-
-pub fn participant(name: &str) -> ParticipantSelection {
-    ParticipantSelection { preset: name.to_owned(), overrides: Map::new() }
-}
-
 pub fn participants_state(persona: &str, character: &str) -> State {
-    State {
-        connection: selection(),
-        samplers: Samplers { chat_completions: sampler_selection(), text_completions: sampler_selection() },
-        prompt: Prompt {
-            system_prompt: selection(),
-            context_template: TemplateSelection { preset: None },
-            instruct_template: TemplateSelection { preset: None },
-        },
-        participants: Participants { persona: participant(persona), character: participant(character) },
-        lore: LoreSettings::default(),
-        leaf: None,
-        tree_view: TreeViewKind::All,
+    let mut state = State::default();
+    for kind in [Kind::SystemPrompt, Kind::ContextTemplate, Kind::InstructTemplate] {
+        state.select(kind, None);
     }
+    state.select(Kind::Persona, Some(persona.to_owned()));
+    state.select(Kind::Character, Some(character.to_owned()));
+    state
 }
 
 pub fn bundle(id: &str, persona: &str, character: &str, mut turns: Vec<Turn>) -> Bundle {

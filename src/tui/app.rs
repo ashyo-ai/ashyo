@@ -961,7 +961,7 @@ impl App {
                         .find(|preset| preset.name == *name)
                         .map(|preset| preset.provider),
                     _ => match self.subject()? {
-                        Some(id) => runtime.with_chat(&id, |chat| chat.provider(&config))?,
+                        Some(id) => runtime.with_chat(&id, |chat| chat.state.provider(&config))?,
                         None => config.defaults.provider(&config),
                     },
                 }

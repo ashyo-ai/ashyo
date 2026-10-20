@@ -23,6 +23,7 @@ use super::{
     Bundle, Error, Hash, Message, Meta, ModelReply, Result, Role, SWIPE_LIMIT, State, Stretch, Text, Timestamp, Timing,
     Turn, parse_state, state_to_string, token_count,
 };
+use crate::config::Kind;
 
 const SCHEMA: &str = "
 CREATE TABLE chat (
@@ -811,8 +812,8 @@ impl Store {
             if !change(&mut state) {
                 return Ok(None);
             }
-            meta.persona.clone_from(&state.participants.persona.preset);
-            meta.character.clone_from(&state.participants.character.preset);
+            meta.persona = state.selection(Kind::Persona).unwrap_or_default().to_owned();
+            meta.character = state.selection(Kind::Character).unwrap_or_default().to_owned();
             update_chat(tx, &meta, &state)?;
             Ok(Some(meta))
         }))

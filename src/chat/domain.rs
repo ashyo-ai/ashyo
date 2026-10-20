@@ -9,11 +9,8 @@ use uuid::Uuid;
 use super::load::{Tally, Unloaded};
 use super::place::{Branch, Grown, Joins, Key, Links, Placed, Placement, Remembered};
 use super::walk::{self, Join, Walker};
-use super::{
-    Error, Hash, LoreSettings, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers,
-    Selection, Spot, State, Stretch, TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
-};
-use crate::config::{Config, Protocol, RegexTarget, builtin};
+use super::{Error, Hash, Message, Result, Spot, State, Stretch, Timestamp, TreeViewKind, Turn, Unsaved};
+use crate::config::{Config, Protocol, RegexTarget};
 use crate::context::{ContextMarker, Snapshot};
 use crate::prompt::apply_context_formatting;
 use crate::rules::{self, Rules, chat_macros};
@@ -105,43 +102,6 @@ pub(crate) fn chat_name(name: &str) -> Result<String> {
     Ok(name)
 }
 
-fn selection() -> Selection {
-    Selection { preset: None, overrides: Default::default() }
-}
-
-fn sampler_selection() -> SamplerSelection {
-    SamplerSelection { preset: None, overrides: Default::default() }
-}
-
-fn template_selection(name: &str) -> TemplateSelection {
-    TemplateSelection { preset: Some(name.to_owned()) }
-}
-
-fn participant_selection(name: &str) -> ParticipantSelection {
-    ParticipantSelection { preset: name.to_owned(), overrides: Default::default() }
-}
-
-impl Default for State {
-    fn default() -> State {
-        State {
-            connection: selection(),
-            samplers: Samplers { chat_completions: sampler_selection(), text_completions: sampler_selection() },
-            prompt: Prompt {
-                system_prompt: Selection { preset: Some(builtin::DEFAULT_SYSTEM_PROMPT.to_owned()), ..selection() },
-                context_template: template_selection(builtin::DEFAULT_CONTEXT_TEMPLATE),
-                instruct_template: template_selection(builtin::DEFAULT_INSTRUCT_TEMPLATE),
-            },
-            participants: Participants {
-                persona: participant_selection(builtin::DEFAULT_PERSONA),
-                character: participant_selection(builtin::DEFAULT_CHARACTER),
-            },
-            lore: LoreSettings::default(),
-            leaf: None,
-            tree_view: TreeViewKind::All,
-        }
-    }
-}
-
 impl Chat {
     pub fn new(name: Option<String>) -> Chat {
         Chat {
@@ -201,7 +161,7 @@ impl Chat {
     }
 
     pub fn check_continuable(&self, config: &Config, turn: &Turn, message: &Message) -> Result<()> {
-        if !self.protocol(config).is_some_and(Protocol::continues_message) {
+        if !self.state.protocol(config).is_some_and(Protocol::continues_message) {
             return Err(Error::ContinueNeedsTextCompletions);
         }
         if self.tail_turn().is_none_or(|tail| tail.id != turn.id) {
@@ -1176,8 +1136,11 @@ impl Chat {
 
     pub fn edit_message(&mut self, config: &Config, turn: Uuid, id: Uuid, content: &str) -> Result<()> {
         let target = rules::target(self.turn_message(turn, id)?.role);
-        let content =
-            apply_context_formatting(self.context_template(config)?, &self.edited(config, content, target)?, false);
+        let content = apply_context_formatting(
+            self.state.context_template(config)?,
+            &self.edited(config, content, target)?,
+            false,
+        );
         self.change_message(turn, id, |message| message.edit(content))
     }
 
