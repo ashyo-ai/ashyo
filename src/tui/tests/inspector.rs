@@ -17,7 +17,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
         add_user_turn(&app, &id, "Go on.");
         let tail = add_model_turn(&app, &id, "It was late.", "");
         open_chat(&mut app, &id);
-        connect(&mut app, &id);
+        connect(&mut app);
         let model = settings_patch!(connection_overrides: Map::from_iter([("model".to_owned(), json!("tiny"))]));
         app.runtime.update_chat_settings(&id, &model).unwrap();
         app.refresh();

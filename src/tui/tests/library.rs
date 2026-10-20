@@ -70,7 +70,7 @@ fn the_item_row_chooses_the_item_shown_in_place() {
 #[test]
 fn a_connection_preset_s_model_provider_and_account_rows_list_in_place() {
     let (mut app, _events) = start();
-    app.list_models = loopback_models(serve(200, MODELS.to_owned()));
+    app.list_models = listing(models());
     app.list_model_providers = Arc::new(|_, _| Ok(listed_providers()));
     stage_stub_account(&app.runtime);
     app.runtime.add_account(openrouter::KEY, "Work").unwrap();

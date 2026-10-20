@@ -852,7 +852,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     assert_eq!(offered(&mut app), ["Disable", "Delete", "Move down", "Copy", "Edit"]);
     mark(&mut app, 1);
     assert_eq!(offered(&mut app), ["Disable", "Delete", "Move up", "Move down", "Copy", "Edit"]);
-    connect(&mut app, &id);
+    connect(&mut app);
     mark(&mut app, 2);
     assert_eq!(offered(&mut app).last().map(String::as_str), Some("Continue"), "a connection that continues a message");
     mark(&mut app, 0);
@@ -1235,9 +1235,14 @@ fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
 #[test]
 fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
     let (mut app, _events) = start();
-    let held = serve_gated(koboldcpp_backend);
+    let gate = Gate::default();
+    let held = gate.clone();
+    let requests = routes().route(KOBOLDCPP, move |path, body| match path {
+        "/api/extra/abort" => http::Answer::Held(Vec::new(), held.clone()),
+        _ => koboldcpp_backend(path, body).into(),
+    });
     let id = new_chat(&mut app);
-    on_koboldcpp(&mut app, held.port);
+    connect(&mut app);
     let request =
         Request::new(&Backend::default(), "Stub", "http://127.0.0.1:1", Vec::new(), String::new(), |_| String::new());
     let request = Some(Arc::new(request));
@@ -1245,11 +1250,11 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
     set_live(&mut app, Generate::Send("Hi".to_owned()));
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Esc]);
-    while held.arrived() != "/api/extra/abort" {}
+    while requests.recv().unwrap().path != "/api/extra/abort" {}
     assert_eq!(take_report(&mut app), None, "the stop was taken");
     press(&mut app, &[KeyCode::Up]);
     draw(&mut app, 80, 24);
-    held.release();
+    gate.open();
 }
 
 #[test]

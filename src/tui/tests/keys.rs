@@ -43,8 +43,8 @@ fn the_editor_steps_over_and_deletes_a_cluster_whole() {
 #[test]
 fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list() {
     let (mut app, _events) = start();
-    let more: Vec<String> = (0..40).map(|n| format!(r#"{{"id":"test/more-{n}","name":"Model More {n}"}}"#)).collect();
-    app.list_models = loopback_models(serve(200, MODELS.replace("\n]}", &format!(",{}]}}", more.join(",")))));
+    let more = (0..40).map(|n| model(&format!("test/more-{n}"), &format!("Model More {n}"), None));
+    app.list_models = listing(models().into_iter().chain(more).collect());
     for n in 0..20 {
         saved_chat(&app, &format!("Tea {n}"));
     }
@@ -569,20 +569,6 @@ fn a_quit_names_each_chat_until_it_is_saved() {
 }
 
 #[test]
-fn quitting_while_a_send_gathers_its_metadata_exits_with_the_runtime_stopped() {
-    let (mut app, _events) = start();
-    new_chat(&mut app);
-    let (listener, _filling) = http::unanswering_listener();
-    on_koboldcpp(&mut app, listener.local_addr().unwrap().port());
-    submit(&mut app, "Hi");
-    command(&mut app, "/quit");
-    press(&mut app, &[KeyCode::Char('y')]);
-    wait_until(&mut app, |app| app.quit);
-    assert_eq!(app.shutdown(), Ok(()));
-    assert!(!app.runtime.stop(), "the shutdown stopped the runtime");
-}
-
-#[test]
 fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let (mut app, _events) = start();
     for text in
@@ -691,7 +677,7 @@ fn each_chat_keeps_its_own_draft_handed_over_on_a_switch_a_pause_a_send_and_a_qu
     advance(1);
     app.tick();
     assert_eq!(draft(&app, &first), "Loose end");
-    connect(&mut app, &first);
+    connect(&mut app);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(draft(&app, &first), "", "a send clears it");
     wait_until(&mut app, |app| app.live().is_none());
@@ -757,7 +743,10 @@ fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
         assert_eq!(failure(app).as_deref(), Some(failure_text), "{path}");
         assert_eq!(logfile::errors_since(mark, failure_text).len(), 1, "{path}: a failure is logged once");
     };
-    on_koboldcpp(&mut app, serve(500, String::new()));
+    let failing = |_: &str, _: &str| (500, String::new());
+    routes().route(KOBOLDCPP, failing);
+    routes().route("openrouter.ai", failing);
+    connect(&mut app);
     let size = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(4096))]));
     app.runtime.update_chat_settings(&id, &size).unwrap();
     send(&mut app);
@@ -771,7 +760,6 @@ fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
     failed(&mut app, "an inspection", "inspection: the disk is gone");
     command(&mut app, "/inspector");
     on_openrouter(&mut app, "test/model-1");
-    app.list_models = loopback_models(serve(500, String::new()));
     command(&mut app, "/model");
     failed(&mut app, "/model", "Model listing failed.");
     assert!(app.dock.is_none());

@@ -32,7 +32,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::app::{
-    Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Listing, Live, Report, Selection, Transcript,
+    Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Live, Report, Selection, Transcript,
 };
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Act, Board, CANCEL_LOGIN, Content, DELETE_ENTRY, LOG_IN_BROWSER, LOG_IN_DEVICE,
@@ -65,11 +65,11 @@ use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
 use super::theme::{P, palette};
 use super::tree::Tree;
-use crate::support::http::{self, Gate, Held, serve_gated};
+use crate::support::http::{self, Gate, Routes};
 use crate::support::logs as logfile;
-use crate::support::staging::{self, STUB_ACCOUNT, loopback_openrouter_config, sql, stage_stub_account, wait_for};
+use crate::support::scratch;
+use crate::support::staging::{self, STUB_ACCOUNT, sql, stage_stub_account, wait_for};
 use crate::support::transcript::{model_message, tail_turn_id};
-use crate::support::{port, scratch};
 
 fn config() -> Value {
     json!({
@@ -100,6 +100,14 @@ fn fresh_root() -> PathBuf {
     })
 }
 
+thread_local! {
+    static ROUTES: Routes = Routes::default();
+}
+
+fn routes() -> Routes {
+    ROUTES.with(Routes::clone)
+}
+
 fn root() -> PathBuf {
     ROOTS.with(|roots| roots.borrow().last().cloned().expect("a runtime was started"))
 }
@@ -121,7 +129,7 @@ fn prepared(config: impl Into<Option<Value>>) -> Runtime {
     if let Some(config) = config.into() {
         scratch::write_json(&paths.config_file, &config);
     }
-    scratch::prepare(paths)
+    scratch::prepare_on(paths, &routes())
 }
 
 fn launch() -> (App, mpsc::Sender<StreamEvent>) {
@@ -828,13 +836,12 @@ fn act(app: &mut App, label: &str) {
     press(app, &[KeyCode::Enter]);
 }
 
-fn connect(app: &mut App, id: &str) {
-    let port = port::closed_port();
-    let patch = settings_patch!(
-        connection_preset: Patch::Set("Local".to_owned()),
-        connection_overrides: Map::from_iter([("port".to_owned(), json!(port))]),
-    );
-    app.runtime.update_chat_settings(id, &patch).unwrap();
+const KOBOLDCPP: &str = "127.0.0.1:5001";
+
+fn connect(app: &mut App) {
+    let id = shown_chat(app).id.clone();
+    let patch = settings_patch!(connection_preset: Patch::Set("Local".to_owned()));
+    app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
 }
 
@@ -1085,11 +1092,7 @@ fn dock_values(app: &mut App) -> Vec<String> {
     dock.rows.iter().map(|row| row.value.clone()).collect()
 }
 
-fn serve(status: u16, body: String) -> u16 {
-    http::serve(move |_, _| (status, body.clone())).0
-}
-
-fn koboldcpp_backend(path: &str) -> (u16, String) {
+fn koboldcpp_backend(path: &str, _: &str) -> (u16, String) {
     if path.ends_with("true_max_context_length") {
         (200, r#"{"value":13312}"#.to_owned())
     } else {
@@ -1097,45 +1100,38 @@ fn koboldcpp_backend(path: &str) -> (u16, String) {
     }
 }
 
-fn on_koboldcpp(app: &mut App, port: u16) {
-    let id = shown_chat(app).id.clone();
-    let connection = json!({"address": "127.0.0.1", "port": port});
-    let patch = settings_patch!(
-        connection_preset: Patch::Set("Local".to_owned()),
-        connection_overrides: connection.as_object().unwrap().clone(),
-    );
-    app.runtime.update_chat_settings(&id, &patch).unwrap();
-    app.refresh();
+fn listing(models: Vec<ashyo::provider::Model>) -> ListModels {
+    Arc::new(move |_, _| Ok(models.clone()))
 }
 
-fn loopback_models(port: u16) -> ListModels {
-    Arc::new(move |runtime, listing| {
-        let config = loopback_openrouter_config(runtime, port);
-        let chat = match listing {
-            Listing::Chat(id) => runtime.with_chat(id, |chat| chat.clone())?,
-            Listing::Defaults => {
-                let mut chat = ashyo::chat::Chat::new(None);
-                chat.state = config.defaults.clone();
-                chat
-            }
-            Listing::Preset(name) => {
-                let mut chat = ashyo::chat::Chat::new(None);
-                let patch = settings_patch!(connection_preset: Patch::Set(name.clone()));
-                chat.update_settings(&mut config.clone(), &patch)?;
-                chat
-            }
-        };
-        ashyo::runtime::Connection::new(runtime, &chat, &config)?.list_models()
+fn held_listing(gate: &Gate) -> ListModels {
+    let gate = gate.clone();
+    Arc::new(move |_, _| {
+        gate.wait();
+        Ok(models())
+    })
+}
+
+fn failed_listing() -> ListModels {
+    Arc::new(|_, _| {
+        let message = "Model listing failed.".to_owned();
+        Err(ashyo::transport::Error::RequestFailed { message, status: 500, body: String::new() }.into())
     })
 }
 
 const SETTINGS: &str = concat!("Settings — ", env!("ASHYO_VERSION"));
 
-const MODELS: &str = r#"{"data":[
-    {"id":"test/model-1","name":"Model One","context_length":1000000,"top_provider":{"context_length":262144}},
-    {"id":"openrouter/auto","name":"Auto Router"},
-    {"id":"test/model-3","name":"Model Three","context_length":8192}
-]}"#;
+fn model(id: &str, name: &str, context_length: Option<i64>) -> ashyo::provider::Model {
+    ashyo::provider::Model { id: id.to_owned(), name: name.to_owned(), context_length }
+}
+
+fn models() -> Vec<ashyo::provider::Model> {
+    vec![
+        model("test/model-1", "Model One", Some(262_144)),
+        model("openrouter/auto", "Auto Router", None),
+        model("test/model-3", "Model Three", Some(8192)),
+    ]
+}
 
 fn chmod_auth(mode: u32) {
     use std::os::unix::fs::PermissionsExt;
@@ -1341,16 +1337,10 @@ fn base_of(buffer: &Buffer) -> Color {
     buffer[(0, 0)].bg
 }
 
-fn on_codex(app: &mut App, issuer: u16) {
+const ISSUER: &str = "auth.openai.com";
+
+fn on_codex(app: &mut App) {
     let runtime = Arc::clone(&app.runtime);
-    let mut provider = runtime.config().provider(codex::KEY).clone();
-    for endpoint in &mut provider.endpoints {
-        if endpoint.host.is_some() {
-            endpoint.host = Some(format!("127.0.0.1:{issuer}"));
-        }
-    }
-    provider.ssl = false;
-    runtime.set_provider(provider);
     runtime.add_account(codex::KEY, "Work").unwrap();
     let id = shown_chat(app).id.clone();
     let patch = settings_patch!(connection_provider: Patch::Set(codex::KEY));
@@ -1366,8 +1356,8 @@ fn stage_codex_login(runtime: &Runtime) {
     runtime.set_credential(codex::KEY, "Work", entry).unwrap();
 }
 
-fn device_issuer() -> Held {
-    serve_gated(|path| match path {
+fn device_issuer() -> mpsc::Receiver<http::Request> {
+    routes().route(ISSUER, |path, _| match path {
         "/api/accounts/deviceauth/usercode" => {
             (200, json!({"device_auth_id": "device-1", "user_code": "ABCD-1234", "interval": 1}).to_string())
         }

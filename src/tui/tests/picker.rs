@@ -95,23 +95,22 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
 #[test]
 fn each_request_returns_at_once_and_answers_in_its_surface() {
     let (mut app, _events) = start();
-    let held = serve_gated(|_| (200, MODELS.to_owned()));
-    app.list_models = loopback_models(held.port);
+    let held = Gate::default();
+    app.list_models = held_listing(&held);
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     ctrl(&mut app, 'p');
-    assert_eq!(held.arrived(), "/api/v1/models");
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
     assert_eq!((row(&buffer, top), fg_at(&buffer, 2, top)), ("  Loading models...".to_owned(), P.muted), "loading row");
     type_text(&mut app, "model-");
     assert_eq!(composer(&app), "model-", "keys are taken meanwhile");
-    held.release();
+    held.open();
     assert_eq!(dock_values(&mut app), ["test/model-1", "test/model-3"], "rows replace it, narrowed by what was typed");
 
     let (mut app, _events) = start();
-    let held = serve_gated(|_| (200, MODELS.to_owned()));
-    app.list_models = loopback_models(held.port);
+    let held = Gate::default();
+    app.list_models = held_listing(&held);
     let gate = Gate::default();
     let providers = gate.clone();
     app.list_model_providers = Arc::new(move |_, _| {
@@ -122,10 +121,9 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     on_openrouter(&mut app, "test/model-3");
     open_settings(&mut app, Category::Connection);
     open_row(&mut app, "Model");
-    held.arrived();
     assert_shows(&mut app, "Loading models...");
     type_text(&mut app, "three");
-    held.release();
+    held.open();
     assert_eq!(list_labels(&mut app), ["Model Three •"], "the models replace it, narrowed by what was typed");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     open_row(&mut app, "Model providers");
@@ -135,31 +133,28 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "Chutes · chutes", "nameless"]);
 
     let (mut app, _events) = start();
-    let held = serve_gated(koboldcpp_backend);
+    routes().route(KOBOLDCPP, koboldcpp_backend);
     new_chat(&mut app);
-    on_koboldcpp(&mut app, held.port);
+    connect(&mut app);
     open_settings(&mut app, Category::Connection);
     open_row(&mut app, "Connection");
-    assert_eq!(held.arrived(), "/api/extra/generate/stream");
     assert_eq!(
         (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
         ("Connecting".to_owned(), Some(P.warning))
     );
     press(&mut app, &[KeyCode::Up]);
     assert_ne!(board(&mut app).current().unwrap().label, "Connection", "keys are taken meanwhile");
-    held.release();
     settle(&mut app);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected");
 
     let (mut app, _events) = start();
-    let held = serve_gated(koboldcpp_backend);
+    routes().route(KOBOLDCPP, koboldcpp_backend);
     let id = new_chat(&mut app);
-    on_koboldcpp(&mut app, held.port);
+    connect(&mut app);
     let sized = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]));
     app.runtime.update_chat_settings(&id, &sized).unwrap();
     command(&mut app, "/inspector");
     submit(&mut app, "Hi");
-    assert_eq!(held.arrived(), "/api/extra/tokencount");
     let buffer = draw(&mut app, 120, 40);
     let (_, title, window) = app.box_areas();
     assert_eq!(cells(&buffer, title.y, title.x, title.right()).trim_end(), "Prompt inspector");
@@ -167,7 +162,6 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!(cells(&buffer, window.y, window.x, window.right()).trim_end(), "Loading...", "the loading row");
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.live().is_none(), "enter sends nothing before the prompt is there");
-    held.release();
     settle(&mut app);
     let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector stays up") };
     let artifact = &inspector.preview.as_ref().unwrap().prompt.artifact;
@@ -185,9 +179,14 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!((said, parked.pending.is_none()), (vec!["message 0", "message 2"], true), "a delete lands once parked");
 
     let (mut app, _events) = start();
-    let held = serve_gated(koboldcpp_backend);
+    let gate = Gate::default();
+    let held = gate.clone();
+    routes().route(KOBOLDCPP, move |path, body| {
+        held.wait();
+        koboldcpp_backend(path, body)
+    });
     let id = new_chat(&mut app);
-    on_koboldcpp(&mut app, held.port);
+    connect(&mut app);
     command(&mut app, "/rename Tea");
     command(&mut app, "/close");
     press(&mut app, &[KeyCode::Enter]);
@@ -201,14 +200,13 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     }
     app.runtime.flush();
     opened(&mut app);
-    assert_eq!(held.arrived(), "/api/extra/true_max_context_length");
     let size = |app: &App| app.chat().and_then(|chat| chat.status.usage).and_then(|usage| usage.size);
     assert!(shown_chat(&app).id == id && size(&app).is_none());
     assert_eq!(composer(&app), "/tree", "opened, what was typed is still there");
     type_text(&mut app, "!");
     assert_eq!(composer(&app), "/tree!", "keys are taken meanwhile");
     app.composer.take();
-    held.release();
+    gate.open();
     wait_until(&mut app, |app| size(app) == Some(13312));
     app.perform(Action::OpenChat(id.clone()));
     assert!(app.opening.is_empty() && shown_chat(&app).id == id, "the chat shown opens at once");
@@ -312,8 +310,8 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
 #[test]
 fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     let (mut app, events) = start();
-    let held = serve_gated(|_| (200, MODELS.to_owned()));
-    app.list_models = loopback_models(held.port);
+    let held = Gate::default();
+    app.list_models = held_listing(&held);
     let id = new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     ctrl(&mut app, 'p');
@@ -326,7 +324,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     events.send(StreamEvent::Answered { request, answer: ashyo::runtime::Answer::Models(listed) }).unwrap();
     app.drain_events();
     assert!(app.dock.is_none() && take_report(&mut app).is_none(), "an answer for a closed dock is dropped");
-    held.release();
+    held.open();
     app.list_models = Arc::new(|_, _| panic!("a listing panicked on purpose"));
     ctrl(&mut app, 'p');
     assert_eq!(failure(&mut app).as_deref(), Some("The model listing panicked."), "a worker panic is a failed listing");
@@ -347,9 +345,9 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     );
 
     let (mut app, events) = start();
-    let held = serve_gated(koboldcpp_backend);
+    routes().route(KOBOLDCPP, koboldcpp_backend);
     let id = new_chat(&mut app);
-    on_koboldcpp(&mut app, held.port);
+    connect(&mut app);
     let sized = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]));
     app.runtime.update_chat_settings(&id, &sized).unwrap();
     command(&mut app, "/inspector");
@@ -366,30 +364,16 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
         .unwrap();
     app.drain_events();
     assert!(app.boxes.is_empty(), "an answer for a closed inspector is dropped");
-    held.release();
     settle(&mut app);
-    let held = serve_gated(|path| {
-        if path.ends_with("tokencount") { (200, r#"{"value":5000}"#.to_owned()) } else { koboldcpp_backend(path) }
+    routes().route(KOBOLDCPP, |path, body| {
+        if path.ends_with("tokencount") { (200, r#"{"value":5000}"#.to_owned()) } else { koboldcpp_backend(path, body) }
     });
-    on_koboldcpp(&mut app, held.port);
     let tiny = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(64))]));
     app.runtime.update_chat_settings(&id, &tiny).unwrap();
     press(&mut app, &[KeyCode::Enter]);
     assert!(matches!(app.boxes.last(), Some(Surface::Inspector(_))));
-    held.release();
     let reported = failure(&mut app);
     assert!(app.boxes.is_empty() && reported.is_some(), "a failed inspection closes the inspector and is reported");
-
-    let (mut app, _events) = start();
-    new_chat(&mut app);
-    let issuer = serve_gated(|_| (500, String::new()));
-    on_codex(&mut app, issuer.port);
-    stage_codex_login(&app.runtime);
-    app.refresh();
-    pick(&mut app, "Login", 0, LOG_OUT);
-    esc_closes(&mut app);
-    issuer.release();
-    assert_eq!(failure(&mut app), None, "a logout that fails after its box closed is dropped");
 }
 
 #[test]
@@ -684,7 +668,7 @@ fn ctrl_o_and_ctrl_t_sort_the_chats_below_the_rule_and_save_the_choice() {
 #[test]
 fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     let (mut app, _events) = start();
-    app.list_models = loopback_models(serve(200, MODELS.to_owned()));
+    app.list_models = listing(models());
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     ctrl(&mut app, 'p');

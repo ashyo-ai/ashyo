@@ -549,7 +549,7 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
     let (mut app, _events) = start();
     let answering = Arc::new(AtomicBool::new(false));
     let switch = Arc::clone(&answering);
-    let (port, _) = http::serve(move |path, _| {
+    routes().route(KOBOLDCPP, move |path, _| {
         if path.ends_with("true_max_context_length") {
             if switch.load(SeqCst) { (200, r#"{"value":13312}"#.to_owned()) } else { (500, String::new()) }
         } else {
@@ -557,7 +557,7 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
         }
     });
     new_chat(&mut app);
-    on_koboldcpp(&mut app, port);
+    connect(&mut app);
     app.perform(Action::Set(Target::Connection("context_size_auto_update"), json!(false)));
     app.runtime.wait_idle();
     answering.store(true, SeqCst);
@@ -583,7 +583,7 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
 #[test]
 fn the_model_and_model_provider_rows_list_in_place() {
     let (mut app, _events) = start();
-    app.list_models = loopback_models(serve(200, MODELS.to_owned()));
+    app.list_models = listing(models());
     app.list_model_providers = Arc::new(|_, _| Ok(listed_providers()));
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
@@ -621,7 +621,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     assert!(picker_box(&mut app).1[0].contains("│  Model One"), "and the search row goes");
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app));
-    app.list_models = loopback_models(serve(500, String::new()));
+    app.list_models = failed_listing();
     press(&mut app, &[KeyCode::Enter]);
     assert_refused(&mut app, "a failed listing is reported");
     assert!(on_rows(&mut app));
@@ -654,12 +654,10 @@ fn the_model_and_model_provider_rows_list_in_place() {
 #[test]
 fn a_compatible_model_picker_takes_a_typed_id_and_notes_a_failed_listing() {
     let (mut app, _events) = start();
-    let models = r#"{"data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner","context_length":65536}]}"#;
-    let base_url = |port: u16| format!("http://127.0.0.1:{port}/v1");
+    let (chat, reasoner) = ("deepseek-chat", "deepseek-reasoner");
+    app.list_models = listing(vec![model(chat, chat, None), model(reasoner, reasoner, Some(65536))]);
     let id = new_chat(&mut app);
-    let connection = json!({"base_url": base_url(serve(200, models.to_owned()))}).as_object().unwrap().clone();
-    let patch =
-        settings_patch!(connection_provider: Patch::Set(openai_compatible::KEY), connection_overrides: connection);
+    let patch = settings_patch!(connection_provider: Patch::Set(openai_compatible::KEY));
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
     open_settings(&mut app, Category::Connection);
@@ -671,7 +669,7 @@ fn a_compatible_model_picker_takes_a_typed_id_and_notes_a_failed_listing() {
     assert_eq!(list_labels(&mut app), ["Use deepseek-chat-v2"]);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Model", 0).0, "deepseek-chat-v2");
-    set_field(&mut app, "Base URL", 0, &base_url(serve(500, String::new())));
+    app.list_models = failed_listing();
     open_row(&mut app, "Model");
     type_text(&mut app, "local");
     assert_eq!(list_labels(&mut app), ["Use local"], "the picker opens on a failed listing");
@@ -683,12 +681,11 @@ fn a_compatible_model_picker_takes_a_typed_id_and_notes_a_failed_listing() {
 #[test]
 fn a_loaded_model_row_heads_both_model_lists_and_empties_the_model() {
     let (mut app, _events) = start();
-    let port = serve(200, r#"{"data":[{"id":"first.gguf"}]}"#.to_owned());
+    app.list_models = listing(vec![model("", "Loaded model", None), model("first.gguf", "first.gguf", None)]);
     let id = new_chat(&mut app);
-    let connection = json!({"address": "127.0.0.1", "port": port, "model": "first.gguf"});
     let patch = settings_patch!(
         connection_provider: Patch::Set(llamacpp::KEY),
-        connection_overrides: connection.as_object().unwrap().clone(),
+        connection_overrides: Map::from_iter([("model".to_owned(), json!("first.gguf"))]),
     );
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
@@ -849,10 +846,9 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
     let id = new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "no endpoint");
-    let port = port::closed_port();
-    on_koboldcpp(&mut app, port);
+    connect(&mut app);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "never contacted");
-    let label = format!("127.0.0.1:{port}");
+    let label = KOBOLDCPP.to_owned();
     let _ = app.runtime.test_chat_connection(&id);
     let ticks_to = |app: &mut App, read: &str, why: &str| {
         wait_for(
@@ -890,31 +886,30 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
 
 #[test]
 fn the_verdict_waits_out_a_probe_and_yields_only_to_a_settled_change() {
-    let (mut app, _events) = start();
-    new_chat(&mut app);
-    on_koboldcpp(&mut app, port::closed_port());
-    open_settings(&mut app, Category::Connection);
-    let label = settings(&mut app).endpoint.clone().expect("an endpoint");
+    let mut board = Board::settings(&prepared(config()), None).unwrap();
+    let settings: &mut Settings = (&mut *board.content as &mut dyn Any).downcast_mut().unwrap();
+    let label = KOBOLDCPP.to_owned();
+    settings.endpoint = Some(label.clone());
     let report =
         |label: &str, status| EndpointReport { label: label.to_owned(), status, cause_message: None, probes: 0 };
-    let observe = |app: &mut App, endpoints: Vec<EndpointReport>| {
-        settings(app).observe(TransportStatus { endpoints });
-        settings(app).verdict.is_some()
+    let observe = |settings: &mut Settings, endpoints: Vec<EndpointReport>| {
+        settings.observe(TransportStatus { endpoints });
+        settings.verdict.is_some()
     };
     let own = |status| vec![report(&label, status)];
-    observe(&mut app, own(Status::Refused));
-    settings(&mut app).judge(Err("connection refused".to_owned()));
-    assert_eq!(settings(&mut app).judged, Some(Status::Refused), "the status is recorded beside the verdict");
-    assert!(observe(&mut app, own(Status::Probing)), "a probe leaves the verdict");
-    assert!(observe(&mut app, own(Status::Refused)), "and so does the refusal it settles back into");
+    observe(settings, own(Status::Refused));
+    settings.judge(Err("connection refused".to_owned()));
+    assert_eq!(settings.judged, Some(Status::Refused), "the status is recorded beside the verdict");
+    assert!(observe(settings, own(Status::Probing)), "a probe leaves the verdict");
+    assert!(observe(settings, own(Status::Refused)), "and so does the refusal it settles back into");
     let elsewhere = vec![report(&label, Status::Refused), report("127.0.0.1:1", Status::Connected)];
-    assert!(observe(&mut app, elsewhere), "another endpoint's change leaves it");
-    assert!(!observe(&mut app, own(Status::Connected)), "a settled change takes it");
-    observe(&mut app, own(Status::Probing));
-    settings(&mut app).judge(Err("no answer".to_owned()));
-    assert!(observe(&mut app, own(Status::Connected)), "a test judged mid-probe stands wherever the probe settles");
-    assert_eq!(settings(&mut app).judged, Some(Status::Connected), "and is judged against that from then on");
-    assert!(!observe(&mut app, own(Status::Unverified)), "until it changes");
+    assert!(observe(settings, elsewhere), "another endpoint's change leaves it");
+    assert!(!observe(settings, own(Status::Connected)), "a settled change takes it");
+    observe(settings, own(Status::Probing));
+    settings.judge(Err("no answer".to_owned()));
+    assert!(observe(settings, own(Status::Connected)), "a test judged mid-probe stands wherever the probe settles");
+    assert_eq!(settings.judged, Some(Status::Connected), "and is judged against that from then on");
+    assert!(!observe(settings, own(Status::Unverified)), "until it changes");
 }
 
 #[test]
@@ -1150,7 +1145,7 @@ fn an_account_the_provider_lacks_shows_an_inert_credential_row() {
 fn the_login_row_shows_the_login_state_and_its_choices() {
     let (mut app, _events) = start();
     new_chat(&mut app);
-    on_codex(&mut app, port::closed_port());
+    on_codex(&mut app);
     assert_eq!(
         (value_of(&mut app, "Account", 0).0, value_of(&mut app, "Login", 0).0),
         ("Work".to_owned(), "Not logged in".to_owned())
@@ -1179,23 +1174,27 @@ fn the_login_row_shows_the_login_state_and_its_choices() {
 }
 
 #[test]
-fn a_device_login_holds_its_notice_until_it_is_cancelled() {
+fn a_device_login_outlives_its_box_and_holds_its_notice_until_it_is_cancelled() {
     let (mut app, _events) = start();
     new_chat(&mut app);
     let issuer = device_issuer();
-    on_codex(&mut app, issuer.port);
+    on_codex(&mut app);
     pick(&mut app, "Login", 0, LOG_IN_DEVICE);
     assert!(on_rows(&mut app));
-    assert_eq!(issuer.arrived(), "/api/accounts/deviceauth/usercode");
+    assert_eq!(issuer.recv().unwrap().path, "/api/accounts/deviceauth/usercode");
     assert_eq!(value_of(&mut app, "Login", 0).0, "Logging in…", "the input thread waits on nothing");
     let note = |app: &mut App| with_row(app, "Login", 0, |row| row.note.clone());
     assert_eq!(note(&mut app), None);
-    issuer.release();
     wait_for_login_note(&mut app);
     let notice = "Open https://auth.openai.com/codex/device and enter code ABCD-1234";
     assert_eq!(note(&mut app).as_deref(), Some(notice));
     assert_eq!(note_row(&mut app).trim(), notice);
-    assert_eq!(issuer.arrived(), "/api/accounts/deviceauth/token");
+    assert_eq!(issuer.recv().unwrap().path, "/api/accounts/deviceauth/token");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(!app.boxes.iter().any(|surface| content::<Settings>(surface).is_some()));
+    open_settings(&mut app, Category::Connection);
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Logging in…", "the login outlives its box");
+    assert_eq!(note(&mut app).as_deref(), Some(notice), "and shows on reopening");
     pick(&mut app, "Login", 0, CANCEL_LOGIN);
     wait_for_login_end(&mut app);
     assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."));
@@ -1204,46 +1203,36 @@ fn a_device_login_holds_its_notice_until_it_is_cancelled() {
 }
 
 #[test]
-fn a_pending_login_outlives_its_box_and_shows_on_reopening() {
+fn logging_out_reads_logged_out_once_the_revoke_answers_and_a_failure_after_its_box_closed_is_dropped() {
     let (mut app, _events) = start();
     new_chat(&mut app);
-    let issuer = device_issuer();
-    issuer.release();
-    on_codex(&mut app, issuer.port);
-    pick(&mut app, "Login", 0, LOG_IN_DEVICE);
-    wait_for_login_note(&mut app);
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(!app.boxes.iter().any(|surface| content::<Settings>(surface).is_some()));
-    open_settings(&mut app, Category::Connection);
-    assert_eq!(value_of(&mut app, "Login", 0).0, "Logging in…");
-    let notice = "Open https://auth.openai.com/codex/device and enter code ABCD-1234";
-    assert_eq!(with_row(&mut app, "Login", 0, |row| row.note.clone()).as_deref(), Some(notice));
-    open_row(&mut app, "Login");
-    assert_eq!(list_labels(&mut app), [CANCEL_LOGIN], "no second login to start");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-    assert!(!app.boxes.iter().any(|surface| content::<Settings>(surface).is_some()));
-    app.runtime.cancel_request(app.login().unwrap().request);
-    wait_until(&mut app, |app| app.login().is_none());
-    assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."), "reported with no box open");
-}
-
-#[test]
-fn logging_out_reads_logged_out_once_the_revoke_answers() {
-    let (mut app, _events) = start();
-    new_chat(&mut app);
-    let issuer = serve_gated(|_| (200, "{}".to_owned()));
-    on_codex(&mut app, issuer.port);
+    let gate = Gate::default();
+    let held = gate.clone();
+    let issuer = routes().route(ISSUER, move |_, _| http::Answer::Held(vec!["{}".to_owned()], held.clone()));
+    on_codex(&mut app);
     stage_codex_login(&app.runtime);
     app.refresh();
     pick(&mut app, "Login", 0, LOG_OUT);
-    assert_eq!(issuer.arrived(), "/oauth/revoke");
+    assert_eq!(issuer.recv().unwrap().path, "/oauth/revoke");
     assert_eq!(value_of(&mut app, "Login", 0).0, "Logged in", "until it answers");
-    issuer.release();
+    gate.open();
     wait_until(&mut app, |app| {
         app.boxes.last().and_then(content::<Settings>).is_some_and(|settings| settings.logging_out.is_none())
     });
     assert_eq!(value_of(&mut app, "Login", 0).0, "Not logged in");
     assert!(failure(&mut app).is_none());
+    let gate = Gate::default();
+    let held = gate.clone();
+    routes().route(ISSUER, move |_, _| {
+        held.wait();
+        (500, String::new())
+    });
+    stage_codex_login(&app.runtime);
+    app.refresh();
+    pick(&mut app, "Login", 0, LOG_OUT);
+    esc_closes(&mut app);
+    gate.open();
+    assert_eq!(failure(&mut app), None, "a logout that fails after its box closed is dropped");
 }
 
 #[test]
@@ -1252,7 +1241,7 @@ fn a_login_and_a_logout_under_way_together_each_end_on_their_own() {
     new_chat(&mut app);
     let (release, released) = mpsc::channel::<()>();
     let released = Mutex::new(released);
-    let (port, _) = http::serve(move |path, _| match path {
+    routes().route(ISSUER, move |path, _| match path {
         "/oauth/revoke" => {
             let _ = released.lock().unwrap().recv();
             (500, String::new())
@@ -1262,7 +1251,7 @@ fn a_login_and_a_logout_under_way_together_each_end_on_their_own() {
         }
         _ => (403, String::new()),
     });
-    on_codex(&mut app, port);
+    on_codex(&mut app);
     app.runtime.add_account(codex::KEY, "Home").unwrap();
     stage_codex_login(&app.runtime);
     app.refresh();
@@ -1296,9 +1285,8 @@ fn a_login_and_a_logout_under_way_together_each_end_on_their_own() {
 fn only_one_login_is_pending_at_a_time() {
     let (mut app, _events) = start();
     new_chat(&mut app);
-    let issuer = device_issuer();
-    issuer.release();
-    on_codex(&mut app, issuer.port);
+    device_issuer();
+    on_codex(&mut app);
     app.runtime.add_account(codex::KEY, "Home").unwrap();
     stage_codex_login(&app.runtime);
     pick(&mut app, "Account", 0, "Home");
