@@ -259,7 +259,6 @@ struct Table {
     listeners: Mutex<HashMap<u16, Callback>>,
     ephemeral: AtomicU16,
     requests: AtomicU64,
-    connects: AtomicU64,
 }
 
 #[derive(Clone, Default)]
@@ -297,13 +296,8 @@ impl Routes {
         self.0.requests.load(Ordering::SeqCst)
     }
 
-    pub fn connects(&self) -> u64 {
-        self.0.connects.load(Ordering::SeqCst)
-    }
-
     fn ask(&self, request: &transport::Request, stop: &Stop) -> transport::Result<(u16, Tap)> {
         self.0.requests.fetch_add(1, Ordering::SeqCst);
-        self.0.connects.fetch_add(1, Ordering::SeqCst);
         let rest = request.url.split_once("://").map_or(request.url.as_str(), |(_, rest)| rest);
         let (host, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
         let path = if path.starts_with('/') { path.to_owned() } else { format!("/{path}") };
@@ -344,7 +338,6 @@ impl transport::Network for Routes {
     }
 
     fn probe(&self, address: &str, _: Duration) -> io::Result<()> {
-        self.0.connects.fetch_add(1, Ordering::SeqCst);
         let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
         let held = [address, host].into_iter().find_map(|key| locked(&self.0.holds).get(key).cloned());
         if let Some(gate) = held {
