@@ -473,6 +473,7 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     );
     type_text(&mut app, " x");
     assert!(picker_rows(&mut app).is_empty());
+    assert_eq!(footer(&mut app), "esc: clear");
     let rows = picker_box(&mut app).1;
     assert_eq!(rows[1], "  (nothing here says \"tea x\" — esc clears it)");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);

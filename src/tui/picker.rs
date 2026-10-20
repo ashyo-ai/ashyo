@@ -383,6 +383,7 @@ impl Pane for Picker {
     fn footer(&self) -> Footer {
         Footer::keys(match &self.mode {
             Mode::Rows if self.search.is_empty() => "enter: open, tab: actions, esc: close",
+            Mode::Rows if self.chosen().is_none() => "esc: clear",
             Mode::Rows => "enter: open, esc: clear",
             Mode::Details(_) => "esc: back",
             Mode::Popup(popup, _) => popup.keys(),
