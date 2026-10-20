@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use super::chat::Chat;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     None,
@@ -7,21 +9,31 @@ pub enum Kind {
     Values(&'static [&'static str]),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Command {
     pub name: &'static str,
     pub argument: Option<&'static str>,
     pub kind: Kind,
     pub description: &'static str,
+    pub needs_chat: bool,
+    pub held: Option<fn(&Chat) -> bool>,
 }
 
 impl Command {
     const fn bare(name: &'static str, description: &'static str) -> Command {
-        Command { name, argument: None, kind: Kind::None, description }
+        Command { name, argument: None, kind: Kind::None, description, needs_chat: false, held: None }
     }
 
     const fn text(name: &'static str, argument: &'static str, description: &'static str) -> Command {
-        Command { name, argument: Some(argument), kind: Kind::Text, description }
+        Command { name, argument: Some(argument), kind: Kind::Text, description, needs_chat: true, held: None }
+    }
+
+    const fn in_chat(self) -> Command {
+        Command { needs_chat: true, ..self }
+    }
+
+    const fn held(self, held: fn(&Chat) -> bool) -> Command {
+        Command { needs_chat: true, held: Some(held), ..self }
     }
 
     pub fn takes_argument(&self) -> bool {
@@ -54,31 +66,25 @@ pub const TEMP: &str = "temp";
 const NUMBERS: &str = "<n,n-m>";
 
 pub const COMMANDS: &[Command] = &[
-    Command {
-        name: MODEL,
-        argument: Some("[<id>]"),
-        kind: Kind::Text,
-        description: "Open the model picker, or switch straight to one model for later turns",
-    },
+    Command::text(MODEL, "[<id>]", "Open the model picker, or switch straight to one model for later turns"),
     Command::text(RENAME, "<title>", "Rename the chat"),
     Command::bare(NEW, "Start a new chat, leaving this one as it is"),
-    Command::bare(TREE, "Open the turn tree"),
+    Command::bare(TREE, "Open the turn tree").held(Chat::loading),
     Command {
-        name: CHAT,
         argument: Some("[temp]"),
         kind: Kind::Values(&[TEMP]),
-        description: "Open a chat, or start a temporary one",
+        ..Command::bare(CHAT, "Open a chat, or start a temporary one")
     },
-    Command::bare(CLOSE, "Close this chat"),
-    Command::text(DELETE, NUMBERS, "Delete messages by number or range"),
-    Command::text(DISABLE, NUMBERS, "Disable messages by number or range"),
-    Command::text(ENABLE, NUMBERS, "Enable messages by number or range"),
-    Command::text(GOTO, "<n>", "Jump to a message by number"),
-    Command::text(SEND, "<text>", "Add a user message, without generating"),
-    Command::text(SENDAS, "<text>", "Add a message as the character, without generating"),
-    Command::text(SYS, "<text>", "Add a system message, without generating"),
-    Command::text(SYSGEN, "<prompt>", "Generate a system message from a prompt"),
-    Command::bare(INSPECTOR, INSPECTOR_OFF),
+    Command::bare(CLOSE, "Close this chat").in_chat(),
+    Command::text(DELETE, NUMBERS, "Delete messages by number or range").held(Chat::busy),
+    Command::text(DISABLE, NUMBERS, "Disable messages by number or range").held(Chat::busy),
+    Command::text(ENABLE, NUMBERS, "Enable messages by number or range").held(Chat::busy),
+    Command::text(GOTO, "<n>", "Jump to a message by number").held(Chat::partial),
+    Command::text(SEND, "<text>", "Add a user message, without generating").held(Chat::busy),
+    Command::text(SENDAS, "<text>", "Add a message as the character, without generating").held(Chat::busy),
+    Command::text(SYS, "<text>", "Add a system message, without generating").held(Chat::busy),
+    Command::text(SYSGEN, "<prompt>", "Generate a system message from a prompt").held(Chat::busy),
+    Command::bare(INSPECTOR, INSPECTOR_OFF).in_chat(),
     Command::bare(SETTINGS, "Open the settings menu"),
     Command::bare(LIBRARY, "Open the library"),
     Command::bare(LOG, "Open the log viewer"),

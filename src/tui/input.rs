@@ -92,11 +92,7 @@ fn needs_chat(text: &str) -> bool {
     if !text.starts_with('/') {
         return !text.is_empty();
     }
-    let name = text.split_whitespace().next().unwrap_or_default();
-    matches!(
-        name,
-        RENAME | CLOSE | MODEL | DELETE | DISABLE | ENABLE | GOTO | INSPECTOR | TREE | SEND | SENDAS | SYS | SYSGEN
-    )
+    lookup(COMMANDS, text.split_whitespace().next().unwrap_or_default()).is_some_and(|command| command.needs_chat)
 }
 
 fn usage_hinted(name: &str) -> Failure {
@@ -750,22 +746,20 @@ impl App {
                 Some(chat) => (true, chat.temporary),
                 None => (false, false),
             };
+            let bare = lookup(COMMANDS, name).is_some_and(|command| !command.takes_argument());
             return match name {
                 _ if !open && needs_chat(&text) => self.refuse_command(Failure::refusal(NO_CHAT)),
-                TREE if argument.is_empty() => self.open_tree(),
-                TREE => self.refuse_command(usage(TREE)),
-                QUIT if text == QUIT => self.request_quit(),
-                SETTINGS if text == SETTINGS => self.command(Action::OpenSettings),
-                LIBRARY if text == LIBRARY => self.command(Action::OpenLibrary),
-                LOG if text == LOG => self.command(Action::OpenLogs),
-                QUIT | SETTINGS | LIBRARY | LOG => self.refuse_command(usage(name)),
+                _ if bare && !argument.is_empty() => self.refuse_command(usage(name)),
+                TREE => self.open_tree(),
+                QUIT => self.request_quit(),
+                SETTINGS => self.command(Action::OpenSettings),
+                LIBRARY => self.command(Action::OpenLibrary),
+                LOG => self.command(Action::OpenLogs),
                 CHAT if argument.is_empty() => self.open_picker(),
                 CHAT if argument == TEMP => self.command(Action::CreateTemporaryChat),
                 CHAT => self.refuse_command(usage("/chat [temp]")),
-                NEW if argument.is_empty() => self.command(Action::CreateChat(None)),
-                NEW => self.refuse_command(usage(NEW)),
-                CLOSE if argument.is_empty() => self.command(Action::CloseChat),
-                CLOSE => self.refuse_command(usage(CLOSE)),
+                NEW => self.command(Action::CreateChat(None)),
+                CLOSE => self.command(Action::CloseChat),
                 MODEL if argument.is_empty() => self.open_model_picker(),
                 MODEL if argument.split_whitespace().nth(1).is_some() => {
                     self.refuse_command(usage("/model <id>"));
@@ -776,12 +770,11 @@ impl App {
                 }
                 DELETE | DISABLE | ENABLE => self.by_number(name, argument),
                 GOTO => self.goto(argument),
-                INSPECTOR if argument.is_empty() => {
+                INSPECTOR => {
                     if let Some(chat) = self.chat_mut() {
                         chat.inspector = !chat.inspector;
                     }
                 }
-                INSPECTOR => self.refuse_command(usage(INSPECTOR)),
                 RENAME if !temporary => self.command(Action::RenameChat(argument.to_owned())),
                 SEND | SENDAS | SYS | SYSGEN if argument.is_empty() => self.refuse_command(usage_hinted(name)),
                 SEND => self.command(Action::AddMessage(Role::User, argument.to_owned())),
@@ -808,15 +801,8 @@ impl App {
     }
 
     fn held(&self, text: &str) -> bool {
-        let Some(chat) = self.chat() else {
-            return false;
-        };
-        match text.split_whitespace().next().unwrap_or_default() {
-            SEND | SENDAS | SYS | SYSGEN | DELETE | DISABLE | ENABLE => chat.busy(),
-            TREE => chat.loading(),
-            GOTO => chat.partial(),
-            _ => false,
-        }
+        let command = lookup(COMMANDS, text.split_whitespace().next().unwrap_or_default());
+        self.chat().zip(command.and_then(|command| command.held)).is_some_and(|(chat, held)| held(chat))
     }
 
     fn messages(&self) -> Vec<usize> {

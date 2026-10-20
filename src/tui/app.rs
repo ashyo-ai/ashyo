@@ -846,31 +846,20 @@ impl App {
                 self.output.push(super::clipboard::copy(&text));
                 self.set_notice(Some(Report::Notice("Copied.".to_owned())));
             }
-            Action::SwitchLeaf(spot) => {
+            Action::SwitchLeaf(_) | Action::RestartChat => {
                 self.close_tree();
                 let id = self.chat_id()?;
-                runtime.switch_leaf(&id, spot.as_ref())?;
+                match action {
+                    Action::SwitchLeaf(spot) => runtime.switch_leaf(&id, spot.as_ref())?,
+                    _ => runtime.restart_chat(&id)?,
+                }
                 let focused = self.focus == Focus::Transcript;
                 if let Some(session) = &mut self.shown {
                     session.reproject(&runtime, focused)?;
                 }
             }
-            Action::RestartChat => {
-                self.close_tree();
-                runtime.restart_chat(&self.chat_id()?)?;
-                let focused = self.focus == Focus::Transcript;
-                if let Some(session) = &mut self.shown {
-                    session.reproject(&runtime, focused)?;
-                }
-            }
-            Action::LabelTurn(spot, label) => {
-                let labelled = runtime.label_turn(&self.chat_id()?, &spot, &label)?;
-                self.labelled(labelled);
-            }
-            Action::ClearLabel(spot) => {
-                let labelled = runtime.clear_label(&self.chat_id()?, &spot)?;
-                self.labelled(labelled);
-            }
+            Action::LabelTurn(spot, label) => self.labelled(runtime.label_turn(&self.chat_id()?, &spot, &label)?),
+            Action::ClearLabel(spot) => self.labelled(runtime.clear_label(&self.chat_id()?, &spot)?),
             Action::SetTreeView(kind) => runtime.set_tree_view(&self.chat_id()?, kind)?,
             Action::ForkChat(spot) => {
                 self.close_tree();
@@ -1659,26 +1648,20 @@ impl App {
             }
             StreamEvent::Finished { chat_id, turn } => {
                 self.alert(&chat_id, Ending::Replied(&turn));
-                self.outcome(&chat_id, Some(turn));
-                self.finish(&chat_id);
+                self.finish(&chat_id, Some(turn));
             }
-            StreamEvent::Stopped { chat_id, turn } => {
-                self.outcome(&chat_id, Some(turn));
-                self.finish(&chat_id);
-            }
+            StreamEvent::Stopped { chat_id, turn } => self.finish(&chat_id, Some(turn)),
             StreamEvent::Discarded { chat_id, turn, stopped } => {
                 if !stopped {
                     self.alert(&chat_id, Ending::Empty);
                 }
-                self.outcome(&chat_id, turn);
-                self.finish(&chat_id);
+                self.finish(&chat_id, turn);
             }
             StreamEvent::Failed { chat_id, error } => {
                 let reason = error.to_string();
                 self.alert(&chat_id, Ending::Failed(&reason));
                 let turn = self.continued(&chat_id);
-                self.outcome(&chat_id, turn);
-                self.finish(&chat_id);
+                self.finish(&chat_id, turn);
                 self.report_on(&chat_id, Report::Failure(reason));
             }
             StreamEvent::Answered { request, answer } => self.answer(request, Ok(answer)),
@@ -1862,7 +1845,8 @@ impl App {
         }
     }
 
-    fn finish(&mut self, chat_id: &str) {
+    fn finish(&mut self, chat_id: &str, turn: Option<TurnView>) {
+        self.outcome(chat_id, turn);
         if let Some(chat) = self.open_chat_mut(chat_id) {
             chat.live = None;
             chat.bound_notes();

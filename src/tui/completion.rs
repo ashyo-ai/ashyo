@@ -53,7 +53,7 @@ pub enum Source {
     Loading(u64),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Dock {
     pub source: Source,
     pub rows: Vec<Choice<String>>,

@@ -390,6 +390,8 @@ fn a_commands_argument_hint_follows_its_name() {
         argument: Some("[<title>]"),
         kind: ArgumentKind::Text,
         description: "Rename the chat",
+        needs_chat: true,
+        held: None,
     }];
     assert_eq!(argument_hint(&table, "/rename ").as_deref(), Some("<title>"));
     assert_eq!(argument_hint(&table, "  /rename ").as_deref(), Some("<title>"));

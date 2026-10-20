@@ -441,6 +441,12 @@ impl App {
         Some((self.shown.as_mut()?, Look { width, page, focused, now, ui: &self.ui }, visible))
     }
 
+    fn laid_out(&mut self) -> Option<(&mut Session, Look<'_>, usize)> {
+        let (session, look, visible) = self.session()?;
+        session.lay_out(&look, visible);
+        Some((session, look, visible))
+    }
+
     fn find(&mut self, query: &str) {
         let Some((session, look, visible)) = self.session() else {
             return;
@@ -476,9 +482,7 @@ impl App {
     }
 
     fn jump_message(&mut self, delta: isize) {
-        if let Some((session, look, visible)) = self.session() {
-            session.lay_out(&look, visible);
-        }
+        self.laid_out();
         let from = self.step_from(delta);
         let (Some(last), Some((session, look, visible))) = (self.last_turn(), self.session()) else {
             return;
@@ -490,10 +494,9 @@ impl App {
 
     pub fn goto_message(&mut self, turn: Option<usize>) {
         self.set_focus(Focus::Transcript);
-        let Some((session, look, visible)) = self.session() else {
+        let Some((session, look, visible)) = self.laid_out() else {
             return;
         };
-        session.lay_out(&look, visible);
         session.transcript.follow = false;
         session.chat.mark = turn.or(session.chat.turns.len().checked_sub(1));
         match turn {
@@ -509,9 +512,7 @@ impl App {
     }
 
     fn select(&mut self, delta: isize) {
-        if let Some((session, look, visible)) = self.session() {
-            session.lay_out(&look, visible);
-        }
+        self.laid_out();
         let from = self.step_from(delta);
         let (Some(last), Some(chat)) = (self.last_turn(), self.chat_mut()) else {
             return;
@@ -525,9 +526,7 @@ impl App {
     }
 
     pub fn page_mark(&mut self, up: bool) {
-        if let Some((session, look, visible)) = self.session() {
-            session.lay_out(&look, visible);
-        }
+        self.laid_out();
         let visible = usize::from(self.layout.transcript);
         let (Some(last), Some(Session { chat, transcript, .. })) = (self.last_turn(), &self.shown) else {
             return;
@@ -545,9 +544,7 @@ impl App {
     }
 
     fn extend_to(&mut self, first: bool) {
-        if let Some((session, look, visible)) = self.session() {
-            session.lay_out(&look, visible);
-        }
+        self.laid_out();
         if let Some(last) = self.last_turn() {
             self.reveal(if first { 0 } else { last });
         }
@@ -597,8 +594,7 @@ impl App {
 
     fn scroll_end(&mut self, top: bool) {
         if top {
-            if let Some((session, look, visible)) = self.session() {
-                session.lay_out(&look, visible);
+            if let Some((session, look, visible)) = self.laid_out() {
                 session.place_window(0, &look, visible);
             }
         } else if let Some(view) = self.transcript_mut() {
