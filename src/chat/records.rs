@@ -4,7 +4,7 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
-use super::database::{Done, Texts, hash_bytes};
+use super::database::{Done, Texts, each_row, hash_bytes, pairs};
 use super::{Hash, hash};
 
 pub(crate) const RECORD_VERSION: u64 = 0;
@@ -100,12 +100,6 @@ fn mark_context_record_references(record: &Value, hashes: &mut HashSet<String>, 
     true
 }
 
-fn rows<T: rusqlite::types::FromSql>(connection: &Connection, sql: &str) -> Done<Vec<(i64, T)>> {
-    let mut statement = connection.prepare(sql)?;
-    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
 pub(super) fn sweep(connection: &Connection) -> Done<Swept> {
     let mut swept = Swept {
         records: connection
@@ -113,7 +107,7 @@ pub(super) fn sweep(connection: &Connection) -> Done<Swept> {
         ..Swept::default()
     };
     let (mut hashes, mut seqs, mut understood) = (HashSet::new(), HashSet::new(), true);
-    for (id, data) in rows::<String>(connection, "SELECT id, data FROM record")? {
+    for (id, data) in pairs::<String>(connection, "SELECT id, data FROM record", [])? {
         let record: Option<Value> = serde_json::from_str(&data).ok();
         match record.as_ref().and_then(|record| record.get("version")) {
             None | Some(Value::Null) => {
@@ -131,7 +125,7 @@ pub(super) fn sweep(connection: &Connection) -> Done<Swept> {
         }
     }
     if understood {
-        for (seq, entry) in rows::<String>(connection, "SELECT seq, entry FROM item")? {
+        for (seq, entry) in pairs::<String>(connection, "SELECT seq, entry FROM item", [])? {
             if !u64::try_from(seq).is_ok_and(|seq| seqs.contains(&seq)) {
                 swept.items += connection.execute("DELETE FROM item WHERE seq = ?1", [seq])?;
                 continue;
@@ -146,17 +140,16 @@ pub(super) fn sweep(connection: &Connection) -> Done<Swept> {
             }
         }
         let mut live: HashSet<i64> = HashSet::new();
-        let mut statement = connection.prepare("SELECT content, reasoning FROM message")?;
-        let mut texts = statement.query([])?;
-        while let Some(row) = texts.next()? {
+        each_row(connection, "SELECT content, reasoning FROM message", [], |row| {
             live.extend([row.get::<_, Option<i64>>(0)?, row.get(1)?].into_iter().flatten());
-        }
+            Ok(())
+        })?;
         for key in hashes.iter().filter_map(hash_bytes) {
             let sql = "SELECT id FROM text WHERE hash = ?1";
             live.extend(connection.query_row(sql, [&key[..]], |row| row.get::<_, i64>(0)).optional()?);
         }
         let mut freed = 0;
-        for (id, size) in rows::<i64>(connection, "SELECT id, size FROM text")? {
+        for (id, size) in pairs::<i64>(connection, "SELECT id, size FROM text", [])? {
             if !live.contains(&id) {
                 swept.texts += connection.execute("DELETE FROM text WHERE id = ?1", [id])?;
                 freed += size;

@@ -94,28 +94,6 @@ impl Error {
     pub fn is_refusal(&self) -> bool {
         match self {
             Error::InvalidValue { field, .. } => field.is_some(),
-            Error::UnknownItem { .. }
-            | Error::NameRequired
-            | Error::NameTaken { .. }
-            | Error::NotOverridable { .. }
-            | Error::DeleteDefault { .. }
-            | Error::RenameBuiltin { .. }
-            | Error::PngWithoutCard
-            | Error::PngCardUndecodable
-            | Error::NotCardData
-            | Error::CardNotObject
-            | Error::CardWithoutName
-            | Error::NotItemFile
-            | Error::UnknownItemKind { .. }
-            | Error::UnsupportedVersion { .. }
-            | Error::UnknownItemKey { .. }
-            | Error::MissingItemKey { .. }
-            | Error::UnknownLoreEntry { .. }
-            | Error::InvalidPattern { .. }
-            | Error::SillyTavernContextTemplate
-            | Error::SillyTavernReasoningTemplate
-            | Error::SillyTavernChatCompletionPreset
-            | Error::SillyTavernNothingImportable => true,
             Error::Io { .. }
             | Error::Parse(_)
             | Error::NoConfigDir
@@ -123,6 +101,7 @@ impl Error {
             | Error::DuplicateName { .. }
             | Error::DuplicateUid { .. }
             | Error::UnknownKey { .. } => false,
+            _ => true,
         }
     }
 
@@ -134,30 +113,7 @@ impl Error {
             | Error::DuplicateUid { path, .. }
             | Error::UnknownKey { path }
             | Error::InvalidPattern { path, .. } => Some(path),
-            Error::Io { .. }
-            | Error::Parse(_)
-            | Error::NoConfigDir
-            | Error::UnknownItem { .. }
-            | Error::NameRequired
-            | Error::NameTaken { .. }
-            | Error::NotOverridable { .. }
-            | Error::DeleteDefault { .. }
-            | Error::RenameBuiltin { .. }
-            | Error::PngWithoutCard
-            | Error::PngCardUndecodable
-            | Error::NotCardData
-            | Error::CardNotObject
-            | Error::CardWithoutName
-            | Error::NotItemFile
-            | Error::UnknownItemKind { .. }
-            | Error::UnsupportedVersion { .. }
-            | Error::UnknownItemKey { .. }
-            | Error::MissingItemKey { .. }
-            | Error::UnknownLoreEntry { .. }
-            | Error::SillyTavernContextTemplate
-            | Error::SillyTavernReasoningTemplate
-            | Error::SillyTavernChatCompletionPreset
-            | Error::SillyTavernNothingImportable => None,
+            _ => None,
         }
     }
 }

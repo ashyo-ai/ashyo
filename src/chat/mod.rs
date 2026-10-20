@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
+use strum::FromRepr;
 use uuid::Uuid;
 
 use crate::config::{Kind, LoreSettings};
@@ -138,7 +139,8 @@ impl Spot {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromRepr)]
+#[repr(u8)]
 pub enum Role {
     User,
     Assistant,

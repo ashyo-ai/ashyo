@@ -119,21 +119,6 @@ impl Error {
         match self {
             Error::Config(error) => error.is_refusal(),
             Error::Chat(error) => error.is_refusal(),
-            Error::InvalidValue { .. }
-            | Error::AlreadyRunning
-            | Error::ApiKeyRequired
-            | Error::NotLoggedIn(_)
-            | Error::NoLogin(_)
-            | Error::UnknownAccount { .. }
-            | Error::CredentialSuperseded
-            | Error::ModelPickerUnavailable(_)
-            | Error::ModelProvidersUnavailable(_)
-            | Error::NotStreaming
-            | Error::ClosingWhileStreaming
-            | Error::ChatSaving
-            | Error::ChatOpening
-            | Error::NotATranscript
-            | Error::NoFile(_) => true,
             Error::Io { .. }
             | Error::ChatNotFound
             | Error::ChatNotLoaded
@@ -144,6 +129,7 @@ impl Error {
             | Error::NotLoaded { .. }
             | Error::BranchesNotLoaded { .. }
             | Error::StillNamed { .. } => false,
+            _ => true,
         }
     }
 }

@@ -4,12 +4,14 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use log::{info, warn};
-use rusqlite::types::Value as Column;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Statement, Transaction, params, params_from_iter};
+use rusqlite::types::{FromSql, Value as Column};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Params, Row, Statement, Transaction, params, params_from_iter,
+};
 use serde_json::Value;
 use uuid::Uuid;
 use xxhash_rust::xxh3::xxh3_128;
@@ -112,32 +114,17 @@ const DICTIONARY_SIZE: usize = 112 * 1024;
 const SAMPLES: i64 = 20_000;
 const EMPTY_HASH: &str = "99aa06d3014798d86001c324468d497f";
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum Fault {
-    Sql(rusqlite::Error),
-    Io(io::Error),
-    Chat(Error),
+    #[error(transparent)]
+    Sql(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Chat(#[from] Error),
 }
 
 pub(crate) type Done<T> = std::result::Result<T, Fault>;
-
-impl From<rusqlite::Error> for Fault {
-    fn from(error: rusqlite::Error) -> Fault {
-        Fault::Sql(error)
-    }
-}
-
-impl From<io::Error> for Fault {
-    fn from(error: io::Error) -> Fault {
-        Fault::Io(error)
-    }
-}
-
-impl From<Error> for Fault {
-    fn from(error: Error) -> Fault {
-        Fault::Chat(error)
-    }
-}
 
 impl Fault {
     pub(crate) fn at(self, path: &Path) -> Error {
@@ -165,10 +152,6 @@ pub(crate) fn uuid(id: &str) -> Done<[u8; 16]> {
     }
 }
 
-fn id_text(bytes: &[u8]) -> Done<String> {
-    id(bytes).map(|uuid| uuid.to_string())
-}
-
 fn id(bytes: &[u8]) -> Done<Uuid> {
     Uuid::from_slice(bytes).map_err(|_| corrupt("an id"))
 }
@@ -177,12 +160,12 @@ fn id_column(id: Option<Uuid>) -> Column {
     id.map_or(Column::Null, |id| Column::Blob(id.as_bytes().to_vec()))
 }
 
-fn required_id(row: &rusqlite::Row, column: usize, what: &str) -> Done<Uuid> {
+fn required_id(row: &Row, column: usize, what: &str) -> Done<Uuid> {
     let bytes = row.get_ref(column)?.as_blob().map_err(|_| corrupt(what))?;
     Uuid::from_slice(bytes).map_err(|_| corrupt(what))
 }
 
-fn optional_id(row: &rusqlite::Row, column: usize) -> Done<Option<Uuid>> {
+fn optional_id(row: &Row, column: usize) -> Done<Option<Uuid>> {
     row.get_ref(column)?.as_blob_or_null().map_err(|_| corrupt("an id"))?.map(id).transpose()
 }
 
@@ -202,38 +185,61 @@ fn tokens(value: Option<i64>) -> Done<u32> {
     count(value).map(token_count)
 }
 
+pub(super) fn each_row(
+    connection: &Connection,
+    sql: &str,
+    params: impl Params,
+    mut each: impl FnMut(&Row) -> Done<()>,
+) -> Done<()> {
+    let mut statement = connection.prepare(sql)?;
+    let mut found = statement.query(params)?;
+    while let Some(row) = found.next()? {
+        each(row)?;
+    }
+    Ok(())
+}
+
+fn rows<T>(
+    connection: &Connection,
+    sql: &str,
+    params: impl Params,
+    mut read: impl FnMut(&Row) -> Done<T>,
+) -> Done<Vec<T>> {
+    let mut found = Vec::new();
+    each_row(connection, sql, params, |row| {
+        found.push(read(row)?);
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+pub(super) fn pairs<T: FromSql>(connection: &Connection, sql: &str, params: impl Params) -> Done<Vec<(i64, T)>> {
+    rows(connection, sql, params, |row| Ok((row.get(0)?, row.get(1)?)))
+}
+
+fn query_one<T>(
+    connection: &Connection,
+    sql: &str,
+    params: impl Params,
+    read: impl FnOnce(&Row) -> Done<T>,
+) -> Done<Option<T>> {
+    let mut statement = connection.prepare(sql)?;
+    let mut found = statement.query(params)?;
+    found.next()?.map(read).transpose()
+}
+
 pub fn hash(text: &str) -> Hash {
     xxh3_128(text.as_bytes()).to_be_bytes()
 }
 
-pub(crate) fn hash_bytes(hex: impl AsRef<[u8]>) -> Option<[u8; 16]> {
-    let digit = |byte: u8| match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        _ => None,
-    };
-    let bytes = hex.as_ref();
-    if bytes.len() != 32 {
-        return None;
-    }
-    let mut out = [0; 16];
-    for (index, pair) in bytes.chunks(2).enumerate() {
-        out[index] = (digit(pair[0])? << 4) | digit(pair[1])?;
-    }
-    Some(out)
+pub(crate) fn hash_bytes(hex: impl AsRef<str>) -> Option<Hash> {
+    let hex = hex.as_ref();
+    let lowercase = hex.len() == 32 && hex.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    lowercase.then(|| u128::from_str_radix(hex, 16).ok()).flatten().map(u128::to_be_bytes)
 }
 
-fn digit_pair(byte: u8) -> [u8; 2] {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    [DIGITS[usize::from(byte >> 4)], DIGITS[usize::from(byte & 15)]]
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(2 * bytes.len());
-    for &byte in bytes {
-        text.extend(digit_pair(byte).map(char::from));
-    }
-    text
+pub(crate) fn hex(hash: &Hash) -> String {
+    format!("{:032x}", u128::from_be_bytes(*hash))
 }
 
 fn hash_column(hash: &Option<Hash>) -> Column {
@@ -248,21 +254,8 @@ fn stored_hash(column: Column) -> Done<Option<Hash>> {
     }
 }
 
-fn role_number(role: Role) -> i64 {
-    match role {
-        Role::User => 0,
-        Role::Assistant => 1,
-        Role::System => 2,
-    }
-}
-
 fn role(number: i64) -> Done<Role> {
-    match number {
-        0 => Ok(Role::User),
-        1 => Ok(Role::Assistant),
-        2 => Ok(Role::System),
-        _ => Err(corrupt("a role")),
-    }
+    u8::try_from(number).ok().and_then(Role::from_repr).ok_or_else(|| corrupt("a role"))
 }
 
 fn connect(path: &Path, flags: OpenFlags) -> Done<Connection> {
@@ -439,16 +432,15 @@ impl Texts {
         let stride = ((rows + SAMPLES - 1) / SAMPLES).max(1);
         let mut decoder = Decoder::default();
         let mut samples = Vec::new();
-        let mut statement = connection.prepare("SELECT size, dictionary, data FROM text ORDER BY id")?;
-        let mut found = statement.query([])?;
         let mut index = 0;
-        while let Some(row) = found.next()? {
+        each_row(connection, "SELECT size, dictionary, data FROM text ORDER BY id", [], |row| {
             if index % stride == 0 {
                 let data: Vec<u8> = row.get(2)?;
                 samples.push(decoder.decompress(connection, row.get(1)?, row.get(0)?, &data)?);
             }
             index += 1;
-        }
+            Ok(())
+        })?;
         match zstd::dict::from_samples(&samples, DICTIONARY_SIZE) {
             Ok(dictionary) => {
                 connection
@@ -521,170 +513,138 @@ fn update_chat(connection: &Connection, meta: &Meta, state: &State) -> Done<()> 
 }
 
 fn read_chat(connection: &Connection) -> Done<(Meta, State)> {
-    let sql = format!("SELECT {CHAT_COLUMNS} FROM chat");
-    let row = connection
-        .query_row(&sql, [], |row| {
-            Ok((
-                row.get::<_, Vec<u8>>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, i64>(2)?,
-                [row.get::<_, Option<i64>>(3)?, row.get::<_, Option<i64>>(4)?],
-                [row.get::<_, i64>(5)?, row.get::<_, i64>(6)?],
-                [row.get::<_, String>(7)?, row.get(8)?, row.get(9)?, row.get(10)?, row.get(11)?, row.get(12)?],
-            ))
-        })
-        .optional()?;
-    let Some((id, name, created, [modified, saved], counts, texts)) = row else {
-        return Err(corrupt("the chat"));
+    let names = |text: String| serde_json::from_str::<Vec<String>>(&text).map_err(|_| corrupt("a name list"));
+    let read = |row: &Row| {
+        let meta = Meta {
+            id: required_id(row, 0, "an id")?.to_string(),
+            name: row.get(1)?,
+            time_created: time(row.get(2)?)?,
+            time_modified: row.get::<_, Option<i64>>(3)?.map(time).transpose()?,
+            time_saved: row.get::<_, Option<i64>>(4)?.map(time).transpose()?,
+            duration: count(row.get(5)?)?,
+            turn_count: count(row.get(6)?)?,
+            last_message_excerpt: row.get(7)?,
+            persona: row.get(8)?,
+            personas: names(row.get(9)?)?,
+            character: row.get(10)?,
+            characters: names(row.get(11)?)?,
+        };
+        Ok((meta, parse_state(&row.get::<_, String>(12)?)?))
     };
-    let [excerpt, persona, personas, character, characters, state] = texts;
-    let names = |text: &str| serde_json::from_str::<Vec<String>>(text).map_err(|_| corrupt("a name list"));
-    let meta = Meta {
-        id: id_text(&id)?,
-        name,
-        time_created: time(created)?,
-        time_modified: modified.map(time).transpose()?,
-        time_saved: saved.map(time).transpose()?,
-        duration: count(Some(counts[0]))?,
-        turn_count: count(Some(counts[1]))?,
-        last_message_excerpt: excerpt,
-        persona,
-        personas: names(&personas)?,
-        character,
-        characters: names(&characters)?,
-    };
-    Ok((meta, parse_state(&state)?))
+    query_one(connection, &format!("SELECT {CHAT_COLUMNS} FROM chat"), [], read)?.ok_or_else(|| corrupt("the chat"))
 }
 
-struct Rows<'t> {
-    insert_turn: Statement<'t>,
-    update_turn: Statement<'t>,
-    delete_turn: Statement<'t>,
-    upsert_message: Statement<'t>,
-    stored_texts: Statement<'t>,
-    messages_of: Statement<'t>,
-    delete_message: Statement<'t>,
-    delete_messages_of: Statement<'t>,
-    orphaning: bool,
+static INSERT_TURN: LazyLock<String> = LazyLock::new(|| {
+    format!("INSERT OR REPLACE INTO turn ({TURN_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)")
+});
+
+const UPDATE_TURN: &str = "UPDATE turn SET parent = ?2, label = ?3, enabled = ?4, time_created = ?5, time_modified = ?6, \
+     active = ?7, first_turn = ?8, last_turn = ?9, copy_of = ?10 WHERE id = ?1";
+
+static UPSERT_MESSAGE: LazyLock<String> = LazyLock::new(|| {
+    let numbered = (1..=22).map(|n| format!("?{n}")).collect::<Vec<_>>().join(", ");
+    let updates: Vec<String> =
+        MESSAGE_COLUMNS.split(", ").skip(1).map(|column| format!("{column} = excluded.{column}")).collect();
+    format!(
+        "INSERT INTO message ({MESSAGE_COLUMNS}) VALUES ({numbered}) ON CONFLICT (id) DO UPDATE SET {}",
+        updates.join(", ")
+    )
+});
+
+fn turn_values(turn: &Turn) -> Vec<Column> {
+    let stretch = turn.shares;
+    vec![
+        id_column(Some(turn.id)),
+        id_column(turn.parent),
+        turn.label.clone().map_or(Column::Null, Column::Text),
+        Column::Integer(i64::from(turn.enabled)),
+        Column::Integer(turn.time_created.as_microsecond()),
+        turn.time_modified.map_or(Column::Null, |time| Column::Integer(time.as_microsecond())),
+        turn.active_message.map_or(Column::Null, |active| Column::Integer(active as i64)),
+        id_column(stretch.map(|stretch| stretch.first)),
+        id_column(stretch.map(|stretch| stretch.last)),
+        id_column(turn.copy_of),
+    ]
 }
 
-impl<'t> Rows<'t> {
-    fn prepare(connection: &'t Connection) -> Done<Rows<'t>> {
-        let numbered = (1..=22).map(|n| format!("?{n}")).collect::<Vec<_>>().join(", ");
-        let updates: Vec<String> =
-            MESSAGE_COLUMNS.split(", ").skip(1).map(|column| format!("{column} = excluded.{column}")).collect();
-        let upsert = format!(
-            "INSERT INTO message ({MESSAGE_COLUMNS}) VALUES ({numbered}) ON CONFLICT (id) DO UPDATE SET {}",
-            updates.join(", ")
-        );
-        Ok(Rows {
-            insert_turn: connection.prepare(&format!(
-                "INSERT OR REPLACE INTO turn ({TURN_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
-            ))?,
-            update_turn: connection.prepare(
-                "UPDATE turn SET parent = ?2, label = ?3, enabled = ?4, time_created = ?5, time_modified = ?6, \
-                 active = ?7, first_turn = ?8, last_turn = ?9, copy_of = ?10 WHERE id = ?1",
-            )?,
-            delete_turn: connection.prepare("DELETE FROM turn WHERE id = ?1")?,
-            upsert_message: connection.prepare(&upsert)?,
-            stored_texts: connection.prepare("SELECT content, reasoning FROM message WHERE id = ?1")?,
-            messages_of: connection.prepare("SELECT id FROM message WHERE turn = ?1")?,
-            delete_message: connection.prepare("DELETE FROM message WHERE id = ?1")?,
-            delete_messages_of: connection.prepare("DELETE FROM message WHERE turn = ?1")?,
-            orphaning: false,
-        })
-    }
+fn insert_turn(connection: &Connection, turn: &Turn, seq: i64) -> Done<()> {
+    let values = std::iter::once(Column::Integer(seq)).chain(turn_values(turn));
+    connection.prepare_cached(&INSERT_TURN)?.execute(params_from_iter(values))?;
+    Ok(())
+}
 
-    fn turn_values(turn: &Turn) -> Vec<Column> {
-        let stretch = turn.shares;
-        vec![
-            id_column(Some(turn.id)),
-            id_column(turn.parent),
-            turn.label.clone().map_or(Column::Null, Column::Text),
-            Column::Integer(i64::from(turn.enabled)),
-            Column::Integer(turn.time_created.as_microsecond()),
-            turn.time_modified.map_or(Column::Null, |time| Column::Integer(time.as_microsecond())),
-            turn.active_message.map_or(Column::Null, |active| Column::Integer(active as i64)),
-            id_column(stretch.map(|stretch| stretch.first)),
-            id_column(stretch.map(|stretch| stretch.last)),
-            id_column(turn.copy_of),
-        ]
-    }
+fn update_turn(connection: &Connection, turn: &Turn) -> Done<bool> {
+    Ok(connection.prepare_cached(UPDATE_TURN)?.execute(params_from_iter(turn_values(turn)))? > 0)
+}
 
-    fn insert_turn(&mut self, turn: &Turn, seq: i64) -> Done<()> {
-        let values = Rows::turn_values(turn);
-        self.insert_turn.execute(params_from_iter(std::iter::once(Column::Integer(seq)).chain(values)))?;
-        Ok(())
-    }
+fn delete_turn(connection: &Connection, id: Uuid) -> Done<bool> {
+    let orphaning = connection.prepare_cached("DELETE FROM message WHERE turn = ?1")?.execute([id.as_bytes()])? > 0;
+    connection.prepare_cached("DELETE FROM turn WHERE id = ?1")?.execute([id.as_bytes()])?;
+    Ok(orphaning)
+}
 
-    fn update_turn(&mut self, turn: &Turn) -> Done<bool> {
-        Ok(self.update_turn.execute(params_from_iter(Rows::turn_values(turn)))? > 0)
-    }
-
-    fn delete(&mut self, id: Uuid) -> Done<()> {
-        self.orphaning |= self.delete_messages_of.execute([id.as_bytes()])? > 0;
-        self.delete_turn.execute([id.as_bytes()])?;
-        Ok(())
-    }
-
-    fn write_messages(&mut self, connection: &Connection, texts: &mut Texts, turn: &Turn, existing: bool) -> Done<()> {
-        let turn_id = *turn.id.as_bytes();
-        let mut kept = Vec::new();
-        for (position, message) in turn.alternates.iter().enumerate() {
-            let id = *message.id.as_bytes();
-            let content = texts.put_hashed(connection, &message.content, message.content.hash())?;
-            let model = message.reply.as_deref();
-            let reasoning = model.map(|model| texts.put_hashed(connection, &model.reasoning, model.reasoning.hash()));
-            let reasoning = reasoning.transpose()?.flatten();
-            if existing {
-                let stored = self.stored_texts.query_row([&id[..]], |row| Ok([row.get(0)?, row.get(1)?])).optional()?;
-                let replaced = |was: Option<i64>, now: Option<i64>| was.is_some_and(|was| Some(was) != now);
-                self.orphaning |= stored.is_some_and(|[content_was, reasoning_was]| {
-                    replaced(content_was, content) || replaced(reasoning_was, reasoning)
-                });
-            }
-            let model_tokens = |tokens: fn(&ModelReply) -> u32| model.map(|model| i64::from(tokens(model)));
-            self.upsert_message.execute(params![
-                &id[..],
-                &turn_id[..],
-                position as i64,
-                model.is_some(),
-                role_number(message.role),
-                message.participant,
-                message.time_created.as_microsecond(),
-                message.time_modified.map(Timestamp::as_microsecond),
-                content,
-                message.content_tokens.map(i64::from),
-                hash_column(&message.content_hash),
-                message.moved,
-                model.and_then(|model| model.provider.clone()),
-                model.and_then(|model| model.model.clone()),
-                reasoning,
-                model_tokens(|model| model.completion_tokens),
-                model_tokens(|model| model.reasoning_tokens),
-                model.map_or(Column::Null, |model| hash_column(&model.reasoning_hash)),
-                model.map(|model| model.timing.content_duration),
-                model.map(|model| model.timing.reasoning_duration),
-                model.and_then(|model| model.timing.reply_received_time).map(Timestamp::as_microsecond),
-                model.and_then(|model| model.finish_reason.clone()),
-            ])?;
-            kept.push(id);
-        }
+fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, existing: bool) -> Done<bool> {
+    let turn_id = *turn.id.as_bytes();
+    let mut kept = Vec::new();
+    let mut orphaning = false;
+    for (position, message) in turn.alternates.iter().enumerate() {
+        let id = *message.id.as_bytes();
+        let content = texts.put_hashed(connection, &message.content, message.content.hash())?;
+        let model = message.reply.as_deref();
+        let reasoning = model.map(|model| texts.put_hashed(connection, &model.reasoning, model.reasoning.hash()));
+        let reasoning = reasoning.transpose()?.flatten();
         if existing {
-            let stored = self.messages_of.query_map([&turn_id[..]], |row| row.get::<_, Vec<u8>>(0))?;
-            let stale: Vec<Vec<u8>> = stored
-                .filter(|id| match id {
-                    Ok(id) => !kept.iter().any(|kept| kept[..] == id[..]),
-                    Err(_) => true,
-                })
-                .collect::<rusqlite::Result<_>>()?;
-            self.orphaning |= !stale.is_empty();
-            for id in stale {
-                self.delete_message.execute([id])?;
-            }
+            let stored = connection
+                .prepare_cached("SELECT content, reasoning FROM message WHERE id = ?1")?
+                .query_row([&id[..]], |row| Ok([row.get(0)?, row.get(1)?]))
+                .optional()?;
+            let replaced = |was: Option<i64>, now: Option<i64>| was.is_some_and(|was| Some(was) != now);
+            orphaning |= stored.is_some_and(|[content_was, reasoning_was]| {
+                replaced(content_was, content) || replaced(reasoning_was, reasoning)
+            });
         }
-        Ok(())
+        let model_tokens = |tokens: fn(&ModelReply) -> u32| model.map(|model| i64::from(tokens(model)));
+        connection.prepare_cached(&UPSERT_MESSAGE)?.execute(params![
+            &id[..],
+            &turn_id[..],
+            position as i64,
+            model.is_some(),
+            message.role as i64,
+            message.participant,
+            message.time_created.as_microsecond(),
+            message.time_modified.map(Timestamp::as_microsecond),
+            content,
+            message.content_tokens.map(i64::from),
+            hash_column(&message.content_hash),
+            message.moved,
+            model.and_then(|model| model.provider.clone()),
+            model.and_then(|model| model.model.clone()),
+            reasoning,
+            model_tokens(|model| model.completion_tokens),
+            model_tokens(|model| model.reasoning_tokens),
+            model.map_or(Column::Null, |model| hash_column(&model.reasoning_hash)),
+            model.map(|model| model.timing.content_duration),
+            model.map(|model| model.timing.reasoning_duration),
+            model.and_then(|model| model.timing.reply_received_time).map(Timestamp::as_microsecond),
+            model.and_then(|model| model.finish_reason.clone()),
+        ])?;
+        kept.push(id);
     }
+    if existing {
+        let mut messages_of = connection.prepare_cached("SELECT id FROM message WHERE turn = ?1")?;
+        let stored = messages_of.query_map([&turn_id[..]], |row| row.get::<_, Vec<u8>>(0))?;
+        let stale: Vec<Vec<u8>> = stored
+            .filter(|id| match id {
+                Ok(id) => !kept.iter().any(|kept| kept[..] == id[..]),
+                Err(_) => true,
+            })
+            .collect::<rusqlite::Result<_>>()?;
+        orphaning |= !stale.is_empty();
+        for id in stale {
+            connection.prepare_cached("DELETE FROM message WHERE id = ?1")?.execute([id])?;
+        }
+    }
+    Ok(orphaning)
 }
 
 fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
@@ -702,17 +662,16 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
             copied.push((*copy.as_bytes(), record));
         }
     }
-    let mut rows = Rows::prepare(tx)?;
     let mut seq: i64 =
         if whole { 0 } else { tx.query_row("SELECT coalesce(max(seq) + 1, 0) FROM turn", [], |row| row.get(0))? };
+    let mut orphaning = false;
     for turn in commit.turns.iter() {
-        if whole || unsaved.is_appended(turn.id) || !rows.update_turn(turn)? {
-            rows.insert_turn(turn, seq)?;
+        if whole || unsaved.is_appended(turn.id) || !update_turn(tx, turn)? {
+            insert_turn(tx, turn, seq)?;
             seq += 1;
         }
-        rows.write_messages(tx, &mut texts, turn, !whole)?;
+        orphaning |= write_messages(tx, &mut texts, turn, !whole)?;
     }
-    let mut orphaning = false;
     for &(message, made_for, turn, ref snapshot) in &commit.records {
         let record = write_record(tx, &mut texts, snapshot.record_rows(made_for, turn))?;
         let id = message.as_bytes();
@@ -725,10 +684,8 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
         tx.execute(sql, params![&copy[..], record])?;
     }
     for &id in &commit.removed {
-        rows.delete(id)?;
+        orphaning |= delete_turn(tx, id)?;
     }
-    orphaning |= rows.orphaning;
-    drop(rows);
     if !whole {
         let bare = "NOT EXISTS (SELECT 1 FROM turn WHERE parent = ?1 OR first_turn = ?1 OR last_turn = ?1)";
         for id in unsaved.bare() {
@@ -746,20 +703,19 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
 
 fn participants(connection: &Connection) -> Done<[Vec<String>; 2]> {
     let sql = "SELECT m.role, m.participant FROM turn t JOIN message m ON m.turn = t.id ORDER BY t.seq, m.position";
-    let mut statement = connection.prepare(sql)?;
-    let mut found = statement.query([])?;
     let mut names: [Vec<String>; 2] = Default::default();
-    while let Some(row) = found.next()? {
+    each_row(connection, sql, [], |row| {
         let names = match role(row.get(0)?)? {
             Role::User => &mut names[0],
             Role::Assistant => &mut names[1],
-            Role::System => continue,
+            Role::System => return Ok(()),
         };
         let name: String = row.get(1)?;
         if !names.contains(&name) {
             names.push(name);
         }
-    }
+        Ok(())
+    })?;
     Ok(names)
 }
 
@@ -795,14 +751,18 @@ impl Store {
         })
     }
 
-    pub(crate) fn listing(&self) -> Result<Meta> {
+    fn read<T>(&self, read: impl FnOnce(&Connection) -> Done<T>) -> Result<T> {
         self.done((|| {
             let connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
             check_version(&connection, &self.path)?;
-            let (meta, _) = read_chat(&connection)?;
+            let value = read(&connection)?;
             close(connection)?;
-            Ok(meta)
+            Ok(value)
         })())
+    }
+
+    pub(crate) fn listing(&self) -> Result<Meta> {
+        self.read(|connection| Ok(read_chat(connection)?.0))
     }
 
     pub(crate) fn rewrite_state(&self, change: impl FnOnce(&mut State) -> bool) -> Result<Option<Meta>> {
@@ -858,25 +818,17 @@ impl Store {
         if !self.path.is_file() {
             return Err(Error::NotAChat { dir: self.path.clone() });
         }
-        self.done((|| {
-            let connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-            check_version(&connection, &self.path)?;
-            let bundle = read_bundle(&connection)?;
-            close(connection)?;
-            Ok(bundle)
-        })())
+        self.read(read_bundle)
     }
 
     pub fn save(&self, bundle: &Bundle) -> Result<()> {
         self.done(create(&self.path, |tx| {
             insert_chat(tx, &bundle.meta, &bundle.state, &bundle.draft)?;
             let mut texts = Texts::load(tx)?;
-            let mut rows = Rows::prepare(tx)?;
             for (seq, turn) in (0..).zip(&bundle.turns) {
-                rows.insert_turn(turn, seq)?;
-                rows.write_messages(tx, &mut texts, turn, false)?;
+                insert_turn(tx, turn, seq)?;
+                write_messages(tx, &mut texts, turn, false)?;
             }
-            drop(rows);
             texts.finish(tx)
         }))
     }
@@ -925,7 +877,7 @@ impl Store {
 const TURN_COLUMNS: &str =
     "seq, id, parent, label, enabled, time_created, time_modified, active, first_turn, last_turn, copy_of";
 
-fn read_turn(row: &rusqlite::Row) -> Done<(i64, Turn)> {
+fn read_turn(row: &Row) -> Done<(i64, Turn)> {
     let active: Option<i64> = row.get(7)?;
     let active = active.map(|active| u16::try_from(active).map_err(|_| corrupt("an active message")));
     let shares = match [optional_id(row, 8)?, optional_id(row, 9)?] {
@@ -959,7 +911,7 @@ fn each_listed<P: rusqlite::ToSql>(
     connection: &Connection,
     sql: impl Fn(&str) -> String,
     keys: &[P],
-    mut each: impl FnMut(&rusqlite::Row) -> Done<()>,
+    mut each: impl FnMut(&Row) -> Done<()>,
 ) -> Done<()> {
     for chunk in keys.chunks(CHUNK) {
         let sql = sql(&vec!["?"; chunk.len()].join(", "));
@@ -980,7 +932,7 @@ fn each_listed<P: rusqlite::ToSql>(
 
 type Placed = Vec<Vec<(i64, Message)>>;
 
-fn stored_text(decoder: &mut Decoder, connection: &Connection, row: &rusqlite::Row, size: usize) -> Done<Arc<Text>> {
+fn stored_text(decoder: &mut Decoder, connection: &Connection, row: &Row, size: usize) -> Done<Arc<Text>> {
     let data: Vec<u8> = row.get(size + 2)?;
     let text = decoder.text(connection, row.get(size + 1)?, row.get(size)?, &data)?;
     let hash = row.get::<_, Vec<u8>>(size + 3)?.try_into().map_err(|_| corrupt("a hash"))?;
@@ -998,7 +950,7 @@ struct Messages {
 }
 
 impl Messages {
-    fn gather(&mut self, connection: &Connection, row: &rusqlite::Row, placed: &mut Placed, slot: usize) -> Done<()> {
+    fn gather(&mut self, connection: &Connection, row: &Row, placed: &mut Placed, slot: usize) -> Done<()> {
         let content = match row.get::<_, Option<i64>>(8)? {
             None => Arc::default(),
             Some(id) => match self.shared.get(&id) {
@@ -1036,12 +988,12 @@ impl Messages {
         Arc::clone(self.names.get_or_insert_with(name, |name| Arc::from(name)))
     }
 
-    fn optional_name(&mut self, row: &rusqlite::Row, column: usize) -> Done<Option<Arc<str>>> {
+    fn optional_name(&mut self, row: &Row, column: usize) -> Done<Option<Arc<str>>> {
         let name = row.get_ref(column)?.as_str_or_null().map_err(rusqlite::Error::from)?;
         Ok(name.map(|name| self.name(name)))
     }
 
-    fn reasoning(&mut self, connection: &Connection, row: &rusqlite::Row) -> Done<Arc<Text>> {
+    fn reasoning(&mut self, connection: &Connection, row: &Row) -> Done<Arc<Text>> {
         let Some(id) = row.get::<_, Option<i64>>(14)? else {
             return Ok(Text::empty());
         };
@@ -1053,7 +1005,7 @@ impl Messages {
         Ok(reasoning)
     }
 
-    fn read(&mut self, connection: &Connection, row: &rusqlite::Row, content: Arc<Text>) -> Done<(i64, Message)> {
+    fn read(&mut self, connection: &Connection, row: &Row, content: Arc<Text>) -> Done<(i64, Message)> {
         self.read += 1;
         let message = Message {
             id: required_id(row, 0, "an id")?,
@@ -1161,22 +1113,19 @@ fn read_bundle(connection: &Connection) -> Done<Bundle> {
     let (meta, state) = read_chat(connection)?;
     let mut turns = Vec::new();
     let mut at: HashMap<Uuid, usize> = HashMap::new();
-    let mut statement = connection.prepare(&format!("SELECT {TURN_COLUMNS} FROM turn ORDER BY seq"))?;
-    let mut found = statement.query([])?;
-    while let Some(row) = found.next()? {
+    each_row(connection, &format!("SELECT {TURN_COLUMNS} FROM turn ORDER BY seq"), [], |row| {
         let (_, turn) = read_turn(row)?;
         at.insert(turn.id, turns.len());
         turns.push(turn);
-    }
+        Ok(())
+    })?;
     let mut placed: Placed = (0..turns.len()).map(|_| Vec::with_capacity(1)).collect();
     let mut messages = Messages::default();
-    let mut statement = connection.prepare(&messages_sql(""))?;
-    let mut found = statement.query([])?;
-    while let Some(row) = found.next()? {
+    each_row(connection, &messages_sql(""), [], |row| {
         let turn = required_id(row, 1, "a message's turn")?;
         let index = *at.get(&turn).ok_or_else(|| corrupt("a message's turn"))?;
-        messages.gather(connection, row, &mut placed, index)?;
-    }
+        messages.gather(connection, row, &mut placed, index)
+    })?;
     messages.fill(connection, &mut placed)?;
     for (turn, messages) in turns.iter_mut().zip(placed) {
         place_messages(turn, messages)?;
@@ -1421,13 +1370,10 @@ impl Reader {
     }
 
     fn link_turns(&mut self) -> Done<Vec<Turn>> {
-        let mut statement = self
-            .connection
-            .prepare(&format!("SELECT {TURN_COLUMNS} FROM turn WHERE first_turn IS NOT NULL ORDER BY seq"))?;
-        let mut rows = statement.query([])?;
+        let sql = format!("SELECT {TURN_COLUMNS} FROM turn WHERE first_turn IS NOT NULL ORDER BY seq");
         let mut links = Vec::new();
         let mut found = Vec::new();
-        while let Some(row) = rows.next()? {
+        each_row(&self.connection, &sql, [], |row| {
             let (seq, turn) = read_turn(row)?;
             let stretch = turn.shares.ok_or_else(|| corrupt("a link's stretch"))?;
             links.push((turn.id, stretch));
@@ -1435,9 +1381,8 @@ impl Reader {
                 self.walked.push((seq, shaped(&turn)));
                 found.push(turn);
             }
-        }
-        drop(rows);
-        drop(statement);
+            Ok(())
+        })?;
         let shapes: Vec<Shape> = self.walked.iter().map(|&(_, walked)| walked).collect();
         let known = Links::new(&shapes);
         let branch = Branch::walk(&shapes, &known, self.leaf, 0);
@@ -1492,32 +1437,18 @@ impl Records {
         let Some(key) = hash_bytes(hash) else {
             return Ok(None);
         };
-        self.store.done((|| {
-            let sql = "SELECT size, dictionary, data FROM text WHERE hash = ?1";
-            let row = self.connection.query_row(sql, [&key[..]], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?, row.get::<_, Vec<u8>>(2)?))
-            });
-            let Some((size, dictionary, data)) = row.optional()? else {
-                return Ok(None);
-            };
-            self.decoder.borrow_mut().text(&self.connection, dictionary, size, &data).map(Some)
-        })())
+        let sql = "SELECT size, dictionary, data FROM text WHERE hash = ?1";
+        self.store.done(query_one(&self.connection, sql, [&key[..]], |row| {
+            let data: Vec<u8> = row.get(2)?;
+            self.decoder.borrow_mut().text(&self.connection, row.get(1)?, row.get(0)?, &data)
+        }))
     }
 
     pub fn items(&self, from: u64, to: u64) -> Result<Vec<(u64, Value)>> {
-        self.store.done((|| {
-            let sql = "SELECT seq, entry FROM item WHERE seq BETWEEN ?1 AND ?2 ORDER BY seq";
-            let mut statement = self.connection.prepare(sql)?;
-            let rows = statement.query_map([int(from)?, int(to)?], |row| Ok((row.get::<_, i64>(0)?, row.get(1)?)))?;
-            let mut items = Vec::new();
-            for row in rows {
-                let (seq, entry): (i64, String) = row?;
-                if let Ok(entry) = serde_json::from_str(&entry) {
-                    items.push((count(Some(seq))?, entry));
-                }
-            }
-            Ok(items)
-        })())
+        let sql = "SELECT seq, entry FROM item WHERE seq BETWEEN ?1 AND ?2 ORDER BY seq";
+        let found = self.store.done((|| pairs::<String>(&self.connection, sql, [int(from)?, int(to)?]))())?;
+        let parsed = found.into_iter().filter_map(|(seq, entry)| Some((seq, serde_json::from_str(&entry).ok()?)));
+        self.store.done(parsed.map(|(seq, entry)| Ok((count(Some(seq))?, entry))).collect())
     }
 
     pub fn record(&self, message_id: Uuid) -> Result<Option<Value>> {
@@ -1528,30 +1459,15 @@ impl Records {
     }
 
     pub fn recorded_messages(&self) -> Result<HashSet<Uuid>> {
-        self.store.done((|| {
-            let mut statement = self.connection.prepare("SELECT id FROM message WHERE record IS NOT NULL")?;
-            let mut rows = statement.query([])?;
-            let mut recorded = HashSet::new();
-            while let Some(row) = rows.next()? {
-                recorded.insert(required_id(row, 0, "a message id")?);
-            }
-            Ok(recorded)
-        })())
+        let sql = "SELECT id FROM message WHERE record IS NOT NULL";
+        let ids = rows(&self.connection, sql, [], |row| required_id(row, 0, "a message id"));
+        self.store.done(ids.map(HashSet::from_iter))
     }
 
     pub fn records(&self) -> Result<Vec<(i64, Value)>> {
-        self.store.done((|| {
-            let mut statement = self.connection.prepare("SELECT id, data FROM record ORDER BY id")?;
-            let rows = statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
-            let mut records = Vec::new();
-            for row in rows {
-                let (id, data) = row?;
-                if let Ok(record) = serde_json::from_str(&data) {
-                    records.push((id, record));
-                }
-            }
-            Ok(records)
-        })())
+        let found =
+            self.store.done(pairs::<String>(&self.connection, "SELECT id, data FROM record ORDER BY id", []))?;
+        Ok(found.into_iter().filter_map(|(id, data)| Some((id, serde_json::from_str(&data).ok()?))).collect())
     }
 
     pub fn referenced(&self, id: i64, record: &Value) -> Result<bool> {

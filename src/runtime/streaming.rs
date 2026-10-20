@@ -682,24 +682,7 @@ impl<'a> Connection<'a> {
                 info!("Generation in chat {chat_id} discarded: nothing came back; {summary}");
             }
             StreamEvent::Failed { error, .. } => log_failure(chat_id, error),
-            StreamEvent::Start { .. }
-            | StreamEvent::Append { .. }
-            | StreamEvent::Update { .. }
-            | StreamEvent::Delta { .. }
-            | StreamEvent::Answered { .. }
-            | StreamEvent::Refused { .. }
-            | StreamEvent::Refreshed { .. }
-            | StreamEvent::Notice { .. }
-            | StreamEvent::RefreshFailed { .. }
-            | StreamEvent::Saved { .. }
-            | StreamEvent::WriteFailed { .. }
-            | StreamEvent::Flushed { .. }
-            | StreamEvent::Rescanned
-            | StreamEvent::Opened { .. }
-            | StreamEvent::OpenFailed { .. }
-            | StreamEvent::Loaded { .. }
-            | StreamEvent::LoadFailed { .. }
-            | StreamEvent::BranchesFailed { .. } => {}
+            _ => {}
         }
         Runtime::end_generation(&mut shared, chat_id);
         if let Some(chat) = shared.open_chat(chat_id)

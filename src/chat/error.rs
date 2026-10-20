@@ -87,24 +87,6 @@ impl Error {
     pub fn is_refusal(&self) -> bool {
         match self {
             Error::Config(error) => error.is_refusal(),
-            Error::NameRequired
-            | Error::LabelRequired
-            | Error::LabelTooLong { .. }
-            | Error::LabelNotOneLine { .. }
-            | Error::NoProvider
-            | Error::BaseUrlRequired
-            | Error::NoOverrides { .. }
-            | Error::NoSelection { .. }
-            | Error::UnknownContextSize
-            | Error::PromptOverBudget { .. }
-            | Error::StreamingInProgress
-            | Error::StillLoading
-            | Error::ContinueNeedsTextCompletions
-            | Error::ContinueNotNewest
-            | Error::ContinueNotModel
-            | Error::NothingToContinue
-            | Error::ReasoningNotModel
-            | Error::SwipesFull => true,
             Error::Io { .. }
             | Error::NotAChat { .. }
             | Error::Database { .. }
@@ -118,6 +100,7 @@ impl Error {
             | Error::TurnNotFound
             | Error::MessageNotFound
             | Error::InvalidTurnIndex => false,
+            _ => true,
         }
     }
 
@@ -125,34 +108,7 @@ impl Error {
         match self {
             Error::InvalidValue { path, .. } | Error::MissingKey { path } | Error::UnknownKey { path } => Some(path),
             Error::Config(error) => error.path(),
-            Error::Io { .. }
-            | Error::NotAChat { .. }
-            | Error::Database { .. }
-            | Error::FormatVersion { .. }
-            | Error::InvalidId { .. }
-            | Error::NoDataDir
-            | Error::Parse { .. }
-            | Error::TurnNotFound
-            | Error::MessageNotFound
-            | Error::InvalidTurnIndex
-            | Error::NameRequired
-            | Error::LabelRequired
-            | Error::LabelTooLong { .. }
-            | Error::LabelNotOneLine { .. }
-            | Error::NoProvider
-            | Error::BaseUrlRequired
-            | Error::NoOverrides { .. }
-            | Error::NoSelection { .. }
-            | Error::UnknownContextSize
-            | Error::PromptOverBudget { .. }
-            | Error::StreamingInProgress
-            | Error::StillLoading
-            | Error::ContinueNeedsTextCompletions
-            | Error::ContinueNotNewest
-            | Error::ContinueNotModel
-            | Error::NothingToContinue
-            | Error::ReasoningNotModel
-            | Error::SwipesFull => None,
+            _ => None,
         }
     }
 }
