@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -441,4 +441,20 @@ fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() 
     runtime.stop();
     assert!(tailed.load(Ordering::SeqCst), "the stop waited for the chat's earlier stream as well");
     assert!(runtime.with_chat(&id, |chat| chat.streaming).unwrap(), "whose panic left the next generation alone");
+}
+
+#[test]
+fn a_worker_held_on_a_channel_keeps_the_idle_wait_blocked_until_it_is_released() {
+    let runtime = runtime("idle-wait");
+    let (release, held) = mpsc::channel::<()>();
+    let released = AtomicBool::new(false);
+    runtime.spawn_worker("held", move |_| held.recv(), |_, _| {});
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            released.store(true, Ordering::SeqCst);
+            release.send(()).unwrap();
+        });
+        runtime.wait_idle();
+        assert!(released.load(Ordering::SeqCst), "the wait returned before the worker was released");
+    });
 }

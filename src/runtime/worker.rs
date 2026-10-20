@@ -1,6 +1,7 @@
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::sync::PoisonError;
 use std::thread::{self, JoinHandle};
 
 use log::{error, info};
@@ -74,6 +75,15 @@ impl Notify {
     }
 }
 
+struct Working(Runtime);
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        *self.0.state.workers.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.state.worker_finished.notify_all();
+    }
+}
+
 impl Runtime {
     pub(super) fn spawn_worker<T>(
         &self,
@@ -82,16 +92,25 @@ impl Runtime {
         done: impl FnOnce(&Runtime, Result<T>) + Send + 'static,
     ) -> JoinHandle<()> {
         let runtime = self.clone();
+        *self.state.workers.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         thread::Builder::new()
             .name(format!("ashyo-worker {name}"))
             .spawn(move || {
-                let worked = panic::catch_unwind(AssertUnwindSafe(|| work(&runtime))).map_err(|payload| {
+                let working = Working(runtime);
+                let runtime = &working.0;
+                let worked = panic::catch_unwind(AssertUnwindSafe(|| work(runtime))).map_err(|payload| {
                     error!("[ashyo worker {name}] panicked: {}", panic_message(&*payload));
                     Error::Panicked(name)
                 });
-                done(&runtime, worked);
+                done(runtime, worked);
             })
             .expect("the OS starts a thread")
+    }
+
+    pub fn wait_idle(&self) {
+        let workers = self.state.workers.lock().unwrap_or_else(PoisonError::into_inner);
+        let idle = self.state.worker_finished.wait_while(workers, |workers| *workers > 0);
+        drop(idle.unwrap_or_else(PoisonError::into_inner));
     }
 
     pub fn start_request(

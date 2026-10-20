@@ -202,6 +202,8 @@ impl Shared {
 struct State {
     shared: Mutex<Shared>,
     endpoint_changed: Condvar,
+    workers: Mutex<usize>,
+    worker_finished: Condvar,
     writer: Mutex<()>,
 }
 
@@ -345,6 +347,8 @@ impl Runtime {
                     checked: HashMap::new(),
                 }),
                 endpoint_changed: Condvar::new(),
+                workers: Mutex::new(0),
+                worker_finished: Condvar::new(),
                 writer: Mutex::new(()),
             }),
             auth,
