@@ -398,24 +398,17 @@ mod tests {
     use crate::config::Backend;
     use crate::support::scratch::runtime;
 
-    fn request() -> Request {
-        let url = "http://127.0.0.1:9/x";
-        Request::new(&Backend::default(), "Stub", url, Vec::new(), String::new(), |_| String::new())
-    }
-
-    fn claim() -> Claim {
-        Claim { host: "127.0.0.1".to_owned(), port: 9, id: 0, label: "127.0.0.1:9".to_owned() }
-    }
-
     #[test]
     fn a_panicking_worker_resumes_its_panic_in_the_waiter() {
         let runtime = runtime("worker-panics");
-        let request = request();
+        let url = "http://127.0.0.1:9/x";
+        let request = Request::new(&Backend::default(), "Stub", url, Vec::new(), String::new(), |_| String::new());
+        let claim = Claim { host: "127.0.0.1".to_owned(), port: 9, id: 0, label: "127.0.0.1:9".to_owned() };
         let mut worker = Worker::start("ashyo-test-worker", |_: Sender<()>| {
             panic!("worker exploded");
         });
         let waited = panic::catch_unwind(AssertUnwindSafe(|| {
-            runtime.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim())
+            runtime.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim)
         }));
         let payload = waited.unwrap_err();
         assert_eq!(payload.downcast_ref::<&str>(), Some(&"worker exploded"));

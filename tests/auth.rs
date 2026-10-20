@@ -31,14 +31,6 @@ use http::{received, serve};
 use scratch::{files, seeded_credentials};
 use staging::api_key;
 
-struct Sha256;
-
-impl Sha256 {
-    fn digest(bytes: &[u8]) -> Vec<u8> {
-        digest(&SHA256, bytes).as_ref().to_vec()
-    }
-}
-
 fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
@@ -355,7 +347,7 @@ fn a_browser_login_saves_the_tokens_for_its_callback_code() {
             ("code_verifier", &verifier),
         ])
     );
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let challenge = URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()));
     assert_eq!(codex_query(&authorize, "code_challenge"), Some(challenge));
     let entry = runtime.credential(codex::KEY, ACCOUNT).unwrap().unwrap();
     assert_eq!(entry["access_token"], "access-2");

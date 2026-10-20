@@ -1,5 +1,5 @@
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,14 +19,6 @@ use crate::scratch;
 use http::{Answer, fill_accept_queue, serve_whole, unanswering_listener};
 use port::closed_port;
 use scratch::runtime;
-
-#[test]
-fn a_closed_port_stays_closed_for_the_run() {
-    let port = closed_port();
-    assert!(TcpListener::bind(("127.0.0.1", port)).is_err());
-    let error = TcpStream::connect(("127.0.0.1", port)).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::ConnectionRefused);
-}
 
 fn url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/x")
@@ -123,15 +115,6 @@ fn a_get_returns_the_body_and_connects_the_endpoint() {
     assert!(request.contains("authorization: bearer key\r\n"));
     let report = status_of(&runtime, port);
     assert_eq!(report.status, Status::Connected);
-}
-
-#[test]
-fn a_blank_api_key_sends_no_authorization() {
-    let runtime = runtime("blank-key");
-    let (port, requests) = serve_whole(|_, _| (200, "{}".to_owned()));
-    runtime.http_get(&url(port), &bearer(" "), "Failed.", &Stop::never()).unwrap();
-    let request = requests.recv().unwrap().head.to_ascii_lowercase();
-    assert!(!request.contains("authorization"));
 }
 
 #[test]

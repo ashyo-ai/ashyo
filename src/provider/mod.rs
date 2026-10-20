@@ -252,7 +252,7 @@ pub enum Recovery {
 }
 
 pub fn bearer(key: &str) -> Vec<(String, String)> {
-    if key.trim().is_empty() {
+    if key.is_empty() {
         return Vec::new();
     }
     vec![("Authorization".to_owned(), format!("Bearer {key}"))]

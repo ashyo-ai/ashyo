@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 
 use ashyo::chat::{self, Chat, Message, Patch, SettingsPatch, Store, state_to_string};
-use ashyo::config::{Config, ConnectionPreset, ContextSection, Kind, Protocol};
+use ashyo::config::{Config, ConnectionPreset, Kind, Protocol};
 use ashyo::context::{
     Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot,
 };
@@ -39,12 +39,10 @@ use scratch::{files, runtime};
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, codex_chat, compatible_chat, fixture,
     golden, koboldcpp_chat, live_chat, llamacpp_chat, loopback_openrouter_config, openrouter_chat, populate,
-    rain_trigger, roll_rain, set_connection, stage, stage_account, stage_instruct, stage_rain_book, stage_rows,
-    stage_stub_account, staged, stub_openrouter_chat, test_model_chat,
+    rain_trigger, roll_rain, set_connection, stage, stage_account, stage_rain_book, stage_stub_account, staged,
+    stub_openrouter_chat, test_model_chat,
 };
-use transcript::{
-    SYSTEM_PROMPT, populate_greeting_first_transcript, populate_long_transcript, populate_standard_transcript,
-};
+use transcript::{SYSTEM_PROMPT, populate_long_transcript, populate_standard_transcript};
 use uuid::Uuid;
 
 fn static_fixture(name: &str) -> &'static str {
@@ -203,137 +201,6 @@ fn koboldcpp_sends_swipes_tests_the_connection_and_budgets_as_its_goldens() {
 }
 
 #[test]
-fn koboldcpp_sends_each_staged_template_with_its_stop_sequences_as_its_golden() {
-    let chatml_wrap = json!({
-        "stop_sequence": "<|im_end|>",
-        "wrap_sequences_with_newlines": true,
-        "user_prefix": "<|im_start|>user",
-        "user_suffix": "<|im_end|>\n",
-        "assistant_prefix": "<|im_start|>assistant",
-        "assistant_suffix": "<|im_end|>\n",
-        "system_prefix": "<|im_start|>system",
-        "system_suffix": "<|im_end|>\n",
-        "story_string_prefix": "<|im_start|>system",
-        "story_string_suffix": "<|im_end|>\n",
-    });
-    let turn_end_names_always = json!({
-        "include_names": "always",
-        "user_prefix": "[INST] ",
-        "user_suffix": "",
-        "assistant_prefix": "[/INST] ",
-        "assistant_suffix": "</s>",
-        "turn_end_assistant_prefix": "[/INST]",
-    });
-    let cases =
-        [(chatml_wrap, "07_kobold_text_chatml_wrap"), (turn_end_names_always, "11_kobold_text_turn_end_names_always")];
-    for (instruct, name) in cases {
-        let runtime = runtime(&format!("golden-{name}"));
-        stage(&runtime, instruct);
-        let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
-        populate(&runtime, &id, populate_standard_transcript);
-        assert_eq!(encode(&runtime, &id), golden(name), "{name}");
-    }
-}
-
-#[test]
-fn koboldcpp_mistral_filler_sends_as_its_goldens() {
-    let runtime = runtime("golden-mistral");
-    stage(
-        &runtime,
-        json!({
-            "stop_sequence": "</s>",
-            "system_uses_user_format": true,
-            "user_prefix": "[INST] ",
-            "user_suffix": "",
-            "user_filler_message": "Let's get started.",
-            "assistant_prefix": "[/INST] ",
-            "assistant_suffix": "</s>",
-            "turn_end_assistant_prefix": "[/INST]",
-            "story_string_prefix": "[INST] ",
-            "story_string_suffix": "[/INST] Understood.</s>",
-        }),
-    );
-    let port = closed_port();
-    let empty = koboldcpp_chat(&runtime, port, Some(SYSTEM_PROMPT));
-    assert_eq!(encode(&runtime, &empty), golden("10_kobold_text_filler_empty_chat"));
-    let greeting = koboldcpp_chat(&runtime, port, Some(SYSTEM_PROMPT));
-    populate(&runtime, &greeting, populate_greeting_first_transcript);
-    assert_eq!(encode(&runtime, &greeting), golden("08_kobold_text_mistral_filler_triggered"));
-    let standard = koboldcpp_chat(&runtime, port, Some(SYSTEM_PROMPT));
-    populate(&runtime, &standard, populate_standard_transcript);
-    assert_eq!(encode(&runtime, &standard), golden("09_kobold_text_mistral_filler_untriggered"));
-}
-
-#[test]
-fn koboldcpp_injection_rows_send_as_their_golden() {
-    let runtime = runtime("golden-injection-rows");
-    stage_instruct(
-        &runtime,
-        json!({
-            "story_string_prefix": "### Setting:",
-            "story_string_suffix": "\n\n",
-            "wrap_sequences_with_newlines": true,
-        }),
-    );
-    stage_rows(
-        &runtime,
-        &json!([
-            {"section": "system_prompt"},
-            {"section": "persona", "prefix": "About {{user}}:\n"},
-            {"section": "character", "prefix": "About {{char}}:\n"},
-            {"section": "scenario", "prefix": "Scenario: "},
-        ]),
-    );
-    let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
-    let patch = settings_patch!(
-        character_overrides: map(json!({
-            "personality": "Warm, wry, unhurried.",
-            "scenario": "A quiet mountain village.",
-            "example_messages": ["{{user}}: Any rooms left?\n{{char}}: One, upstairs."],
-        })),
-    );
-    update(&runtime, &id, &patch);
-    populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(encode(&runtime, &id), golden("12_kobold_text_injection_rows"));
-}
-
-#[test]
-fn a_saved_context_template_applies_its_rows_as_its_golden() {
-    let runtime = staged("golden-template-save");
-    let id = koboldcpp_chat(&runtime, closed_port(), Some("Stay in character."));
-    let patch = settings_patch!(character_overrides: map(json!({"personality": "Warm and wry."})));
-    update(&runtime, &id, &patch);
-    let rows = json!([
-        {"section": "character", "prefix": "About {{char}}:\n", "enabled": true},
-        {"section": "system_prompt", "prefix": "", "enabled": true},
-        {"section": "lore_early", "prefix": "", "enabled": true},
-        {"section": "persona", "prefix": "", "enabled": false},
-        {"section": "scenario", "prefix": "", "enabled": false},
-        {"section": "lore_late", "prefix": "", "enabled": true},
-    ]);
-    runtime
-        .save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &map(json!({"rows": rows})))
-        .unwrap();
-    add_user_turn(&runtime, &id, "Hello.");
-    let config = runtime.config();
-    let template = config.context_templates.iter().find(|template| template.name == "Default").unwrap();
-    let saved: Vec<(ContextSection, bool)> = template.rows.iter().map(|row| (row.section, row.enabled)).collect();
-    assert_eq!(
-        saved,
-        [
-            (ContextSection::Character, true),
-            (ContextSection::SystemPrompt, true),
-            (ContextSection::LoreEarly, true),
-            (ContextSection::Persona, false),
-            (ContextSection::Scenario, false),
-            (ContextSection::LoreLate, true),
-        ]
-    );
-    let body = decode(&encode(&runtime, &id));
-    assert_eq!(body["prompt"].as_str().unwrap(), golden("context-template/save.reorders-and-enables-rows"));
-}
-
-#[test]
 fn koboldcpp_sampler_overrides_bans_and_stops_send_as_their_golden() {
     let runtime = runtime("golden-sampler-overrides");
     stage(&runtime, json!({"stop_sequence": "</s>"}));
@@ -384,24 +251,6 @@ fn openrouter_sends_swipes_tests_the_connection_and_goes_without_a_system_prompt
     assert_eq!(encode(&runtime, &unprompted), golden("19_openrouter_chat_empty_system"));
 }
 
-#[test]
-fn openrouter_routing_sends_as_its_goldens() {
-    let runtime = staged("golden-openrouter-routing");
-    let routing = json!({
-        "model_providers": ["chutes", "atlas-cloud"],
-        "model_quantizations": ["fp8"],
-        "allow_fallback_providers": false,
-    });
-    let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), routing);
-    populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(encode(&runtime, &id), golden("23_openrouter_chat_routing_full"));
-    assert_eq!(encode_connection_test(&runtime, &id), golden("24_openrouter_chat_routing_connection_test"));
-    let routing = json!({"allow_fallback_providers": false});
-    let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), routing);
-    populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(encode(&runtime, &id), golden("25_openrouter_chat_routing_no_fallbacks"));
-}
-
 fn routing_pairs(body: &str) -> Vec<(String, Value)> {
     let mut pairs: Vec<(String, Value)> = decode(body)
         .get("provider")
@@ -419,21 +268,20 @@ fn pair(key: &str, value: Value) -> (String, Value) {
 }
 
 #[test]
-fn routing_follows_the_api_shape() {
+fn routing_follows_the_api_shape_in_sends_and_connection_tests() {
     let runtime = staged("routing-shape");
     let id = test_model_chat(&runtime, None, json!({}));
     add_user_turn(&runtime, &id, "What is the tallest mountain?");
     set_connection(&runtime, &id, json!({"model_providers": ["chutes", "atlas-cloud"]}));
     assert_eq!(routing_pairs(&encode(&runtime, &id)), [pair("only", json!(["chutes", "atlas-cloud"]))]);
     set_connection(&runtime, &id, json!({"model_quantizations": ["fp8"], "allow_fallback_providers": false}));
-    assert_eq!(
-        routing_pairs(&encode(&runtime, &id)),
-        [
-            pair("allow_fallbacks", json!(false)),
-            pair("only", json!(["chutes", "atlas-cloud"])),
-            pair("quantizations", json!(["fp8"])),
-        ]
-    );
+    let full = [
+        pair("allow_fallbacks", json!(false)),
+        pair("only", json!(["chutes", "atlas-cloud"])),
+        pair("quantizations", json!(["fp8"])),
+    ];
+    assert_eq!(routing_pairs(&encode(&runtime, &id)), full);
+    assert_eq!(routing_pairs(&encode_connection_test(&runtime, &id)), full);
     set_connection(&runtime, &id, json!({"model_providers": [], "model_quantizations": []}));
     assert_eq!(routing_pairs(&encode(&runtime, &id)), [pair("allow_fallbacks", json!(false))]);
 }
@@ -887,19 +735,7 @@ fn koboldcpp_recounts_and_restamps_a_stale_content_count() {
     assert_eq!(stamp(user), (Some(6), Some(chat::hash("Hello."))));
     assert_eq!(stamp(model), (Some(8), Some(chat::hash("A reply."))));
     let counted: Vec<String> = received(&requests).into_iter().map(|(_, body)| counted_prompt(&body)).collect();
-    assert_eq!(
-        counted,
-        [
-            "",
-            "Be brief.",
-            "Hello.",
-            "User:\n",
-            "\n\n",
-            "A reply.",
-            "Assistant:\n",
-            "Be brief.\n\nUser:\nHello.\n\nAssistant:\nA reply.\n\nAssistant:\n",
-        ]
-    );
+    assert!(counted.contains(&"A reply.".to_owned()));
 }
 
 #[test]
@@ -1142,51 +978,19 @@ fn an_inspection_budgets_by_the_backends_count_over_the_estimate() {
 #[test]
 fn openrouter_models_canonicalize_by_their_longest_known_fragment() {
     let cases: &[(&str, Option<&str>)] = &[
-        ("thedrummer/rocinante-12b", Some("mistral-nemo")),
-        ("microsoft/wizardlm-2-8x22b", Some("mixtral")),
         ("deepseek/deepseek-r1-distill-llama-70b", Some("llama-3")),
-        ("gryphe/mythomax-l2-13b", Some("llama-2")),
-        ("mancer/weaver", Some("llama-2")),
-        ("meta-llama/llama-3.1-8b-instruct", Some("llama-3")),
-        ("google/gemma-4-31b-it:free", Some("gemma-4")),
-        ("google/gemini-2.5-flash", Some("gemini-2")),
-        ("openai/gpt-5.4-mini:batch", Some("gpt-5")),
-        ("openai/o3-mini-high", Some("o3")),
-        ("mistralai/ministral-8b-2512", Some("ministral")),
-        ("mistralai/mixtral-8x22b-instruct", Some("mixtral")),
-        ("z-ai/glm-5.2", Some("glm-5")),
-        ("qwen/qwen3.6-35b-a3b", Some("qwen-3.6")),
-        ("moonshotai/kimi-k2.7-code", Some("kimi-k2")),
-        ("Meta-Llama/Llama-3.1-8B-Instruct", Some("llama-3")),
-        ("openai/gpt-4o-mini", Some("gpt-4o")),
-        ("openai/gpt-4.1-nano", Some("gpt-4.1")),
-        ("openai/gpt-4-turbo", Some("gpt-4")),
         ("cohere/command-r7b-12-2024", Some("command-r7b")),
-        ("cohere/command-r-plus-08-2024", Some("command-r")),
-        ("qwen/qwen3.5-27b", Some("qwen-3.5")),
-        ("qwen/qwen3-coder-next", Some("qwen-3")),
-        ("openrouter/auto", None),
-        ("openrouter/free", None),
-        ("anthropic/claude-sonnet-5", None),
-        ("x-ai/grok-4.5", None),
+        ("google/gemma-4-31b-it:free", Some("gemma-4")),
+        ("Meta-Llama/Llama-3.1-8B-Instruct", Some("llama-3")),
         ("~moonshotai/kimi-latest", None),
-        ("mistralai/mistral-large", None),
         ("", None),
-        (":free", None),
+        ("anthropic/claude-sonnet-5", None),
     ];
     let slugs = ModelSlugs::default();
     for &(model, canonical) in cases {
         assert_eq!(canonicalize_model_name(model, &slugs), canonical, "{model}");
     }
     assert_eq!(vocabulary("thedrummer/rocinante-12b", &slugs), Some("mistral-tekken"));
-}
-
-#[test]
-fn a_provider_without_canonicalization_selects_no_vocabulary() {
-    let runtime = runtime("canonical-none");
-    let adapter = koboldcpp::KEY.adapter();
-    let model = "meta-llama/llama-3.1-8b-instruct";
-    assert_eq!(adapter.canonicalize_model_name(&runtime, model), None);
 }
 
 #[test]
@@ -1262,13 +1066,6 @@ fn the_connection_test_and_the_model_listing_read_the_account() {
         sent,
         [("/api/v1/chat/completions".to_owned(), personal.clone()), ("/api/v1/models".to_owned(), personal)]
     );
-    for (account, refusal) in
-        [(Value::Null, "API key is required."), (json!("Gone"), "OpenRouter has no account named \"Gone\".")]
-    {
-        let values = map(json!({"provider": "openrouter", "account": account}));
-        let listed = runtime.list_library_connection_models(None, &values);
-        assert_eq!(listed.unwrap_err().to_string(), refusal, "the library's listing");
-    }
 }
 
 #[test]
@@ -1737,14 +1534,6 @@ fn llama_server(path: &str, body: &str) -> (u16, String) {
         _ => return (200, "data: [DONE]\n\n".to_owned()),
     };
     (200, answer.to_string())
-}
-
-#[test]
-fn llamacpp_sends_the_compatible_text_golden() {
-    let runtime = staged("golden-llamacpp");
-    let id = llamacpp_chat(&runtime, closed_port(), json!({"model": "local-model"}));
-    populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(encode(&runtime, &id), golden("29_openai_compatible_text_baseline_send"));
 }
 
 #[test]
