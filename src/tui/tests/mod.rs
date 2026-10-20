@@ -46,7 +46,7 @@ use super::commands::{
 use super::completion::{self, Source};
 use super::editor::Editor;
 use super::field::{Field, Target};
-use super::format::{self, width, wrap, wrap_ranges};
+use super::format::{self, width, wrap};
 use super::frame::{BOTH_QUIT_QUESTION, EDIT_QUIT_QUESTION, Layout, QUIT_QUESTION};
 use super::input::{NO_CHAT, OPENING, SAVING};
 use super::inspector::{Itemization, View as ItemizationView};

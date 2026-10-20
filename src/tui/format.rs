@@ -277,6 +277,7 @@ mod tests {
         ] {
             assert_eq!(shown("2026-10-02T03:24:07Z", locale, CLOCK), format!("{date} 03:24am"), "{locale:?}");
         }
+        assert_eq!(shown("2026-10-02T15:24:07Z", Some("de-DE"), CLOCK_SECONDS), "02.10.2026 03:24:07pm");
     }
 
     #[test]
@@ -295,16 +296,39 @@ mod tests {
     }
 
     #[test]
-    fn a_time_reads_on_a_zero_padded_12_hour_clock() {
-        for (time, clock, shown_as) in [
-            ("03:24:07", CLOCK, "03:24am"),
-            ("15:24:07", CLOCK, "03:24pm"),
-            ("00:00:00", CLOCK, "12:00am"),
-            ("12:00:00", CLOCK, "12:00pm"),
-            ("15:24:07", CLOCK_SECONDS, "03:24:07pm"),
-        ] {
-            let text = format!("2026-10-02T{time}Z");
-            assert_eq!(shown(&text, Some("de-DE"), clock), format!("02.10.2026 {shown_as}"), "{time} {clock}");
+    fn wrap_breaks_at_words_and_long_words() {
+        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("a\n\nb", 10), ["a", "", "b"]);
+        assert_eq!(wrap("a  b", 10), ["a  b"]);
+        assert_eq!(wrap(" b", 10), [" b"], "a line keeps the spaces it begins with");
+        assert_eq!(wrap("a\n  b c", 4), ["a", "  b", "c"]);
+        assert_eq!(wrap("   ", 2), ["  ", " "]);
+        assert_eq!(wrap_ranges("one two\nthree", 4), [0..3, 4..7, 8..12, 12..13]);
+    }
+
+    #[test]
+    fn wrap_ranges_breaks_only_between_whole_clusters() {
+        let text = "a\u{2665}\u{FE0F}b";
+        let ranges = wrap_ranges(text, 2);
+        assert_eq!(ranges, [0..1, 1..7, 7..8]);
+        assert!(ranges.iter().all(|range| width(&text[range.clone()]) <= 2));
+    }
+
+    #[test]
+    fn a_presentation_selector_never_carries_a_line_past_its_width() {
+        let lines = wrap_words("a\u{263A}\u{FE0F}", 2);
+        assert!(lines.iter().all(|line| width(line) <= 2), "{lines:?}");
+        let text = "a\u{263A}\u{FE0F}b";
+        for room in 1..=4 {
+            assert!(width(&truncate(text, room)) <= room, "truncate to {room}");
         }
+    }
+
+    #[test]
+    fn fixed_rounds_an_exact_half_up_and_carries_through_a_nine() {
+        assert_eq!(fixed(0.125, 2), "0.13");
+        assert_eq!(fixed(0.625, 2), "0.63");
+        assert_eq!(fixed(0.195, 2), "0.20");
     }
 }

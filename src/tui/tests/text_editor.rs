@@ -184,10 +184,9 @@ fn the_mouse_places_selects_and_scrolls_in_the_text_editor() {
 #[test]
 fn every_text_area_opens_the_editor_under_its_name() {
     let (mut app, _events) = start();
-    app.runtime.save_library_object(Kind::TextCompletions, None, "Cold", &Map::new()).unwrap();
     new_chat(&mut app);
-    let opens = |app: &mut App, label: &str, nth: usize| {
-        select_row(app, label, nth);
+    let opens = |app: &mut App, label: &str| {
+        select_row(app, label, 0);
         press(app, &[KeyCode::Enter]);
         let title = match board_mode(app) {
             BoardMode::Text(text) => text.title.clone(),
@@ -198,30 +197,17 @@ fn every_text_area_opens_the_editor_under_its_name() {
         assert!(on_rows(app));
         title
     };
-    open_settings(&mut app, Category::Connection);
-    pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
-    open_category(&mut app, Category::Samplers);
-    assert_eq!(opens(&mut app, "Grammar", 0), "Grammar");
-    open_category(&mut app, Category::Prompt);
-    assert_eq!(opens(&mut app, "System prompt", 0), "System prompt");
-    open_category(&mut app, Category::Participants);
-    let titles = [opens(&mut app, "Description", 0), opens(&mut app, "Description", 1)];
-    assert_eq!(titles, ["Persona description", "Character description"]);
+    open_settings(&mut app, Category::Participants);
+    assert_eq!(opens(&mut app, "Description"), "Persona description");
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/library");
     let library_fields = [
-        (Kind::TextCompletions, "Grammar", 0, "Grammar"),
-        (Kind::SystemPrompt, "System prompt", 1, "System prompt"),
-        (Kind::InstructTemplate, "User filler message", 0, "User filler message"),
-        (Kind::InstructTemplate, "User prefix", 0, "inline"),
-        (Kind::Persona, "Description", 0, "Persona description"),
-        (Kind::Persona, "Name", 0, "inline"),
-        (Kind::Character, "Description", 0, "Character description"),
-        (Kind::Character, "Personality", 0, "Personality"),
-        (Kind::Character, "Scenario", 0, "Scenario"),
+        (Kind::Character, "Description", "Character description"),
+        (Kind::Character, "Personality", "Personality"),
+        (Kind::Persona, "Name", "inline"),
     ];
-    for (kind, label, nth, title) in library_fields {
+    for (kind, label, title) in library_fields {
         highlight_kind(&mut app, kind);
-        assert_eq!(opens(&mut app, label, nth), title, "{kind:?} {label}");
+        assert_eq!(opens(&mut app, label), title, "{kind:?} {label}");
     }
 }

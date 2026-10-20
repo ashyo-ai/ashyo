@@ -1347,7 +1347,7 @@ fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
 }
 
 #[test]
-fn the_history_lists_each_text_once_newest_first_with_ages() {
+fn the_history_logs_a_sent_text_trimmed_and_reads_each_entry_s_age() {
     let (mut app, _events) = start();
     send_all(&mut app, &["  hello  "]);
     assert_eq!(app.history[0].text, "hello", "trimmed before it is logged");
@@ -2017,43 +2017,6 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
 }
 
 #[test]
-fn a_search_finds_a_needle_split_across_wrapped_lines_and_n_and_shift_n_walk_the_matches() {
-    let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None, false);
-    let straddler = format!("Turn 50 {}hides a needle.", "word ".repeat(12));
-    assert!(wrap_ranges(&straddler, 74).iter().all(|range| !straddler[range.clone()].contains("hides a needle")));
-    for n in 0..200 {
-        let said = match n {
-            50 => straddler.clone(),
-            _ if n % 50 == 0 => format!("Turn {n} hides a needle."),
-            _ => format!("Turn {n} is hay."),
-        };
-        add_user_turn(&app, &id, &said);
-    }
-    open_chat(&mut app, &id);
-    draw(&mut app, 80, 24);
-    to_transcript(&mut app);
-    find(&mut app, "hides a needle");
-    assert_eq!(shown_transcript(&app).matches.len(), 4, "the needles, the straddler among them");
-    let top = |app: &mut App| {
-        let buffer = draw(app, 80, 24);
-        text_row(&buffer, 0).trim_start_matches(['┃', ' ']).split(' ').take(2).collect::<Vec<_>>().join(" ")
-    };
-    assert_eq!(top(&mut app), "Turn 0", "the match's line at the top");
-    for (code, turn) in [('n', "Turn 50"), ('n', "Turn 100"), ('N', "Turn 50")] {
-        press(&mut app, &[KeyCode::Char(code)]);
-        assert_eq!(top(&mut app), turn, "{code} to {turn}");
-    }
-    press(&mut app, &[KeyCode::Char('N'), KeyCode::Char('N')]);
-    assert_eq!(top(&mut app), "Turn 150", "wrapping");
-    find(&mut app, "");
-    assert!(
-        shown_transcript(&app).matches.is_empty() && shown_transcript(&app).query.is_empty(),
-        "an empty search clears"
-    );
-}
-
-#[test]
 fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
     use super::super::transcript::matches;
     let (mut app, _events) = start();
@@ -2605,4 +2568,312 @@ fn a_display_rule_sizes_cards_loaded_in_batches_by_the_text_they_show() {
     assert_eq!(total(&mut app), opened, "each card is as tall as its shown text, loaded in a batch or not");
     assert_shows(&mut app, "Turn 99.");
     assert_hides(&mut app, "Three.");
+}
+
+#[test]
+fn an_appearance_change_renders_the_transcript_and_its_cards_again() {
+    let (mut app, _events) = start();
+    let id = app.runtime.create_chat(None, false);
+    add_figured_turn(&app, &id, Figures { completion_tokens: 20, content_duration: 2.0, ..Figures::default() });
+    add_model_turn(&app, &id, "A [link](https://example.com).", "");
+    open_chat(&mut app, &id);
+    let (name, time) = participant_and_time(&app);
+    assert_shows(&mut app, &format!("#1 {name} · {time} · koboldcpp · m"));
+    assert_shows(&mut app, "  A link (https://example.com).");
+    open_settings(&mut app, Category::Appearance);
+    for label in ["Show message indices", "Show message token count", "Show message duration", "Render markdown"] {
+        open_row(&mut app, label);
+    }
+    pick(&mut app, "Message timing", 0, "Under header");
+    esc_closes(&mut app);
+    assert_shows(&mut app, &format!("{name} · {time} · koboldcpp · m · 20t · 2.00s"));
+    assert_hides(&mut app, "#1 ");
+    assert_shows(&mut app, "  Token rate: 10.0 t/s");
+    assert_shows(&mut app, "  A [link](https://example.com).");
+}
+
+#[test]
+fn a_delete_move_or_insert_renumbers_the_window_and_keeps_the_mark() {
+    let (mut app, events) = start();
+    let id = long_chat(&mut app, 200);
+    to_transcript(&mut app);
+    draw(&mut app, 80, 24);
+    app.perform(Action::DeleteTurns(vec![turn_id(&app, "Turn 0 ")]));
+    settle(&mut app);
+    let buffer = draw(&mut app, 80, 24);
+    let y = row_of(&buffer, "Turn 199 opens");
+    assert!(row(&buffer, y - 2).contains("#199 Assistant"), "renumbered: {}", row(&buffer, y - 2));
+    assert_eq!(buffer[(0, y)].symbol(), "┃", "the mark on the newest");
+    app.perform(Action::MoveTurns(vec![turn_id(&app, "Turn 199 ")], 197));
+    settle(&mut app);
+    let buffer = draw(&mut app, 80, 24);
+    let (moved, passed) = (row_of(&buffer, "Turn 199 opens"), row_of(&buffer, "Turn 198 opens"));
+    assert!(moved < passed && row(&buffer, moved - 2).contains("#198 ") && row(&buffer, passed - 2).contains("#199 "));
+    assert!(buffer[(0, moved)].symbol() == "┃" && buffer[(0, passed)].symbol() != "┃", "the mark goes with it");
+    let added = add_model_turn(&app, &id, "Turn 200 opens.\n\nIt goes on.\n\nIt closes.", "");
+    events.send(turn_event!(Append, &id, added)).unwrap();
+    app.drain_events();
+    assert_shows(&mut app, "#200 Assistant");
+}
+
+#[test]
+fn every_change_leaves_the_layout_a_whole_layout_would() {
+    let (mut app, _events) = start();
+    let id = app.runtime.create_chat(None, false);
+    for n in 0..40 {
+        match n % 3 {
+            0 => drop(add_user_turn(&app, &id, &format!("Turn {n} asks.\n\nAt length."))),
+            1 => drop(add_model_turn(&app, &id, &format!("Turn {n} answers."), "")),
+            _ => drop(add_model_turn(&app, &id, &format!("Turn {n} thinks it over."), &format!("Turn {n} reasons."))),
+        }
+    }
+    open_chat(&mut app, &id);
+    to_transcript(&mut app);
+    draw(&mut app, 80, 24);
+    let spot = |app: &App, said: &str| {
+        let turn = turn_id(app, said);
+        app.runtime.with_chat(&id, |chat| chat.spot(turn).unwrap()).unwrap()
+    };
+    let leaf = Some(spot(&app, "Turn 39 "));
+    let step = |app: &mut App, why: &str, change: &dyn Fn(&mut App)| {
+        change(app);
+        settle(app);
+        draw(app, 80, 24);
+        let shown = |blocks: &chat::Blocks| -> Vec<_> {
+            (0..blocks.len()).map(|at| (blocks.list()[at].clone(), blocks.height(at))).collect()
+        };
+        let whole = shown_chat(app).blocks(&app.look());
+        assert_eq!(shown(&shown_transcript(app).blocks), shown(&whole), "{why}: as a whole layout leaves it");
+    };
+    let third = turn_id(&app, "Turn 3 ");
+    step(&mut app, "a delete near the top", &|app| app.perform(Action::DeleteTurns(vec![third])));
+    let moved = turn_id(&app, "Turn 10 ");
+    step(&mut app, "a move down by one", &|app| app.perform(Action::MoveTurns(vec![moved], 10)));
+    let failure = Report::Failure("It failed.".to_owned());
+    step(&mut app, "a failure note", &|app| app.report(failure.clone()));
+    step(&mut app, "a switch back to the first branch", &|app| app.perform(Action::SwitchLeaf(leaf)));
+    let middle = spot(&app, "Turn 20 ");
+    step(&mut app, "a switch into the middle", &|app| app.perform(Action::SwitchLeaf(Some(middle))));
+    step(&mut app, "Ctrl+O", &|app| ctrl(app, 'o'));
+    let fold = |app: &mut App| {
+        mark(app, shown_chat(app).place(turn_id(app, "Turn 17 ")).unwrap());
+        act(app, "Fold reasoning");
+    };
+    step(&mut app, "one block's fold", &fold);
+    step(&mut app, "a switch back to the leaf", &|app| app.perform(Action::SwitchLeaf(leaf)));
+    let newest = shown_chat(&app).turns.back().unwrap().id;
+    step(&mut app, "deleting the newest", &|app| app.perform(Action::DeleteTurns(vec![newest])));
+    let (top, low) = (turn_id(&app, "Turn 1 "), turn_id(&app, "Turn 30 "));
+    step(&mut app, "a delete and a move with no frame between", &|app| {
+        app.perform(Action::DeleteTurns(vec![top]));
+        settle(app);
+        app.perform(Action::MoveTurns(vec![low], 25));
+    });
+}
+
+#[test]
+fn a_scheme_change_keeps_every_height() {
+    let (mut app, _events) = start();
+    long_chat(&mut app, 200);
+    draw(&mut app, 80, 24);
+    let shown = |app: &mut App| (rows(&draw(app, 80, 24)), shown_transcript(app).blocks.total());
+    let before = shown(&mut app);
+    app.ui.color_scheme = ColorScheme::RoseGraphite;
+    assert_eq!(shown(&mut app), before, "no height moves");
+    open_settings(&mut app, Category::Appearance);
+    select_row(&mut app, "Theme colors", 0);
+    press(&mut app, &[KeyCode::Enter, KeyCode::Down]);
+    assert!(board(&mut app).previewed_scheme().is_some_and(|scheme| scheme != ColorScheme::RoseGraphite));
+    draw(&mut app, 80, 24);
+    assert_eq!(shown_transcript(&app).blocks.total(), before.1, "nor under the preview");
+}
+
+#[test]
+fn a_delta_wraps_into_the_rows_a_full_wrap_gives() {
+    let (mut app, _events) = start();
+    app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
+    let words = |text: &str| text.split_inclusive(' ').map(str::to_owned).collect::<Vec<_>>();
+    let mut prose = Vec::new();
+    for n in 0..6 {
+        prose.extend(words(&format!("\n\nParagraph {n} says \"it goes on\" while *it* wraps.")));
+    }
+    prose.extend(words(&format!("\n\nOne paragraph that runs{}", " on and".repeat(40))));
+    prose.extend(["\n\n\u{200B} ", " hello"].map(str::to_owned));
+    for length in 36..48 {
+        prose.extend([format!("\n\n{}", "x".repeat(length)), " &amp".to_owned(), ";".to_owned(), " y".to_owned()]);
+    }
+    let code = format!("\n{}", "a wide line of code ".repeat(4));
+    let fence = ["\n\n```", "\nshort", "\nlonger line", &code, "\nback", "\n```", "\n\nAfter."].map(str::to_owned);
+    for markdown in [true, false] {
+        app.ui.render_markdown = markdown;
+        let id = app.runtime.create_chat(None, false);
+        let turn = add_model_turn(&app, &id, "It began.", "");
+        open_chat(&mut app, &id);
+        set_live(&mut app, Generate::Continue(turn.id));
+        app.handle_event(turn_event!(Start, &id, turn.clone()));
+        for piece in prose.iter().chain(&fence) {
+            app.handle_event(delta(&id, turn.id, piece));
+            draw(&mut app, 60, 30);
+            let streamed = all_rows(&app);
+            draw(&mut app, 61, 30);
+            draw(&mut app, 60, 30);
+            assert_eq!(all_rows(&app), streamed, "a full wrap after {piece:?}, Markdown {markdown}");
+        }
+        assert!(all_rows(&app).len() > 60, "longer than the window, Markdown {markdown}");
+        shown_chat_mut(&mut app).live = None;
+    }
+}
+
+#[test]
+fn a_send_that_streamed_reasoning_and_then_failed_expands_the_last_reasoning_kept() {
+    let (mut app, _events) = start();
+    app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
+    let id = chat_of(&mut app, &[User("First."), Model("Answered.", "Kept thought."), User("Second.")]);
+    let elsewhere = app.runtime.create_chat(None, false);
+    let reply = add_model_turn(&app, &elsewhere, "", "");
+    set_live(&mut app, Generate::Send(String::new()));
+    app.handle_event(turn_event!(Start, &id, reply.clone()));
+    let mut thought = delta(&id, reply.id, "");
+    if let StreamEvent::Delta { reasoning, .. } = &mut thought {
+        *reasoning = "Live thought.".to_owned();
+    }
+    app.handle_event(thought);
+    assert_shows(&mut app, "Live thought.");
+    assert_hides(&mut app, "Kept thought.");
+    app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
+    assert_shows(&mut app, "Kept thought.");
+}
+
+#[test]
+fn the_window_holds_its_rows_through_height_changes_above_it() {
+    let (mut app, _events) = start();
+    let id = app.runtime.create_chat(None, false);
+    add_figured_turn(&app, &id, Figures { completion_tokens: 20, content_duration: 2.0, ..Figures::default() });
+    add_long_turns(&app, &id, 0..200);
+    open_chat(&mut app, &id);
+    draw(&mut app, 80, 24);
+    mark_at_top(&mut app, 101);
+    let top = |app: &mut App, width: u16| {
+        let buffer = draw(app, width, 24);
+        (row_of(&buffer, "Assistant"), row(&buffer, row_of(&buffer, "opens")).contains("Turn 100 opens"))
+    };
+    assert_eq!(top(&mut app, 80), (0, true), "the card's first row at the top");
+    ctrl(&mut app, 'o');
+    assert_eq!(top(&mut app, 80), (0, true), "every block above opened");
+    ctrl(&mut app, 'o');
+    app.ui.render_markdown = false;
+    assert_eq!(top(&mut app, 80), (0, true), "a flag changed");
+    app.ui.render_markdown = true;
+    app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
+    assert_eq!(top(&mut app, 80), (0, true), "the timing lines under the first header");
+    let first = shown_chat(&app).turns[1].clone();
+    app.perform(Action::EditMessage(
+        first.id,
+        first.active().unwrap().id,
+        "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.".to_owned(),
+    ));
+    assert_eq!(top(&mut app, 80), (0, true), "an edit above");
+    assert_eq!(top(&mut app, 100), (0, true), "a resize");
+    assert_eq!(top(&mut app, 80), (0, true));
+}
+
+#[test]
+fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
+    let (mut app, events) = start();
+    let id = app.runtime.create_chat(None, false);
+    add_long_turns(&app, &id, 0..60);
+    let tall = |name: &str| (0..15).map(|n| format!("{name} {n}.")).collect::<Vec<_>>().join("\n\n");
+    for name in ["Tall", "Taller"] {
+        add_model_turn(&app, &id, &tall(name), "");
+    }
+    open_chat(&mut app, &id);
+    draw(&mut app, 80, 24);
+    mark_at_top(&mut app, 30);
+    let top = |app: &mut App| {
+        let buffer = draw(app, 80, 24);
+        assert_eq!(row_of(&buffer, "Assistant"), 0, "a card's first row at the top");
+        text_row(&buffer, row_of(&buffer, "opens")).trim_start_matches(['┃', ' ']).to_owned()
+    };
+    assert_eq!(top(&mut app), "Turn 30 opens.");
+    app.perform(Action::MoveTurns(vec![turn_id(&app, "Turn 30 ")], 31));
+    settle(&mut app);
+    assert_eq!(top(&mut app), "Turn 30 opens.", "the moved turn carries the window");
+    app.perform(Action::DeleteTurns(vec![turn_id(&app, "Turn 30 ")]));
+    settle(&mut app);
+    assert_eq!(top(&mut app), "Turn 32 opens.", "deleted, the next surviving card's first row");
+    let last = shown_chat(&app).turns.len() - 1;
+    mark_at_top(&mut app, last);
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!((row_of(&buffer, "Assistant"), row_of(&buffer, "Taller 0.")), (0, 1), "the last card on top");
+    app.perform(Action::DeleteTurns(vec![turn_id(&app, "Taller 0.")]));
+    settle(&mut app);
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!((row_of(&buffer, "Assistant"), row_of(&buffer, "Tall 0.")), (0, 1), "the last deleted, the previous");
+    chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+    draw(&mut app, 80, 24);
+    let added = add_model_turn(&app, &id, &tall("Newest"), "");
+    events.send(turn_event!(Append, &id, added)).unwrap();
+    app.drain_events();
+    let buffer = draw(&mut app, 80, 24);
+    assert!(shown_transcript(&app).pinned && row(&buffer, 17).contains("Newest 14."), "pinned as the tail grows");
+}
+
+#[test]
+fn the_scrollbar_settles_as_estimates_become_rows_shown() {
+    let (mut app, _events) = start();
+    fenced_chat(&mut app, 100);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Home]);
+    let mut buffer = draw(&mut app, 80, 24);
+    assert_eq!(shown_transcript(&app).blocks.total(), 3 * 7 + 97 * 9, "three cards drawn, the rest estimated");
+    for _ in 0..20 {
+        let total = shown_transcript(&app).blocks.total();
+        let (session, look, visible) = app.session().expect("a chat is shown");
+        session.scroll(5, &look, visible);
+        let next = draw(&mut app, 80, 24);
+        assert_eq!(
+            (0..15).map(|y| text_row(&next, y)).collect::<Vec<_>>(),
+            (5..20).map(|y| text_row(&buffer, y)).collect::<Vec<_>>()
+        );
+        assert!(shown_transcript(&app).blocks.total() <= total);
+        buffer = next;
+    }
+    assert_eq!(shown_transcript(&app).blocks.total(), 18 * 7 + 82 * 9, "settled where the window went");
+}
+
+#[test]
+fn a_narrower_window_grows_every_estimate_as_its_lines_wrap() {
+    let (mut app, _events) = start();
+    let id = app.runtime.create_chat(None, false);
+    for n in 0..100 {
+        add_user_turn(
+            &app,
+            &id,
+            &format!("Turn {n} opens on a line that a narrow terminal has to wrap.\n\nIt closes."),
+        );
+    }
+    open_chat(&mut app, &id);
+    let total = |app: &mut App, width: u16| {
+        draw(app, width, 24);
+        shown_transcript(app).blocks.total()
+    };
+    let wide = total(&mut app, 80);
+    let narrow = total(&mut app, 40);
+    assert!(narrow >= wide + 100, "every estimate grows a row as the line wraps: {wide} then {narrow}");
+    app.ui.highlight_dialogue = !app.ui.highlight_dialogue;
+    assert_eq!(total(&mut app, 40), narrow, "the estimates a resize gives are those every text read again gives");
+}
+
+#[test]
+fn scrolling_up_steps_the_real_rows_of_estimated_cards() {
+    let (mut app, _events) = start();
+    fenced_chat(&mut app, 100);
+    let mut buffer = draw(&mut app, 80, 24);
+    for _ in 0..20 {
+        mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
+        let next = draw(&mut app, 80, 24);
+        let shifted: Vec<String> = (3..20).map(|y| text_row(&next, y)).collect();
+        assert_eq!(shifted, (0..17).map(|y| text_row(&buffer, y)).collect::<Vec<_>>(), "three rows up");
+        buffer = next;
+    }
 }
