@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,7 +28,7 @@ use crate::staging;
 
 use bundle::{sorted, user_turn, uuid, uuids};
 use estimate::{NoCounts, estimated, full_snapshot};
-use http::Held;
+use http::{Gate, Routes};
 use json::map;
 use staging::{add_model_turn, add_user_turn, stage_stub_account, wait_refreshed};
 
@@ -849,19 +848,11 @@ fn a_ui_update_is_kept_only_once_saved() {
     assert_eq!(saved, json!({"version": 0, "ui": {"show_message_indices": false}}));
 }
 
-fn held_backend(first: i64, later: i64) -> Held {
-    let arrived = AtomicUsize::new(0);
-    http::serve_gated(move |_| {
-        let value = if arrived.fetch_add(1, Ordering::SeqCst) == 0 { first } else { later };
-        (200, format!(r#"{{"value":{value}}}"#))
-    })
-}
-
-fn closed_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
+fn closed_koboldcpp_chat(runtime: &Runtime) -> String {
     let id = runtime.create_chat(None, false);
     let patch = settings_patch!(
         connection_provider: Patch::Set(koboldcpp::KEY),
-        connection_overrides: map(json!({"address": "127.0.0.1", "port": port})),
+        connection_overrides: map(json!({"address": "127.0.0.1", "port": 5001})),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
     runtime.close_chat(&id).unwrap();
@@ -880,65 +871,28 @@ fn next_event(events: &mpsc::Receiver<StreamEvent>) -> StreamEvent {
 
 #[test]
 fn opening_a_chat_returns_before_its_connection_answers() {
-    let runtime = scratch::runtime("open-unanswered");
-    let backend = held_backend(13312, 13312);
-    let id = closed_koboldcpp_chat(&runtime, backend.port);
+    let routes = Routes::default();
+    let runtime = scratch::prepare_on(scratch::paths("open-unanswered"), &routes);
+    let (gate, (arrive, arrivals)) = (Gate::default(), mpsc::channel());
+    let held = gate.clone();
+    routes.route("127.0.0.1:5001", move |_, _| {
+        let _ = arrive.send(());
+        held.wait();
+        (200, r#"{"value":13312}"#.to_owned())
+    });
+    let id = closed_koboldcpp_chat(&runtime);
     let events = runtime.stream_events();
     let chat = runtime.open_chat(&id).unwrap();
-    backend.arrived();
+    arrivals.recv_timeout(Duration::from_secs(10)).expect("a request arrives");
     let config = runtime.config();
     let size = chat.state.setting(&config, Kind::Connection, "context_size");
     assert_eq!(size.unwrap().value, Value::Null, "opened with nothing learned");
-    backend.release();
+    gate.open();
     assert!(matches!(
         next_event(&events),
         StreamEvent::Refreshed { chat_id } if chat_id == id
     ));
     assert_eq!(context_size(&runtime, &id), json!(13312));
-}
-
-#[test]
-fn a_refresh_answers_only_the_opening_it_was_started_for() {
-    let runtime = scratch::runtime("refresh-opening");
-    let backend = held_backend(13312, 8192);
-    let id = closed_koboldcpp_chat(&runtime, backend.port);
-    let events = runtime.stream_events();
-    let mark = logs::mark();
-    runtime.open_chat(&id).unwrap();
-    backend.arrived();
-    runtime.close_chat(&id).unwrap();
-    assert_eq!(runtime.flush(), Vec::<String>::new());
-    runtime.open_chat(&id).unwrap();
-    backend.arrived();
-    backend.release();
-    assert!(matches!(
-        next_event(&events),
-        StreamEvent::Refreshed { chat_id } if chat_id == id
-    ));
-    runtime.wait_idle();
-    let reports = logs::reports_since(mark, &id);
-    assert!(reports[0].starts_with("WARN "), "{reports:?}");
-    assert!(reports[0].contains("learned nothing"), "{reports:?}");
-    assert_eq!(context_size(&runtime, &id), json!(8192), "the reopening's answer, the first opening's dropped");
-    assert!(events.try_recv().is_err(), "nothing sent for the first opening");
-}
-
-#[test]
-fn a_refresh_answering_a_closed_chat_is_dropped_quietly() {
-    let runtime = scratch::runtime("refresh-closed");
-    let backend = held_backend(13312, 13312);
-    let id = closed_koboldcpp_chat(&runtime, backend.port);
-    let events = runtime.stream_events();
-    let mark = logs::mark();
-    runtime.open_chat(&id).unwrap();
-    backend.arrived();
-    runtime.close_chat(&id).unwrap();
-    backend.release();
-    runtime.wait_idle();
-    let dropped = |line: &String| line.contains(&id) && line.contains("Dropped");
-    assert!(logs::lines_since(mark).iter().any(dropped), "the answer was dropped");
-    assert_eq!(logs::reports_since(mark, &id), Vec::<String>::new());
-    assert!(events.try_recv().is_err(), "nothing sent for the closed chat");
 }
 
 #[test]

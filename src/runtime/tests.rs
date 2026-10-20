@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use serde_json::{Map, json};
 
@@ -11,19 +12,12 @@ use crate::config::Kind;
 use crate::prompt::Inputs;
 use crate::provider::koboldcpp;
 use crate::settings_patch;
-use crate::support::http::serve;
-use crate::support::scratch::runtime;
-use crate::support::staging::{self, awaited, closed, loopback_openrouter_config, sql, test_model_chat, wait_for};
+use crate::support::http::{Gate, Routes};
+use crate::support::logs;
+use crate::support::scratch::{self, runtime};
+use crate::support::staging::{self, awaited, closed, sql, test_model_chat, wait_for};
 use crate::transcript::{Format, Include};
 use crate::view::Loading;
-
-const PROVIDERS: &str = r#"{"data":[{"slug":"chutes","name":"Chutes"}]}"#;
-
-fn loopback_runtime(name: &str, port: u16) -> Runtime {
-    let runtime = runtime(name);
-    runtime.lock().config = loopback_openrouter_config(&runtime, port);
-    runtime
-}
 
 #[test]
 fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
@@ -285,38 +279,48 @@ fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
 }
 
 #[test]
-fn a_chat_reopened_mid_fetch_records_no_provider_names() {
-    let runtime: Arc<OnceLock<Runtime>> = Arc::default();
-    let chat_id: Arc<OnceLock<String>> = Arc::default();
-    let (reopener, id_cell) = (Arc::clone(&runtime), Arc::clone(&chat_id));
-    let listings = AtomicUsize::new(0);
-    let (port, _) = serve(move |path, _| {
-        if path != "/api/v1/providers" {
-            return (500, String::new());
-        }
-        match listings.fetch_add(1, Ordering::SeqCst) {
-            0 => {
-                let (runtime, id) = (reopener.get().unwrap(), id_cell.get().unwrap());
-                runtime.close_chat(id).unwrap();
-                runtime.flush();
-                runtime.open_chat(id).unwrap();
-                (200, PROVIDERS.to_owned())
-            }
-            1 => (500, String::new()),
-            _ => (200, PROVIDERS.to_owned()),
-        }
+fn a_refresh_answers_only_the_opening_it_was_started_for_and_drops_a_closed_chats_answer_quietly() {
+    let routes = Routes::default();
+    let runtime = scratch::prepare_on(scratch::paths("refresh-opening"), &routes);
+    let (gate, (arrive, arrivals)) = (Gate::default(), mpsc::channel());
+    let (held, arrived) = (gate.clone(), AtomicUsize::new(0));
+    routes.route("openrouter.ai", move |_, _| {
+        let name = ["Chutes", "DeepInfra", "Groq"][arrived.fetch_add(1, Ordering::SeqCst)];
+        let _ = arrive.send(());
+        held.wait();
+        (200, json!({"data": [{"slug": name.to_lowercase(), "name": name}]}).to_string())
     });
-    let runtime = runtime.get_or_init(|| loopback_runtime("names-reopened", port));
-    let id = test_model_chat(runtime, None, json!({}));
-    chat_id.set(id.clone()).unwrap();
+    let closed_chat = || {
+        let id = test_model_chat(&runtime, None, json!({"context_size": 8192}));
+        closed(&runtime, &id);
+        id
+    };
+    let (dropped, id) = (closed_chat(), closed_chat());
     let events = runtime.stream_events();
-    runtime.refresh_chat_connection_metadata(&id).unwrap();
-    let event = events.iter().find(|event| !matches!(event, StreamEvent::Saved { .. })).unwrap();
-    assert!(matches!(event, StreamEvent::Refreshed { chat_id } if chat_id == id));
-    assert!(runtime.model_provider_names_missing());
-    runtime.refresh_chat_connection_metadata(&id).unwrap();
+    let mark = logs::mark();
+    let opened = |id: &str| {
+        runtime.open_chat(id).unwrap();
+        arrivals.recv_timeout(Duration::from_secs(10)).expect("its fetch arrives");
+    };
+    opened(&dropped);
+    closed(&runtime, &dropped);
+    opened(&id);
+    closed(&runtime, &id);
+    opened(&id);
+    gate.open();
+    let event = events.recv_timeout(Duration::from_secs(10)).expect("an event arrives");
+    assert!(matches!(&event, StreamEvent::Refreshed { chat_id } if *chat_id == id), "{event:?}");
+    runtime.wait_idle();
+    let reports = logs::reports_since(mark, &id);
+    assert!(reports[0].starts_with("WARN "), "{reports:?}");
+    assert!(reports[0].contains("learned nothing"), "{reports:?}");
     let names = runtime.lock().providers.model_provider_names.clone();
-    assert_eq!(names, HashMap::from([("chutes".to_owned(), "Chutes".to_owned())]));
+    let reopening = HashMap::from([("groq".to_owned(), "Groq".to_owned())]);
+    assert_eq!(names, reopening, "the reopening's names, the earlier openings' dropped");
+    let quiet = |line: &String| line.contains(&dropped) && line.contains("Dropped");
+    assert!(logs::lines_since(mark).iter().any(quiet), "the closed chat's answer was dropped");
+    assert_eq!(logs::reports_since(mark, &dropped), Vec::<String>::new());
+    assert!(events.try_recv().is_err(), "nothing sent for the earlier openings");
 }
 
 #[test]
@@ -418,7 +422,7 @@ fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
 
 #[test]
 fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() {
-    let runtime = loopback_runtime("stream-panic", serve(|_, _| (500, String::new())).0);
+    let runtime = runtime("stream-panic");
     let events = runtime.stream_events();
     let id = test_model_chat(&runtime, None, json!({}));
     let generation = runtime.prepare_stream(&id, &Generate::Send("Hi.".to_owned()), None).unwrap();

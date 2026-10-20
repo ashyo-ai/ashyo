@@ -10,12 +10,10 @@ use serde_json::{Value, json};
 
 use crate::bundle;
 use crate::json;
-use crate::port;
 use crate::scratch;
 
 use bundle::{generated, message, name, shared, ts, turn, user, uuid as id};
 use json::map;
-use port::closed_port;
 use uuid::Uuid;
 
 fn alternates(ids: &[&str], active: usize) -> Turn {
@@ -755,7 +753,7 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         ("none", |_| {}),
         ("all", |c| *c = json!({})),
     ];
-    let port = closed_port();
+    let port = 5001;
     let (runtime, id, full, turns) = reopened_without("only-full", port, |_| {});
     let loaded = runtime.open_chat(&id).unwrap();
     assert_eq!((&loaded.state, &*loaded.turns), (&full, &turns), "every item present loads as written");
