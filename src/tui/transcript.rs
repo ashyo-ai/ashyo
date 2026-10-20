@@ -252,7 +252,7 @@ impl Session {
             focused: look.focused,
             ui: look.ui.clone(),
             scheme,
-            zone: jiff::tz::TimeZone::system(),
+            zone: format::zone(),
             query: view.query.clone(),
             current: view.matches.get(view.current).copied(),
         })

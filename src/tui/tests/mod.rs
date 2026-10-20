@@ -122,6 +122,7 @@ fn launch() -> (App, mpsc::Sender<StreamEvent>) {
 
 fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     ashyo::text::set_locale(Some("en-US"));
+    format::set_zone(jiff::tz::TimeZone::UTC);
     let (sender, receiver) = mpsc::channel();
     let from_runtime = runtime.stream_events();
     let forward = sender.clone();
@@ -137,6 +138,7 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     let now = Rc::new(Cell::new(Instant::now()));
     let clock = Rc::clone(&now);
     app.clock = Box::new(move || clock.get());
+    app.started = (queued().jiff(), now.get());
     app.read_clipboard = Box::new(|| Err("no tool".to_owned()));
     app.notify = Arc::new(|_| Ok(()));
     CLOCKS.with(|clocks| clocks.borrow_mut().push(now));

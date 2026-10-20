@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use ashyo::chat::Timestamp;
 pub use ashyo::text::width;
@@ -15,6 +16,17 @@ type DateFormatter = FixedCalendarDateTimeFormatter<Gregorian, YMD>;
 
 thread_local! {
     static DATE: Option<DateFormatter> = formatter(ashyo::text::locale());
+}
+
+static ZONE: OnceLock<TimeZone> = OnceLock::new();
+
+#[cfg(test)]
+pub fn set_zone(zone: TimeZone) {
+    let _ = ZONE.set(zone);
+}
+
+pub fn zone() -> TimeZone {
+    ZONE.get().cloned().unwrap_or_else(TimeZone::system)
 }
 
 pub fn time_locale(lc_all: Option<&str>, lc_time: Option<&str>, lang: Option<&str>) -> Option<String> {
@@ -42,7 +54,7 @@ fn date_time_with(timestamp: Timestamp, formatter: Option<&DateFormatter>, zone:
 }
 
 fn date_time(timestamp: Timestamp, clock: &str) -> String {
-    DATE.with(|formatter| date_time_with(timestamp, formatter.as_ref(), &TimeZone::system(), clock))
+    DATE.with(|formatter| date_time_with(timestamp, formatter.as_ref(), &zone(), clock))
 }
 
 pub fn time(timestamp: Timestamp) -> String {

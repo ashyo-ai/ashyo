@@ -286,7 +286,7 @@ pub struct App {
     pub temporary: Option<Session>,
     left: Vec<String>,
     pub clock: Box<dyn Fn() -> Instant>,
-    started: (jiff::Timestamp, Instant),
+    pub started: (jiff::Timestamp, Instant),
     pub list_models: ListModels,
     pub list_model_providers: ListModelProviders,
     pub read_clipboard: Box<dyn Fn() -> Result<String, String>>,
