@@ -231,7 +231,10 @@ fn a_send_streams_a_new_turn_in_order_restamping_but_not_copying_earlier_turns_a
     });
     let turns = |runtime: &Runtime| runtime.with_chat(&id, |chat| Arc::as_ptr(&chat.turns)).unwrap();
     let before = turns(&runtime);
+    let mark = logs::mark();
     let events = send(&runtime, &id, "Hi.");
+    let written = |line: &String| line.contains("Hi.") || line.contains("Hello");
+    assert!(!logs::lines_since(mark).iter().any(written), "no log line writes the prompt or the reply");
     assert_eq!(turns(&runtime), before, "the turns were copied on write");
     let [earlier, sent, reply] = turn_ids(&runtime, &id)[..] else {
         panic!("an earlier turn, a sent turn and a reply");

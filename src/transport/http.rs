@@ -1,7 +1,6 @@
 use std::io::Read;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use log::{debug, trace};
 use strum::IntoStaticStr;
 
 use super::{Error, Network, Request, Stop};
@@ -38,58 +37,21 @@ fn classify<T>(error: Error) -> Reply<T> {
     }
 }
 
-struct Call<'a> {
-    method: &'static str,
-    url: &'a str,
-    start: Instant,
-}
-
-impl<'a> Call<'a> {
-    fn start(request: &'a Request) -> Call<'a> {
-        Call { method: request.method, url: &request.url, start: Instant::now() }
-    }
-
-    fn log(&self, status: Option<u16>) {
-        let (method, url) = (self.method, self.url);
-        let elapsed = self.start.elapsed().as_secs_f64();
-        match status {
-            Some(status) => debug!("{method} {url} answered {status} in {elapsed:.3} s"),
-            None => debug!("{method} {url} got no answer after {elapsed:.3} s"),
-        }
-    }
-
-    fn rejected<T>(&self, status: u16, body: String) -> Reply<T> {
-        trace!("{} {} rejected with body: {body}", self.method, self.url);
-        Reply::Rejected { status, body }
-    }
-}
-
 fn send<T>(
     network: &dyn Network,
     request: &Request,
     stop: &Stop,
     rejecting: bool,
-    read: impl FnOnce(&Call, u16, String) -> T,
+    read: impl FnOnce(u16, String) -> T,
 ) -> Reply<T> {
-    let call = Call::start(request);
     let response = match network.call(request, stop) {
         Ok(response) => response,
-        Err(error) => {
-            call.log(None);
-            return classify(error);
-        }
+        Err(error) => return classify(error),
     };
-    let status = response.status;
-    call.log(Some(status));
-    if rejecting && status >= 400 {
-        return call.rejected(status, response.body);
+    if rejecting && response.status >= 400 {
+        return Reply::Rejected { status: response.status, body: response.body };
     }
-    Reply::Ok(read(&call, status, response.body))
-}
-
-fn read_logged(call: &Call, body: String) -> String {
-    trace!("{} {} answered with body: {body}", call.method, call.url);
-    body
+    Reply::Ok(read(response.status, response.body))
 }
 
 pub(crate) fn get(
@@ -100,7 +62,7 @@ pub(crate) fn get(
     stop: &Stop,
 ) -> Reply<String> {
     let request = Request::call("GET", url, sent.to_vec(), (ContentType::Json, String::new()), read_timeout);
-    send(network, &request, stop, true, |call, _, body| read_logged(call, body))
+    send(network, &request, stop, true, |_, body| body)
 }
 
 pub(crate) fn post(
@@ -111,27 +73,15 @@ pub(crate) fn post(
     read_timeout: Duration,
     stop: &Stop,
 ) -> Reply<String> {
-    trace!("POST {url} sends body: {content}");
     let request = Request::call("POST", url, sent.to_vec(), (content_type, content.to_owned()), read_timeout);
-    send(network, &request, stop, true, |call, _, body| read_logged(call, body))
+    send(network, &request, stop, true, |_, body| body)
 }
 
 pub(crate) fn post_stream(network: &dyn Network, request: &Request) -> Reply<Box<dyn Read + Send>> {
-    trace!("POST {} sends body: {}", request.url, request.prompt);
-    let call = Call::start(request);
     match network.stream(request, &request.stop) {
-        Ok(body) => {
-            debug!("{} {} answered in {:.3} s", call.method, call.url, call.start.elapsed().as_secs_f64());
-            Reply::Ok(body)
-        }
-        Err(Error::RequestFailed { status, body, .. }) => {
-            call.log(Some(status));
-            call.rejected(status, body)
-        }
-        Err(error) => {
-            call.log(None);
-            classify(error)
-        }
+        Ok(body) => Reply::Ok(body),
+        Err(Error::RequestFailed { status, body, .. }) => Reply::Rejected { status, body },
+        Err(error) => classify(error),
     }
 }
 
@@ -144,5 +94,5 @@ pub(crate) fn post_secret(
 ) -> Reply<(u16, String)> {
     let request = Request::call("POST", url, Vec::new(), (content_type, content.to_owned()), timeout);
     let request = Request { limit: SECRET_BODY_LIMIT, ..request };
-    send(network, &request, stop, false, |_, status, body| (status, body))
+    send(network, &request, stop, false, |status, body| (status, body))
 }

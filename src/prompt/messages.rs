@@ -1,5 +1,3 @@
-use log::trace;
-
 use super::placement::arrange_items;
 use super::text::RowUnit;
 use super::{Candidate, CandidateKind, Inputs, Role};
@@ -125,8 +123,6 @@ impl Inputs {
             content.push_str(&chat_completions_content(&units, selected, index));
             (self.squashes(item.role, item.kind), message(item.role, content))
         });
-        let messages = self.post_process(squash(messages));
-        trace!("Rendered the chat-completions messages: {messages:?}");
-        messages
+        self.post_process(squash(messages))
     }
 }

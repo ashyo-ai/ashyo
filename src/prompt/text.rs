@@ -1,7 +1,5 @@
 use std::borrow::Cow;
 
-use log::trace;
-
 use super::placement::arrange_items;
 use super::{Candidate, CandidateKind, Inputs, OutletFeed, Role};
 use crate::chat::SYSTEM_NAME;
@@ -292,7 +290,6 @@ impl Inputs {
         if let Some(speaker) = speaker {
             out.push_str(&instruct.render_generation_prefix(self, speaker));
         }
-        trace!("Rendered the text-completions prompt: {out}");
         Some(out)
     }
 }

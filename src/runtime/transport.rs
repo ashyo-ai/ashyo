@@ -6,7 +6,7 @@ use std::sync::{Arc, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use log::{trace, warn};
+use log::warn;
 use serde_json::Value;
 
 use crate::auth;
@@ -281,16 +281,11 @@ impl Runtime {
                     return Err(error);
                 }
             };
-            trace!("{} sent event {event:?}", claim.label);
             match (request.decode)(event.as_deref())? {
                 Event::Done => return Ok(()),
                 Event::Failed(message) => return Err(Error::Stream(message)),
-                Event::Delta(delta) => {
-                    trace!("{} sent delta {delta:?}", claim.label);
-                    on_delta(&delta);
-                }
+                Event::Delta(delta) => on_delta(&delta),
                 Event::Last(delta) => {
-                    trace!("{} sent its last delta {delta:?}", claim.label);
                     on_delta(&delta);
                     return Ok(());
                 }

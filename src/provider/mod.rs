@@ -7,7 +7,7 @@ pub mod openrouter;
 
 use std::fmt::{self, Write};
 
-use log::{trace, warn};
+use log::warn;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
@@ -419,7 +419,6 @@ pub fn render_proxy_prompt(snapshot: &Snapshot) -> String {
         write!(prompt, "<|im_start|>{role}\n{}<|im_end|>\n", message.content).unwrap();
     }
     prompt.push_str("<|im_start|>assistant\n");
-    trace!("Rendered the proxy prompt: {prompt}");
     prompt
 }
 
