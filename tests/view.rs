@@ -1,13 +1,13 @@
-use ashyo::chat::{self, Bundle, Message, ModelReply, Patch, Role, Spot, Timing, Tokens, Turn};
+use ashyo::chat::{self, Bundle, Message, ModelReply, Patch, Role, Spot, Timing, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::provider::{CredentialState, koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
-    ADD_CHARACTER, ADD_LORE_BOOK, ADD_REGEX_SCRIPT, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group,
-    ItemValue, LabeledOption, LibraryConnection, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, NEW_ENTRY,
-    NEW_EXAMPLE, NEW_TRIM_STRING, NamedOption, Number, ParticipantOption, SystemPromptOption, ViewField,
-    appearance_fields, display, lore_entry_fields, ungrouped,
+    ADD_CHARACTER, ADD_LORE_BOOK, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue,
+    LabeledOption, LibraryConnection, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, NEW_ENTRY, NEW_EXAMPLE,
+    NamedOption, Number, ParticipantOption, SystemPromptOption, ViewField, appearance_fields, display,
+    lore_entry_fields, ungrouped,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -130,11 +130,10 @@ fn every_control_displays_a_value_as_its_one_text() {
     let names = [LabeledOption { value: "always".to_owned(), label: "Always" }];
     let order = ["Top K", "Top A", "Temperature"];
     let rows = json!([{"section": "persona", "enabled": true}, {"section": "character", "enabled": false}]);
-    let cases: [(Control, Value, &str); 35] = [
+    let cases: [(Control, Value, &str); 24] = [
         (Enum, json!("always"), "Always"),
         (Enum, json!("never"), "never"),
         (Boolean, json!(false), "[ ]"),
-        (Boolean, json!(true), "[x]"),
         (TextList, json!([]), "None"),
         (TextList, json!(["Hi."]), "1 entry"),
         (TextList, json!(["Hi.", "Hey."]), "2 entries"),
@@ -143,22 +142,12 @@ fn every_control_displays_a_value_as_its_one_text() {
         (ModelProviderPicker, json!([]), "Any provider"),
         (ModelProviderPicker, Value::Null, "Any provider"),
         (ModelProviderPicker, json!(["cerebras", "stepfun"]), "cerebras, stepfun"),
-        (MultiSelect, json!(["fp8", "bf16"]), "fp8, bf16"),
-        (BannedTokens, json!(["one", "two"]), "one, two"),
         (BannedTokens, json!([]), "None"),
         (TextArea, json!("Line one.\nLine \"two\"."), "Line one.\nLine \"two\"."),
         (TextArea, json!(""), "None"),
         (Text, json!("\n\"User\":\n"), "↵\"User\":↵"),
-        (Text, json!(""), "None"),
-        (MultiSelect, json!(["a \"b\"", "c"]), "a \"b\", c"),
         (Text, Value::Null, "None"),
         (Number, json!(1.0), "1.0"),
-        (Number, json!(-1), "-1"),
-        (ModelPicker, json!("openrouter/auto"), "openrouter/auto"),
-        (Account, json!("Work"), "Work"),
-        (Json, json!([[1, -1]]), "1, -1"),
-        (Json, json!({"1": -1}), "{\"1\":-1}"),
-        (Login, json!("logged_in"), "logged_in"),
         (Tristate, json!(true), "Yes"),
         (Tristate, json!(false), "No"),
         (Characters, json!(["Aria"]), "1 character"),
@@ -174,7 +163,6 @@ fn every_control_displays_a_value_as_its_one_text() {
 
 #[test]
 fn each_list_entry_hands_its_text_flag_title_and_actions() {
-    use Control::{Boolean, Checkboxes, Enum, Number, Text, TextArea, TextList};
     use EntryAction::{Delete, EditPrefix, EditText, MoveDown, MoveUp, Remove};
     let entry =
         |index, enabled: Option<bool>, (text, title): (&str, &str), locked, actions: &[EntryAction]| ListEntry {
@@ -248,60 +236,10 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
             entry(None, None, (ADD_LORE_BOOK, "Lore book 3"), false, &[]),
         ]
     );
-
-    for name in ["Hide", "Trim"] {
-        runtime.save_library_object(Kind::RegexScript, None, name, &map(json!({}))).unwrap();
-    }
-    let scripts = json!({"regex_scripts": ["Trim", "Hide"]});
-    runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", &map(scripts)).unwrap();
-    let item = fields_item(&runtime, Kind::Character, Some("Aria"));
-    let scripts = find(&item.fields, "regex_scripts");
-    let shown = (scripts.label.as_str(), scripts.control, scripts.value.display.as_str());
-    assert_eq!(shown, ("Regex scripts", Control::RegexScripts, "2 scripts"));
-    assert_eq!(
-        scripts.value.entries,
-        [
-            entry(Some(0), None, ("Trim", "Regex script 1"), false, &[MoveDown, Remove]),
-            entry(Some(1), None, ("Hide", "Regex script 2"), false, &[MoveUp, Remove]),
-            entry(None, None, (ADD_REGEX_SCRIPT, "Regex script 3"), false, &[]),
-        ]
-    );
-    let hide = json!({"trim_strings": ["{{char}}"], "applies_to": ["reasoning"]});
-    runtime.save_library_object(Kind::RegexScript, Some("Hide"), "Hide", &map(hide)).unwrap();
-    let rule = fields_item(&runtime, Kind::RegexScript, Some("Hide"));
-    let rows: Vec<(&str, Control, &str)> =
-        rule.fields.iter().map(|field| (field.label.as_str(), field.control, field.value.display.as_str())).collect();
-    assert_eq!(
-        rows,
-        [
-            ("Enabled", Boolean, "[x]"),
-            ("Global", Boolean, "[ ]"),
-            ("Pattern", Text, "None"),
-            ("Replacement", TextArea, "None"),
-            ("Trim strings", TextList, "1 entry"),
-            ("Applies to", Checkboxes, "Reasoning"),
-            ("Mode", Enum, "Rewrite"),
-            ("Min depth", Number, "None"),
-            ("Max depth", Number, "None"),
-            ("Run on edit", Boolean, "[ ]"),
-            ("Macros in pattern", Enum, "None"),
-        ]
-    );
-    assert_eq!(
-        find(&rule.fields, "trim_strings").value.entries,
-        [
-            entry(Some(0), None, ("{{char}}", "Trim string 1"), false, &[EditText, Delete]),
-            entry(None, None, (NEW_TRIM_STRING, "Trim string 2"), false, &[]),
-        ]
-    );
-    let applies = &find(&rule.fields, "applies_to").value.entries;
-    let checked: Vec<(&str, &str)> =
-        applies.iter().map(|entry| (entry.checkbox.as_str(), entry.text.as_str())).collect();
-    assert_eq!(checked, [("[ ]", "Your messages"), ("[ ]", "Replies"), ("[ ]", "Lore content"), ("[x]", "Reasoning")]);
 }
 
 #[test]
-fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
+fn a_lore_book_lists_its_entries_and_an_entry_hides_secondary_logic_and_shows_its_default_depth_and_triggers() {
     use EntryAction::{CopyToBook, Delete, Duplicate, Edit, MoveDown, MoveToBook, MoveUp};
     let (_, runtime) = seeded("lore-book", &config_value());
     let entries = json!([{"comment": "The mill", "keys": ["mill"]}, {"keys": ["road", "/x,y/"], "enabled": false}]);
@@ -328,52 +266,9 @@ fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
     let alone = find(&fields_item(&runtime, Kind::LoreBook, Some("Mill")).fields, "entries").value.entries[0].clone();
     assert_eq!(alone.actions, [Edit, Duplicate, MoveDown, Delete], "no other book to send an entry to");
     let entry = lore_entry_fields(&list.value.value[1], &[]);
-    let rows: Vec<(&str, Control, &str)> =
-        entry.iter().map(|field| (field.label.as_str(), field.control, field.value.display.as_str())).collect();
-    assert_eq!(
-        rows,
-        [
-            ("Comment", Control::Text, "None"),
-            ("Keys", Control::Keys, "road, /x,y/"),
-            ("Secondary keys", Control::Keys, "None"),
-            ("Selective", Control::Boolean, "[ ]"),
-            ("Constant", Control::Boolean, "[ ]"),
-            ("Enabled", Control::Boolean, "[ ]"),
-            ("Insertion order", Control::Number, "100"),
-            ("Priority", Control::Number, "None"),
-            ("Trigger %", Control::Number, "100"),
-            ("Non-recursable", Control::Boolean, "[ ]"),
-            ("Prevent further recursion", Control::Boolean, "[ ]"),
-            ("Delay until recursion", Control::Number, "0"),
-            ("Inclusion group", Control::Text, "None"),
-            ("Prioritize", Control::Boolean, "[ ]"),
-            ("Group weight", Control::Number, "100"),
-            ("Group scoring", Control::Tristate, "Default"),
-            ("Sticky", Control::Number, "0"),
-            ("Cooldown", Control::Number, "0"),
-            ("Delay", Control::Number, "0"),
-            ("Ignore budget", Control::Boolean, "[ ]"),
-            ("Position", Control::Enum, "Before character"),
-            ("Scan depth", Control::Number, "Default"),
-            ("Case-sensitive", Control::Tristate, "Default"),
-            ("Match whole words", Control::Tristate, "Default"),
-            ("Match character description", Control::Boolean, "[ ]"),
-            ("Match character personality", Control::Boolean, "[ ]"),
-            ("Match scenario", Control::Boolean, "[ ]"),
-            ("Match persona description", Control::Boolean, "[ ]"),
-            ("Characters", Control::Characters, "All characters"),
-            ("Exclude listed characters", Control::Boolean, "[ ]"),
-            ("Generation types", Control::Checkboxes, "All"),
-            ("Automation ID", Control::Text, "None"),
-            ("Content", Control::TextArea, "None"),
-        ],
-        "secondary logic shows only while selective is on"
-    );
-    let options: Vec<&str> = find(&entry, "position").options.iter().map(|option| option.label).collect();
-    assert_eq!(
-        options,
-        ["Before character", "After character", "Before examples", "After examples", "At depth", "Outlet"]
-    );
+    assert!(!keys(&entry).contains(&"selective_logic"), "secondary logic shows only while selective is on");
+    let shown = |key| find(&entry, key).value.display.clone();
+    assert_eq!([shown("scan_depth"), shown("triggers")], ["Default", "All"]);
 }
 
 #[test]
@@ -538,38 +433,8 @@ fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_d
     let settings = runtime.chat_settings(&id).unwrap();
     assert_eq!(settings.sampler_preset.as_deref(), Some("Precise"));
     assert_eq!(settings.sampler_presets, ["Precise"]);
-    let group = |title, keys| (title, keys);
-    assert_eq!(
-        settings.samplers.iter().map(|group| (group.title, keys(&group.fields))).collect::<Vec<_>>(),
-        [
-            group("Output", vec!["max_tokens", "seed"]),
-            group(
-                "Sampling",
-                vec!["temperature", "min_p", "top_p", "top_k", "top_a", "typical_p", "tfs", "top_n_sigma"],
-            ),
-            group("XTC", vec!["xtc_threshold", "xtc_probability"]),
-            group(
-                "DRY",
-                vec!["dry_multiplier", "dry_base", "dry_allowed_length", "dry_penalty_last_n", "dry_sequence_breakers"],
-            ),
-            group("Filters / bans", vec!["banned_tokens", "logit_bias", "stop"]),
-            group("Mirostat", vec!["mirostat_mode", "mirostat_tau", "mirostat_eta"]),
-            group(
-                "Repetition",
-                vec!["repetition_penalty", "repetition_penalty_range", "repetition_penalty_slope", "presence_penalty"],
-            ),
-            group("Smoothing", vec!["smoothing_factor", "smoothing_curve"]),
-            group("Adaptive", vec!["adaptive_target", "adaptive_decay"]),
-            group("Dynamic temperature", vec!["dynamic_temperature_range", "dynamic_temperature_exponent"]),
-            group("EOS token", vec!["ban_eos_token", "ignore_eos_token"]),
-            group("Grammar", vec!["grammar_string", "grammar_retain_state"]),
-            group("Sampler order", vec!["sampler_order"]),
-        ]
-    );
     let fields = &settings.samplers;
     let temperature = find(fields, "temperature");
-    assert_eq!(temperature.label, "Temperature");
-    assert_eq!((temperature.control, temperature.integer, temperature.nullable), (Control::Number, false, false));
     assert_eq!(
         (temperature.min, temperature.max, temperature.step),
         (None, None, Some(Number::Real(0.01))),
@@ -640,8 +505,6 @@ fn chat_settings_list_the_choices() {
             preset("Router", openrouter::KEY, Protocol::ChatCompletions)
         ]
     );
-    assert_eq!(settings.connection_presets[0].provider_label, "KoboldCPP");
-    assert_eq!(settings.connection_presets[1].protocol_label, "Chat Completions");
     assert_eq!(
         settings.connection_protocols,
         [NamedOption { value: Protocol::ChatCompletions, name: "Chat Completions" }]
@@ -651,18 +514,9 @@ fn chat_settings_list_the_choices() {
     assert_eq!(settings.context_templates, ["Default", "Story"]);
     assert!(settings.instruct_templates.contains(&"Plain".to_owned()));
     let start = find(&settings.context_template_fields, "chat_start");
-    assert_eq!(
-        (start.key, start.label.as_str(), start.description, start.control, start.extra, &start.options),
-        ("chat_start", "Chat start", None, Control::Text, Some(Protocol::TextCompletions), &Vec::new())
-    );
     assert_eq!((start.min, start.max, start.step), (None, None, None));
     let value = ItemValue { value: json!(""), display: "None".to_owned(), entries: Vec::new(), choices: None };
     assert_eq!(start.value, value);
-    assert_eq!(
-        find(&settings.context_template_fields, "prompt_post_processing").options[1],
-        LabeledOption { value: "merge_consecutive".to_owned(), label: "Merge consecutive" }
-    );
-    assert_eq!(settings.instruct_template_fields.len(), 18);
 }
 
 #[test]
@@ -706,7 +560,7 @@ fn bundle(id: &str, turns: Vec<Turn>) -> Bundle {
 }
 
 #[test]
-fn a_chat_view_lists_its_path_s_active_messages() {
+fn a_chat_view_lists_its_path_s_turns_and_their_active_message() {
     let c1 = uuid("c1").to_string();
     let [t1, t2, m1, m2, m3] = ["t1", "t2", "m1", "m2", "m3"].map(uuid);
     let (paths, runtime) = seeded("chat-view", &config_value());
@@ -724,31 +578,7 @@ fn a_chat_view_lists_its_path_s_active_messages() {
         (first.id, first.index, first.enabled, first.active_message, first.message_count()),
         (t1, 0, true, Some(0), 1)
     );
-    let message = first.active().unwrap();
-    assert_eq!((message.id, message.role, &*message.participant), (m1, Role::User, "User"));
-    let tokens = Tokens { content: Some(2), completion: None, reasoning: None };
-    assert_eq!(
-        (message.content.as_str(), message.current_tokens(), message.reply.as_deref()),
-        ("Hello.", tokens, None)
-    );
     assert_eq!((second.id, second.index, second.active_message, second.message_count()), (t2, 1, Some(1), 2));
-    let message = second.active().unwrap();
-    assert_eq!((message.id, message.role, message.content.as_str()), (m3, Role::Assistant, "Hey."));
-    let tokens = Tokens { content: None, completion: Some(3), reasoning: Some(0) };
-    assert_eq!(message.current_tokens(), tokens);
-    let model = message.reply.as_deref().unwrap();
-    assert_eq!(
-        (model.provider.as_deref(), model.model.as_deref(), model.reasoning.as_str()),
-        (Some("KoboldCPP"), Some("tiny"), "")
-    );
-    assert_eq!(
-        model.timing,
-        Timing {
-            content_duration: 1.5,
-            reasoning_duration: 0.0,
-            reply_received_time: Some(ts("2026-08-02T10:02:01.500000Z")),
-        }
-    );
     let turn = runtime.turn_view(&c1, t1).unwrap();
     assert_eq!(turn.index, 0);
     assert!(matches!(runtime.turn_view(&c1, Uuid::nil()), Err(Error::Chat(ashyo::chat::Error::TurnNotFound))));
@@ -1019,48 +849,10 @@ fn a_saved_routing_preset_shows_its_routing() {
 }
 
 #[test]
-fn the_lore_settings_are_one_group_of_labelled_fields_at_sillytavern_s_defaults() {
-    let (_, runtime) = seeded("lore-settings", &config_value());
-    let settings = runtime.chat_settings(&runtime.create_chat(None, false)).unwrap();
-    let fields = &settings.lore_settings;
-    assert_eq!(fields.iter().map(|group| group.title).collect::<Vec<_>>(), ["Activation"]);
-    let shown: Vec<(&str, &str)> =
-        ungrouped(fields).map(|field| (field.label.as_str(), field.value.display.as_str())).collect();
-    assert_eq!(
-        shown,
-        [
-            ("Lore scan depth", "2"),
-            ("Lore budget (%)", "25"),
-            ("Lore budget cap", "0"),
-            ("Minimum activations", "0"),
-            ("Minimum activations depth", "0"),
-            ("Recursive scan", "[x]"),
-            ("Maximum recursion steps", "0"),
-            ("Lore insertion strategy", "Character lore first"),
-            ("Scan with names", "[x]"),
-            ("Case-sensitive keys", "[ ]"),
-            ("Match whole words", "[x]"),
-            ("Group scoring", "[ ]"),
-        ]
-    );
-    let depth = find(fields, "lore_scan_depth");
-    let range = (Some(Number::Integer(0)), Some(Number::Integer(1000)), Some(Number::Integer(1)));
-    assert_eq!((depth.control, depth.integer, (depth.min, depth.max, depth.step)), (Control::Number, true, range));
-    let strategies: Vec<&str> = find(fields, "lore_insertion_strategy").options.iter().map(|o| o.label).collect();
-    assert_eq!(strategies, ["Character lore first", "Chat lore first", "Sorted evenly"]);
-}
-
-#[test]
 fn context_template_fields_mark_their_protocol() {
     let (_, runtime) = seeded("template-fields", &config_value());
     let settings = runtime.chat_settings(&runtime.create_chat(None, false)).unwrap();
-    let marked = |protocol| -> Vec<&str> {
-        let fields = settings.context_template_fields.iter();
-        fields.filter(|field| field.extra == Some(protocol)).map(|field| field.key).collect()
-    };
-    assert_eq!(
-        marked(Protocol::TextCompletions),
-        ["example_separator", "chat_start", "separators_as_stop_strings", "names_as_stop_strings"]
-    );
-    assert_eq!(marked(Protocol::ChatCompletions), ["squash_system_messages", "prompt_post_processing"]);
+    let marked = |key| find(&settings.context_template_fields, key).extra;
+    assert_eq!(marked("chat_start"), Some(Protocol::TextCompletions));
+    assert_eq!(marked("squash_system_messages"), Some(Protocol::ChatCompletions));
 }

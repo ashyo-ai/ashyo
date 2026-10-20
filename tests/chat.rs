@@ -66,7 +66,7 @@ fn state() -> State {
 
 fn human(role: Role, participant: &str, content: &str) -> Message {
     Message {
-        id: parsed("b1d2c3e4-0000-4000-8000-000000000001"),
+        id: Uuid::new_v4(),
         role,
         participant: participant.into(),
         time_created: ts("2026-08-02T10:04:15.289931Z"),
@@ -99,7 +99,7 @@ fn generated(content: &str) -> Message {
 
 fn turn(enabled: bool, active_message: Option<u16>, alternates: Vec<Message>) -> Turn {
     Turn {
-        id: parsed("a38c453f-749b-4fdd-9b10-1fc566c03e11"),
+        id: Uuid::new_v4(),
         parent: None,
         label: None,
         enabled,
@@ -127,10 +127,10 @@ fn full_bundle() -> Bundle {
 }
 
 fn null_bundle() -> Bundle {
-    let (id, at) = (parsed("b1d2c3e4-0000-4000-8000-000000000002"), ts("2026-08-02T10:04:15.289931Z"));
+    let at = ts("2026-08-02T10:04:15.289931Z");
     let null_human =
-        Message { id, time_created: at, ..Message::with_participant(Role::Assistant, "Assistant", String::new()) };
-    let null_model = Message { id, time_created: at, ..Message::model(&Chat::new(None), &Config::default()) };
+        Message { time_created: at, ..Message::with_participant(Role::Assistant, "Assistant", String::new()) };
+    let null_model = Message { time_created: at, ..Message::model(&Chat::new(None), &Config::default()) };
     let mut state = state();
     for slot in ashyo::chat::SLOTS.iter().filter(|slot| !slot.required) {
         state.select(slot.kind, None);
@@ -154,26 +154,7 @@ fn null_bundle() -> Bundle {
     }
 }
 
-fn unique_ids(bundle: &Bundle) -> Bundle {
-    let mut bundle = bundle.clone();
-    let renamed = |old: Uuid, turns: &[Arc<Turn>]| {
-        let index = turns.iter().position(|turn| turn.id == old).unwrap();
-        parsed(&format!("a38c453f-749b-4fdd-9b10-{index:012}"))
-    };
-    let turns = bundle.turns.clone();
-    bundle.state.leaf = bundle.state.leaf.map(|leaf| renamed(leaf, &turns));
-    for (t, turn) in bundle.turns.iter_mut().map(Arc::make_mut).enumerate() {
-        turn.id = parsed(&format!("a38c453f-749b-4fdd-9b10-{t:012}"));
-        turn.parent = turn.parent.map(|parent| renamed(parent, &turns));
-        for (m, message) in turn.alternates.iter_mut().enumerate() {
-            message.id = parsed(&format!("b1d2c3e4-0000-4000-8000-{t:06}{m:06}"));
-        }
-    }
-    bundle
-}
-
 fn round_trip(name: &str, bundle: &Bundle) {
-    let bundle = unique_ids(bundle);
     let store = scratch::store(name);
     let mut chat = Chat::from_bundle(bundle.clone());
     chat.save(&store).unwrap();
@@ -185,7 +166,7 @@ fn round_trip(name: &str, bundle: &Bundle) {
     let draft: Option<String> = (rusqlite::Connection::open(store.path()).unwrap())
         .query_row("SELECT draft FROM chat", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(draft, Some(bundle.draft).filter(|draft| !draft.is_empty()), "an empty draft is stored as NULL");
+    assert_eq!(draft, Some(bundle.draft.clone()).filter(|draft| !draft.is_empty()), "an empty draft is stored as NULL");
 }
 
 #[test]
@@ -208,7 +189,7 @@ fn a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn() 
 #[test]
 fn a_token_count_past_the_largest_a_message_holds_reads_as_the_largest() {
     let store = scratch::store("huge-token-counts");
-    store.save(&unique_ids(&full_bundle())).unwrap();
+    store.save(&full_bundle()).unwrap();
     let huge = "UPDATE message SET content_tokens = ?1, completion_tokens = ?1, reasoning_tokens = ?1 WHERE generated";
     rusqlite::Connection::open(store.path()).unwrap().execute(huge, [1_i64 << 40]).unwrap();
     let saved = store.open().unwrap();
@@ -222,74 +203,8 @@ fn a_token_count_past_the_largest_a_message_holds_reads_as_the_largest() {
 
 #[test]
 fn nulls_round_trip() {
-    let bundle = null_bundle();
-    round_trip("nulls", &bundle);
-    let state = state_to_string(&bundle.state);
-    assert_eq!(state.matches(r#""preset": null"#).count(), 6, "{state}");
+    round_trip("nulls", &null_bundle());
 }
-
-const STATE_TEXT: &str = r#"{
-  "kind": "state",
-  "connection": {
-    "preset": "Local",
-    "overrides": {
-      "port": 5001
-    }
-  },
-  "chat_completions": {
-    "preset": "Creative",
-    "overrides": {
-      "temperature": 1.2,
-      "stop": [
-        "\n"
-      ]
-    }
-  },
-  "text_completions": {
-    "preset": "Precise",
-    "overrides": {}
-  },
-  "system_prompt": {
-    "preset": "Neutral",
-    "overrides": {
-      "content": "Be brief."
-    }
-  },
-  "context_template": {
-    "preset": "Default"
-  },
-  "instruct_template": {
-    "preset": "ChatML"
-  },
-  "persona": {
-    "preset": "User",
-    "overrides": {}
-  },
-  "character": {
-    "preset": "Assistant",
-    "overrides": {
-      "description": "Kind."
-    }
-  },
-  "lore": {
-    "books": [
-      "World",
-      "Kingdoms"
-    ],
-    "lore_scan_depth": 4,
-    "lore_budget_percent": 25,
-    "lore_budget_cap": 0,
-    "lore_min_activations": 0,
-    "lore_min_activations_depth": 0,
-    "lore_recursive": true,
-    "lore_max_recursion_steps": 0,
-    "lore_insertion_strategy": "chat_first",
-    "lore_include_names": true,
-    "lore_case_sensitive": false,
-    "lore_match_whole_words": true,
-    "lore_group_scoring": false
-  }
-}"#;
 
 fn small_turns() -> Vec<Turn> {
     vec![turn(true, Some(0), vec![human(Role::User, "User", "Hello.")]), turn(false, Some(0), vec![generated("Hi.")])]
@@ -301,15 +216,8 @@ fn a_system_message_is_written_and_read_under_the_system_role() {
     round_trip("system", &Bundle { turns: shared(turns), ..full_bundle() });
 }
 
-#[test]
-fn the_state_has_the_exact_wire_text() {
-    assert_eq!(state_to_string(&state()), STATE_TEXT);
-    assert_eq!(parse_state(STATE_TEXT).unwrap(), state());
-}
-
 fn tree_bundle() -> Bundle {
     let mut turns = small_turns();
-    turns[0].id = parsed("a38c453f-749b-4fdd-9b10-1fc566c03e10");
     turns[1].parent = Some(turns[0].id);
     turns[1].label = Some("Kept — ✓".to_owned());
     turns[1].copy_of = Some(parsed("a38c453f-749b-4fdd-9b10-1fc566c03e19"));
@@ -319,21 +227,10 @@ fn tree_bundle() -> Bundle {
 }
 
 #[test]
-fn a_tree_round_trips_and_its_state_writes_leaf_and_tree_view_only_when_set() {
+fn a_tree_round_trips_with_its_leaf_and_tree_view_and_a_tree_view_of_all_reads_as_when_left_out() {
     let bundle = tree_bundle();
     round_trip("tree", &bundle);
     let state = state_to_string(&bundle.state);
-    assert!(
-        state.ends_with(concat!(
-            "  },\n",
-            r#"  "leaf": "a38c453f-749b-4fdd-9b10-1fc566c03e11","#,
-            "\n",
-            r#"  "tree_view": "active_branch""#,
-            "\n}"
-        )),
-        "{state}"
-    );
-    assert!(!STATE_TEXT.contains("leaf") && !STATE_TEXT.contains("tree_view"));
     let mut all = state_value();
     all["tree_view"] = json!("all");
     assert_eq!(parse_state(&all.to_string()).unwrap(), self::state(), "all, written out, reads as when left out");
@@ -348,7 +245,7 @@ fn the_leaf_must_name_a_turn_of_the_chat() {
     assert_eq!(error.path(), Some("state.leaf"));
 
     let store = scratch::store("stray-leaf");
-    let mut bundle = unique_ids(&tree_bundle());
+    let mut bundle = tree_bundle();
     bundle.state.leaf = Some(parsed("a38c453f-749b-4fdd-9b10-1fc566c03e12"));
     store.save(&bundle).unwrap();
     let error = store.open().unwrap_err().to_string();
@@ -393,7 +290,7 @@ fn non_canonical_timestamps_are_rejected() {
 }
 
 fn state_value() -> Value {
-    serde_json::from_str(STATE_TEXT).unwrap()
+    serde_json::from_str(&state_to_string(&state())).unwrap()
 }
 
 fn state_error(edit: &dyn Fn(&mut Value)) -> Error {

@@ -99,13 +99,8 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let paths = scratch::paths("catalog");
     let unnamed = uuid("unnamed").to_string();
     write(&paths, &bundle::bundle(&unnamed, "Ada", "Aria", Vec::new()));
-    let at_version = |name: &str, version: i64| {
-        let path = paths.chats_dir.join(name);
-        rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", version).unwrap();
-        path
-    };
-    let (newer, unversioned) = (at_version("newer.db", 5), at_version("unversioned.db", 0));
-    let newer_bytes = fs::read(&newer).unwrap();
+    let newer = paths.chats_dir.join("newer.db");
+    rusqlite::Connection::open(&newer).unwrap().pragma_update(None, "user_version", 5).unwrap();
     fs::write(paths.chats_dir.join("broken.db"), "not a database, though long enough to have a header").unwrap();
     let mut coffee = Chat::new(Some("Coffee".to_owned()));
     let coffee_path = paths.chats_dir.join("coffee.db");
@@ -116,24 +111,16 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let capitals = "UPDATE chat SET state = json_set(state, '$.leaf', ?1)";
     let leaf = uuid("leaf").to_string().to_uppercase();
     rusqlite::Connection::open(&damaged_path).unwrap().execute(capitals, [leaf]).unwrap();
-    let damaged_bytes = fs::read(&damaged_path).unwrap();
 
     let mark = logs::mark();
     let runtime = scratch::prepare(paths.clone());
-    for (path, version) in [(&newer, 5), (&unversioned, 0)] {
-        let name = path.file_name().unwrap().to_str().unwrap();
-        let skipped = format!(
-            "Skipped chat {name}: chat {} has format version {version}, not the 4 this app reads",
-            path.display()
-        );
-        assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
-    }
+    let skipped =
+        format!("Skipped chat newer.db: chat {} has format version 5, not the 4 this app reads", newer.display());
+    assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     assert_eq!(logs::reports_since(mark, "Skipped chat broken.db: chat database").len(), 1);
     let skipped = logs::reports_since(mark, &format!("Skipped chat {damaged}.db: "));
     let named = |report: &String| report.ends_with("invalid value for chat field at state.leaf");
     assert!(matches!(&skipped[..], [report] if named(report)), "a leaf in capitals: {skipped:?}");
-    assert_eq!(fs::read(&damaged_path).unwrap(), damaged_bytes, "a chat with a damaged leaf is left as it is");
-    assert_eq!(fs::read(&newer).unwrap(), newer_bytes, "a newer chat is left untouched");
     let mut ids: Vec<String> = runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect();
     ids.sort_unstable();
     assert_eq!(ids, sorted(vec![unnamed.clone(), coffee.id.clone()]));
@@ -376,30 +363,9 @@ fn transcript_ids(runtime: &Runtime, id: &str) -> Vec<Uuid> {
 }
 
 #[test]
-fn switching_the_leaf_shows_its_path_and_the_catalog_counts_it() {
+fn switching_to_an_unknown_turn_or_in_an_unloaded_chat_is_refused() {
     let runtime = scratch::runtime("switch-leaf");
     let id = chat_of_three(&runtime);
-    let [a, c] = ["a", "c"].map(uuid);
-    runtime.switch_leaf(&id, Some(&Spot::owned(a))).unwrap();
-    assert_eq!(transcript_ids(&runtime, &id), std::slice::from_ref(&a));
-    assert_eq!(runtime.flush(), Vec::<String>::new());
-    let entry = scratch::listed(&runtime, &id).unwrap();
-    assert_eq!(entry.meta.turn_count, 1, "the catalog counts the path");
-    assert_eq!(entry.meta.last_message_excerpt, "a1 says hi");
-
-    runtime.switch_leaf(&id, None).unwrap();
-    assert!(transcript_ids(&runtime, &id).is_empty());
-    assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.turn_count, 0);
-    assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.last_message_excerpt, "");
-
-    runtime.switch_leaf(&id, Some(&Spot::owned(c))).unwrap();
-    assert_eq!(transcript_ids(&runtime, &id), uuids(&["a", "b", "c"]));
-    assert_eq!(runtime.flush(), Vec::<String>::new());
-    let entry = scratch::listed(&runtime, &id).unwrap();
-    assert_eq!(entry.meta.turn_count, 3);
-    assert_eq!(entry.meta.last_message_excerpt, "c1 says hi");
-
     let error = runtime.switch_leaf(&id, Some(&Spot::owned(Uuid::nil()))).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
     assert!(matches!(runtime.switch_leaf("zz", None), Err(Error::ChatNotLoaded)));

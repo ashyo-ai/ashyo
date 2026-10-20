@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
-    Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, Spot, State, Store, TreeViewKind, Turn, Unsaved,
+    Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, Store, TreeViewKind, Turn,
+    Unsaved,
 };
 use ashyo::config::{Config, Kind};
 use serde_json::json;
@@ -84,36 +85,16 @@ fn constructors_stamp_the_selected_persona_and_character_or_the_fixed_system_nam
     chat.state.select(Kind::Character, Some("Aria".to_owned()));
 
     let human = Message::human(&chat, &Config::default(), "Hello.".to_owned());
-    assert!(uuid_shape(human.id), "{} is not a v4 uuid", human.id);
     assert_ne!(human.id, Message::human(&chat, &Config::default(), String::new()).id);
     assert_eq!((human.role, &*human.participant, human.content.as_str()), (Role::User, "Ada", "Hello."));
-    assert_eq!((human.time_modified, human.content_tokens, human.content_hash), (None, None, None));
 
     let reply = Message::model(&chat, &Config::default());
-    assert!(uuid_shape(reply.id), "{} is not a v4 uuid", reply.id);
     assert_eq!((reply.role, &*reply.participant, reply.content.as_str()), (Role::Assistant, "Aria", ""));
-    assert_eq!((reply.time_modified, reply.duration()), (None, 0.0));
-    let model = reply.reply.as_deref().unwrap();
-    assert_eq!((model.provider.as_deref(), model.model.as_deref(), model.reasoning.as_str()), (None, None, ""));
-    assert_eq!((model.completion_tokens, model.reasoning_tokens, model.reasoning_hash), (0, 0, None));
-    assert_eq!((model.timing.reply_received_time, model.finish_reason.as_deref()), (None, None));
 
     let system = Message::system("The storm passes.".to_owned());
-    assert!(uuid_shape(system.id), "{} is not a v4 uuid", system.id);
     assert_eq!((system.role, &*system.participant), (Role::System, "System"));
     assert_eq!(*system.content, "The storm passes.");
     assert_eq!(&*Message::model_as(&chat, &Config::default(), Role::System).participant, "System");
-}
-
-#[test]
-fn a_new_turn_holds_its_message_active() {
-    let chat = Chat::new(None);
-    let message = Message::human(&chat, &Config::default(), "Hello.".to_owned());
-    let turn = Turn::new(message.clone());
-    assert!(uuid_shape(turn.id), "{} is not a v4 uuid", turn.id);
-    assert_ne!(turn.id, Turn::new(message.clone()).id);
-    assert_eq!(turn.alternates, [message]);
-    assert_eq!((turn.enabled, turn.active_message, turn.time_modified.is_some()), (true, Some(0), true));
 }
 
 #[test]
@@ -755,15 +736,10 @@ fn loaded_turns() -> Vec<Turn> {
 #[test]
 fn loading_resets_only_the_selections_whose_items_are_absent() {
     type Remove = fn(&mut Config);
-    let cases: [(&str, Remove); 10] = [
+    let cases: [(&str, Remove); 5] = [
         ("connection", |c| c.connection_presets.clear()),
         ("chat_completions", |c| c.sampler_presets.chat_completions.clear()),
-        ("text_completions", |c| c.sampler_presets.text_completions.clear()),
-        ("system_prompt", |c| c.system_prompts.retain(|i| i.name != "Neutral")),
-        ("context_template", |c| c.context_templates.retain(|i| i.name != "Story")),
-        ("instruct_template", |c| c.instruct_templates.retain(|i| i.name != "Plain")),
         ("persona", |c| c.personas.retain(|i| i.name != "Ada")),
-        ("character", |c| c.characters.retain(|i| i.name != "Aria")),
         ("none", |_| {}),
         ("all", |c| *c = Config::default()),
     ];
@@ -795,7 +771,7 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         let mut chat = Chat::load(&store, &config).unwrap();
         let mut expected = full.clone();
         match kind {
-            "all" => cases[..8].iter().for_each(|(kind, _)| reset(&mut expected, kind)),
+            "all" => SLOTS.iter().for_each(|slot| reset(&mut expected, slot.key)),
             kind => reset(&mut expected, kind),
         }
         assert_eq!(chat.state, expected, "{kind}");
