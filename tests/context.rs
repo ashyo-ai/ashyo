@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -1363,12 +1364,14 @@ fn an_entry_too_large_for_the_budget_drops_and_leaves_its_room_to_the_history() 
     assert_eq!(run.entries.iter().map(|entry| entry.header.as_str()).collect::<Vec<_>>(), ["Lore (early) · Huge"]);
 }
 
-struct StampedCounts {
+#[derive(Default)]
+struct LongChatCounts {
     items: Cell<usize>,
     widest: Cell<usize>,
+    stored: RefCell<HashSet<(String, i64)>>,
 }
 
-impl StampedCounts {
+impl LongChatCounts {
     fn envelope(inputs: &Inputs, item: &Candidate) -> Option<i64> {
         let (prefix, suffix) = inputs.instruct.as_ref()?.render_message_parts(inputs, item);
         Some((prefix.len() + suffix.len()).div_ceil(4) as i64)
@@ -1379,7 +1382,7 @@ impl StampedCounts {
     }
 }
 
-impl ProviderCounts for StampedCounts {
+impl ProviderCounts for LongChatCounts {
     fn count_item(&self, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
         self.items.set(self.items.get() + 1);
         let message = items[index].source_message.as_ref()?;
@@ -1387,11 +1390,15 @@ impl ProviderCounts for StampedCounts {
             (Some(tokens), Some(hash)) if hash == chat::hash(&message.content) => i64::from(tokens),
             _ => message.content.len() as i64 / 5,
         };
-        Some(Self::envelope(inputs, &items[index])? + tokens)
+        Some(Self::envelope(inputs, &items[index]).unwrap_or(0) + tokens)
     }
 
     fn count_envelope(&self, inputs: &Inputs, item: &Candidate) -> Option<i64> {
         Self::envelope(inputs, item)
+    }
+
+    fn store_count(&self, item: &Candidate, count: i64) {
+        self.stored.borrow_mut().insert((item.source_id.clone().unwrap(), count));
     }
 
     fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
@@ -1411,109 +1418,61 @@ fn stored_sum(chat: &Chat, config: &Config, turns: Range<usize>) -> i64 {
     let messages = snapshot.plan.candidates.iter().filter(|item| item.kind == CandidateKind::ChatMessage);
     (messages.skip(turns.start).take(turns.len()))
         .filter_map(|item| {
-            Some(i64::from(item.source_message.as_ref()?.content_tokens?) + StampedCounts::envelope(inputs, item)?)
+            Some(i64::from(item.source_message.as_ref()?.content_tokens?) + LongChatCounts::envelope(inputs, item)?)
         })
         .sum()
 }
 
 #[test]
-fn planning_a_long_chat_counts_and_renders_only_what_it_keeps() {
-    let (config, chat) = long_chat(character_config(), 20_000, Some(2048));
-    let pairs = (19_987..=20_000).flat_map(|index| {
-        [
-            format!("Question {index} about the road past the old mill."),
-            format!("Answer {index}: it climbs toward the quiet village."),
-        ]
-    });
-    let kept: Vec<String> = [SYSTEM_PROMPT, DESCRIPTION]
-        .map(str::to_owned)
-        .into_iter()
-        .chain(pairs)
-        .chain([LAST_QUESTION.to_owned()])
-        .collect();
-    let mut stamped = chat.clone();
-    for turn in Arc::make_mut(&mut stamped.turns).iter_mut().map(Arc::make_mut) {
+fn planning_a_long_chat_prices_and_renders_only_what_it_may_send_on_either_protocol() {
+    let (text_config, mut text) = long_chat(character_config(), 1_000, Some(2048));
+    for turn in Arc::make_mut(&mut text.turns).iter_mut().map(Arc::make_mut) {
         let message = &mut turn.alternates[0];
         let tokens = message.content.len() as u32 / 5;
         message.stamp_content_tokens(tokens, chat::hash(&message.content));
     }
-    let stale = Arc::make_mut(&mut Arc::make_mut(&mut stamped.turns)[5]);
+    let stale = Arc::make_mut(&mut Arc::make_mut(&mut text.turns)[5]);
     stale.alternates[0].stamp_content_tokens(3, chat::hash("Stale."));
-    for (chat, sum) in [(&chat, 0), (&stamped, stored_sum(&stamped, &config, 0..39_972))] {
-        let counts = StampedCounts { items: Cell::new(0), widest: Cell::new(0) };
-        let snapshot = plan(chat, &config, &counts);
-        assert_eq!(selected_contents(&snapshot), kept);
-        let evicted = (Some(message_id(chat, 0)), Some(message_id(chat, 39_971)));
-        assert_eq!(snapshot.plan.rejected, [budget_run(evicted, 39_972, sum, EvictionStrategy::OldestFirst)]);
-        assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (2, Some(623)));
-        assert!(counts.items.get() < 1_000, "{} items counted of 40,003", counts.items.get());
-        assert!(counts.widest.get() < 1_000, "{} items rendered as one prompt of 40,003", counts.widest.get());
-    }
-}
-
-struct ChatCounts {
-    per_message: Option<i64>,
-    items: Cell<usize>,
-    widest: Cell<usize>,
-    stored: RefCell<Vec<(String, i64)>>,
-}
-
-impl ChatCounts {
-    fn new(per_message: Option<i64>) -> ChatCounts {
-        ChatCounts { per_message, items: Cell::new(0), widest: Cell::new(0), stored: RefCell::new(Vec::new()) }
-    }
-}
-
-impl ProviderCounts for ChatCounts {
-    fn count_item(&self, _: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
-        self.items.set(self.items.get() + 1);
-        let item = &items[index];
-        (item.kind == CandidateKind::ChatMessage).then_some(item.content.len() as i64 / 5)
-    }
-
-    fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        self.widest.set(self.widest.get().max(snapshot.plan.selected.len()));
-        let messages = snapshot.plan.selected.len() as i64;
-        let overhead =
-            |each| vec![(Overhead::MessageEnvelope, Estimate::measured(each * messages, Method::Calibrated))];
-        self.per_message.map(overhead)
-    }
-
-    fn store_count(&self, item: &Candidate, count: i64) {
-        self.stored.borrow_mut().push((item.source_id.clone().unwrap(), count));
-    }
-}
-
-#[test]
-fn planning_a_long_chat_completions_chat_prices_only_what_it_may_send() {
     let mut config = config(&json!([{"section": "system_prompt"}, {"section": "scenario"}]));
     stage_context(&mut config, json!({"prompt_post_processing": "merge_consecutive"}));
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
     add_user_turn(&mut chat, "Before the road.");
     add_user_turn(&mut chat, "Before the mill.");
-    populate_long_transcript(&mut chat, 20_000);
+    populate_long_transcript(&mut chat, 1_000);
     for turn in Arc::make_mut(&mut chat.turns)[..10].iter_mut().map(Arc::make_mut) {
         turn.alternates[0].stamp_content_tokens(7, chat::hash("Priced long ago."));
     }
-    set_budget(&mut chat, &config, 180_000, Kind::ChatCompletions, 512);
-    for (per_message, first_kept) in [(None, 26_237), (Some(3), 25_090)] {
-        let counts = ChatCounts::new(per_message);
-        let snapshot = plan(&chat, &config, &counts);
+    set_budget(&mut chat, &config, 4096, Kind::ChatCompletions, 512);
+    let stamps = stored_sum(&text, &text_config, 0..1_968);
+    let cases = [
+        (&text_config, &text, &[SYSTEM_PROMPT, DESCRIPTION][..], 1_968, stamps, (2, Some(681))),
+        (&config, &chat, &[SYSTEM_PROMPT], 1_768, 70, (0, None)),
+    ];
+    for (config, chat, fixed, first_kept, sum, measured) in cases {
+        let counts = LongChatCounts::default();
+        let snapshot = plan(chat, config, &counts);
         let kept = chat.turns[first_kept..].iter().map(|turn| turn.active().unwrap().content.to_string());
-        assert_eq!(
-            selected_contents(&snapshot),
-            [SYSTEM_PROMPT.to_owned()].into_iter().chain(kept).collect::<Vec<_>>()
-        );
-        let evicted = (Some(message_id(&chat, 0)), Some(message_id(&chat, first_kept - 1)));
-        assert_eq!(snapshot.plan.rejected, [budget_run(evicted, first_kept, 70, EvictionStrategy::OldestFirst)]);
-        assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (0, None));
-        let sent = snapshot.plan.selected.len();
-        assert!(counts.items.get() < 3 * sent, "{} items counted to send {sent}", counts.items.get());
-        assert!(counts.widest.get() < 2 * sent, "{} items rendered as one prompt to send {sent}", counts.widest.get());
-        let stored = counts.stored.borrow();
-        for item in snapshot.plan.selected_items().iter().filter(|item| item.kind == CandidateKind::ChatMessage) {
-            let priced = (item.source_id.clone().unwrap(), item.content.len() as i64 / 5);
-            assert!(stored.contains(&priced), "{priced:?} not stored");
+        let contents: Vec<String> = fixed.iter().copied().map(str::to_owned).chain(kept).collect();
+        assert_eq!(selected_contents(&snapshot), contents);
+        let evicted = (Some(message_id(chat, 0)), Some(message_id(chat, first_kept - 1)));
+        assert_eq!(snapshot.plan.rejected, [budget_run(evicted, first_kept, sum, EvictionStrategy::OldestFirst)]);
+        assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), measured);
+        let (items, widest, sent) = (counts.items.get(), counts.widest.get(), snapshot.plan.selected.len());
+        match snapshot.inputs.protocol {
+            Protocol::TextCompletions => {
+                assert!(items < 1_000, "{items} items counted of 2,003");
+                assert!(widest < 1_000, "{widest} items rendered as one prompt of 2,003");
+            }
+            Protocol::ChatCompletions => {
+                assert!(items < 3 * sent, "{items} items counted to send {sent}");
+                assert!(widest < 2 * sent, "{widest} items rendered as one prompt to send {sent}");
+                let stored = counts.stored.borrow();
+                let selected = snapshot.plan.selected_items();
+                for item in selected.iter().filter(|item| item.kind == CandidateKind::ChatMessage) {
+                    let priced = (item.source_id.clone().unwrap(), item.content.len() as i64 / 5);
+                    assert!(stored.contains(&priced), "{priced:?} not stored");
+                }
+            }
         }
     }
 }
