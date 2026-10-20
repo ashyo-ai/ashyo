@@ -4,6 +4,7 @@ mod messages;
 mod placement;
 mod text;
 
+pub use crate::chat::Role;
 pub(crate) use crate::text::trim_whitespace;
 pub use format::{Macros, apply_context_formatting};
 pub(crate) use format::{fill_outlets, holds_original};
@@ -16,26 +17,6 @@ use strum::{EnumProperty, IntoStaticStr};
 
 use crate::chat;
 use crate::context::{Collector, Estimate, Provenance};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
-#[serde(rename_all = "snake_case")]
-pub enum Role {
-    System,
-    User,
-    Assistant,
-}
-
-crate::labels!(Role);
-
-impl From<chat::Role> for Role {
-    fn from(role: chat::Role) -> Self {
-        match role {
-            chat::Role::User => Role::User,
-            chat::Role::Assistant => Role::Assistant,
-            chat::Role::System => Role::System,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, EnumProperty)]
 #[serde(rename_all = "snake_case")]

@@ -7,8 +7,8 @@ use fancy_regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{
-    ContextSection, ContextTemplate, GenerationType, LoreBook, LoreEntry, LorePosition, LoreRole, LoreSettings,
-    RegexTarget, SelectiveLogic,
+    ContextSection, ContextTemplate, GenerationType, LoreBook, LoreEntry, LorePosition, LoreSettings, RegexTarget,
+    SelectiveLogic,
 };
 use crate::prompt::{
     Candidate, CandidateKind, Lore, Macros, OutletFeed, Placement, Role, apply_context_formatting, fill_outlets,
@@ -940,16 +940,11 @@ pub(super) fn collect_lore_candidates(candidates: &mut Vec<Candidate>, activated
 pub(super) fn collect_depth_lore_candidates(candidates: &mut Vec<Candidate>, activated: &Activated) {
     for fired in activated.placed(LorePosition::AtDepth).filter(|fired| !fired.content.is_empty()) {
         let entry = fired.entry();
-        let role = match entry.role {
-            LoreRole::System => Role::System,
-            LoreRole::User => Role::User,
-            LoreRole::Assistant => Role::Assistant,
-        };
         let content = fired.content.clone();
         let placement = Placement::Depth(usize::try_from(entry.depth).unwrap_or(0));
         candidates.push(Candidate {
             placement,
-            ..fired.candidate(CandidateKind::LoreAtDepth, role, content, priority(entry))
+            ..fired.candidate(CandidateKind::LoreAtDepth, entry.role, content, priority(entry))
         });
     }
 }

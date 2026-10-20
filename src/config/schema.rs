@@ -13,6 +13,8 @@ use super::value as v;
 use crate::provider::ProviderKey;
 use crate::text::is_blank;
 
+pub use crate::chat::Role as LoreRole;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum Protocol {
@@ -715,14 +717,6 @@ pub enum LorePosition {
     #[strum(serialize = "At depth")]
     AtDepth,
     Outlet,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
-#[serde(rename_all = "snake_case")]
-pub enum LoreRole {
-    System,
-    User,
-    Assistant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]

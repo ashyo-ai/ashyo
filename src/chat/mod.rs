@@ -19,9 +19,9 @@ use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use strum::FromRepr;
+use strum::{FromRepr, IntoStaticStr, VariantArray};
 use uuid::Uuid;
 
 use crate::config::{Kind, LoreSettings};
@@ -144,13 +144,16 @@ impl Spot {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, FromRepr)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray, FromRepr)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum Role {
-    User,
-    Assistant,
-    System,
+    System = 2,
+    User = 0,
+    Assistant = 1,
 }
+
+crate::labels!(Role);
 
 pub const SYSTEM_NAME: &str = "System";
 

@@ -534,7 +534,7 @@ impl<'a> Transcript<'a> {
             parent_id: Some(turn.id.to_string()),
             ..Candidate::new(
                 CandidateKind::ChatMessage,
-                message.role.into(),
+                message.role,
                 self.content(index).into_owned(),
                 CHAT_MESSAGE_PRIORITY,
                 Collector::Transcript,

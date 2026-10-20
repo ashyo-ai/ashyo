@@ -346,7 +346,7 @@ impl Estimator<'_> {
         let Some(content) = message.content_tokens.map(i64::from) else {
             return 0;
         };
-        let (role, participant) = (Role::from(message.role), &*message.participant);
+        let (role, participant) = (message.role, &*message.participant);
         let known = envelopes.iter().find(|(known, name, _)| *known == role && name == participant);
         let envelope = match known {
             Some(&(_, _, envelope)) => envelope,
