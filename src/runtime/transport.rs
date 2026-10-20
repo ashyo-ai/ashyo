@@ -4,7 +4,7 @@ use std::panic;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{PoisonError, Weak};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use log::{trace, warn};
 use serde_json::Value;
@@ -302,7 +302,7 @@ impl Runtime {
         read_timeout: Duration,
         claim: &Claim,
     ) -> Result<Option<T>> {
-        let deadline = Instant::now() + read_timeout;
+        let deadline = self.source.instant() + read_timeout;
         loop {
             if stop.stopped() {
                 return Ok(None);
@@ -318,7 +318,7 @@ impl Runtime {
                     unreachable!("a worker sends before it exits");
                 }
             }
-            if Instant::now() >= deadline {
+            if self.source.instant() >= deadline {
                 return Err(self.stall(claim, read_timeout));
             }
         }

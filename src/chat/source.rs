@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
@@ -13,6 +13,7 @@ pub struct Source(Option<Arc<Steps>>);
 struct Steps {
     start: i64,
     step: i64,
+    origin: Instant,
     reads: AtomicI64,
     ids: AtomicU64,
 }
@@ -20,7 +21,8 @@ struct Steps {
 impl Source {
     pub fn stepping(start: Timestamp, step: Duration) -> Source {
         let step = i64::try_from(step.as_micros()).expect("a step fits a timestamp");
-        let steps = Steps { start: start.as_microsecond(), step, reads: AtomicI64::new(0), ids: AtomicU64::new(0) };
+        let (reads, ids) = (AtomicI64::new(0), AtomicU64::new(0));
+        let steps = Steps { start: start.as_microsecond(), step, origin: Instant::now(), reads, ids };
         Source(Some(Arc::new(steps)))
     }
 
@@ -30,6 +32,14 @@ impl Source {
         };
         let read = steps.reads.fetch_add(1, Ordering::Relaxed);
         Timestamp::from_microsecond(steps.start + read * steps.step).expect("a stepped time is in range")
+    }
+
+    pub fn instant(&self) -> Instant {
+        let Some(steps) = &self.0 else {
+            return Instant::now();
+        };
+        let read = steps.reads.fetch_add(1, Ordering::Relaxed);
+        steps.origin + Duration::from_micros((read * steps.step).unsigned_abs())
     }
 
     pub fn id(&self) -> Uuid {
@@ -50,6 +60,8 @@ mod tests {
         let source = Source::stepping(at(0), Duration::from_secs(1));
         let stamps: Vec<Timestamp> = (0..3).map(|_| source.now()).collect();
         assert_eq!(stamps, [at(0), at(1), at(2)]);
+        let instant = source.instant();
+        assert_eq!((source.now(), source.instant().duration_since(instant)), (at(4), Duration::from_secs(2)));
         let ids: Vec<String> = (0..3).map(|_| source.id().to_string()).collect();
         assert_eq!(
             ids,
