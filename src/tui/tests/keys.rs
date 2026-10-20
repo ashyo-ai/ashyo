@@ -594,10 +594,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     }
     let first = new_chat(&mut app);
     assert!(app.boxes.is_empty() && shown_chat(&app).name.is_none(), "unnamed");
-    for (text, usage) in [
-        ("/new now", "usage: /new"),
-        ("/chat nope", "usage: /chat [temp]"),
-    ] {
+    for (text, usage) in [("/new now", "usage: /new"), ("/chat nope", "usage: /chat [temp]")] {
         command(&mut app, text);
         assert_eq!(refused(&mut app).as_deref(), Some(usage));
     }
