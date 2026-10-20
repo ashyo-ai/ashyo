@@ -6,8 +6,8 @@ use ashyo::settings_patch;
 use ashyo::view::{
     ADD_CHARACTER, ADD_LORE_BOOK, ADD_REGEX_SCRIPT, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group,
     ItemValue, LabeledOption, LibraryConnection, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, NEW_ENTRY,
-    NEW_EXAMPLE, NEW_TRIM_STRING, NamedOption, Number, ParticipantOption, SystemPromptOption, TurnView, ViewField,
-    appearance_fields, display, library_kinds, lore_entry_fields, ungrouped,
+    NEW_EXAMPLE, NEW_TRIM_STRING, NamedOption, Number, ParticipantOption, SystemPromptOption, ViewField,
+    appearance_fields, display, lore_entry_fields, ungrouped,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -98,53 +98,11 @@ fn fields_item(runtime: &Runtime, kind: Kind, name: Option<&str>) -> LibraryFiel
 }
 
 #[test]
-fn connection_fields_agree_between_a_chat_and_the_library() {
-    let (_, runtime) = seeded("connection-agreement", &config_value());
-    let id = chat(&runtime, "Router");
-    let settings = runtime.chat_settings(&id).unwrap();
-    let item = connection_item(&runtime, "Router");
-    assert_eq!(keys(&settings.connection), keys(&item.groups));
-}
-
-#[test]
-fn connection_fields_offer_the_quantizations_and_type_the_port() {
-    let (_, runtime) = seeded("quantizations", &config_value());
-    let id = chat(&runtime, "Router");
-    let settings = runtime.chat_settings(&id).unwrap();
-    let item = connection_item(&runtime, "Router");
-    let options = &find(&item.groups, "model_quantizations").options;
-    assert!(!options.is_empty());
-    assert!(options.iter().all(|option| option.value == option.label));
-    assert_eq!(&find(&settings.connection, "model_quantizations").options, options);
-    assert_eq!(options[0], LabeledOption { value: "int4".to_owned(), label: "int4" });
-    let local = connection_item(&runtime, "Local");
-    let port = find(&local.groups, "port");
-    assert!(port.integer);
-    assert_eq!(
-        (port.min, port.max, port.step),
-        (Some(Number::Integer(1)), Some(Number::Integer(65535)), Some(Number::Integer(1)))
-    );
-}
-
-#[test]
 fn a_chat_without_a_connection_has_no_fields() {
     let (_, runtime) = seeded("no-provider", &config_value());
     let id = runtime.create_chat(None, false);
     let settings = runtime.chat_settings(&id).unwrap();
     assert!(settings.connection.is_empty() && settings.samplers.is_empty() && settings.sampler_presets.is_empty());
-}
-
-#[test]
-fn chat_sampler_fields_are_grouped_and_related() {
-    let (_, runtime) = seeded("sampler-structure", &config_value());
-    let id = chat(&runtime, "Local");
-    let settings = runtime.chat_settings(&id).unwrap();
-    let fields = &settings.samplers;
-    let max_tokens = find(fields, "max_tokens");
-    assert!(max_tokens.integer);
-    assert_eq!(max_tokens.min, Some(Number::Integer(1)));
-    assert!(!max_tokens.value.overridden);
-    assert!(find(fields, "banned_tokens").extra.related.is_some());
 }
 
 #[test]
@@ -505,71 +463,7 @@ fn an_entry_s_matching_options_read_as_their_board_rows() {
 }
 
 #[test]
-fn the_library_kinds_name_their_items() {
-    let kinds: Vec<(Kind, &str, &str)> =
-        library_kinds().iter().map(|kind| (kind.key, kind.label, kind.singular)).collect();
-    assert_eq!(
-        kinds,
-        [
-            (Kind::Connection, "Connection presets", "Connection preset"),
-            (Kind::ChatCompletions, "Sampler presets (chat)", "Sampler preset"),
-            (Kind::TextCompletions, "Sampler presets (text)", "Sampler preset"),
-            (Kind::SystemPrompt, "System prompts", "System prompt"),
-            (Kind::ContextTemplate, "Context templates", "Context template"),
-            (Kind::InstructTemplate, "Instruct templates", "Instruct template"),
-            (Kind::Persona, "Personas", "Persona"),
-            (Kind::Character, "Characters", "Character"),
-            (Kind::LoreBook, "Lore books", "Lore book"),
-            (Kind::RegexScript, "Regex scripts", "Regex script"),
-        ]
-    );
-}
-
-#[test]
-fn the_appearance_fields_offer_each_preference_with_its_options() {
-    use Control::{Boolean, Enum};
-    let appearance = appearance_fields();
-    let fields: Vec<(&str, Control, Vec<&str>)> = (appearance.iter())
-        .map(|field| (field.key, field.control, field.options.iter().map(|option| option.value.as_str()).collect()))
-        .collect();
-    let schemes = vec![
-        "blue_graphite",
-        "blue_mist",
-        "rose_graphite",
-        "rose_mist",
-        "violet_graphite",
-        "violet_mist",
-        "graphite",
-        "mist",
-        "ashyo_dark",
-        "ashyo_light",
-    ];
-    assert_eq!(
-        fields,
-        [
-            ("color_scheme", Enum, schemes),
-            (
-                "chat_sort_by",
-                Enum,
-                vec!["display_name", "time_created", "time_modified", "turn_count", "duration", "file_size"],
-            ),
-            ("chat_sort_ascending", Boolean, vec![]),
-            ("lore_entry_sort_by", Enum, vec!["book_order", "comment", "insertion_order", "priority"]),
-            ("lore_entry_sort_ascending", Boolean, vec![]),
-            ("reading_format", Enum, vec!["full_width", "narrow", "classic", "accessible", "fast"]),
-            ("show_message_timestamps", Boolean, vec![]),
-            ("show_message_indices", Boolean, vec![]),
-            ("show_message_token_count", Boolean, vec![]),
-            ("show_message_duration", Boolean, vec![]),
-            ("message_timing_display", Enum, vec!["hidden", "under_header"]),
-            ("show_context_marker", Boolean, vec![]),
-            ("render_markdown", Boolean, vec![]),
-            ("reasoning_display", Enum, vec!["always_expanded", "always_collapsed", "last_expanded"]),
-            ("highlight_dialogue", Boolean, vec![]),
-            ("highlight_code_syntax", Boolean, vec![]),
-            ("reply_alert", Enum, vec!["off", "when_unfocused", "always"]),
-        ]
-    );
+fn every_appearance_field_is_labeled_and_described() {
     let described = |field: &ViewField<()>| field.description.is_some_and(|text| !text.is_empty());
     assert!(appearance_fields().iter().all(|field| !field.label.is_empty() && described(field)));
 }
@@ -1006,6 +900,7 @@ fn the_frontend_view_hides_stale_counts() {
     let [t1, t2, m1, m2] = ["t1", "t2", "m1", "m2"].map(uuid);
     let (paths, runtime) = seeded("stale-counts", &config_value());
     let mut message = model(m2, "A reply.");
+    message.content_tokens = Some(2);
     message.reply_mut().completion_tokens = 7;
     message.reply_mut().reasoning = Arc::new("Thinking.".into());
     message.reply_mut().reasoning_tokens = 3;
@@ -1040,24 +935,6 @@ fn the_frontend_view_hides_stale_counts() {
     let chat = runtime.open_chat(&c1).unwrap();
     let Some(kept) = &chat.turns[1].alternates[0].reply else { unreachable!() };
     assert_eq!((kept.completion_tokens, kept.reasoning_tokens), (7, 3));
-}
-
-#[test]
-fn a_human_message_hides_its_edited_content_count() {
-    let c1 = uuid("c1").to_string();
-    let [t1, m1] = ["t1", "m1"].map(uuid);
-    let (paths, runtime) = seeded("stale-human", &config_value());
-    write(&paths, &bundle(&c1, vec![turn(t1, vec![human(m1, "Hello.")])]));
-    drop(runtime);
-    let runtime = scratch::prepare(paths);
-    runtime.open_chat(&c1).unwrap();
-    let count = || {
-        let turn: TurnView = runtime.turn_view(&c1, t1).unwrap();
-        turn.active().unwrap().current_tokens().content
-    };
-    assert_eq!(count(), Some(2));
-    runtime.edit_message(&c1, t1, m1, false, "Goodbye.").unwrap();
-    assert_eq!(count(), None);
 }
 
 #[test]

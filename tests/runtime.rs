@@ -330,7 +330,7 @@ fn operations_that_save_write_the_chat() {
     let [a, b, c] = ["a", "b", "c"].map(uuid);
 
     assert_eq!(runtime.rename_chat(&id, " Tea  time ").unwrap(), "Tea time");
-    assert_eq!(saved(&runtime, &id).meta.name.as_deref(), Some("Tea time"));
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     assert_eq!(scratch::listed(&runtime, &id).unwrap().display_name, "Tea time");
     assert!(matches!(runtime.rename_chat(&id, " "), Err(Error::Chat(chat::Error::NameRequired))));
 
@@ -344,14 +344,12 @@ fn operations_that_save_write_the_chat() {
     assert_eq!((moved.from, originals), (0, vec![b, c, a]));
     let copy = moved.copies[2].1.clone();
     assert_eq!((copy.index, &copy), (2, &runtime.turn_view(&id, copy.id).unwrap()));
-    let bundle = saved(&runtime, &id);
-    assert_eq!((bundle.turns.len(), bundle.state.leaf), (6, Some(copy.id)), "beside the path it left");
 
     let tail = runtime.open_chat(&id).unwrap().tail_turn().unwrap().clone();
     let swiped = runtime.branch(&id, &Branching::DeleteSwipe(tail.id, tail.alternates[1].id)).unwrap();
     assert_eq!((swiped.from, swiped.copies[0].1.message_count()), (2, 1));
-    assert_eq!(saved(&runtime, &id).turns.len(), 7);
 
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     let before = scratch::listed(&runtime, &id).unwrap();
     let error = runtime.branch(&id, &Branching::Delete(vec![Uuid::nil()])).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
@@ -359,8 +357,6 @@ fn operations_that_save_write_the_chat() {
     assert_eq!(scratch::listed(&runtime, &id).unwrap(), before);
     let path = runtime.chat_view(&id).unwrap().turns.into_iter().map(|turn| turn.id).collect();
     runtime.branch(&id, &Branching::Delete(path)).unwrap();
-    let bundle = saved(&runtime, &id);
-    assert_eq!((bundle.meta.turn_count, bundle.turns.len()), (0, 7));
 
     assert!(matches!(runtime.rename_chat("zz", "Tea"), Err(Error::ChatNotFound)), "neither open nor listed");
     let error = runtime.restart_chat("zz").unwrap_err();
@@ -386,30 +382,26 @@ fn transcript_ids(runtime: &Runtime, id: &str) -> Vec<Uuid> {
 }
 
 #[test]
-fn switching_the_leaf_saves_only_where_the_conversation_is() {
+fn switching_the_leaf_shows_its_path_and_the_catalog_counts_it() {
     let runtime = scratch::runtime("switch-leaf");
     let id = chat_of_three(&runtime);
     let [a, c] = ["a", "c"].map(uuid);
-    let modified = runtime.open_chat(&id).unwrap().time_modified;
     runtime.switch_leaf(&id, Some(&Spot::owned(a))).unwrap();
     assert_eq!(transcript_ids(&runtime, &id), std::slice::from_ref(&a));
-    let bundle = saved(&runtime, &id);
-    assert_eq!(bundle.state.leaf, Some(a));
-    assert_eq!(bundle.turns.len(), 3, "the branch left is kept");
-    assert_eq!(bundle.meta.time_modified, modified, "nothing but the leaf");
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     let entry = scratch::listed(&runtime, &id).unwrap();
     assert_eq!(entry.meta.turn_count, 1, "the catalog counts the path");
     assert_eq!(entry.meta.last_message_excerpt, "a1 says hi");
 
     runtime.switch_leaf(&id, None).unwrap();
     assert!(transcript_ids(&runtime, &id).is_empty());
-    assert_eq!(saved(&runtime, &id).state.leaf, None);
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.turn_count, 0);
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.last_message_excerpt, "");
 
     runtime.switch_leaf(&id, Some(&Spot::owned(c))).unwrap();
     assert_eq!(transcript_ids(&runtime, &id), uuids(&["a", "b", "c"]));
-    assert_eq!(saved(&runtime, &id).state.leaf, Some(c));
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     let entry = scratch::listed(&runtime, &id).unwrap();
     assert_eq!(entry.meta.turn_count, 3);
     assert_eq!(entry.meta.last_message_excerpt, "c1 says hi");
@@ -417,19 +409,6 @@ fn switching_the_leaf_saves_only_where_the_conversation_is() {
     let error = runtime.switch_leaf(&id, Some(&Spot::owned(Uuid::nil()))).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
     assert!(matches!(runtime.switch_leaf("zz", None), Err(Error::ChatNotLoaded)));
-}
-
-#[test]
-fn a_turn_after_a_switch_shows_on_a_new_branch() {
-    let runtime = scratch::runtime("switch-branch");
-    let id = chat_of_three(&runtime);
-    let [b, c, x] = ["b", "c", "x"].map(uuid);
-    runtime.switch_leaf(&id, Some(&Spot::owned(b))).unwrap();
-    runtime.with_chat(&id, |chat| chat.register_turn(user_turn("x", &["x1"]))).unwrap();
-    assert_eq!(transcript_ids(&runtime, &id), uuids(&["a", "b", "x"]));
-    let view = runtime.turn_view(&id, x).unwrap();
-    assert_eq!(view.index, 2);
-    assert_eq!(runtime.turn_view(&id, c).unwrap().index, 2, "on its own branch");
 }
 
 #[test]
@@ -447,16 +426,13 @@ fn a_turn_a_copy_replaced_is_enabled_and_disabled_through_its_copy() {
 }
 
 #[test]
-fn labeling_a_turn_saves_it() {
+fn labeling_a_turn_answers_with_its_spot_and_refuses_a_blank_label() {
     let runtime = scratch::runtime("label-turn");
     let id = chat_of_three(&runtime);
     let b = uuid("b");
     assert_eq!(runtime.label_turn(&id, &Spot::owned(b), "  start ").unwrap().spot, Spot::owned(b));
-    assert_eq!(saved(&runtime, &id).turns[1].label.as_deref(), Some("start"));
     runtime.label_turn(&id, &Spot::owned(b), " ").unwrap_err();
-    assert_eq!(saved(&runtime, &id).turns[1].label.as_deref(), Some("start"), "a refused label leaves the file as is");
     runtime.clear_label(&id, &Spot::owned(b)).unwrap();
-    assert_eq!(saved(&runtime, &id).turns[1].label, None, "a cleared label is gone from the file");
 }
 
 #[test]

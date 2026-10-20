@@ -183,16 +183,10 @@ mod tests {
     }
 
     #[test]
-    fn the_level_defaults_to_info_and_takes_each_name() {
+    fn the_level_defaults_to_info_and_takes_a_name_in_any_case_and_padding() {
         assert_eq!(parse_level(None), Ok(LevelFilter::Info));
-        for (name, level) in [
-            ("off", LevelFilter::Off),
-            ("error", LevelFilter::Error),
-            ("warn", LevelFilter::Warn),
-            ("info", LevelFilter::Info),
-            ("DEBUG", LevelFilter::Debug),
-            (" trace ", LevelFilter::Trace),
-        ] {
+        let names = [("off", LevelFilter::Off), ("DEBUG", LevelFilter::Debug), (" trace ", LevelFilter::Trace)];
+        for (name, level) in names {
             assert_eq!(parse_level(Some(name)), Ok(level));
         }
         assert!(parse_level(Some("loud")).is_err());

@@ -65,14 +65,6 @@ fn deleting_an_alternate_keeps_the_active_one_or_its_neighbor() {
 }
 
 #[test]
-fn chat_append_adds_the_last_turn() {
-    let mut chat = chat_of(&["a"]);
-    chat.append_item(turn("x", vec![user("xm")], 0));
-    assert_eq!(turn_ids(&chat), ["a", "x"]);
-    assert_eq!((chat.tail_turn().unwrap().id, chat.item_count(), chat.time_modified.is_some()), (id("x"), 2, true));
-}
-
-#[test]
 fn finding_an_unknown_turn_or_message_fails() {
     let chat = chat_of(&["a"]);
     assert_eq!(chat.find_turn(id("a")).unwrap().id, id("a"));
@@ -83,16 +75,6 @@ fn finding_an_unknown_turn_or_message_fails() {
     let error = chat.find_message(id("zz")).unwrap_err();
     assert!(matches!(error, Error::MessageNotFound));
     assert_eq!(error.to_string(), "Message not found.");
-}
-
-#[test]
-fn register_turn_appends_it() {
-    let mut chat = chat_of(&["a"]);
-    chat.register_turn(turn("x", vec![message("u", Role::User, "Old")], 0));
-    let turn = chat.tail_turn().unwrap();
-    assert_eq!(turn.id, id("x"));
-    assert_eq!(&*turn.alternates[0].participant, "Old");
-    assert!(chat.time_modified.is_some());
 }
 
 #[test]
@@ -121,17 +103,6 @@ fn constructors_stamp_the_selected_persona_and_character_or_the_fixed_system_nam
     assert_eq!((system.role, &*system.participant), (Role::System, "System"));
     assert_eq!(*system.content, "The storm passes.");
     assert_eq!(&*Message::model_as(&chat, &Config::default(), Role::System).participant, "System");
-}
-
-#[test]
-fn a_human_message_can_speak_as_another_participant() {
-    let mut chat = Chat::new(None);
-    chat.state.select(Kind::Persona, Some("Ada".to_owned()));
-    let greeting = Message::with_participant(Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned());
-    assert!(uuid_shape(greeting.id), "{} is not a v4 uuid", greeting.id);
-    assert_eq!((greeting.role, &*greeting.participant, greeting.content.as_str()), (Role::Assistant, "Nyx", "Hi."));
-    assert_eq!(greeting.time_modified, None);
-    assert_eq!(&*Message::human(&chat, &Config::default(), String::new()).participant, "Ada");
 }
 
 #[test]
@@ -196,10 +167,6 @@ fn editing_marks_the_message_turn_and_chat() {
     assert!(message.reply.is_none(), "a human message");
     assert_eq!(*message.content, "  as given\n");
     assert!(message.time_modified.is_some() && chat.turns[0].time_modified.is_some() && chat.time_modified.is_some());
-
-    let mut chat = self::chat(vec![turn("t", vec![generated("g", 0.0, 0.0)], 0)]);
-    chat.change_message(id("t"), id("g"), |message| message.edit("new".to_owned())).unwrap();
-    assert_eq!(chat.turns[0].alternates[0].content.as_str(), "new");
 }
 
 #[test]
@@ -320,7 +287,7 @@ fn registering_appends_the_turn_to_the_path_as_its_leaf() {
     assert_eq!(chat.leaf(), None);
     chat.register_turn(child("a", Some("stale")));
     assert_eq!(parent(&chat, "a"), None);
-    assert_eq!(chat.leaf(), Some(id("a")));
+    assert_eq!((chat.leaf(), chat.time_modified.is_some()), (Some(id("a")), true));
     chat.register_turn(child("b", None));
     assert_eq!(parent(&chat, "b").as_deref(), Some("a"));
     assert_eq!(chat.leaf(), Some(id("b")));

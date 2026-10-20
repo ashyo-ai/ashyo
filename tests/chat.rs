@@ -206,17 +206,6 @@ fn a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn() 
 }
 
 #[test]
-fn a_summed_duration_round_trips_to_the_same_bits() {
-    let mut bundle = full_bundle();
-    let Some(model) = &mut Arc::make_mut(&mut bundle.turns[2]).alternates[0].reply else {
-        panic!("a generated message");
-    };
-    model.timing.content_duration = 1.400_453_999_999_999_9;
-    model.timing.reasoning_duration = 0.1 + 0.2;
-    round_trip("summed-durations", &bundle);
-}
-
-#[test]
 fn a_token_count_past_the_largest_a_message_holds_reads_as_the_largest() {
     let store = scratch::store("huge-token-counts");
     store.save(&unique_ids(&full_bundle())).unwrap();

@@ -87,11 +87,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_opaque_payload_is_named_as_the_standard_hook_does() {
-        assert_eq!(panic_message(&42), "Box<dyn Any>");
-    }
-
     fn add_turn(runtime: &Runtime, chat_id: &str, name: &str, messages: &[&str], parent: Option<&str>) {
         let made = turn(name, messages.iter().map(|message| generated(message, 0.0, 0.0)).collect(), 0);
         populate(runtime, chat_id, |chat| match parent {

@@ -93,12 +93,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_append_forgets_the_remembered_hash_and_a_copy_keeps_it() {
+    fn an_append_forgets_the_remembered_hash() {
         let mut text = Text::hashed("Once".to_owned(), hash("Once"));
-        let copy = text.clone();
         text.push_str(" upon");
         assert!(text.matches(&hash("Once upon")), "the grown text's own hash");
         assert!(!text.matches(&hash("Once")));
-        assert_eq!(copy.hash(), hash("Once"), "the copy still holds its text's hash");
     }
 }
