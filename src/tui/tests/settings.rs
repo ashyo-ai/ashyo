@@ -1181,7 +1181,7 @@ fn a_device_login_outlives_its_box_and_holds_its_notice_until_it_is_cancelled() 
     on_codex(&mut app);
     pick(&mut app, "Login", 0, LOG_IN_DEVICE);
     assert!(on_rows(&mut app));
-    assert_eq!(issuer.recv().unwrap().path, "/api/accounts/deviceauth/usercode");
+    assert_eq!(issuer.arrived().path, "/api/accounts/deviceauth/usercode");
     assert_eq!(value_of(&mut app, "Login", 0).0, "Logging in…", "the input thread waits on nothing");
     let note = |app: &mut App| with_row(app, "Login", 0, |row| row.note.clone());
     assert_eq!(note(&mut app), None);
@@ -1189,7 +1189,7 @@ fn a_device_login_outlives_its_box_and_holds_its_notice_until_it_is_cancelled() 
     let notice = "Open https://auth.openai.com/codex/device and enter code ABCD-1234";
     assert_eq!(note(&mut app).as_deref(), Some(notice));
     assert_eq!(note_row(&mut app).trim(), notice);
-    assert_eq!(issuer.recv().unwrap().path, "/api/accounts/deviceauth/token");
+    assert_eq!(issuer.arrived().path, "/api/accounts/deviceauth/token");
     press(&mut app, &[KeyCode::Esc]);
     assert!(!app.boxes.iter().any(|surface| content::<Settings>(surface).is_some()));
     open_settings(&mut app, Category::Connection);
@@ -1213,7 +1213,7 @@ fn logging_out_reads_logged_out_once_the_revoke_answers_and_a_failure_after_its_
     stage_codex_login(&app.runtime);
     app.refresh();
     pick(&mut app, "Login", 0, LOG_OUT);
-    assert_eq!(issuer.recv().unwrap().path, "/oauth/revoke");
+    assert_eq!(issuer.arrived().path, "/oauth/revoke");
     assert_eq!(value_of(&mut app, "Login", 0).0, "Logged in", "until it answers");
     gate.open();
     wait_until(&mut app, |app| {

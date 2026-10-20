@@ -7,7 +7,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{Chat, Message, Patch};
-use ashyo::config::{Config, Kind, ProviderKey};
+use ashyo::config::{Kind, ProviderKey};
 use ashyo::context::{LoreRolls, Snapshot};
 use ashyo::provider::{codex, koboldcpp, llamacpp, openai_compatible, openrouter};
 use ashyo::runtime::{Runtime, StreamEvent};
@@ -17,7 +17,6 @@ use uuid::Uuid;
 
 use super::codex_support;
 use super::json::map;
-use super::port::point_at_loopback;
 use super::scratch;
 use super::transcript;
 
@@ -174,13 +173,6 @@ pub fn logged_in_codex_chat(runtime: &Runtime) -> String {
 
 pub fn live_chat(runtime: &Runtime, id: &str) -> Chat {
     runtime.with_chat(id, |chat| chat.clone()).unwrap()
-}
-
-pub fn loopback_openrouter_config(runtime: &Runtime, port: u16) -> Config {
-    let mut config = runtime.config();
-    let provider = config.providers.iter_mut().find(|provider| provider.key == openrouter::KEY).unwrap();
-    point_at_loopback(provider, port, None);
-    config
 }
 
 pub fn set_connection(runtime: &Runtime, id: &str, values: Value) {

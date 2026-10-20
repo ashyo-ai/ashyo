@@ -1,7 +1,6 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use ashyo::auth::{self, Store};
 use ashyo::provider::{codex, koboldcpp, openrouter};
@@ -263,7 +262,7 @@ fn removing_a_logged_in_account_revokes_it_ignoring_a_failure() {
     stage_login(&runtime, ACCOUNT, 3600);
     runtime.remove_account(codex::KEY, ACCOUNT).unwrap();
     assert_eq!(runtime.accounts(codex::KEY).unwrap(), Vec::<String>::new());
-    let revoke = requests.recv_timeout(Duration::from_secs(10)).unwrap();
+    let revoke = requests.arrived();
     assert_eq!(revoke.path, "/oauth/revoke");
     assert_eq!(form(&revoke.body)[0], ("token".to_owned(), "refresh-1".to_owned()));
 }

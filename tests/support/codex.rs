@@ -1,19 +1,14 @@
 #![allow(dead_code)]
 
-use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use ashyo::auth::OauthClient;
-use ashyo::config::{Config, Provider};
 use ashyo::provider::codex;
 use ashyo::runtime::Runtime;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
-
-use super::http::{listening, serve};
-use super::port::point_at_loopback;
 
 pub const ACCOUNT: &str = "Work";
 
@@ -55,42 +50,10 @@ pub fn stage_login(runtime: &Runtime, account: &str, expires_in: i64) {
     runtime.set_credential(codex::KEY, account, entry).unwrap();
 }
 
-pub fn loopback_provider(runtime: &Runtime, backend: u16, issuer: u16) -> Provider {
-    let mut provider = runtime.config().provider(codex::KEY).clone();
-    point_at_loopback(&mut provider, backend, Some(issuer));
-    provider
-}
-
-pub fn issuer() -> (u16, Receiver<(String, String)>) {
-    serve(|path, _| match path {
-        "/oauth/token" => (200, issued("access-2", "refresh-2")),
-        "/oauth/revoke" => (200, "{}".to_owned()),
-        _ => (404, String::new()),
-    })
-}
-
-pub fn loopback_codex_config(runtime: &Runtime, backend: u16, issuer: u16) -> Config {
-    let provider = loopback_provider(runtime, backend, issuer);
-    let mut config = runtime.config();
-    let shipped = (config.providers.iter_mut()).find(|shipped| shipped.key == codex::KEY).unwrap();
-    *shipped = provider;
-    config
-}
-
-pub fn point_codex(runtime: &Runtime, backend: u16, issuer: u16) {
-    runtime.set_provider(loopback_provider(runtime, backend, issuer));
-}
-
 pub fn query(url: &str, key: &str) -> Option<String> {
     let (_, query) = url.split_once('?')?;
     query.split('&').find_map(|pair| {
         let (name, value) = pair.split_once('=')?;
         (name == key).then(|| percent_encoding::percent_decode_str(value).decode_utf8_lossy().into_owned())
     })
-}
-
-pub fn fetch(url: &str) -> (u16, String) {
-    let rest = url.strip_prefix("http://localhost:").unwrap();
-    let (port, target) = rest.split_at(rest.find('/').unwrap());
-    listening(port.parse().unwrap()).unwrap().get(target).unwrap()
 }

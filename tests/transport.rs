@@ -1,5 +1,5 @@
-use std::io::{self, ErrorKind, Read};
-use std::sync::{Arc, mpsc};
+use std::io::ErrorKind;
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use ashyo::config::Backend;
 use ashyo::provider::bearer;
 use ashyo::report::Chain;
 use ashyo::runtime::{Paths, Runtime};
-use ashyo::transport::{self, Delta, Error, Event, Listener, Network, Request, Response, Status, Stop};
+use ashyo::transport::{Delta, Error, Event, Request, Status, Stop};
 use serde_json::{Value, json};
 
 use crate::http;
@@ -184,41 +184,11 @@ fn an_error_that_names_its_cause_chains_it_once() {
     }
 }
 
-struct Reset;
-
-impl Read for Reset {
-    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-        Err(ErrorKind::ConnectionReset.into())
-    }
-}
-
-struct CutOff(Routes);
-
-impl Network for CutOff {
-    fn call(&self, request: &Request, stop: &Stop) -> transport::Result<Response> {
-        self.0.call(request, stop)
-    }
-
-    fn stream(&self, request: &Request, stop: &Stop) -> transport::Result<Box<dyn Read + Send>> {
-        Ok(Box::new(self.0.stream(request, stop)?.chain(Reset)))
-    }
-
-    fn probe(&self, address: &str, timeout: Duration) -> io::Result<()> {
-        self.0.probe(address, timeout)
-    }
-
-    fn listen(&self, ports: &[u16]) -> io::Result<Box<dyn Listener>> {
-        self.0.listen(ports)
-    }
-}
-
 #[test]
 fn a_stream_cut_off_mid_body_says_so_and_keeps_its_cause() {
     let routes = Routes::default();
-    let _requests = routes.route("stub.test", |_, _| http::events(vec!["data: {\"token\":\"a\"}\n\n".to_owned()]));
-    let network = Arc::new(CutOff(routes));
-    let paths = scratch::paths("stream-cut-off");
-    let runtime = Runtime::prepare_sharing(paths, Arc::clone(scratch::vocabularies()), network).unwrap();
+    let _requests = routes.route("stub.test", |_, _| Answer::CutOff(vec!["data: {\"token\":\"a\"}\n\n".to_owned()]));
+    let runtime = on("stream-cut-off", &routes);
     let mut contents = Vec::new();
     let error = runtime
         .run_request_stream(&request("stub.test", 300), |delta| contents.push(delta.content.clone()))

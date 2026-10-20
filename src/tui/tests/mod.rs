@@ -1356,7 +1356,7 @@ fn stage_codex_login(runtime: &Runtime) {
     runtime.set_credential(codex::KEY, "Work", entry).unwrap();
 }
 
-fn device_issuer() -> mpsc::Receiver<http::Request> {
+fn device_issuer() -> http::Requests {
     routes().route(ISSUER, |path, _| match path {
         "/api/accounts/deviceauth/usercode" => {
             (200, json!({"device_auth_id": "device-1", "user_code": "ABCD-1234", "interval": 1}).to_string())

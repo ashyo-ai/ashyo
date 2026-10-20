@@ -43,7 +43,6 @@ mod support {
     #[path = "log.rs"]
     pub(crate) mod logs;
     pub(crate) mod oauth;
-    pub(crate) mod port;
     pub(crate) mod scratch;
     pub(crate) mod staging;
     pub(crate) mod transcript;

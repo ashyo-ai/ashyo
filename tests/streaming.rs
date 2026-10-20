@@ -69,7 +69,7 @@ fn itemize(runtime: &Runtime, chat_id: &str, message_id: Uuid) -> Itemization {
     runtime.read_message_itemization(chat_id, message_id).unwrap()
 }
 
-fn asked_to_abort(requests: &Receiver<http::Request>) -> bool {
+fn asked_to_abort(requests: &http::Requests) -> bool {
     while let Ok(request) = requests.recv_timeout(Duration::from_secs(10)) {
         if request.path == "/api/extra/abort" {
             return true;
@@ -78,7 +78,7 @@ fn asked_to_abort(requests: &Receiver<http::Request>) -> bool {
     false
 }
 
-fn paths(requests: &Receiver<http::Request>) -> Vec<String> {
+fn paths(requests: &http::Requests) -> Vec<String> {
     requests.try_iter().map(|request| request.path).collect()
 }
 
@@ -102,15 +102,15 @@ fn koboldcpp_answer(path: &str, body: &str) -> Option<Answer> {
     })
 }
 
-fn koboldcpp(routes: &Routes, generate: impl Fn() -> Answer + Send + Sync + 'static) -> Receiver<http::Request> {
+fn koboldcpp(routes: &Routes, generate: impl Fn() -> Answer + Send + Sync + 'static) -> http::Requests {
     routes.route(KOBOLDCPP, move |path, body| koboldcpp_answer(path, body).unwrap_or_else(&generate))
 }
 
-fn koboldcpp_tokens(routes: &Routes, tokens: &'static [&'static str]) -> Receiver<http::Request> {
+fn koboldcpp_tokens(routes: &Routes, tokens: &'static [&'static str]) -> http::Requests {
     koboldcpp(routes, move || events(koboldcpp_stream(tokens)))
 }
 
-fn replying_chat(name: &str, tokens: &'static [&'static str]) -> (Runtime, String, Receiver<http::Request>) {
+fn replying_chat(name: &str, tokens: &'static [&'static str]) -> (Runtime, String, http::Requests) {
     let (runtime, routes) = routed(name);
     let requests = koboldcpp_tokens(&routes, tokens);
     let id = brief_koboldcpp_chat(&runtime, PORT);
@@ -128,7 +128,7 @@ fn openrouter_stream(content: &str) -> Vec<String> {
     vec![format!("data: {event}\n\n"), "data: [DONE]\n\n".to_owned()]
 }
 
-fn openrouter(routes: &Routes, generate: impl Fn(usize) -> Answer + Send + Sync + 'static) -> Receiver<http::Request> {
+fn openrouter(routes: &Routes, generate: impl Fn(usize) -> Answer + Send + Sync + 'static) -> http::Requests {
     let calls = AtomicUsize::new(0);
     routes.route(OPENROUTER, move |_, _| generate(calls.fetch_add(1, Ordering::SeqCst) + 1))
 }
@@ -726,7 +726,7 @@ fn held_stream(tokens: &[&str], gate: &Gate) -> Answer {
     Answer::Held(chunks.collect(), gate.clone())
 }
 
-fn koboldcpp_holding(routes: &Routes, tokens: &'static [&'static str]) -> Receiver<http::Request> {
+fn koboldcpp_holding(routes: &Routes, tokens: &'static [&'static str]) -> http::Requests {
     let gate = Gate::default();
     routes.route(KOBOLDCPP, move |path, body| {
         if path == "/api/extra/abort" {
@@ -736,10 +736,7 @@ fn koboldcpp_holding(routes: &Routes, tokens: &'static [&'static str]) -> Receiv
     })
 }
 
-fn holding_chat(
-    name: &str,
-    tokens: &'static [&'static str],
-) -> (Arc<Runtime>, Routes, String, Receiver<http::Request>) {
+fn holding_chat(name: &str, tokens: &'static [&'static str]) -> (Arc<Runtime>, Routes, String, http::Requests) {
     let (runtime, routes) = routed(name);
     let requests = koboldcpp_holding(&routes, tokens);
     let id = brief_koboldcpp_chat(&runtime, PORT);
@@ -1155,10 +1152,7 @@ fn codex_stream(content: &str) -> String {
     })
 }
 
-fn codex_backend(
-    routes: &Routes,
-    generate: impl Fn(usize) -> Answer + Send + Sync + 'static,
-) -> Receiver<http::Request> {
+fn codex_backend(routes: &Routes, generate: impl Fn(usize) -> Answer + Send + Sync + 'static) -> http::Requests {
     let calls = AtomicUsize::new(0);
     routes.route(CODEX, move |path, _| match path {
         "/backend-api/codex/responses" => generate(calls.fetch_add(1, Ordering::SeqCst) + 1),

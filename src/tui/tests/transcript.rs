@@ -1250,7 +1250,7 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
     set_live(&mut app, Generate::Send("Hi".to_owned()));
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Esc]);
-    while requests.recv().unwrap().path != "/api/extra/abort" {}
+    while requests.arrived().path != "/api/extra/abort" {}
     assert_eq!(take_report(&mut app), None, "the stop was taken");
     press(&mut app, &[KeyCode::Up]);
     draw(&mut app, 80, 24);

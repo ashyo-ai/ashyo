@@ -610,7 +610,7 @@ mod tests {
         }
     }
 
-    fn held_issuer(routes: &Routes, gate: &Gate) -> (Receiver<()>, Receiver<http::Request>) {
+    fn held_issuer(routes: &Routes, gate: &Gate) -> (Receiver<()>, http::Requests) {
         let (held, (arrive, arrivals)) = (gate.clone(), mpsc::channel());
         let requests = routes.route(ISSUER, move |path, body| {
             let _ = arrive.send(());
