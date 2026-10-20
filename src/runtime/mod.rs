@@ -372,10 +372,14 @@ impl Runtime {
     pub fn run(&self) {
         let _teardown = Teardown(&self.stopped);
         while !self.stopped.load(Ordering::SeqCst) {
-            for task in tasks::TASKS {
-                tasks::run_task(self, task, Instant::now());
-            }
+            self.run_tasks(Instant::now());
             thread::sleep(PASS_INTERVAL);
+        }
+    }
+
+    pub fn run_tasks(&self, now: Instant) {
+        for task in tasks::TASKS {
+            tasks::run_task(self, task, now);
         }
     }
 
