@@ -130,17 +130,15 @@ fn merged(defaults: Value, values: Value) -> Value {
     Value::Object(merged)
 }
 
-pub fn koboldcpp_chat(runtime: &Runtime, port: u16, system_prompt: Option<&str>) -> String {
-    open_chat(runtime, koboldcpp::KEY, system_prompt, json!({"address": "127.0.0.1", "port": port}))
+pub fn koboldcpp_chat(runtime: &Runtime, system_prompt: Option<&str>) -> String {
+    open_chat(runtime, koboldcpp::KEY, system_prompt, json!({}))
 }
 
-pub fn brief_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
-    let connection = json!({"address": "127.0.0.1", "port": port, "context_size": 8192});
-    open_chat(runtime, koboldcpp::KEY, Some("Be brief."), connection)
+pub fn brief_koboldcpp_chat(runtime: &Runtime) -> String {
+    open_chat(runtime, koboldcpp::KEY, Some("Be brief."), json!({"context_size": 8192}))
 }
 
-pub fn llamacpp_chat(runtime: &Runtime, port: u16, connection: Value) -> String {
-    let connection = merged(json!({"address": "127.0.0.1", "port": port}), connection);
+pub fn llamacpp_chat(runtime: &Runtime, connection: Value) -> String {
     open_chat(runtime, llamacpp::KEY, Some("Be brief."), connection)
 }
 
@@ -152,18 +150,14 @@ pub fn test_model_chat(runtime: &Runtime, system_prompt: Option<&str>, connectio
     openrouter_chat(runtime, "test/model-1", system_prompt, connection)
 }
 
-pub fn compatible_chat(runtime: &Runtime, base_url: &str, connection: Value) -> String {
-    open_chat(runtime, openai_compatible::KEY, Some("Be brief."), merged(json!({"base_url": base_url}), connection))
+pub fn compatible_chat(runtime: &Runtime, connection: Value) -> String {
+    let connection = merged(json!({"base_url": "http://compatible.test/v1"}), connection);
+    open_chat(runtime, openai_compatible::KEY, Some("Be brief."), connection)
 }
 
 pub fn codex_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {
     let connection = merged(json!({"model": "gpt-5.3-codex", "account": codex_support::ACCOUNT}), connection);
     open_chat(runtime, codex::KEY, system_prompt, connection)
-}
-
-pub fn stub_openrouter_chat(runtime: &Runtime, model: &str) -> String {
-    stage_stub_account(runtime);
-    openrouter_chat(runtime, model, Some("Be brief."), json!({"account": STUB_ACCOUNT, "context_size": 8192}))
 }
 
 pub fn logged_in_codex_chat(runtime: &Runtime) -> String {

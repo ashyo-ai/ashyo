@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn the_window_is_asked_for_a_named_model_by_name_and_the_served_model_is_the_named_or_else_the_first_listed() {
         let runtime = runtime("provider-llamacpp-models");
-        let id = llamacpp_chat(&runtime, 8080, json!({}));
+        let id = llamacpp_chat(&runtime, json!({}));
         let loaded = runtime.connection(&id).unwrap();
         assert_eq!(context_size_url(&loaded).as_deref(), Some("http://127.0.0.1:8080/props"));
         let listing = r#"{"data":[{"id":"first.gguf"},{"id":"org/second.gguf"}]}"#;

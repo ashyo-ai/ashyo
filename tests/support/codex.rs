@@ -1,8 +1,5 @@
 #![allow(dead_code)]
 
-use std::time::Duration;
-
-use ashyo::auth::OauthClient;
 use ashyo::provider::codex;
 use ashyo::runtime::Runtime;
 use base64::Engine;
@@ -13,9 +10,6 @@ use serde_json::{Value, json};
 pub const ACCOUNT: &str = "Work";
 
 pub const ACCOUNT_ID: &str = "acct-123";
-
-pub const CLIENT: OauthClient =
-    OauthClient { callback_ports: &[0], device_poll_floor: Duration::from_millis(10), ..codex::OAUTH_CLIENT };
 
 pub fn id_token(account_id: &str) -> String {
     let payload = json!({"https://api.openai.com/auth": {"chatgpt_account_id": account_id}});
@@ -48,12 +42,4 @@ pub fn login_entry(access: &str, expires_in: i64) -> Value {
 pub fn stage_login(runtime: &Runtime, account: &str, expires_in: i64) {
     let entry = login_entry("access-1", expires_in);
     runtime.set_credential(codex::KEY, account, entry).unwrap();
-}
-
-pub fn query(url: &str, key: &str) -> Option<String> {
-    let (_, query) = url.split_once('?')?;
-    query.split('&').find_map(|pair| {
-        let (name, value) = pair.split_once('=')?;
-        (name == key).then(|| percent_encoding::percent_decode_str(value).decode_utf8_lossy().into_owned())
-    })
 }
