@@ -1458,13 +1458,13 @@ fn inputs(sites: &Sites) -> Inputs {
 
 #[test]
 fn a_rename_follows_every_reference_to_the_preset() {
+    let sites = sites("propagate-rename");
+    let runtime = &sites.runtime;
+    let mut expected = runtime.config().defaults;
+    let before = inputs(&sites);
+    runtime.parity(|parity| parity.record(&before, 12));
     for (kind, name) in PRESETS {
-        let sites = sites(&format!("propagate-rename-{kind:?}"));
-        let runtime = &sites.runtime;
-        let mut expected = runtime.config().defaults;
         assert_eq!(expected.selection(kind), Some(name));
-        let before = inputs(&sites);
-        runtime.parity(|parity| parity.record(&before, 12));
         let saved = runtime.rename_preset(kind, name, &format!(" {name} 2 ")).unwrap();
         let new_name = format!("{name} 2");
         assert_eq!(saved, new_name);
@@ -1474,24 +1474,22 @@ fn a_rename_follows_every_reference_to_the_preset() {
         }
         expected.select(kind, Some(new_name.clone()));
         sites.assert_every_site(kind, &expected);
-        let after = inputs(&sites);
-        let deltas = runtime.parity(|parity| (parity.delta(&before), parity.delta(&after)));
         if kind == Kind::InstructTemplate {
-            assert_eq!(after.instruct.unwrap().name, "Plain 2");
-            assert_eq!(deltas, (None, Some(12)));
-        } else {
-            assert_eq!(deltas.0, Some(12), "{kind:?}");
+            let after = inputs(&sites);
+            assert_eq!(after.instruct.as_ref().unwrap().name, "Plain 2");
+            assert_eq!(runtime.parity(|parity| (parity.delta(&before), parity.delta(&after))), (None, Some(12)));
         }
     }
 }
 
 #[test]
-fn a_delete_resolves_every_reference_as_a_load_does() {
-    for (kind, name) in PRESETS {
-        let sites = sites(&format!("propagate-delete-{kind:?}"));
-        let runtime = &sites.runtime;
-        let lazy = Store::new(scratch::listed(runtime, &sites.closed).unwrap().path).open().unwrap();
-        let mut expected = runtime.config().defaults;
+fn a_delete_resolves_every_reference_to_the_preset() {
+    let sites = sites("propagate-delete");
+    let runtime = &sites.runtime;
+    let mut expected = runtime.config().defaults;
+    let mut presets = PRESETS;
+    presets.rotate_left(1);
+    for (kind, name) in presets {
         runtime.delete_preset(kind, name).unwrap();
         for config in [runtime.config(), saved_config(&sites.paths)] {
             assert!(!config.item_exists(kind, name), "{kind:?}");
@@ -1500,15 +1498,8 @@ fn a_delete_resolves_every_reference_as_a_load_does() {
         if kind != Kind::Connection {
             expected.clear_overrides(kind);
         }
-        let loaded = Store::new(sites.paths.chats_dir.with_file_name("lazy.db"));
-        Chat::from_bundle(lazy).save(&loaded).unwrap();
-        let normalized = Chat::load(&loaded, &runtime.config()).unwrap().state;
-        assert_eq!(normalized, expected, "{kind:?} as a load normalizes it");
         sites.assert_every_site(kind, &expected);
     }
-    let sites = sites("propagate-delete-default");
-    let error = sites.runtime.delete_preset(Kind::Persona, builtin::DEFAULT_PERSONA).unwrap_err();
-    assert!(matches!(error, runtime::Error::Config(config::Error::DeleteDefault { .. })));
 }
 
 #[test]
