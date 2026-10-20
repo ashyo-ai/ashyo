@@ -1139,6 +1139,7 @@ impl Edit {
     }
 }
 
+#[derive(Default)]
 pub struct Chat {
     pub id: String,
     pub name: Option<String>,
@@ -1204,46 +1205,8 @@ impl Chat {
 
     pub fn viewed(runtime: &Runtime, id: String, view: ChatView) -> runtime::Result<Chat> {
         let ChatView { name, temporary, can_continue, turns, above, loading } = view;
-        let mut chat = Chat {
-            id,
-            misnumbered: false,
-            name,
-            temporary,
-            can_continue,
-            turns,
-            above,
-            loading,
-            character: String::new(),
-            mark: None,
-            anchor: None,
-            inspector: false,
-            open: None,
-            opens: HashMap::new(),
-            edit: None,
-            marker: None,
-            pending: None,
-            notes: Vec::new(),
-            refresh_failed: None,
-            status: Status::default(),
-            live: None,
-            failed: None,
-            bodies: RefCell::default(),
-            preview: RefCell::default(),
-            revisions: HashMap::new(),
-            revised: 0,
-            reshaped: 0,
-            changes: Vec::new(),
-            applied: Cell::new(0),
-            numbered: 0,
-            places: HashMap::new(),
-            base: ORIGIN,
-            sent: VecDeque::new(),
-            prepared: RefCell::default(),
-            tree: None,
-            shown: None,
-            depths: HashMap::new(),
-            rewrites: RefCell::default(),
-        };
+        let mut chat =
+            Chat { id, name, temporary, can_continue, turns, above, loading, base: ORIGIN, ..Chat::default() };
         chat.reindex();
         chat.refresh(runtime)?;
         Ok(chat)
@@ -1495,7 +1458,7 @@ impl Chat {
         }
         for turn in fresh.into_iter().chain(shifted) {
             if !same(&self.turns[turn.index as usize], &turn) {
-                self.put_in_place(turn);
+                self.put_over(turn, same);
             }
         }
         (self.name, self.temporary, self.can_continue, self.loading) = (name, temporary, can_continue, loading);
@@ -1656,7 +1619,7 @@ impl Chat {
     fn put_view(&mut self, turn: TurnView) {
         let at = turn.index as usize;
         match self.place(turn.id) {
-            Some(was) if was == at => self.put_in_place(turn),
+            Some(was) if was == at => self.put_over(turn, same),
             None if at == self.turns.len() => self.append(turn),
             was => {
                 let old = was.and_then(|was| self.splice(was, 1, Vec::new()).pop());
@@ -1670,10 +1633,6 @@ impl Chat {
                 self.splice(at.min(self.turns.len()), 0, vec![turn]);
             }
         }
-    }
-
-    fn put_in_place(&mut self, turn: TurnView) {
-        self.put_over(turn, same);
     }
 
     fn put_over(&mut self, turn: TurnView, kept: fn(&TurnView, &TurnView) -> bool) {
@@ -1815,7 +1774,7 @@ impl Chat {
         self.forget(removed, from..from + count);
         for (_, turn) in shifted {
             if !same(&self.turns[turn.index as usize], &turn) {
-                self.put_in_place(turn);
+                self.put_over(turn, same);
             }
         }
         let place = |id: Uuid| self.place(renamed.get(&id).copied().unwrap_or(id));

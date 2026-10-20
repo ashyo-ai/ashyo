@@ -22,13 +22,9 @@ impl Session {
     }
 
     pub fn park(&mut self) {
-        self.unkeep();
+        self.kept = None;
         self.selection = Selection::default();
         self.menu = None;
-    }
-
-    pub fn unkeep(&mut self) {
-        self.kept = None;
     }
 
     pub fn reproject(&mut self, runtime: &Runtime, focused: bool) -> runtime::Result<()> {

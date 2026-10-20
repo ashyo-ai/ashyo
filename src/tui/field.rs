@@ -164,7 +164,7 @@ fn lines(control: Control) -> bool {
     matches!(control, Control::BannedTokens | Control::MultiSelect | Control::ModelProviderPicker)
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Row {
     pub label: String,
     pub value: Option<String>,
@@ -179,17 +179,7 @@ pub struct Row {
 
 impl Row {
     pub fn heading(label: impl Into<String>) -> Row {
-        Row {
-            label: label.into(),
-            value: None,
-            note: None,
-            overridden: false,
-            kind: None,
-            field: None,
-            color: None,
-            entry: None,
-            runs: None,
-        }
+        Row { label: label.into(), ..Row::default() }
     }
 
     pub fn info(label: impl Into<String>, value: impl Into<String>) -> Row {

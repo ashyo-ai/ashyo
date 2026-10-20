@@ -133,11 +133,11 @@ impl App {
             }
             _ => {}
         }
-        self.shown.iter_mut().for_each(Session::unkeep);
+        self.shown.iter_mut().for_each(|session| session.kept = None);
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
-        self.shown.iter_mut().for_each(Session::unkeep);
+        self.shown.iter_mut().for_each(|session| session.kept = None);
         if self.capture_key(&key) || self.too_small() {
             return;
         }
@@ -696,11 +696,7 @@ impl App {
             return self.submit();
         }
         if control(&key, 'u') || control(&key, 'r') {
-            if key.code == KeyCode::Char('u') {
-                self.composer.undo();
-            } else {
-                self.composer.redo();
-            }
+            self.composer.step(key.code == KeyCode::Char('r'));
             return self.derive_dock();
         }
         let arrow = plain(&key, KeyCode::Up) || plain(&key, KeyCode::Down);

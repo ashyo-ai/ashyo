@@ -134,10 +134,6 @@ impl Reader {
         }
     }
 
-    pub fn draw(&mut self, buffer: &mut Buffer, window: Rect, text: &str) {
-        self.offset = self.rows.draw(buffer, window, text, self.offset);
-    }
-
     pub fn shown(&self, window: Rect) -> Range<usize> {
         let top = self.rows.lines.len();
         let first = self.offset.saturating_sub(top);

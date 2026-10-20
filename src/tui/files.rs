@@ -47,8 +47,9 @@ pub struct ChatExport {
     pub include: Include,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Pick {
+    #[default]
     Import,
     Export(Kind, String),
     ImportTranscript,
@@ -216,6 +217,7 @@ fn heading(path: &str, columns: usize) -> String {
     format!("…{}", &path[at..])
 }
 
+#[derive(Default)]
 pub struct Files {
     pub pick: Pick,
     pub state: DialogState,
@@ -230,17 +232,7 @@ pub struct Files {
 
 impl Files {
     pub fn new(pick: Pick, state: DialogState, request: u64) -> Files {
-        Files {
-            pick,
-            state,
-            explorer: None,
-            loading: Some(request),
-            note: None,
-            offset: 0,
-            asking: None,
-            writing: false,
-            wanted: None,
-        }
+        Files { pick, state, loading: Some(request), ..Files::default() }
     }
 
     pub fn import(&mut self, runtime: &Runtime, stem: &str, body: &[u8], keep_scripts: bool) -> Answered {

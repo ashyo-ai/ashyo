@@ -36,8 +36,9 @@ pub const CUT: &str = "Showing the last 10,000 lines of ashyo.log.";
 pub const SESSION_KEYS: &str = "↑↓: target, ←→: level shown, f: this target only, space: hide targets set to off, \
                                 h: hide the target list, pgup/pgdn: scroll back";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Tab {
+    #[default]
     Session,
     File,
 }
@@ -84,6 +85,7 @@ fn note(buffer: &mut Buffer, window: Rect, text: &str, color: Color) {
     }
 }
 
+#[derive(Default)]
 pub struct Logs {
     tab: Tab,
     on: bool,
@@ -103,21 +105,7 @@ pub struct Logs {
 impl Logs {
     pub fn new(state: Arc<TuiWidgetState>, on: bool) -> Logs {
         state.transition(TuiWidgetEvent::EscapeKey);
-        Logs {
-            tab: Tab::Session,
-            on,
-            state,
-            scrolled: false,
-            loading: None,
-            failure: None,
-            text: String::new(),
-            cut: false,
-            reader: Reader::default(),
-            query: String::new(),
-            matches: Vec::new(),
-            current: 0,
-            reveal: None,
-        }
+        Logs { on, state, ..Logs::default() }
     }
 
     fn tabs() -> Vec<(&'static str, bool)> {
@@ -252,7 +240,7 @@ impl Logs {
             let row = self.reader.rows.ranges.partition_point(|range| range.end <= at);
             self.reader.offset = self.reader.rows.lines.len() + row;
         }
-        self.reader.draw(buffer, window, &self.text);
+        self.reader.offset = self.reader.rows.draw(buffer, window, &self.text, self.reader.offset);
         let shown = self.reader.shown(window);
         let first = self.matches.partition_point(|found| found.end <= shown.start);
         for (at, found) in self.matches.iter().enumerate().skip(first) {

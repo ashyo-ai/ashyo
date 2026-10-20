@@ -115,8 +115,7 @@ impl TextEditor {
             KeyCode::Enter if key.modifiers.is_empty() => {
                 self.composer.edit(EditKind::Space, |editor| editor.insert_str("\n"));
             }
-            KeyCode::Char('u') if chord => self.composer.undo(),
-            KeyCode::Char('r') if chord => self.composer.redo(),
+            KeyCode::Char(letter @ ('u' | 'r')) if chord => self.composer.step(letter == 'r'),
             KeyCode::Home | KeyCode::End if !alt => {
                 let editor = &self.composer.editor;
                 let (start, end) = editor.line_bounds();

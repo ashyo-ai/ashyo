@@ -279,7 +279,7 @@ impl Pane for Itemization {
         }
         self.follow = false;
         let artifact = artifact(&self.itemization);
-        self.reader.draw(buffer, window, artifact);
+        self.reader.offset = self.reader.rows.draw(buffer, window, artifact, self.reader.offset);
         self.reader.paint_selection(buffer, window, artifact);
     }
 

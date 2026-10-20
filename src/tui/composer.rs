@@ -85,15 +85,7 @@ impl Composer {
         self.editor.set(text, end);
     }
 
-    pub fn undo(&mut self) {
-        self.step(false);
-    }
-
-    pub fn redo(&mut self) {
-        self.step(true);
-    }
-
-    fn step(&mut self, forward: bool) {
+    pub fn step(&mut self, forward: bool) {
         let (from, to) = if forward { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         let Some((text, cursor)) = from.pop() else {
             return;

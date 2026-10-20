@@ -1237,7 +1237,7 @@ impl App {
     fn lay_down(&mut self) {
         while let Some(at) = self.laying.iter().position(|(_, laying)| laying.is_finished()) {
             let (id, laying) = self.laying.remove(at);
-            self.shown.iter_mut().for_each(Session::unkeep);
+            self.shown.iter_mut().for_each(|session| session.kept = None);
             let laid = laying.join().unwrap_or(Err(runtime::Error::Panicked("layout")));
             self.laid(&id, laid.map_err(Failure::from));
         }
@@ -1621,7 +1621,7 @@ impl App {
     }
 
     pub fn handle_event(&mut self, event: StreamEvent) {
-        self.shown.iter_mut().for_each(Session::unkeep);
+        self.shown.iter_mut().for_each(|session| session.kept = None);
         match event {
             StreamEvent::Start { chat_id, turn } => {
                 let Some(live) = self.open_chat_mut(&chat_id).and_then(|chat| chat.live.as_mut()) else {

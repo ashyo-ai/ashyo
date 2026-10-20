@@ -196,12 +196,8 @@ pub fn field_edit(field: &mut Composer, key: KeyEvent) -> bool {
     let control = key.modifiers == KeyModifiers::CONTROL;
     match key.code {
         KeyCode::Tab | KeyCode::BackTab => false,
-        KeyCode::Char('u') if control => {
-            field.undo();
-            true
-        }
-        KeyCode::Char('r') if control => {
-            field.redo();
+        KeyCode::Char(letter @ ('u' | 'r')) if control => {
+            field.step(letter == 'r');
             true
         }
         _ if inserted(&key) == Some('\n') => false,
