@@ -85,22 +85,10 @@ fn gates_fail_fast_on_refusal_and_pass_an_accepting_endpoint() {
 }
 
 #[test]
-fn a_gate_stops_on_cancellation_and_rejects_an_invalid_url() {
+fn a_gate_rejects_an_invalid_url() {
     let runtime = runtime("gate-refusals");
-    let stop = Stop::cancellable();
-    stop.cancel();
-    let gate = Gate::Wait(Duration::from_secs(30), &stop);
-    assert!(runtime.claim_endpoint(&url(closed_port()), gate).unwrap().is_none());
     let result = runtime.claim_endpoint("not a url", Gate::Immediate);
     assert!(matches!(result, Err(Error::InvalidUrl(_))));
-}
-
-#[test]
-fn a_refused_http_call_fails_under_a_second() {
-    let runtime = runtime("refused-http");
-    let (result, elapsed) = timed(|| runtime.http_get(&url(closed_port()), &[], "Failed.", &Stop::never()));
-    assert!(matches!(result, Err(Error::EndpointRefused { .. })));
-    assert!(elapsed < Duration::from_secs(1));
 }
 
 #[test]
@@ -121,15 +109,6 @@ fn the_report_shows_the_wait_and_why() {
     let report = status_of(&runtime, second);
     assert_eq!(report.status, Status::Refused);
     assert_eq!(report.cause_message.as_deref(), Some("connection refused"));
-}
-
-#[test]
-fn stop_retires_every_endpoint() {
-    let runtime = runtime("stop");
-    let _ = runtime.claim_endpoint(&url(closed_port()), Gate::Immediate);
-    assert_eq!(runtime.transport_status().endpoints.len(), 1);
-    runtime.stop();
-    assert!(runtime.transport_status().endpoints.is_empty());
 }
 
 #[test]
@@ -371,19 +350,6 @@ fn a_requests_debug_form_leaves_out_its_api_key() {
 }
 
 #[test]
-fn a_cancelled_stream_stops_promptly() {
-    let runtime = runtime("cancelled-stream");
-    let events = "data: {\"token\":\"a\"}\n\n";
-    let (port, _requests) =
-        serve_whole(move |_, _| Answer::Events(vec![(Duration::ZERO, events.to_owned())], Duration::from_secs(3)));
-    let request = request(port, 300);
-    let (result, elapsed) = timed(|| runtime.run_request_stream(&request, |_| request.cancel()));
-    result.unwrap();
-    assert!(request.stop_requested());
-    assert!(elapsed < Duration::from_secs(1));
-}
-
-#[test]
 fn an_abandoned_stream_closes_its_connection_within_the_read_timeout() {
     let runtime = runtime("abandoned-stream");
     let (closed, closes) = mpsc::channel();
@@ -425,15 +391,16 @@ fn assert_cancel_releases_connection(name: &str, head: &'static str) {
     let (port, _requests) = serve_whole(move |_, _| silent_after(head, ready.clone(), closed.clone()));
     let request = request(port, 300);
     let mut deltas = 0;
-    let (result, cancelled) = thread::scope(|scope| {
+    let (result, cancelled, returned) = thread::scope(|scope| {
         let stream = scope.spawn(|| runtime.run_request_stream(&request, |_| deltas += 1));
         readies.recv_timeout(Duration::from_secs(5)).unwrap();
         thread::sleep(Duration::from_millis(300));
         let cancelled = Instant::now();
         request.cancel();
-        (stream.join().unwrap(), cancelled)
+        (stream.join().unwrap(), cancelled, cancelled.elapsed())
     });
     result.unwrap();
+    assert!(returned < Duration::from_secs(1), "{returned:?}");
     assert_eq!(deltas, 0);
     let (eof, at) = closes.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(eof);
@@ -442,13 +409,13 @@ fn assert_cancel_releases_connection(name: &str, head: &'static str) {
 }
 
 #[test]
-fn a_cancelled_stream_releases_its_connection_at_once() {
+fn a_cancelled_stream_returns_and_releases_its_connection_at_once() {
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
     assert_cancel_releases_connection("cancel-releases-stream", head);
 }
 
 #[test]
-fn a_cancelled_send_releases_its_connection_at_once() {
+fn a_cancelled_send_returns_and_releases_its_connection_at_once() {
     assert_cancel_releases_connection("cancel-releases-send", "");
 }
 

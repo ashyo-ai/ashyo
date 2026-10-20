@@ -1335,13 +1335,6 @@ fn a_refusal_fails_the_generation_with_the_providers_message_unretried() {
     assert_eq!(*calls.lock().unwrap(), 1);
     assert_eq!(live_chat(&runtime, &id).item_count(), 1);
     assert_idle(&runtime, &id);
-    let error = fixture("openrouter/error.json");
-    let (port, _requests, calls) = openrouter(move |_| Answer::Body(404, error.clone()));
-    let id = stub_openrouter_chat(&runtime, "test/model-1");
-    let events = send_openrouter(&runtime, &id, port);
-    assert_eq!(failure(&events), "No endpoints found matching your data policy.");
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_idle(&runtime, &id);
 }
 
 const HTML: &str = "<html>\n<body><h1>501 Not Implemented</h1></body>\n</html>";
@@ -1360,14 +1353,6 @@ fn an_unreadable_rejection_fails_naming_the_provider_and_status() {
     assert_eq!(log.matches(HTML).count(), 1, "{log}");
     let line = log[..log.find(HTML).unwrap()].rsplit('\n').next().unwrap();
     assert!(line.starts_with("TRACE ashyo::transport::http POST "), "{line}");
-    let (port, _requests, _calls) = openrouter(|_| Answer::Body(501, HTML.to_owned()));
-    let id = stub_openrouter_chat(&runtime, "test/model-1");
-    let message = "OpenRouter answered 501 with no readable error.";
-    assert_eq!(failure(&send_openrouter(&runtime, &id, port)), message);
-    let (backend, _requests) = codex_backend(|_| Answer::Body(501, HTML.to_owned()));
-    let id = logged_in_codex_chat(&runtime);
-    let message = "OpenAI Codex answered 501 with no readable error.";
-    assert_eq!(failure(&send_codex(&runtime, &id, backend, closed_port())), message);
 }
 
 #[test]

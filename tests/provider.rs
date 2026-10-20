@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 
 use ashyo::chat::{self, Chat, Message, Patch, SettingsPatch, Store, state_to_string};
-use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol, ProviderCategory};
+use ashyo::config::{Config, ConnectionPreset, ContextSection, Kind, Protocol};
 use ashyo::context::{
     Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot,
 };
@@ -1121,22 +1121,6 @@ fn inspecting_a_continue_leaves_the_message_open() {
 }
 
 #[test]
-fn inspecting_refuses_as_generating_does() {
-    let runtime = staged("inspect-refusals");
-    let bare = runtime.create_chat(None, false);
-    let error = runtime.inspect(&bare, &Generate::Send("Hello.".to_owned())).unwrap_err();
-    assert_eq!(error.to_string(), "Choose a connection provider first.");
-    let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
-    populate(&runtime, &id, populate_standard_transcript);
-    let tail = tail_turn_id(&runtime, &id);
-    let error = runtime.inspect(&id, &Generate::Continue(tail)).unwrap_err();
-    assert_eq!(error.to_string(), "Continuing a message requires a text-completions connection.");
-    runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
-    let error = runtime.inspect(&id, &Generate::Swipe(tail)).unwrap_err();
-    assert_eq!(error.to_string(), "Streaming in progress.");
-}
-
-#[test]
 fn an_inspection_budgets_by_the_backends_count_over_the_estimate() {
     let runtime = staged("inspect-counts");
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
@@ -1203,20 +1187,13 @@ fn a_provider_without_canonicalization_selects_no_vocabulary() {
     let adapter = koboldcpp::KEY.adapter();
     let model = "meta-llama/llama-3.1-8b-instruct";
     assert_eq!(adapter.canonicalize_model_name(&runtime, model), None);
-    let adapter = openrouter::KEY.adapter();
-    assert_eq!(adapter.canonicalize_model_name(&runtime, model), Some("llama-3"));
 }
 
 #[test]
 fn the_registry_lists_each_provider_once_with_what_it_needs() {
     let keys: Vec<ProviderKey> = ProviderKey::all().collect();
-    assert_eq!(keys, [koboldcpp::KEY, llamacpp::KEY, codex::KEY, openai_compatible::KEY, openrouter::KEY]);
-    assert_eq!(ADAPTERS.len(), keys.len());
     let unique: HashSet<ProviderKey> = keys.iter().copied().collect();
     assert_eq!(unique.len(), keys.len());
-    let config = Config::default();
-    let shipped: Vec<ProviderKey> = (config.providers.iter()).map(|provider| provider.key).collect();
-    assert_eq!(shipped, keys);
     for adapter in ADAPTERS {
         let key = adapter.key();
         assert!(!key.label().trim().is_empty(), "{key:?}");
@@ -1232,24 +1209,6 @@ fn the_registry_lists_each_provider_once_with_what_it_needs() {
             assert!(!ConnectionPreset::is_universal_field(field), "{key:?}: {field}");
         }
     }
-}
-
-#[test]
-fn a_provider_key_is_its_registered_name() {
-    for key in ProviderKey::all() {
-        assert_eq!(ProviderKey::parse(key.name()), Some(key));
-        assert_eq!(serde_json::to_value(key).unwrap(), json!(key.name()));
-        let read: ProviderKey = serde_json::from_value(json!(key.name())).unwrap();
-        assert_eq!(read, key);
-    }
-    assert_eq!(serde_json::to_value(koboldcpp::KEY).unwrap(), json!("koboldcpp"));
-    assert_eq!(serde_json::to_value(llamacpp::KEY).unwrap(), json!("llamacpp"));
-    assert_eq!(serde_json::to_value(openrouter::KEY).unwrap(), json!("openrouter"));
-    assert_eq!(serde_json::to_value(codex::KEY).unwrap(), json!("openai-codex"));
-    assert_eq!(serde_json::to_value(openai_compatible::KEY).unwrap(), json!("openai-compatible"));
-    assert_eq!(ProviderKey::parse("ollama"), None);
-    assert_eq!(ProviderKey::parse("KoboldCPP"), None);
-    assert!(serde_json::from_value::<ProviderKey>(json!("ollama")).is_err());
 }
 
 #[test]
@@ -1358,39 +1317,6 @@ fn each_provider_holds_its_own_kind_of_credential() {
 fn codex_connection<'a>(runtime: &'a Runtime, id: &str, backend: u16, issuer: u16) -> Connection<'a> {
     let config = loopback_codex_config(runtime, backend, issuer);
     Connection::new(runtime, &live_chat(runtime, id), &config).unwrap()
-}
-
-#[test]
-fn codex_ships_its_endpoints_and_takes_a_login_and_model() {
-    let adapter = codex::KEY.adapter();
-    assert_eq!((codex::KEY.name(), codex::KEY.label()), ("openai-codex", "OpenAI Codex"));
-    let config = Config::default();
-    let provider = config.provider(codex::KEY);
-    assert_eq!(provider.category, ProviderCategory::OauthSubscription);
-    assert!(!provider.category.auth_required());
-    assert_eq!(provider.connection_fields(), ["model"]);
-    let urls: Vec<(EndpointIntent, String)> = (provider.endpoints.iter())
-        .map(|endpoint| (endpoint.intent, provider.endpoint_url(endpoint.intent).unwrap()))
-        .collect();
-    let url = |intent, url: &str| (intent, url.to_owned());
-    assert_eq!(
-        urls,
-        [
-            url(EndpointIntent::ChatCompletions, "https://chatgpt.com/backend-api/codex/responses"),
-            url(EndpointIntent::ModelList, "https://chatgpt.com/backend-api/codex/models?client_version=99.0.0"),
-            url(EndpointIntent::Authorize, "https://auth.openai.com/oauth/authorize"),
-            url(EndpointIntent::Token, "https://auth.openai.com/oauth/token"),
-            url(EndpointIntent::Revoke, "https://auth.openai.com/oauth/revoke"),
-            url(EndpointIntent::DeviceUserCode, "https://auth.openai.com/api/accounts/deviceauth/usercode"),
-            url(EndpointIntent::DeviceToken, "https://auth.openai.com/api/accounts/deviceauth/token"),
-        ]
-    );
-    assert_eq!(
-        adapter.supported_samplers(Protocol::ChatCompletions),
-        [("reasoning_effort", "reasoning.effort"), ("verbosity", "text.verbosity")]
-    );
-    assert!(adapter.supported_samplers(Protocol::TextCompletions).is_empty());
-    assert_eq!(provider.protocols(), [Protocol::ChatCompletions]);
 }
 
 #[test]

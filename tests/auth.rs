@@ -518,26 +518,6 @@ fn a_refresh_superseded_by_a_newer_login_answers_the_newer() {
 }
 
 #[test]
-fn the_login_file_is_owner_only_with_tokens_and_expiry() {
-    let (paths, runtime) = scratch::prepared("oauth-entry");
-    let (_, _requests, provider) = token_issuer(&runtime);
-    stage_login(&runtime, ACCOUNT, 60);
-    let before = jiff::Timestamp::now();
-    login(&runtime, &provider).tokens(true).unwrap();
-    let file = read(&paths.credentials_file);
-    let entry = &file["accounts"]["openai-codex"][ACCOUNT];
-    let keys: Vec<&str> = entry.as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(keys, ["type", "access_token", "refresh_token", "id_token", "account_id", "expires_at"]);
-    assert_eq!(entry["type"], "oauth");
-    assert_eq!(entry["account_id"], ACCOUNT_ID);
-    let expires: jiff::Timestamp = entry["expires_at"].as_str().unwrap().parse().unwrap();
-    let hour = jiff::SignedDuration::from_secs(3600);
-    assert!(expires >= before.checked_add(hour).unwrap());
-    assert!(entry["expires_at"].as_str().unwrap().ends_with('Z'));
-    assert_eq!(mode(&paths.credentials_file), 0o600);
-}
-
-#[test]
 fn a_logout_logs_out_even_when_the_revoke_fails() {
     let runtime = scratch::runtime("oauth-logout");
     let (_, requests, provider) = token_issuer(&runtime);

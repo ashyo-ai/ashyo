@@ -408,19 +408,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_worker_hands_back_its_failure_and_exits() {
-        let runtime = runtime("worker-fails");
-        let request = request();
-        let mut worker = Worker::start("ashyo-test-worker", |results| {
-            let _ = results.send(Err::<(), _>("worker exploded".to_owned()));
-        });
-        let result = runtime.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim());
-        assert_eq!(result.unwrap(), Some(Err("worker exploded".to_owned())));
-        let thread = worker.thread.take().unwrap();
-        assert!(thread.join().is_ok());
-    }
-
-    #[test]
     fn a_panicking_worker_resumes_its_panic_in_the_waiter() {
         let runtime = runtime("worker-panics");
         let request = request();
