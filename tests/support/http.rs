@@ -75,7 +75,7 @@ pub fn events(chunks: Vec<String>) -> Answer {
     Answer::Events(chunks.collect(), Duration::ZERO)
 }
 
-const EVENTS_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+pub const EVENTS_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
 
 fn answer(stream: &mut TcpStream, answer: Answer) {
     match answer {

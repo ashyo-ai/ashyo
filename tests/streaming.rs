@@ -1,10 +1,11 @@
 use std::fmt::Write;
 use std::fs;
+use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ashyo::chat::{self, Chat, Message, Patch, Role, Spot, Store, Turn};
 use ashyo::config::{Config, Kind};
@@ -12,6 +13,7 @@ use ashyo::context::{Itemization, ItemizationStatus};
 use ashyo::provider::{koboldcpp, openai_compatible};
 use ashyo::runtime::{Branching, Connection, Direction, Error, Generate, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
+use ashyo::transport::Status;
 use ashyo::view::TurnView;
 use serde_json::{Value, json};
 
@@ -24,14 +26,14 @@ use crate::scratch;
 use crate::staging;
 use crate::transcript;
 
-use http::{Answer, events, serve, serve_whole, unanswering_listener};
+use http::{Answer, EVENTS_HEAD, Gate, Release, events, serve, serve_released, serve_whole, unanswering_listener};
 use json::map;
 use port::closed_port;
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, STUB_KEY, add_model_turn, add_turn, add_user_turn, brief_koboldcpp_chat,
     compatible_chat, fixture, koboldcpp_chat, live_chat, logged_in_codex_chat, loopback_openrouter_config, open_chat,
     populate, rain_trigger, roll_rain, set_connection, stage_book, stage_context, stage_instruct, stage_rain_book,
-    stage_rows, staged, stub_openrouter_chat, wait_refreshed,
+    stage_rows, staged, stub_openrouter_chat, wait_for, wait_refreshed,
 };
 use transcript::{populate_long_transcript, populate_standard_transcript};
 use uuid::Uuid;
@@ -96,6 +98,12 @@ fn replying_chat(name: &str, tokens: &'static [&'static str]) -> (Runtime, Strin
     let (port, requests) = koboldcpp_tokens(tokens);
     let id = brief_koboldcpp_chat(&runtime, port);
     (runtime, id, requests)
+}
+
+fn stepping_staged(name: &str) -> Runtime {
+    let runtime = scratch::stepping(name);
+    staging::stage(&runtime, json!({}));
+    runtime
 }
 
 fn openrouter_stream(content: &str, usage: Option<Value>, provider: Option<&str>) -> Vec<String> {
@@ -401,7 +409,9 @@ fn a_reopened_chat_reads_its_lore_periods_from_the_file_for_previews_and_sends()
     assert!(matches!(outcome(&send(&runtime, &id, "A dragon lands.")), StreamEvent::Finished { .. }));
     runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
+    let refreshed = runtime.stream_events();
     runtime.open_chat(&id).unwrap();
+    wait_refreshed(&refreshed, &id);
     let sticky = "Sticky, 2 more messages";
     let preview = runtime.inspect(&id, &Generate::Send("Hello.".to_owned())).unwrap();
     assert_eq!(rain_trigger(&preview.prompt.snapshot), sticky, "the preview");
@@ -460,7 +470,7 @@ fn a_temporary_chat_records_nothing() {
 
 #[test]
 fn the_context_usage_measures_the_last_prompt_against_the_window() {
-    let runtime = staged("context-usage");
+    let runtime = stepping_staged("context-usage");
     let (port, _requests) = koboldcpp_tokens(&["Hi."]);
     let id = runtime.create_chat(None, false);
     let usage = runtime.context_usage(&id).unwrap();
@@ -503,14 +513,9 @@ fn the_context_usage_measures_the_last_prompt_against_the_window() {
 
 #[test]
 fn reasoning_is_split_from_the_content_and_both_are_timed() {
-    let runtime = staged("reasoning");
+    let runtime = stepping_staged("reasoning");
     stage_instruct(&runtime, json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}));
-    let chunks = koboldcpp_stream(&["<thi", "nk>Plan", " it.</th", "ink>Answer."]);
-    let delay = Duration::from_millis(150);
-    let (port, _requests) = koboldcpp(move || {
-        let chunks = chunks.iter().map(|chunk| (delay, chunk.clone()));
-        Answer::Events(chunks.collect(), Duration::ZERO)
-    });
+    let (port, _requests) = koboldcpp_tokens(&["<thi", "nk>Plan", " it.</th", "ink>Answer."]);
     let id = brief_koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(deltas(&events), [("", "Plan"), ("", " it."), ("Answer.", "")]);
@@ -520,8 +525,8 @@ fn reasoning_is_split_from_the_content_and_both_are_timed() {
     assert_eq!(model.reasoning.as_str(), "Plan it.");
     assert_eq!(model.reasoning_tokens, 9);
     assert!(model.reasoning_hash.is_some());
-    assert!(model.timing.reasoning_duration >= 0.1, "{message:?}");
-    assert!(model.timing.content_duration >= 0.1, "{message:?}");
+    assert!(model.timing.reasoning_duration > 0.0, "{message:?}");
+    assert!(model.timing.content_duration > 0.0, "{message:?}");
     let reasoning = events.iter().find_map(|event| match event {
         StreamEvent::Delta { timing, .. } => Some((timing.reasoning_duration, timing.reply_received_time)),
         _ => None,
@@ -976,20 +981,23 @@ fn spawn(runtime: &Arc<Runtime>, generation: Generation) -> (Receiver<StreamEven
     (events, worker)
 }
 
-fn held_stream(tokens: &[&str]) -> Answer {
-    let chunks = tokens.iter().map(|token| (Duration::ZERO, format!("data: {}\n\n", json!({"token": token}))));
-    Answer::Events(chunks.collect(), Duration::from_secs(5))
+fn held_stream(tokens: &[&str], gate: &Gate) -> Answer {
+    let chunks = tokens.iter().map(|token| format!("data: {}\n\n", json!({"token": token})));
+    Answer::Held(chunks.collect(), gate.clone())
 }
 
-fn koboldcpp_holding(tokens: &'static [&'static str]) -> (u16, Receiver<(String, String)>) {
-    koboldcpp(move || held_stream(tokens))
+fn koboldcpp_holding(tokens: &'static [&'static str]) -> (u16, Receiver<(String, String)>, Release) {
+    serve_released(move |path, body, gate| koboldcpp_answer(path, body).unwrap_or_else(|| held_stream(tokens, gate)))
 }
 
-fn holding_chat(name: &str, tokens: &'static [&'static str]) -> (Arc<Runtime>, String, Receiver<(String, String)>) {
+fn holding_chat(
+    name: &str,
+    tokens: &'static [&'static str],
+) -> (Arc<Runtime>, String, Receiver<(String, String)>, Release) {
     let runtime = Arc::new(staged(name));
-    let (port, requests) = koboldcpp_holding(tokens);
+    let (port, requests, release) = koboldcpp_holding(tokens);
     let id = brief_koboldcpp_chat(&runtime, port);
-    (runtime, id, requests)
+    (runtime, id, requests, release)
 }
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -1016,7 +1024,7 @@ fn until_delta(events: &Receiver<StreamEvent>) -> Vec<StreamEvent> {
 
 #[test]
 fn stopping_keeps_the_partial_reply_and_aborts_the_backend() {
-    let (runtime, id, requests) = holding_chat("stop", &["Partial reply."]);
+    let (runtime, id, requests, _release) = holding_chat("stop", &["Partial reply."]);
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
     let mut received = until_delta(&events);
     let streaming = live_chat(&runtime, &id);
@@ -1047,10 +1055,8 @@ fn stopping_keeps_the_partial_reply_and_aborts_the_backend() {
 
 #[test]
 fn a_reply_reaching_a_line_the_persona_speaks_ends_there_finished_and_aborts_the_backend() {
-    let (runtime, id, requests) = holding_chat("persona-line", &["Hi.", "\nUser", ": More.", " Even more."]);
-    let started = Instant::now();
+    let (runtime, id, requests, _release) = holding_chat("persona-line", &["Hi.", "\nUser", ": More.", " Even more."]);
     let events = send(&runtime, &id, "Hello there.");
-    assert!(started.elapsed() < WAIT, "the held stream was let go");
     assert_eq!(deltas(&events), [("Hi.", "")]);
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
     let message = tail_model_message(&runtime, &id);
@@ -1062,7 +1068,7 @@ fn a_reply_reaching_a_line_the_persona_speaks_ends_there_finished_and_aborts_the
 
 #[test]
 fn a_switch_or_restart_mid_reply_is_refused_and_the_reply_lands_at_the_leaf() {
-    let (runtime, id, _requests) = holding_chat("switch-streaming", &["Partial reply."]);
+    let (runtime, id, _requests, _release) = holding_chat("switch-streaming", &["Partial reply."]);
     add_user_turn(&runtime, &id, "Earlier.");
     let earlier = tail_turn(&runtime, &id).id;
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
@@ -1084,7 +1090,7 @@ fn a_switch_or_restart_mid_reply_is_refused_and_the_reply_lands_at_the_leaf() {
 
 #[test]
 fn stopping_before_any_text_discards_the_reply() {
-    let (runtime, id, _requests) = holding_chat("stop-empty", &[]);
+    let (runtime, id, _requests, _release) = holding_chat("stop-empty", &[]);
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
     let received = until(&events, |event| matches!(event, StreamEvent::Start { .. }));
     runtime.stop_streaming(&id).unwrap();
@@ -1128,14 +1134,16 @@ fn stopping_a_swipe_or_continue_still_preparing_sends_nothing_and_leaves_the_cha
 fn stopping_a_send_gathering_from_an_unanswering_backend_discards_it_at_once() {
     let runtime = Arc::new(staged("stop-gathering"));
     let (listener, _filling) = unanswering_listener();
-    let id = brief_koboldcpp_chat(&runtime, listener.local_addr().unwrap().port());
+    let port = listener.local_addr().unwrap().port();
+    let id = brief_koboldcpp_chat(&runtime, port);
     let mark = logs::mark();
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
-    thread::sleep(Duration::from_millis(200));
-    let stopped = std::time::Instant::now();
+    let label = format!("127.0.0.1:{port}");
+    let probing =
+        || runtime.transport_status().endpoints.iter().any(|e| e.label == label && e.status == Status::Probing);
+    wait_for(probing, "the send never began gathering");
     runtime.stop_streaming(&id).unwrap();
     worker.join().unwrap();
-    assert!(stopped.elapsed() < Duration::from_secs(1), "{:?}", stopped.elapsed());
     let received: Vec<StreamEvent> = events.try_iter().collect();
     assert!(
         matches!(&received[..], [StreamEvent::Append { .. }, StreamEvent::Discarded { turn: None, stopped: true, .. }]),
@@ -1143,6 +1151,8 @@ fn stopping_a_send_gathering_from_an_unanswering_backend_discards_it_at_once() {
     );
     assert_idle(&runtime, &id);
     assert_eq!(logs::reports_since(mark, &id), Vec::<String>::new());
+    let cut = |line: &String| line.contains("fell back a rung: The request was cancelled.");
+    assert!(logs::lines_since(mark).iter().any(cut), "the stop cut the gathering short, not the gate's deadline");
 }
 
 #[test]
@@ -1194,7 +1204,7 @@ fn a_send_copies_none_of_the_chats_turns() {
 
 #[test]
 fn a_streaming_chat_refuses_another_generation_and_closing() {
-    let (runtime, id, _requests) = holding_chat("streaming-refusals", &["Partial."]);
+    let (runtime, id, _requests, _release) = holding_chat("streaming-refusals", &["Partial."]);
     add_user_turn(&runtime, &id, "Hello there.");
     add_model_turn(&runtime, &id, "Hi.");
     let turn = tail_turn(&runtime, &id);
@@ -1219,7 +1229,7 @@ fn a_streaming_chat_refuses_another_generation_and_closing() {
 
 #[test]
 fn deleting_a_streaming_chat_stops_it_first() {
-    let (runtime, id, requests) = holding_chat("streaming-delete", &["Partial."]);
+    let (runtime, id, requests, _release) = holding_chat("streaming-delete", &["Partial."]);
     add_user_turn(&runtime, &id, "Hello there.");
     runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
@@ -1246,7 +1256,7 @@ fn assert_quiet_stop(events: &Receiver<StreamEvent>) {
 
 #[test]
 fn shutting_down_ends_a_stream_or_a_gathering_send_quietly() {
-    let (streaming, requests) = koboldcpp_holding(&["Partial."]);
+    let (streaming, requests, _release) = koboldcpp_holding(&["Partial."]);
     let (listener, _filling) = unanswering_listener();
     let gathering = listener.local_addr().unwrap().port();
     for (name, port) in [("streaming-shutdown", streaming), ("gathering-shutdown", gathering)] {
@@ -1271,17 +1281,18 @@ fn shutting_down_ends_a_stream_or_a_gathering_send_quietly() {
 }
 
 #[test]
-fn shutting_down_ends_a_stopped_replys_count_on_a_dead_backend_at_once() {
+fn shutting_down_ends_a_stopped_replys_count_on_a_dead_backend() {
     let runtime = Arc::new(staged("stopped-count-shutdown"));
     let dead = Arc::new(AtomicBool::new(false));
     let (hung, hangs) = mpsc::channel();
-    let dying = Arc::clone(&dead);
-    let (port, _requests) = serve(move |path, body| {
+    let (dying, hold) = (Arc::clone(&dead), Gate::default());
+    let held = hold.clone();
+    let (port, _requests, _release) = serve_released(move |path, body, gate| {
         if path == "/api/extra/tokencount" && dying.load(Ordering::SeqCst) {
             let _ = hung.send(());
-            thread::sleep(Duration::from_secs(60));
+            held.wait();
         }
-        koboldcpp_answer(path, body).unwrap_or_else(|| held_stream(&["Partial reply."]))
+        koboldcpp_answer(path, body).unwrap_or_else(|| held_stream(&["Partial reply."], gate))
     });
     let id = brief_koboldcpp_chat(&runtime, port);
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
@@ -1289,12 +1300,10 @@ fn shutting_down_ends_a_stopped_replys_count_on_a_dead_backend_at_once() {
     dead.store(true, Ordering::SeqCst);
     runtime.stop_streaming(&id).unwrap();
     hangs.recv_timeout(WAIT).unwrap();
-    thread::sleep(Duration::from_millis(300));
     assert!(!worker.is_finished(), "the stop alone leaves the count waiting on the backend");
-    let stopped = std::time::Instant::now();
     runtime.stop();
     worker.join().unwrap();
-    assert!(stopped.elapsed() < Duration::from_secs(3), "{:?}", stopped.elapsed());
+    hold.open();
     let received: Vec<StreamEvent> = events.try_iter().collect();
     assert!(matches!(outcome(&received), StreamEvent::Stopped { .. }), "{received:?}");
     let message = tail_model_message(&runtime, &id);
@@ -1305,7 +1314,7 @@ fn shutting_down_ends_a_stopped_replys_count_on_a_dead_backend_at_once() {
 #[test]
 fn discarding_a_streaming_temporary_chat_stops_it_first() {
     let runtime = Arc::new(staged("streaming-discard"));
-    let (port, requests) = koboldcpp_holding(&["Partial."]);
+    let (port, requests, _release) = koboldcpp_holding(&["Partial."]);
     let id = runtime.create_chat(None, true);
     let patch = settings_patch!(connection_provider: Patch::Set(koboldcpp::KEY));
     runtime.update_chat_settings(&id, &patch).unwrap();
@@ -1488,23 +1497,22 @@ fn an_overflow_is_retried_once_and_recorded() {
 }
 
 #[test]
-fn an_overflow_retry_rolls_the_sysgen_prompt_again() {
+fn an_overflow_retry_frames_the_previewed_sysgen_prompt_again() {
     let runtime = staged("overflow-reroll");
-    let (port, requests, calls) = openrouter(|call| match call {
+    let (port, _requests, calls) = openrouter(|call| match call {
         1 => rejection("Maximum context length exceeded.", 400),
         _ => events(openrouter_stream("Recovered.", None, None)),
     });
     let id = stub_openrouter_chat(&runtime, "test/model-1");
-    let generation =
-        runtime.prepare_stream(&id, &Generate::Sysgen("Roll {{roll::1d1000000000}}.".to_owned()), None).unwrap();
+    let sysgen = Generate::Sysgen("Roll {{roll::1d1000000000}}.".to_owned());
+    let preview = runtime.inspect(&id, &sysgen).unwrap();
+    let generation = runtime.prepare_stream(&id, &sysgen, Some(preview.clone())).unwrap();
     let config = loopback_openrouter_config(&runtime, port);
     Connection::new(&runtime, &live_chat(&runtime, &id), &config).unwrap().stream(generation);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
-    let rolls: Vec<String> = (requests.try_iter())
-        .filter(|(path, _)| path.ends_with("/chat/completions"))
-        .map(|(_, body)| body.split("Roll ").nth(1).unwrap().split('.').next().unwrap().to_owned())
-        .collect();
-    assert!(rolls.len() == 2 && rolls[0] != rolls[1], "{rolls:?}");
+    let sent = itemize(&runtime, &id, tail_model_message(&runtime, &id).id).prompt.unwrap().snapshot;
+    let framed = (sent.id != preview.prompt.snapshot.id, sent.overflow_retry.as_deref());
+    assert_eq!(framed, (true, Some("Maximum context length exceeded.")), "the retry framed anew, its roll with it");
 }
 
 #[test]
@@ -1574,16 +1582,14 @@ fn codex_mini_chat(runtime: &Runtime) -> String {
 #[test]
 fn a_codex_generation_streams_its_decoded_deltas_and_ends_at_its_completed_event() {
     let runtime = staged("codex-stream");
-    let (backend, _requests) = codex_backend(|_| {
-        let chunks = vec![(Duration::ZERO, codex_stream("Hi there."))];
-        Answer::Events(chunks, Duration::from_secs(30))
-    });
+    let hold = Gate::default();
+    let held = hold.clone();
+    let (backend, _requests) = codex_backend(move |_| Answer::Held(vec![codex_stream("Hi there.")], held.clone()));
     let id = codex_mini_chat(&runtime);
-    let started = Instant::now();
     let events = send_codex(&runtime, &id, backend, closed_port());
-    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
-    assert!(started.elapsed() < Duration::from_secs(10), "finished at the event, not at the connection's close");
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "finished with the connection held open");
     assert_eq!(deltas(&events), [("", "Thinking."), ("Hi there.", "")]);
+    hold.open();
 }
 
 #[test]
@@ -1633,10 +1639,16 @@ fn stream_to_the_end(continued: bool, end: End, during: Option<During>) {
         End::Failure => r#"data: {"error":{"message":"The model fell over."}}"#.to_owned() + "\n\n",
         End::Finish | End::Stop => "data: {}\n\n".to_owned(),
     };
-    let (port, _requests) = koboldcpp(move || {
-        let token = |token: &str| format!("data: {}\n\n", json!({"token": token}));
-        let gap = Duration::from_millis(400);
-        Answer::Events(vec![(Duration::ZERO, token(" Brightly")), (gap, token(" glowing.")), (gap, last.clone())], gap)
+    let token = |token: &str| format!("data: {}\n\n", json!({"token": token}));
+    let (port, _requests, release) = serve_released(move |path, body, gate| {
+        koboldcpp_answer(path, body).unwrap_or_else(|| {
+            let (gate, rest) = (gate.clone(), token(" glowing.") + &last);
+            Answer::Raw(Box::new(move |stream| {
+                let _ = stream.write_all(format!("{EVENTS_HEAD}{}", token(" Brightly")).as_bytes());
+                gate.wait();
+                let _ = stream.write_all(rest.as_bytes());
+            }))
+        })
     });
     let id = brief_koboldcpp_chat(&runtime, port);
     populate(&runtime, &id, populate_standard_transcript);
@@ -1654,8 +1666,9 @@ fn stream_to_the_end(continued: bool, end: End, during: Option<During>) {
     }
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert!(fs::read(&path).unwrap() == before, "{name}: nothing written mid-stream");
-    if let End::Stop = end {
-        runtime.stop_streaming(&id).unwrap();
+    match end {
+        End::Stop => runtime.stop_streaming(&id).unwrap(),
+        End::Finish | End::Failure => release.release(),
     }
     worker.join().unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
