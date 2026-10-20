@@ -113,7 +113,7 @@ impl Live {
 pub enum Action {
     Fail(Failure),
     OpenChat(String),
-    CreateChat(Option<String>),
+    CreateChat,
     CreateTemporaryChat,
     RenameChat(String),
     RenameListedChat(String, String),
@@ -730,19 +730,19 @@ impl App {
                     self.start_opening(id);
                 }
             }
-            Action::CreateChat(name) => {
+            Action::CreateChat => {
                 if self.creatable() {
                     if self.shown.is_some() {
                         self.park();
                     }
-                    let chat = Chat::open(&runtime, runtime.create_chat(name, false))?;
+                    let chat = Chat::open(&runtime, runtime.create_chat(false))?;
                     self.show(Session::new(chat, Blocks::default()));
                 }
             }
             Action::CreateTemporaryChat => {
                 if self.creatable() {
                     self.park();
-                    let chat = Chat::open(&runtime, runtime.create_chat(None, true))?;
+                    let chat = Chat::open(&runtime, runtime.create_chat(true))?;
                     self.show(Session::new(chat, Blocks::default()));
                 }
             }

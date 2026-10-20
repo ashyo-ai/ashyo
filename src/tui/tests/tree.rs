@@ -174,7 +174,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     type_text(&mut app, "kee");
     assert_eq!(tree_box(&mut app).1, ["🔍 kee", "❯   [keep] assistant: other answer"], "the label is searched");
     press(&mut app, &[KeyCode::Esc]);
-    let long = app.runtime.create_chat(None, false);
+    let long = app.runtime.create_chat(false);
     for n in 0..20 {
         add_user_turn(&app, &long, &format!("question {n}"));
         add_model_turn(&app, &long, &format!("answer {n}"), "");
@@ -199,7 +199,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
 fn the_footer_notes_the_highlighted_row_s_times_swipes_and_model() {
     let (mut app, _events) = launch_on(stepping());
     esc_closes(&mut app);
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     let at = |text: &str| {
         ashyo::chat::Timestamp::from_jiff(format!("2026-10-02T{text}Z").parse::<jiff::Timestamp>().unwrap()).unwrap()
     };
@@ -273,7 +273,7 @@ fn a_switch_from_the_tree_makes_the_turn_the_leaf() {
 #[test]
 fn the_chat_row_starts_the_chat_over_beside_its_old_tree() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     app.runtime.update_chat_settings(&id, &settings_patch!(character: Some("Aria".to_owned()))).unwrap();
     add_user_turn(&app, &id, "question");
     add_model_turn(&app, &id, "answer", "");
@@ -381,7 +381,7 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
 #[test]
 fn a_label_on_a_row_read_through_a_link_keeps_the_highlight_on_its_row() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     let first = add_user_turn(&app, &id, "first question").id;
     add_model_turn(&app, &id, "first answer", "");
     add_user_turn(&app, &id, "second question");
@@ -437,7 +437,7 @@ fn a_tree_fork_opens_the_path_through_the_turn() {
 #[test]
 fn a_narrow_tree_cuts_a_row_of_wide_clusters_within_its_width() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     add_user_turn(&app, &id, &"\u{2665}\u{FE0F}".repeat(20));
     open_chat(&mut app, &id);
     command(&mut app, "/tree");
@@ -449,7 +449,7 @@ fn a_narrow_tree_cuts_a_row_of_wide_clusters_within_its_width() {
 #[test]
 fn an_excerpt_collapses_its_space() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     add_user_turn(&app, &id, &format!("{}late\n\n  words", " ".repeat(2000)));
     open_chat(&mut app, &id);
     command(&mut app, "/tree");
@@ -616,7 +616,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
 #[test]
 fn a_search_finds_its_words_in_order_and_a_capital_only_as_typed() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     add_user_turn(&app, &id, "\"Hey, what's that you're drinking?\" Kara asked.");
     add_model_turn(&app, &id, "Drinking again? Hey, why not?", "");
     add_user_turn(&app, &id, "İxẞ Tail");
@@ -689,7 +689,7 @@ fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
 #[test]
 fn a_search_shows_a_shared_answer_under_each_branch_with_its_label() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     let first = add_user_turn(&app, &id, "first question").id;
     add_model_turn(&app, &id, "first answer", "");
     add_user_turn(&app, &id, "second question");

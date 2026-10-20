@@ -46,7 +46,7 @@ fn config_value() -> Value {
 }
 
 fn chat(runtime: &Runtime, preset: &str) -> String {
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     let patch = settings_patch!(connection_preset: Patch::Set(preset.to_owned()));
     runtime.update_chat_settings(&id, &patch).unwrap();
     id
@@ -100,7 +100,7 @@ fn fields_item(runtime: &Runtime, kind: Kind, name: Option<&str>) -> LibraryFiel
 #[test]
 fn a_chat_without_a_connection_has_no_fields() {
     let (_, runtime) = seeded("no-provider", &config_value());
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     let settings = runtime.chat_settings(&id).unwrap();
     assert!(settings.connection.is_empty() && settings.samplers.is_empty() && settings.sampler_presets.is_empty());
 }
@@ -554,7 +554,8 @@ fn turn(id: Uuid, messages: Vec<Message>) -> Turn {
 }
 
 fn closed(runtime: &Runtime, turns: Vec<Turn>) -> String {
-    let id = runtime.create_chat(Some("Tea".to_owned()), false);
+    let id = runtime.create_chat(false);
+    runtime.rename_chat(&id, "Tea").unwrap();
     runtime.with_chat(&id, |chat| turns.into_iter().for_each(|turn| chat.register_turn(turn))).unwrap();
     runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
@@ -670,7 +671,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
 #[test]
 fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
     let (_, runtime) = seeded("tree-cut-order", &config_value());
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     let names = ["t1", "t2", "t3", "t4", "t5", "n"];
     let ids = names.map(uuid);
     let add = |name: &str| {
@@ -710,7 +711,7 @@ fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
 #[test]
 fn the_temporary_chat_is_marked() {
     let (_, runtime) = seeded("temporary", &config_value());
-    let id = runtime.create_chat(None, true);
+    let id = runtime.create_chat(true);
     let view = runtime.chat_view(&id).unwrap();
     assert!(view.temporary && view.turns.is_empty());
     assert!(matches!(runtime.chat_view("nope"), Err(Error::ChatNotLoaded)));
@@ -801,7 +802,7 @@ fn a_saved_routing_preset_shows_its_routing() {
 #[test]
 fn context_template_fields_mark_their_protocol() {
     let (_, runtime) = seeded("template-fields", &config_value());
-    let settings = runtime.chat_settings(&runtime.create_chat(None, false)).unwrap();
+    let settings = runtime.chat_settings(&runtime.create_chat(false)).unwrap();
     let marked = |key| find(&settings.context_template_fields, key).extra;
     assert_eq!(marked("chat_start"), Some(Protocol::TextCompletions));
     assert_eq!(marked("squash_system_messages"), Some(Protocol::ChatCompletions));

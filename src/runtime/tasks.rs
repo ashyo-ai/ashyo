@@ -104,7 +104,7 @@ mod tests {
         let runtime = runtime("writes");
         let greetings = json!({"description": "Cat.", "greetings": ["Hi.", "Back?"]});
         runtime.save_library_object(Kind::Character, None, "Nyx", greetings.as_object().unwrap()).unwrap();
-        let chat_id = runtime.create_chat(None, false);
+        let chat_id = runtime.create_chat(false);
         runtime.rename_chat(&chat_id, "Tea").unwrap();
         let check = |what: &str| {
             assert!(runtime.flush().is_empty(), "{what}");
@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn the_writer_commits_on_a_fixed_clock() {
         let runtime = runtime("writer-clock");
-        let chat_id = runtime.create_chat(None, false);
+        let chat_id = runtime.create_chat(false);
         let tick = runtime.lock().next_write;
         runtime.rename_chat(&chat_id, "Tea").unwrap();
         assert_eq!(runtime.lock().next_write, tick, "a change does not restart the clock");
@@ -200,7 +200,7 @@ mod tests {
     fn an_open_waits_for_the_closed_chats_pending_write() {
         let runtime = runtime("pending-open");
         let events = runtime.stream_events();
-        let chat_id = runtime.create_chat(None, false);
+        let chat_id = runtime.create_chat(false);
         add_turn(&runtime, &chat_id, "a", &["a1"], None);
         runtime.flush();
         runtime.set_turns_enabled(&chat_id, &[uuid("a")], false).unwrap();

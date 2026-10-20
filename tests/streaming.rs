@@ -373,7 +373,7 @@ fn a_reopened_chat_reads_its_lore_periods_from_the_file_for_previews_and_sends()
 #[test]
 fn a_send_needs_a_provider() {
     let runtime = scratch::runtime("send-no-provider");
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     let error = runtime.prepare_stream(&id, &Generate::Send("Hi.".to_owned()), None).unwrap_err();
     assert_eq!(error.to_string(), "Choose a connection provider first.");
     assert_eq!(live_chat(&runtime, &id).item_count(), 0);
@@ -404,7 +404,7 @@ fn an_empty_reply_is_discarded_and_a_discarded_swipe_carries_the_swiped_turn_as_
 #[test]
 fn the_context_usage_measures_the_last_recorded_prompt_against_the_window() {
     let runtime = stepping_staged("context-usage");
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     let usage = runtime.context_usage(&id).unwrap();
     assert_eq!((usage.used, usage.size), (None, None));
     let id = brief_koboldcpp_chat(&runtime);
@@ -940,7 +940,7 @@ fn deleting_a_streaming_chat_or_discarding_a_streaming_temporary_chat_stops_it_f
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     assert_quiet_stop(&events);
     let requests = koboldcpp_holding(&routes, &["Partial."]);
-    let id = runtime.create_chat(None, true);
+    let id = runtime.create_chat(true);
     let patch = settings_patch!(connection_provider: Patch::Set(koboldcpp::KEY));
     runtime.update_chat_settings(&id, &patch).unwrap();
     set_connection(&runtime, &id, json!({"context_size": 8192}));

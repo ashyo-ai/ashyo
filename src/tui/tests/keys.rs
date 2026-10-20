@@ -636,11 +636,11 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
 fn each_chat_keeps_its_own_draft_handed_over_on_a_switch_a_pause_a_send_and_a_quit() {
     let (mut app, _events) = start();
     let draft = |app: &App, id: &str| app.runtime.with_chat(id, |chat| chat.draft.clone()).unwrap();
-    let on_disk = app.runtime.create_chat(None, false);
+    let on_disk = app.runtime.create_chat(false);
     app.runtime.with_chat(&on_disk, |chat| chat.set_draft("Kept on disk.")).unwrap();
     app.runtime.close_chat(&on_disk).unwrap();
     app.runtime.flush();
-    let first = app.runtime.create_chat(None, false);
+    let first = app.runtime.create_chat(false);
     app.focus = Focus::Composer;
     type_text(&mut app, "Loose");
     open_chat(&mut app, &first);

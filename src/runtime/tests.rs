@@ -22,7 +22,7 @@ use crate::view::Loading;
 #[test]
 fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
     let runtime = runtime("off-lock");
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     runtime.rename_chat(&id, "Tea").unwrap();
     let database = rusqlite::Connection::open(closed(&runtime, &id)).unwrap();
     database.pragma_update(None, "locking_mode", "EXCLUSIVE").unwrap();
@@ -46,7 +46,7 @@ fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
 #[test]
 fn the_context_marker_reads_no_record_until_every_branch_has_loaded() {
     let runtime = runtime("marker-loading");
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     for n in 0..3 {
         staging::add_user_turn(&runtime, &id, &format!("Message {n}."));
     }
@@ -68,7 +68,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     let events = runtime.stream_events();
     let values = json!({"description": "Gone soon."});
     runtime.save_library_object(Kind::Persona, None, "Ghost", values.as_object().unwrap()).unwrap();
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ghost".to_owned()))).unwrap();
     for n in 0..4 {
         runtime.add_message(&id, chat::Role::User, &format!("Message {n}.")).unwrap();
@@ -138,7 +138,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
 fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_open_when_they_fail() {
     let runtime = runtime("branches");
     let events = runtime.stream_events();
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     let said = |text: &str| runtime.add_message(&id, chat::Role::User, text).unwrap().id;
     let root = said("First.");
     said("Second.");
@@ -203,7 +203,7 @@ fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_u
 #[test]
 fn a_delete_refuses_while_the_chat_saves() {
     let runtime = runtime("saving");
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     runtime.rename_chat(&id, "Tea").unwrap();
     runtime.flush();
     let path = runtime.catalog_entry(&id).unwrap().path;
@@ -229,7 +229,7 @@ fn a_delete_refuses_while_the_chat_saves() {
         shared.closed.clear();
         shared.writing.clear();
     }
-    let unwritten = runtime.create_chat(None, false);
+    let unwritten = runtime.create_chat(false);
     runtime.rename_chat(&unwritten, "Coffee").unwrap();
     runtime.close_chat(&unwritten).unwrap();
     assert!(matches!(runtime.delete_chat(&unwritten), Err(Error::ChatSaving)), "closed before its file exists");
@@ -239,7 +239,7 @@ fn a_delete_refuses_while_the_chat_saves() {
 fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
     let runtime = runtime("rename-listed");
     runtime.save_library_object(Kind::Persona, None, "Ada", &serde_json::Map::new()).unwrap();
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
     let path = closed(&runtime, &id);
     let saved = Store::new(&path).open().unwrap();
@@ -327,7 +327,7 @@ fn a_refresh_answers_only_the_opening_it_was_started_for_and_drops_a_closed_chat
 fn renaming_an_instruct_template_moves_its_parity_delta() {
     let runtime = runtime("parity-rename");
     runtime.save_library_object(Kind::InstructTemplate, None, "Plain", &Map::new()).unwrap();
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     let patch = settings_patch!(
         connection_provider: Patch::Set(koboldcpp::KEY), instruct_template: Patch::Set("Plain".to_owned()),
     );
@@ -344,7 +344,7 @@ fn renaming_an_instruct_template_moves_its_parity_delta() {
 #[test]
 fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     let runtime = runtime("written");
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     let said = |text: &str| {
         let turn = runtime.add_message(&id, chat::Role::User, text).unwrap();
         (turn.id, turn.active().unwrap().id)
@@ -375,7 +375,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     assert_eq!(count(records), 1, "not again until it is written");
     runtime.edit_message(&id, hello.0, hello.1, false, "Farewell.").unwrap();
     assert!(runtime.flush().is_empty());
-    let streaming = runtime.create_chat(None, false);
+    let streaming = runtime.create_chat(false);
     runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
     runtime.sweep_open_chats();
     assert_eq!(count(records), 1, "not while a reply streams");
@@ -387,7 +387,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
 #[test]
 fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
     let runtime = runtime("close");
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     runtime.rename_chat(&id, "Tea").unwrap();
     assert!(runtime.flush().is_empty());
     runtime.lock().sweeping.push(id.clone());
@@ -399,7 +399,7 @@ fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
 fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
     let runtime = runtime("rescan-merge");
     let saved = |name: &str| {
-        let id = runtime.create_chat(None, false);
+        let id = runtime.create_chat(false);
         runtime.rename_chat(&id, name).unwrap();
         runtime.close_chat(&id).unwrap();
         assert!(runtime.flush().is_empty());

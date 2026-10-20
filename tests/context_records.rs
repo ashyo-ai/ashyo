@@ -47,7 +47,7 @@ fn reopen(runtime: &Runtime, chat: &mut Chat) {
 
 fn registered(name: &str, made: Chat) -> (Runtime, Store, Chat) {
     let runtime = scratch::runtime(name);
-    let mut chat = Chat { id: runtime.create_chat(None, false), ..made };
+    let mut chat = Chat { id: runtime.create_chat(false), ..made };
     chat.mark_modified();
     save(&runtime, &mut chat);
     let store = Store::unsynced(scratch::listed(&runtime, &chat.id).unwrap().path);

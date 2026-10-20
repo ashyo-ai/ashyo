@@ -13,7 +13,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
 
     for path in ["send", "sysgen", "swipe", "continue"] {
         let (mut app, _events) = start();
-        let id = app.runtime.create_chat(None, false);
+        let id = app.runtime.create_chat(false);
         add_user_turn(&app, &id, "Go on.");
         let tail = add_model_turn(&app, &id, "It was late.", "");
         open_chat(&mut app, &id);

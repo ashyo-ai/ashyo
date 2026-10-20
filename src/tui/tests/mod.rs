@@ -276,7 +276,7 @@ fn box_at(app: &mut App, width: u16, height: u16) -> (String, Vec<String>) {
 }
 
 fn saved_chat(app: &App, name: &str) -> String {
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     app.runtime.rename_chat(&id, name).unwrap();
     app.runtime.close_chat(&id).unwrap();
     app.runtime.flush();
@@ -740,7 +740,7 @@ fn transcript(app: &App) -> Vec<String> {
 }
 
 fn chat_with_turns(app: &mut App, count: usize) -> String {
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     for n in 0..count {
         add_user_turn(app, &id, &format!("message {n}"));
     }
@@ -757,7 +757,7 @@ enum Said<'a> {
 use Said::{Model, System, User};
 
 fn chat_of(app: &mut App, said: &[Said]) -> String {
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     for said in said {
         match *said {
             User(text) => drop(add_user_turn(app, &id, text)),
@@ -1166,7 +1166,7 @@ fn tree_box(app: &mut App) -> (String, Vec<String>) {
 }
 
 fn forked_chat(app: &mut App) -> (String, Vec<Uuid>) {
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     let mut turns = Vec::new();
     let user = |app: &App, text: &str| add_user_turn(app, &id, text).id;
     let model = |app: &App, text: &str| add_model_turn(app, &id, text, "").id;
@@ -1294,7 +1294,7 @@ fn add_figured_turn(app: &App, id: &str, figures: Figures) {
 }
 
 fn figured_chat(app: &mut App, figures: Figures) -> String {
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     add_figured_turn(app, &id, figures);
     open_chat(app, &id);
     id
@@ -1389,7 +1389,7 @@ fn add_long_turns(app: &App, id: &str, turns: std::ops::Range<usize>) {
 }
 
 fn long_chat(app: &mut App, count: usize) -> String {
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     add_long_turns(app, &id, 0..count);
     open_chat(app, &id);
     id
@@ -1402,7 +1402,7 @@ fn turn_id(app: &App, said: &str) -> Uuid {
 }
 
 fn fenced_chat(app: &mut App, count: usize) {
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     for n in 0..count {
         add_user_turn(app, &id, &format!("Turn {n} opens.\n\n```\ncode\n```\n\nIt closes."));
     }

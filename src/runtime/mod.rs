@@ -467,9 +467,9 @@ impl Runtime {
         self.lock().catalog.get(id).map(|entry| entry.path.clone()).ok_or(Error::ChatNotFound)
     }
 
-    pub fn create_chat(&self, name: Option<String>, temporary: bool) -> String {
+    pub fn create_chat(&self, temporary: bool) -> String {
         let mut shared = self.lock();
-        let chat = shared.new_chat(Chat::with_source(name, self.source.clone()));
+        let chat = shared.new_chat(Chat::with_source(None, self.source.clone()));
         let id = chat.id.clone();
         let chat = shared.opening(chat);
         if temporary {

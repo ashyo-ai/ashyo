@@ -719,7 +719,7 @@ impl App {
                 CHAT if argument.is_empty() => self.open_picker(),
                 CHAT if argument == TEMP => self.command(Action::CreateTemporaryChat),
                 CHAT => self.refuse_command(usage("/chat [temp]")),
-                NEW => self.command(Action::CreateChat(None)),
+                NEW => self.command(Action::CreateChat),
                 CLOSE => self.command(Action::CloseChat),
                 MODEL if argument.is_empty() => self.open_model_picker(),
                 MODEL if argument.split_whitespace().nth(1).is_some() => {

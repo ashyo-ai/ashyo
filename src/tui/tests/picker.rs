@@ -334,6 +334,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     events.send(StreamEvent::RefreshFailed { chat_id: id.clone(), error: Error::ChatNotLoaded }).unwrap();
     app.drain_events();
     assert_eq!(take_report(&mut app), None, "nothing applied to a closed chat");
+    press(&mut app, &[KeyCode::Esc]);
     let id = new_chat(&mut app);
     events.send(StreamEvent::RefreshFailed { chat_id: id, error: Error::ChatNotLoaded }).unwrap();
     app.drain_events();
@@ -411,7 +412,7 @@ fn a_persona_rename_reaches_the_built_name_of_a_parked_chat() {
 }
 
 #[test]
-fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
+fn the_picker_opens_chats_and_runs_their_actions() {
     let (mut app, _events) = launch_on(stepping());
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "up at start");
     let buffer = draw(&mut app, 80, 24);
@@ -419,30 +420,19 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     assert_eq!(picker_box(&mut app).1[0], "  (no known chats)");
     type_text(&mut app, "q");
     assert!(!app.quit, "the box owns the keys");
-    press(&mut app, &[KeyCode::Backspace, KeyCode::Enter]);
-    assert!(app.chat().is_none() && !app.boxes.is_empty(), "nothing with nothing");
-    submit(&mut app, "  ");
-    assert!(app.chat().is_none(), "blanks name nothing");
-    press(&mut app, &[KeyCode::Esc]);
-    submit(&mut app, "Book  club");
-    assert!(app.boxes.is_empty());
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), "Book club", "created by the name, collapsed");
-    command(&mut app, "/close");
-    press(&mut app, &[KeyCode::Esc]);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.chat().is_none() && !app.boxes.is_empty(), "enter with nothing matching creates nothing");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     for name in ["Tea party", "Picnic", "Garden tea"] {
         saved_chat(&app, name);
     }
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     add_user_turn(&app, &id, "Shall we  have\ntea?");
     app.runtime.rename_chat(&id, "Tea party").unwrap();
     app.runtime.close_chat(&id).unwrap();
     app.runtime.flush();
     ctrl(&mut app, 's');
-    assert_eq!(
-        picker_rows(&mut app),
-        ["Tea party", "Garden tea", "Picnic", "Tea party", "Book club"],
-        "newest modified first"
-    );
+    assert_eq!(picker_rows(&mut app), ["Tea party", "Garden tea", "Picnic", "Tea party"], "newest modified first");
     let (title, rows) = picker_box(&mut app);
     assert_eq!(
         (title.as_str(), footer(&mut app).as_str()),
@@ -484,12 +474,11 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     type_text(&mut app, " x");
     assert!(picker_rows(&mut app).is_empty());
     let rows = picker_box(&mut app).1;
-    assert_eq!(footer(&mut app), "enter: create, esc: clear");
-    assert_eq!(rows[1], "  (nothing here says \"tea x\" — enter creates it, esc clears it)");
+    assert_eq!(rows[1], "  (nothing here says \"tea x\" — esc clears it)");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
     assert_eq!(picker_rows(&mut app).len(), 4, "backspace widens");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(picker(&mut app).search.is_empty() && picker_rows(&mut app).len() == 7, "esc clears the text first");
+    assert!(picker(&mut app).search.is_empty() && picker_rows(&mut app).len() == 6, "esc clears the text first");
     assert_eq!(picker_box(&mut app).1[0], "  User / Assistant", "and the search row goes");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "then closes");
@@ -523,12 +512,12 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     asks_delete(&mut app, "Delete Tea party?", None);
     backs_to_menu(&mut app, "Delete");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 7, "enter on keep keeps it");
+    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 6, "enter on keep keeps it");
     press(&mut app, &[KeyCode::Tab, KeyCode::Esc]);
     assert_eq!(picker(&mut app).mode, Mode::Rows, "esc closes the menu");
     run_act(&mut app, "Delete");
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
-    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 6, "enter on delete deletes it");
+    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 5, "enter on delete deletes it");
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/close");
     let doomed = saved_chat(&app, "Doomed");
@@ -723,7 +712,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
 #[test]
 fn every_box_keeps_one_blank_beside_its_border_and_bar() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None, false);
+    let id = app.runtime.create_chat(false);
     for n in 0..6 {
         add_user_turn(&app, &id, &format!("message {n} {}", "word ".repeat(40)));
         saved_chat(&app, &format!("Chat {n}"));
@@ -788,7 +777,8 @@ fn opening_the_picker_rescans_the_chats_folder() {
     sql(&kept, "UPDATE chat SET name = 'Renamed'", []);
     fs::File::open(&kept).unwrap().set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
     let elsewhere = runtime_with(None);
-    let arrived = elsewhere.create_chat(Some("Arrived".to_owned()), false);
+    let arrived = elsewhere.create_chat(false);
+    elsewhere.rename_chat(&arrived, "Arrived").unwrap();
     elsewhere.close_chat(&arrived).unwrap();
     fs::copy(scratch::saved(&elsewhere, &arrived), kept.with_file_name("arrived.db")).unwrap();
     command(&mut app, "/chat");

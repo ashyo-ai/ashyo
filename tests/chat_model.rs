@@ -727,7 +727,7 @@ type Remove = fn(&mut Value);
 fn reopened_without(name: &str, port: u16, remove: Remove) -> (Runtime, String, State, Vec<Arc<Turn>>) {
     let mut config = full_config();
     let (paths, runtime) = scratch::seeded(name, &config);
-    let id = runtime.create_chat(None, false);
+    let id = runtime.create_chat(false);
     let written = |chat: &mut Chat| {
         chat.state = full_state(port);
         for turn in loaded_turns() {

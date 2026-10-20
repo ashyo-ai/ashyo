@@ -330,10 +330,6 @@ impl Picker {
                 if let Some(entry) = self.chosen() {
                     return Command::Do(Action::OpenChat(entry.id.clone()));
                 }
-                let name = self.search.text().split_whitespace().collect::<Vec<_>>().join(" ");
-                if !name.is_empty() {
-                    return Command::Do(Action::CreateChat(Some(name)));
-                }
             }
             KeyCode::Tab if key.modifiers.is_empty() => self.mode = Mode::Popup(Box::new(self.menu()), Step::Menu),
             _ => {
@@ -386,13 +382,10 @@ impl Pane for Picker {
 
     fn footer(&self) -> Footer {
         Footer::keys(match &self.mode {
-            Mode::Rows if self.search.is_empty() => "enter: open, tab: actions, esc: close".to_owned(),
-            Mode::Rows => {
-                let enter = if self.chosen().is_some() { "open" } else { "create" };
-                format!("enter: {enter}, esc: clear")
-            }
-            Mode::Details(_) => "esc: back".to_owned(),
-            Mode::Popup(popup, _) => popup.keys().to_owned(),
+            Mode::Rows if self.search.is_empty() => "enter: open, tab: actions, esc: close",
+            Mode::Rows => "enter: open, esc: clear",
+            Mode::Details(_) => "esc: back",
+            Mode::Popup(popup, _) => popup.keys(),
         })
     }
 
@@ -410,7 +403,7 @@ impl Pane for Picker {
             let why = if self.search.is_empty() {
                 "(no known chats)".to_owned()
             } else {
-                format!("(nothing here says \"{}\" — enter creates it, esc clears it)", self.search.text())
+                format!("(nothing here says \"{}\" — esc clears it)", self.search.text())
             };
             draw_empty(buffer, list, &why);
             if let Mode::Popup(popup, _) = &mut self.mode {
