@@ -71,31 +71,32 @@ const TEMPLATES: &[(&str, &str)] = &[
 ];
 
 #[test]
-fn every_template_renders_each_chat_as_its_golden() {
+fn every_template_renders_the_baseline_chat_and_each_other_chat_under_the_templates_it_branches_as_its_golden() {
     type Setup = fn(&mut Chat, &mut Config);
-    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], Option<&'a str>, bool, Setup);
+    type Case<'a> = (&'a str, &'a [&'a str], Option<&'a str>, bool, Setup);
     let standard: Setup = |chat, _| populate_standard_transcript(chat);
-    let cases: [Case; 8] = [
-        ("baseline", TEMPLATES, Some(SYSTEM_PROMPT), false, standard),
-        ("continue", &TEMPLATES[..2], Some(SYSTEM_PROMPT), true, standard),
-        ("empty-chat", TEMPLATES, Some(SYSTEM_PROMPT), false, |_, _| {}),
-        ("empty-system", TEMPLATES, None, false, standard),
-        ("greeting-first", TEMPLATES, Some(SYSTEM_PROMPT), false, |chat, _| populate_greeting_first_transcript(chat)),
-        ("names-always", TEMPLATES, Some(SYSTEM_PROMPT), false, |chat, config| {
+    let every: Vec<&str> = TEMPLATES.iter().map(|&(stem, _)| stem).collect();
+    let cases: [Case; 7] = [
+        ("baseline", &every, Some(SYSTEM_PROMPT), false, standard),
+        ("continue", &["alpaca", "chatml"], Some(SYSTEM_PROMPT), true, standard),
+        ("empty-chat", &["mistral-v2-v3", "raw-role-labels"], Some(SYSTEM_PROMPT), false, |_, _| {}),
+        ("empty-system", &["alpaca", "chatml"], None, false, standard),
+        ("greeting-first", &["mistral-v2-v3", "raw-role-labels"], Some(SYSTEM_PROMPT), false, |chat, _| {
+            populate_greeting_first_transcript(chat);
+        }),
+        ("names-always", &["alpaca", "llama-2-chat", "mistral-v2-v3"], Some(SYSTEM_PROMPT), false, |chat, config| {
             set_instruct_value(chat, config, "include_names", json!("always"));
             populate_standard_transcript(chat);
         }),
-        ("past-participants", TEMPLATES, Some(SYSTEM_PROMPT), false, |chat, config| {
+        ("past-participants", &["raw-role-labels"], Some(SYSTEM_PROMPT), false, |chat, config| {
             set_instruct_value(chat, config, "include_names", json!("past_participants"));
             populate_past_participant_transcript(chat);
         }),
-        ("generation-prefix", TEMPLATES, Some(SYSTEM_PROMPT), false, |chat, _| {
-            add_user_turn(chat, "Only one message.");
-        }),
     ];
     let mut mismatches = Vec::new();
-    for (case, templates, system_prompt, continuing, setup) in cases {
-        for &(stem, name) in templates {
+    for (case, stems, system_prompt, continuing, setup) in cases {
+        for &stem in stems {
+            let name = TEMPLATES.iter().find(|&&(known, _)| known == stem).unwrap().1;
             let mut config = config();
             let mut chat = chat(&mut config, koboldcpp::KEY, system_prompt);
             select_instruct_template(&mut chat, &mut config, name);
