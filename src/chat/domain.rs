@@ -736,8 +736,9 @@ impl Chat {
             let index = placed.branch().turn_at(position).ok_or(Error::TurnNotFound)?;
             let top = placed.branch().met(index).top;
             let borrows = |(_, join): &(&Uuid, &Join)| (join.first..=join.end).contains(&position);
-            let shields: Vec<(Uuid, Join)> =
+            let mut shields: Vec<(Uuid, Join)> =
                 self.joins.0.iter().filter(borrows).map(|(&id, join)| (id, join.clone())).collect();
+            shields.sort_by_key(|&(id, _)| placed.links.index_of(&self.turns, id));
             (index, top, shields)
         };
         for (id, join) in shields {
