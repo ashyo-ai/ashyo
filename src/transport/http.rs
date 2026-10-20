@@ -122,8 +122,11 @@ impl<T: Transport> Transport for BoundedReads<T> {
 }
 
 pub(crate) fn agent() -> Agent {
-    let config =
-        Agent::config_builder().http_status_as_error(false).timeout_connect(Some(GATED_CONNECT_TIMEOUT)).build();
+    let config = Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(GATED_CONNECT_TIMEOUT))
+        .proxy(None)
+        .build();
     let connector =
         ().chain(ConnectProxyConnector::default())
             .chain(TcpConnector::default())
