@@ -519,3 +519,22 @@ fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
     let error = corrupted("UPDATE turn SET last_turn = NULL WHERE first_turn IS NOT NULL");
     assert!(error.contains("a link's stretch is not valid"), "half a stretch: {error}");
 }
+
+#[test]
+fn a_chat_whose_file_name_another_chat_holds_is_refused_and_leaves_that_chats_file_as_it_was() {
+    let store = scratch::store("file-name-taken");
+    let chat = |id: &str| {
+        let meta = Meta { id: id.to_owned(), ..meta() };
+        Chat::from_bundle(Bundle { meta, state: State::default(), turns: shared(Vec::new()), draft: String::new() })
+    };
+    let (mut first, mut second) =
+        (chat("8c7f5c1e-2d0b-4f6e-9a51-3b1f0e6d2c4a"), chat("8c7f5c1e-0000-4000-8000-000000000001"));
+    let whole = second.take_commit(&store);
+    committed(&mut first, &store);
+    let refusal = |commit: &_| store.commit(commit).unwrap_err().to_string();
+    assert!(refusal(&whole).ends_with("another chat's file has this name"), "a new file");
+    second.restore_commit(whole);
+    let update = second.take_commit(&store);
+    assert!(refusal(&update).ends_with("another chat's file has this name"), "an update");
+    assert_eq!(store.open().unwrap().meta, first.meta());
+}

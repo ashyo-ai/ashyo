@@ -297,7 +297,14 @@ fn remove_files(path: &Path) -> io::Result<()> {
     sidecars(path).iter().try_for_each(|sidecar| remove_if_present(sidecar))
 }
 
+fn taken() -> Fault {
+    Fault::Io(io::Error::new(io::ErrorKind::AlreadyExists, "another chat's file has this name"))
+}
+
 fn create<T>(path: &Path, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
+    if path.exists() {
+        return Err(taken());
+    }
     let temp = path.with_extension("db.tmp");
     remove_files(&temp)?;
     let built = build(&temp, path, write);
@@ -651,6 +658,8 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
     let whole = commit.whole;
     if whole {
         insert_chat(tx, &commit.meta, &commit.state, &commit.draft)?;
+    } else if tx.query_row("SELECT id FROM chat", [], |row| row.get::<_, Vec<u8>>(0))? != uuid(&commit.meta.id)? {
+        return Err(taken());
     }
     let mut texts = Texts::load(tx)?;
     let unsaved = &commit.unsaved;
