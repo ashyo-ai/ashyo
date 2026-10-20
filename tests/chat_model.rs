@@ -11,10 +11,12 @@ use serde_json::{Value, json};
 
 use crate::bundle;
 use crate::json;
+use crate::port;
 use crate::scratch;
 
 use bundle::{generated, message, name, shared, ts, turn, user, uuid as id};
 use json::map;
+use port::closed_port;
 use uuid::Uuid;
 
 fn alternates(ids: &[&str], active: usize) -> Turn {
@@ -698,10 +700,10 @@ fn full_config() -> Value {
     })
 }
 
-fn full_state() -> State {
+fn full_state(port: u16) -> State {
     let mut state = State::default();
     state.select(Kind::Connection, Some("Local".to_owned()));
-    *state.overrides_mut(Kind::Connection).unwrap() = map(json!({"port": 5002}));
+    *state.overrides_mut(Kind::Connection).unwrap() = map(json!({"port": port}));
     state.select(Kind::ChatCompletions, Some("Creative".to_owned()));
     *state.overrides_mut(Kind::ChatCompletions).unwrap() = map(json!({"temperature": 1.2}));
     state.select(Kind::TextCompletions, Some("Precise".to_owned()));
@@ -727,12 +729,12 @@ fn loaded_turns() -> Vec<Turn> {
 
 type Remove = fn(&mut Value);
 
-fn reopened_without(name: &str, remove: Remove) -> (Runtime, String, State, Vec<Arc<Turn>>) {
+fn reopened_without(name: &str, port: u16, remove: Remove) -> (Runtime, String, State, Vec<Arc<Turn>>) {
     let mut config = full_config();
     let (paths, runtime) = scratch::seeded(name, &config);
     let id = runtime.create_chat(None, false);
     let written = |chat: &mut Chat| {
-        chat.state = full_state();
+        chat.state = full_state(port);
         for turn in loaded_turns() {
             chat.register_turn(turn);
         }
@@ -756,7 +758,8 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         ("none", |_| {}),
         ("all", |c| *c = json!({})),
     ];
-    let (runtime, id, full, turns) = reopened_without("only-full", |_| {});
+    let port = closed_port();
+    let (runtime, id, full, turns) = reopened_without("only-full", port, |_| {});
     let loaded = runtime.open_chat(&id).unwrap();
     assert_eq!((&loaded.state, &*loaded.turns), (&full, &turns), "every item present loads as written");
     let reset = |expected: &mut State, kind: &str| {
@@ -777,7 +780,7 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         }
     };
     for (kind, remove) in cases {
-        let (runtime, id, _, _) = reopened_without(&format!("only-{kind}"), remove);
+        let (runtime, id, _, _) = reopened_without(&format!("only-{kind}"), port, remove);
         let chat = runtime.open_chat(&id).unwrap();
         let mut expected = full.clone();
         match kind {
@@ -785,7 +788,7 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
             kind => reset(&mut expected, kind),
         }
         assert_eq!(chat.state, expected, "{kind}");
-        assert_eq!(*chat.state.overrides(Kind::Connection).unwrap(), map(json!({"port": 5002})), "{kind}: kept");
+        assert_eq!(*chat.state.overrides(Kind::Connection).unwrap(), map(json!({"port": port})), "{kind}: kept");
         assert_eq!(*chat.turns, turns, "{kind}");
         assert_eq!(chat.unsaved(), kind != "none", "{kind}: a normalized state is left to write");
         let written = Store::new(scratch::saved(&runtime, &id)).open().unwrap();

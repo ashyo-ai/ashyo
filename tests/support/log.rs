@@ -7,13 +7,13 @@ use std::sync::Once;
 
 use log::LevelFilter;
 
-use super::scratch::TMPDIR;
+use super::scratch::tmpdir;
 
 static CONFIGURE: Once = Once::new();
 
 fn path() -> PathBuf {
     let name = format!("{}-{}.log", env!("CARGO_CRATE_NAME"), std::process::id());
-    PathBuf::from(TMPDIR).join("log").join(name)
+    tmpdir().join("log").join(name)
 }
 
 fn configure() {

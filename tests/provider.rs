@@ -1357,7 +1357,8 @@ fn codex_usage_calibrates_the_envelope_and_drops_reasoning() {
 #[test]
 fn openai_compatible_sends_its_golden_and_merges_its_extra_request_fields_last() {
     let runtime = staged("golden-openai-compatible");
-    let id = compatible_chat(&runtime, "http://127.0.0.1:1/v1", json!({"model": "deepseek-chat"}));
+    let id =
+        compatible_chat(&runtime, &format!("http://127.0.0.1:{}/v1", closed_port()), json!({"model": "deepseek-chat"}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("28_openai_compatible_chat_baseline_send"));
     set_samplers(&runtime, &id, json!({"temperature": null, "top_k": 40, "reasoning_effort": "none"}));
@@ -1404,7 +1405,7 @@ fn openai_compatible_reaches_its_endpoints_under_the_base_url_with_its_key() {
 #[test]
 fn openai_compatible_replans_a_refusal_naming_the_context() {
     let runtime = staged("openai-compatible-overflow");
-    let id = compatible_chat(&runtime, "http://127.0.0.1:1/v1", json!({}));
+    let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{}/v1", closed_port()), json!({}));
     add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
     let refusal = |status, body: &str| TransportError::RequestFailed {
@@ -1425,7 +1426,11 @@ fn openai_compatible_replans_a_refusal_naming_the_context() {
 #[test]
 fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and_port() {
     let runtime = staged("openai-compatible-calibration");
-    let id = compatible_chat(&runtime, "http://127.0.0.1:1/v1", json!({"model": LLAMA, "context_size": 8192}));
+    let id = compatible_chat(
+        &runtime,
+        &format!("http://127.0.0.1:{}/v1", closed_port()),
+        json!({"model": LLAMA, "context_size": 8192}),
+    );
     add_user_turn(&runtime, &id, "Hello there.");
     let adapter = runtime.connection(&id).unwrap();
     let mut message = reply(&runtime, &id);
@@ -1453,7 +1458,8 @@ fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and
         estimated_overhead(&runtime, id).map(|values| values.into_iter().map(|(_, method)| method).collect::<Vec<_>>())
     };
     assert_eq!(calibrated(&id), Some(vec![Method::Calibrated, Method::Calibrated]));
-    let elsewhere = compatible_chat(&runtime, "http://127.0.0.1:2/v1", json!({"model": LLAMA}));
+    let elsewhere =
+        compatible_chat(&runtime, &format!("http://127.0.0.1:{}/v1", closed_port()), json!({"model": LLAMA}));
     add_user_turn(&runtime, &elsewhere, "Hello there.");
     assert_eq!(calibrated(&elsewhere), None, "a server at another port learned nothing");
     set_connection(&runtime, &id, json!({"model": "unknown-model"}));
@@ -1478,7 +1484,7 @@ fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and
 fn openai_compatible_sends_its_text_golden_with_each_sampler_under_its_shared_names() {
     let runtime = staged("golden-openai-compatible-text");
     let connection = json!({"protocol": "text_completions", "model": "local-model"});
-    let id = compatible_chat(&runtime, "http://127.0.0.1:1/v1", connection);
+    let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{}/v1", closed_port()), connection);
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("29_openai_compatible_text_baseline_send"));
     set_samplers(
@@ -1506,7 +1512,7 @@ fn openai_compatible_sends_its_text_golden_with_each_sampler_under_its_shared_na
 fn openai_compatible_counts_a_text_prompt_whole_and_calibrates_only_from_chat_replies() {
     let runtime = staged("openai-compatible-text-count");
     let connection = json!({"protocol": "text_completions", "model": LLAMA, "context_size": 8192});
-    let id = compatible_chat(&runtime, "http://127.0.0.1:1/v1", connection);
+    let id = compatible_chat(&runtime, &format!("http://127.0.0.1:{}/v1", closed_port()), connection);
     add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
     let prompt = decode(&encode_request(&snapshot))["prompt"].as_str().unwrap().to_owned();

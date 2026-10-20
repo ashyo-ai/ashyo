@@ -70,7 +70,7 @@ fn prepare_creates_the_directories_and_loads_defaults() {
     assert!(paths.chats_dir.parent().unwrap().is_dir());
     assert!(paths.chats_dir.is_dir());
     assert!(!paths.config_file.exists());
-    assert_eq!(runtime.config(), Config::default());
+    assert_eq!(runtime.config().to_value(), Config::default().to_value());
     assert!(runtime.list_chats().is_empty());
     assert!(runtime.first_run(), "no config file");
 }
@@ -838,21 +838,21 @@ fn a_ui_update_is_kept_only_once_saved() {
             panic!("a config error");
         };
         assert_eq!(error.path(), Some(path));
-        assert_eq!(runtime.config(), Config::default());
+        assert_eq!(runtime.config().to_value(), Config::default().to_value());
         assert!(!paths.config_file.exists());
     }
     let blocking = paths.config_file.with_extension("tmp");
     fs::create_dir_all(&blocking).unwrap();
     let error = runtime.update_ui(&map(json!({"render_markdown": false}))).unwrap_err();
     assert!(matches!(error, Error::Config(_)), "{error}");
-    assert_eq!(runtime.config(), Config::default(), "unsaved, unkept");
+    assert_eq!(runtime.config().to_value(), Config::default().to_value(), "unsaved, unkept");
     assert!(!paths.config_file.exists());
     fs::remove_dir(blocking).unwrap();
     runtime.update_ui(&map(json!({"color_scheme": "rose_mist", "show_message_indices": false}))).unwrap();
     let mut expected = Config::default();
     expected.ui.color_scheme = ColorScheme::RoseMist;
     expected.ui.show_message_indices = false;
-    assert_eq!(runtime.config(), expected);
+    assert_eq!(runtime.config().to_value(), expected.to_value());
     assert_eq!(Config::load(&paths.config_file).unwrap(), expected);
     runtime.update_ui(&map(json!({"color_scheme": "ashyo_dark"}))).unwrap();
     let saved: Value = serde_json::from_str(&fs::read_to_string(&paths.config_file).unwrap()).unwrap();

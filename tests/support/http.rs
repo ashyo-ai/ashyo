@@ -60,6 +60,7 @@ pub fn read_request(stream: &TcpStream) -> Option<Request> {
 pub enum Answer {
     Body(u16, String),
     Events(Vec<(Duration, String)>, Duration),
+    Held(Vec<String>, Gate),
     Raw(Box<dyn FnOnce(&mut TcpStream) + Send>),
 }
 
@@ -74,6 +75,8 @@ pub fn events(chunks: Vec<String>) -> Answer {
     Answer::Events(chunks.collect(), Duration::ZERO)
 }
 
+const EVENTS_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+
 fn answer(stream: &mut TcpStream, answer: Answer) {
     match answer {
         Answer::Body(status, body) => {
@@ -82,14 +85,21 @@ fn answer(stream: &mut TcpStream, answer: Answer) {
             let _ = stream.write_all(body.as_bytes());
         }
         Answer::Events(chunks, hold) => {
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
-            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(EVENTS_HEAD.as_bytes());
             for (delay, chunk) in chunks {
                 thread::sleep(delay);
                 let _ = stream.write_all(chunk.as_bytes());
                 let _ = stream.flush();
             }
             thread::sleep(hold);
+        }
+        Answer::Held(chunks, gate) => {
+            let _ = stream.write_all(EVENTS_HEAD.as_bytes());
+            for chunk in chunks {
+                let _ = stream.write_all(chunk.as_bytes());
+                let _ = stream.flush();
+            }
+            gate.wait();
         }
         Answer::Raw(write) => write(stream),
     }
@@ -145,6 +155,11 @@ impl Gate {
         *open
     }
 
+    pub fn wait(&self) {
+        let (open, opened) = &*self.0;
+        drop(opened.wait_while(open.lock().unwrap(), |open| !*open).unwrap());
+    }
+
     pub fn open(&self) {
         let (open, opened) = &*self.0;
         *open.lock().unwrap() = true;
@@ -173,7 +188,13 @@ impl Held {
     }
 }
 
-pub fn serve_held(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> Held {
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.gate.open();
+    }
+}
+
+fn hold(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static, pass: fn(&Gate) -> bool) -> Held {
     let gate = Gate::default();
     let (arrive, arrivals) = mpsc::channel();
     let arrive = Mutex::new(arrive);
@@ -182,12 +203,51 @@ pub fn serve_held(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static
     let (port, _) = serve(move |path, _| {
         let reply = answer(path);
         let _ = arrive.lock().unwrap().send(path.to_owned());
-        if !held.pass() {
+        if !pass(&held) {
             flag.store(true, Ordering::SeqCst);
         }
         reply
     });
     Held { port, gate, arrivals, waited_out }
+}
+
+pub fn serve_held(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> Held {
+    hold(answer, Gate::pass)
+}
+
+pub fn serve_gated(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> Held {
+    hold(answer, |gate| {
+        gate.wait();
+        true
+    })
+}
+
+pub struct Release(Gate);
+
+impl Release {
+    pub fn release(&self) {
+        self.0.open();
+    }
+}
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+pub fn serve_released<R: Into<Answer>>(
+    handler: impl Fn(&str, &str, &Gate) -> R + Send + Sync + 'static,
+) -> (u16, Receiver<(String, String)>, Release) {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let (port, requests) = serve(move |path, body| {
+        if path == "/api/extra/abort" {
+            held.open();
+        }
+        handler(path, body, &held)
+    });
+    (port, requests, Release(gate))
 }
 
 pub fn received<T>(requests: &Receiver<T>) -> Vec<T> {

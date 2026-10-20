@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::PermissionsExt;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
@@ -11,15 +12,23 @@ use ashyo::runtime::{CatalogEntry, Paths, Runtime};
 use ashyo::tokenizer::{Vocabularies, shipped_tokenizers_dir};
 use serde_json::Value;
 
-pub const TMPDIR: &str = match option_env!("CARGO_TARGET_TMPDIR") {
+use super::port;
+
+const TMPDIR: &str = match option_env!("CARGO_TARGET_TMPDIR") {
     Some(dir) => dir,
     None => concat!(env!("CARGO_MANIFEST_DIR"), "/target/tmp"),
 };
 
+pub fn tmpdir() -> PathBuf {
+    let mut checkout = DefaultHasher::new();
+    env!("CARGO_MANIFEST_DIR").hash(&mut checkout);
+    PathBuf::from(TMPDIR).join(format!("{:08x}", checkout.finish() >> 32))
+}
+
 #[track_caller]
 fn root(name: &str) -> PathBuf {
     let file = Path::new(Location::caller().file()).file_stem().unwrap();
-    PathBuf::from(TMPDIR).join(file).join(name)
+    tmpdir().join(file).join(name)
 }
 
 pub fn layout(root: &Path) -> Paths {
@@ -62,20 +71,32 @@ pub fn paths(name: &str) -> Paths {
 }
 
 pub fn prepare(paths: Paths) -> Runtime {
-    Runtime::prepare_sharing(paths, Arc::clone(vocabularies())).unwrap()
+    port::offline(Runtime::prepare_sharing(paths, Arc::clone(vocabularies())).unwrap())
 }
 
 pub fn listed(runtime: &Runtime, id: &str) -> Option<CatalogEntry> {
     runtime.list_chats().into_iter().find(|entry| entry.meta.id == id)
 }
 
+pub fn aside(path: &Path) -> PathBuf {
+    path.with_extension("db.aside")
+}
+
 pub fn writable(path: &Path, writable: bool) {
-    let mode = if writable { 0o644 } else { 0o444 };
-    for suffix in ["", "-wal", "-shm"] {
-        let file = PathBuf::from(format!("{}{suffix}", path.display()));
-        if file.exists() {
-            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+    let moved = |from: &Path, to: &Path| {
+        for suffix in ["", "-wal", "-shm"] {
+            let from = PathBuf::from(format!("{}{suffix}", from.display()));
+            if from.exists() {
+                fs::rename(&from, format!("{}{suffix}", to.display())).unwrap();
+            }
         }
+    };
+    if writable {
+        fs::remove_dir(path).unwrap();
+        moved(&aside(path), path);
+    } else {
+        moved(path, &aside(path));
+        fs::create_dir(path).unwrap();
     }
 }
 

@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 use crate::codex_support;
 use crate::http;
+use crate::port;
 use crate::scratch;
 use crate::staging;
 
@@ -28,6 +29,7 @@ use codex_support::{
     stage_login,
 };
 use http::{received, serve};
+use port::closed_port;
 use scratch::{files, seeded_credentials};
 use staging::api_key;
 
@@ -232,8 +234,16 @@ fn accounts_are_named_under_the_preset_name_rules() {
 
 #[test]
 fn only_the_allowed_source_files_read_the_environment() {
-    const ALLOWED: [&str; 7] =
-        ["config/mod.rs", "chat/mod.rs", "logging.rs", "main.rs", "tui/clipboard.rs", "tui/files.rs", "tui/mod.rs"];
+    const ALLOWED: [&str; 8] = [
+        "config/mod.rs",
+        "chat/mod.rs",
+        "logging.rs",
+        "main.rs",
+        "tui/clipboard.rs",
+        "tui/files.rs",
+        "tui/mod.rs",
+        "tui/tests/files.rs",
+    ];
     const READS: [&str; 4] = ["env::var", "var_os", "std::env::", "use std::env"];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut reading = Vec::new();
@@ -270,7 +280,7 @@ fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 
 fn token_issuer(runtime: &Runtime) -> (u16, Receiver<(String, String)>, Provider) {
     let (issuer, requests) = codex_support::issuer();
-    (issuer, requests, loopback_provider(runtime, 1, issuer))
+    (issuer, requests, loopback_provider(runtime, closed_port(), issuer))
 }
 
 fn browser_login(runtime: &Runtime, provider: &Provider, run: impl FnOnce(&str, &Stop)) -> Result<(), auth::Error> {
@@ -415,7 +425,7 @@ fn a_device_login_polls_until_the_user_finishes() {
         "/oauth/token" => (200, issued("access-2", "refresh-2")),
         _ => (404, String::new()),
     });
-    let provider = loopback_provider(&runtime, 1, issuer);
+    let provider = loopback_provider(&runtime, closed_port(), issuer);
     let notices = Mutex::new(Vec::new());
     let notify = |text: String| notices.lock().unwrap().push(text);
     let stop = Stop::cancellable();
@@ -494,7 +504,7 @@ fn a_refresh_superseded_by_a_newer_login_answers_the_newer() {
         released.lock().unwrap().recv().unwrap();
         (200, issued("access-2", "refresh-2"))
     });
-    let provider = loopback_provider(&runtime, 1, issuer);
+    let provider = loopback_provider(&runtime, closed_port(), issuer);
     stage_login(&runtime, ACCOUNT, 60);
     let tokens = thread::scope(|scope| {
         let refresh = scope.spawn(|| login(&runtime, &provider).tokens(false));
@@ -522,7 +532,7 @@ fn a_logout_logs_out_even_when_the_revoke_fails() {
     let entry = runtime.credential(codex::KEY, ACCOUNT).unwrap();
     assert_eq!(entry, Some(json!({"type": "none"})));
     let (refusing, _requests) = serve(|_, _| (503, String::new()));
-    let provider = loopback_provider(&runtime, 1, refusing);
+    let provider = loopback_provider(&runtime, closed_port(), refusing);
     stage_login(&runtime, ACCOUNT, 3600);
     let failed = login(&runtime, &provider).logout().unwrap_err().to_string();
     assert!(failed.contains("HTTP 503"), "{failed}");
@@ -535,7 +545,7 @@ fn a_logout_logs_out_even_when_the_revoke_fails() {
 fn removing_a_logged_in_account_revokes_it_ignoring_a_failure() {
     let runtime = scratch::runtime("oauth-remove");
     let (issuer, requests) = serve(|_, _| (500, "down".to_owned()));
-    point_codex(&runtime, 1, issuer);
+    point_codex(&runtime, closed_port(), issuer);
     stage_login(&runtime, ACCOUNT, 3600);
     runtime.remove_account(codex::KEY, ACCOUNT).unwrap();
     assert_eq!(runtime.accounts(codex::KEY).unwrap(), Vec::<String>::new());
@@ -554,7 +564,7 @@ fn an_arrival_during_the_exchange_is_refused_at_once() {
         let _ = released.lock().unwrap().recv_timeout(Duration::from_secs(10));
         (200, issued("access-2", "refresh-2"))
     });
-    let provider = loopback_provider(&runtime, 1, issuer);
+    let provider = loopback_provider(&runtime, closed_port(), issuer);
     let logged_in = browser_login(&runtime, &provider, |url, _| {
         thread::scope(|scope| {
             let claiming = scope.spawn(|| send_code(url, "code-1"));

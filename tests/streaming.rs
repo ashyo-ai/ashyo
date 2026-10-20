@@ -958,7 +958,7 @@ fn a_continue_refuses_an_unsupported_connection_or_message() {
     let id = stub_openrouter_chat(&runtime, LLAMA);
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(continue_failure(&runtime, &id), "Continuing a message requires a text-completions connection.");
-    let id = brief_koboldcpp_chat(&runtime, 5001);
+    let id = brief_koboldcpp_chat(&runtime, closed_port());
     populate(&runtime, &id, populate_standard_transcript);
     let older = live_chat(&runtime, &id).turns[1].id;
     let error = runtime.prepare_stream(&id, &Generate::Continue(older), None).unwrap_err();

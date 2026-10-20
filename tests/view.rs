@@ -26,7 +26,7 @@ use staging::stage_account;
 fn config_value() -> Value {
     json!({
         "connection_presets": [
-            {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions", "port": 5002},
+            {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions"},
             {"name": "Router", "provider": "openrouter", "protocol": "chat_completions",
              "model": "m/one", "account": "Personal"}
         ],

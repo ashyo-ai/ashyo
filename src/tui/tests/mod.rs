@@ -75,7 +75,7 @@ fn config() -> Value {
     json!({
         "ui": {"color_scheme": "blue_graphite"},
         "connection_presets": [
-            {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions", "port": 5002}
+            {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions"}
         ],
         "personas": [{"name": "Ada", "description": "Me."}],
         "characters": [{"name": "Aria", "description": "Her.", "greetings": ["Hi.", "Hello."]}]
@@ -93,7 +93,7 @@ fn fresh_root() -> PathBuf {
     ROOTS.with(|roots| {
         let mut roots = roots.borrow_mut();
         let name = if roots.is_empty() { test.to_owned() } else { format!("{test}-{}", roots.len() + 1) };
-        let root = PathBuf::from(scratch::TMPDIR).join("tui").join(module).join(name);
+        let root = scratch::tmpdir().join("tui").join(module).join(name);
         let _ = fs::remove_dir_all(&root);
         roots.push(root.clone());
         root
@@ -113,7 +113,7 @@ fn runtime_with(config: impl Into<Option<Value>>) -> Arc<Runtime> {
     if let Some(config) = config.into() {
         scratch::write_json(&paths.config_file, &config);
     }
-    Arc::new(port::offline(scratch::prepare(paths)))
+    Arc::new(scratch::prepare(paths))
 }
 
 fn launch() -> (App, mpsc::Sender<StreamEvent>) {

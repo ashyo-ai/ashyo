@@ -146,6 +146,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
 #[test]
 fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     let (mut app, _events) = start();
+    let inherited = app.runtime.config().provider(koboldcpp::KEY).port.unwrap().to_string();
     let refused_in_footer = |app: &mut App, reason: &str| {
         assert_eq!(refused(app).as_deref(), Some(reason), "no notice");
         let buffer = draw(app, 120, 30);
@@ -164,7 +165,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     assert_eq!(box_list(&mut app).cursor, 0, "on the current one");
     choose(&mut app, "Local · KoboldCPP · Text Completions");
     assert!(failure(&mut app).is_none() && on_rows(&mut app));
-    assert_eq!(value_of(&mut app, "Port", 0), ("5002".to_owned(), false), "the rows read the selection");
+    assert_eq!(value_of(&mut app, "Port", 0), (inherited.clone(), false), "the rows read the selection");
     open_row(&mut app, "Port");
     assert_eq!(footer_rows(&mut app)[1..], ["min 1 · max 65535 · step 1", "enter: save, esc: cancel"], "note and keys");
     replace(&mut app, "70000");
@@ -189,20 +190,23 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
         columns,
         "the override marker in an overridden child's two columns: {port:?}"
     );
-    assert_shows(&mut app, "Inherits: 5002");
+    assert_shows(&mut app, &format!("Inherits: {inherited}"));
     assert_shows(&mut app, "1 unsaved change.");
     assert_eq!(acts(&mut app), ["Reset"]);
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(
         footer_rows(&mut app)[1..],
-        ["Inherits: 5002 · min 1 · max 65535 · step 1", "↑↓: move, enter: choose, esc: back"],
+        [
+            format!("Inherits: {inherited} · min 1 · max 65535 · step 1"),
+            "↑↓: move, enter: choose, esc: back".to_owned()
+        ],
         "the row's note kept under its menu, the keys the menu's"
     );
     press(&mut app, &[KeyCode::Esc]);
     run_act(&mut app, "Reset");
     assert!(on_rows(&mut app), "an action that acts closes the menu");
     assert_shows(&mut app, "No unsaved changes.");
-    assert_eq!(value_of(&mut app, "Port", 0), ("5002".to_owned(), false));
+    assert_eq!(value_of(&mut app, "Port", 0), (inherited, false));
     open_category(&mut app, Category::Samplers);
     assert_shows(&mut app, "Preset (Text Completions)");
     set_field(&mut app, "Top P", 0, "9");
@@ -1148,7 +1152,7 @@ fn an_account_the_provider_lacks_shows_an_inert_credential_row() {
 fn the_login_row_shows_the_login_state_and_its_choices() {
     let (mut app, _events) = start();
     new_chat(&mut app);
-    on_codex(&mut app, 1);
+    on_codex(&mut app, port::closed_port());
     assert_eq!(
         (value_of(&mut app, "Account", 0).0, value_of(&mut app, "Login", 0).0),
         ("Work".to_owned(), "Not logged in".to_owned())

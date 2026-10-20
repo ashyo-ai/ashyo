@@ -17,25 +17,9 @@ fn ashyo(root: &Path, args: &[&str]) -> (Option<i32>, String, String) {
     (output.status.code(), text(output.stdout), text(output.stderr))
 }
 
-fn git(args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .arg("--no-optional-locks")
-        .args(args)
-        .output()
-        .ok()?;
-    output.status.success().then(|| String::from_utf8(output.stdout).unwrap().trim().to_owned())
-}
-
 #[test]
-fn the_version_names_the_package_version_and_the_commit_built_from() {
-    let sources = ["status", "--porcelain", "--", "src", "data", "Cargo.toml", "Cargo.lock", "build.rs"];
-    let tracked = git(&["ls-files", "--error-unmatch", "--", "Cargo.toml"]);
-    let commit = tracked.and_then(|_| git(&["rev-parse", "--short", "HEAD"])).map(|head| {
-        let dirty = if git(&sources).unwrap().is_empty() { "" } else { "-dirty" };
-        format!(" ({head}{dirty})")
-    });
-    let version = format!("ashyo {}{}\n", env!("CARGO_PKG_VERSION"), commit.unwrap_or_default());
+fn the_version_prints_the_version_line_the_build_stamped() {
+    let version = format!("{}\n", env!("ASHYO_VERSION"));
     assert_eq!(ashyo(&scratch::dir("version"), &["--version"]), (Some(0), version, String::new()));
 }
 

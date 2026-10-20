@@ -4,7 +4,7 @@ use std::mem;
 use std::net::Ipv4Addr;
 use std::os::fd::{FromRawFd, OwnedFd};
 
-use ashyo::config::Provider;
+use ashyo::config::{Kind, Provider};
 use ashyo::runtime::Runtime;
 
 pub fn point_at_loopback(provider: &mut Provider, port: u16, issuer: Option<u16>) {
@@ -20,17 +20,26 @@ pub fn point_at_loopback(provider: &mut Provider, port: u16, issuer: Option<u16>
 
 pub fn offline(runtime: Runtime) -> Runtime {
     let port = closed_port();
-    let remote = runtime.config().providers.into_iter().filter(|provider| provider.address != "127.0.0.1");
-    for mut provider in remote {
+    for mut provider in runtime.config().providers {
         point_at_loopback(&mut provider, port, Some(port));
         runtime.set_provider(provider);
     }
-    for provider in runtime.config().providers {
+    let config = runtime.config();
+    let closed = format!("127.0.0.1:{port}");
+    for provider in &config.providers {
         for endpoint in &provider.endpoints {
             let url = provider.url(&provider.field("address"), &provider.field("port"), endpoint);
-            let host = url.split_once("://").map_or("", |(_, rest)| rest.split([':', '/']).next().unwrap_or(""));
-            assert_eq!(host, "127.0.0.1", "{} reaches past the loopback at {url}", provider.key.name());
+            let reached = url.split_once("://").map_or("", |(_, rest)| rest.split('/').next().unwrap_or(""));
+            assert_eq!(reached, closed, "{} reaches past the closed port at {url}", provider.key.name());
         }
+    }
+    for preset in &config.connection_presets {
+        let named = preset.address.is_some() || preset.port.is_some() || preset.base_url.is_some();
+        assert!(!named, "the {} preset names an endpoint past the closed port", preset.name);
+    }
+    let defaults = config.defaults.overrides(Kind::Connection).cloned().unwrap_or_default();
+    for key in ["address", "port", "base_url"] {
+        assert!(!defaults.contains_key(key), "the default connection names its {key} past the closed port");
     }
     runtime
 }

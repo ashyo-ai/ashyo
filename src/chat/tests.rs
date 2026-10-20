@@ -511,7 +511,7 @@ fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
     };
     let error = corrupted("UPDATE turn SET parent = id");
     assert!(error.contains("a turn's parent is not valid"), "{error}");
-    let error = corrupted("UPDATE turn SET parent = randomblob(16) WHERE seq = (SELECT max(seq) FROM turn)");
+    let error = corrupted("UPDATE turn SET parent = zeroblob(16) WHERE seq = (SELECT max(seq) FROM turn)");
     assert!(error.contains("a turn's parent is not valid"), "a parent missing from the file: {error}");
     let error =
         corrupted("UPDATE turn SET first_turn = last_turn, last_turn = first_turn WHERE first_turn IS NOT NULL");

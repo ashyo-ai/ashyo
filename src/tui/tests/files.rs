@@ -19,6 +19,11 @@ fn listing(app: &mut App) -> Vec<String> {
     rows.into_iter().take_while(|row| !row.is_empty()).collect()
 }
 
+fn cwd(app: &mut App) -> PathBuf {
+    settle(app);
+    files(app).explorer.as_ref().expect("a listing").cwd().clone()
+}
+
 fn cards_in(app: &App) -> PathBuf {
     let cards = root().join("cards");
     fs::create_dir_all(cards.join("sub")).unwrap();
@@ -49,12 +54,12 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
     import_card(&mut app);
     assert_eq!(picker_box(&mut app).1[..2], ["", &format!("  {LOADING}")], "the listing waits on its worker");
     press(&mut app, &[KeyCode::Down]);
-    let heading = format!("  {}", cards.display());
     assert_eq!(
-        listing(&mut app),
-        [&heading, "  ../", "❯ gone/", "  sub/", "  Nova.JSON", "  bad.json"],
+        listing(&mut app)[1..],
+        ["  ../", "❯ gone/", "  sub/", "  Nova.JSON", "  bad.json"],
         "directories, then .json and .png in any case, the first entry below ../ highlighted"
     );
+    assert_eq!(cwd(&mut app), cards);
     assert_eq!((box_title(&mut app), footer(&mut app)), ("Import".to_owned(), IMPORT_KEYS.to_owned()));
     fs::remove_dir(cards.join("gone")).unwrap();
     press(&mut app, &[KeyCode::Enter]);
@@ -86,7 +91,7 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
     assert_eq!(listing(&mut app)[5], "❯ bad.json");
     press(&mut app, &[KeyCode::Home, KeyCode::Enter]);
     let parent = listing(&mut app);
-    assert_eq!(parent[0], format!("  {}", cards.parent().unwrap().display()), "../ opens the parent");
+    assert_eq!(cwd(&mut app), cards.parent().unwrap(), "../ opens the parent");
     assert!(parent.contains(&"❯ cards/".to_owned()), "on the directory just left: {parent:?}");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.last().and_then(content::<Library>).is_some(), "esc returns to the caller");
@@ -96,6 +101,7 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
 #[test]
 fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_open() {
     let (mut app, _events) = start();
+    unsafe { std::env::set_var("HOME", root()) };
     let cards = cards_in(&app);
     app.runtime.save_file_dialog(&DialogState { directory: Some(cards.join("sub")), hidden: false }).unwrap();
     let mark = logfile::mark();
@@ -146,8 +152,7 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     assert!(on_rows(&mut app));
     fs::remove_dir_all(&cards).unwrap();
     run_act(&mut app, "Import");
-    let home = super::super::files::home();
-    assert_eq!(listing(&mut app)[0], format!("  {}", home.display()), "home when the start cannot be listed");
+    assert_eq!(cwd(&mut app), root(), "home when the start cannot be listed");
 }
 
 #[test]
