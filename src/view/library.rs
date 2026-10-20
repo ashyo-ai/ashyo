@@ -75,6 +75,13 @@ const TEXT_ONLY: &[&str] = &["example_separator", "chat_start", "separators_as_s
 
 const CHAT_ONLY: &[&str] = &["squash_system_messages", "prompt_post_processing"];
 
+fn loaded<T>(what: &str, result: std::result::Result<Vec<T>, impl std::fmt::Display>) -> Vec<T> {
+    result.unwrap_or_else(|error| {
+        warn!("Showing no {what}: they do not load: {error}");
+        Vec::new()
+    })
+}
+
 fn shown(fields: &[Field]) -> impl Iterator<Item = LibraryField<()>> {
     let only = |key| {
         let text = TEXT_ONLY.contains(&key).then_some(Protocol::TextCompletions);
@@ -104,10 +111,7 @@ fn item_value(config: &Config, fields: &Map<String, Value>, field: &LibraryField
         (Control::TextList, "trim_strings") => text_entries(&value, ("Trim string", NEW_TRIM_STRING)),
         (Control::TextList, _) => text_entries(&value, ("Example", NEW_EXAMPLE)),
         (Control::LoreBooks | Control::RegexScripts, _) => {
-            let names: Vec<String> = serde_json::from_value(value).unwrap_or_else(|error| {
-                warn!("Showing no {}: they do not load: {error}", field.label.to_lowercase());
-                Vec::new()
-            });
+            let names: Vec<String> = loaded(&field.label.to_lowercase(), serde_json::from_value(value));
             let kind = if field.control == Control::LoreBooks { Kind::LoreBook } else { Kind::RegexScript };
             return names_value(field.control, &names, config.item_names(kind));
         }
@@ -205,10 +209,7 @@ pub fn lore_entry_fields(entry: &Value, characters: &[String]) -> Vec<LibraryFie
 }
 
 fn context_row_entries(value: &Value) -> (Value, Vec<ListEntry>) {
-    let rows: Vec<ContextRow> = load_vec(value, "rows").unwrap_or_else(|error| {
-        warn!("Showing no context rows: they do not load: {error}");
-        Vec::new()
-    });
+    let rows: Vec<ContextRow> = loaded("context rows", load_vec(value, "rows"));
     let last = rows.len().saturating_sub(1);
     let entries = (rows.iter().enumerate())
         .map(|(index, row)| {
@@ -242,10 +243,7 @@ fn lore_order(entries: &[LoreEntry], ui: &Ui) -> Vec<usize> {
 }
 
 fn lore_entries(config: &Config, book: &str, value: &Value) -> ItemValue {
-    let entries: Vec<LoreEntry> = load_vec(value, "entries").unwrap_or_else(|error| {
-        warn!("Showing no lore entries: they do not load: {error}");
-        Vec::new()
-    });
+    let entries: Vec<LoreEntry> = loaded("lore entries", load_vec(value, "entries"));
     let others: Vec<String> = (config.item_names(Kind::LoreBook).into_iter()).filter(|name| name != book).collect();
     let ui = &config.ui;
     let ordered = ui.lore_entry_sort_by == LoreEntrySortBy::BookOrder && ui.lore_entry_sort_ascending;
@@ -270,10 +268,7 @@ fn lore_entries(config: &Config, book: &str, value: &Value) -> ItemValue {
 }
 
 fn greeting_entries(value: &Value) -> (Value, Vec<ListEntry>) {
-    let greetings: Vec<Greeting> = serde_json::from_value(value.clone()).unwrap_or_else(|error| {
-        warn!("Showing no greetings: they do not load: {error}");
-        Vec::new()
-    });
+    let greetings: Vec<Greeting> = loaded("greetings", serde_json::from_value(value.clone()));
     let actions = vec![EntryAction::EditText, EntryAction::Delete];
     let title = |index: usize| format!("Greeting {}", index + 1);
     let mut entries: Vec<ListEntry> = (greetings.iter().enumerate())
@@ -288,10 +283,8 @@ fn greeting_entries(value: &Value) -> (Value, Vec<ListEntry>) {
 }
 
 fn text_entries(value: &Value, (title, new): (&str, &str)) -> (Value, Vec<ListEntry>) {
-    let texts: Vec<String> = serde_json::from_value(value.clone()).unwrap_or_else(|error| {
-        warn!("Showing no {} entries: they do not load: {error}", title.to_lowercase());
-        Vec::new()
-    });
+    let texts: Vec<String> =
+        loaded(&format!("{} entries", title.to_lowercase()), serde_json::from_value(value.clone()));
     let actions = vec![EntryAction::EditText, EntryAction::Delete];
     let title = |index: usize| format!("{title} {}", index + 1);
     let mut entries: Vec<ListEntry> = (texts.iter().enumerate())
@@ -304,9 +297,7 @@ fn text_entries(value: &Value, (title, new): (&str, &str)) -> (Value, Vec<ListEn
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryConnection {
     pub connection_provider: Option<ProviderKey>,
-    pub connection_provider_label: Option<&'static str>,
     pub connection_protocol: Option<Protocol>,
-    pub connection_protocol_label: Option<&'static str>,
     pub connection_providers: Vec<NamedOption<ProviderKey>>,
     pub connection_protocols: Vec<NamedOption<Protocol>>,
     pub groups: Vec<Group<ItemValue>>,
@@ -365,9 +356,7 @@ pub(crate) fn library_item(
             let own = own.map(|key| config.provider(key));
             Ok(LibraryItem::Connection(LibraryConnection {
                 connection_provider: key,
-                connection_provider_label: key.map(ProviderKey::label),
                 connection_protocol: protocol,
-                connection_protocol_label: protocol.map(Protocol::label),
                 connection_providers: provider_options(config),
                 connection_protocols: protocol_options(provider),
                 groups: connection::connection_fields(provider, |field| {

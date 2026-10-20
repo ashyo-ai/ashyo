@@ -357,15 +357,12 @@ fn item_sections(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Section> {
             let mut providers = vec![(Value::Null, "None".to_owned())];
             providers.extend(field::choices(&item.connection_providers));
             let provider = Field::new(target("provider"), Control::Enum, json!(item.connection_provider));
-            route.push(Row::field(
-                "Provider",
-                item.connection_provider_label.unwrap_or("None"),
-                provider.options(providers),
-            ));
-            if let Some(label) = item.connection_protocol_label {
-                let protocol = Field::new(target("protocol"), Control::Enum, json!(item.connection_protocol));
+            let label = item.connection_provider.map_or("None", |key| key.label());
+            route.push(Row::field("Provider", label, provider.options(providers)));
+            if let Some(protocol) = item.connection_protocol {
+                let edit = Field::new(target("protocol"), Control::Enum, json!(protocol));
                 let protocols = field::choices(&item.connection_protocols);
-                route.push(Row::field("Protocol", label, protocol.options(protocols)));
+                route.push(Row::field("Protocol", protocol.label(), edit.options(protocols)));
             }
             sections.push(Section::new("Route", route));
             for group in &item.groups {
