@@ -129,7 +129,7 @@ impl Adapter for Codex {
     }
 
     fn shipped(&self) -> Provider {
-        use EndpointIntent::*;
+        use EndpointIntent::{Authorize, ChatCompletions, DeviceToken, DeviceUserCode, ModelList, Revoke, Token};
         Provider {
             key: KEY,
             category: ProviderCategory::OauthSubscription,

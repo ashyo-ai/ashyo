@@ -91,7 +91,7 @@ impl Adapter for OpenaiCompatible {
     }
 
     fn shipped(&self) -> Provider {
-        use EndpointIntent::*;
+        use EndpointIntent::{ChatCompletions, ModelList, TextCompletions};
         Provider {
             key: KEY,
             category: ProviderCategory::Compatible,

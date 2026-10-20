@@ -39,7 +39,7 @@ impl Adapter for Llamacpp {
     }
 
     fn shipped(&self) -> Provider {
-        use EndpointIntent::*;
+        use EndpointIntent::{MaxContext, ModelList, TextCompletions, TokenCount};
         Provider {
             key: KEY,
             category: ProviderCategory::SelfHosted,

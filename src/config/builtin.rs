@@ -25,7 +25,7 @@ fn row(section: ContextSection) -> ContextRow {
 }
 
 pub fn context_templates() -> Vec<ContextTemplate> {
-    use ContextSection::*;
+    use ContextSection::{Character, LoreEarly, LoreLate, Persona, Scenario, SystemPrompt};
     let rows = vec![row(SystemPrompt), row(LoreEarly), row(Persona), row(Character), row(Scenario), row(LoreLate)];
     vec![ContextTemplate { name: s(DEFAULT_CONTEXT_TEMPLATE), rows, ..Default::default() }]
 }

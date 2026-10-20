@@ -65,7 +65,7 @@ impl Adapter for Koboldcpp {
     }
 
     fn shipped(&self) -> Provider {
-        use EndpointIntent::*;
+        use EndpointIntent::{Abort, CurrentModel, MaxContext, TextCompletions, TokenCount};
         Provider {
             key: KEY,
             category: ProviderCategory::SelfHosted,

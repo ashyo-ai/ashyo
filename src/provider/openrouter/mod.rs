@@ -89,7 +89,7 @@ impl Adapter for Openrouter {
     }
 
     fn shipped(&self) -> Provider {
-        use EndpointIntent::*;
+        use EndpointIntent::{ChatCompletions, ModelList, ModelProviderList};
         Provider {
             key: KEY,
             category: ProviderCategory::Subscription,

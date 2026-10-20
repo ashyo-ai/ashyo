@@ -107,7 +107,11 @@ const EXAMPLE_LORE_HEADER: &[Fact] = &[Fact::Label, Fact::Entry, Fact::Participa
 
 impl CandidateKind {
     fn entry(self) -> Entry {
-        use CandidateKind::*;
+        use CandidateKind::{
+            CharacterDescription, CharacterExampleMessages, CharacterPersonality, ChatMessage, LoreAfterExamples,
+            LoreAtDepth, LoreBeforeExamples, LoreEarly, LoreLate, LoreOutlet, Persona, PostHistoryInstructions,
+            Scenario, SysgenPrompt, SystemPrompt, UserFillerMessage,
+        };
         use Category::Injections;
         use Origin::{ContextTemplate, LoreBook};
         let (category, order, evictable, header, origin): (Category, u8, bool, &'static [Fact], Origin) = match self {
