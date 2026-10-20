@@ -2,7 +2,6 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -148,13 +147,6 @@ pub fn serve_whole<R: Into<Answer>>(
 pub struct Gate(Arc<(Mutex<bool>, Condvar)>);
 
 impl Gate {
-    pub fn pass(&self) -> bool {
-        let (open, opened) = &*self.0;
-        let open = open.lock().unwrap();
-        let (open, _) = opened.wait_timeout_while(open, Duration::from_secs(5), |open| !*open).unwrap();
-        *open
-    }
-
     pub fn wait(&self) {
         let (open, opened) = &*self.0;
         drop(opened.wait_while(open.lock().unwrap(), |open| !*open).unwrap());
@@ -171,16 +163,11 @@ pub struct Held {
     pub port: u16,
     gate: Gate,
     arrivals: Receiver<String>,
-    waited_out: Arc<AtomicBool>,
 }
 
 impl Held {
     pub fn arrived(&self) -> String {
         self.arrivals.recv_timeout(Duration::from_secs(10)).expect("a request arrives")
-    }
-
-    pub fn holding(&self) -> bool {
-        !self.waited_out.load(Ordering::SeqCst)
     }
 
     pub fn release(&self) {
@@ -194,32 +181,18 @@ impl Drop for Held {
     }
 }
 
-fn hold(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static, pass: fn(&Gate) -> bool) -> Held {
+pub fn serve_gated(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> Held {
     let gate = Gate::default();
     let (arrive, arrivals) = mpsc::channel();
     let arrive = Mutex::new(arrive);
-    let waited_out = Arc::new(AtomicBool::new(false));
-    let (held, flag) = (gate.clone(), Arc::clone(&waited_out));
+    let held = gate.clone();
     let (port, _) = serve(move |path, _| {
         let reply = answer(path);
         let _ = arrive.lock().unwrap().send(path.to_owned());
-        if !pass(&held) {
-            flag.store(true, Ordering::SeqCst);
-        }
+        held.wait();
         reply
     });
-    Held { port, gate, arrivals, waited_out }
-}
-
-pub fn serve_held(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> Held {
-    hold(answer, Gate::pass)
-}
-
-pub fn serve_gated(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> Held {
-    hold(answer, |gate| {
-        gate.wait();
-        true
-    })
+    Held { port, gate, arrivals }
 }
 
 pub struct Release(Gate);
