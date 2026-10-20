@@ -1,4 +1,4 @@
-# The test runner is `cargo nextest run`: one process per test, all in parallel, about 4 s for the suite
+# The test runner is `cargo nextest run`: one process per test, all in parallel, about 5 s for the suite
 # against 17 s under `cargo test`. Every file in tests/ is a module of the one `suite` binary, so iterate on
 # a file with `cargo nextest run -E 'test(/^runtime::/)'` or on a test with `-E 'test(<name>)'`; run the
 # whole suite once per commit.
@@ -6,3 +6,36 @@
 [profile.default]
 # A hung test is killed after three periods instead of stalling the run.
 slow-timeout = { period = "10s", terminate-after = 3 }
+# Tests spend about half their time waiting, so twice the cores keeps them busy.
+test-threads = 48
+
+# The tests that take a second or more start first, so none of them ends the run alone.
+[[profile.default.overrides]]
+priority = 100
+filter = '''
+    test(=chat_model::loading_resets_only_the_selections_whose_items_are_absent) |
+    test(=chat::database::tests::a_save_calls_for_a_scan_only_when_it_can_leave_rows_that_nothing_holds) |
+    test(=tui::tests::keys::a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list) |
+    test(=tokenizer::every_shipped_vocabulary_loads_and_encodes_its_golden) |
+    test(=chat::a_turn_holding_more_messages_than_a_turn_can_is_refused) |
+    test(=tui::tests::logs::the_log_file_tab_reads_the_newest_lines_of_ashyo_log_each_time_it_is_shown) |
+    test(=tui::tests::picker::each_request_returns_at_once_and_answers_in_its_surface) |
+    test(=runtime::tasks::tests::every_saved_change_reloads_as_the_chat_stands) |
+    test(=tui::tests::keys::the_wheel_scrolls_what_is_under_the_pointer) |
+    test(=chat::domain::tests::a_lone_greeting_replaced_while_the_branches_load_goes_at_their_end_or_close_unless_a_branch_hangs_from_it) |
+    test(=tui::tests::transcript::a_delta_wraps_into_the_rows_a_full_wrap_gives) |
+    test(=streaming::nothing_is_written_while_a_reply_streams_and_all_of_it_after) |
+    test(=provider::codex_sends_its_golden_with_its_login_in_the_headers) |
+    test(=provider::codex_counts_its_slugs_by_the_shared_fragments_vocabulary) |
+    test(=streaming::changes_during_a_continue_are_written_once_it_ends) |
+    test(=provider::codex_usage_calibrates_the_envelope_and_drops_reasoning) |
+    test(=transport::a_request_cancelled_while_connecting_sends_nothing_once_connected) |
+    test(=tokenizer::the_cache_keeps_both_outcomes) |
+    test(=chat::domain::tests::a_path_first_load_joins_links_climbing_through_the_same_turns_as_memory_does) |
+    test(=chat::text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_each_time_it_doubles) |
+    test(=settings::a_rename_follows_every_reference_to_the_preset) |
+    test(=settings::a_delete_resolves_every_reference_to_the_preset) |
+    test(=transport::a_stalled_stream_is_abandoned_and_closed_at_the_read_timeout_marking_the_endpoint_and_logging_once) |
+    test(=transport::a_silent_server_times_the_call_out) |
+    test(=context_records::gc_crash_uninterpretable_record_aborts_blob_gc)
+'''
