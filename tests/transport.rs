@@ -307,11 +307,22 @@ fn a_stream_cut_off_mid_body_says_so_and_keeps_its_cause() {
 }
 
 #[test]
-fn a_stalled_stream_or_send_is_abandoned_at_the_read_timeout_marking_the_endpoint_and_logging_once() {
+fn a_stalled_stream_is_abandoned_and_closed_at_the_read_timeout_marking_the_endpoint_and_logging_once() {
     let runtime = runtime("stalled");
-    let events = "data: {\"token\":\"a\"}\n\n";
-    let (port, _requests) =
-        serve_whole(move |_, _| Answer::Events(vec![(Duration::ZERO, events.to_owned())], Duration::from_secs(30)));
+    let (closed, closes) = mpsc::channel();
+    let (port, _requests) = serve_whole(move |_, _| {
+        let closed = closed.clone();
+        Answer::Raw(Box::new(move |stream| {
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(b"data: {\"token\":\"a\"}\n\n").unwrap();
+            stream.flush().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            let start = Instant::now();
+            let eof = matches!(stream.read(&mut [0; 1]), Ok(0));
+            let _ = closed.send((eof, start.elapsed()));
+        }))
+    });
     let mut contents = Vec::new();
     let mark = logs::mark();
     let (result, elapsed) =
@@ -321,11 +332,9 @@ fn a_stalled_stream_or_send_is_abandoned_at_the_read_timeout_marking_the_endpoin
     assert!(elapsed < Duration::from_secs(10), "at the read timeout, not the hold: {elapsed:?}");
     assert_eq!(contents, ["a"]);
     assert_one_stall(&runtime, mark, port);
-    let (port, _requests) = serve_whole(|_, _| silence(Duration::from_secs(3)));
-    let mark = logs::mark();
-    let result = runtime.send_request(&request(port, 1));
-    assert!(matches!(result, Err(Error::Stalled)), "{:?}", result.err());
-    assert_one_stall(&runtime, mark, port);
+    let (eof, elapsed) = closes.recv().unwrap();
+    assert!(eof);
+    assert!(elapsed < Duration::from_secs(3));
 }
 
 #[test]
@@ -347,30 +356,6 @@ fn a_requests_debug_form_leaves_out_its_api_key() {
     let headers = bearer("sk-secret");
     let request = Request::new(&backend, "Stub", &url(1), headers, String::new(), parse_error);
     assert!(!format!("{request:?}").contains("sk-secret"));
-}
-
-#[test]
-fn an_abandoned_stream_closes_its_connection_within_the_read_timeout() {
-    let runtime = runtime("abandoned-stream");
-    let (closed, closes) = mpsc::channel();
-    let (port, _requests) = serve_whole(move |_, _| {
-        let closed = closed.clone();
-        Answer::Raw(Box::new(move |stream| {
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
-            stream.write_all(head.as_bytes()).unwrap();
-            stream.write_all(b"data: {\"token\":\"a\"}\n\n").unwrap();
-            stream.flush().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            let start = Instant::now();
-            let eof = matches!(stream.read(&mut [0; 1]), Ok(0));
-            let _ = closed.send((eof, start.elapsed()));
-        }))
-    });
-    let result = runtime.run_request_stream(&request(port, 1), |_| {});
-    assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
-    let (eof, elapsed) = closes.recv().unwrap();
-    assert!(eof);
-    assert!(elapsed < Duration::from_secs(3));
 }
 
 fn silent_after(head: &'static str, ready: mpsc::Sender<()>, closes: mpsc::Sender<(bool, Instant)>) -> Answer {

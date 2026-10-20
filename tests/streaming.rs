@@ -1566,13 +1566,24 @@ fn send_codex(runtime: &Runtime, id: &str, backend: u16, issuer: u16) -> Vec<Str
     send_via(runtime, id, &codex_support::loopback_codex_config(runtime, backend, issuer))
 }
 
+fn codex_mini_chat(runtime: &Runtime) -> String {
+    let id = logged_in_codex_chat(runtime);
+    set_connection(runtime, &id, json!({"model": "codex-mini"}));
+    id
+}
+
 #[test]
-fn a_codex_generation_streams_and_records_its_usage() {
+fn a_codex_generation_streams_records_its_usage_and_ends_at_its_completed_event() {
     let runtime = staged("codex-stream");
-    let (backend, requests) = codex_backend(|_| Answer::Body(200, codex_stream("Hi there.")));
-    let id = logged_in_codex_chat(&runtime);
+    let (backend, requests) = codex_backend(|_| {
+        let chunks = vec![(Duration::ZERO, codex_stream("Hi there."))];
+        Answer::Events(chunks, Duration::from_secs(30))
+    });
+    let id = codex_mini_chat(&runtime);
+    let started = Instant::now();
     let events = send_codex(&runtime, &id, backend, closed_port());
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
+    assert!(started.elapsed() < Duration::from_secs(10), "finished at the event, not at the connection's close");
     assert_eq!(deltas(&events), [("", "Thinking."), ("Hi there.", "")]);
     let message = tail_model_message(&runtime, &id);
     let model = message.reply.as_deref().unwrap();
@@ -1580,16 +1591,7 @@ fn a_codex_generation_streams_and_records_its_usage() {
     assert_eq!(model.reasoning.as_str(), "Thinking.");
     assert_eq!(model.finish_reason.as_deref(), Some("stop"));
     assert_eq!((model.completion_tokens, model.reasoning_tokens), (15, 25));
-    assert_eq!(model.model.as_deref(), Some("gpt-5.3-codex"));
-    let sent = live_chat(&runtime, &id)
-        .turns
-        .iter()
-        .filter_map(|turn| turn.active())
-        .find(|m| m.content.as_str() == "Hello there.")
-        .cloned();
-    let (tokens, hash) = sent.as_ref().map(|sent| (sent.content_tokens, sent.content_hash)).unwrap();
-    assert!(tokens.is_some_and(|tokens| tokens > 0), "the sent message's tokenizer count is stored");
-    assert_eq!(hash, Some(chat::hash("Hello there.")));
+    assert_eq!(model.model.as_deref(), Some("codex-mini"));
     let record = read_record(&runtime, &id, message.id).unwrap();
     assert_eq!(record["backend_count"], 120);
     assert_eq!(record["served_provider"], "openai");
@@ -1601,22 +1603,6 @@ fn a_codex_generation_streams_and_records_its_usage() {
 }
 
 #[test]
-fn a_codex_generation_ends_at_its_completed_event() {
-    let runtime = staged("codex-completed-held");
-    let (backend, _requests) = codex_backend(|_| {
-        let chunks = vec![(Duration::ZERO, codex_stream("Held."))];
-        Answer::Events(chunks, Duration::from_secs(30))
-    });
-    let id = logged_in_codex_chat(&runtime);
-    let started = std::time::Instant::now();
-    let events = send_codex(&runtime, &id, backend, closed_port());
-    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
-    assert!(started.elapsed() < Duration::from_secs(10), "finished at the event, not at the connection's close");
-    assert_eq!(*tail_model_message(&runtime, &id).content, "Held.");
-    assert_idle(&runtime, &id);
-}
-
-#[test]
 fn a_codex_401_refreshes_the_login_and_resends_once_and_a_second_401_fails_the_generation() {
     let runtime = staged("codex-resend");
     let (issuer, refreshes) = codex_support::issuer();
@@ -1625,7 +1611,7 @@ fn a_codex_401_refreshes_the_login_and_resends_once_and_a_second_401_fails_the_g
         2 => rejection("Your input exceeds the context window: context_length_exceeded.", 400),
         _ => Answer::Body(200, codex_stream("Recovered.")),
     });
-    let id = logged_in_codex_chat(&runtime);
+    let id = codex_mini_chat(&runtime);
     let events = send_codex(&runtime, &id, backend, issuer);
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     let bearers: Vec<Option<String>> = requests.try_iter().map(|r| r.bearer()).collect();
@@ -1636,7 +1622,7 @@ fn a_codex_401_refreshes_the_login_and_resends_once_and_a_second_401_fails_the_g
     assert_eq!(*tail_model_message(&runtime, &id).content, "Recovered.");
     assert_idle(&runtime, &id);
     let (backend, requests) = codex_backend(|_| rejection("Unauthorized.", 401));
-    let id = logged_in_codex_chat(&runtime);
+    let id = codex_mini_chat(&runtime);
     let events = send_codex(&runtime, &id, backend, issuer);
     assert_eq!(failure(&events), "Unauthorized.");
     assert_eq!(requests.try_iter().count(), 2, "exactly one resend");

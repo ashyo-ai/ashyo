@@ -1348,7 +1348,7 @@ fn codex_sends_its_golden_with_its_login_in_the_headers() {
 #[test]
 fn codex_places_its_two_samplers_and_sends_no_other() {
     let runtime = staged("codex-samplers");
-    let id = codex_chat(&runtime, Some("Be brief."), json!({}));
+    let id = codex_chat(&runtime, Some("Be brief."), json!({"model": "codex-mini"}));
     add_user_turn(&runtime, &id, "Hello there.");
     let patch = settings_patch!(sampler_overrides: map(json!({
         "reasoning_effort": "high",
@@ -1439,7 +1439,7 @@ fn codex_reads_its_errors_and_replans_only_an_overflow() {
     assert_eq!(read(json!({"message": "Not found."})), "Not found.");
     assert_eq!(read(json!({"detail": "x"})), r#"{"detail":"x"}"#);
     let runtime = staged("codex-overflow");
-    let id = codex_chat(&runtime, None, json!({}));
+    let id = codex_chat(&runtime, None, json!({"model": "codex-mini"}));
     add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
     let connection = codex_connection(&runtime, &id, closed_port(), closed_port());
