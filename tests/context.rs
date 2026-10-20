@@ -5,13 +5,12 @@ use std::sync::Arc;
 use ashyo::chat::{self, Chat};
 use ashyo::config::{Config, InstructTemplate, Kind, Protocol, ProviderKey};
 use ashyo::context::{
-    Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Estimator, Eviction,
-    EvictionPolicy, EvictionRun, EvictionStrategy, Item, Method, Numbers, Origin, Overhead, Overview, OverviewKey,
-    ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RejectionKind, Replan, RequestType, Snapshot, Trigger,
-    Unit, build_prompt_budget, build_prompt_overview, collect_context_item_groups, effective_context_size,
-    ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget,
-    measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
-    update_chat_connection_context_size,
+    Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Estimator, Eviction, EvictionRun,
+    EvictionStrategy, Item, Method, Numbers, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey,
+    Provenance, ProviderCounts, Ratio, RejectionKind, Replan, RequestType, Snapshot, Trigger, build_prompt_budget,
+    build_prompt_overview, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
+    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight,
+    measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Placement, Role};
 use ashyo::provider::koboldcpp;
@@ -378,16 +377,16 @@ fn token_weight_prices_each_byte_by_its_class() {
     assert_eq!(estimate_token_weight(negative).value, Some(-1));
 }
 
-fn measure_prompt_partition(snapshot: &Snapshot) -> ashyo::context::TokenWeight {
+fn measure_prompt_partition(snapshot: &Snapshot) -> i64 {
     let inputs = &snapshot.inputs;
     let instruct = inputs.instruct.as_ref().unwrap();
     let selected = snapshot.plan.selected_items();
     let items: Vec<&Candidate> = selected.iter().filter(|item| !item.is_context_row()).collect();
-    let row_weight = (0..selected.len())
+    let row_weight: i64 = (0..selected.len())
         .filter(|&index| selected[index].is_context_row())
         .map(|index| measure_context_row_item_weight(inputs, &selected, index))
         .sum();
-    let item_weight = items.iter().map(|item| measure_token_weight(&instruct.render_message(inputs, item))).sum();
+    let item_weight: i64 = items.iter().map(|item| measure_token_weight(&instruct.render_message(inputs, item))).sum();
     let story_string = instruct.render_story_string(inputs, &selected);
     let messages = instruct.render_messages(inputs, &items, false);
     let prefix = instruct.render_generation_prefix(inputs, Role::Assistant);
@@ -643,10 +642,7 @@ fn the_provider_count_measures_the_prompt() {
     let provider = prompt_count(1234);
     let estimator = estimator(&provider);
     estimator.measure_prompt_snapshot(&mut snapshot);
-    assert_eq!(
-        snapshot.measured_count,
-        Some(Estimate { unit: Unit::Tokens, value: Some(1234), method: Method::TokenCount })
-    );
+    assert_eq!(snapshot.measured_count, Some(Estimate { value: Some(1234), method: Method::TokenCount }));
 }
 
 #[test]
@@ -738,10 +734,12 @@ fn the_sample_ring_keeps_the_newest_samples() {
     for i in 1..=40 {
         calibration.record_envelope_sample("m", "p", i, 10 + 5 * i);
     }
-    let envelope = calibration.envelope("m", "p").unwrap();
-    assert_eq!(envelope.samples.len(), 32);
-    assert_eq!(envelope.samples[0].messages, 40);
-    let fit = envelope.fit.unwrap();
+    let mut newest = Calibration::default();
+    for i in 9..=40 {
+        newest.record_envelope_sample("m", "p", i, 10 + 5 * i);
+    }
+    assert_eq!(calibration, newest);
+    let fit = calibration.select_envelope_fit("m", &[], 40).unwrap();
     assert_eq!(fit.envelope, Ratio::from(5));
     assert_eq!(fit.fixed, Ratio::from(10));
 }
@@ -779,8 +777,9 @@ fn a_reported_count_samples_the_overhead_beyond_the_tokenized_items() {
     snapshot.served_provider = Some("Alpha".to_owned());
     snapshot.served_model = Some(LLAMA.to_owned());
     calibration.record_prompt_envelope_sample(&snapshot);
-    let envelope = calibration.envelope(LLAMA, "Alpha").unwrap();
-    assert_eq!(envelope.samples, [ashyo::context::Sample { messages: 2, overhead: 18 }]);
+    let mut sampled = Calibration::default();
+    sampled.record_envelope_sample(LLAMA, "Alpha", 2, 18);
+    assert_eq!(calibration, sampled);
     assert_eq!(calibration.select_prompt_envelope_fit(&snapshot, &[]), None);
     calibration.record_envelope_sample(LLAMA, "Alpha", 4, 26);
     let fit = calibration.select_prompt_envelope_fit(&snapshot, &[]).unwrap();
@@ -800,7 +799,7 @@ fn a_mismatched_served_model_is_not_sampled() {
     assert_eq!(calibration, Calibration::default());
     snapshot.served_model = None;
     calibration.record_prompt_envelope_sample(&snapshot);
-    assert!(calibration.envelope(LLAMA, "Alpha").is_some());
+    assert_ne!(calibration, Calibration::default());
 }
 
 #[test]
@@ -1304,8 +1303,8 @@ fn budget_run(
     estimate_sum: i64,
     strategy: EvictionStrategy,
 ) -> EvictionRun {
-    let (kind, policy) = (RejectionKind::EvictedRange, EvictionPolicy::Budget);
-    EvictionRun { kind, first_source_id, last_source_id, count, estimate_sum, policy, strategy, entries: Vec::new() }
+    let kind = RejectionKind::EvictedRange;
+    EvictionRun { kind, first_source_id, last_source_id, count, estimate_sum, strategy, entries: Vec::new() }
 }
 
 #[test]

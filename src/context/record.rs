@@ -271,7 +271,7 @@ mod tests {
     use super::*;
     use crate::chat::{Message, SettingsPatch, Store, Turn};
     use crate::config::Config;
-    use crate::context::{EvictionPolicy, EvictionStrategy, LoreRolls, Method, TimedEffect, Transcript};
+    use crate::context::{EvictionStrategy, LoreRolls, Method, TimedEffect, Transcript};
     use crate::prompt::Macros;
 
     #[test]
@@ -293,7 +293,7 @@ mod tests {
         let rolls = LoreRolls::default();
         let mut snapshot =
             Snapshot::frame(framed, &config, inputs, budget, (RequestType::Completion, None), rolls, None).unwrap().0;
-        snapshot.plan.rejected = vec![EvictionRun::new(&[], EvictionPolicy::Budget, EvictionStrategy::Priority)];
+        snapshot.plan.rejected = vec![EvictionRun::new(&[], EvictionStrategy::Priority)];
         snapshot.measured_count = Some(Estimate::measured(42, Method::TokenCount));
         let message = Message::model(&chat, &config);
         let id = message.id;

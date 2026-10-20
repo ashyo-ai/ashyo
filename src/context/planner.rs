@@ -10,9 +10,9 @@ use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, OutletFeed, Role};
 use crate::rules::Rules;
 
 use super::{
-    Budget, Collector, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, LoreRolls, Method, Overhead,
-    ParityDeltas, RejectionKind, Replan, RequestType, SkippedEntry, Snapshot, Transcript, estimate_token_weight,
-    freeze_context_budget, measure_token_weight, read_timed_effects,
+    Budget, Collector, Estimator, EvictionRun, EvictionStrategy, LoreRolls, Method, Overhead, ParityDeltas, Replan,
+    RequestType, SkippedEntry, Snapshot, Transcript, estimate_token_weight, freeze_context_budget,
+    measure_token_weight, read_timed_effects,
 };
 
 pub const MAX_PREFLIGHT_PASSES: usize = 8;
@@ -88,10 +88,6 @@ fn record_lost_outlets(snapshot: &mut Snapshot) {
     snapshot.lore.skipped.extend(lost);
 }
 
-fn estimate_of(snapshot: &Snapshot, position: usize) -> i64 {
-    snapshot.plan.candidates[position].estimate.value.unwrap_or(0)
-}
-
 fn extend_context_eviction(candidates: &[Candidate], droppable: &[usize], drop_count: usize, over: i64) -> usize {
     let mut shed = 0;
     let mut index = drop_count;
@@ -115,6 +111,13 @@ fn check_context_plan_fits(snapshot: &Snapshot, budget: &Budget) -> Result<()> {
 }
 
 impl Estimator<'_> {
+    fn estimate_positions(&self, snapshot: &mut Snapshot, positions: Range<usize>) {
+        for position in positions {
+            snapshot.plan.candidates[position].estimate =
+                self.estimate_item(&snapshot.inputs, &snapshot.plan.candidates, position);
+        }
+    }
+
     fn refresh_context_row_estimates(&self, snapshot: &mut Snapshot) {
         if snapshot.inputs.rows.is_empty() {
             return;
@@ -159,20 +162,14 @@ impl Estimator<'_> {
         let revealed: Vec<Candidate> = (first..window.first).map(|index| transcript.candidate(index)).collect();
         let count = revealed.len();
         snapshot.plan.candidates.splice(at..at, revealed);
-        for position in at..at + count {
-            snapshot.plan.candidates[position].estimate =
-                self.estimate_item(&snapshot.inputs, &snapshot.plan.candidates, position);
-        }
+        self.estimate_positions(snapshot, at..at + count);
         window.first = first;
         snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
     }
 
     fn open_transcript(&self, snapshot: &mut Snapshot, transcript: &Transcript, prompt: Option<Candidate>) -> Window {
         let fixed = snapshot.plan.candidates.len();
-        for position in 0..fixed {
-            snapshot.plan.candidates[position].estimate =
-                self.estimate_item(&snapshot.inputs, &snapshot.plan.candidates, position);
-        }
+        self.estimate_positions(snapshot, 0..fixed);
         let count = transcript.len();
         let continued = match snapshot.request_type {
             RequestType::CompletionContinue => transcript.last_with_role(crate::chat::Role::Assistant),
@@ -182,16 +179,14 @@ impl Estimator<'_> {
         let mut window = Window { fixed, first: count.max(1), pinned };
         if count > 0 {
             snapshot.plan.candidates.push(transcript.candidate(0));
-            snapshot.plan.candidates[fixed].estimate =
-                self.estimate_item(&snapshot.inputs, &snapshot.plan.candidates, fixed);
+            self.estimate_positions(snapshot, fixed..fixed + 1);
         }
         let newest = pinned.into_iter().flatten().chain([count.saturating_sub(1)]).min().unwrap_or(0);
         self.reveal_transcript(snapshot, transcript, &mut window, if snapshot.budget.is_some() { newest } else { 1 });
         if let Some(prompt) = prompt {
-            let candidates = &mut snapshot.plan.candidates;
-            candidates.push(prompt);
-            let at = candidates.len() - 1;
-            candidates[at].estimate = self.estimate_item(&snapshot.inputs, candidates, at);
+            let at = snapshot.plan.candidates.len();
+            snapshot.plan.candidates.push(prompt);
+            self.estimate_positions(snapshot, at..at + 1);
         }
         snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
         window
@@ -212,7 +207,7 @@ impl Estimator<'_> {
                 self.reveal_transcript(snapshot, transcript, window, (index + 1).saturating_sub(span));
             }
             let position = window.position(index).expect("the walk revealed the message");
-            let estimate = estimate_of(snapshot, position);
+            let estimate = snapshot.plan.candidates[position].estimate.value.unwrap_or(0);
             if kept + estimate > room {
                 return Some(index);
             }
@@ -378,14 +373,11 @@ impl Estimator<'_> {
         let source_id = |index: usize| Some(transcript.message(index).id.to_string());
         let estimates = run.clone().map(|index| self.estimate_evicted(inputs, transcript.message(index), envelopes));
         EvictionRun {
-            kind: RejectionKind::EvictedRange,
             first_source_id: source_id(run.start),
             last_source_id: source_id(run.end - 1),
             count: run.len(),
             estimate_sum: estimates.sum(),
-            policy: EvictionPolicy::Budget,
-            strategy: EvictionStrategy::OldestFirst,
-            entries: Vec::new(),
+            ..EvictionRun::new(&[], EvictionStrategy::OldestFirst)
         }
     }
 
@@ -396,15 +388,13 @@ impl Estimator<'_> {
         window: &Window,
         evicted: &[usize],
     ) {
-        let candidates = &snapshot.plan.candidates;
-        let examples: Vec<&Candidate> = (evicted.iter().map(|&index| &candidates[index]))
-            .filter(|item| item.kind == CandidateKind::CharacterExampleMessages)
-            .collect();
-        let lore: Vec<&Candidate> =
-            (evicted.iter().map(|&index| &candidates[index])).filter(|item| item.kind.is_lore()).collect();
+        let items = evicted.iter().map(|&index| &snapshot.plan.candidates[index]);
+        let examples: Vec<&Candidate> =
+            items.clone().filter(|item| item.kind == CandidateKind::CharacterExampleMessages).collect();
+        let lore: Vec<&Candidate> = items.filter(|item| item.kind.is_lore()).collect();
         let mut rejected = Vec::new();
         if !examples.is_empty() {
-            rejected.push(EvictionRun::new(&examples, EvictionPolicy::Budget, EvictionStrategy::Priority));
+            rejected.push(EvictionRun::new(&examples, EvictionStrategy::Priority));
         }
         let mut envelopes = Envelopes::new();
         if let Some(last) = evicted.iter().filter_map(|&position| window.index(position)).max() {

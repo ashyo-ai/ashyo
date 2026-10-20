@@ -1,19 +1,9 @@
-use std::iter::Sum;
-use std::ops::{Add, Sub};
-
 use serde::{Deserialize, Serialize};
 use strum::IntoStaticStr;
 
 pub const CHAT_MESSAGE_OVERHEAD_TOKENS: i64 = 4;
 
 const WEIGHT_DENOMINATOR: i64 = 84;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Unit {
-    #[default]
-    Tokens,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -36,99 +26,37 @@ crate::labels!(Method);
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Estimate {
-    pub unit: Unit,
     pub value: Option<i64>,
     pub method: Method,
 }
 
 impl Estimate {
     pub fn estimated(tokens: i64, method: Method) -> Estimate {
-        Estimate { unit: Unit::Tokens, value: Some(tokens), method }
+        Estimate { value: Some(tokens), method }
     }
 
     pub fn measured(tokens: i64, method: Method) -> Estimate {
-        Estimate { unit: Unit::Tokens, value: Some(tokens), method }
+        Estimate { value: Some(tokens), method }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub struct TokenWeight(i64);
-
-impl TokenWeight {
-    pub fn ceil(self) -> i64 {
-        -(-self.0).div_euclid(WEIGHT_DENOMINATOR)
-    }
-}
-
-impl Add for TokenWeight {
-    type Output = TokenWeight;
-
-    fn add(self, other: TokenWeight) -> TokenWeight {
-        TokenWeight(self.0 + other.0)
-    }
-}
-
-impl Sub for TokenWeight {
-    type Output = TokenWeight;
-
-    fn sub(self, other: TokenWeight) -> TokenWeight {
-        TokenWeight(self.0 - other.0)
-    }
-}
-
-impl Sum for TokenWeight {
-    fn sum<I: Iterator<Item = TokenWeight>>(weights: I) -> TokenWeight {
-        weights.fold(TokenWeight::default(), Add::add)
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ByteClass {
-    Letter,
-    Digit,
-    Symbol,
-    TwoByte,
-    ThreeByte,
-    FourByte,
-}
-
-impl ByteClass {
-    fn rate(self) -> i64 {
-        match self {
-            ByteClass::Letter => 21,
-            ByteClass::Digit => 56,
-            ByteClass::Symbol => 42,
-            ByteClass::TwoByte => 14,
-            ByteClass::ThreeByte => 24,
-            ByteClass::FourByte => 42,
-        }
-    }
-}
-
-fn classify_character_bytes(character: char) -> (ByteClass, i64) {
+fn weight(character: char) -> i64 {
     match u32::from(character) {
-        65536.. => (ByteClass::FourByte, 4),
-        2048.. => (ByteClass::ThreeByte, 3),
-        128.. => (ByteClass::TwoByte, 2),
-        _ if character == ' ' || character.is_ascii_alphabetic() => (ByteClass::Letter, 1),
-        _ if character.is_ascii_digit() => (ByteClass::Digit, 1),
-        _ => (ByteClass::Symbol, 1),
+        65536.. => 4 * 42,
+        2048.. => 3 * 24,
+        128.. => 2 * 14,
+        _ if character == ' ' || character.is_ascii_alphabetic() => 21,
+        _ if character.is_ascii_digit() => 56,
+        _ => 42,
     }
 }
 
-pub fn measure_token_weight(text: &str) -> TokenWeight {
-    TokenWeight(
-        text.chars()
-            .map(|character| {
-                let (class, bytes) = classify_character_bytes(character);
-                bytes * class.rate()
-            })
-            .sum(),
-    )
+pub fn measure_token_weight(text: &str) -> i64 {
+    text.chars().map(weight).sum()
 }
 
-pub fn estimate_token_weight(weight: TokenWeight) -> Estimate {
-    Estimate::estimated(weight.ceil(), Method::ByteClasses)
+pub fn estimate_token_weight(weight: i64) -> Estimate {
+    Estimate::estimated(-(-weight).div_euclid(WEIGHT_DENOMINATOR), Method::ByteClasses)
 }
 
 pub fn sum_context_estimates(estimates: &[Estimate]) -> i64 {

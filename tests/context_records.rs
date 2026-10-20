@@ -4,10 +4,10 @@ use ashyo::chat::{Chat, Records, Store, Turn};
 use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, Category, Collector, Estimate, EvictionPolicy, EvictionStrategy, Itemization, ItemizationStatus,
-    ItemizedPrompt, LoreBudget, LoreRolls, Method, OverviewKey, ParityDeltas, Provenance, ProviderCounts,
-    RejectionKind, RequestType, SkipReason, Snapshot, Trigger, Unit, estimate_token_weight, freeze_context_budget,
-    hash_context_content, measure_token_weight, read_message_itemization,
+    Budget, Category, Collector, Estimate, EvictionStrategy, Itemization, ItemizationStatus, ItemizedPrompt,
+    LoreBudget, LoreRolls, Method, OverviewKey, ParityDeltas, Provenance, ProviderCounts, RejectionKind, RequestType,
+    SkipReason, Snapshot, Trigger, estimate_token_weight, freeze_context_budget, hash_context_content,
+    measure_token_weight, read_message_itemization,
 };
 use ashyo::prompt::{CandidateKind, Inputs, Placement, Role};
 use ashyo::provider::koboldcpp;
@@ -316,7 +316,6 @@ fn generate_with_evictions(name: &str) -> (Store, Chat, Uuid, Snapshot) {
 fn record_writes_the_budget_and_evictions() {
     let (store, chat, id, snapshot) = generate_with_evictions("record-budget");
     let run = snapshot.plan.rejected[0].clone();
-    assert_eq!(run.policy, EvictionPolicy::Budget);
     assert_eq!(run.strategy, EvictionStrategy::OldestFirst);
     let record = read_record(&store, id);
     let budget = snapshot.budget.unwrap();
@@ -337,7 +336,6 @@ fn record_writes_the_budget_and_evictions() {
             "last_source_id": run.last_source_id,
             "count": run.count,
             "estimate_sum": run.estimate_sum,
-            "policy": "budget",
             "strategy": "oldest_first",
         }])
         .to_string()
@@ -684,7 +682,6 @@ fn itemization_reads_the_record_back_after_a_settings_change() {
     assert_eq!(prompt_2.items.len(), 4);
     for item in &prompt_2.items {
         let estimate = item.candidate.estimate;
-        assert_eq!(estimate.unit, Unit::Tokens);
         assert!(estimate.value.unwrap() > 0);
         assert_eq!(estimate.method, Method::ByteClasses);
     }
@@ -958,25 +955,17 @@ fn the_measured_count_round_trips_through_the_record() {
     let count = recorded(&store, &chat, message).snapshot.measured_count.unwrap();
     assert_eq!(count, Estimate::measured(4321, Method::TokenCount));
     assert_eq!(count.method.label(), "Backend token count");
-    assert_eq!(count.unit, Unit::Tokens);
-    assert_eq!(
-        read_record(&store, message)["count"].to_string(),
-        r#"{"unit":"tokens","value":4321,"method":"token_count"}"#
-    );
+    assert_eq!(read_record(&store, message)["count"].to_string(), r#"{"value":4321,"method":"token_count"}"#);
 }
 
 #[test]
-fn an_item_log_entry_writes_its_estimate_with_its_unit() {
+fn an_item_log_entry_writes_its_estimate_value_and_method() {
     let (store, config, mut chat) = storyteller("record-estimate-unit");
     let message = exchange(&store, &config, &mut chat, "Hello there.", "Well met, traveler.");
     let estimates = record_item_field(&store, &read_record(&store, message), "estimate");
     assert_eq!(estimates.len(), 2);
     for estimate in &estimates {
-        assert_eq!(estimate.as_object().unwrap().keys().collect::<Vec<_>>(), ["unit", "value", "method"]);
-        assert_eq!(estimate["unit"], "tokens");
-    }
-    for item in &itemized(&store, &chat, message).items {
-        assert_eq!(item.candidate.estimate.unit, Unit::Tokens);
+        assert_eq!(estimate.as_object().unwrap().keys().collect::<Vec<_>>(), ["value", "method"]);
     }
 }
 
@@ -1031,7 +1020,6 @@ fn a_priority_eviction_round_trips_through_the_record() {
             "last_source_id": run.last_source_id,
             "count": 1,
             "estimate_sum": run.estimate_sum,
-            "policy": "budget",
             "strategy": "priority",
         }])
         .to_string()
@@ -1039,7 +1027,7 @@ fn a_priority_eviction_round_trips_through_the_record() {
     assert!(text.contains(r#""strategy":"priority""#));
     let rejected = recorded(&store, &chat, message).snapshot.plan.rejected;
     assert_eq!(rejected.len(), 1);
-    assert_eq!((rejected[0].policy, rejected[0].strategy), (EvictionPolicy::Budget, EvictionStrategy::Priority));
+    assert_eq!(rejected[0].strategy, EvictionStrategy::Priority);
     assert_eq!(rejected[0].strategy.label(), "Evicted by priority to fit the context budget.");
 }
 

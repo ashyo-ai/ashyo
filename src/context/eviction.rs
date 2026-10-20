@@ -17,13 +17,6 @@ pub enum RejectionKind {
 
 crate::labels!(RejectionKind, EvictionStrategy);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EvictionPolicy {
-    #[default]
-    Budget,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum EvictionStrategy {
@@ -47,14 +40,13 @@ pub struct EvictionRun {
     pub last_source_id: Option<String>,
     pub count: usize,
     pub estimate_sum: i64,
-    pub policy: EvictionPolicy,
     pub strategy: EvictionStrategy,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<EvictedEntry>,
 }
 
 impl EvictionRun {
-    pub fn new(items: &[&Candidate], policy: EvictionPolicy, strategy: EvictionStrategy) -> EvictionRun {
+    pub fn new(items: &[&Candidate], strategy: EvictionStrategy) -> EvictionRun {
         let estimates: Vec<Estimate> = items.iter().map(|item| item.estimate).collect();
         EvictionRun {
             kind: RejectionKind::EvictedRange,
@@ -62,7 +54,6 @@ impl EvictionRun {
             last_source_id: items.last().and_then(|item| item.source_id.clone()),
             count: items.len(),
             estimate_sum: sum_context_estimates(&estimates),
-            policy,
             strategy,
             entries: Vec::new(),
         }
@@ -75,10 +66,6 @@ impl EvictionRun {
                 estimate: item.estimate.value.unwrap_or(0),
             })
             .collect();
-        EvictionRun {
-            kind: RejectionKind::EvictedLore,
-            entries,
-            ..EvictionRun::new(items, EvictionPolicy::Budget, EvictionStrategy::Priority)
-        }
+        EvictionRun { kind: RejectionKind::EvictedLore, entries, ..EvictionRun::new(items, EvictionStrategy::Priority) }
     }
 }

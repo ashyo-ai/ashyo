@@ -159,10 +159,6 @@ pub struct Calibration {
 }
 
 impl Calibration {
-    pub fn envelope(&self, model: &str, provider: &str) -> Option<&Envelope> {
-        self.envelopes.get(&(model.to_owned(), provider.to_owned()))
-    }
-
     pub fn record_envelope_sample(&mut self, model: &str, provider: &str, messages: i64, overhead: i64) {
         let envelope = self
             .envelopes

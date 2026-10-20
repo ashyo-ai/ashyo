@@ -6,7 +6,7 @@ use crate::tokenizer::{Vocabularies, Vocabulary};
 use log::warn;
 
 use super::{
-    CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, Snapshot, TokenWeight, collect_context_item_groups,
+    CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, Snapshot, collect_context_item_groups,
     estimate_token_weight, measure_token_weight, sum_context_estimates,
 };
 
@@ -92,8 +92,8 @@ pub struct OverviewChild {
     pub total: i64,
 }
 
-pub fn measure_context_row_item_weight(inputs: &Inputs, items: &[Candidate], index: usize) -> TokenWeight {
-    inputs.render_context_row_item(items, index).map_or_else(TokenWeight::default, |text| measure_token_weight(&text))
+pub fn measure_context_row_item_weight(inputs: &Inputs, items: &[Candidate], index: usize) -> i64 {
+    inputs.render_context_row_item(items, index).map_or(0, |text| measure_token_weight(&text))
 }
 
 fn render_item(inputs: &Inputs, items: &[Candidate], index: usize) -> Option<String> {
@@ -154,7 +154,7 @@ impl Estimator<'_> {
             self.store_content_count(inputs, &items[index], content);
             return Estimate::measured(content + label, Method::Tokenizer);
         }
-        let weight = |text: Option<&str>| text.map_or_else(TokenWeight::default, measure_token_weight);
+        let weight = |text: Option<&str>| text.map_or(0, measure_token_weight);
         estimate_token_weight(weight(text.as_deref()) + weight(label.as_deref()))
     }
 
@@ -173,9 +173,9 @@ impl Estimator<'_> {
         let items: Vec<&Candidate> = selected.iter().filter(|item| !item.is_context_row()).collect();
         let story_string = instruct.render_story_string(inputs, &selected);
         let messages = instruct.render_messages(inputs, &items, speaker.is_none());
-        let item_weight: TokenWeight =
+        let item_weight: i64 =
             items.iter().map(|item| measure_token_weight(&instruct.render_message(inputs, item))).sum();
-        let row_weight: TokenWeight = (0..selected.len())
+        let row_weight: i64 = (0..selected.len())
             .filter(|&index| selected[index].is_context_row())
             .map(|index| measure_context_row_item_weight(inputs, &selected, index))
             .sum();
