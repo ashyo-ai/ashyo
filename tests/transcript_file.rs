@@ -14,6 +14,10 @@ fn at(second: &str) -> Timestamp {
     ts(&format!("2026-10-12T09:00:{second}Z"))
 }
 
+fn import_time() -> Timestamp {
+    ts("2026-10-20T12:00:00Z")
+}
+
 fn iso(second: &str) -> String {
     at(second).to_string()
 }
@@ -177,7 +181,7 @@ fn a_sillytavern_export_imports_back_to_the_chat_it_was_written_from() {
     let chat = sample();
     let kept = including(&[Part::DisabledMessages, Part::Reasoning, Part::Metadata, Part::Swipes]);
     let written = transcript::export(&chat, "", Format::SillyTavern, kept);
-    let mut read = transcript::read(&written, Timestamp::now()).unwrap();
+    let mut read = transcript::read(&written, import_time()).unwrap();
     assert_eq!(read.len(), 1);
     let imported =
         transcript::chat(read.remove(0), &Config::default(), Some("Back".to_owned()), Source::default()).unwrap();
@@ -203,8 +207,8 @@ fn a_sillytavern_export_imports_back_to_the_chat_it_was_written_from() {
 fn an_entry_with_more_swipes_than_a_turn_holds_is_not_a_transcript() {
     let header = json!({"user_name": "Mike", "character_name": "Nyx"});
     let file = |swipes: usize| format!("{header}\n{}\n", json!({"mes": "Hi.", "swipes": vec!["Hi."; swipes]}));
-    assert_eq!(transcript::read(&file(SWIPE_LIMIT), Timestamp::now()).map(|read| read.len()), Some(1));
-    assert!(transcript::read(&file(SWIPE_LIMIT + 1), Timestamp::now()).is_none());
+    assert_eq!(transcript::read(&file(SWIPE_LIMIT), import_time()).map(|read| read.len()), Some(1));
+    assert!(transcript::read(&file(SWIPE_LIMIT + 1), import_time()).is_none());
 }
 
 #[test]
@@ -235,9 +239,7 @@ fn a_foreign_sillytavern_file_keeps_what_ashyo_has_and_drops_the_rest() {
         }),
     ];
     let text = file.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n";
-    let before = Timestamp::now();
-    let conversation = transcript::read(&text, Timestamp::now()).unwrap().remove(0);
-    let after = Timestamp::now();
+    let conversation = transcript::read(&text, import_time()).unwrap().remove(0);
     let mut config = Config::default();
     config.update_item(Kind::Character, "Assistant", &crate::json::map(json!({"display_name": "Aria"}))).unwrap();
     let chat = transcript::chat(conversation, &config, None, Source::default()).unwrap();
@@ -261,8 +263,8 @@ fn a_foreign_sillytavern_file_keeps_what_ashyo_has_and_drops_the_rest() {
     );
     let first = shown(0);
     assert!(first.reply.is_none(), "a user message is human-written");
-    let old = first.time_created;
-    assert!(before <= old && old <= after, "an unreadable send_date with nothing to fall back to is the import time");
+    let why = "an unreadable send_date with nothing to fall back to is the import time";
+    assert_eq!(first.time_created, import_time(), "{why}");
     let greeting = path[1];
     assert_eq!((greeting.item_count(), greeting.active_message), (2, Some(0)), "out-of-range swipe_id shows the first");
     let welcome = shown(1);
@@ -299,8 +301,7 @@ fn sharegpt_reads_as_an_object_an_array_or_lines_and_skips_unknown_speakers() {
     ]);
     let second = conversation(&[("human", "Again?")]);
     let read = |text: String| {
-        transcript::read(&text, Timestamp::now())
-            .map(|read| read.iter().map(Conversation::messages).collect::<Vec<_>>())
+        transcript::read(&text, import_time()).map(|read| read.iter().map(Conversation::messages).collect::<Vec<_>>())
     };
     assert_eq!(read(serde_json::to_string_pretty(&first).unwrap()), Some(vec![6]));
     assert_eq!(read(json!([first, second]).to_string()), Some(vec![6, 1]));
@@ -308,7 +309,7 @@ fn sharegpt_reads_as_an_object_an_array_or_lines_and_skips_unknown_speakers() {
     for refused in ["", "{}", "[]", "Plain words.", "{\"conversations\": [{\"from\": \"human\", \"value\": 1}]}"] {
         assert!(read(refused.to_owned()).is_none(), "{refused:?}");
     }
-    let mut chats = transcript::read(&first.to_string(), Timestamp::now()).unwrap();
+    let mut chats = transcript::read(&first.to_string(), import_time()).unwrap();
     let chat = transcript::chat(chats.remove(0), &Config::default(), None, Source::default()).unwrap();
     let said: Vec<(Role, String, bool)> = (chat.path().iter().map(|turn| turn.active().unwrap()))
         .map(|message| (message.role, message.participant.to_string(), message.reply.is_some()))

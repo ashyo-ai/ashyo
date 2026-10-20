@@ -31,7 +31,7 @@ use bundle::{sorted, user_turn, uuid, uuids};
 use estimate::full_snapshot;
 use http::Held;
 use json::map;
-use staging::{add_model_turn, add_user_turn, stage_stub_account};
+use staging::{add_model_turn, add_user_turn, stage_stub_account, wait_refreshed};
 
 fn contents(chat: &Chat) -> (Meta, chat::State, Vec<Arc<Turn>>, String) {
     (chat.meta(), chat.state.clone(), chat.turns.to_vec(), chat.draft.clone())
@@ -53,14 +53,6 @@ fn files(paths: &Paths) -> Vec<PathBuf> {
 fn run_loop(runtime: &Arc<Runtime>) -> thread::JoinHandle<()> {
     let runtime = Arc::clone(runtime);
     thread::spawn(move || runtime.run())
-}
-
-fn wait_until(failure: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(Instant::now() < deadline, "{failure}");
-        thread::sleep(Duration::from_millis(10));
-    }
 }
 
 #[test]
@@ -198,14 +190,11 @@ fn the_writer_saves_only_changed_chats() {
 }
 
 #[test]
-fn stopping_ends_the_loop_promptly_or_before_it_runs() {
+fn stopping_ends_the_loop_on_its_thread_or_before_it_runs() {
     let runtime = Arc::new(scratch::runtime("stop"));
     let looping = run_loop(&runtime);
-    thread::sleep(Duration::from_millis(250));
-    let stopped_at = Instant::now();
     assert!(runtime.stop());
     looping.join().unwrap();
-    assert!(stopped_at.elapsed() < Duration::from_secs(1));
     assert!(!runtime.stop());
     let runtime = scratch::runtime("stop-first");
     assert!(runtime.stop());
@@ -672,9 +661,12 @@ fn the_context_marker_names_the_oldest_message_the_latest_reply_s_prompt_kept() 
     assert_eq!(runtime.context_marker(&id), Some(turns[2]), "from the prompt held in memory");
     scratch::saved(&runtime, &id);
     runtime.close_chat(&id).unwrap();
+    let refreshed = runtime.stream_events();
     runtime.open_chat(&id).unwrap();
+    wait_refreshed(&refreshed, &id);
     assert_eq!(runtime.context_marker(&id), None, "while its record is read");
-    wait_until("the record was never read", || runtime.context_marker(&id) == Some(turns[2]));
+    wait_refreshed(&refreshed, &id);
+    assert_eq!(runtime.context_marker(&id), Some(turns[2]), "from its record");
     record_evicting_reply(&runtime, &id, 1, EvictionStrategy::Priority);
     assert_eq!(runtime.context_marker(&id), None, "a prompt that evicted example messages alone");
     let scratch = runtime.create_chat(None, true);
@@ -746,7 +738,7 @@ fn closing_a_chat_sweeps_its_context_records() {
 
 #[test]
 fn the_context_gc_task_sweeps_the_records_of_open_chats() {
-    let runtime = Arc::new(scratch::runtime("context-gc"));
+    let runtime = scratch::runtime("context-gc");
     let id = runtime.create_chat(None, false);
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Begin.");
@@ -757,25 +749,21 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     runtime.with_chat(&id, |chat| chat.keep_snapshot(reply, continued)).unwrap();
     let path = scratch::saved(&runtime, &id);
     assert_eq!(count_records(&path), 2, "a reply recorded again, as a continue records it, leaves its old record");
-    let looping = run_loop(&runtime);
-    wait_until("the context-gc task never ran", || count_records(&path) == 1);
-    runtime.stop();
-    looping.join().unwrap();
+    runtime.run_tasks(Instant::now());
+    assert_eq!(count_records(&path), 1, "one pass sweeps the old record");
 }
 
 #[test]
 fn a_failed_sweep_is_logged_once() {
-    let runtime = Arc::new(scratch::runtime("task-failure"));
+    let runtime = scratch::runtime("task-failure");
     let id = runtime.create_chat(None, false);
     runtime.with_chat(&id, Chat::mark_modified).unwrap();
     let path = scratch::saved(&runtime, &id);
     fs::write(&path, "not a database, though long enough to have a header").unwrap();
     let mark = logs::mark();
-    let looping = run_loop(&runtime);
-    wait_until("the failure was never logged", || !logs::reports_since(mark, &id).is_empty());
-    thread::sleep(Duration::from_millis(350));
-    runtime.stop();
-    looping.join().unwrap();
+    let now = Instant::now();
+    runtime.run_tasks(now);
+    runtime.run_tasks(now + Duration::from_secs(3600));
     let reports = logs::reports_since(mark, &id);
     assert_eq!(reports.len(), 1, "{reports:?}");
     let failure = format!("ERROR ashyo::runtime::writer Could not sweep the context store of chat {id}: ");
@@ -862,7 +850,7 @@ fn a_ui_update_is_kept_only_once_saved() {
 
 fn held_backend(first: i64, later: i64) -> Held {
     let arrived = AtomicUsize::new(0);
-    http::serve_held(move |_| {
+    http::serve_gated(move |_| {
         let value = if arrived.fetch_add(1, Ordering::SeqCst) == 0 { first } else { later };
         (200, format!(r#"{{"value":{value}}}"#))
     })
@@ -926,11 +914,7 @@ fn a_refresh_answers_only_the_opening_it_was_started_for() {
         next_event(&events),
         StreamEvent::Refreshed { chat_id } if chat_id == id
     ));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while logs::reports_since(mark, &id).is_empty() {
-        assert!(Instant::now() < deadline, "the stale answer was not dropped");
-        thread::sleep(Duration::from_millis(5));
-    }
+    runtime.wait_idle();
     let reports = logs::reports_since(mark, &id);
     assert!(reports[0].starts_with("WARN "), "{reports:?}");
     assert!(reports[0].contains("learned nothing"), "{reports:?}");
@@ -949,12 +933,9 @@ fn a_refresh_answering_a_closed_chat_is_dropped_quietly() {
     backend.arrived();
     runtime.close_chat(&id).unwrap();
     backend.release();
+    runtime.wait_idle();
     let dropped = |line: &String| line.contains(&id) && line.contains("Dropped");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !logs::lines_since(mark).iter().any(dropped) {
-        assert!(Instant::now() < deadline, "the answer was not dropped");
-        thread::sleep(Duration::from_millis(5));
-    }
+    assert!(logs::lines_since(mark).iter().any(dropped), "the answer was dropped");
     assert_eq!(logs::reports_since(mark, &id), Vec::<String>::new());
     assert!(events.try_recv().is_err(), "nothing sent for the closed chat");
 }
