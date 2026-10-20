@@ -59,11 +59,7 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
     );
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     command(&mut app, "/tree");
-    assert_eq!(
-        tree_box(&mut app).1.last().unwrap(),
-        "❯ ▶ assistant: first answer",
-        "the leaf a fork, folded, nothing below it"
-    );
+    assert_eq!(tree_box(&mut app).1.last().unwrap(), "❯ ▶ assistant: first answer", "leaf a fork, folded, none below");
     press(&mut app, &[KeyCode::Right]);
     assert_eq!(
         tree_box(&mut app).1[2..],
@@ -172,11 +168,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     );
     type_text(&mut app, "again");
     assert_eq!(search_row(&mut app, 120), "🔍 again|", "the search, the cursor after it");
-    assert_eq!(
-        tree_box(&mut app).1,
-        ["🔍 again", "❯   assistant: second answer again"],
-        "a reply's words find it, and it alone"
-    );
+    assert_eq!(tree_box(&mut app).1, ["🔍 again", "❯   assistant: second answer again"], "reply's words find only it");
     press(&mut app, &[KeyCode::Esc]);
     assert!(tree(&mut app).search.is_empty() && tree_box(&mut app).1.len() == 5, "esc clears the search");
     press(&mut app, &[KeyCode::End]);
@@ -582,11 +574,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     app.refresh();
     drop(held);
     landed(&mut app);
-    assert_eq!(
-        tree_box(&mut app).1,
-        ["🔍 fourth", "❯   user: fourth question"],
-        "refreshed, the refreshed tree's rows"
-    );
+    assert_eq!(tree_box(&mut app).1, ["🔍 fourth", "❯   user: fourth question"], "the refreshed tree's rows");
     ctrl(&mut app, 'l');
     type_text(&mut app, "kept");
     let held = hold.lock().unwrap();

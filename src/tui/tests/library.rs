@@ -12,18 +12,9 @@ fn the_library_lists_the_kinds_over_the_item_s_rows() {
     let kinds: Vec<&str> =
         (rows.iter().take(9)).map(|row| row.split('│').next().unwrap().trim_start_matches('❯').trim()).collect();
     assert_eq!(
-        kinds,
-        [
-            "Connection presets",
-            "Sampler presets (chat)",
-            "Sampler presets (text)",
-            "System prompts",
-            "Context templates",
-            "Instruct templates",
-            "Personas",
-            "Characters",
-            "Lore books",
-        ],
+        kinds.join(", "),
+        "Connection presets, Sampler presets (chat), Sampler presets (text), System prompts, Context templates, \
+         Instruct templates, Personas, Characters, Lore books",
         "the kinds in order"
     );
     let right: Vec<&str> = (rows.iter()).filter_map(|row| row.split('│').nth(1)).collect();
@@ -183,11 +174,7 @@ fn an_empty_kind_reads_two_lines_over_its_new_item() {
     let (_, rows) = picker_box(&mut app);
     let right: Vec<&str> = (rows.iter().take(4)).map(|row| row.split('│').nth(1).unwrap().trim_end()).collect();
     let (heading, empty) = ("  No sampler presets (chat)", format!("  {EMPTY}"));
-    assert_eq!(
-        right,
-        [heading, &empty, "", &format!("❯ {NEW_ITEM}")],
-        "New item in the heading column, after a blank line"
-    );
+    assert_eq!(right, [heading, &empty, "", &format!("❯ {NEW_ITEM}")], "New item in heading column, after blank line");
     assert_eq!(acts(&mut app), ["New", "Import"]);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(asked(&app).0.as_deref(), Some("New sampler preset"), "enter runs the only action");
@@ -196,11 +183,7 @@ fn an_empty_kind_reads_two_lines_over_its_new_item() {
     press(&mut app, &[KeyCode::Enter]);
     submit(&mut app, "Warm");
     assert!(failure(&mut app).is_none() && shown(&mut app) == "Warm");
-    assert_eq!(
-        board(&mut app).current().unwrap().label,
-        "Sampler preset",
-        "the item row, the highlight kept on the first row"
-    );
+    assert_eq!(board(&mut app).current().unwrap().label, "Sampler preset", "item row, highlight kept on the first row");
     assert_hides(&mut app, EMPTY);
 }
 

@@ -138,10 +138,7 @@ fn a_fence_is_highlighted_or_drawn_plain_on_its_scheme_s_code_fill() {
     assert!(spans[1].0 == "fn" && spans[1].1.fg != spans[3].1.fg, "fn and main are told apart");
     let pad = spans.last().unwrap();
     assert!(pad.0.trim().is_empty() && pad.1.bg == Some(fill), "painted to the width");
-    assert!(
-        spans_of(&app, "\"hi\"").iter().all(|(_, style)| style.fg != Some(P.accent)),
-        "dialogue is left alone in code"
-    );
+    assert!(spans_of(&app, "\"hi\"").iter().all(|(_, style)| style.fg != Some(P.accent)), "dialogue untouched in code");
     assert_eq!(rendered(&app)[1], "        \"hi\";".to_owned() + &" ".repeat(app.text_width() - 13));
     app.ui.highlight_code_syntax = false;
     let plain = Style::new().bg(fill);

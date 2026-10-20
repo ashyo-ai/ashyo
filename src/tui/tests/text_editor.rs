@@ -36,12 +36,7 @@ fn a_text_area_opens_in_the_whole_box_and_ctrl_s_saves_it() {
     open_settings(&mut app, Category::Participants);
     open_row(&mut app, "Description");
     let (_, rows) = picker_box(&mut app);
-    assert_eq!(
-        rows[0],
-        "A curious human.",
-        "the text from the content's left edge, no pane beside it:\n{}",
-        rows.join("\n")
-    );
+    assert_eq!(rows[0], "A curious human.", "from the content's left edge, no pane beside it:\n{}", rows.join("\n"));
     assert!(rows[1..].iter().all(String::is_empty), "nothing else in the box:\n{}", rows.join("\n"));
     assert_eq!(footer(&mut app), KEYS);
     press(&mut app, &[KeyCode::Tab]);

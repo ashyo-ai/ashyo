@@ -106,11 +106,7 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     press(&mut app, &[KeyCode::End, KeyCode::Enter]);
     let refusal = "The character card has no name.";
     assert_eq!(listing(&mut app)[4], "❯ bad.json", "the dialog stays open");
-    assert_eq!(
-        (note_row(&mut app), logfile::errors_since(mark, refusal).len()),
-        (refusal.to_owned(), 0),
-        "the refusal, not logged"
-    );
+    assert_eq!((note_row(&mut app), logfile::errors_since(mark, refusal).len()), (refusal.to_owned(), 0), "not logged");
     fs::remove_file(cards.join("bad.json")).unwrap();
     press(&mut app, &[KeyCode::Enter]);
     settle(&mut app);

@@ -114,11 +114,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
         rows[1].starts_with("  Connection    │") && rows[3].contains("│❯   Preset"),
         "the chevron moved to the rows: {rows:?}"
     );
-    assert_eq!(
-        footer_rows(&mut app)[1..],
-        ["enter: change, tab: actions, esc: close"],
-        "a row with no note: the rule and the keys alone"
-    );
+    assert_eq!(footer_rows(&mut app)[1..], ["enter: change, tab: actions, esc: close"], "no note: rule and keys alone");
     assert_eq!(app.box_content().0.height, lists + 1, "the lists grow into the note's row");
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     assert_eq!(board(&mut app).current().unwrap().label, "Connection", "headings are stepped over");
@@ -140,11 +136,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     assert_eq!(board(&mut app).offset, 3, "the wheel scrolls the rows under it");
     mouse(&mut app, MouseEventKind::ScrollDown, window.x + 1, window.y + 1);
     draw(&mut app, 80, 24);
-    assert_eq!(
-        (board(&mut app).offset, board(&mut app).category_offset),
-        (3, 0),
-        "the categories fit and do not scroll"
-    );
+    assert_eq!((board(&mut app).offset, board(&mut app).category_offset), (3, 0), "categories fit and do not scroll");
     let bar = cells(&buffer, window.y, window.right() - 1, window.right());
     assert!(bar == "█" || bar == "│", "the rows' bar: {bar:?}");
     open_category(&mut app, Category::Samplers);
@@ -171,21 +163,13 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Provider", 0).0, "No provider selected");
     open_row(&mut app, "Preset");
-    assert_eq!(
-        list_labels(&mut app),
-        ["None", "Local · KoboldCPP · Text Completions"],
-        "the options in place of the rows"
-    );
+    assert_eq!(list_labels(&mut app), ["None", "Local · KoboldCPP · Text Completions"], "options in place of the rows");
     assert_eq!(box_list(&mut app).cursor, 0, "on the current one");
     choose(&mut app, "Local · KoboldCPP · Text Completions");
     assert!(failure(&mut app).is_none() && on_rows(&mut app));
     assert_eq!(value_of(&mut app, "Port", 0), ("5002".to_owned(), false), "the rows read the selection");
     open_row(&mut app, "Port");
-    assert_eq!(
-        footer_rows(&mut app)[1..],
-        ["min 1 · max 65535 · step 1", "enter: save, esc: cancel"],
-        "the row's note and the keys"
-    );
+    assert_eq!(footer_rows(&mut app)[1..], ["min 1 · max 65535 · step 1", "enter: save, esc: cancel"], "note and keys");
     replace(&mut app, "70000");
     press(&mut app, &[KeyCode::Enter]);
     let range = "Port must be between 1 and 65535.";
@@ -229,11 +213,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     assert_eq!(value_of(&mut app, "Temperature", 0), ("0.7".to_owned(), true));
     assert_shows(&mut app, "Default: 1.0");
     select_row(&mut app, "Preset", 0);
-    assert_eq!(
-        acts(&mut app),
-        ["Save as", "Reset all", "Neutralize"],
-        "no Save, Rename, or Delete with nothing selected"
-    );
+    assert_eq!(acts(&mut app), ["Save as", "Reset all", "Neutralize"], "no Save, Rename, Delete with nothing selected");
     run_act(&mut app, "Save as");
     assert_eq!(asked(&app), (Some("Save as".to_owned()), None, Vec::new()), "a name field");
     assert_eq!((field_text(&app).as_deref(), box_title(&mut app).as_str()), (Some("Untitled"), SETTINGS));
@@ -256,11 +236,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     ] {
         chord(&mut app, code, modifiers);
     }
-    assert_eq!(
-        field_text(&app).as_deref(),
-        Some("My Untitled!"),
-        "redo, and tab and the newline chords insert nothing"
-    );
+    assert_eq!(field_text(&app).as_deref(), Some("My Untitled!"), "redo, and tab and newline chords insert nothing");
     erase(&mut app);
     press(&mut app, &[KeyCode::Char(' '), KeyCode::Enter]);
     assert_eq!(refused(&mut app).as_deref(), Some(NAME_REQUIRED), "a name is required");
@@ -319,10 +295,7 @@ fn each_control_edits_its_value_in_its_row() {
     open_row(&mut app, "Address");
     assert_eq!(footer(&mut app), "enter: save, esc: cancel");
     replace(&mut app, "127.0.0.2");
-    assert!(
-        picker_box(&mut app).1.iter().any(|row| row.contains("│❯   Address  127.0.0.2")),
-        "the value edits in its row"
-    );
+    assert!(picker_box(&mut app).1.iter().any(|row| row.contains("│❯   Address  127.0.0.2")), "value edits in its row");
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app));
     assert_eq!(value_of(&mut app, "Address", 0).0, "127.0.0.1", "esc puts the value back");
@@ -578,11 +551,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     assert!(with_row(&mut app, "Connection", 0, |row| row.runs.is_some()), "a change drops the test in flight");
     events.send(StreamEvent::Answered { request: stale, answer: Answer::ConnectionTested }).unwrap();
     app.drain_events();
-    assert_eq!(
-        (settings(&mut app).verdict.clone(), failure(&mut app)),
-        (None, None),
-        "the superseded answer sets nothing"
-    );
+    assert_eq!((settings(&mut app).verdict.clone(), failure(&mut app)), (None, None), "superseded answer sets nothing");
 }
 
 #[test]
@@ -877,26 +846,11 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
     press(&mut app, &[KeyCode::Right]);
     let labels: Vec<String> = (board(&mut app).rows.iter()).map(|row| row.label.clone()).collect();
     assert_eq!(
-        labels,
-        [
-            "Theme colors",
-            "Chat sort criteria",
-            "Sort chats ascending",
-            "Lore entry sort criteria",
-            "Sort lore entries ascending",
-            "Reading format",
-            "Show message timestamps",
-            "Show message indices",
-            "Show message token count",
-            "Show message duration",
-            "Message timing",
-            "Show context marker",
-            "Render markdown",
-            "Reasoning display",
-            "Highlight dialogue",
-            "Code block syntax highlighting",
-            "Reply alert",
-        ]
+        labels.join(", "),
+        "Theme colors, Chat sort criteria, Sort chats ascending, Lore entry sort criteria, \
+         Sort lore entries ascending, Reading format, Show message timestamps, Show message indices, \
+         Show message token count, Show message duration, Message timing, Show context marker, Render markdown, \
+         Reasoning display, Highlight dialogue, Code block syntax highlighting, Reply alert"
     );
     assert!(settings(&mut app).changes_in(Category::Appearance).is_none(), "no status row");
     assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "[x]");
@@ -1047,10 +1001,7 @@ fn each_scheme_paints_its_base_text_and_selection_band() {
         let buffer = draw(&mut app, 40, 20);
         let y = row_of(&buffer, "The quick");
         let bands = [base, palette(scheme).selected_bg, selection];
-        assert!(
-            buffer.content.iter().all(|cell| bands.contains(&cell.bg)),
-            "{scheme:?}: every cell on the base but the bands"
-        );
+        assert!(buffer.content.iter().all(|cell| bands.contains(&cell.bg)), "{scheme:?}: every cell on base but bands");
         assert_eq!(
             (buffer[(0, y)].bg, buffer[(4, y)].fg, buffer[(4, y)].bg),
             (base, text, base),
@@ -1129,11 +1080,7 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
     open_settings(&mut app, Category::Appearance);
     open_row(&mut app, "Theme colors");
     assert_eq!(list_labels(&mut app)[8..], ["Ashyo Dark", "Ashyo Light"], "after the eight");
-    assert_eq!(
-        board(&mut app).previewed_scheme(),
-        Some(ColorScheme::BlueGraphite),
-        "the list opens on the scheme in force"
-    );
+    assert_eq!(board(&mut app).previewed_scheme(), Some(ColorScheme::BlueGraphite), "opens on the scheme in force");
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(board(&mut app).previewed_scheme(), Some(ColorScheme::BlueMist), "the hook follows the highlight");
     assert_eq!(

@@ -28,11 +28,7 @@ fn this_sessions_records_show_beside_their_targets_and_take_the_crates_keys() {
         (row_of(&buffer, "INFO  ashyo::runtime Opened the chat."), row_of(&buffer, "WARN  ureq A slow answer."));
     assert_eq!(warn, info + 1, "time, level, target and message, oldest first");
     let warning = column_of(&row(&buffer, warn), "WARN");
-    assert_eq!(
-        (fg_at(&buffer, warning, info), fg_at(&buffer, warning, warn)),
-        (P.text, P.warning),
-        "in the theme's colours"
-    );
+    assert_eq!((fg_at(&buffer, warning, info), fg_at(&buffer, warning, warn)), (P.text, P.warning), "theme's colours");
     assert!(row(&buffer, row_of(&buffer, "╭Targets")).contains("╭Records"), "the two panes, named");
     assert!(highlighted_target(&buffer, "ashyo::runtime") && !highlighted_target(&buffer, "ureq"));
     let rule = "─".repeat(usize::from(app.box_content().1.width));

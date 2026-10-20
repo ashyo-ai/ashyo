@@ -156,21 +156,14 @@ fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list()
             assert!(!tail.is_empty() && long.trim_end().ends_with(tail), "{surface}: the end as before: {end}");
             press(&mut app, &[KeyCode::Home]);
             let start = search_row(&mut app, 120);
-            assert!(
-                start.starts_with("🔍 |one two") && start.ends_with('…'),
-                "{surface}: scrolled to the start: {start}"
-            );
+            assert!(start.starts_with("🔍 |one two") && start.ends_with('…'), "{surface}: scrolled to start: {start}");
             press(&mut app, &[KeyCode::End]);
             assert_eq!(search_row(&mut app, 120), end, "{surface}: and back");
             for _ in 0..3 {
                 chord(&mut app, KeyCode::Left, control);
             }
             let back = search_row(&mut app, 120);
-            assert_eq!(
-                back.replace('|', ""),
-                end.replace('|', ""),
-                "{surface}: the window holds while the cursor is in it"
-            );
+            assert_eq!(back.replace('|', ""), end.replace('|', ""), "{surface}: window holds while cursor is in it");
             assert_ne!(back, end);
         }
         press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
@@ -208,11 +201,7 @@ fn the_wheel_scrolls_what_is_under_the_pointer() {
     ctrl(&mut app, 's');
     draw(&mut app, 80, 24);
     mouse(&mut app, MouseEventKind::ScrollDown, 5, 23);
-    assert_eq!(
-        (picker(&mut app).offset, picker(&mut app).cursor),
-        (3, 3),
-        "the picker scrolls, bringing its highlight"
-    );
+    assert_eq!((picker(&mut app).offset, picker(&mut app).cursor), (3, 3), "picker scrolls, bringing its highlight");
     press(&mut app, &[KeyCode::Esc]);
     chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
@@ -233,11 +222,7 @@ fn the_wheel_scrolls_what_is_under_the_pointer() {
     assert_eq!(app.composer_offset, 5);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 2);
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!(
-        (app.composer_offset, shown_transcript(&app).top),
-        (2, bottom),
-        "the composer's window moves, the transcript stays"
-    );
+    assert_eq!((app.composer_offset, shown_transcript(&app).top), (2, bottom), "composer scrolls, transcript stays");
     assert_eq!((buffer[(79, top + 1)].symbol(), buffer[(79, top + 3)].symbol()), ("│", "█"), "the composer's bar");
     ctrl(&mut app, 'a');
     type_text(&mut app, "/");
@@ -306,28 +291,9 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
         dock.rows.iter().map(|row| row.value.clone()).collect()
     };
     assert_eq!(
-        names(&app),
-        [
-            "/chat",
-            "/close",
-            "/delete",
-            "/disable",
-            "/enable",
-            "/goto",
-            "/inspector",
-            "/library",
-            "/log",
-            "/model",
-            "/new",
-            "/quit",
-            "/rename",
-            "/send",
-            "/sendas",
-            "/settings",
-            "/sys",
-            "/sysgen",
-            "/tree"
-        ]
+        names(&app).join(" "),
+        "/chat /close /delete /disable /enable /goto /inspector /library /log /model /new /quit /rename /send /sendas \
+         /settings /sys /sysgen /tree"
     );
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
@@ -365,10 +331,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     assert!(app.dock.as_ref().unwrap().untouched());
     assert_eq!(row(&draw(&mut app, 80, 24), app.layout.dock_top()), "❯ temp");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(
-        matches!(app.boxes.last(), Some(Surface::Picker(_))),
-        "enter on the values untouched sends the command as typed"
-    );
+    assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))), "enter on untouched values sends command as typed");
     press(&mut app, &[KeyCode::Esc]);
     type_text(&mut app, "/chat T");
     assert_eq!(names(&app), ["temp"], "narrowed ignoring case");
@@ -508,10 +471,7 @@ fn esc_closes_one_thing_a_press_in_order() {
     assert_refused(&mut app, "then the generation, which the runtime refuses to stop");
     shown_chat_mut(&mut app).live = None;
     press(&mut app, &[KeyCode::Esc]);
-    assert!(
-        matches!(app.boxes.last(), Some(Surface::Tree(_))),
-        "nothing to close or stop and an empty composer: the turn tree"
-    );
+    assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))), "nothing to close or stop, composer empty: turn tree");
     advance(100);
     esc_closes(&mut app);
     type_text(&mut app, "draft");
@@ -642,21 +602,9 @@ fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
 #[test]
 fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let (mut app, _events) = start();
-    for text in [
-        "/rename",
-        "/close",
-        "/model",
-        "/delete",
-        "/disable",
-        "/enable",
-        "/goto",
-        "/inspector",
-        "/tree",
-        "/send",
-        "/sendas",
-        "/sys",
-        "/sysgen",
-    ] {
+    for text in
+        "/rename /close /model /delete /disable /enable /goto /inspector /tree /send /sendas /sys /sysgen".split(' ')
+    {
         command(&mut app, text);
         assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
     }
@@ -693,10 +641,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     assert!(shown_chat(&app).temporary);
     draw(&mut app, 80, 24);
     type_text(&mut app, "/");
-    assert!(
-        app.dock.as_ref().unwrap().rows.iter().all(|row| row.value != "/rename"),
-        "the dock leaves /rename out on a temporary chat"
-    );
+    assert!(app.dock.as_ref().unwrap().rows.iter().all(|row| row.value != "/rename"), "no /rename on a temporary chat");
     submit(&mut app, "rename Tea");
     assert_eq!(refused(&mut app).as_deref(), Some("unknown command /rename"), "typed anyway it is unknown");
     assert!(composer(&app).is_empty() && shown_chat(&app).name.is_none());

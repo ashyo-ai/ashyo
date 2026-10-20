@@ -337,10 +337,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     run("CREATE TABLE junk (data); INSERT INTO junk VALUES (zeroblob(1048576)); DROP TABLE junk;");
     said("Again.");
     assert!(runtime.flush().is_empty());
-    assert!(
-        !marked() && count(free) > 0,
-        "a save that only appends leaves the chat unmarked, with free pages to return"
-    );
+    assert!(!marked() && count(free) > 0, "a save that only appends leaves it unmarked, with free pages to return");
     runtime.sweep_open_chats();
     assert_eq!((count(records), count(free)), (1, 0), "its sweep returns the free pages and skips the scan");
     runtime.edit_message(&id, hello.0, hello.1, false, "Goodbye.").unwrap();

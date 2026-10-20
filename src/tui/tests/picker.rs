@@ -12,21 +12,13 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))));
     let buffer = draw(&mut app, 80, 24);
     let (border, title, window) = app.box_areas();
-    assert_eq!(
-        (border.x, border.y, border.width, border.height),
-        (11, 1, 58, 18),
-        "a row above, and the notice row below"
-    );
+    assert_eq!((border.x, border.y, border.width, border.height), (11, 1, 58, 18), "a row above, the notice row below");
     assert_eq!((buffer[(11, 1)].symbol(), buffer[(68, 1)].symbol(), buffer[(11, 18)].symbol()), ("╭", "╮", "╰"));
     assert_eq!(fg_at(&buffer, 11, 1), accent);
     assert_eq!(buffer[(10, 10)].symbol(), " ", "a cell outside the border");
     assert_eq!(buffer[(12, 10)].symbol(), " ", "a cell of padding inside it");
     assert_eq!((title.x, title.y, window.y), (13, 2, 4));
-    assert_eq!(
-        cells(&buffer, 2, 11, 69),
-        format!("│ Chats — Modified ↓{}│", " ".repeat(37)),
-        "the title is the box's name"
-    );
+    assert_eq!(cells(&buffer, 2, 11, 69), format!("│ Chats — Modified ↓{}│", " ".repeat(37)), "title: the box's name");
     assert!(buffer[(13, 2)].modifier.contains(Modifier::BOLD));
     assert_eq!(cells(&buffer, 3, 11, 69), format!("├{}┤", "─".repeat(56)), "a titlebar line under the title");
     assert!((11..69).all(|x| fg_at(&buffer, x, 3) == accent), "in the border's color");
@@ -79,11 +71,7 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
         "capped in height to the room below, the bar widening it"
     );
     press(&mut app, &[KeyCode::Up]);
-    assert_eq!(
-        menu(&mut app)[1..3],
-        ["│   Copy      │ │", "│ ❯ Edit      █ │"],
-        "the list scrolls to keep the highlight in view"
-    );
+    assert_eq!(menu(&mut app)[1..3], ["│   Copy      │ │", "│ ❯ Edit      █ │"], "scrolls to keep highlight in view");
     let area = Rect::new(0, 0, 40, 10);
     let detail = Some("Gone for good, every one of them.".to_owned());
     let mut question = Popup::confirm("Delete everything?", detail);
@@ -126,19 +114,11 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!(held.arrived(), "/api/v1/models");
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
-    assert_eq!(
-        (row(&buffer, top), fg_at(&buffer, 2, top)),
-        ("  Loading models...".to_owned(), P.muted),
-        "the loading row"
-    );
+    assert_eq!((row(&buffer, top), fg_at(&buffer, 2, top)), ("  Loading models...".to_owned(), P.muted), "loading row");
     type_text(&mut app, "model-");
     assert!(composer(&app) == "model-" && held.holding(), "keys are taken meanwhile");
     held.release();
-    assert_eq!(
-        dock_values(&mut app),
-        ["test/model-1", "test/model-3"],
-        "the rows replace it, narrowed by what was typed"
-    );
+    assert_eq!(dock_values(&mut app), ["test/model-1", "test/model-3"], "rows replace it, narrowed by what was typed");
 
     let (mut app, _events) = start();
     let held = serve_held(|_| (200, MODELS.to_owned()));
@@ -377,11 +357,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     held.release();
     app.list_models = Arc::new(|_, _| panic!("a listing panicked on purpose"));
     ctrl(&mut app, 'p');
-    assert_eq!(
-        failure(&mut app).as_deref(),
-        Some("The model listing panicked."),
-        "a panicking worker is a failed listing"
-    );
+    assert_eq!(failure(&mut app).as_deref(), Some("The model listing panicked."), "a worker panic is a failed listing");
     assert!(app.dock.is_none());
     assert_hides(&mut app, "Loading models...");
     command(&mut app, "/close");
@@ -459,12 +435,7 @@ fn a_box_popup_opens_under_its_row() {
         .min_by_key(|&(x, _)| x);
     let (x, y) = marker.expect("the highlighted row's marker");
     assert!(row(&buffer, y).contains("Preset"), "{}", rows(&buffer).join("\n"));
-    assert_eq!(
-        buffer[(x + MARKER_WIDTH, y + 1)].symbol(),
-        "╭",
-        "at the row's text start, under it:\n{}",
-        rows(&buffer).join("\n")
-    );
+    assert_eq!(buffer[(x + MARKER_WIDTH, y + 1)].symbol(), "╭", "under its text start:\n{}", rows(&buffer).join("\n"));
 }
 
 #[test]
@@ -616,10 +587,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     assert_eq!(super::format::duration(3903), "     1h  5m  3s", "fixed-width units");
     assert_eq!(super::format::duration(42), "            42s");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(
-        picker(&mut app).mode == Mode::Rows && picker(&mut app).chosen().unwrap().id == id,
-        "esc returns to the rows"
-    );
+    assert!(picker(&mut app).mode == Mode::Rows && picker(&mut app).chosen().unwrap().id == id, "esc returns to rows");
     run_act(&mut app, "Delete");
     asks_delete(&mut app, "Delete Tea party?", None);
     backs_to_menu(&mut app, "Delete");
@@ -815,11 +783,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     assert_eq!(app.history[0].text, "/model", "the command is recorded; the chord is not");
     command(&mut app, "/model some/unlisted-model");
     assert!(app.dock.is_none() && composer(&app).is_empty());
-    assert_eq!(
-        row(&draw(&mut app, 80, 24), 23),
-        "User / Assistant · openrouter/some/unlisted-model",
-        "a model named is set outright"
-    );
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), "User / Assistant · openrouter/some/unlisted-model", "set outright");
     command(&mut app, "/model two words");
     assert_eq!(refused(&mut app).as_deref(), Some("usage: /model <id>"));
 }

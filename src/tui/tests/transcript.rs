@@ -130,10 +130,7 @@ fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
     let copied = app.selected_text().unwrap();
     assert_eq!(copied, &said["The ".len()..], "unwrapped");
     let buffer = draw(&mut app, 40, 20);
-    assert!(
-        buffer[(9, first)].bg == P.selection && buffer[(8, first)].bg != P.selection,
-        "the band starts at the drag"
-    );
+    assert!(buffer[(9, first)].bg == P.selection && buffer[(8, first)].bg != P.selection, "band starts at the drag");
     ctrl(&mut app, 'c');
     assert_eq!(app.output, [clipboard::copy(&copied)]);
     assert!(!shown_session(&app).selection.on && !app.quit);
@@ -216,22 +213,14 @@ fn the_status_line_reads_the_chat_model_and_context() {
     assert_eq!(fg_at(&buffer, column_of(&line, "█"), 23), P.success);
     assert_eq!(buffer[(column_of(&line, "░"), 23)].bg, P.selected_bg);
     assert_eq!(line.chars().filter(|c| "█▏▎▍▌▋▊▉░".contains(*c)).count(), 24, "the bar takes at most 24 cells");
-    assert_eq!(
-        row(&draw(&mut app, 24, 24), 23),
-        "Picnic",
-        "the gauge goes first, then the left's pieces from the right"
-    );
+    assert_eq!(row(&draw(&mut app, 24, 24), 23), "Picnic", "gauge goes first, then the left's pieces from the right");
     shown_chat_mut(&mut app).status.usage = Some(ContextUsage { used: Some(7000), size: Some(8192) });
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, 23), "█"), 23), P.error, "the bar reddens near the limit");
     command(&mut app, "/chat temp");
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(row(&buffer, 23), "User / Assistant (temp)");
-    assert_eq!(
-        (fg_at(&buffer, 15, 23), fg_at(&buffer, 18, 23)),
-        (P.user, P.text),
-        "the annotation in the line's own style"
-    );
+    assert_eq!((fg_at(&buffer, 15, 23), fg_at(&buffer, 18, 23)), (P.user, P.text), "annotation in line's own style");
     command(&mut app, "/close");
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "Picnic · openrouter/z-ai/glm-4.6", "the chat shown before");
 }
@@ -549,11 +538,7 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
     let buffer = draw(&mut app, 80, 24);
     let newest = usize::from(row_of(&buffer, "message 29"));
     for y in [newest - 1, newest] {
-        assert_eq!(
-            (buffer[(0, y as u16)].symbol(), fg_at(&buffer, 0, y as u16)),
-            ("┃", P.accent),
-            "the mark on the card's rows"
-        );
+        assert_eq!((buffer[(0, y as u16)].symbol(), fg_at(&buffer, 0, y as u16)), ("┃", P.accent), "mark on card rows");
     }
     assert_eq!(text_row(&buffer, newest as u16 - 2), "", "a blank between cards");
     assert_eq!(shown_chat(&app).marked(), Some(29));
@@ -593,11 +578,7 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
     }
     let visible = usize::from(app.layout.transcript);
     press(&mut app, &[KeyCode::Down; 4]);
-    assert_eq!(
-        (shown_chat(&app).marked(), shown_transcript(&app).top),
-        (Some(6), 0),
-        "still while each is wholly in it"
-    );
+    assert_eq!((shown_chat(&app).marked(), shown_transcript(&app).top), (Some(6), 0), "still while each wholly in it");
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(
         (shown_chat(&app).marked(), shown_transcript(&app).top),
@@ -625,11 +606,7 @@ fn a_click_marks_its_message_and_ends_a_range() {
     let y = at(&mut app, "message 27");
     click(&mut app, 6, y);
     let chat = shown_chat(&app);
-    assert_eq!(
-        (app.focus, chat.anchor, chat.marked()),
-        (Focus::Transcript, None, Some(27)),
-        "a click marks its message"
-    );
+    assert_eq!((app.focus, chat.anchor, chat.marked()), (Focus::Transcript, None, Some(27)), "click marks its message");
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
     let y = at(&mut app, "message 29");
     click(&mut app, 6, y);
@@ -693,10 +670,7 @@ fn shift_selects_a_range_that_every_movement_key_extends() {
     drag(&mut app, (6, y), (10, y));
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(
-        !shown_session(&app).selection.on && shown_chat(&app).anchor.is_some(),
-        "esc clears a text selection first"
-    );
+    assert!(!shown_session(&app).selection.on && shown_chat(&app).anchor.is_some(), "esc clears text selection first");
     press(&mut app, &[KeyCode::Esc]);
     assert!(shown_chat(&app).anchor.is_none() && app.boxes.is_empty(), "then ends the range and does nothing else");
     press(&mut app, &[KeyCode::Home]);
@@ -819,11 +793,7 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     let buffer = draw(&mut app, 80, 24);
     let y = (found[0] - shown_transcript(&app).top) as u16;
     assert_eq!(text_row(&buffer, y), "      message 1", "at the card column of #30");
-    assert_eq!(
-        (buffer[(6, y)].bg, buffer[(6, y)].fg),
-        (P.accent, P.on_accent),
-        "the match the search is on, on-accent"
-    );
+    assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), (P.accent, P.on_accent), "match the search is on, on-accent");
     assert!(buffer[(6, y)].modifier.contains(Modifier::BOLD));
     assert_eq!((buffer[(5, y)].bg, buffer[(15, y)].bg), (P.base, P.base), "only the run that matches");
     for (current, look) in [(1, (P.search, P.search_text)), (99, (P.accent, P.on_accent))] {
@@ -834,11 +804,7 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     if let Some(&next) = found.iter().find(|&&at| at > found[0] && at - shown_transcript(&app).top < 20) {
         let y = (next - shown_transcript(&app).top) as u16;
         let search = Color::Rgb(0x44, 0x7b, 0xa7);
-        assert_eq!(
-            (buffer[(6, y)].bg, buffer[(6, y)].fg),
-            (search, P.text),
-            "every other match on the accent 70% to black"
-        );
+        assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), (search, P.text), "other matches on accent 70% to black");
     }
     press(&mut app, &[KeyCode::Char('n')]);
     assert_eq!((shown_transcript(&app).current, shown_transcript(&app).top), (1, found[1]));
@@ -848,17 +814,11 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     press(&mut app, &[KeyCode::Char('/')]);
     type_text(&mut app, "zebra");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(
-        app.search.is_none() && shown_transcript(&app).query == "MESSAGE 1",
-        "esc closes the prompt, the search it had stands"
-    );
+    assert!(app.search.is_none() && shown_transcript(&app).query == "MESSAGE 1", "esc closes prompt, search stands");
     press(&mut app, &[KeyCode::Char('/'), KeyCode::Enter]);
     let buffer = draw(&mut app, 80, 24);
     assert!(shown_transcript(&app).matches.is_empty(), "a search for nothing");
-    assert!(
-        (0..20).all(|y| (0..80).all(|x| ![P.accent, P.search].contains(&buffer[(x, y)].bg))),
-        "clears the highlights"
-    );
+    assert!((0..20).all(|y| (0..80).all(|x| ![P.accent, P.search].contains(&buffer[(x, y)].bg))), "clears highlights");
 }
 
 #[test]
@@ -973,11 +933,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     press(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Tab]);
     assert_eq!(popup(&app).unwrap().items, ["Copy", "Itemization"], "busy until the answer lands");
     settle(&mut app);
-    assert_eq!(
-        popup(&app).unwrap().items,
-        ["Disable", "Delete", "Copy", "Edit", "Itemization"],
-        "relisted for the copy"
-    );
+    assert_eq!(popup(&app).unwrap().items, ["Disable", "Delete", "Copy", "Edit", "Itemization"], "relisted for copy");
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(transcript(&app), ["Hello."]);
     assert_hides(&mut app, "‹ 1/2 ›");
@@ -1070,11 +1026,7 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     );
     assert_eq!((fg_at(&buffer, 2, header + 1), buffer[(4, header + 2)].bg), (P.border_accent, P.selected_bg));
     let narrow = draw(&mut app, 24, 12);
-    assert_eq!(
-        cells(&narrow, header + 2, 2, 14),
-        "│ ❯ Disab… │",
-        "capped at half the screen's width, longer labels cut"
-    );
+    assert_eq!(cells(&narrow, header + 2, 2, 14), "│ ❯ Disab… │", "capped at half the screen width, longer labels cut");
 
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
@@ -1425,11 +1377,7 @@ fn a_history_failure_is_reported_once_until_a_write_succeeds() {
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
     command(&mut app, "/inspector");
-    assert_eq!(
-        (reports(&app).len(), logfile::errors_since(mark, &text).len()),
-        (2, 2),
-        "a write that succeeded clears it"
-    );
+    assert_eq!((reports(&app).len(), logfile::errors_since(mark, &text).len()), (2, 2), "a successful write clears it");
 }
 
 #[test]
@@ -1823,11 +1771,7 @@ fn a_cards_text_starts_at_its_roles_column() {
         let y = row_of(&buffer, said);
         (text_row(&buffer, y - 1), text_row(&buffer, y))
     };
-    assert_eq!(
-        card(&mut app, "Tell me"),
-        ("┃ #9 User".to_owned(), "┃    Tell me a story.".to_owned()),
-        "#9 the highest"
-    );
+    assert_eq!(card(&mut app, "Tell me"), ("┃ #9 User".to_owned(), "┃    Tell me a story.".to_owned()), "#9 highest");
     let reply = add_turn(&app, &id, |chat| {
         let mut message = Message::model(chat, &Config::default());
         message.content = Arc::new("Here's a story.".into());
@@ -2483,11 +2427,7 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
     let look = app.look();
     let fresh = chat::Chat::open(&app.runtime, id.clone()).unwrap().blocks(&look);
     let heights = |blocks: &chat::Blocks| (0..9).map(|at| blocks.height(at)).collect::<Vec<_>>();
-    assert_eq!(
-        heights(&shown_transcript(&app).blocks),
-        heights(&fresh),
-        "with the heights a layout from scratch gives"
-    );
+    assert_eq!(heights(&shown_transcript(&app).blocks), heights(&fresh), "the heights a layout from scratch gives");
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Home]);
     assert!(top(&mut app).starts_with("#1 "), "the first message above it");

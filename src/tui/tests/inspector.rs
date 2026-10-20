@@ -191,11 +191,7 @@ fn the_itemization_shows_its_views_as_tabs_atop_the_window() {
     assert_eq!(tab_bar(&mut app, 120, 30), bar(" Breakdown "), "tab moves the band");
     press(&mut app, &[KeyCode::Tab]);
     ctrl(&mut app, 'a');
-    assert_eq!(
-        tab_bar(&mut app, 30, 20),
-        (" Prompt as sent".to_owned(), " Prompt as sent ".to_owned()),
-        "kept in view"
-    );
+    assert_eq!(tab_bar(&mut app, 30, 20), (" Prompt as sent".to_owned(), " Prompt as sent ".to_owned()), "in view");
     let buffer = draw(&mut app, 120, 30);
     let window = app.box_content().0;
     let tabs = cells(&buffer, window.y, window.x, window.right());
@@ -219,10 +215,7 @@ fn an_itemization_breakdown_row_right_aligns_its_count() {
     let padded = |rows: &[String], lead: &str, count: &str| {
         let row = rows.iter().find(|row| row.starts_with(lead)).unwrap_or_else(|| panic!("no row {lead:?}"));
         let gap = row.strip_prefix(lead).and_then(|rest| rest.strip_suffix(count));
-        assert!(
-            gap.is_some_and(|gap| !gap.is_empty() && gap.trim().is_empty()),
-            "{row:?}: {lead:?}, spaces, {count:?}"
-        );
+        assert!(gap.is_some_and(|gap| !gap.is_empty() && gap.trim().is_empty()), "{row:?}: {lead:?} spaces {count:?}");
         row.chars().count()
     };
     let rows = box_at(&mut app, 120, 40).1;

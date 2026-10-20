@@ -1346,14 +1346,8 @@ fn on_codex(app: &mut App, issuer: u16) {
 
 fn stage_codex_login(runtime: &Runtime) {
     let expires = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_secs(3600)).unwrap();
-    let entry = json!({
-        "type": "oauth",
-        "access_token": "access-1",
-        "refresh_token": "refresh-1",
-        "id_token": "a.b.c",
-        "account_id": "acct-123",
-        "expires_at": expires.to_string(),
-    });
+    let entry = json!({"type": "oauth", "access_token": "access-1", "refresh_token": "refresh-1", "id_token": "a.b.c",
+                       "account_id": "acct-123", "expires_at": expires.to_string()});
     runtime.set_credential(codex::KEY, "Work", entry).unwrap();
 }
 

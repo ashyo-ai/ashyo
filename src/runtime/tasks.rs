@@ -158,11 +158,7 @@ mod tests {
         check("a deleted alternate");
         let modified = runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap();
         assert!(runtime.stamp_content_tokens(&chat_id, uuid("a1"), 3, crate::chat::hash("Edited.")));
-        assert_eq!(
-            runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap(),
-            modified,
-            "a stamp modifies nothing"
-        );
+        assert_eq!(runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap(), modified, "stamp modifies nothing");
         check("a token stamp");
         runtime.with_chat(&chat_id, |chat| chat.set_draft("Half a thought.")).unwrap();
         let drafted = runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap();

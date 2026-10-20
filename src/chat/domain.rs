@@ -1345,11 +1345,7 @@ mod tests {
         let (mut read, reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
         let mut reader = reader.expect("more to read");
         let positions = |chat: &Chat| chat.path().iter().map(|turn| chat.turn_position(turn.id).unwrap()).collect();
-        assert_eq!(
-            (positions(&read), read.item_count()),
-            (vec![4, 5], 6),
-            "the last two turns through a link, numbered"
-        );
+        assert_eq!((positions(&read), read.item_count()), (vec![4, 5], 6), "last two turns through a link, numbered");
         assert_eq!((reader.read(), read.meta().turn_count), (3, 6), "two turns and their link, no further");
         assert!(matches!(read.check_streamable(), Err(Error::StillLoading)), "changes wait for the path");
         while let Some(batch) = reader.next(2).unwrap() {
@@ -1548,10 +1544,7 @@ mod tests {
         stamps.extend([(id(0, 0), (3, hi)), (id(1, 0), (4, hi))]);
         let (shared, revision) = (chat.clone(), chat.revision());
         chat.stamp_content_tokens(&stale);
-        assert!(
-            Arc::ptr_eq(&chat.turns, &shared.turns) && chat.revision() == revision,
-            "nothing stamped, nothing moved"
-        );
+        assert!(Arc::ptr_eq(&chat.turns, &shared.turns) && chat.revision() == revision, "nothing stamped or moved");
         assert_eq!(chat.unsaved, Unsaved::default());
         chat.stamp_content_tokens(&stamps);
         let counts: Vec<Vec<_>> = (chat.turns.iter())
