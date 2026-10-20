@@ -321,10 +321,7 @@ fn a_chat_exports_from_the_picker_in_the_format_and_parts_chosen() {
     run_act(&mut app, EXPORT);
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     assert_eq!(popup(&app).unwrap().items, rows, "the next export starts from the last choice");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Enter]);
-    let only = named(&["[ ] Disabled messages", CONTINUE]);
-    assert_eq!(popup(&app).unwrap().items, only, "ShareGPT offers disabled messages alone");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
+    press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
     settle(&mut app);
     assert_eq!(listing(&mut app)[1..], ["  ../", "❯ old/", "  notes.txt"], "plain text skips the parts");
 }

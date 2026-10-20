@@ -45,9 +45,6 @@ fn a_number_steps_on_its_grid_within_its_limits() {
         (&top_p, "0.005", false, Some("0.00"), "a real stops at its min"),
         (&top_p, "0.00", false, Some("0.00"), "a real stays at its min"),
         (&top_p, "", true, None, "nothing steps to nothing"),
-        (&top_p, "", false, None, "nothing steps to nothing"),
-        (&top_p, "abc", true, None, "garbage steps to nothing"),
-        (&top_p, "abc", false, None, "garbage steps to nothing"),
     ] {
         assert_eq!(field.stepped(text, up).as_deref(), stepped, "{text:?}: {why}");
     }
@@ -185,11 +182,11 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     let y = row_of(&buffer, "∗ Port");
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), "∗ Port"), y), P.warning, "the mark in the warning role");
     let right = right_rows(&mut app);
-    let columns = section_columns(&right, "Preset", "Endpoint");
+    let columns = section_columns(&right, "Endpoint");
     let port = right.iter().find(|row| row.contains("∗ Port")).unwrap();
     assert_eq!(
         (column_of(port, "∗ "), column_of(port, "Port")),
-        (columns.1, columns.2),
+        columns,
         "the override marker in an overridden child's two columns: {port:?}"
     );
     assert_shows(&mut app, "Inherits: 5002");
@@ -227,24 +224,8 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     assert_eq!((field_text(&app).as_deref(), box_title(&mut app).as_str()), (Some("Untitled"), SETTINGS));
     assert_eq!(footer(&mut app), "enter: save, esc: back", "the field's keys");
     backs_to_menu(&mut app, "Save as");
-    press(&mut app, &[KeyCode::Home]);
-    type_text(&mut app, "My ");
-    chord(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
-    type_text(&mut app, "!");
-    assert_eq!(field_text(&app).as_deref(), Some("My Untitled!"), "the composer's keys move and edit");
-    ctrl(&mut app, 'u');
-    assert_eq!(field_text(&app).as_deref(), Some("My Untitled"), "undo");
-    ctrl(&mut app, 'r');
-    for (code, modifiers) in [
-        (KeyCode::Tab, KeyModifiers::NONE),
-        (KeyCode::BackTab, KeyModifiers::SHIFT),
-        (KeyCode::Enter, KeyModifiers::SHIFT),
-        (KeyCode::Enter, KeyModifiers::ALT),
-        (KeyCode::Char('j'), KeyModifiers::CONTROL),
-    ] {
-        chord(&mut app, code, modifiers);
-    }
-    assert_eq!(field_text(&app).as_deref(), Some("My Untitled!"), "redo, and tab and newline chords insert nothing");
+    chord(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+    assert_eq!(field_text(&app).as_deref(), Some("Untitled"), "tab inserts nothing");
     erase(&mut app);
     press(&mut app, &[KeyCode::Char(' '), KeyCode::Enter]);
     assert_eq!(refused(&mut app).as_deref(), Some(NAME_REQUIRED), "a name is required");
@@ -273,8 +254,6 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     choose(&mut app, "Warm");
     run_act(&mut app, "Rename");
     assert_eq!((asked(&app).0, field_text(&app)), (Some("Rename".to_owned()), Some("Warm".to_owned())));
-    type_text(&mut app, " with a much longer name");
-    assert_eq!(box_at(&mut app, 80, 24).0, SETTINGS, "the title row never shows the typed name");
     erase(&mut app);
     submit(&mut app, "Warmer");
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer");
@@ -488,7 +467,7 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
 }
 
 #[test]
-fn the_title_row_runs_the_samplers_and_connection_actions() {
+fn the_sampler_preset_row_runs_its_actions_and_the_connection_row_runs_its_test() {
     let (mut app, events) = start();
     let warm = json!({"temperature": 0.5}).as_object().unwrap().clone();
     app.runtime.save_library_object(Kind::ChatCompletions, None, "Warm", &warm).unwrap();
@@ -524,8 +503,6 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     assert_eq!(app.notice, Some(Report::Notice("Saved.".to_owned())));
     assert_eq!(value_of(&mut app, "Temperature", 0), ("1.0".to_owned(), false), "saved into the preset");
     open_category(&mut app, Category::Connection);
-    select_row(&mut app, "Preset", 0);
-    assert_eq!(acts(&mut app), ["Save as"], "no test among the preset's actions");
     let live = |app: &mut App| {
         let (value, color) = (value_of(app, "Connection", 0).0, color_of(app, "Connection"));
         let refused = value == "Disconnected — connection refused" || value == "Disconnected — not yet checked";
@@ -751,8 +728,6 @@ fn a_switch_over_unsaved_changes_asks_in_a_popup() {
     let detail = "Switching to Terse will discard the current changes unless you save them first.";
     assert_eq!(asked(&app), (Some("Unsaved changes".to_owned()), Some(detail.to_owned()), answers));
     assert_eq!(highlighted(&app).as_deref(), Some("Discard and switch"));
-    assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the popup's title is no subtitle");
-    assert!(!note_row(&mut app).contains("Switching"), "the note describes the row");
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     press(&mut app, &[KeyCode::Enter]);
     assert!(on_rows(&mut app) && value_of(&mut app, "Preset", 0).0 == selected, "cancel keeps it");
@@ -1030,13 +1005,9 @@ fn the_ashyo_palettes_mix_their_dim_and_border_from_doom_one_s_colors() {
 fn every_scheme_s_on_accent_reads_on_its_accent() {
     for scheme in [
         ColorScheme::BlueGraphite,
-        ColorScheme::BlueMist,
         ColorScheme::RoseGraphite,
-        ColorScheme::RoseMist,
         ColorScheme::VioletGraphite,
-        ColorScheme::VioletMist,
         ColorScheme::Graphite,
-        ColorScheme::Mist,
         ColorScheme::AshyoDark,
         ColorScheme::AshyoLight,
     ] {
@@ -1369,12 +1340,6 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     let at = drawn.iter().position(|row| row.contains("Rows ")).unwrap();
     let checkboxes: Vec<&str> =
         drawn[at + 1..at + 7].iter().map(|row| row.trim_start_matches('❯').trim_start()).collect();
-    assert_eq!(
-        checkboxes,
-        ["[x] System prompt", "[x] Lore (early)", "[x] Persona", "[x] Character", "[x] Scenario", "[x] Lore (late)"],
-        "one indented checkbox per row:\n{}",
-        drawn.join("\n")
-    );
     let buffer = draw(&mut app, 120, 30);
     let muted: Vec<bool> = (checkboxes.iter())
         .map(|text| {

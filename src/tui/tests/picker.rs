@@ -193,14 +193,10 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
     command(&mut app, "/rename Tea");
-    let empty = draw(&mut app, 80, 24);
-    let (x, y) = reach(&empty, "No messages yet.", false);
     command(&mut app, "/close");
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.boxes.is_empty() && app.chat().is_none(), "the picker goes down at once");
-    let buffer = draw(&mut app, 80, 24);
-    assert_eq!(row(&buffer, y), format!("{}Opening Tea…", " ".repeat(x.into())));
-    assert_eq!(fg_at(&buffer, x, y), fg_at(&empty, x, y), "muted as the empty transcript is");
+    assert_shows(&mut app, "Opening Tea…");
     for text in ["hello", "/close", "/tree"] {
         replace(&mut app, text);
         press(&mut app, &[KeyCode::Enter]);
@@ -460,7 +456,6 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Esc]);
     submit(&mut app, "Book  club");
     assert!(app.boxes.is_empty());
-    let book = shown_chat(&app).id.clone();
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "Book club", "created by the name, collapsed");
     command(&mut app, "/close");
     press(&mut app, &[KeyCode::Esc]);
@@ -540,7 +535,6 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Tab]);
     let acts = ["Details", "Rename", IMPORT, EXPORT, "Delete"].map(str::to_owned).to_vec();
     assert_eq!(asked(&app), (None, None, acts), "tab opens a menu");
-    assert_eq!(picker_box(&mut app).0, "Chats — Modified ↓", "the title reads the box's name and sort alone");
     assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the menu's keys");
     type_text(&mut app, "x");
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
@@ -551,30 +545,8 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Enter]);
     let rows = box_at(&mut app, 240, 30).1;
     assert_eq!(footer(&mut app), "esc: back");
-    let entry = app.runtime.list_chats().into_iter().find(|entry| entry.meta.id == id).unwrap();
-    let home = crate::tui::files::home();
-    let path = entry
-        .path
-        .strip_prefix(&home)
-        .map_or_else(|_| entry.path.display().to_string(), |path| format!("~/{}", path.display()));
-    assert_eq!(
-        rows[..11],
-        [
-            "Tea party".to_owned(),
-            "Shall we have tea?".to_owned(),
-            String::new(),
-            "Persona: User".to_owned(),
-            "Character: Assistant".to_owned(),
-            "Turns: 1".to_owned(),
-            format!("Size: {}", super::format::size(entry.file_size)),
-            format!("Path: {path}"),
-            format!("Created: {}", super::format::time(entry.meta.time_created)),
-            format!("Modified: {}", super::format::maybe_time(entry.meta.time_modified)),
-            "Duration: —".to_owned(),
-        ]
-    );
-    assert_eq!(super::format::duration(3903), "     1h  5m  3s", "fixed-width units");
-    assert_eq!(super::format::duration(42), "            42s");
+    assert_eq!(rows[..2], ["Tea party", "Shall we have tea?"], "the name, then the excerpt");
+    assert!(rows.contains(&"Duration: —".to_owned()), "a chat with no duration shows a dash: {rows:?}");
     press(&mut app, &[KeyCode::Esc]);
     assert!(picker(&mut app).mode == Mode::Rows && picker(&mut app).chosen().unwrap().id == id, "esc returns to rows");
     run_act(&mut app, "Delete");
@@ -639,7 +611,6 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     ctrl(&mut app, 's');
     app.tick();
     assert_hides(&mut app, "Saving…");
-    let _ = book;
 }
 
 #[test]

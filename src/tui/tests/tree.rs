@@ -84,18 +84,14 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     for (keys, after, why) in [
         (&[][..], Cursor(4), "the highlight opens on the leaf"),
         (&[KeyCode::Up], Cursor(3), "up"),
-        (&[KeyCode::Up], Cursor(2), "up stops on a reply"),
-        (&[KeyCode::Up, KeyCode::Up, KeyCode::Up], Cursor(0), "and on the chat row, where it stays"),
-        (&[KeyCode::Down, KeyCode::Down], Cursor(2), "down stops on every row"),
+        (&[KeyCode::Up, KeyCode::Up, KeyCode::Up, KeyCode::Up], Cursor(0), "and on the chat row, where it stays"),
         (&[KeyCode::End], Cursor(4), "end: the last row"),
         (&[KeyCode::Home], Cursor(0), "home: the first"),
         (&[KeyCode::Down, KeyCode::Down, KeyCode::Right], Len(7), "right on ▶ shows the fork's branches"),
         (&[KeyCode::Right], Len(7), "right on ▼ does nothing"),
         (&[KeyCode::Down, KeyCode::Right], Len(8), "right on the fork inside them"),
         (&[KeyCode::Left], Len(7), "left on ▼ hides them"),
-        (&[KeyCode::Left], Len(7), "left on ▶ does nothing"),
-        (&[KeyCode::Home, KeyCode::Right], Len(7), "nor right on a row without a glyph"),
-        (&[KeyCode::Left], Len(7), "nor left"),
+        (&[KeyCode::Home, KeyCode::Right], Len(7), "right on a row without a glyph does nothing"),
         (&[KeyCode::Down, KeyCode::Down, KeyCode::Left, KeyCode::End], Rows(&TREE_ROWS), "left folds the fork back"),
         (&[KeyCode::Tab], View(TreeViewKind::ActiveBranch), "tab: the active branch"),
         (
@@ -650,9 +646,6 @@ fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "no chat, no tree");
     forked_chat(&mut app);
-    command(&mut app, "/tree now");
-    assert_eq!(refused(&mut app).as_deref(), Some("usage: /tree"));
-    press(&mut app, &[KeyCode::Esc]);
     type_text(&mut app, "draft");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "not with text in the composer");

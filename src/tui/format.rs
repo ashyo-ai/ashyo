@@ -296,6 +296,12 @@ mod tests {
     }
 
     #[test]
+    fn a_duration_pads_each_unit_from_its_largest_to_a_fixed_width() {
+        assert_eq!(duration(3903), "     1h  5m  3s", "fixed-width units");
+        assert_eq!(duration(42), "            42s");
+    }
+
+    #[test]
     fn wrap_breaks_at_words_and_long_words() {
         assert_eq!(wrap("one two three", 7), ["one two", "three"]);
         assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);

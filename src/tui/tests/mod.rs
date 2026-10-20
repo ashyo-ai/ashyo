@@ -1008,11 +1008,10 @@ fn right_rows(app: &mut App) -> Vec<String> {
     (picker_box(app).1.iter()).filter_map(|row| row.split('│').nth(1).map(|right| right.replace('❯', " "))).collect()
 }
 
-fn section_columns(rows: &[String], top: &str, heading: &str) -> (u16, u16, u16, bool) {
+fn section_columns(rows: &[String], heading: &str) -> (u16, u16) {
     let at = rows.iter().position(|row| row.trim() == heading).unwrap_or_else(|| panic!("no {heading:?}: {rows:?}"));
-    let top_row = rows.iter().find(|row| row.trim_start().starts_with(top)).unwrap();
     let child = (rows[at + 1].chars()).position(|c| c != ' ' && c != '∗').unwrap() as u16;
-    (column_of(top_row, top), column_of(&rows[at], heading), child, rows[at - 1].is_empty())
+    (column_of(&rows[at], heading), child)
 }
 
 fn listed_providers() -> Vec<ModelProvider> {
