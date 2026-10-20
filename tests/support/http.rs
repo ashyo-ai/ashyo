@@ -58,7 +58,7 @@ pub fn read_request(stream: &TcpStream) -> Option<Request> {
 
 pub enum Answer {
     Body(u16, String),
-    Events(Vec<(Duration, String)>, Duration),
+    Events(Vec<String>),
     Held(Vec<String>, Gate),
     Raw(Box<dyn FnOnce(&mut TcpStream) + Send>),
 }
@@ -70,8 +70,7 @@ impl From<(u16, String)> for Answer {
 }
 
 pub fn events(chunks: Vec<String>) -> Answer {
-    let chunks = chunks.into_iter().map(|chunk| (Duration::ZERO, chunk));
-    Answer::Events(chunks.collect(), Duration::ZERO)
+    Answer::Events(chunks)
 }
 
 pub const EVENTS_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
@@ -83,14 +82,12 @@ fn answer(stream: &mut TcpStream, answer: Answer) {
             let _ = stream.write_all(head.as_bytes());
             let _ = stream.write_all(body.as_bytes());
         }
-        Answer::Events(chunks, hold) => {
+        Answer::Events(chunks) => {
             let _ = stream.write_all(EVENTS_HEAD.as_bytes());
-            for (delay, chunk) in chunks {
-                thread::sleep(delay);
+            for chunk in chunks {
                 let _ = stream.write_all(chunk.as_bytes());
                 let _ = stream.flush();
             }
-            thread::sleep(hold);
         }
         Answer::Held(chunks, gate) => {
             let _ = stream.write_all(EVENTS_HEAD.as_bytes());
