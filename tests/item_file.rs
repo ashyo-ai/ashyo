@@ -69,18 +69,8 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
     let preset = serde_json::from_str::<Value>(&config.export_item(Kind::Connection, "Local").unwrap()).unwrap();
     let keys: Vec<&str> = preset.as_object().unwrap().keys().map(String::as_str).collect();
     assert_eq!(
-        keys,
-        [
-            "version",
-            "kind",
-            "name",
-            "provider",
-            "protocol",
-            "address",
-            "port",
-            "context_size",
-            "context_size_auto_update"
-        ],
+        keys.join(" "),
+        "version kind name provider protocol address port context_size context_size_auto_update",
         "a preset's own provider's fields, no account"
     );
     let copy = config.connection_presets.iter().find(|preset| preset.name == "Local (2)").unwrap();

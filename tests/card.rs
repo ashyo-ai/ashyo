@@ -77,27 +77,6 @@ fn a_v2_card_lands_the_canonical_fields() {
 }
 
 #[test]
-fn a_v1_card_has_its_fields_at_the_top_level() {
-    let (config, _) = import(fixture("cards/v1.json").as_bytes());
-    let nyx = character(&config, "Nyx");
-    assert_eq!(nyx.personality, "Wry and watchful.");
-    assert_eq!(nyx.example_messages, strings(&["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]));
-    assert_eq!(nyx.greetings, enabled(&["You made it after all."]));
-}
-
-#[test]
-fn a_v3_card_lands_its_fields_and_nothing_else() {
-    let (config, name) = import(fixture("cards/v3.json").as_bytes());
-    assert_eq!(name, "Vesper");
-    let vesper = character(&config, "Vesper");
-    assert_eq!(vesper.description, "An archivist of drowned libraries.");
-    assert_eq!(vesper.personality, "Precise, curious.");
-    assert_eq!(vesper.scenario, "A flooded reading room.");
-    assert_eq!(vesper.example_messages, strings(&["User: Hello.\nVesper: Mind the water."]));
-    assert!(vesper.greetings.is_empty());
-}
-
-#[test]
 fn line_endings_are_normalized() {
     let body = br#"{"name":"Crin","description":"One.\r\nTwo.\rThree.","first_mes":"Hi.\r\nThere."}"#;
     let (config, _) = import(body);

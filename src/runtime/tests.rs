@@ -4,11 +4,13 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Map, json};
 
 use super::{Catalog, CatalogEntry, Error, Generate, Runtime, StreamEvent, catalog};
-use crate::chat::{self, Chat, Store};
+use crate::chat::{self, Chat, Patch, Store};
 use crate::config::Kind;
+use crate::prompt::Inputs;
+use crate::provider::koboldcpp;
 use crate::settings_patch;
 use crate::support::http::serve;
 use crate::support::scratch::runtime;
@@ -315,6 +317,24 @@ fn a_chat_reopened_mid_fetch_records_no_provider_names() {
     runtime.refresh_chat_connection_metadata(&id).unwrap();
     let names = runtime.lock().providers.model_provider_names.clone();
     assert_eq!(names, HashMap::from([("chutes".to_owned(), "Chutes".to_owned())]));
+}
+
+#[test]
+fn renaming_an_instruct_template_moves_its_parity_delta() {
+    let runtime = runtime("parity-rename");
+    runtime.save_library_object(Kind::InstructTemplate, None, "Plain", &Map::new()).unwrap();
+    let id = runtime.create_chat(None, false);
+    let patch = settings_patch!(
+        connection_provider: Patch::Set(koboldcpp::KEY), instruct_template: Patch::Set("Plain".to_owned()),
+    );
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    let inputs = |runtime: &Runtime| Inputs::freeze(&staging::live_chat(runtime, &id), &runtime.config()).unwrap();
+    let plain = inputs(&runtime);
+    runtime.lock().providers.parity.record(&plain, 12);
+    runtime.rename_preset(Kind::InstructTemplate, "Plain", "Plain 2").unwrap();
+    let renamed = inputs(&runtime);
+    let parity = runtime.lock().providers.parity.clone();
+    assert_eq!((parity.delta(&plain), parity.delta(&renamed)), (None, Some(12)));
 }
 
 #[test]

@@ -347,10 +347,6 @@ impl Runtime {
         f(&mut self.lock().providers)
     }
 
-    pub fn parity<R>(&self, f: impl FnOnce(&mut ParityDeltas) -> R) -> R {
-        f(&mut self.lock().providers.parity)
-    }
-
     pub(crate) fn provider_state<T: Default + Send + 'static, R>(
         &self,
         key: ProviderKey,

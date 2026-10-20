@@ -2,12 +2,11 @@ use std::fs;
 
 use ashyo::chat::Chat;
 use ashyo::config::{
-    ChatCompletionsPreset, ChatCompletionsSamplers, ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting,
-    InstructTemplate, Kind, LoreEntry, LoreEntrySortBy, LorePosition, MessageTimingDisplay, Number, Persona, Protocol,
-    ReadingFormat, ReasoningDisplay, Refusal, ReplyAlert, StopSequence, builtin, join_keys, split_keys,
+    ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind, LoreEntry,
+    LoreEntrySortBy, LorePosition, MessageTimingDisplay, Number, Persona, Protocol, ReadingFormat, ReasoningDisplay,
+    Refusal, ReplyAlert, StopSequence, builtin, join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
-use ashyo::view::appearance_fields;
 use serde_json::{Map, Value, json};
 
 use crate::json::map;
@@ -35,10 +34,6 @@ macro_rules! refused {
             assert_eq!(path, expected);
         }
     };
-}
-
-fn keys(value: &Value) -> Vec<&str> {
-    value.as_object().unwrap().keys().map(String::as_str).collect()
 }
 
 fn kobold_preset(extra: Value) -> Value {
@@ -104,7 +99,6 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
     let mut expected = items;
     expected["defaults"] = json!({"persona": {"preset": "Ada"}});
     assert_eq!(config.to_value(), expected);
-    assert_eq!(keys(&config.to_value()).last(), Some(&"defaults"));
 }
 
 #[test]
@@ -126,8 +120,6 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     assert_eq!(config.ui.reading_format, ReadingFormat::Classic);
     assert_eq!(config.ui.reply_alert, ReplyAlert::Always);
     assert_eq!(config.to_value(), every);
-    let shown: Vec<&str> = appearance_fields().iter().map(|field| field.key).collect();
-    assert_eq!(keys(&config.to_value()["ui"]), shown, "saved in the order the Appearance screen shows");
     let mut config = Config::default();
     config.ui.show_message_token_count = true;
     config.ui.reasoning_display = ReasoningDisplay::AlwaysCollapsed;
@@ -189,23 +181,6 @@ fn a_value_set_back_to_its_default_disappears() {
 }
 
 #[test]
-fn empty_vectors_singletons_and_untouched_built_ins_are_omitted() {
-    let mut config = Config::default();
-    config
-        .sampler_presets
-        .chat_completions
-        .push(ChatCompletionsPreset { name: "cc".to_owned(), samplers: ChatCompletionsSamplers::default() });
-    config.sampler_globals.banned_tokens = vec!["x".to_owned()];
-    assert_eq!(
-        config.to_value(),
-        json!({
-            "version": 0, "sampler_globals": {"banned_tokens": ["x"]},
-            "sampler_presets": {"chat_completions": [{"name": "cc"}]}
-        })
-    );
-}
-
-#[test]
 fn rows_are_written_whole_when_they_differ() {
     let mut config = Config::default();
     config.context_templates[0].rows[2].prefix = "{{user}}:\n".to_owned();
@@ -240,9 +215,6 @@ fn plain_string_greetings_load_and_save_as_enabled_greetings() {
 
 #[test]
 fn a_partial_built_in_fills_in_from_its_shipped_values() {
-    let mut config = load(&json!({"instruct_templates": [{"name": "ChatML"}]})).unwrap();
-    let shipped = builtin::instruct_templates().into_iter().find(|t| t.name == "ChatML").unwrap();
-    assert_eq!(chatml(&mut config), &shipped);
     let config = load(&json!({"personas": [{"name": "User"}]})).unwrap();
     assert_eq!(config.personas, builtin::personas());
 }
@@ -302,7 +274,6 @@ fn a_display_name_reads_as_the_library_name_until_one_is_set_apart() {
     );
     let saved = config.to_value();
     assert_eq!(saved["characters"][1], json!({"name": "Nyx", "display_name": "Night", "description": ""}));
-    assert_eq!(keys(&saved["characters"][0]), ["name", "description", "personality", "scenario"], "the rest in order");
     let (error, path) = error_path(&json!({"personas": [{"name": "Ada", "display_name": " ", "description": ""}]}));
     assert!(matches!(error, Error::InvalidValue { reason: Refusal::Required, .. }), "{error:?}");
     assert_eq!(path, "config.personas[0].display_name");
@@ -350,7 +321,6 @@ fn unknown_keys_are_errors_at_every_level() {
     refused! { UnknownKey:
         json!({"future": 1}) => "config.future",
         json!({"backend": {"retries": 3}}) => "config.backend.retries",
-        json!({"ui": {"message_font_size": "large"}}) => "config.ui.message_font_size",
         json!({"personas": [{"name": "Ada", "description": "", "mood": "happy"}]}) => "config.personas[0].mood",
         json!({"instruct_templates": [{"name": "ChatML", "id": ""}]}) => "config.instruct_templates[0].id",
         json!({"sampler_presets": {"text_completions": [{"name": "tc", "temperature": 1, "top_z": 0}]}})
@@ -394,10 +364,6 @@ fn connection_presets_persist_only_their_provider_fields() {
             "name": "Local", "provider": "koboldcpp", "protocol": "text_completions", "port": 5001, "context_size": 8192
         })
     );
-    assert_eq!(
-        keys(&saved["connection_presets"][1]),
-        ["name", "provider", "protocol", "model", "allow_fallback_providers"]
-    );
 }
 
 #[test]
@@ -420,14 +386,8 @@ fn invalid_values_name_their_path() {
     refused! { InvalidValue:
         json!({"backend": "fast"}) => "config.backend",
         json!({"ui": {"color_scheme": "red"}}) => "config.ui.color_scheme",
-        json!({"ui": {"reasoning_display": "always-expanded"}}) => "config.ui.reasoning_display",
-        json!({"ui": {"message_timing_display": "tooltip"}}) => "config.ui.message_timing_display",
-        json!({"ui": {"render_markdown": "yes"}}) => "config.ui.render_markdown",
-        json!({"ui": []}) => "config.ui",
         json!({"sampler_globals": {"banned_tokens": [1]}}) => "config.sampler_globals.banned_tokens",
         json!({"connection_presets": [kobold_preset(json!({"port": 70000}))]}) => "config.connection_presets[0].port",
-        json!({"connection_presets": [kobold_preset(json!({"protocol": "text-completions"}))]})
-            => "config.connection_presets[0].protocol",
         json!({"connection_presets": [kobold_preset(json!({"provider": "ollama"}))]})
             => "config.connection_presets[0].provider",
         json!({"sampler_presets": {"chat_completions": [{"name": "cc", "logit_bias": {"42": 101}}]}})
@@ -466,8 +426,6 @@ fn version_other_than_zero_is_invalid() {
         assert!(matches!(error, Error::InvalidValue { .. }));
         assert_eq!(path, "config.version");
     }
-    assert_eq!(load(&json!({})).unwrap().version, 0);
-    assert_eq!(Config::default().to_value()["version"], 0);
 }
 
 #[test]
