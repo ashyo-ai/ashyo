@@ -49,7 +49,7 @@ impl Runtime {
             "flush",
             |runtime| runtime.flush(),
             |runtime, failures| {
-                let failures = failures.unwrap_or_else(|| vec![Error::Panicked("flush").to_string()]);
+                let failures = failures.unwrap_or_else(|error| vec![error.to_string()]);
                 runtime.lock().publish(StreamEvent::Flushed { failures });
             },
         );
@@ -131,8 +131,8 @@ impl Runtime {
                 shared.catalog.insert(id.clone(), catalog::entry_at(commit.meta, store.path().to_owned(), stamp));
                 if shared.closed.get(&id).is_some_and(|chat| !chat.unwritten()) {
                     shared.closed.remove(&id);
-                    cleanups.push(id.clone());
-                    shared.publish(StreamEvent::Saved { chat_id: id });
+                    cleanups.push(id);
+                    shared.publish(StreamEvent::Saved {});
                 }
                 None
             }
@@ -180,7 +180,7 @@ impl Runtime {
                 if let (Some(meta), Some(stamp)) = (listed, stamp) {
                     shared.catalog.insert(meta.id.clone(), catalog::entry_at(meta, store.path().to_owned(), stamp));
                 }
-                shared.publish(StreamEvent::Saved { chat_id: rewrite.id.clone() });
+                shared.publish(StreamEvent::Saved {});
                 None
             }
             Err(failure) => {

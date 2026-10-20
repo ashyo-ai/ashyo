@@ -170,12 +170,12 @@ impl Runtime {
         let chat_id = chat_id.to_owned();
         self.spawn_worker("context-marker", read, move |runtime, read| {
             let turn = match read {
-                Some(Ok(turn)) => turn,
-                Some(Err(failure)) => {
+                Ok(Ok(turn)) => turn,
+                Ok(Err(failure)) => {
                     error!("Could not read the context marker of chat {chat_id}: {}", Chain(&failure));
                     None
                 }
-                None => None,
+                Err(_) => None,
             };
             let mut shared = runtime.lock();
             let reading = Some(ContextMarker::Reading(reply));

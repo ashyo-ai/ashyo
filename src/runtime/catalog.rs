@@ -82,7 +82,7 @@ impl Runtime {
             "rescan",
             |runtime| runtime.rescan(),
             |runtime, done| {
-                if let Some(Err(failure)) = &done {
+                if let Ok(Err(failure)) = &done {
                     error!("Could not rescan the chats: {}", Chain(failure));
                 }
                 runtime.lock().publish(StreamEvent::Rescanned);

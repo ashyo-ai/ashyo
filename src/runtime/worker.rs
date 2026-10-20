@@ -79,18 +79,16 @@ impl Runtime {
         &self,
         name: &'static str,
         work: impl FnOnce(&Runtime) -> T + Send + 'static,
-        done: impl FnOnce(&Runtime, Option<T>) + Send + 'static,
+        done: impl FnOnce(&Runtime, Result<T>) + Send + 'static,
     ) -> JoinHandle<()> {
-        let runtime = self.handle();
+        let runtime = self.clone();
         thread::Builder::new()
             .name(format!("ashyo-worker {name}"))
             .spawn(move || {
-                let worked = panic::catch_unwind(AssertUnwindSafe(|| work(&runtime)));
-                let worked = worked
-                    .inspect_err(|payload| {
-                        error!("[ashyo worker {name}] panicked: {}", panic_message(&**payload));
-                    })
-                    .ok();
+                let worked = panic::catch_unwind(AssertUnwindSafe(|| work(&runtime))).map_err(|payload| {
+                    error!("[ashyo worker {name}] panicked: {}", panic_message(&*payload));
+                    Error::Panicked(name)
+                });
                 done(&runtime, worked);
             })
             .expect("the OS starts a thread")
@@ -121,7 +119,7 @@ impl Runtime {
         };
         let request = move |runtime: &Runtime| request(runtime, number);
         self.spawn_worker(name, request, move |runtime, answered| {
-            let event = match answered.unwrap_or(Err(Error::Panicked(name))) {
+            let event = match answered.flatten() {
                 Ok(answer) => StreamEvent::Answered { request: number, answer },
                 Err(error) => StreamEvent::Refused { request: number, error },
             };
@@ -146,7 +144,7 @@ impl Runtime {
         let stop = Stop::cancellable();
         self.start_numbered("login", Some(stop.clone()), move |runtime, request| {
             info!("Logging {:?} account {account:?} in by {method:?}", provider.label());
-            let notify = Notify { runtime: runtime.handle(), request, stop };
+            let notify = Notify { runtime: runtime.clone(), request, stop };
             (provider.adapter()).login(runtime, &account, method, &notify)?;
             Ok(Answer::LoggedIn)
         })
@@ -171,9 +169,9 @@ impl Runtime {
         };
         self.spawn_worker("connection-metadata", refresh, |runtime, refreshed| {
             let event = match refreshed {
-                None | Some((_, Ok(false))) => return,
-                Some((chat_id, Ok(true))) => StreamEvent::Refreshed { chat_id },
-                Some((chat_id, Err(error))) => StreamEvent::RefreshFailed { chat_id, error },
+                Err(_) | Ok((_, Ok(false))) => return,
+                Ok((chat_id, Ok(true))) => StreamEvent::Refreshed { chat_id },
+                Ok((chat_id, Err(error))) => StreamEvent::RefreshFailed { chat_id, error },
             };
             runtime.lock().publish(event);
         });

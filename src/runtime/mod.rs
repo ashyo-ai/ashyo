@@ -49,7 +49,7 @@ pub use inspection::{Preview, Previewed};
 pub use provider::{Connection, endpoint_label};
 pub use streaming::{Generation, StreamEvent};
 pub use transcript::Imported;
-pub use transport::{Claim, Gate, Response};
+pub use transport::Gate;
 pub use worker::{Answer, Fold, Notify, Saved, TreeRow};
 
 pub(crate) use provider::{counted, learned, stored_count};
@@ -212,6 +212,7 @@ impl State {
     }
 }
 
+#[derive(Clone)]
 pub struct Runtime {
     paths: Paths,
     stopped: Arc<AtomicBool>,
@@ -219,7 +220,7 @@ pub struct Runtime {
     auth: Arc<auth::Store>,
     agent: ureq::Agent,
     vocabularies: Arc<Vocabularies>,
-    folder_locks: Arc<[File]>,
+    _folder_locks: Arc<[File]>,
     first_run: bool,
 }
 
@@ -349,7 +350,7 @@ impl Runtime {
             auth,
             agent: crate::transport::agent(),
             vocabularies,
-            folder_locks,
+            _folder_locks: folder_locks,
             first_run,
         })
     }
@@ -482,7 +483,7 @@ impl Runtime {
             "open",
             move |runtime| runtime.load_chat(&opening, true, rows),
             move |runtime, done| {
-                let (event, rest) = match done.unwrap_or(Err(Error::Panicked("open"))) {
+                let (event, rest) = match done.flatten() {
                     Ok((view, rest)) => {
                         let view = Box::new(view.expect("an open asked for a view gets one"));
                         (StreamEvent::Opened { chat_id: requested.clone(), view }, rest)
@@ -520,12 +521,9 @@ impl Runtime {
             "load",
             move |runtime| runtime.load_rest(&loading, opening, reader),
             move |runtime, loaded| {
-                let error = match loaded {
-                    Some(Ok(())) => return,
-                    Some(Err(error)) => error,
-                    None => Error::Panicked("load"),
-                };
-                runtime.fail_background_load(&id, opening, error);
+                if let Err(error) = loaded.flatten() {
+                    runtime.fail_background_load(&id, opening, error);
+                }
             },
         );
     }
@@ -1059,19 +1057,6 @@ impl Runtime {
 
     fn lock(&self) -> MutexGuard<'_, Shared> {
         self.state.lock()
-    }
-
-    fn handle(&self) -> Runtime {
-        Runtime {
-            paths: self.paths.clone(),
-            stopped: Arc::clone(&self.stopped),
-            state: Arc::clone(&self.state),
-            auth: Arc::clone(&self.auth),
-            agent: self.agent.clone(),
-            vocabularies: Arc::clone(&self.vocabularies),
-            folder_locks: Arc::clone(&self.folder_locks),
-            first_run: self.first_run,
-        }
     }
 
     fn weak_state(&self) -> Weak<State> {

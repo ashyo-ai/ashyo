@@ -23,8 +23,9 @@ pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Status {
+    #[default]
     Unverified,
     Probing,
     Connected,
@@ -120,7 +121,7 @@ pub(crate) fn run_probe(host: &str, port: u16) -> Verdict {
     verdict
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Endpoint {
     label: String,
     status: Status,
@@ -134,16 +135,7 @@ pub struct Endpoint {
 
 impl Endpoint {
     pub fn new(host: &str, port: u16) -> Endpoint {
-        Endpoint {
-            label: label(host, port),
-            status: Status::Unverified,
-            cause_message: None,
-            attempt: 0,
-            probe_token: 0,
-            next_probe_at: None,
-            last_result_at: None,
-            last_connected_at: None,
-        }
+        Endpoint { label: label(host, port), ..Endpoint::default() }
     }
 
     pub fn label(&self) -> &str {

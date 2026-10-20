@@ -39,7 +39,7 @@ pub enum StreamEvent {
     Refreshed { chat_id: String },
     Notice { request: u64, text: String },
     RefreshFailed { chat_id: String, error: Error },
-    Saved { chat_id: String },
+    Saved {},
     WriteFailed { chat_id: String, error: Error },
     Flushed { failures: Vec<String> },
     Rescanned,
@@ -322,13 +322,15 @@ impl Runtime {
             stream(runtime, generation);
         };
         let ended = chat_id.clone();
-        let done = move |runtime: &Runtime, streamed: Option<()>| {
+        let done = move |runtime: &Runtime, streamed: Result<()>| {
             let mut shared = runtime.lock();
             let this = thread::current().id();
             shared.generation_threads.retain(|_, stream| stream.thread().id() != this);
             let own = |current: &Arc<AtomicBool>| stop.as_ref().is_some_and(|stop| Arc::ptr_eq(current, stop));
-            if streamed.is_none() && shared.generation_stops.get(&ended).is_some_and(own) {
-                shared.publish_failure(ended, Error::Panicked("stream"));
+            if let Err(error) = streamed
+                && shared.generation_stops.get(&ended).is_some_and(own)
+            {
+                shared.publish_failure(ended, error);
             }
         };
         let streaming = self.spawn_worker("stream", work, done);

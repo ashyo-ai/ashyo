@@ -61,11 +61,6 @@ pub fn paths(name: &str) -> Paths {
     layout(&dir(name))
 }
 
-#[track_caller]
-pub fn chats_dir(name: &str) -> PathBuf {
-    layout(&root(name)).chats_dir
-}
-
 pub fn prepare(paths: Paths) -> Runtime {
     Runtime::prepare_sharing(paths, Arc::clone(vocabularies())).unwrap()
 }
