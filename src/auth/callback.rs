@@ -218,6 +218,50 @@ impl Callback {
 mod tests {
     use super::*;
 
+    struct Visit {
+        target: Option<String>,
+        replies: Sender<(u16, String)>,
+    }
+
+    impl Arrival for Visit {
+        fn target(&mut self) -> Option<String> {
+            self.target.take()
+        }
+
+        fn reply(self: Box<Self>, status: u16, text: &str) {
+            let _ = self.replies.send((status, text.to_owned()));
+        }
+    }
+
+    fn login() -> Shared {
+        Shared {
+            state: "state-1".to_owned(),
+            claim: AtomicU8::new(UNCLAIMED),
+            refusal: Mutex::new(None),
+            ended: Mutex::new(None),
+        }
+    }
+
+    fn visit(shared: &Shared, claims: &Sender<Claimed>, target: &str) -> (u16, String) {
+        let (replies, reply) = mpsc::channel();
+        answer(Box::new(Visit { target: Some(target.to_owned()), replies }), shared, claims);
+        reply.try_recv().unwrap()
+    }
+
+    #[test]
+    fn forged_callbacks_are_refused_and_a_cancel_ends_the_login() {
+        let (claims, claimed) = mpsc::channel();
+        let shared = login();
+        let forged = visit(&shared, &claims, "/auth/callback?code=code-1&state=forged");
+        assert_eq!(forged, (400, STATE_MISMATCH.to_owned()));
+        assert_eq!(visit(&shared, &claims, "/cancel?state=forged").0, 400);
+        assert_eq!(visit(&shared, &claims, "/cancel?state=state-1"), (200, "Login cancelled".to_owned()));
+        assert!(matches!(claimed.try_recv(), Ok(Claimed::Cancelled)));
+        assert!(claimed.try_recv().is_err(), "no code was claimed");
+        let declined = visit(&login(), &claims, "/auth/callback?error=access_denied&state=state-1");
+        assert_eq!(declined, (400, "Authorization failed".to_owned()));
+    }
+
     #[test]
     fn only_equal_bytes_compare_equal() {
         assert!(constant_time_eq(b"state-1", b"state-1"));

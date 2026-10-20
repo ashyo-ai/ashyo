@@ -510,9 +510,23 @@ impl Oauth<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::{self, Receiver};
+
+    use percent_encoding::percent_decode_str;
+
     use super::*;
+    use crate::provider::codex;
+    use crate::support::codex_support::{ACCOUNT, ACCOUNT_ID, issued, login_entry};
+    use crate::support::http::{self, Gate, Routes, received};
+    use crate::support::oauth::oauth;
+    use crate::support::scratch;
 
     const CLAIM: (&str, &str) = ("https://example.test/auth", "account");
+
+    const ISSUER: &str = "auth.openai.com";
 
     fn id_token(payload: &Value) -> String {
         let payload = URL_SAFE_NO_PAD.encode(payload.to_string());
@@ -576,5 +590,305 @@ mod tests {
         assert_eq!(entry["expires_at"], "2027-01-15T08:00:00Z");
         assert!(Tokens::from_entry(&entry) == Some(tokens));
         assert!(Tokens::from_entry(&json!({"type": "none"})).is_none());
+    }
+
+    fn store(name: &str) -> Store {
+        let store = Store::new(scratch::made(name).join("auth.json"));
+        store.add_account(codex::KEY, ACCOUNT).unwrap();
+        store
+    }
+
+    fn stage(store: &Store, access: &str, expires_in: i64) {
+        store.set_credential(codex::KEY, ACCOUNT, login_entry(access, expires_in), None).unwrap();
+    }
+
+    fn issuer(path: &str, _: &str) -> (u16, String) {
+        match path {
+            "/oauth/token" => (200, issued("access-2", "refresh-2")),
+            "/oauth/revoke" => (200, "{}".to_owned()),
+            _ => (404, String::new()),
+        }
+    }
+
+    fn held_issuer(routes: &Routes, gate: &Gate) -> (Receiver<()>, Receiver<http::Request>) {
+        let (held, (arrive, arrivals)) = (gate.clone(), mpsc::channel());
+        let requests = routes.route(ISSUER, move |path, body| {
+            let _ = arrive.send(());
+            held.wait();
+            issuer(path, body)
+        });
+        (arrivals, requests)
+    }
+
+    fn fields(form: &str) -> Vec<(String, String)> {
+        (form.split('&'))
+            .map(|pair| {
+                let (key, value) = pair.split_once('=').unwrap();
+                (key.to_owned(), percent_decode_str(value).decode_utf8_lossy().into_owned())
+            })
+            .collect()
+    }
+
+    fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        (pairs.iter()).map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
+    }
+
+    fn query(url: &str, key: &str) -> Option<String> {
+        let (_, query) = url.split_once('?')?;
+        fields(query).into_iter().find_map(|(name, value)| (name == key).then_some(value))
+    }
+
+    fn code(url: &str, code: &str) -> String {
+        format!("{CALLBACK_PATH}?code={code}&state={}", query(url, "state").unwrap())
+    }
+
+    fn browser_login(routes: &Routes, store: &Store, run: impl FnOnce(&str, &http::Callback, &Stop)) -> Result<()> {
+        let (sender, urls) = mpsc::channel();
+        let stop = &Stop::cancellable();
+        thread::scope(|scope| {
+            let login = scope.spawn(move || {
+                let open = |url: &str| {
+                    sender.send(url.to_owned()).unwrap();
+                    Ok(())
+                };
+                oauth(routes, store, &Source::default()).browser_login(stop, &|_| {}, &open)
+            });
+            let url = urls.recv_timeout(Duration::from_secs(10)).unwrap();
+            let redirect = query(&url, "redirect_uri").unwrap();
+            let port = redirect.strip_prefix("http://localhost:").and_then(|rest| rest.strip_suffix(CALLBACK_PATH));
+            run(&url, &routes.listening(port.unwrap().parse().unwrap()).unwrap(), stop);
+            login.join().unwrap()
+        })
+    }
+
+    #[test]
+    fn the_authorize_url_asks_the_issuer_for_a_code_under_the_clients_parameters() {
+        let (routes, store, source) = (Routes::default(), Store::new(PathBuf::new()), Source::default());
+        let login = oauth(&routes, &store, &source);
+        let url = login.authorize_url("http://localhost:1455/auth/callback", "challenge-1", "state-1");
+        let expected = concat!(
+            "https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann",
+            "&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback",
+            "&scope=openid%20profile%20email%20offline_access%20api.connectors.read%20api.connectors.invoke",
+            "&code_challenge=challenge-1&code_challenge_method=S256&state=state-1",
+            "&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=ashyo",
+        );
+        assert_eq!(url, expected);
+    }
+
+    #[test]
+    fn a_browser_login_saves_the_tokens_for_its_callback_code_and_refuses_an_arrival_during_the_exchange_at_once() {
+        let store = store("browser");
+        let routes = Routes::default();
+        let gate = Gate::default();
+        let (arrivals, requests) = held_issuer(&routes, &gate);
+        let mut authorize = String::new();
+        let mut late = (0, String::new());
+        let logged_in = browser_login(&routes, &store, |url, callback, _| {
+            authorize = url.to_owned();
+            thread::scope(|scope| {
+                let claiming = scope.spawn(|| callback.get(&code(url, "code-1")).unwrap());
+                arrivals.recv_timeout(Duration::from_secs(10)).unwrap();
+                let (status, page) = callback.get(&code(url, "code-2")).unwrap();
+                assert_eq!(status, 409, "{page}");
+                assert!(page.contains("already received"), "{page}");
+                gate.open();
+                let (status, page) = claiming.join().unwrap();
+                assert_eq!((status, page.trim()), (200, "Ashyo authentication complete. You may close this tab."));
+            });
+            late = callback.get(&code(url, "code-2")).unwrap();
+        });
+        logged_in.unwrap();
+        assert_eq!(late.0, 409, "a late arrival is refused");
+        assert!(late.1.contains("already received"), "{}", late.1);
+        let redirect = query(&authorize, "redirect_uri").unwrap();
+        let sent = received(&requests);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].path, "/oauth/token");
+        let exchange = fields(&sent[0].body);
+        let verifier = exchange.last().unwrap().1.clone();
+        assert_eq!(
+            exchange,
+            pairs(&[
+                ("grant_type", "authorization_code"),
+                ("code", "code-1"),
+                ("redirect_uri", &redirect),
+                ("client_id", "app_EMoamEEZ73f0CkXaXp7hrann"),
+                ("code_verifier", &verifier),
+            ])
+        );
+        assert_eq!(query(&authorize, "code_challenge"), Some(challenge(&verifier)));
+        let entry = store.credential(codex::KEY, ACCOUNT).unwrap().unwrap();
+        assert_eq!(entry["access_token"], "access-2");
+        assert_eq!(entry["account_id"], ACCOUNT_ID);
+    }
+
+    #[test]
+    fn a_stopped_browser_login_ends_and_refuses_what_arrives_after() {
+        let store = store("browser-stop");
+        let routes = Routes::default();
+        let mut after = None;
+        let stopped = browser_login(&routes, &store, |url, callback, stop| {
+            after = Some((code(url, "code-1"), callback.clone()));
+            stop.cancel();
+        });
+        assert!(matches!(stopped, Err(Error::Cancelled)));
+        let (target, callback) = after.unwrap();
+        let (status, page) = callback.get(&target).unwrap();
+        assert_eq!(status, 409);
+        assert!(page.contains("ended before this callback"), "{page}");
+    }
+
+    #[test]
+    fn a_silent_connection_does_not_delay_the_callback() {
+        let store = store("browser-silent");
+        let routes = Routes::default();
+        let _requests = routes.route(ISSUER, issuer);
+        let mut silent = None;
+        let logged_in = browser_login(&routes, &store, |url, callback, _| {
+            silent = callback.silent();
+            assert_eq!(callback.get(&code(url, "code-1")).unwrap().0, 200);
+            assert!(silent.as_ref().unwrap().unanswered(), "not held behind the silent one");
+        });
+        logged_in.unwrap();
+    }
+
+    #[test]
+    fn a_device_login_polls_until_the_user_finishes() {
+        let store = store("device");
+        let routes = Routes::default();
+        let polls = AtomicUsize::new(0);
+        let requests = routes.route(ISSUER, move |path, _| match path {
+            "/api/accounts/deviceauth/usercode" => {
+                (200, json!({"device_auth_id": "device-1", "usercode": "ABCD-1234", "interval": "0"}).to_string())
+            }
+            "/api/accounts/deviceauth/token" => match polls.fetch_add(1, Ordering::SeqCst) {
+                0 => (403, String::new()),
+                1 => (404, String::new()),
+                _ => (
+                    200,
+                    json!({
+                        "authorization_code": "code-9",
+                        "code_verifier": "verifier-9",
+                        "code_challenge": "challenge-9",
+                    })
+                    .to_string(),
+                ),
+            },
+            "/oauth/token" => (200, issued("access-2", "refresh-2")),
+            _ => (404, String::new()),
+        });
+        let notices = Mutex::new(Vec::new());
+        let notify = |text: String| notices.lock().unwrap().push(text);
+        let source = Source::default();
+        oauth(&routes, &store, &source).device_login(&Stop::cancellable(), &notify).unwrap();
+        assert_eq!(*notices.lock().unwrap(), ["Open https://auth.openai.com/codex/device and enter code ABCD-1234"]);
+        let sent = received(&requests);
+        let paths: Vec<&str> = sent.iter().map(|request| request.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "/api/accounts/deviceauth/usercode",
+                "/api/accounts/deviceauth/token",
+                "/api/accounts/deviceauth/token",
+                "/api/accounts/deviceauth/token",
+                "/oauth/token",
+            ]
+        );
+        let body = |index: usize| serde_json::from_str::<Value>(&sent[index].body).unwrap();
+        assert_eq!(body(0), json!({"client_id": "app_EMoamEEZ73f0CkXaXp7hrann"}));
+        assert_eq!(body(1), json!({"device_auth_id": "device-1", "user_code": "ABCD-1234"}));
+        assert_eq!(
+            fields(&sent[4].body),
+            pairs(&[
+                ("grant_type", "authorization_code"),
+                ("code", "code-9"),
+                ("redirect_uri", "https://auth.openai.com/deviceauth/callback"),
+                ("client_id", "app_EMoamEEZ73f0CkXaXp7hrann"),
+                ("code_verifier", "verifier-9"),
+            ])
+        );
+        let entry = store.credential(codex::KEY, ACCOUNT).unwrap().unwrap();
+        assert_eq!(entry["access_token"], "access-2");
+    }
+
+    #[test]
+    fn a_login_is_refreshed_only_once_it_is_due() {
+        let store = store("refresh");
+        let routes = Routes::default();
+        let requests = routes.route(ISSUER, issuer);
+        let source = Source::stepping(crate::chat::Timestamp::now(), Duration::from_secs(1));
+        let login = oauth(&routes, &store, &source);
+        stage(&store, "access-1", 3600);
+        assert_eq!(login.tokens(false).unwrap().unwrap().access_token, "access-1");
+        assert!(received(&requests).is_empty(), "not yet due");
+        stage(&store, "access-1", 60);
+        let tokens = login.tokens(false).unwrap().unwrap();
+        assert_eq!(tokens.access_token, "access-2");
+        assert_eq!(tokens.refresh_token, "refresh-2");
+        assert_eq!(tokens.account_id, ACCOUNT_ID);
+        let sent = received(&requests);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            fields(&sent[0].body),
+            pairs(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", "refresh-1"),
+                ("client_id", "app_EMoamEEZ73f0CkXaXp7hrann"),
+            ])
+        );
+        let entry = store.credential(codex::KEY, ACCOUNT).unwrap().unwrap();
+        assert_eq!(entry["access_token"], "access-2");
+        login.tokens(false).unwrap();
+        assert!(received(&requests).is_empty(), "refreshed for an hour");
+        store.add_account(codex::KEY, "Empty").unwrap();
+        let empty = Oauth { account: "Empty", ..login };
+        assert!(empty.tokens(false).unwrap().is_none(), "no login, no tokens");
+    }
+
+    #[test]
+    fn a_refresh_superseded_by_a_newer_login_answers_the_newer() {
+        let store = store("superseded");
+        let routes = Routes::default();
+        let gate = Gate::default();
+        let (arrivals, _requests) = held_issuer(&routes, &gate);
+        stage(&store, "access-1", 60);
+        let source = Source::default();
+        let tokens = thread::scope(|scope| {
+            let refresh = scope.spawn(|| oauth(&routes, &store, &source).tokens(false));
+            arrivals.recv_timeout(Duration::from_secs(10)).unwrap();
+            stage(&store, "access-newer", 3600);
+            gate.open();
+            refresh.join().unwrap()
+        });
+        assert_eq!(tokens.unwrap().unwrap().access_token, "access-newer");
+        let entry = store.credential(codex::KEY, ACCOUNT).unwrap().unwrap();
+        assert_eq!(entry["access_token"], "access-newer");
+    }
+
+    #[test]
+    fn a_logout_logs_out_even_when_the_revoke_fails() {
+        let store = store("logout");
+        let routes = Routes::default();
+        let requests = routes.route(ISSUER, issuer);
+        let source = Source::default();
+        let login = oauth(&routes, &store, &source);
+        stage(&store, "access-1", 3600);
+        login.logout().unwrap();
+        let sent = received(&requests);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].path, "/oauth/revoke");
+        assert_eq!(
+            fields(&sent[0].body),
+            pairs(&[("token", "refresh-1"), ("client_id", "app_EMoamEEZ73f0CkXaXp7hrann")])
+        );
+        let logged_out = Some(json!({"type": "none"}));
+        assert_eq!(store.credential(codex::KEY, ACCOUNT).unwrap(), logged_out);
+        let _refusing = routes.route(ISSUER, |_, _| (503, String::new()));
+        stage(&store, "access-1", 3600);
+        let failed = login.logout().unwrap_err().to_string();
+        assert!(failed.contains("HTTP 503"), "{failed}");
+        assert!(failed.contains("logged out regardless"), "{failed}");
+        assert_eq!(store.credential(codex::KEY, ACCOUNT).unwrap(), logged_out);
     }
 }
