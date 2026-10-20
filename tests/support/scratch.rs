@@ -38,6 +38,7 @@ pub fn layout(root: &Path) -> Paths {
         chats_dir: root.join("data").join("ashyo").join("chats"),
         credentials_file: root.join("data").join("ashyo").join("auth.json"),
         shipped_tokenizers_dir: shipped_tokenizers_dir(),
+        durable: false,
     }
 }
 
@@ -63,7 +64,7 @@ pub fn made(name: &str) -> PathBuf {
 
 #[track_caller]
 pub fn store(name: &str) -> Store {
-    Store::new(made(name).join("chat.db"))
+    Store::unsynced(made(name).join("chat.db"))
 }
 
 #[track_caller]

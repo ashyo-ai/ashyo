@@ -1329,7 +1329,7 @@ mod tests {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat").join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::new(dir.join("chat.db"));
+        let store = Store::unsynced(dir.join("chat.db"));
         committed(chat, &store);
         store
     }

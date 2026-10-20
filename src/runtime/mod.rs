@@ -87,6 +87,7 @@ pub struct Paths {
     pub chats_dir: PathBuf,
     pub credentials_file: PathBuf,
     pub shipped_tokenizers_dir: PathBuf,
+    pub durable: bool,
 }
 
 impl Paths {
@@ -97,6 +98,7 @@ impl Paths {
             credentials_file: Paths::credentials_file(&chats_dir),
             chats_dir,
             shipped_tokenizers_dir: tokenizer::shipped_tokenizers_dir(),
+            durable: true,
         })
     }
 

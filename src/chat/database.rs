@@ -258,12 +258,6 @@ fn role(number: i64) -> Done<Role> {
     u8::try_from(number).ok().and_then(Role::from_repr).ok_or_else(|| corrupt("a role"))
 }
 
-fn connect(path: &Path, flags: OpenFlags) -> Done<Connection> {
-    let connection = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-    connection.busy_timeout(Duration::from_secs(5))?;
-    Ok(connection)
-}
-
 fn check_version(connection: &Connection, path: &Path) -> Done<()> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     match version {
@@ -299,49 +293,6 @@ fn remove_files(path: &Path) -> io::Result<()> {
 
 fn taken() -> Fault {
     Fault::Io(io::Error::new(io::ErrorKind::AlreadyExists, "another chat's file has this name"))
-}
-
-fn create<T>(path: &Path, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
-    if path.exists() {
-        return Err(taken());
-    }
-    let temp = path.with_extension("db.tmp");
-    remove_files(&temp)?;
-    let built = build(&temp, path, write);
-    if built.is_err() {
-        let _ = remove_files(&temp);
-    }
-    built
-}
-
-fn build<T>(temp: &Path, path: &Path, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
-    let mut connection = connect(temp, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)?;
-    connection.pragma_update(None, "auto_vacuum", 2)?;
-    connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
-    let tx = connection.transaction()?;
-    tx.execute_batch(SCHEMA)?;
-    tx.pragma_update(None, "user_version", VERSION)?;
-    let value = write(&tx)?;
-    tx.commit()?;
-    close(connection)?;
-    File::open(temp)?.sync_all()?;
-    for sidecar in sidecars(path) {
-        remove_if_present(&sidecar)?;
-    }
-    fs::rename(temp, path)?;
-    if let Some(dir) = path.parent() {
-        File::open(dir)?.sync_all()?;
-    }
-    Ok(value)
-}
-
-fn update<T>(path: &Path, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
-    let mut connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    let tx = connection.transaction()?;
-    let value = write(&tx)?;
-    tx.commit()?;
-    close(connection)?;
-    Ok(value)
 }
 
 #[derive(Default)]
@@ -738,11 +689,16 @@ fn free_pages(connection: &Connection) -> Done<()> {
 #[derive(Clone)]
 pub struct Store {
     path: PathBuf,
+    durable: bool,
 }
 
 impl Store {
     pub fn new(path: impl Into<PathBuf>) -> Store {
-        Store { path: path.into() }
+        Store { path: path.into(), durable: true }
+    }
+
+    pub fn unsynced(path: impl Into<PathBuf>) -> Store {
+        Store { path: path.into(), durable: false }
     }
 
     pub fn path(&self) -> &Path {
@@ -753,17 +709,71 @@ impl Store {
         done.map_err(|fault| fault.at(&self.path))
     }
 
+    fn connect(&self, path: &Path, flags: OpenFlags) -> Done<Connection> {
+        let connection = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        connection.busy_timeout(Duration::from_secs(5))?;
+        if !self.durable {
+            connection.pragma_update(None, "synchronous", "OFF")?;
+        }
+        Ok(connection)
+    }
+
+    fn create<T>(&self, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
+        if self.path.exists() {
+            return Err(taken());
+        }
+        let temp = self.path.with_extension("db.tmp");
+        remove_files(&temp)?;
+        let built = self.build(&temp, write);
+        if built.is_err() {
+            let _ = remove_files(&temp);
+        }
+        built
+    }
+
+    fn build<T>(&self, temp: &Path, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
+        let mut connection = self.connect(temp, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)?;
+        connection.pragma_update(None, "auto_vacuum", 2)?;
+        connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
+        let tx = connection.transaction()?;
+        tx.execute_batch(SCHEMA)?;
+        tx.pragma_update(None, "user_version", VERSION)?;
+        let value = write(&tx)?;
+        tx.commit()?;
+        close(connection)?;
+        if self.durable {
+            File::open(temp)?.sync_all()?;
+        }
+        for sidecar in sidecars(&self.path) {
+            remove_if_present(&sidecar)?;
+        }
+        fs::rename(temp, &self.path)?;
+        if let Some(dir) = self.path.parent().filter(|_| self.durable) {
+            File::open(dir)?.sync_all()?;
+        }
+        Ok(value)
+    }
+
+    fn update<T>(&self, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
+        let mut connection = self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let tx = connection.transaction()?;
+        let value = write(&tx)?;
+        tx.commit()?;
+        close(connection)?;
+        Ok(value)
+    }
+
     pub(crate) fn commit(&self, commit: &Commit) -> Result<bool> {
         self.done(if commit.whole {
-            create(&self.path, |tx| write_commit(tx, commit))
+            self.create(|tx| write_commit(tx, commit))
         } else {
-            update(&self.path, |tx| write_commit(tx, commit))
+            self.update(|tx| write_commit(tx, commit))
         })
     }
 
     fn read<T>(&self, read: impl FnOnce(&Connection) -> Done<T>) -> Result<T> {
         self.done((|| {
-            let connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let connection = self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
             check_version(&connection, &self.path)?;
             let value = read(&connection)?;
             close(connection)?;
@@ -776,7 +786,7 @@ impl Store {
     }
 
     pub(crate) fn rewrite_state(&self, change: impl FnOnce(&mut State) -> bool) -> Result<Option<Meta>> {
-        self.done(update(&self.path, |tx| {
+        self.done(self.update(|tx| {
             check_version(tx, &self.path)?;
             let (mut meta, mut state) = read_chat(tx)?;
             if !change(&mut state) {
@@ -790,7 +800,7 @@ impl Store {
     }
 
     pub(crate) fn rename(&self, name: &str, at: Timestamp) -> Result<Meta> {
-        self.done(update(&self.path, |tx| {
+        self.done(self.update(|tx| {
             check_version(tx, &self.path)?;
             let at = at.as_microsecond();
             tx.execute("UPDATE chat SET name = ?1, time_modified = ?2, time_saved = ?2", params![name, at])?;
@@ -800,7 +810,7 @@ impl Store {
 
     pub fn sweep(&self, id: &str) -> Result<()> {
         let swept = self.done((|| {
-            let mut connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let mut connection = self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
             let tx = connection.transaction()?;
             let swept = records::sweep(&tx)?;
             tx.commit()?;
@@ -814,7 +824,7 @@ impl Store {
 
     pub(crate) fn vacuum(&self) -> Result<()> {
         self.done((|| {
-            let connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let connection = self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
             free_pages(&connection)?;
             close(connection)
         })())
@@ -836,7 +846,7 @@ impl Store {
             return Err(Error::NotAChat { dir: self.path.clone() });
         }
         self.done((|| {
-            let connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let connection = self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
             connection.pragma_update(None, "cache_size", READER_CACHE)?;
             connection.execute_batch("BEGIN")?;
             check_version(&connection, &self.path)?;
@@ -867,7 +877,7 @@ impl Store {
         if !self.path.is_file() {
             return Ok(None);
         }
-        let connection = self.done(connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE))?;
+        let connection = self.done(self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE))?;
         Ok(Some(Records { store: self.clone(), connection, decoder: RefCell::default() }))
     }
 }
@@ -1502,7 +1512,7 @@ mod tests {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/orphaning").join(name);
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        Store::new(dir.join("chat.db"))
+        Store::unsynced(dir.join("chat.db"))
     }
 
     fn saved(chat: &mut Chat, store: &Store, what: &str, expected: (bool, &str)) {

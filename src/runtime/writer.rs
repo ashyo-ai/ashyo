@@ -30,6 +30,10 @@ impl Rewrite {
 }
 
 impl Runtime {
+    fn store(&self, path: PathBuf) -> Store {
+        if self.paths.durable { Store::new(path) } else { Store::unsynced(path) }
+    }
+
     pub(super) fn write_due(&self, now: Instant) {
         {
             let mut shared = self.lock();
@@ -66,7 +70,7 @@ impl Runtime {
             let commits: Vec<(Store, Commit)> = (paths.into_iter())
                 .filter_map(|(id, path)| {
                     let chat = shared.registered_chats.get_mut(&id).or(shared.closed.get_mut(&id))?;
-                    let store = Store::new(path);
+                    let store = self.store(path);
                     let commit = chat.take_commit(&store);
                     Some((store, commit))
                 })
@@ -163,7 +167,7 @@ impl Runtime {
                 return None;
             }
             shared.writing.push(rewrite.id.clone());
-            Store::new(path)
+            self.store(path)
         };
         let rewritten = store.rewrite_state(|state| (rewrite.apply)(state));
         let stamp = rewritten.as_ref().is_ok_and(Option::is_some).then(|| catalog::stamp(store.path()));
@@ -225,7 +229,7 @@ impl Runtime {
                 shared.sweeping.push(id.clone());
                 (shared.catalog.get(id).map(|entry| entry.path.clone()), shared.orphaned.remove(id))
             };
-            let swept = match path.filter(|path| path.is_file()).map(Store::new) {
+            let swept = match path.filter(|path| path.is_file()).map(|path| self.store(path)) {
                 Some(store) if scan => store.sweep(id),
                 Some(store) => store.vacuum(),
                 None => Ok(()),

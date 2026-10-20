@@ -279,7 +279,7 @@ mod tests {
         let reply = message.id;
         chat.register_turn(Turn::new(message));
         chat.keep_snapshot(reply, prompt);
-        (Store::new(dir.join("chat.db")), chat, reply)
+        (Store::unsynced(dir.join("chat.db")), chat, reply)
     }
 
     fn moved(chat: &mut Chat, from: usize, to: usize) -> Uuid {
@@ -317,7 +317,7 @@ mod tests {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat/touched");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let store = Store::new(dir.join("chat.db"));
+        let store = Store::unsynced(dir.join("chat.db"));
         let mut chat = Chat::new(None);
         let said = |chat: &mut Chat| {
             chat.register_turn(Turn::new(Message::human(chat, &Config::default(), "Hi.".to_owned())));

@@ -50,7 +50,7 @@ fn registered(name: &str, made: Chat) -> (Runtime, Store, Chat) {
     let mut chat = Chat { id: runtime.create_chat(None, false), ..made };
     chat.mark_modified();
     save(&runtime, &mut chat);
-    let store = Store::new(scratch::listed(&runtime, &chat.id).unwrap().path);
+    let store = Store::unsynced(scratch::listed(&runtime, &chat.id).unwrap().path);
     (runtime, store, chat)
 }
 

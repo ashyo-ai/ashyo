@@ -302,7 +302,7 @@ mod tests {
         chat.keep_snapshot(reply, snapshot.clone());
         chat.register_turn(Turn::new(Message::human(&chat, &config, "Two.".to_owned())));
         chat.register_turn(Turn::new(Message::model(&chat, &config)));
-        let store = Store::new(dir.join("chat.db"));
+        let store = Store::unsynced(dir.join("chat.db"));
         committed(&mut chat, &store);
         let mut chat = Chat::from_bundle(store.open().unwrap());
         let turn = chat.message_turn(reply).unwrap().id;
