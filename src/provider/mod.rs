@@ -473,3 +473,59 @@ pub(crate) fn finalize_from_usage(
         state.parity.reconcile_prompt_parity(snapshot);
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::context::RequestType;
+    use crate::support::staging::{
+        LLAMA, add_user_turn, live_chat, openrouter_chat, populate, staged, test_model_chat,
+    };
+    use crate::support::transcript::{SYSTEM_PROMPT, populate_standard_transcript};
+
+    fn freeze(connection: &Connection, chat: &Chat) -> Snapshot {
+        connection.freeze_prompt_snapshot(chat, RequestType::Completion, None, None, None).unwrap()
+    }
+
+    #[test]
+    fn a_reply_counts_its_content_and_its_reasoning() {
+        let mut message = Message::model(&Chat::new(None), &Config::default());
+        message.content = Arc::new("Hi.".into());
+        message.reply_mut().reasoning = Arc::new("Greet.".into());
+        count_reply(&mut message, |text| Ok(Some(text.chars().count() as i64 + 1))).unwrap();
+        let model = message.reply_mut();
+        assert_eq!((model.completion_tokens, model.reasoning_tokens), (4, 7));
+    }
+
+    #[test]
+    fn usage_reasoning_past_its_base_is_taken_out_of_the_completion_count() {
+        let runtime = staged("provider-usage-reasoning");
+        let id = test_model_chat(&runtime, Some("Be brief."), json!({}));
+        add_user_turn(&runtime, &id, "Hello there.");
+        let snapshot = freeze(&runtime.connection(&id).unwrap(), &live_chat(&runtime, &id));
+        let mut model = ModelReply { completion_tokens: 142, reasoning_tokens: 30, ..ModelReply::default() };
+        finalize_from_usage(&runtime, &mut model, 0, &snapshot);
+        assert_eq!((model.completion_tokens, model.reasoning_tokens), (112, 30));
+        model.completion_tokens = 142;
+        finalize_from_usage(&runtime, &mut model, 30, &snapshot);
+        assert_eq!(model.completion_tokens, 142);
+    }
+
+    #[test]
+    fn a_chat_prompt_counts_through_its_models_vocabulary_and_not_without_one() {
+        let runtime = staged("provider-chat-prompt-count");
+        let id = openrouter_chat(&runtime, LLAMA, Some(SYSTEM_PROMPT), json!({}));
+        populate(&runtime, &id, populate_standard_transcript);
+        let connection = runtime.connection(&id).unwrap();
+        let snapshot = freeze(&connection, &live_chat(&runtime, &id));
+        let count = runtime.vocabulary("llama3").unwrap().count(&render_proxy_prompt(&snapshot)).unwrap();
+        let counted = Some((i64::try_from(count).unwrap(), Method::Tokenizer));
+        assert_eq!(count_chat_prompt(&connection, &snapshot, &[]), counted);
+        let inputs = Inputs { model: Some("anthropic/claude-sonnet-5".to_owned()), ..snapshot.inputs.clone() };
+        assert_eq!(count_chat_prompt(&connection, &Snapshot { inputs, ..snapshot }, &[]), None);
+    }
+}

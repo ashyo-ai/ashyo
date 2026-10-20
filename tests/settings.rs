@@ -714,6 +714,9 @@ fn endpoint_urls_use_the_connections_fields_the_provider_shares() {
         Some("https://openrouter.ai/api/v1/chat/completions")
     );
     chat.state.select(Kind::Connection, None);
+    let compatible = json!({"provider": "openai-compatible", "base_url": "http://10.0.0.3:8000/v1/?key=1"});
+    *chat.state.overrides_mut(Kind::Connection).unwrap() = map(compatible);
+    assert_eq!(url(&chat, EndpointIntent::ModelList).as_deref(), Some("http://10.0.0.3:8000/v1/models?key=1"));
     chat.state.clear_overrides(Kind::Connection);
     assert!(matches!(chat.endpoint_url(&config, EndpointIntent::ChatCompletions), Err(chat::Error::NoProvider)));
 }

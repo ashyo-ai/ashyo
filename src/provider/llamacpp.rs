@@ -33,6 +33,18 @@ fn decode_context_size(body: &str) -> Option<i64> {
     value(&body, "default_generation_settings").and_then(size).or_else(|| size(&body))
 }
 
+fn context_size_url(connection: &Connection) -> Option<String> {
+    let url = connection.url(EndpointIntent::MaxContext).ok()??;
+    Some(match connection.model() {
+        Some(model) => format!("{url}?{}", form(&[("model", &model)])),
+        None => url,
+    })
+}
+
+fn loaded_model(runtime: &Runtime, body: &str) -> Option<String> {
+    Llamacpp.decode_model_list(runtime, body).into_iter().next().map(|model| model.id)
+}
+
 impl Adapter for Llamacpp {
     fn key(&self) -> ProviderKey {
         KEY
@@ -102,20 +114,46 @@ impl Adapter for Llamacpp {
             return Ok(None);
         };
         let body = connection.http_get(&url, "Model detection failed.")?;
-        Ok(self.decode_model_list(connection.runtime, &body).into_iter().next().map(|model| model.id))
+        Ok(loaded_model(connection.runtime, &body))
     }
 
     fn max_context_size(&self, connection: &Connection) -> Option<i64> {
-        let url = connection.url(EndpointIntent::MaxContext).ok()??;
-        let url = match connection.model() {
-            Some(model) => format!("{url}?{}", form(&[("model", &model)])),
-            None => url,
-        };
+        let url = context_size_url(connection)?;
         let body = connection.http_get(&url, "Context window detection failed.");
         decode_context_size(&learned(body, "Fetching the context size")?)
     }
 
     fn server_tokens(&self) -> Option<ServerTokens> {
         Some(tokenize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::support::scratch::runtime;
+    use crate::support::staging::{llamacpp_chat, set_connection};
+
+    #[test]
+    fn the_window_is_the_default_generation_settings_context_or_else_the_servers() {
+        let props = r#"{"default_generation_settings":{"n_ctx":8192},"n_ctx":16384}"#;
+        assert_eq!(decode_context_size(props), Some(8192));
+        assert_eq!(decode_context_size(r#"{"n_ctx":4096}"#), Some(4096));
+    }
+
+    #[test]
+    fn the_window_is_asked_for_a_named_model_by_name_and_the_served_model_is_the_named_or_else_the_first_listed() {
+        let runtime = runtime("provider-llamacpp-models");
+        let id = llamacpp_chat(&runtime, 8080, json!({}));
+        let loaded = runtime.connection(&id).unwrap();
+        assert_eq!(context_size_url(&loaded).as_deref(), Some("http://127.0.0.1:8080/props"));
+        let listing = r#"{"data":[{"id":"first.gguf"},{"id":"org/second.gguf"}]}"#;
+        assert_eq!(loaded_model(&runtime, listing).as_deref(), Some("first.gguf"));
+        set_connection(&runtime, &id, json!({"model": "org/second.gguf"}));
+        let named = runtime.connection(&id).unwrap();
+        assert_eq!(context_size_url(&named).as_deref(), Some("http://127.0.0.1:8080/props?model=org%2Fsecond.gguf"));
+        assert_eq!(Llamacpp.provider_model(&named).unwrap().as_deref(), Some("org/second.gguf"));
     }
 }

@@ -31,7 +31,7 @@ use chats::{chat, config, openrouter_chat, stage_context, stage_instruct};
 use estimate::{DenseCounts, NoCounts, candidates, estimate_every_item, estimated, estimator, full_snapshot, placed};
 use json::map;
 use scratch::vocabularies;
-use staging::LLAMA;
+use staging::{LLAMA, rain_trigger, roll_rain};
 use transcript::{
     SYSTEM_PROMPT, add_model_turn, add_system_turn, add_user_turn, populate_greeting_first_transcript,
     populate_long_transcript, populate_standard_transcript, tail_turn_id,
@@ -1010,16 +1010,21 @@ fn a_tokenizer_count_refuses_past_the_window_and_not_inside_the_margin() {
 }
 
 #[test]
-fn an_overflow_retry_evicts_one_margin_deeper() {
-    let (config, mut chat) = long_openrouter_chat();
+fn an_overflow_retry_evicts_one_margin_deeper_keeping_the_refused_prompts_lore_rolls() {
+    let rain = json!([{"constant": true, "probability": 30, "content": "Rain falls."}]);
+    let mut config = lore_config("lore_early", &rain);
+    let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
+    populate_long_transcript(&mut chat, 6);
     set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 1024);
     let total = estimate_total(&chat, &config);
     set_context_size(&mut chat, &config, total + 1024 + 500 + 250);
-    let normal = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, None).unwrap();
+    let mut normal = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, None).unwrap();
+    roll_rain(&mut normal, 7);
     let retry =
         plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, Some(Replan::Overflowed(&normal))).unwrap();
     assert!(normal.plan.rejected.is_empty());
     assert!(!retry.plan.rejected.is_empty());
+    assert_eq!(rain_trigger(&retry), "Constant, rolled 7 of 30%", "the refused prompt's roll");
 }
 
 fn character_config() -> Config {

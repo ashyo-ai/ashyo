@@ -208,3 +208,27 @@ impl Adapter for Openrouter {
         count_chat_prompt(connection, snapshot, &providers)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::chat::Patch;
+    use crate::settings_patch;
+    use crate::support::json::map;
+
+    #[test]
+    fn a_pinned_slug_names_its_envelope_by_its_learned_provider_name_or_else_by_itself() {
+        let mut config = Config::default();
+        let mut chat = Chat::new(None);
+        let patch = settings_patch!(
+            connection_provider: Patch::Set(KEY),
+            connection_overrides: map(json!({"model_providers": ["alpha", "beta"]})),
+        );
+        chat.update_settings(&mut config, &patch).unwrap();
+        let inputs = Inputs::freeze(&chat, &config).unwrap();
+        let names = HashMap::from([("alpha".to_owned(), "Alpha".to_owned())]);
+        assert_eq!(envelope_candidate_providers(&inputs, &names), ["Alpha", "beta"]);
+    }
+}
