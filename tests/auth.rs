@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::{ErrorKind, Read};
 use std::net::TcpStream;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -6,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ashyo::auth::{self, Oauth, Store};
 use ashyo::config::Provider;
@@ -309,6 +310,11 @@ fn send_code(url: &str, code: &str) -> (u16, String) {
     fetch(&callback(url, &format!("code={code}&state={state}")))
 }
 
+fn unanswered(mut stream: &TcpStream) -> bool {
+    stream.set_nonblocking(true).unwrap();
+    matches!(stream.read(&mut [0; 1]), Err(error) if error.kind() == ErrorKind::WouldBlock)
+}
+
 #[test]
 fn a_browser_login_saves_the_tokens_for_its_callback_code() {
     let runtime = scratch::runtime("oauth-browser");
@@ -558,22 +564,23 @@ fn removing_a_logged_in_account_revokes_it_ignoring_a_failure() {
 fn an_arrival_during_the_exchange_is_refused_at_once() {
     let runtime = scratch::runtime("oauth-browser-busy");
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
+    let (arrivals, arrival) = mpsc::channel();
     let (release, released) = mpsc::channel::<()>();
     let released = Mutex::new(released);
+    let arrivals = Mutex::new(arrivals);
     let (issuer, _requests) = serve(move |_, _| {
-        let _ = released.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        arrivals.lock().unwrap().send(()).unwrap();
+        released.lock().unwrap().recv().unwrap();
         (200, issued("access-2", "refresh-2"))
     });
     let provider = loopback_provider(&runtime, closed_port(), issuer);
     let logged_in = browser_login(&runtime, &provider, |url, _| {
         thread::scope(|scope| {
             let claiming = scope.spawn(|| send_code(url, "code-1"));
-            thread::sleep(Duration::from_millis(300));
-            let started = Instant::now();
+            arrival.recv_timeout(Duration::from_secs(10)).unwrap();
             let (status, page) = send_code(url, "code-2");
             assert_eq!(status, 409, "{page}");
             assert!(page.contains("already received"), "{page}");
-            assert!(started.elapsed() < Duration::from_secs(2), "answered while exchanging");
             release.send(()).unwrap();
             assert_eq!(claiming.join().unwrap().0, 200);
         });
@@ -591,21 +598,18 @@ fn a_silent_connection_delays_neither_the_callback_nor_a_stop() {
         let port = codex_query(url, "redirect_uri").unwrap();
         let port: u16 = port.split(':').nth(2).unwrap().split('/').next().unwrap().parse().unwrap();
         silent.push(TcpStream::connect(("127.0.0.1", port)).unwrap());
-        thread::sleep(Duration::from_millis(300));
-        let started = Instant::now();
         let (status, _) = send_code(url, "code-1");
         assert_eq!(status, 200);
-        assert!(started.elapsed() < Duration::from_secs(2), "not held behind the silent one");
+        assert!(unanswered(&silent[0]), "not held behind the silent one");
     });
     logged_in.unwrap();
-    let started = Instant::now();
     let stopped = browser_login(&runtime, &provider, |url, stop| {
         let port = codex_query(url, "redirect_uri").unwrap();
         let port: u16 = port.split(':').nth(2).unwrap().split('/').next().unwrap().parse().unwrap();
         silent.push(TcpStream::connect(("127.0.0.1", port)).unwrap());
-        thread::sleep(Duration::from_millis(300));
+        assert_eq!(fetch(&callback(url, "state=other")).0, 400);
         stop.cancel();
     });
     assert!(matches!(stopped, Err(auth::Error::Cancelled)));
-    assert!(started.elapsed() < Duration::from_secs(2), "the stop is seen at once");
+    assert!(unanswered(&silent[1]), "the stop is seen while the silent one is held");
 }
