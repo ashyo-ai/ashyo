@@ -3,11 +3,11 @@ mod sillytavern;
 
 use std::sync::Arc;
 
-use serde_json::{Map, Value};
-use strum::{EnumProperty, IntoStaticStr, VariantArray};
+use serde_json::Value;
+use strum::{IntoStaticStr, VariantArray};
 
 use crate::chat::{self, Chat, Message, ModelReply, Role, Source, Text, Timestamp, Timing, Turn, participant};
-use crate::config::{Config, Ui};
+use crate::config::Config;
 use crate::prompt::apply_context_formatting;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, VariantArray)]
@@ -30,72 +30,9 @@ impl Format {
             Format::SillyTavern => &["jsonl"],
         }
     }
-
-    pub fn parts(self) -> &'static [Part] {
-        match self {
-            Format::PlainText | Format::Markdown => &[],
-            Format::ShareGpt => &[Part::DisabledMessages],
-            Format::SillyTavern => Part::VARIANTS,
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumProperty, VariantArray)]
-pub enum Part {
-    #[strum(serialize = "Disabled messages", props(key = "export_disabled_messages"))]
-    DisabledMessages,
-    #[strum(props(key = "export_reasoning"))]
-    Reasoning,
-    #[strum(props(key = "export_metadata"))]
-    Metadata,
-    #[strum(props(key = "export_swipes"))]
-    Swipes,
-    #[strum(props(key = "export_diagnostics"))]
-    Diagnostics,
-}
-
-crate::labels!(Format, Part);
-
-impl Part {
-    fn key(self) -> &'static str {
-        self.get_str("key").expect("every part has a ui key")
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Include([bool; 5]);
-
-impl Include {
-    pub fn from_ui(ui: &Ui) -> Include {
-        Include([
-            ui.export_disabled_messages,
-            ui.export_reasoning,
-            ui.export_metadata,
-            ui.export_swipes,
-            ui.export_diagnostics,
-        ])
-    }
-
-    pub fn has(self, part: Part) -> bool {
-        self.0[part as usize]
-    }
-
-    pub fn set(&mut self, part: Part, on: bool) {
-        self.0[part as usize] = on;
-    }
-
-    pub fn ui_values(self, parts: &[Part]) -> Map<String, Value> {
-        parts.iter().map(|&part| (part.key().to_owned(), Value::Bool(self.has(part)))).collect()
-    }
-
-    fn within(self, format: Format) -> Include {
-        let mut include = Include::default();
-        for &part in format.parts() {
-            include.set(part, self.has(part));
-        }
-        include
-    }
-}
+crate::labels!(Format);
 
 #[derive(Debug, Clone, PartialEq)]
 struct Said {
@@ -133,32 +70,29 @@ impl Said {
         }
     }
 
-    fn of(message: &Message, include: Include) -> Said {
-        let mut said = Said::new(message.role, Some(message.participant.to_string()), message.content.to_string());
-        let metadata = include.has(Part::Metadata);
-        said.created = metadata.then_some(message.time_created);
+    fn text(message: &Message) -> Said {
+        Said::new(message.role, Some(message.participant.to_string()), message.content.to_string())
+    }
+
+    fn of(message: &Message) -> Said {
+        let said = Said { created: Some(message.time_created), ..Said::text(message) };
         let Some(model) = &message.reply else {
             return said;
         };
-        said.reasoning = include.has(Part::Reasoning).then(|| model.reasoning.to_string());
         let replied = model.timing.reply_received_time;
-        if metadata {
-            said.started = Some(message.time_created);
-            said.finished = replied.and_then(|replied| replied.later_by(message.duration()));
-            (said.provider, said.model) =
-                (model.provider.as_deref().map(str::to_owned), model.model.as_deref().map(str::to_owned));
+        let tokens = u64::from(model.completion_tokens) + u64::from(model.reasoning_tokens);
+        let reasoning_ms = (model.timing.reasoning_duration * 1000.0).round() as u64;
+        Said {
+            reasoning: Some(model.reasoning.to_string()),
+            started: Some(message.time_created),
+            finished: replied.and_then(|replied| replied.later_by(message.duration())),
+            provider: model.provider.as_deref().map(str::to_owned),
+            model: model.model.as_deref().map(str::to_owned),
+            tokens: (tokens > 0).then_some(tokens),
+            reasoning_ms: (reasoning_ms > 0).then_some(reasoning_ms),
+            first_token_ms: replied.map(|replied| replied.milliseconds_since(message.time_created)),
+            ..said
         }
-        let diagnostics = include.has(Part::Diagnostics);
-        if diagnostics {
-            let tokens = u64::from(model.completion_tokens) + u64::from(model.reasoning_tokens);
-            said.tokens = (tokens > 0).then_some(tokens);
-            let reasoning_ms = (model.timing.reasoning_duration * 1000.0).round() as u64;
-            said.reasoning_ms = (reasoning_ms > 0).then_some(reasoning_ms);
-        }
-        if metadata || diagnostics {
-            said.first_token_ms = replied.map(|replied| replied.milliseconds_since(message.time_created));
-        }
-        said
     }
 
     fn name(&self) -> &str {
@@ -183,18 +117,16 @@ impl Entry {
     }
 }
 
-fn entries(chat: &Chat, include: Include) -> Vec<Entry> {
-    let kept = |turn: &&Arc<Turn>| turn.enabled || include.has(Part::DisabledMessages);
-    (chat.path().into_iter().filter(kept))
+fn entries(chat: &Chat, format: Format) -> Vec<Entry> {
+    (chat.path().into_iter().filter(|turn| turn.enabled))
         .filter_map(|turn| {
             let active = usize::from(turn.active_message?);
-            let said = |message| Said::of(message, include);
-            let (shown, said) = if include.has(Part::Swipes) {
-                (active, turn.alternates.iter().map(said).collect())
+            let (shown, said) = if format == Format::SillyTavern {
+                (active, turn.alternates.iter().map(Said::of).collect())
             } else {
-                (0, vec![said(&turn.alternates[active])])
+                (0, vec![Said::text(&turn.alternates[active])])
             };
-            Some(Entry { enabled: turn.enabled, shown, said })
+            Some(Entry { enabled: true, shown, said })
         })
         .collect()
 }
@@ -221,8 +153,8 @@ fn markdown(title: &str, entries: &[Entry]) -> String {
     format!("# {title}\n") + &messages.collect::<String>()
 }
 
-pub fn export(chat: &Chat, title: &str, format: Format, include: Include) -> String {
-    let entries = entries(chat, include.within(format));
+pub fn export(chat: &Chat, title: &str, format: Format) -> String {
+    let entries = entries(chat, format);
     match format {
         Format::PlainText => plain_text(&entries),
         Format::Markdown => markdown(title, &entries),

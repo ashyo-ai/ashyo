@@ -4,7 +4,7 @@ use std::path::Path;
 use ashyo::chat::collapse_extra_whitespace;
 use ashyo::config::{ChatSortBy, Ui};
 use ashyo::runtime::{CatalogEntry, Runtime};
-use ashyo::transcript::{Format, Include, Part};
+use ashyo::transcript::Format;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -14,7 +14,7 @@ use strum::VariantArray;
 
 use super::app::{Action, Command};
 use super::field::Target;
-use super::files::ChatExport;
+use super::files::{ChatExport, Pick};
 use super::format::{self, truncate, width, wrap_words};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
@@ -45,8 +45,6 @@ pub const EXPORT: &str = "Export…";
 const DELETE: &str = "Delete";
 
 pub const EXPORT_AS: &str = "Export as";
-pub const INCLUDE: &str = "Include";
-pub const CONTINUE: &str = "Continue";
 
 const SAVING: &str = "Saving…";
 
@@ -58,8 +56,7 @@ pub enum Step {
     Menu,
     Rename,
     Delete,
-    Format(Include),
-    Include(Format, Include),
+    Format,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,18 +82,6 @@ pub struct Picker {
 fn on(mut popup: Popup, item: &str, step: Step) -> Mode {
     popup.cursor = popup.items.iter().position(|shown| shown == item).unwrap_or(0);
     Mode::Popup(Box::new(popup), step)
-}
-
-fn formats(format: Format, include: Include) -> Mode {
-    let labels = Format::VARIANTS.iter().map(|format| format.label().to_owned()).collect();
-    on(Popup::choice(EXPORT_AS, None, labels), format.label(), Step::Format(include))
-}
-
-fn includes(format: Format, include: Include, cursor: usize) -> Mode {
-    let checked = |part: Part| format!("{} {}", if include.has(part) { "[x]" } else { "[ ]" }, part.label());
-    let mut items: Vec<String> = format.parts().iter().map(|&part| checked(part)).collect();
-    items.push(CONTINUE.to_owned());
-    Mode::Popup(Box::new(Popup { cursor, ..Popup::choice(INCLUDE, None, items) }), Step::Include(format, include))
 }
 
 fn noted(label: &str, note: &str, columns: usize) -> Line<'static> {
@@ -158,9 +143,10 @@ impl Picker {
         self.place(Some(id));
     }
 
-    pub fn ask_format(&mut self, include: Include, loading: &[String]) {
+    pub fn ask_format(&mut self, loading: &[String]) {
         if !self.chosen().is_some_and(|entry| loading.contains(&entry.id)) {
-            self.mode = formats(Format::PlainText, include);
+            let labels = Format::VARIANTS.iter().map(|format| format.label().to_owned()).collect();
+            self.mode = Mode::Popup(Box::new(Popup::choice(EXPORT_AS, None, labels)), Step::Format);
         }
     }
 
@@ -237,8 +223,7 @@ impl Picker {
             Step::Menu => Mode::Rows,
             Step::Rename => on(self.menu(), RENAME, Step::Menu),
             Step::Delete => on(self.menu(), DELETE, Step::Menu),
-            Step::Format(_) => on(self.menu(), EXPORT, Step::Menu),
-            Step::Include(format, include) => formats(format, include),
+            Step::Format => on(self.menu(), EXPORT, Step::Menu),
         };
     }
 
@@ -267,20 +252,12 @@ impl Picker {
                 }
             }
             Step::Delete | Step::Rename => {}
-            Step::Format(include) => {
-                let format = Format::VARIANTS[at];
-                if format.parts().is_empty() {
-                    return self.export(format, Include::default());
+            Step::Format => {
+                if let Some(entry) = self.chosen() {
+                    let (chat, label, format) = (entry.id.clone(), entry.label.clone(), Format::VARIANTS[at]);
+                    return Command::Do(Action::OpenFiles(Pick::ExportTranscript(ChatExport { chat, label, format })));
                 }
-                self.mode = includes(format, include, 0);
             }
-            Step::Include(format, mut include) => match format.parts().get(at) {
-                Some(&part) => {
-                    include.set(part, !include.has(part));
-                    self.mode = includes(format, include, at);
-                }
-                None => return self.export(format, include),
-            },
         }
         Command::None
     }
@@ -295,18 +272,6 @@ impl Picker {
                 self.mode = Mode::Rows;
                 Command::None
             }
-        }
-    }
-
-    fn export(&self, format: Format, include: Include) -> Command {
-        match self.chosen() {
-            Some(entry) => Command::Do(Action::ExportTranscript(ChatExport {
-                chat: entry.id.clone(),
-                label: entry.label.clone(),
-                format,
-                include,
-            })),
-            None => Command::None,
         }
     }
 

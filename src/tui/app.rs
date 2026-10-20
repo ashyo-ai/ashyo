@@ -14,7 +14,6 @@ use ashyo::provider::{Model, ModelProvider};
 pub use ashyo::runtime::Generate;
 use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::transcript::Include;
 use ashyo::view::{ChatView, TurnView};
 use log::error;
 use serde_json::{Map, Value};
@@ -28,7 +27,7 @@ use super::completion::Dock;
 use super::composer::Composer;
 use super::editor::Editor;
 use super::field::{Field, Target};
-use super::files::{self, ChatExport, Files, Pick};
+use super::files::{self, Files, Pick};
 use super::inspector::{Inspector, Itemization};
 use super::logs::Logs;
 use super::picker::{Entry, Picker};
@@ -175,7 +174,6 @@ pub enum Action {
     SendLoreEntry { book: String, index: usize, to: String, moving: bool },
     ImportTranscript,
     StartExport,
-    ExportTranscript(ChatExport),
 }
 
 pub enum Command {
@@ -1078,23 +1076,14 @@ impl App {
             }
             Action::StartExport => {
                 self.refuse_streaming()?;
-                let include = Include::from_ui(&self.ui);
                 let opening = self.opening.iter().map(|(id, _)| id.clone());
                 let loading: Vec<String> = (self.open_chats().filter(|chat| chat.partial()))
                     .map(|chat| chat.id.clone())
                     .chain(opening)
                     .collect();
                 if let Some(Surface::Picker(picker)) = self.boxes.last_mut() {
-                    picker.ask_format(include, &loading);
+                    picker.ask_format(&loading);
                 }
-            }
-            Action::ExportTranscript(transcript) => {
-                let parts = transcript.format.parts();
-                if !parts.is_empty() {
-                    runtime.update_ui(&transcript.include.ui_values(parts))?;
-                    self.ui = runtime.config().ui;
-                }
-                return self.act(Action::OpenFiles(Pick::ExportTranscript(transcript)));
             }
         }
         Ok(())

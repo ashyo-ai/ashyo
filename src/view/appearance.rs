@@ -5,7 +5,7 @@ use super::library::ItemValue;
 use crate::config::Ui;
 
 pub fn appearance_fields() -> Vec<ViewField<()>> {
-    (Ui::FIELDS.iter().filter(|field| field.shown())).map(|field| ViewField::new(field, ())).collect()
+    Ui::FIELDS.iter().map(|field| ViewField::new(field, ())).collect()
 }
 
 pub fn appearance_values(ui: &Map<String, Value>) -> Vec<ViewField<ItemValue>> {

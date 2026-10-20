@@ -302,13 +302,6 @@ fields! {
             reply_alert: ReplyAlert = ReplyAlert::WhenUnfocused => Enum
                 "Reply alert" "Notify the desktop when a reply finishes or fails.",
         }
-        _ {
-            export_disabled_messages: bool => Boolean,
-            export_reasoning: bool => Boolean,
-            export_metadata: bool => Boolean,
-            export_swipes: bool => Boolean,
-            export_diagnostics: bool => Boolean,
-        }
     }
 }
 

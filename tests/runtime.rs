@@ -13,7 +13,7 @@ use ashyo::runtime::{
     Answer, Branching, Direction, Error, Generate, HISTORY_LIMIT, History, HistoryEntry, Paths, Runtime, StreamEvent,
 };
 use ashyo::settings_patch;
-use ashyo::transcript::{Format, Include};
+use ashyo::transcript::Format;
 use ashyo::view::GreetingChange;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -147,7 +147,7 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     assert!(matches!(&opened, Err(error) if error.to_string() == refused), "{opened:?}");
     let export = paths.data_dir().join("Tea.txt");
-    let exported = runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &export);
+    let exported = runtime.export_transcript(&id, "Tea", Format::PlainText, &export);
     assert!(matches!(&exported, Err(error) if error.to_string() == refused), "{exported:?}");
     assert!(!export.exists());
     let renamed = runtime.rename_chat(&id, "Coffee");

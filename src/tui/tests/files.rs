@@ -1,9 +1,9 @@
 use ashyo::runtime::DialogState;
-use ashyo::transcript::{self, Format, Include};
+use ashyo::transcript::{self, Format};
 
 use super::super::board::LOADING;
 use super::super::files::{EXPORT_KEYS, FILE_NAME, Files, IMPORT_KEYS, NO_DOTS, NO_SLASH};
-use super::super::picker::{CONTINUE, EXPORT_AS, INCLUDE};
+use super::super::picker::EXPORT_AS;
 use super::*;
 
 fn files(app: &mut App) -> &mut Files {
@@ -273,7 +273,7 @@ fn named(items: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn a_chat_exports_from_the_picker_in_the_format_and_parts_chosen() {
+fn a_chat_exports_from_the_picker_in_the_format_chosen() {
     let (mut app, _events) = start();
     let exports = exports_in(&app);
     fs::write(exports.join("chat.jsonl"), "").unwrap();
@@ -289,29 +289,9 @@ fn a_chat_exports_from_the_picker_in_the_format_and_parts_chosen() {
     assert_eq!(asked(&app), (Some(EXPORT_AS.to_owned()), None, formats));
     backs_to_menu(&mut app, EXPORT);
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
-    let parts = ["Disabled messages", "Reasoning", "Metadata", "Swipes", "Diagnostics"];
-    let mut rows: Vec<String> = parts.iter().map(|part| format!("[ ] {part}")).collect();
-    rows.push(CONTINUE.to_owned());
-    assert_eq!(asked(&app), (Some(INCLUDE.to_owned()), None, rows.clone()), "every part, all off at first");
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    rows[1] = "[x] Reasoning".to_owned();
-    assert_eq!(
-        (popup(&app).unwrap().items.clone(), highlighted(&app)),
-        (rows.clone(), Some(rows[1].clone())),
-        "enter toggles"
-    );
-    press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(
-        (popup(&app).unwrap().title.clone(), highlighted(&app)),
-        (Some(EXPORT_AS.to_owned()), Some("SillyTavern JSONL".to_owned()))
-    );
-    press(&mut app, &[KeyCode::Enter, KeyCode::Up, KeyCode::Enter]);
     settle(&mut app);
     assert_eq!(box_title(&mut app), "Export");
     assert_eq!(listing(&mut app)[1..], ["  ../", "❯ old/", "  chat.jsonl"], "the format's extension alone");
-    let ui = app.runtime.config().ui;
-    let kept = (ui.export_disabled_messages, ui.export_reasoning, ui.export_metadata, ui.export_swipes);
-    assert_eq!((kept, ui.export_diagnostics), ((false, true, false, false), false), "the choice kept");
     ctrl(&mut app, 's');
     assert_eq!(field_text(&app).as_deref(), Some("Tea party.jsonl"));
     press(&mut app, &[KeyCode::Enter]);
@@ -319,16 +299,9 @@ fn a_chat_exports_from_the_picker_in_the_format_and_parts_chosen() {
     let file = exports.join("Tea party.jsonl");
     assert!(matches!(app.boxes.last(), Some(Surface::Picker(picker)) if picker.mode == Mode::Rows));
     let chat = app.runtime.open_chat(&id).unwrap();
-    let written =
-        transcript::export(&chat, "Tea party", Format::SillyTavern, Include::from_ui(&app.runtime.config().ui));
+    let written = transcript::export(&chat, "Tea party", Format::SillyTavern);
     assert!(written.contains("They like tea."));
     assert_eq!(fs::read_to_string(&file).unwrap(), written);
-    run_act(&mut app, EXPORT);
-    press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
-    assert_eq!(popup(&app).unwrap().items, rows, "the next export starts from the last choice");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
-    settle(&mut app);
-    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ old/", "  notes.txt"], "plain text skips the parts");
 }
 
 #[test]

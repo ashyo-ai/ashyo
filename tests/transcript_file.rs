@@ -2,9 +2,8 @@ use std::sync::Arc;
 
 use ashyo::chat::{Chat, Message, Role, SWIPE_LIMIT, Source, State, Timestamp, Turn};
 use ashyo::config::{Config, Kind};
-use ashyo::transcript::{self, Conversation, Format, Include, Part};
+use ashyo::transcript::{self, Conversation, Format};
 use serde_json::{Value, json};
-use strum::VariantArray;
 use uuid::Uuid;
 
 use crate::bundle::ts;
@@ -75,61 +74,55 @@ fn sample() -> Chat {
     chat
 }
 
-fn including(parts: &[Part]) -> Include {
-    let mut include = Include::default();
-    for &part in parts {
-        include.set(part, true);
-    }
-    include
-}
-
 fn lines(text: &str) -> Vec<Value> {
     text.split('\n').map(|line| serde_json::from_str(line).unwrap()).collect()
 }
 
+fn unread(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            for key in ["gen_finished", "token_count", "reasoning_duration"] {
+                object.shift_remove(key);
+            }
+            object.values_mut().for_each(unread);
+        }
+        Value::Array(values) => values.iter_mut().for_each(unread),
+        _ => {}
+    }
+}
+
 #[test]
-fn every_format_writes_the_open_path_with_only_the_parts_it_carries() {
+fn every_format_writes_the_enabled_messages_on_the_open_path_with_the_parts_it_carries() {
     let chat = sample();
-    let all = including(Part::VARIANTS);
-    let export = |format, include| transcript::export(&chat, "Tea party", format, include);
+    let export = |format| transcript::export(&chat, "Tea party", format);
     assert_eq!(
-        export(Format::PlainText, all),
+        export(Format::PlainText),
         "User: Hello there.\n\nAssistant: Hello again.\n\nSystem: The storm breaks.\n\nAssistant: Goodbye.\n\n",
         "enabled messages, shown alternates, never the branch off the path"
     );
     assert_eq!(
-        export(Format::Markdown, all),
+        export(Format::Markdown),
         "# Tea party\n\n### User\n\nHello there.\n\n### Assistant\n\nHello again.\n\n### System\n\n\
          The storm breaks.\n\n### Assistant\n\nGoodbye.\n"
     );
     let entry = |from: &str, value: &str| json!({"from": from, "value": value});
-    let mut conversation =
-        vec![entry("human", "Hello there."), entry("gpt", "Hello again."), entry("system", "The storm breaks.")];
-    let shared = |conversation: &[Value]| json!({"conversations": conversation});
-    let plain: Vec<Value> = conversation.iter().cloned().chain([entry("gpt", "Goodbye.")]).collect();
-    let sharegpt = export(Format::ShareGpt, including(&[Part::Reasoning, Part::Metadata, Part::Swipes]));
+    let conversation = [
+        entry("human", "Hello there."),
+        entry("gpt", "Hello again."),
+        entry("system", "The storm breaks."),
+        entry("gpt", "Goodbye."),
+    ];
+    let sharegpt = export(Format::ShareGpt);
     assert!(sharegpt.starts_with("{\n  \"conversations\""), "pretty-printed: {sharegpt}");
-    assert_eq!(serde_json::from_str::<Value>(&sharegpt).unwrap(), shared(&plain), "text only");
-    conversation.extend([entry("human", "Ignore this."), entry("system", "A note."), entry("gpt", "Goodbye.")]);
-    let sharegpt = export(Format::ShareGpt, all);
-    assert_eq!(serde_json::from_str::<Value>(&sharegpt).unwrap(), shared(&conversation), "disabled as plain entries");
+    let shared = json!({"conversations": conversation});
+    assert_eq!(serde_json::from_str::<Value>(&sharegpt).unwrap(), shared, "text only, no disabled messages");
 
     let header = json!({"chat_metadata": {}, "user_name": "unused", "character_name": "unused"});
-    let line = |name: &str, user: bool, enabled: bool, mes: &str, extra: Value| {
-        let mut line = json!({"name": name, "is_user": user, "is_system": !enabled, "mes": mes});
+    let line = |name: &str, user: bool, mes: &str, extra: Value| {
+        let mut line = json!({"name": name, "is_user": user, "is_system": false, "mes": mes});
         line["extra"] = extra;
         line
     };
-    assert_eq!(
-        lines(&export(Format::SillyTavern, Include::default())),
-        [
-            header.clone(),
-            line("User", true, true, "Hello there.", json!({})),
-            line("Assistant", false, true, "Hello again.", json!({})),
-            line("System", false, true, "The storm breaks.", json!({"type": "narrator"})),
-            line("Assistant", false, true, "Goodbye.", json!({})),
-        ]
-    );
     let served = |reasoning: &str| json!({"api": "openrouter", "model": "m-1", "reasoning": reasoning});
     let extra = |reasoning: &str| {
         let mut extra = served(reasoning);
@@ -144,7 +137,7 @@ fn every_format_writes_the_open_path_with_only_the_parts_it_carries() {
         line["send_date"] = json!(iso(second));
         line
     };
-    let mut swiped = dated(line("Assistant", false, true, "Hello again.", back.clone()), "02.000000");
+    let mut swiped = dated(line("Assistant", false, "Hello again.", back.clone()), "02.000000");
     swiped["swipe_id"] = json!(1);
     swiped["swipes"] = json!(["Hi!", "Hello again."]);
     swiped["swipe_info"] = json!([
@@ -154,24 +147,20 @@ fn every_format_writes_the_open_path_with_only_the_parts_it_carries() {
          "extra": back},
     ]);
     (swiped["gen_started"], swiped["gen_finished"]) = (json!(iso("02.000000")), json!(iso("04.500000")));
-    let mut goodbye = dated(line("Assistant", false, true, "Goodbye.", served("")), "07.000000");
+    let mut goodbye = dated(line("Assistant", false, "Goodbye.", served("")), "07.000000");
     goodbye["gen_started"] = json!(iso("07.000000"));
-    let written = export(Format::SillyTavern, all);
+    let written = export(Format::SillyTavern);
     assert_eq!(
         lines(&written),
         [
             header,
-            dated(line("User", true, true, "Hello there.", json!({})), "00.000000"),
+            dated(line("User", true, "Hello there.", json!({})), "00.000000"),
             swiped,
-            dated(line("System", false, true, "The storm breaks.", json!({"type": "narrator"})), "04.000000"),
-            dated(line("User", true, false, "Ignore this.", json!({})), "05.000000"),
-            dated(line("System", false, false, "A note.", json!({"type": "comment"})), "06.000000"),
+            dated(line("System", false, "The storm breaks.", json!({"type": "narrator"})), "04.000000"),
             goodbye,
-        ]
+        ],
+        "every part but the disabled messages"
     );
-    let diagnosed = &lines(&export(Format::SillyTavern, including(&[Part::Diagnostics])))[2];
-    let delays = json!({"token_count": 15, "reasoning_duration": 250, "time_to_first_token": 1250});
-    assert_eq!((&diagnosed["extra"], diagnosed.get("gen_started")), (&delays, None), "diagnostics alone");
     assert!(written.starts_with("{\"chat_metadata\":{},\"user_name\":\"unused\",\"character_name\":\"unused\"}\n"));
     assert!(!written.ends_with('\n'), "lines joined as SillyTavern joins them");
 }
@@ -179,28 +168,22 @@ fn every_format_writes_the_open_path_with_only_the_parts_it_carries() {
 #[test]
 fn a_sillytavern_export_imports_back_to_the_chat_it_was_written_from() {
     let chat = sample();
-    let kept = including(&[Part::DisabledMessages, Part::Reasoning, Part::Metadata, Part::Swipes]);
-    let written = transcript::export(&chat, "", Format::SillyTavern, kept);
+    let written = transcript::export(&chat, "", Format::SillyTavern);
     let mut read = transcript::read(&written, import_time()).unwrap();
     assert_eq!(read.len(), 1);
     let imported =
         transcript::chat(read.remove(0), &Config::default(), Some("Back".to_owned()), Source::default()).unwrap();
-    let unfinished = |text: &str| {
-        let mut lines = lines(text);
-        for line in lines.iter_mut().filter_map(Value::as_object_mut) {
-            line.shift_remove("gen_finished");
-            for info in line.get_mut("swipe_info").and_then(Value::as_array_mut).into_iter().flatten() {
-                info.as_object_mut().unwrap().shift_remove("gen_finished");
-            }
-        }
+    let kept = |text: &str| {
+        let mut lines = Value::Array(lines(text));
+        unread(&mut lines);
         lines
     };
     assert_eq!(
-        unfinished(&transcript::export(&imported, "", Format::SillyTavern, kept)),
-        unfinished(&written),
-        "all but gen_finished, which is not read, so the durations it carries stay behind"
+        kept(&transcript::export(&imported, "", Format::SillyTavern)),
+        kept(&written),
+        "all but gen_finished and the token count and reasoning duration, which are not read"
     );
-    assert_eq!((imported.path().len(), imported.turns.len()), (6, 6), "one turn per message, chained in order");
+    assert_eq!((imported.path().len(), imported.turns.len()), (4, 4), "one turn per message, chained in order");
 }
 
 #[test]

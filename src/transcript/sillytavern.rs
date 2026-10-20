@@ -17,10 +17,9 @@ fn stamp(timestamp: Option<Timestamp>) -> Option<String> {
     timestamp.map(|timestamp| timestamp.to_string())
 }
 
-fn extra(said: &Said, enabled: bool) -> Value {
+fn extra(said: &Said) -> Value {
     let mut extra = Map::new();
-    let kind = if enabled { NARRATOR } else { COMMENT };
-    put(&mut extra, "type", (said.role == Role::System).then_some(kind));
+    put(&mut extra, "type", (said.role == Role::System).then_some(NARRATOR));
     put(&mut extra, "api", said.provider.clone());
     put(&mut extra, "model", said.model.clone());
     put(&mut extra, "reasoning", said.reasoning.clone());
@@ -30,12 +29,12 @@ fn extra(said: &Said, enabled: bool) -> Value {
     Value::Object(extra)
 }
 
-fn swipe_info(said: &Said, enabled: bool) -> Value {
+fn swipe_info(said: &Said) -> Value {
     let mut info = Map::new();
     put(&mut info, "send_date", stamp(said.created));
     put(&mut info, "gen_started", stamp(said.started));
     put(&mut info, "gen_finished", stamp(said.finished));
-    put(&mut info, "extra", Some(extra(said, enabled)));
+    put(&mut info, "extra", Some(extra(said)));
     Value::Object(info)
 }
 
@@ -44,13 +43,13 @@ fn line(entry: &Entry) -> String {
     let mut message = Map::new();
     put(&mut message, "name", Some(said.name()));
     put(&mut message, "is_user", Some(said.role == Role::User));
-    put(&mut message, "is_system", Some(!entry.enabled));
+    put(&mut message, "is_system", Some(false));
     put(&mut message, "send_date", stamp(said.created));
     put(&mut message, "mes", Some(said.content.as_str()));
-    put(&mut message, "extra", Some(extra(said, entry.enabled)));
+    put(&mut message, "extra", Some(extra(said)));
     if entry.said.len() > 1 {
         let swipes: Vec<&str> = entry.said.iter().map(|said| said.content.as_str()).collect();
-        let infos: Vec<Value> = entry.said.iter().map(|said| swipe_info(said, entry.enabled)).collect();
+        let infos: Vec<Value> = entry.said.iter().map(swipe_info).collect();
         put(&mut message, "swipe_id", Some(entry.shown));
         put(&mut message, "swipes", Some(swipes));
         put(&mut message, "swipe_info", Some(infos));

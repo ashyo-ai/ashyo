@@ -5,7 +5,7 @@ use log::info;
 
 use crate::chat::{self, Chat, Store, collapse_extra_whitespace};
 use crate::files::write_atomic_unique;
-use crate::transcript::{self, Format, Include};
+use crate::transcript::{self, Format};
 
 use super::{Error, Result, Runtime, SAVING_POLL, catalog};
 
@@ -16,16 +16,9 @@ pub struct Imported {
 }
 
 impl Runtime {
-    pub fn export_transcript(
-        &self,
-        id: &str,
-        title: &str,
-        format: Format,
-        include: Include,
-        path: &Path,
-    ) -> Result<()> {
+    pub fn export_transcript(&self, id: &str, title: &str, format: Format, path: &Path) -> Result<()> {
         let chat = self.chat_to_export(id)?;
-        write_atomic_unique(path, &transcript::export(&chat, title, format, include))?;
+        write_atomic_unique(path, &transcript::export(&chat, title, format))?;
         info!("Exported chat {id} as {} to {}", format.label(), path.display());
         Ok(())
     }

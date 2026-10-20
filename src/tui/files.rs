@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use ashyo::config::{Kind, carried_scripts};
 use ashyo::runtime::{self, Answer, DialogState, Runtime, Saved};
 use ashyo::text::series;
-use ashyo::transcript::{Format, Include};
+use ashyo::transcript::Format;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -44,7 +44,6 @@ pub struct ChatExport {
     pub chat: String,
     pub label: String,
     pub format: Format,
-    pub include: Include,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -86,8 +85,8 @@ impl Pick {
     fn write(&self, runtime: &Runtime, path: &Path) -> runtime::Result<()> {
         match self {
             Pick::Export(kind, name) => runtime.export_item(*kind, name, path),
-            Pick::ExportTranscript(ChatExport { chat, label, format, include }) => {
-                runtime.export_transcript(chat, label, *format, *include, path)
+            Pick::ExportTranscript(ChatExport { chat, label, format }) => {
+                runtime.export_transcript(chat, label, *format, path)
             }
             Pick::Import | Pick::ImportTranscript => Ok(()),
         }
