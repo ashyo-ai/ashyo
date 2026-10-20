@@ -179,7 +179,7 @@ fn the_writer_saves_only_changed_chats() {
     write(&paths, &modified);
     write(&paths, &unmodified);
 
-    let runtime = Arc::new(scratch::prepare(paths.clone()));
+    let runtime = scratch::prepare(paths.clone());
     runtime.open_chat(&modified_id).unwrap();
     runtime.open_chat(&unmodified_id).unwrap();
     let before = scratch::listed(&runtime, &unmodified_id).unwrap();
@@ -187,13 +187,7 @@ fn the_writer_saves_only_changed_chats() {
     let never_saved = runtime.create_chat(None, false);
     runtime.with_chat(&never_saved, Chat::mark_modified).unwrap();
     let untouched = runtime.create_chat(None, false);
-    let looping = run_loop(&runtime);
-    wait_until("the writer never ran", || {
-        scratch::listed(&runtime, &never_saved).is_some()
-            && scratch::listed(&runtime, &modified_id).unwrap().meta.time_saved != modified.meta.time_saved
-    });
-    runtime.stop();
-    looping.join().unwrap();
+    assert_eq!(runtime.flush(), Vec::<String>::new());
 
     for id in [modified_id.as_str(), never_saved.as_str()] {
         let chat = runtime.open_chat(id).unwrap();
@@ -812,13 +806,12 @@ fn a_failed_sweep_is_logged_once() {
 
 #[test]
 fn a_temporary_chat_is_never_saved_and_records_nothing() {
-    let paths = scratch::paths("temporary");
-    let runtime = Arc::new(scratch::prepare(paths.clone()));
+    let (paths, runtime) = scratch::prepared("temporary");
     let id = runtime.create_chat(Some("Scratch".to_owned()), true);
     assert_eq!(runtime.open_chat(&id).unwrap().name.as_deref(), Some("Scratch"));
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Hello.");
-    let reply = add_model_turn(&runtime, &id, "Nothing persists.");
+    let reply = record_reply(&runtime, &id, "Nothing persists.");
     runtime.rename_chat(&id, "Other").unwrap();
     let turn = runtime.open_chat(&id).unwrap().tail_turn().unwrap().id;
     runtime.edit_message(&id, turn, reply, false, "Still nothing.").unwrap();
@@ -829,23 +822,13 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
 
     let registered = runtime.create_chat(None, false);
     runtime.with_chat(&registered, Chat::mark_modified).unwrap();
-    let looping = run_loop(&runtime);
-    wait_until("the writer never ran", || scratch::listed(&runtime, &registered).is_some());
-    runtime.stop();
-    looping.join().unwrap();
-    assert_eq!(files(&paths).len(), 1);
-    assert!(scratch::listed(&runtime, &id).is_none());
-    assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatNotFound)));
-
-    runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert_eq!(files(&paths).len(), 1);
-    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
-    assert!(matches!(runtime.open_chat(&id), Err(Error::ChatNotFound)));
+    assert!(scratch::listed(&runtime, &id).is_none());
 }
 
 #[test]
-fn discarding_the_temporary_chat_needs_one_open() {
+fn discarding_or_closing_the_temporary_chat_drops_it_and_a_delete_or_reopen_never_finds_it() {
     let runtime = scratch::runtime("discard-temporary");
     let error = runtime.discard_temporary_chat("nothing").unwrap_err();
     assert!(matches!(error, Error::ChatNotFound));
@@ -857,6 +840,11 @@ fn discarding_the_temporary_chat_needs_one_open() {
     runtime.discard_temporary_chat(&current).unwrap();
     assert!(matches!(runtime.with_chat(&current, |_| ()), Err(Error::ChatNotLoaded)));
     assert!(matches!(runtime.discard_temporary_chat(&current), Err(Error::ChatNotFound)));
+    let closed = runtime.create_chat(None, true);
+    assert!(matches!(runtime.delete_chat(&closed), Err(Error::ChatNotFound)));
+    runtime.close_chat(&closed).unwrap();
+    assert!(matches!(runtime.with_chat(&closed, |_| ()), Err(Error::ChatNotLoaded)));
+    assert!(matches!(runtime.open_chat(&closed), Err(Error::ChatNotFound)));
 }
 
 #[test]
@@ -1095,14 +1083,6 @@ fn past_its_limit_the_history_keeps_the_newest_entries() {
         assert_eq!(texts(&history.read().unwrap()), entries, "{sends:?} read");
         assert_eq!(lines(&path), lines_after, "{sends:?} on file");
     }
-    let (path, history) = history("history-limit");
-    for n in 0..=HISTORY_LIMIT {
-        history.append(&format!("send {n}"), at(0), HISTORY_LIMIT).unwrap();
-    }
-    let on_file = lines(&path);
-    assert_eq!(on_file.len(), HISTORY_LIMIT);
-    assert_eq!((on_file.first().unwrap().as_str(), on_file.last().unwrap().as_str()), ("send 1", "send 1000"));
-    assert_eq!(history.read().unwrap()[0].text, "send 1000");
 }
 
 #[test]

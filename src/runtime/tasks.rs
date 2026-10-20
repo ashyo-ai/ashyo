@@ -176,6 +176,12 @@ mod tests {
         assert_eq!(saved(&runtime, &fork), forked, "a fork");
     }
 
+    fn run_tasks(runtime: &Runtime) {
+        for task in TASKS {
+            run_task(runtime, task);
+        }
+    }
+
     #[test]
     fn the_writer_commits_on_a_fixed_clock() {
         let runtime = runtime("writer-clock");
@@ -183,10 +189,10 @@ mod tests {
         let tick = runtime.lock().next_write;
         runtime.rename_chat(&chat_id, "Tea").unwrap();
         assert_eq!(runtime.lock().next_write, tick, "a change does not restart the clock");
-        write_chats(&runtime);
+        run_tasks(&runtime);
         assert!(runtime.catalog_entry(&chat_id).is_none(), "nothing before the tick");
         runtime.lock().next_write = Instant::now().checked_sub(WRITE_INTERVAL * 2).unwrap();
-        write_chats(&runtime);
+        run_tasks(&runtime);
         let next = runtime.lock().next_write;
         assert!(next > Instant::now() && next <= Instant::now() + WRITE_INTERVAL, "the clock steps on in whole ticks");
         assert_eq!(saved(&runtime, &chat_id).meta.name.as_deref(), Some("Tea"), "written on the tick");
