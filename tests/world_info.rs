@@ -153,12 +153,14 @@ fn only_an_entries_object_makes_a_file_without_a_kind_world_info() {
 }
 
 #[test]
-fn the_runtime_logs_an_import_s_notice_in_full() {
-    let runtime = scratch::runtime("world-info");
+fn the_runtime_saves_an_import_and_logs_its_notice_in_full() {
+    let (paths, runtime) = scratch::prepared("world-info");
     let mark = logs::mark();
     let file = json!({"entries": {"0": {"colour": 1}}});
     runtime.import_item("Eldoria", file.to_string().as_bytes(), false).unwrap();
     let logged = "INFO ashyo::runtime Imported library item LoreBook \"Eldoria\": Imported lore book Eldoria. \
                   Ignored unknown key \"colour\".";
     assert!(logs::lines_since(mark).iter().any(|line| line == logged), "{logged}");
+    let saved = Config::load(&paths.config_file).unwrap();
+    assert!(saved.lore_book("Eldoria").is_some(), "the import is saved in the config");
 }

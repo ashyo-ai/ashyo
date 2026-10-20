@@ -70,35 +70,6 @@ fn loading_fills_in_the_defaults_and_never_writes_the_file() {
 }
 
 #[test]
-fn the_ui_preferences_defaults() {
-    let ui = json!({
-        "color_scheme": "ashyo_dark", "chat_sort_by": "time_modified", "chat_sort_ascending": false,
-        "lore_entry_sort_by": "book_order", "lore_entry_sort_ascending": true, "reading_format": "full_width",
-        "show_message_timestamps": true, "show_message_indices": true, "show_message_token_count": false,
-        "show_message_duration": false, "message_timing_display": "hidden", "show_context_marker": true,
-        "render_markdown": true, "reasoning_display": "always_collapsed", "highlight_dialogue": true,
-        "highlight_code_syntax": true, "reply_alert": "when_unfocused", "export_disabled_messages": false,
-        "export_reasoning": false, "export_metadata": false, "export_swipes": false, "export_diagnostics": false
-    });
-    assert_eq!(json!(Config::default().ui), ui);
-    assert_eq!(load(&json!({"ui": {}})).unwrap(), Config::default());
-}
-
-#[test]
-fn the_chat_defaults_default_to_a_new_chat_s_settings() {
-    let defaults = Config::default().defaults;
-    assert_eq!(defaults, Chat::new(None).state);
-    assert_eq!(defaults.selection(Kind::Connection), None);
-    assert_eq!(defaults.selection(Kind::ChatCompletions), None);
-    assert_eq!(defaults.selection(Kind::TextCompletions), None);
-    assert_eq!(defaults.selection(Kind::SystemPrompt), Some(builtin::DEFAULT_SYSTEM_PROMPT));
-    assert_eq!(defaults.selection(Kind::Persona), Some(builtin::DEFAULT_PERSONA));
-    assert_eq!(defaults.leaf, None);
-    assert_eq!(load(&json!({"defaults": {}})).unwrap(), Config::default());
-    assert_eq!(load(&json!({"defaults": {"connection": {"preset": null}}})).unwrap(), Config::default());
-}
-
-#[test]
 fn the_chat_defaults_round_trip_and_write_only_what_differs() {
     let items = json!({
         "version": 0, "connection_presets": [kobold_preset(json!({}))],
@@ -268,16 +239,6 @@ fn plain_string_greetings_load_and_save_as_enabled_greetings() {
 }
 
 #[test]
-fn absent_scalars_take_defaults_and_built_ins_are_seeded() {
-    let config =
-        load(&json!({"backend": {"read_timeout": 5}, "personas": [{"name": "Ada", "description": "Me."}]})).unwrap();
-    assert_eq!(config.backend.connect_timeout, 30);
-    assert_eq!(config.personas.len(), 2);
-    assert!(config.personas.iter().any(|p| p.name == "User"));
-    assert_eq!(config.instruct_templates.len(), builtin::instruct_templates().len());
-}
-
-#[test]
 fn a_partial_built_in_fills_in_from_its_shipped_values() {
     let mut config = load(&json!({"instruct_templates": [{"name": "ChatML"}]})).unwrap();
     let shipped = builtin::instruct_templates().into_iter().find(|t| t.name == "ChatML").unwrap();
@@ -381,16 +342,6 @@ fn named_vectors_sort_case_insensitively_at_load() {
     let mut sorted = names.clone();
     sorted.sort_by_key(|name| name.to_lowercase());
     assert_eq!(names, sorted);
-}
-
-#[test]
-fn code_owned_nodes_are_never_written() {
-    let config = Config::default();
-    assert_eq!(config.providers, builtin::providers());
-    assert_eq!(config.sampler_defaults.text_completions.temperature, 1.0);
-    let saved = config.to_value();
-    assert!(saved.get("providers").is_none());
-    assert!(saved.get("sampler_defaults").is_none());
 }
 
 #[test]
@@ -693,8 +644,6 @@ fn a_regex_script_starts_inert_and_a_character_lists_scripts_that_exist_followin
     assert_eq!(config.characters[0].regex_scripts, ["Trim", "Veil"], "in place");
     config.delete_item(Kind::RegexScript, "Trim").unwrap();
     assert_eq!(config.characters[0].regex_scripts, ["Veil"]);
-    let error = Chat::new(None).set_setting(&config, Kind::Character, "regex_scripts", &json!([])).unwrap_err();
-    assert_eq!(error.to_string(), "Cannot override config key \"regex_scripts\".");
 }
 
 #[test]

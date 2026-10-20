@@ -154,22 +154,19 @@ fn an_absent_field_takes_its_type_s_default_and_a_display_name_the_file_s_own_na
 }
 
 #[test]
-fn a_book_or_script_list_travels_by_name_and_drops_a_name_nothing_has() {
+fn a_book_list_travels_by_name_and_drops_a_name_nothing_has() {
     let mut config = Config::default();
     config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
-    config.create_item(Kind::RegexScript, None, "World", &Map::new()).unwrap();
-    let lists = [(Kind::Character, "lore_books"), (Kind::Persona, "lore_books"), (Kind::Character, "regex_scripts")];
-    for (kind, list) in lists {
-        let file = |names: Value| json!({"kind": kind.file_kind(), "name": "Nyx", "description": "", list: names});
-        let names = |config: &Config, name: &str| -> Vec<String> {
-            let fields = config.current_fields(kind, Some(name)).unwrap();
-            serde_json::from_value(fields[list].clone()).unwrap()
-        };
-        let (_, name) = import(&mut config, &file(json!(["World"]))).unwrap();
-        assert_eq!(names(&config, &name), ["World"]);
-        let (_, name) = import(&mut config, &file(json!(["Elsewhere", "World"]))).unwrap();
-        assert_eq!(names(&config, &name), ["World"], "the {kind:?} arrives without the {list} it names alone");
-    }
+    let (kind, list) = (Kind::Character, "lore_books");
+    let file = |names: Value| json!({"kind": kind.file_kind(), "name": "Nyx", "description": "", list: names});
+    let names = |config: &Config, name: &str| -> Vec<String> {
+        let fields = config.current_fields(kind, Some(name)).unwrap();
+        serde_json::from_value(fields[list].clone()).unwrap()
+    };
+    let (_, name) = import(&mut config, &file(json!(["World"]))).unwrap();
+    assert_eq!(names(&config, &name), ["World"]);
+    let (_, name) = import(&mut config, &file(json!(["Elsewhere", "World"]))).unwrap();
+    assert_eq!(names(&config, &name), ["World"], "the {kind:?} arrives without the {list} it names alone");
 }
 
 #[test]

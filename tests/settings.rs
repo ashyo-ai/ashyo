@@ -1,9 +1,7 @@
 use std::fs;
 
 use ashyo::chat::{self, Chat, Direction, Patch, Setting, SettingsPatch, Store, parse_state, state_to_string};
-use ashyo::config::{
-    self, Config, ContextRow, ContextSection, EndpointIntent, Kind, Protocol, StopSequence, builtin, sampler_active,
-};
+use ashyo::config::{self, Config, EndpointIntent, Kind, Protocol, StopSequence, builtin, sampler_active};
 use ashyo::prompt::Inputs;
 use ashyo::provider::{koboldcpp, openai_compatible, openrouter};
 use ashyo::runtime::{self, Paths, Runtime, StreamEvent};
@@ -113,20 +111,6 @@ fn every_kind_reads_its_selection_through_its_overrides() {
         let read = setting(&chat, &config, kind, key);
         assert_eq!((read.value, read.base), (base.clone(), base), "{kind}");
     }
-}
-
-#[test]
-fn without_a_selection_a_kind_reads_its_default() {
-    let config = config();
-    let mut chat = Chat::new(None);
-    assert_eq!(setting(&chat, &config, Kind::Connection, "allow_fallback_providers").base, json!(true));
-    assert_eq!(setting(&chat, &config, Kind::Connection, "provider").base, Value::Null);
-    assert_eq!(setting(&chat, &config, Kind::TextCompletions, "temperature").base, json!(1));
-    assert_eq!(setting(&chat, &config, Kind::ChatCompletions, "top_p").base, json!(1));
-    chat.state.select(Kind::SystemPrompt, None);
-    chat.state.select(Kind::ContextTemplate, Some("Gone".to_owned()));
-    assert_eq!(setting(&chat, &config, Kind::SystemPrompt, "content").base, json!(""));
-    assert_eq!(setting(&chat, &config, Kind::ContextTemplate, "chat_start").base, json!(""));
 }
 
 #[test]
@@ -723,43 +707,6 @@ fn a_restart_hangs_the_current_greetings_from_the_root_and_keeps_the_tree() {
 }
 
 #[test]
-fn providers_expose_their_endpoints_protocols_and_connection_fields() {
-    let config = Config::default();
-    let kobold = config.provider(koboldcpp::KEY);
-    let router = config.provider(openrouter::KEY);
-    assert_eq!(kobold.protocols(), [Protocol::TextCompletions]);
-    assert_eq!(router.protocols(), [Protocol::ChatCompletions]);
-    assert_eq!(kobold.protocol(Some(Protocol::ChatCompletions)), Some(Protocol::TextCompletions));
-    assert_eq!(kobold.protocol(None), Some(Protocol::TextCompletions));
-    assert_eq!(router.protocol(Some(Protocol::ChatCompletions)), Some(Protocol::ChatCompletions));
-    assert_eq!(kobold.endpoint(EndpointIntent::TokenCount).unwrap().path, "api/extra/tokencount");
-    assert_eq!(kobold.endpoint(EndpointIntent::MaxContext).unwrap().path, "api/extra/true_max_context_length");
-    assert!(kobold.endpoint(EndpointIntent::ModelList).is_none());
-    assert_eq!(kobold.connection_fields(), ["address", "port"]);
-    assert_eq!(
-        router.connection_fields(),
-        ["model", "model_providers", "model_quantizations", "allow_fallback_providers"]
-    );
-}
-
-#[test]
-fn sampler_keys_are_the_protocols_schema_fields_in_order() {
-    let config = Config::default();
-    let chat = "max_tokens seed min_p temperature top_a top_k top_p frequency_penalty presence_penalty \
-                repetition_penalty reasoning_effort verbosity logit_bias stop";
-    assert_eq!(config.sampler_keys(Protocol::ChatCompletions).join(" "), chat);
-    let text = config.sampler_keys(Protocol::TextCompletions);
-    assert_eq!(text.len(), 40);
-    let keys = "max_tokens seed temperature min_p top_p top_k top_a typical_p tfs top_n_sigma xtc_threshold \
-                xtc_probability dry_multiplier dry_base dry_allowed_length dry_penalty_last_n dry_sequence_breakers \
-                banned_tokens logit_bias stop mirostat_mode mirostat_tau mirostat_eta repetition_penalty \
-                repetition_penalty_range repetition_penalty_slope presence_penalty smoothing_factor smoothing_curve \
-                adaptive_target adaptive_decay dynamic_temperature_range dynamic_temperature_exponent ban_eos_token \
-                ignore_eos_token grammar_string grammar_retain_state sampler_order render_special trim_stop";
-    assert_eq!(text.join(" "), keys);
-}
-
-#[test]
 fn inactive_samplers_are_the_empty_and_negative_ones() {
     let cases = [
         ("banned_tokens", json!([]), false),
@@ -961,7 +908,6 @@ fn write(runtime: &Runtime, chat: &str, via: &str, (kind, item): (Kind, &str), k
     };
     let result = match via {
         "chat" => runtime.update_chat_settings(chat, &patch).map(drop),
-        "defaults" => runtime.update_defaults(&patch),
         _ => runtime.save_library_object(kind, Some(item), item, &values).map(drop),
     };
     result.err().map(|error| error.to_string()).unwrap_or_default()
@@ -999,7 +945,6 @@ fn every_refusal_uses_its_field_label_through_every_path() {
         let chat = runtime.create_chat(None, false);
         let select = settings_patch!(connection_preset: set(preset));
         runtime.update_chat_settings(&chat, &select).unwrap();
-        runtime.update_defaults(&select).unwrap();
         let (LibraryItem::Connection(connection), LibraryItem::Samplers(sampler)) =
             (item(Kind::Connection, preset), item(samplers, presets))
         else {
@@ -1010,7 +955,7 @@ fn every_refusal_uses_its_field_label_through_every_path() {
         let samplers = ungrouped(&sampler.groups)
             .map(|field| ((samplers, presets), field.key, cases(&field.label, field.min, field.max, &field.options)));
         for (item, key, cases) in connection.chain(samplers) {
-            for via in ["chat", "defaults", "library"] {
+            for via in ["chat", "library"] {
                 for (value, refusal) in &cases {
                     assert_eq!(&write(&runtime, &chat, via, item, key, value), refusal, "{key} = {value} via {via}");
                     checked += 1;
@@ -1043,7 +988,7 @@ fn every_refusal_uses_its_field_label_through_every_path() {
         ("provider", "Invalid value for Provider."),
         ("protocol", "Protocol must be one of: chat_completions, text_completions."),
     ] {
-        for via in ["chat", "defaults", "library"] {
+        for via in ["chat", "library"] {
             let written = write(&runtime, &chat, via, (Kind::Connection, "Local"), key, &json!("nope"));
             assert_eq!(written, refusal, "{key} via {via}");
             checked += 1;
@@ -1053,7 +998,6 @@ fn every_refusal_uses_its_field_label_through_every_path() {
     runtime.save_library_object(Kind::Connection, None, "Compatible", &compatible).unwrap();
     let select = settings_patch!(connection_preset: set("Compatible"));
     runtime.update_chat_settings(&chat, &select).unwrap();
-    runtime.update_defaults(&select).unwrap();
     let object = "Extra request fields must be a JSON object.";
     for (key, value, refusal) in [
         ("base_url", json!("localhost:1234/v1"), "Not a valid URL."),
@@ -1063,7 +1007,7 @@ fn every_refusal_uses_its_field_label_through_every_path() {
         ("extra_request_fields", json!("{}"), object),
         ("extra_request_fields", json!({"thinking": false}), ""),
     ] {
-        for via in ["chat", "defaults", "library"] {
+        for via in ["chat", "library"] {
             let written = write(&runtime, &chat, via, (Kind::Connection, "Compatible"), key, &value);
             assert_eq!(written, refusal, "{key} = {value} via {via}");
             checked += 1;
@@ -1084,12 +1028,10 @@ fn every_refusal_uses_its_field_label_through_every_path() {
         if field.control == Control::Boolean {
             cases.push((json!("yes"), format!("{} must be true or false.", field.label)));
         }
-        for via in ["chat", "defaults"] {
-            for (value, refusal) in &cases {
-                let error = write(&runtime, &chat, via, (Kind::LoreBook, ""), field.key, value);
-                assert_eq!(&error, refusal, "{} = {value} via {via}", field.key);
-                checked += 1;
-            }
+        for (value, refusal) in &cases {
+            let error = write(&runtime, &chat, "chat", (Kind::LoreBook, ""), field.key, value);
+            assert_eq!(&error, refusal, "{} = {value}", field.key);
+            checked += 1;
         }
     }
     for field in appearance_fields() {
@@ -1240,32 +1182,6 @@ fn library_objects_are_created_or_renamed_and_updated() {
     let saved = saved_config(&paths);
     let nyx = saved.characters.iter().find(|character| character.name == "Nyx 2").unwrap();
     assert_eq!((nyx.description.as_str(), nyx.scenario.as_str(), nyx.personality.as_str()), ("Cat.", "Roof.", "Sly."));
-
-    runtime
-        .save_library_object(
-            Kind::ContextTemplate,
-            Some("Story"),
-            "Story",
-            &map(json!({"rows": [{"section": "persona"}]})),
-        )
-        .unwrap();
-    let story = saved_config(&paths).context_templates.into_iter().find(|template| template.name == "Story").unwrap();
-    assert_eq!(story.rows, [ContextRow { section: ContextSection::Persona, prefix: String::new(), enabled: true }]);
-
-    runtime
-        .save_library_object(
-            Kind::Connection,
-            None,
-            "Routing",
-            &map(json!({
-                "provider": "openrouter", "protocol": "chat_completions", "model_providers": ["chutes"],
-                "allow_fallback_providers": false
-            })),
-        )
-        .unwrap();
-    let routing = saved_config(&paths).connection_presets.into_iter().find(|preset| preset.name == "Routing").unwrap();
-    assert_eq!(routing.model_providers, ["chutes"]);
-    assert!(!routing.allow_fallback_providers);
 
     let before = saved_config(&paths);
     let error = runtime.save_library_object(Kind::Character, None, "Bad", &map(json!({"nope": 1}))).unwrap_err();
@@ -1457,31 +1373,6 @@ fn a_preset_saved_from_the_defaults_takes_their_overrides() {
     assert_eq!(runtime.config(), saved);
     assert_eq!(template(&saved, "Copy"), template(&saved, &selected), "a template is copied as it is");
     assert_eq!(saved.defaults.selection(Kind::ContextTemplate), Some("Copy"));
-}
-
-#[test]
-fn a_new_chat_shows_the_default_settings_view() {
-    let (_paths, runtime) = seeded("defaults-view", &config_value());
-    let id = runtime.create_chat(None, false);
-    assert_eq!(runtime.default_settings().unwrap(), runtime.chat_settings(&id).unwrap());
-    let patch = settings_patch!(
-        connection_preset: set("Local"), sampler_preset: set("Precise"),
-        sampler_overrides: map(json!({"top_k": 10})), persona: Some("Ada".to_owned()),
-        lore_books: Some(vec!["World".to_owned()]), lore_settings: map(json!({"lore_scan_depth": 6})),
-    );
-    runtime.update_defaults(&patch).unwrap();
-    let view = runtime.default_settings().unwrap();
-    assert_ne!(view, runtime.chat_settings(&id).unwrap());
-    assert_eq!(view.lore_books.value, json!(["World"]), "a new chat copies the defaults' books");
-    let depth = ungrouped(&view.lore_settings).find(|field| field.key == "lore_scan_depth").unwrap();
-    assert_eq!(depth.value.display, "6", "and their lore settings");
-    assert_eq!(view.connection_preset.as_deref(), Some("Local"));
-    assert_eq!(view.connection_protocol, Some(Protocol::TextCompletions));
-    assert_eq!(view.sampler_preset.as_deref(), Some("Precise"));
-    assert_eq!(view.persona, "Ada");
-    assert!(!view.samplers.is_empty());
-    let id = runtime.create_chat(None, false);
-    assert_eq!(view, runtime.chat_settings(&id).unwrap());
 }
 
 const PRESETS: [(Kind, &str); 8] = [

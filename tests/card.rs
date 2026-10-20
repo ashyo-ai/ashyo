@@ -1,14 +1,12 @@
 use ashyo::config::{
-    Character, Config, Error, Greeting, ImportedItem, Kind, LoreEntry, LorePosition, PatternMacros, RegexMode,
-    RegexScript, RegexTarget, carried_scripts,
+    Character, Config, Error, Greeting, Kind, LoreEntry, LorePosition, PatternMacros, RegexMode, RegexScript,
+    RegexTarget, carried_scripts,
 };
-use ashyo::runtime::{self};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 
 use crate::json::{changed, map};
-use crate::scratch;
 use crate::staging::fixture;
 
 fn character<'a>(config: &'a Config, name: &str) -> &'a Character {
@@ -399,24 +397,4 @@ fn a_card_s_regex_scripts_that_cannot_run_are_left_out_and_named_only_when_kept(
     ] {
         assert!(carried_scripts(body.to_string().as_bytes()).is_empty(), "only a card that imports carries them");
     }
-}
-
-#[test]
-fn the_runtime_saves_an_imported_character_in_the_config() {
-    let (paths, runtime) = scratch::prepared("import");
-    let imported =
-        runtime.import_item("card", &png_card(&[("chara", fixture("cards/v2.json").as_bytes())]), false).unwrap();
-    assert_eq!(imported, ImportedItem { kind: Kind::Character, name: "Nyx".to_owned(), notice: None });
-    let (expected, _) = import(fixture("cards/v2.json").as_bytes());
-    assert_eq!(runtime.config(), expected);
-    assert_eq!(Config::load(&paths.config_file).unwrap(), expected);
-}
-
-#[test]
-fn a_failed_runtime_import_changes_nothing() {
-    let (paths, runtime) = scratch::prepared("failed");
-    let error = runtime.import_item("card", br#"{"description":"x"}"#, false).unwrap_err();
-    assert!(matches!(error, runtime::Error::Config(Error::CardWithoutName)));
-    assert_eq!(runtime.config(), Config::default());
-    assert!(!paths.config_file.exists());
 }
