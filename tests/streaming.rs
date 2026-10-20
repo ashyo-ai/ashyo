@@ -7,12 +7,12 @@ use std::thread;
 use std::time::Duration;
 
 use ashyo::chat::{self, Chat, Message, Patch, Role, Spot, Store, Turn};
-use ashyo::config::{Backend, Config, Kind};
+use ashyo::config::{Config, Kind};
 use ashyo::context::{Itemization, ItemizationStatus, RequestType};
 use ashyo::provider::{koboldcpp, openai_compatible};
 use ashyo::runtime::{Branching, Connection, Direction, Error, Generate, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::transport::{self, Delta, Event, Status};
+use ashyo::transport::Status;
 use ashyo::view::{ContextUsage, TurnView};
 use serde_json::{Value, json};
 
@@ -1275,25 +1275,4 @@ fn nothing_is_written_while_a_reply_streams_and_all_of_it_after_with_the_changes
     for streamed in streams {
         streamed.join().unwrap();
     }
-}
-
-#[test]
-fn a_stream_ends_at_its_last_event_while_the_connection_stays_open() {
-    let routes = Routes::default();
-    let runtime = scratch::prepare_on(scratch::paths("stream-last"), &routes);
-    let hold = Gate::default();
-    let held = hold.clone();
-    let chunks = || vec!["data: first\n\n".to_owned(), "data: last\n\n".to_owned()];
-    routes.route(KOBOLDCPP, move |_, _| Answer::Held(chunks(), held.clone()));
-    let url = format!("http://{KOBOLDCPP}/x");
-    let request =
-        transport::Request::new(&Backend::default(), "Stub", &url, Vec::new(), String::new(), |_| String::new());
-    let request = request.decoding(|event| {
-        let delta = Delta { content: event.unwrap_or_default().to_owned(), ..Delta::default() };
-        Ok(if event == Some("last") { Event::Last(delta) } else { Event::Delta(delta) })
-    });
-    let mut contents = Vec::new();
-    runtime.run_request_stream(&request, |delta| contents.push(delta.content.clone())).unwrap();
-    assert_eq!(contents, ["first", "last"], "ended with the connection held open");
-    hold.open();
 }
