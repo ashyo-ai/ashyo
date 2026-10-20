@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use ashyo::config::Backend;
 use ashyo::provider::bearer;
 use ashyo::report::Chain;
-use ashyo::runtime::{Gate, Runtime};
+use ashyo::runtime::Runtime;
 use ashyo::transport::{ContentType, Delta, Error, Request, Status, Stop};
 use serde_json::{Value, json};
 
@@ -52,34 +52,34 @@ fn status_of(runtime: &Runtime, port: u16) -> ashyo::transport::EndpointReport {
 fn gates_fail_fast_on_refusal_and_pass_an_accepting_endpoint() {
     let runtime = runtime("gates");
     let refused = url(closed_port());
-    let (result, elapsed) = timed(|| runtime.claim_endpoint(&refused, Gate::Immediate));
+    let (result, elapsed) = timed(|| runtime.http_get(&refused, &[], "Failed.", &Stop::never()));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
     assert!(elapsed < Duration::from_secs(1));
-    let (result, elapsed) = timed(|| runtime.claim_endpoint(&refused, Gate::Immediate));
+    let (result, elapsed) = timed(|| runtime.http_get(&refused, &[], "Failed.", &Stop::never()));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
     assert!(elapsed < Duration::from_millis(100), "known refused, no probe");
     let stop = Stop::cancellable();
-    let gate = Gate::Wait(Duration::from_secs(30), &stop);
-    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url(closed_port()), gate));
+    let wait = Duration::from_secs(30);
+    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url(closed_port()), wait, &stop));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
     assert!(elapsed < Duration::from_secs(1), "a waiting gate does not wait on a refusal");
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url(port), Gate::Immediate));
+    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url(port), wait, &stop));
     assert!(result.unwrap().is_some());
     assert_eq!(status_of(&runtime, port).status, Status::Connected);
     assert!(elapsed < Duration::from_secs(1));
     drop(listener);
-    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url(port), Gate::Immediate));
+    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url(port), wait, &stop));
     assert!(result.unwrap().is_some());
     assert!(elapsed < Duration::from_millis(100), "fresh, not probed again");
 }
 
 #[test]
-fn a_gate_rejects_an_invalid_url() {
+fn a_call_rejects_an_invalid_url() {
     let runtime = runtime("gate-refusals");
-    let result = runtime.claim_endpoint("not a url", Gate::Immediate);
+    let result = runtime.http_get("not a url", &[], "Failed.", &Stop::never());
     assert!(matches!(result, Err(Error::InvalidUrl(_))));
 }
 
@@ -87,12 +87,12 @@ fn a_gate_rejects_an_invalid_url() {
 fn the_report_shows_the_wait_and_why() {
     let runtime = runtime("report");
     let (first, second) = (closed_port(), closed_port());
-    let error = runtime.claim_endpoint(&url(second), Gate::Immediate).unwrap_err();
+    let error = runtime.http_get(&url(second), &[], "Failed.", &Stop::never()).unwrap_err();
     assert_eq!(
         error.to_string(),
         format!("127.0.0.1:{second} is not accepting connections (connection refused). Is the server running?")
     );
-    runtime.claim_endpoint(&url(first), Gate::Immediate).unwrap_err();
+    runtime.http_get(&url(first), &[], "Failed.", &Stop::never()).unwrap_err();
     let status = runtime.transport_status();
     let labels: Vec<&str> = status.endpoints.iter().map(|r| r.label.as_str()).collect();
     let mut sorted = labels.clone();
@@ -421,13 +421,13 @@ fn stop_ends_every_gate_without_re_creating_the_endpoint() {
             thread::sleep(Duration::from_millis(300));
             runtime.stop();
         });
-        timed(|| runtime.claim_endpoint(&url, Gate::Wait(Duration::from_secs(30), &stop)))
+        timed(|| runtime.claim_endpoint(&url, Duration::from_secs(30), &stop))
     });
     assert!(matches!(result, Err(Error::EndpointUnavailable { .. })));
     assert!(elapsed < Duration::from_secs(1));
     assert!(runtime.transport_status().endpoints.is_empty());
-    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url, Gate::Immediate));
-    assert!(matches!(result, Err(Error::EndpointUnavailable { .. })), "a gate after the stop");
+    let (result, elapsed) = timed(|| runtime.http_get(&url, &[], "Failed.", &Stop::never()));
+    assert!(matches!(result, Err(Error::EndpointUnavailable { .. })), "a call after the stop");
     assert!(elapsed < Duration::from_millis(100));
     assert!(runtime.transport_status().endpoints.is_empty());
 }
@@ -437,7 +437,7 @@ fn a_request_cancelled_while_connecting_sends_nothing_once_connected() {
     let runtime = runtime("cancel-while-connecting");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    runtime.claim_endpoint(&url(port), Gate::Immediate).unwrap();
+    runtime.claim_endpoint(&url(port), Duration::from_secs(30), &Stop::never()).unwrap();
     let _probe = listener.accept().unwrap();
     let filling = fill_accept_queue(&listener);
     let fillers: Vec<_> = filling.iter().map(|stream| stream.local_addr().unwrap()).collect();

@@ -89,12 +89,6 @@ pub struct Claim {
     label: String,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum Gate<'a> {
-    Immediate,
-    Wait(Duration, &'a Stop),
-}
-
 pub struct Response {
     body: StreamBody,
     claim: Claim,
@@ -130,11 +124,8 @@ fn error_message(request: &Request, status: u16, body: &str) -> String {
 }
 
 impl Runtime {
-    pub fn claim_endpoint(&self, url: &str, gate: Gate) -> Result<Option<Claim>> {
-        match gate {
-            Gate::Immediate => self.claim(url, IMMEDIATE_GATE, &Stop::never(), true),
-            Gate::Wait(wait, stop) => self.claim(url, wait, stop, false),
-        }
+    pub fn claim_endpoint(&self, url: &str, wait: Duration, stop: &Stop) -> Result<Option<Claim>> {
+        self.claim(url, wait, stop, false)
     }
 
     fn claim(&self, url: &str, wait: Duration, stop: &Stop, hard_fail_only: bool) -> Result<Option<Claim>> {
@@ -230,8 +221,7 @@ impl Runtime {
     }
 
     pub fn send_request(&self, request: &Request) -> Result<Option<Response>> {
-        let gate = Gate::Wait(request.connect_timeout, &request.stop);
-        let Some(claim) = self.claim_endpoint(&request.url, gate)? else {
+        let Some(claim) = self.claim_endpoint(&request.url, request.connect_timeout, &request.stop)? else {
             return Ok(None);
         };
         let agent = self.agent.clone();

@@ -49,7 +49,6 @@ pub use inspection::{Generate, Preview};
 pub use provider::{Connection, endpoint_label};
 pub use streaming::{Generation, StreamEvent};
 pub use transcript::Imported;
-pub use transport::Gate;
 pub use worker::{Answer, Fold, Notify, Saved, TreeRow};
 
 pub(crate) use provider::{counted, learned, stored_count};

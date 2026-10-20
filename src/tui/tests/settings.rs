@@ -845,14 +845,14 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
 #[test]
 fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
     let (mut app, _events) = start();
-    new_chat(&mut app);
+    let id = new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "no endpoint");
     let port = port::closed_port();
     on_koboldcpp(&mut app, port);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "never contacted");
     let label = format!("127.0.0.1:{port}");
-    let _ = app.runtime.claim_endpoint(&format!("http://{label}/"), ashyo::runtime::Gate::Immediate);
+    let _ = app.runtime.test_chat_connection(&id);
     let ticks_to = |app: &mut App, read: &str, why: &str| {
         wait_for(
             || {
