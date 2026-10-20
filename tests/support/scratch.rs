@@ -6,8 +6,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
-use ashyo::chat::Store;
+use ashyo::chat::{Store, Timestamp};
 use ashyo::runtime::{CatalogEntry, Paths, Runtime};
 use ashyo::tokenizer::{Vocabularies, shipped_tokenizers_dir};
 use serde_json::Value;
@@ -115,6 +116,12 @@ pub fn prepared(name: &str) -> (Paths, Runtime) {
 #[track_caller]
 pub fn runtime(name: &str) -> Runtime {
     prepared(name).1
+}
+
+#[track_caller]
+pub fn stepping(name: &str) -> Runtime {
+    let start = Timestamp::from_microsecond(1_800_000_000_000_000).unwrap();
+    runtime(name).stepping(start, Duration::from_secs(1))
 }
 
 pub fn write_json(file: &Path, value: &Value) {
