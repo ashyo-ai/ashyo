@@ -483,11 +483,10 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     assert_eq!(picker_box(&mut app).1[0], "  User / Assistant", "and the search row goes");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "then closes");
-    ctrl(&mut app, 's');
-    ctrl(&mut app, 's');
-    assert!(app.boxes.is_empty(), "ctrl+s closes what it opened");
 
     ctrl(&mut app, 's');
+    ctrl(&mut app, 's');
+    assert!(matches!(app.boxes[..], [Surface::Picker(_)]), "ctrl+s leaves the picker open");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(asked(&app), (None, None, vec![IMPORT.to_owned()]), "a chat never saved offers only an import");
     press(&mut app, &[KeyCode::Esc, KeyCode::Down, KeyCode::Down]);

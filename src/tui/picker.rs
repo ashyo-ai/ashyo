@@ -429,9 +429,7 @@ impl Pane for Picker {
     }
 
     fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        let toggle = key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::CONTROL;
         match &mut self.mode {
-            Mode::Rows | Mode::Details(_) if toggle => Command::Back,
             Mode::Rows => self.rows_key(key, visible),
             Mode::Popup(popup, step) => {
                 let step = *step;
