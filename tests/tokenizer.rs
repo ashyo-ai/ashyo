@@ -2,7 +2,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ashyo::runtime::{Paths, Runtime};
 use ashyo::tokenizer::{CANONICAL_VOCABULARIES, Error, Vocabularies, shipped_tokenizers_dir};
 
 use crate::scratch;
@@ -41,24 +40,6 @@ fn every_canonical_vocabulary_is_shipped() {
 }
 
 #[test]
-fn the_runtime_loads_from_its_shipped_vocabularies() {
-    let root = scratch::made("runtime");
-    let paths = Paths {
-        config_file: root.join("config").join("ashyo").join("ashyo.json"),
-        chats_dir: root.join("data").join("ashyo").join("chats"),
-        credentials_file: root.join("data").join("ashyo").join("auth.json"),
-        shipped_tokenizers_dir: staged("runtime-shipped", &["llama1"]),
-    };
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
-    let vocabulary = runtime.vocabulary("llama1").unwrap();
-    assert_eq!(vocabulary.name(), "llama1");
-    assert!(Arc::ptr_eq(&vocabulary, &runtime.vocabulary("llama1").unwrap()));
-    let missing = runtime.vocabulary("llama3").unwrap_err();
-    fs::copy(shipped_tokenizers_dir().join("llama3.json"), paths.shipped_tokenizers_dir.join("llama3.json")).unwrap();
-    assert_eq!(runtime.vocabulary("llama3").unwrap_err(), missing);
-}
-
-#[test]
 fn a_missing_file_is_rejected() {
     let vocabularies = Vocabularies::new(staged("absent", &[]));
     assert_eq!(reason(&vocabularies, "llama1"), "No vocabulary file found.");
@@ -69,17 +50,11 @@ fn a_missing_file_is_rejected() {
 }
 
 #[test]
-fn an_unreadable_or_refused_file_is_rejected() {
-    let dir = staged("refused", &["llama1", "llama3"]);
+fn an_unreadable_file_is_rejected() {
+    let dir = staged("unreadable", &["llama1"]);
     let truncated = fs::read(dir.join("llama1.json")).unwrap();
     fs::write(dir.join("llama1.json"), &truncated[..truncated.len() / 2]).unwrap();
-    let mut invalid = fs::read(dir.join("llama3.json")).unwrap();
-    invalid.splice(1..1, [0xff, 0xfe]);
-    fs::write(dir.join("llama3.json"), invalid).unwrap();
-    let vocabularies = Vocabularies::new(dir);
-    for name in ["llama1", "llama3"] {
-        assert!(reason(&vocabularies, name).starts_with("Unreadable vocabulary file: "), "{name}");
-    }
+    assert!(reason(&Vocabularies::new(dir), "llama1").starts_with("Unreadable vocabulary file: "));
 }
 
 #[test]

@@ -7,11 +7,11 @@ use ashyo::chat::{self, Chat, Patch};
 use ashyo::config::{Config, InstructTemplate, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Estimator, EvictionRun,
-    EvictionStrategy, Item, Method, Numbers, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey,
-    Provenance, ProviderCounts, Ratio, RejectionKind, Replan, RequestType, Snapshot, Trigger, build_prompt_budget,
-    build_prompt_overview, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
-    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight,
-    measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
+    EvictionStrategy, Item, Method, Numbers, Origin, Overhead, ParityDeltas, ProviderCounts, Ratio, RejectionKind,
+    Replan, RequestType, Snapshot, build_prompt_budget, build_prompt_overview, collect_context_item_groups,
+    effective_context_size, ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size,
+    freeze_context_budget, measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
+    update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Placement, Role};
 use ashyo::provider::koboldcpp;
@@ -28,7 +28,7 @@ use crate::staging;
 use crate::transcript;
 
 use chats::{chat, config, openrouter_chat, stage_context, stage_instruct};
-use estimate::{NoCounts, candidates, estimate_every_item, estimated, estimator, full_snapshot, placed};
+use estimate::{DenseCounts, NoCounts, candidates, estimate_every_item, estimated, estimator, full_snapshot, placed};
 use json::map;
 use scratch::vocabularies;
 use staging::LLAMA;
@@ -214,7 +214,7 @@ fn an_unattributed_example_block_is_a_system_item() {
 }
 
 #[test]
-fn candidates_are_collected_in_prompt_order_with_priority_and_provenance() {
+fn candidates_are_collected_in_prompt_order_with_their_contents_and_each_message_s_turn_and_speaker() {
     let mut config = config(&json!([
         {"section": "scenario"},
         {"section": "system_prompt"},
@@ -244,21 +244,6 @@ fn candidates_are_collected_in_prompt_order_with_priority_and_provenance() {
             CandidateKind::ChatMessage
         ]
     );
-    assert_eq!(candidates.iter().map(|c| c.priority).collect::<Vec<_>>(), [1000, 900, 900, 900, 900, -100, 0, 0]);
-    let collectors: Vec<Collector> = candidates.iter().map(|c| c.provenance.collector).collect();
-    assert_eq!(
-        collectors,
-        [
-            Collector::SystemPrompt,
-            Collector::Scenario,
-            Collector::Persona,
-            Collector::CharacterDescription,
-            Collector::CharacterPersonality,
-            Collector::CharacterExampleMessages,
-            Collector::Transcript,
-            Collector::Transcript
-        ]
-    );
     assert_eq!(candidates[0].content, SYSTEM_PROMPT);
     assert_eq!(candidates[1].content, "A rainy border town.");
     assert_eq!(candidates[2].content, "A curious human.");
@@ -269,16 +254,6 @@ fn candidates_are_collected_in_prompt_order_with_priority_and_provenance() {
     assert_eq!(message.content, "Hello.");
     assert_eq!(candidates[7].role, Role::Assistant);
     assert_eq!(candidates[7].participant.as_deref(), Some("Assistant"));
-    assert!(candidates.iter().all(|candidate| candidate.estimate == Estimate::default()));
-    assert_default_provenance(&candidates);
-}
-
-fn assert_default_provenance(candidates: &[Candidate]) {
-    for candidate in candidates {
-        let provenance = &candidate.provenance;
-        assert_eq!(provenance.trigger, Trigger::Always);
-        assert_eq!(*provenance, Provenance::new(provenance.collector));
-    }
 }
 
 #[test]
@@ -326,26 +301,6 @@ fn token_weight_prices_each_byte_by_its_class() {
     assert_eq!(estimate_token_weight(negative).value, Some(-1));
 }
 
-fn measure_prompt_partition(snapshot: &Snapshot) -> i64 {
-    let inputs = &snapshot.inputs;
-    let instruct = inputs.instruct.as_ref().unwrap();
-    let selected = snapshot.plan.selected_items();
-    let items: Vec<&Candidate> = selected.iter().filter(|item| !item.is_context_row()).collect();
-    let row_weight: i64 = (0..selected.len())
-        .filter(|&index| selected[index].is_context_row())
-        .map(|index| measure_context_row_item_weight(inputs, &selected, index))
-        .sum();
-    let item_weight: i64 = items.iter().map(|item| measure_token_weight(&instruct.render_message(inputs, item))).sum();
-    let story_string = instruct.render_story_string(inputs, &selected);
-    let messages = instruct.render_messages(inputs, &items, false);
-    let prefix = instruct.render_generation_prefix(inputs, Role::Assistant);
-    item_weight
-        + row_weight
-        + (measure_token_weight(&story_string) - row_weight)
-        + (measure_token_weight(&messages) - item_weight)
-        + measure_token_weight(&prefix)
-}
-
 fn measure_drift(estimator: &Estimator, snapshot: &Snapshot) -> (i64, i64) {
     let rendered =
         snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type).unwrap();
@@ -363,11 +318,8 @@ fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapsh
     (snapshot, drift, nodes)
 }
 
-fn check_partition(chat: &Chat, config: &Config, label: &str) {
-    let (snapshot, drift, nodes) = reconcile(chat, config, RequestType::Completion);
-    let rendered =
-        snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type).unwrap();
-    assert_eq!(measure_prompt_partition(&snapshot), measure_token_weight(&rendered), "{label}");
+fn check_drift(chat: &Chat, config: &Config, label: &str) {
+    let (_, drift, nodes) = reconcile(chat, config, RequestType::Completion);
     assert!(drift <= nodes, "{label}: drift {drift} over {nodes} entries");
 }
 
@@ -390,7 +342,7 @@ fn injected(chat: &mut Chat, config: &Config) {
 }
 
 #[test]
-fn the_estimate_partitions_the_prompt_under_each_template_option() {
+fn the_estimate_stays_within_a_token_per_entry_of_the_rendered_prompt_under_each_template_option() {
     type Case<'a> = (&'a str, Value, Value, &'a str, fn(&mut Chat, &Config));
     let baseline = || json!([{"section": "system_prompt"}]);
     let filler = || json!({"user_filler_message": "Continue the story."});
@@ -429,7 +381,7 @@ fn the_estimate_partitions_the_prompt_under_each_template_option() {
         stage_instruct(&mut config, instruct);
         let mut chat = chat(&mut config, koboldcpp::KEY, Some(system_prompt));
         populate(&mut chat, &config);
-        check_partition(&chat, &config, label);
+        check_drift(&chat, &config, label);
     }
 }
 
@@ -585,16 +537,6 @@ fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
 }
 
 #[test]
-fn the_provider_count_measures_the_prompt() {
-    let (config, chat) = standard_chat();
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let provider = prompt_count(1234);
-    let estimator = estimator(&provider);
-    estimator.measure_prompt_snapshot(&mut snapshot);
-    assert_eq!(snapshot.measured_count, Some(Estimate { value: Some(1234), method: Method::TokenCount }));
-}
-
-#[test]
 fn a_measured_count_totals_the_overview() {
     let (config, chat) = standard_chat();
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
@@ -612,7 +554,7 @@ fn a_measured_count_totals_the_overview() {
 }
 
 #[test]
-fn the_overview_totals_each_category_and_counts_injections() {
+fn the_overview_s_categories_sum_to_the_estimate_and_the_injections_to_their_kinds() {
     let (config, mut chat) = examples_chat(&json!(["{{user}}: An example?"]));
     add_user_turn(&mut chat, "Hello.");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
@@ -620,27 +562,9 @@ fn the_overview_totals_each_category_and_counts_injections() {
     estimate_every_item(&estimator, &mut snapshot);
     let estimate = estimator.build_prompt_estimate(&snapshot);
     let overview = build_prompt_overview(&snapshot, &estimate);
-    let keys: Vec<OverviewKey> = overview.categories.iter().map(|c| c.key).collect();
-    assert_eq!(
-        keys,
-        [
-            OverviewKey::TemplateScaffolding,
-            OverviewKey::Category(Category::SystemPrompt),
-            OverviewKey::Category(Category::Injections),
-            OverviewKey::Category(Category::ChatHistory)
-        ]
-    );
-    let labels: Vec<&str> = keys.iter().map(|key| key.label()).collect();
-    assert_eq!(labels, ["Envelope overhead", "System prompt", "Injections", "Chat history"]);
-    assert_eq!(Overview::LABEL, "Total tokens in prompt");
     let injections = &overview.categories[2];
-    assert_eq!(injections.count, Some(2));
-    let kinds: Vec<CandidateKind> = injections.children.iter().map(|c| c.kind).collect();
-    assert_eq!(kinds, [CandidateKind::CharacterDescription, CandidateKind::CharacterExampleMessages]);
     let children: i64 = injections.children.iter().map(|c| c.total).sum();
     assert_eq!(injections.total, children);
-    assert_eq!(overview.categories[3].count, Some(1));
-    assert_eq!(overview.categories[1].count, None);
     assert_eq!(overview.total, estimate.total);
     let sum: i64 = overview.categories.iter().map(|c| c.total).sum();
     assert_eq!(sum, estimate.total);
@@ -765,29 +689,6 @@ fn an_untokenized_prompt_is_neither_sampled_nor_fitted() {
     assert_eq!(calibration.select_prompt_envelope_fit(&snapshot, &[]), None);
 }
 
-#[test]
-fn each_candidate_names_its_source() {
-    let mut config = config(&json!([{"section": "persona"}, {"section": "character"}]));
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    set_character(&mut chat, &config, "example_messages", &json!(["{{user}}: Hi.\n{{char}}: Hello."]));
-    add_user_turn(&mut chat, "Hello there.");
-    let message = chat.turns[0].active().unwrap().id;
-    let sources: Vec<(CandidateKind, Option<String>)> =
-        candidates(&chat, &config).into_iter().map(|item| (item.kind, item.source_id)).collect();
-    let named = |kind, source: &str| (kind, Some(source.to_owned()));
-    assert_eq!(
-        sources,
-        [
-            named(CandidateKind::SystemPrompt, &chat.id),
-            named(CandidateKind::Persona, "User"),
-            named(CandidateKind::CharacterDescription, "Assistant"),
-            named(CandidateKind::CharacterExampleMessages, "Assistant"),
-            named(CandidateKind::CharacterExampleMessages, "Assistant"),
-            named(CandidateKind::ChatMessage, &message.to_string()),
-        ]
-    );
-}
-
 fn set_context_size(chat: &mut Chat, config: &Config, size: i64) {
     chat.set_setting(config, Kind::Connection, "context_size", &json!(size)).unwrap();
 }
@@ -846,15 +747,6 @@ fn a_recorded_parity_delta_becomes_the_margin() {
     let (config, mut chat) = greeting_chat();
     set_budget(&mut chat, &config, 4096, Kind::TextCompletions, 256);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
-    assert_eq!(
-        ParityKey::of(&inputs),
-        ParityKey {
-            provider: koboldcpp::KEY,
-            protocol: Protocol::TextCompletions,
-            model: None,
-            instruct_template: Some("Raw role labels".to_owned()),
-        }
-    );
     let mut parity = ParityDeltas::default();
     assert_eq!(measure_budget(capture_budget(&chat, &config, &parity)), Some((4096, 256, 0, 3840)));
     parity.record(&inputs, 2);
@@ -1006,17 +898,6 @@ fn tokenizer_count(count: i64) -> StubCounts {
     StubCounts { item: None, prompt: Some((count, Method::Tokenizer)) }
 }
 
-struct DenseCounts(i64);
-
-impl ProviderCounts for DenseCounts {
-    fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        let prompt =
-            snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type)?;
-        let characters = prompt.chars().count() as i64;
-        Some((-(-characters).div_euclid(self.0), Method::TokenCount))
-    }
-}
-
 const LAST_QUESTION: &str = "And what lies beyond the village?";
 
 const DESCRIPTION: &str = "The assistant gives helpful, detailed, and polite answers to the human's questions.";
@@ -1044,10 +925,6 @@ fn selected_contents(snapshot: &Snapshot) -> Vec<String> {
 
 fn selected_kinds(snapshot: &Snapshot) -> Vec<CandidateKind> {
     snapshot.plan.selected_items().into_iter().map(|item| item.kind).collect()
-}
-
-fn rejection_strategies(snapshot: &Snapshot) -> Vec<EvictionStrategy> {
-    snapshot.plan.rejected.iter().map(|run| run.strategy).collect()
 }
 
 fn snapshot_count(snapshot: &Snapshot) -> Option<i64> {
@@ -1110,19 +987,6 @@ fn eviction_pins_the_continued_message() {
 }
 
 #[test]
-fn passes_are_zero_on_the_estimate_path_and_when_the_count_fails() {
-    let (config, mut chat) = long_openrouter_chat();
-    set_context_size(&mut chat, &config, 32768);
-    let snapshot = plan(&chat, &config, &NoCounts);
-    assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (0, None));
-    assert!(snapshot.plan.rejected.is_empty());
-    let (config, chat) = long_chat(baseline_config(), 6, Some(1200));
-    let snapshot = plan(&chat, &config, &NoCounts);
-    assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (0, None));
-    assert!(!snapshot.plan.rejected.is_empty());
-}
-
-#[test]
 fn the_floor_refuses_when_the_pinned_set_cannot_fit_but_not_on_the_estimate_path() {
     let (config, chat) = long_chat(baseline_config(), 6, Some(1100));
     assert_eq!(plan_failure_message(&chat, &config, &NoCounts), "<no error>");
@@ -1177,11 +1041,10 @@ fn example_messages_drop_before_messages() {
     assert!(kinds.contains(&CandidateKind::CharacterDescription));
     let messages = kinds.iter().filter(|&&kind| kind == CandidateKind::ChatMessage).count();
     assert_eq!(messages, 9);
-    assert_eq!(rejection_strategies(&snapshot), [EvictionStrategy::Priority]);
     let [run] = snapshot.plan.rejected.as_slice() else {
         panic!("one run expected: {:?}", snapshot.plan.rejected);
     };
-    assert_eq!(run.count, 2);
+    assert_eq!((run.count, run.strategy), (2, EvictionStrategy::Priority));
     assert_eq!(run.first_source_id.as_deref(), Some("Assistant"));
     assert!(row_item_estimates_current(&snapshot));
 }

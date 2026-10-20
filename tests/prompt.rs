@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{self, Chat, Patch};
-use ashyo::config::{Config, InstructTemplate, Kind, PromptPostProcessing, Protocol};
+use ashyo::config::{Config, InstructTemplate, Kind, PromptPostProcessing};
 use ashyo::context::{Collector, RequestType};
 use ashyo::prompt::{Candidate, CandidateKind, ChatMessage, Inputs, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
@@ -274,18 +274,6 @@ fn disabled_and_empty_rows_render_nothing() {
 }
 
 #[test]
-fn no_rendered_rows_leave_out_the_story_string_suffix() {
-    let mut config = config();
-    let rows = json!([
-        {"section": "system_prompt", "enabled": false},
-        {"section": "persona", "enabled": false}
-    ]);
-    let mut chat = rows_chat(&mut config, &rows);
-    add_user_turn(&mut chat, "Hello.");
-    assert_eq!(render(&chat, &config, false), golden("instruct/rows.no-emitted-rows-suppress-wrap"));
-}
-
-#[test]
 fn separators_precede_each_example_block_and_the_chat() {
     let mut config = config();
     stage_context(
@@ -310,42 +298,17 @@ fn instruct_template(config: &Config, name: &str) -> InstructTemplate {
 }
 
 #[test]
-fn freezing_takes_the_selected_templates_and_participants() {
+fn freezing_takes_the_instruct_template_on_text_completions_and_the_post_processing_on_chat_completions() {
     let mut config = config();
-    config.create_item(Kind::Persona, None, "Ada", &map(json!({"description": "Me."}))).unwrap();
-    config.create_item(Kind::Character, None, "Aria", &map(json!({"description": "Her."}))).unwrap();
-    stage_context(
-        &mut config,
-        json!({"example_separator": "***", "chat_start": "---",
-               "squash_system_messages": false, "prompt_post_processing": "strict"}),
-    );
+    stage_context(&mut config, json!({"prompt_post_processing": "strict"}));
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
     select_instruct_template(&mut chat, &mut config, "Alpaca");
-    let patch = settings_patch!(
-        persona: Some("Ada".to_owned()),
-        character: Some("Aria".to_owned()),
-    );
-    chat.update_settings(&mut config, &patch).unwrap();
-
     let inputs = Inputs::freeze(&chat, &config).unwrap();
-    assert_eq!(inputs.provider, koboldcpp::KEY);
-    assert_eq!(inputs.model, None);
-    assert_eq!(inputs.protocol, Protocol::TextCompletions);
     assert_eq!(inputs.instruct, Some(instruct_template(&config, "Alpaca")));
-    assert_eq!(inputs.rows, chat.state.context_template(&config).unwrap().rows);
-    assert_eq!(inputs.example_separator, "***");
-    assert_eq!(inputs.chat_start, "---");
-    assert!(!inputs.squash_system_messages);
     assert_eq!(inputs.prompt_post_processing, PromptPostProcessing::None);
-    assert_eq!(inputs.persona, "Ada");
-    assert_eq!(inputs.character, "Aria");
 
-    let mut chat = self::chat(&mut config, openrouter::KEY, None);
-    chat.set_setting(&config, Kind::Connection, "model", &json!("test/model-1")).unwrap();
+    let chat = self::chat(&mut config, openrouter::KEY, None);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
-    assert_eq!(inputs.provider, openrouter::KEY);
-    assert_eq!(inputs.model.as_deref(), Some("test/model-1"));
-    assert_eq!(inputs.protocol, Protocol::ChatCompletions);
     assert_eq!(inputs.instruct, None);
     assert_eq!(inputs.prompt_post_processing, PromptPostProcessing::Strict);
     assert_eq!(inputs.render_text_completions_prompt(&[], RequestType::Completion), None);

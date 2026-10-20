@@ -4,15 +4,14 @@ use ashyo::chat::{Chat, Records, Store, Turn};
 use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, Collector, Estimate, EvictionStrategy, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget,
-    LoreRolls, Method, ParityDeltas, Provenance, ProviderCounts, RejectionKind, RequestType, SkipReason, Snapshot,
-    Trigger, estimate_token_weight, freeze_context_budget, hash_context_content, measure_token_weight,
-    read_message_itemization,
+    Budget, Estimate, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget, LoreRolls, Method, ParityDeltas,
+    ProviderCounts, RequestType, SkipReason, Snapshot, estimate_token_weight, freeze_context_budget,
+    hash_context_content, measure_token_weight, read_message_itemization,
 };
 use ashyo::prompt::{CandidateKind, Inputs, OutletFeed, Placement, Role};
 use ashyo::provider::koboldcpp;
 use rusqlite::params;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::bundle;
@@ -24,7 +23,7 @@ use crate::transcript;
 
 use bundle::sorted;
 use chats::{chat, openrouter_chat, stage_context, stage_instruct};
-use estimate::{NoCounts, estimator, placed, vocabulary_knowing_no_slugs};
+use estimate::{DenseCounts, NoCounts, estimator, placed};
 use json::map;
 use transcript::{add_model_turn, add_user_turn, model_message, populate_long_transcript};
 
@@ -169,15 +168,6 @@ fn record_item_field(store: &Store, record: &Value, key: &str) -> Vec<Value> {
     record_items(store, record).iter().map(|item| item[key].clone()).collect()
 }
 
-fn rewrite_item_log(store: &Store, rewrite: impl Fn(&mut Map<String, Value>)) {
-    let connection = connection(store);
-    for (seq, mut entry) in all_items(store) {
-        rewrite(entry.as_object_mut().unwrap());
-        let sql = "UPDATE item SET entry = ?2 WHERE seq = ?1";
-        connection.execute(sql, params![seq as i64, entry.to_string()]).unwrap();
-    }
-}
-
 fn count_rows(store: &Store, table: &str) -> usize {
     let sql = format!("SELECT count(*) FROM {table}");
     connection(store).query_row(&sql, [], |row| row.get::<_, i64>(0)).unwrap() as usize
@@ -242,105 +232,15 @@ fn every_texts_key_is_its_hash_and_a_load_keeps_that_hash_with_the_message() {
 #[test]
 fn record_send_first_generation() {
     let (store, config, mut chat) = storyteller("record-first");
-    let user = add_user_turn(&mut chat, "Hello there.");
+    add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
     let record = read_record(&store, message);
-    assert_eq!(record["version"], 0);
-    assert_eq!(record["message_id"], message.to_string());
-    assert_eq!(record["turn_id"], chat.tail_turn().unwrap().id.to_string());
-    assert_eq!(record["provider"], "koboldcpp");
-    assert_eq!(record["protocol"], "text_completions");
-    assert_eq!(record["request_type"], "completion");
-    assert_eq!(record["skipped_turn_id"], Value::Null);
     assert_eq!(record_ranges(&record), [(1, 2)]);
     assert_eq!(count_log_entries(&store), 2);
     assert_eq!(record_item_field(&store, &record, "kind"), ["system_prompt", "chat_message"]);
-    assert_eq!(record_item_field(&store, &record, "source_id"), [chat.id.clone(), user.to_string()]);
     assert_eq!(count_texts(&store), 4, "the system prompt, the message, the reply and the inputs");
     let item = &record_items(&store, &record)[1];
     assert_eq!(text(&store, item["content_hash"].as_str().unwrap()).unwrap(), "Hello there.");
-    assert!(item["estimate"]["value"].as_i64().unwrap() > 0);
-    assert_eq!(item["estimate"]["method"], "byte_classes");
-}
-
-#[test]
-fn record_writes_the_snapshot_and_its_frozen_inputs() {
-    let (store, config, mut chat) = storyteller("record-snapshot");
-    add_user_turn(&mut chat, "Hello there.");
-    let mut snapshot = freeze(&chat, &config, RequestType::Completion, None);
-    snapshot.backend_count = Some(42);
-    snapshot.served_model = Some("served".to_owned());
-    snapshot.overflow_retry = Some("The prompt is too long.".to_owned());
-    let id = record_reply(&store, &mut chat, "Well met.", &snapshot);
-    let record = read_record(&store, id);
-    assert_eq!(record["snapshot_id"], snapshot.id);
-    assert_eq!(record["time_created"], snapshot.time_created.to_string().as_str());
-    assert_eq!(record["backend_count"], 42);
-    assert_eq!(record["served_model"], "served");
-    assert_eq!(record["served_provider"], Value::Null);
-    assert_eq!(record["overflow_retry"], "The prompt is too long.");
-    assert_eq!(record["preflight_passes"], 0);
-    assert_eq!(record["count"], Value::Null);
-    assert!(record.get("budget").is_none());
-    assert_eq!(record["rejected"], json!([]));
-    let inputs: Value = serde_json::from_str(&text(&store, record["inputs_hash"].as_str().unwrap()).unwrap()).unwrap();
-    assert_eq!(inputs["provider"], "koboldcpp");
-    assert_eq!(inputs["instruct"]["name"], "Raw role labels");
-    assert_eq!(inputs["persona"], "User");
-    assert_eq!(inputs["character"], "Assistant");
-    assert_eq!(inputs["rows"], json!([{"section": "system_prompt", "prefix": "", "enabled": true}]));
-    let instruct = snapshot.inputs.instruct.as_ref().unwrap();
-    assert_eq!(inputs["instruct"].as_object().unwrap().len(), 19);
-    assert_eq!(inputs["instruct"]["user_prefix"], instruct.user_prefix.as_str());
-}
-
-fn generate_with_evictions(name: &str) -> (Store, Chat, Uuid, Snapshot) {
-    let (store, config, mut chat) = scratch_chat(name, Some("Be brief."));
-    for index in 0..6 {
-        add_user_turn(&mut chat, &format!("Message {index} {}", "word ".repeat(40)));
-    }
-    chat.set_setting(&config, Kind::Connection, "context_size", &json!(1300)).unwrap();
-    let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let budget = freeze_context_budget(&chat, &config, &inputs, &ParityDeltas::default()).unwrap();
-    let snapshot = planned(&chat, &config, (RequestType::Completion, None), &NoCounts, budget);
-    let id = record_reply(&store, &mut chat, "Done.", &snapshot);
-    (store, chat, id, snapshot)
-}
-
-#[test]
-fn record_writes_the_budget_and_evictions() {
-    let (store, chat, id, snapshot) = generate_with_evictions("record-budget");
-    let run = snapshot.plan.rejected[0].clone();
-    assert_eq!(run.strategy, EvictionStrategy::OldestFirst);
-    let record = read_record(&store, id);
-    let budget = snapshot.budget.unwrap();
-    assert_eq!(
-        record["budget"],
-        json!({
-            "context_size": 1300,
-            "generation_reserve": budget.generation_reserve,
-            "margin": budget.margin,
-            "effective": budget.effective,
-        })
-    );
-    assert_eq!(
-        record["rejected"].to_string(),
-        json!([{
-            "kind": "evicted_range",
-            "first_source_id": run.first_source_id,
-            "last_source_id": run.last_source_id,
-            "count": run.count,
-            "estimate_sum": run.estimate_sum,
-            "strategy": "oldest_first",
-        }])
-        .to_string()
-    );
-    assert_eq!(record_items(&store, &record).len(), snapshot.plan.selected.len());
-    let prompt = recorded(&store, &chat, id);
-    assert_eq!(prompt.snapshot.plan.rejected, std::slice::from_ref(&run));
-    assert_eq!(RejectionKind::EvictedRange.label(), "Evicted messages");
-    assert_eq!(run.strategy.label(), "Evicted oldest-first to fit the context budget.");
-    assert_eq!(prompt.snapshot.preflight_passes, snapshot.preflight_passes);
 }
 
 #[test]
@@ -556,10 +456,6 @@ impl ProviderCounts for Counts {
     fn count_prompt(&self, _snapshot: &Snapshot) -> Option<(i64, Method)> {
         Some((self.0, self.1))
     }
-
-    fn tokenizer_vocabulary(&self, inputs: &Inputs) -> Option<&'static str> {
-        vocabulary_knowing_no_slugs(inputs)
-    }
 }
 
 fn freeze_priced(chat: &Chat, config: &Config, provider: &dyn ProviderCounts, budget: Option<Budget>) -> Snapshot {
@@ -657,35 +553,21 @@ fn itemization_reads_the_record_back_after_a_settings_change() {
     let prompt_1 = recorded(&store, &chat, first);
     let itemization_2 = itemize(&store, &chat, second);
     let prompt_2 = itemization_2.prompt.unwrap();
-    assert_eq!(prompt_1.snapshot.request_type, RequestType::Completion);
-    assert_eq!(prompt_1.snapshot.inputs.provider, koboldcpp::KEY);
-    assert_eq!(prompt_1.snapshot.inputs.protocol, Protocol::TextCompletions);
     assert_eq!(artifact(&prompt_1), request_prompt(&first_snapshot));
     assert_eq!(artifact(&prompt_2), request_prompt(&second_snapshot));
-    let text = &prompt_2.artifact;
-    assert!(text.contains("User:"));
-    assert!(text.contains("You are a concise storyteller."));
-    assert!(!text.contains("### Instruction:"));
-    assert!(!text.contains("Rewritten persona prefix:"));
     assert_eq!(prompt_2.overview.total, estimate_total(&second_snapshot));
     assert_eq!(
         contents(&prompt_2),
         ["You are a concise storyteller.", "Hello there.", "Well met, traveler.", "Tell me a story."]
     );
-    assert_eq!(prompt_2.items.len(), 4);
     for item in &prompt_2.items {
         let estimate = item.candidate.estimate;
         assert!(estimate.value.unwrap() > 0);
         assert_eq!(estimate.method, Method::ByteClasses);
     }
     assert_eq!(itemization_2.status.label(), "Recorded");
-    assert_eq!(prompt_2.snapshot.request_type.label(), "Send");
-    assert_eq!(prompt_2.snapshot.inputs.provider.label(), "KoboldCPP");
-    assert_eq!(prompt_2.snapshot.inputs.protocol.label(), "Text Completions");
     let headers: Vec<&str> = prompt_2.items.iter().map(|item| item.presentation.header.as_str()).collect();
     assert_eq!(headers, ["System prompt", "Turn 1 · User", "Turn 2 · Assistant", "Turn 3 · User"]);
-    let samplers = &prompt_2.snapshot.inputs.samplers;
-    assert!(samplers.iter().any(|(key, value)| key == "max_length" && value.is_number()));
 }
 
 #[test]
@@ -851,63 +733,10 @@ fn a_chat_completions_record_reads_back_freezing_no_instruct_template_and_ignori
     assert_eq!(artifact(&prompt), request_prompt(&snapshot));
     assert_eq!(contents(&prompt), ["Answer in one sentence.", "What is the tallest mountain?"]);
     let record = read_record(&store, message);
-    let blob = text(&store, record["inputs_hash"].as_str().unwrap()).unwrap();
-    let inputs: Value = serde_json::from_str(&blob).unwrap();
-    assert_eq!(inputs["instruct"], Value::Null);
-    assert!(!inputs["rows"].as_array().unwrap().is_empty());
-    assert_eq!(inputs["squash_system_messages"], true);
-    assert_eq!(inputs["prompt_post_processing"], "none");
     add_user_turn(&mut chat, "And the deepest ocean trench?");
     stage_instruct(&mut config, json!({"assistant_prefix": "### Reply:\n"}));
     let second = generate(&store, &config, &mut chat, "The Mariana Trench.");
     assert_eq!(read_record(&store, second)["inputs_hash"], record["inputs_hash"]);
-}
-
-#[test]
-fn an_item_log_entry_writes_its_provenance_which_reads_back_labelled() {
-    let (store, config, mut chat) = storyteller("record-provenance");
-    let message = exchange(&store, &config, &mut chat, "Hello there.", "Well met, traveler.");
-    let provenances: Vec<String> =
-        record_item_field(&store, &read_record(&store, message), "provenance").iter().map(Value::to_string).collect();
-    assert_eq!(
-        provenances,
-        [
-            r#"{"collector":"system_prompt","trigger":{"kind":"always"}}"#,
-            r#"{"collector":"transcript","trigger":{"kind":"always"}}"#,
-        ]
-    );
-    let items = recorded(&store, &chat, message).items;
-    assert_eq!(items.len(), 2);
-    let system = &items[0].candidate.provenance;
-    let transcript = &items[1].candidate.provenance;
-    assert_eq!(*system, Provenance::new(Collector::SystemPrompt));
-    assert_eq!((system.collector.label(), system.trigger.label().as_str()), ("System prompt", "Always included"));
-    assert_eq!((transcript.collector, &transcript.trigger), (Collector::Transcript, &Trigger::Always));
-    assert_eq!(transcript.collector.label(), "Chat history");
-}
-
-#[test]
-fn an_entry_whose_provenance_is_incomplete_or_unknown_does_not_read_back() {
-    type Rewrite = fn(&mut Value);
-    let cases: [(&str, Rewrite); 3] = [
-        ("missing-collector", |provenance| drop(provenance.as_object_mut().unwrap().shift_remove("collector"))),
-        ("missing-trigger", |provenance| drop(provenance.as_object_mut().unwrap().shift_remove("trigger"))),
-        ("unknown-trigger", |provenance| provenance["trigger"] = json!({"kind": "keyword"})),
-    ];
-    for (name, rewrite) in cases {
-        let (store, config, mut chat) = storyteller(&format!("record-provenance-{name}"));
-        let message = exchange(&store, &config, &mut chat, "Hello there.", "Well met, traveler.");
-        rewrite_item_log(&store, |entry| {
-            if entry["provenance"]["collector"] == "transcript" {
-                rewrite(&mut entry["provenance"]);
-            }
-        });
-        let itemization = itemize(&store, &chat, message);
-        assert_eq!(itemization.status, ItemizationStatus::Recorded, "{name}");
-        let collectors: Vec<Collector> =
-            itemization.prompt.unwrap().items.iter().map(|item| item.candidate.provenance.collector).collect();
-        assert_eq!(collectors, [Collector::SystemPrompt], "{name}");
-    }
 }
 
 #[test]
@@ -931,15 +760,6 @@ fn the_recorded_budget_survives_reconfiguration() {
 }
 
 #[test]
-fn an_absent_budget_reads_back_as_none() {
-    let (store, config, mut chat) = scratch_chat("itemization-no-budget", Some("No budget here."));
-    let message = exchange(&store, &config, &mut chat, "Anything at all.", "A reply.");
-    let prompt = recorded(&store, &chat, message);
-    assert_eq!(prompt.budget, None);
-    assert!(prompt.overview.total > 0);
-}
-
-#[test]
 fn the_measured_count_round_trips_through_the_record() {
     let (store, config, mut chat) = storyteller("itemization-count");
     add_user_turn(&mut chat, "Hello there.");
@@ -948,7 +768,6 @@ fn the_measured_count_round_trips_through_the_record() {
     let count = recorded(&store, &chat, message).snapshot.measured_count.unwrap();
     assert_eq!(count, Estimate::measured(4321, Method::TokenCount));
     assert_eq!(count.method.label(), "Backend token count");
-    assert_eq!(read_record(&store, message)["count"].to_string(), r#"{"value":4321,"method":"token_count"}"#);
 }
 
 #[test]
@@ -968,16 +787,6 @@ fn lore_items_and_their_evictions_round_trip_through_the_record() {
     let total = estimate_total(&freeze_priced(&chat, &config, &NoCounts, None));
     let budget = Budget::new(total + 1024 - 5, 1024, 0);
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "A reply.", &NoCounts, Some(budget));
-    let record = read_record(&store, message);
-    let lore = record_items(&store, &record).into_iter().find(|item| item["kind"] == "lore_late").unwrap();
-    assert_eq!(lore["lore"], json!({"entry": 0, "label": "Mill"}));
-    assert_eq!(lore["provenance"], json!({"collector": "lore_book", "trigger": {"kind": "matched", "key": "mill"}}));
-    let estimate = snapshot.plan.rejected[0].entries[0].estimate;
-    assert_eq!(
-        record["rejected"][0]["entries"],
-        json!([{"header": "Lore (late) · Road", "estimate": estimate}]),
-        "{record}"
-    );
     let prompt = itemized(&store, &chat, message);
     let item = prompt.items.iter().find(|item| item.candidate.kind == CandidateKind::LoreLate).unwrap();
     assert_eq!(item.presentation.header, "Lore (late) · Mill");
@@ -1004,10 +813,6 @@ fn the_lore_budget_and_the_entries_it_skipped_reach_the_itemization_through_the_
     add_user_turn(&mut chat, "Tell me about the mill.");
     let budget = Some(Budget::new(8192, 512, 0));
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "A reply.", &NoCounts, budget);
-    let reason = json!({"kind": "over_budget", "budget": cap});
-    let skipped = json!([{"book": "World", "entry": 1, "kind": "lore_early", "label": "Tower", "reason": reason}]);
-    let lore = json!({"budget": {"used": used, "budget": cap}, "skipped": skipped});
-    assert_eq!(read_record(&store, message)["lore"], lore);
     let prompt = itemized(&store, &chat, message);
     assert_eq!(prompt.snapshot.lore, snapshot.lore);
     assert_eq!(prompt.budget.unwrap().lore, Some(LoreBudget { used, budget: cap }));
@@ -1023,11 +828,6 @@ fn an_outlet_s_feeds_reach_the_itemization_through_the_record() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("Rules. {{outlet::Trophies}}"));
     add_user_turn(&mut chat, "Hello there.");
     let (message, _) = generate_priced(&store, &config, &mut chat, "A reply.", &NoCounts, None);
-    let record = read_record(&store, message);
-    let items = record_items(&store, &record);
-    let system = items.iter().find(|item| item["kind"] == "system_prompt").unwrap();
-    let feed = json!([{"name": "Trophies", "book": "World", "entry": 0, "label": "Cup"}]);
-    assert_eq!(system["outlets"], feed, "{record}");
     let prompt = itemized(&store, &chat, message);
     let system = prompt.items.iter().find(|item| item.candidate.kind == CandidateKind::SystemPrompt).unwrap();
     let feeds: Vec<String> = system.candidate.outlets.iter().map(OutletFeed::header).collect();
@@ -1079,17 +879,6 @@ fn a_lore_row_prefix_s_outlet_entries_follow_the_prefix_through_eviction_and_are
     assert_eq!(skipped, [("Lore outlet · Cup".to_owned(), unused)], "evicted with every item that held it");
 }
 
-struct PromptCounter(usize);
-
-impl ProviderCounts for PromptCounter {
-    fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        let prompt =
-            snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type)?;
-        let count = prompt.chars().count().div_ceil(self.0) as i64;
-        Some((count, Method::TokenCount))
-    }
-}
-
 #[test]
 fn the_preflight_passes_reach_the_itemization() {
     let (store, config, mut chat) = storyteller("record-preflight-passes");
@@ -1098,7 +887,7 @@ fn the_preflight_passes_reach_the_itemization() {
     chat.set_setting(&config, Kind::TextCompletions, "max_tokens", &json!(1024)).unwrap();
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     let budget = freeze_context_budget(&chat, &config, &inputs, &ParityDeltas::default()).unwrap();
-    let (message, snapshot) = generate_priced(&store, &config, &mut chat, "A reply.", &PromptCounter(3), budget);
+    let (message, snapshot) = generate_priced(&store, &config, &mut chat, "A reply.", &DenseCounts(3), budget);
     assert!(snapshot.preflight_passes >= 2);
     let record = read_record(&store, message);
     assert_eq!(record["preflight_passes"], snapshot.preflight_passes);

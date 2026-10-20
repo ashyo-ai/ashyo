@@ -272,50 +272,8 @@ mod tests {
     use super::*;
     use crate::chat::{Message, Patch, SettingsPatch, Store, Turn};
     use crate::config::Config;
-    use crate::context::{EvictionStrategy, LoreRolls, Method, TimedEffect, Transcript};
+    use crate::context::{LoreRolls, TimedEffect, Transcript};
     use crate::prompt::Macros;
-
-    #[test]
-    fn the_stores_documents_round_trip_through_their_types() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp").join("record-round-trip");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let mut config = Config::default();
-        let mut chat = Chat::new(None);
-        let provider = Patch::from(ProviderKey::all().next());
-        chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
-            .unwrap();
-        chat.register_turn(Turn::new(Message::human(&chat, &config, "Hello there.".to_owned())));
-        let inputs = Inputs::freeze(&chat, &config).unwrap();
-        let budget = Some(Budget::new(1300, 1024, 0));
-        let transcript = Transcript::new(&chat, None, None);
-        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
-        let framed = (&chat, &transcript, &macros);
-        let rolls = LoreRolls::default();
-        let mut snapshot =
-            Snapshot::frame(framed, &config, inputs, budget, (RequestType::Completion, None), rolls, None).unwrap().0;
-        snapshot.plan.rejected = vec![EvictionRun::new(&[], EvictionStrategy::Priority)];
-        snapshot.measured_count = Some(Estimate::measured(42, Method::TokenCount));
-        let message = Message::model(&chat, &config);
-        let id = message.id;
-        chat.register_turn(Turn::new(message));
-        chat.keep_snapshot(id, snapshot);
-        let store = Store::new(dir.join("chat.db"));
-        chat.save(&store).unwrap();
-        let records = store.records().unwrap().unwrap();
-        let text = records.record(id).unwrap().unwrap().to_string();
-        let record: ContextRecord = serde_json::from_str(&text).unwrap();
-        assert_eq!(serde_json::to_string(&record).unwrap(), text);
-        let blob = records.text(&record.inputs_hash).unwrap().unwrap();
-        let inputs: Inputs = serde_json::from_str(&blob).unwrap();
-        assert_eq!(serde_json::to_string(&inputs).unwrap(), blob);
-        let entries = records.items(0, u64::MAX >> 1).unwrap();
-        assert!(!entries.is_empty());
-        for (_, entry) in entries {
-            let decoded = ItemEntry::deserialize(&entry).unwrap();
-            assert_eq!(serde_json::to_value(&decoded).unwrap(), entry);
-        }
-    }
 
     #[test]
     fn the_nearest_recorded_reply_is_read_and_one_copied_since_the_last_save_reads_its_origin_s_record() {

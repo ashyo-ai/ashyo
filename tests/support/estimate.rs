@@ -3,7 +3,7 @@
 use ashyo::chat::Chat;
 use ashyo::config::Config;
 use ashyo::context::{
-    Budget, Collector, Estimator, LoreRolls, Plan, ProviderCounts, RequestType, Snapshot, Transcript,
+    Budget, Collector, Estimator, LoreRolls, Method, Plan, ProviderCounts, RequestType, Snapshot, Transcript,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, Placement, Role};
 use ashyo::provider::openrouter::{self, ModelSlugs};
@@ -20,12 +20,23 @@ impl ProviderCounts for NoCounts {
     }
 }
 
-pub fn vocabulary_knowing_no_slugs(inputs: &Inputs) -> Option<&'static str> {
+fn vocabulary_knowing_no_slugs(inputs: &Inputs) -> Option<&'static str> {
     let model = inputs.model.as_deref()?;
     if inputs.provider != openrouter::KEY {
         return None;
     }
     openrouter::canonicalize_model_name(model, &ModelSlugs::default()).and_then(find_canonical_vocabulary)
+}
+
+pub struct DenseCounts(pub i64);
+
+impl ProviderCounts for DenseCounts {
+    fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
+        let prompt =
+            snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type)?;
+        let characters = prompt.chars().count() as i64;
+        Some((-(-characters).div_euclid(self.0), Method::TokenCount))
+    }
 }
 
 pub fn estimator(provider: &dyn ProviderCounts) -> Estimator<'_> {
