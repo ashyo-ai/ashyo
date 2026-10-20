@@ -9,7 +9,7 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 # Tests spend about half their time waiting, so twice the cores keeps them busy.
 test-threads = 48
 
-# The 34 tests that take a second or more start first, so none of them ends the run alone.
+# The 33 tests that take a second or more start first, so none of them ends the run alone.
 [[profile.default.overrides]]
 priority = 100
 filter = '''
@@ -17,34 +17,33 @@ filter = '''
     test(=tui::tests::keys::the_wheel_scrolls_what_is_under_the_pointer) |
     test(=tui::tests::picker::each_request_returns_at_once_and_answers_in_its_surface) |
     test(=chat::database::tests::a_save_calls_for_a_scan_only_when_it_can_leave_rows_that_nothing_holds) |
-    test(=tui::tests::transcript::a_delta_wraps_into_the_rows_a_full_wrap_gives) |
+    test(=tui::tests::picker::the_picker_opens_or_creates_chats_and_runs_their_actions) |
+    test(=tui::tests::logs::the_log_file_tab_reads_the_newest_lines_of_ashyo_log_each_time_it_is_shown) |
+    test(=tui::tests::picker::every_box_keeps_one_blank_beside_its_border_and_bar) |
+    test(=settings::a_rename_follows_every_reference_to_the_preset) |
     test(=runtime::tasks::tests::every_saved_change_reloads_as_the_chat_stands) |
-    test(=chat_model::loading_resets_only_the_selections_whose_items_are_absent) |
     test(=chat::domain::tests::a_lone_greeting_replaced_while_the_branches_load_goes_at_their_end_or_close_unless_a_branch_hangs_from_it) |
     test(=settings::a_delete_resolves_every_reference_to_the_preset) |
-    test(=settings::a_rename_follows_every_reference_to_the_preset) |
-    test(=tui::tests::logs::the_log_file_tab_reads_the_newest_lines_of_ashyo_log_each_time_it_is_shown) |
-    test(=chat::tests::a_turn_holding_more_messages_than_a_turn_can_is_refused) |
-    test(=tokenizer::every_shipped_vocabulary_loads_and_encodes_its_golden) |
-    test(=chat::domain::tests::a_path_first_load_joins_links_climbing_through_the_same_turns_as_memory_does) |
-    test(=provider::codex_counts_its_slugs_by_the_shared_fragments_vocabulary) |
-    test(=provider::codex_sends_its_golden_with_its_login_in_the_headers) |
-    test(=provider::codex_usage_calibrates_the_envelope_and_drops_reasoning) |
-    test(=chat::tests::text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_each_time_it_doubles) |
-    test(=context_records::gc_crash_uninterpretable_record_aborts_blob_gc) |
-    test(=chat::tests::a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn) |
-    test(=tokenizer::the_cache_keeps_both_outcomes) |
-    test(=transport::a_request_cancelled_while_connecting_sends_nothing_once_connected) |
-    test(=runtime::tests::only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them) |
-    test(=runtime::tests::a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_what_is_pending) |
-    test(=chat::tests::a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused) |
-    test(=context::the_planner_keeps_exactly_the_most_history_that_fits) |
+    test(=tui::tests::transcript::a_delta_wraps_into_the_rows_a_full_wrap_gives) |
     test(=tui::tests::formats::dialogue_is_highlighted_as_the_parser_reads_it) |
-    test(=transport::a_stalled_stream_is_abandoned_and_closed_at_the_read_timeout_marking_the_endpoint_and_logging_once) |
-    test(=tui::tests::picker::every_box_keeps_one_blank_beside_its_border_and_bar) |
-    test(=tui::tests::picker::the_picker_opens_or_creates_chats_and_runs_their_actions) |
+    test(=chat_model::loading_resets_only_the_selections_whose_items_are_absent) |
+    test(=chat::domain::tests::a_path_first_load_joins_links_climbing_through_the_same_turns_as_memory_does) |
+    test(=tokenizer::every_shipped_vocabulary_loads_and_encodes_its_golden) |
+    test(=chat::tests::a_turn_holding_more_messages_than_a_turn_can_is_refused) |
+    test(=provider::codex_counts_its_slugs_by_the_shared_fragments_vocabulary) |
+    test(=chat::tests::text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_each_time_it_doubles) |
+    test(=runtime::tests::only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them) |
+    test(=context_records::gc_crash_uninterpretable_record_aborts_blob_gc) |
     test(=context_records::gc_blob_scrubs_superseded_content) |
     test(=context_records::gc_compaction_preserves_sparse_seqs) |
-    test(=context::a_mismatched_served_model_is_not_sampled) |
-    test(=context_records::itemization_keeps_its_numbers_when_a_change_puts_a_copy_in_a_recorded_turn_s_place)
+    test(=runtime::tests::a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_what_is_pending) |
+    test(=chat::tests::a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn) |
+    test(=context_records::itemization_keeps_its_numbers_when_a_change_puts_a_copy_in_a_recorded_turn_s_place) |
+    test(=provider::codex_sends_its_golden_and_no_instructions_without_a_system_prompt) |
+    test(=tokenizer::the_cache_keeps_both_outcomes) |
+    test(=context::the_planner_keeps_exactly_the_most_history_that_fits) |
+    test(=chat::tests::a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused) |
+    test(=tui::tests::files::a_transcript_imports_from_any_picker_list_into_a_highlighted_new_chat) |
+    test(=tui::tests::picker::an_open_lands_by_the_picks_whatever_its_order_or_what_came_between) |
+    test(=provider::tests::a_chat_prompt_counts_through_its_models_vocabulary_and_not_without_one)
 '''
