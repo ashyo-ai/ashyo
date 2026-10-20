@@ -142,26 +142,6 @@ impl Endpoint {
         &self.label
     }
 
-    pub fn status(&self) -> Status {
-        self.status
-    }
-
-    pub fn attempt(&self) -> u32 {
-        self.attempt
-    }
-
-    pub fn probe_token(&self) -> u64 {
-        self.probe_token
-    }
-
-    pub fn next_probe_at(&self) -> Option<u64> {
-        self.next_probe_at
-    }
-
-    pub fn last_result_at(&self) -> Option<u64> {
-        self.last_result_at
-    }
-
     pub fn report_probe_result(&mut self, token: u64, verdict: Verdict, now: u64) {
         if token != self.probe_token {
             return;
@@ -272,5 +252,35 @@ impl Endpoint {
 
     pub fn report(&self) -> EndpointReport {
         EndpointReport { label: self.label.clone(), status: self.status, cause_message: self.cause_message.clone() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fresh_probe_result_sets_the_status_and_backoff() {
+        let backoffs: Vec<u64> = (1..=7).map(probe_backoff).collect();
+        assert_eq!(backoffs, [1, 2, 4, 8, 16, 30, 30]);
+        let mut endpoint = Endpoint::new("127.0.0.1", 65000);
+        let refused = || Verdict::Failed(Cause::Refused, "refused".to_owned());
+        endpoint.report_probe_result(endpoint.probe_token + 1, refused(), 500);
+        assert_eq!(endpoint.status, Status::Unverified, "a stale result is discarded");
+        assert_eq!(endpoint.last_result_at, None);
+        endpoint.report_probe_result(endpoint.probe_token, refused(), 1000);
+        assert_eq!(endpoint.status, Status::Refused);
+        assert_eq!(endpoint.attempt, 1);
+        assert_eq!(endpoint.next_probe_at, Some(2000));
+        endpoint.report_probe_result(endpoint.probe_token, refused(), 2000);
+        assert_eq!(endpoint.attempt, 2);
+        assert_eq!(endpoint.next_probe_at, Some(4000));
+        let silent = Verdict::Failed(Cause::NoAnswer, "no answer".to_owned());
+        endpoint.report_probe_result(endpoint.probe_token, silent, 4000);
+        assert_eq!(endpoint.status, Status::NoAnswer);
+        endpoint.report_probe_result(endpoint.probe_token, Verdict::Connected, 6000);
+        assert_eq!(endpoint.status, Status::Connected);
+        assert_eq!(endpoint.attempt, 0);
+        assert_eq!(endpoint.next_probe_at, None);
     }
 }

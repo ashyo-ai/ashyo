@@ -8,7 +8,7 @@ use ashyo::config::Backend;
 use ashyo::provider::bearer;
 use ashyo::report::Chain;
 use ashyo::runtime::{Gate, Runtime};
-use ashyo::transport::{Cause, ContentType, Delta, Endpoint, Error, Request, Status, Stop, Verdict, probe_backoff};
+use ashyo::transport::{ContentType, Delta, Error, Request, Status, Stop};
 use serde_json::{Value, json};
 
 use crate::http;
@@ -93,31 +93,6 @@ fn a_gate_stops_on_cancellation_and_rejects_an_invalid_url() {
     assert!(runtime.claim_endpoint(&url(closed_port()), gate).unwrap().is_none());
     let result = runtime.claim_endpoint("not a url", Gate::Immediate);
     assert!(matches!(result, Err(Error::InvalidUrl(_))));
-}
-
-#[test]
-fn a_fresh_probe_result_sets_the_status_and_backoff() {
-    let backoffs: Vec<u64> = (1..=7).map(probe_backoff).collect();
-    assert_eq!(backoffs, [1, 2, 4, 8, 16, 30, 30]);
-    let mut endpoint = Endpoint::new("127.0.0.1", 65000);
-    let refused = || Verdict::Failed(Cause::Refused, "refused".to_owned());
-    endpoint.report_probe_result(endpoint.probe_token() + 1, refused(), 500);
-    assert_eq!(endpoint.status(), Status::Unverified, "a stale result is discarded");
-    assert_eq!(endpoint.last_result_at(), None);
-    endpoint.report_probe_result(endpoint.probe_token(), refused(), 1000);
-    assert_eq!(endpoint.status(), Status::Refused);
-    assert_eq!(endpoint.attempt(), 1);
-    assert_eq!(endpoint.next_probe_at(), Some(2000));
-    endpoint.report_probe_result(endpoint.probe_token(), refused(), 2000);
-    assert_eq!(endpoint.attempt(), 2);
-    assert_eq!(endpoint.next_probe_at(), Some(4000));
-    let silent = Verdict::Failed(Cause::NoAnswer, "no answer".to_owned());
-    endpoint.report_probe_result(endpoint.probe_token(), silent, 4000);
-    assert_eq!(endpoint.status(), Status::NoAnswer);
-    endpoint.report_probe_result(endpoint.probe_token(), Verdict::Connected, 6000);
-    assert_eq!(endpoint.status(), Status::Connected);
-    assert_eq!(endpoint.attempt(), 0);
-    assert_eq!(endpoint.next_probe_at(), None);
 }
 
 #[test]
