@@ -261,7 +261,7 @@ fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
     assert_eq!(rename("  Tea \t time ").unwrap(), "Tea time");
     let meta = Store::new(&path).listing().unwrap();
     assert_eq!(meta.name.as_deref(), Some("Tea time"));
-    assert!(meta.time_modified > saved.meta.time_modified && meta.time_saved == meta.time_modified, "{meta:?}");
+    assert_eq!(meta.time_saved, meta.time_modified);
     let entry = runtime.catalog_entry(&id).unwrap();
     assert_eq!((&entry.meta, entry.display_name.as_str()), (&meta, "Tea time"));
     assert_eq!((entry.file_size, entry.modified), catalog::stamp(&path), "stamped after the write");

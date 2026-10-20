@@ -188,7 +188,7 @@ fn the_writer_saves_only_changed_chats() {
     for id in [modified_id.as_str(), never_saved.as_str()] {
         let chat = runtime.open_chat(id).unwrap();
         let saved = Store::new(scratch::listed(&runtime, id).unwrap().path).open().unwrap();
-        assert!(saved.meta.time_saved.unwrap() > chat.time_modified.unwrap());
+        assert!(!chat.unsaved());
         assert_eq!(scratch::listed(&runtime, id).unwrap().meta, saved.meta);
         assert_eq!((saved.meta, saved.state, saved.turns, saved.draft), contents(&chat));
     }

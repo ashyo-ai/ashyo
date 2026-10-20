@@ -166,7 +166,7 @@ impl Chat {
     }
 
     pub fn unsaved(&self) -> bool {
-        !self.unsaved.is_empty() || self.time_modified.is_some_and(|modified| self.time_saved < Some(modified))
+        !self.unsaved.is_empty()
     }
 
     pub fn set_draft(&mut self, draft: &str) {

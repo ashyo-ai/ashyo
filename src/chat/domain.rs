@@ -489,6 +489,7 @@ impl Chat {
 
     pub fn mark_modified(&mut self) {
         self.time_modified = Some(Timestamp::now());
+        self.unsaved.change_state();
     }
 
     pub(super) fn hangs_from(&self, id: Uuid) -> bool {
