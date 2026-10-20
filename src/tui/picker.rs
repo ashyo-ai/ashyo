@@ -456,11 +456,7 @@ impl Pane for Picker {
     }
 
     fn takes_text(&self) -> bool {
-        match &self.mode {
-            Mode::Rows => true,
-            Mode::Popup(popup, _) => popup.takes_text(),
-            Mode::Details(_) => false,
-        }
+        matches!(&self.mode, Mode::Popup(popup, _) if popup.takes_text())
     }
 
     fn takes_input(&self) -> bool {
@@ -468,10 +464,8 @@ impl Pane for Picker {
     }
 
     fn paste(&mut self, text: &str) -> bool {
-        match &mut self.mode {
-            Mode::Rows => self.narrow(|picker| picker.search.paste(text)),
-            Mode::Popup(popup, _) => popup.paste(text),
-            Mode::Details(_) => {}
+        if let Mode::Popup(popup, _) = &mut self.mode {
+            popup.paste(text);
         }
         false
     }
