@@ -205,6 +205,8 @@ struct State {
     workers: Mutex<usize>,
     worker_finished: Condvar,
     writer: Mutex<()>,
+    reads: AtomicU64,
+    waits: AtomicU64,
 }
 
 impl State {
@@ -352,6 +354,8 @@ impl Runtime {
                 workers: Mutex::new(0),
                 worker_finished: Condvar::new(),
                 writer: Mutex::new(()),
+                reads: AtomicU64::new(0),
+                waits: AtomicU64::new(0),
             }),
             auth,
             agent: crate::transport::agent(&connects),
@@ -525,6 +529,7 @@ impl Runtime {
             .open_chat(id)
             .is_some_and(|chat| chat.unloaded.as_ref().is_some_and(|unloaded| !unloaded.failed))
         {
+            self.state.waits.fetch_add(1, Ordering::SeqCst);
             thread::sleep(SAVING_POLL);
         }
         self.lock().open_chat(id).cloned().ok_or(Error::ChatNotLoaded)
@@ -624,6 +629,7 @@ impl Runtime {
                 break;
             }
             drop(shared);
+            self.state.waits.fetch_add(1, Ordering::SeqCst);
             thread::sleep(SAVING_POLL);
         }
         let _loading = Loading { runtime: self, id: id.to_owned() };
@@ -634,6 +640,7 @@ impl Runtime {
         };
         let amend =
             |state: &mut chat::State| queued.iter().fold(false, |changed, rewrite| (rewrite.apply)(state) | changed);
+        self.state.reads.fetch_add(1, Ordering::SeqCst);
         let (mut chat, reader) = match Chat::open(&store, &config, rows, amend) {
             Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
             result => result?,

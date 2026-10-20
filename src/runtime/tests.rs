@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
-use std::time::Duration;
 
 use serde_json::{Map, json};
 
@@ -14,7 +13,7 @@ use crate::provider::koboldcpp;
 use crate::settings_patch;
 use crate::support::http::serve;
 use crate::support::scratch::runtime;
-use crate::support::staging::{self, awaited, closed, loopback_openrouter_config, sql, test_model_chat};
+use crate::support::staging::{self, awaited, closed, loopback_openrouter_config, sql, test_model_chat, wait_for};
 use crate::transcript::{Format, Include};
 use crate::view::Loading;
 
@@ -36,7 +35,7 @@ fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
     database.execute_batch("BEGIN EXCLUSIVE").unwrap();
     let events = runtime.stream_events();
     runtime.start_open_chat(&id, 24);
-    std::thread::sleep(Duration::from_millis(50));
+    wait_for(|| runtime.state.reads.load(Ordering::SeqCst) > 0, "the open starts reading the chat");
     let held = runtime.state.shared.try_lock().expect("the read holds no lock");
     drop(database);
     drop(held);
@@ -112,9 +111,10 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     assert!(runtime.with_chat(&id, |_| ()).is_err(), "a load stops once its chat closes");
     let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
     let (opening, reader) = rest.expect("more to read");
+    let waits = runtime.state.waits.load(Ordering::SeqCst);
     let opened = thread::scope(|scope| {
         let opened = scope.spawn(|| runtime.open_chat(&id).unwrap());
-        thread::sleep(Duration::from_millis(50));
+        wait_for(|| runtime.state.waits.load(Ordering::SeqCst) > waits, "the open waits for the load");
         runtime.load_rest(&id, opening, reader).unwrap();
         opened.join().unwrap()
     });
@@ -431,7 +431,7 @@ fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() 
     let tail = Arc::clone(&tailed);
     runtime.spawn_stream(generation, move |runtime, generation| {
         runtime.stream(generation);
-        thread::sleep(Duration::from_millis(50));
+        wait_for(|| runtime.stopped.load(Ordering::SeqCst), "the runtime stops");
         tail.store(true, Ordering::SeqCst);
         panic!("a stream panicked after its generation ended");
     });

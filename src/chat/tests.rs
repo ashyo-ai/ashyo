@@ -1,5 +1,6 @@
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -29,6 +30,12 @@ pub(crate) fn reopened(store: &Store, config: &Config) -> Chat {
         chat.finish_load(reader).unwrap();
     }
     chat
+}
+
+fn source() -> &'static Source {
+    static SOURCE: LazyLock<Source> =
+        LazyLock::new(|| Source::stepping(ts("2026-08-02T10:04:15.282725Z"), Duration::from_secs(1)));
+    &SOURCE
 }
 
 fn parsed(text: &str) -> Uuid {
@@ -81,7 +88,7 @@ fn state() -> State {
 
 fn human(role: Role, participant: &str, content: &str) -> Message {
     Message {
-        id: Uuid::new_v4(),
+        id: source().id(),
         role,
         participant: participant.into(),
         time_created: ts("2026-08-02T10:04:15.289931Z"),
@@ -114,7 +121,7 @@ fn generated(content: &str) -> Message {
 
 fn turn(enabled: bool, active_message: Option<u16>, alternates: Vec<Message>) -> Turn {
     Turn {
-        id: Uuid::new_v4(),
+        id: source().id(),
         parent: None,
         label: None,
         enabled,
@@ -145,9 +152,10 @@ fn null_bundle() -> Bundle {
     let at = ts("2026-08-02T10:04:15.289931Z");
     let null_human = Message {
         time_created: at,
-        ..Message::with_participant(Role::Assistant, "Assistant", String::new(), &Source::default())
+        ..Message::with_participant(Role::Assistant, "Assistant", String::new(), source())
     };
-    let null_model = Message { time_created: at, ..Message::model(&Chat::new(None), &Config::default()) };
+    let chat = Chat::with_source(None, source().clone());
+    let null_model = Message { time_created: at, ..Message::model(&chat, &Config::default()) };
     let mut state = state();
     for slot in SLOTS.iter().filter(|slot| !slot.required) {
         state.select(slot.kind, None);
@@ -486,7 +494,7 @@ fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_co
 #[test]
 fn a_turn_holding_more_messages_than_a_turn_can_is_refused() {
     let store = scratch::store("too-many-swipes");
-    let said = |_| Message::with_participant(Role::User, "Ada".to_owned(), "Hi.".to_owned(), &Source::default());
+    let said = |_| Message::with_participant(Role::User, "Ada".to_owned(), "Hi.".to_owned(), source());
     let turn = turn(true, Some(0), (0..=SWIPE_LIMIT).map(said).collect());
     let bundle = Bundle { state: State { leaf: Some(turn.id), ..state() }, turns: shared(vec![turn]), ..full_bundle() };
     committed(&mut Chat::from_bundle(bundle), &store);

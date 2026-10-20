@@ -43,6 +43,7 @@ fn context_gc(runtime: &Runtime, now: Instant) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
 
     use rusqlite::params;
     use serde_json::json;
@@ -56,7 +57,7 @@ mod tests {
     use crate::support::bundle::{generated, turn, uuid};
     use crate::support::logs;
     use crate::support::scratch::runtime;
-    use crate::support::staging::{awaited, populate, sql};
+    use crate::support::staging::{awaited, populate, sql, wait_for};
 
     fn panic_holding_lock(runtime: &Runtime, _: Instant) {
         let _shared = runtime.lock();
@@ -206,6 +207,7 @@ mod tests {
         assert!(runtime.close_chat(&chat_id).unwrap(), "a close leaves the toggle to the writer");
         assert_eq!(runtime.saving(), std::slice::from_ref(&chat_id));
         runtime.start_open_chat(&chat_id, 24);
+        wait_for(|| runtime.state.waits.load(Ordering::SeqCst) > 0, "the open waits for the write");
         runtime.flush();
         assert!(runtime.saving().is_empty());
         awaited(&events, |event| matches!(event, StreamEvent::Opened { chat_id: opened, .. } if *opened == chat_id));
