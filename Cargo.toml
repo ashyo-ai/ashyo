@@ -19,6 +19,7 @@ crossterm = { version = "0.29.0", default-features = false, features = ["bracket
 fancy-regex = { version = "0.16.2", default-features = false, features = ["perf", "std", "unicode"] }
 fern = { version = "0.7.1", default-features = false }
 hashbrown = { version = "0.17.1", default-features = false, features = ["default-hasher"] }
+http = { version = "1.5.0", default-features = false, features = ["std"] }
 icu_calendar = { version = "2.3.0", default-features = false }
 icu_datetime = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
 icu_locale_core = { version = "2.3.0", default-features = false }
@@ -46,9 +47,6 @@ ureq = { version = "~3.4.2", default-features = false, features = ["rustls"] }
 uuid = { version = "1.26.1", default-features = false, features = ["serde", "std", "v4"] }
 xxhash-rust = { version = "0.8.19", default-features = false, features = ["xxh3"] }
 zstd = { version = "0.13.3", default-features = false, features = ["zdict_builder"] }
-
-[dev-dependencies]
-libc = "0.2.189"
 
 [lints.clippy]
 assigning_clones = "warn"

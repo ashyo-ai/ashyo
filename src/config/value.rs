@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
+use http::Uri;
 use serde::Serialize;
 use serde::de::{self, Deserialize, DeserializeOwned, Deserializer, Error as _};
 use serde_json::{Map, Value};
-use ureq::http::Uri;
 
 use super::refusal::{Number, Refusal, refuse};
 use crate::chat::SWIPE_LIMIT;

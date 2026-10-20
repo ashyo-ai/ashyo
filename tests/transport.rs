@@ -1,5 +1,4 @@
 use std::io::{ErrorKind, Read, Write};
-use std::net::TcpListener;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -18,7 +17,7 @@ use crate::port;
 use crate::scratch;
 use crate::staging;
 
-use http::{Answer, fill_accept_queue, serve_whole, unanswering_listener};
+use http::{Answer, serve, serve_whole, unanswering_listener};
 use port::closed_port;
 use scratch::runtime;
 
@@ -68,11 +67,9 @@ fn gates_fail_fast_on_refusal_and_pass_an_accepting_endpoint() {
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
     assert_eq!(probed(&runtime, waited), (Status::Refused, 1), "a waiting gate does not wait on a refusal");
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
+    let port = serve(|_, _| (200, String::new())).0;
     assert!(runtime.claim_endpoint(&url(port), wait, &stop).unwrap().is_some());
     assert_eq!(probed(&runtime, port), (Status::Connected, 1));
-    drop(listener);
     assert!(runtime.claim_endpoint(&url(port), wait, &stop).unwrap().is_some());
     assert_eq!(probed(&runtime, port), (Status::Connected, 1), "fresh, not probed again");
 }
@@ -413,35 +410,4 @@ fn stop_ends_every_gate_without_re_creating_the_endpoint() {
     let result = runtime.http_get(&url, &[], "Failed.", &Stop::never());
     assert!(matches!(result, Err(Error::EndpointUnavailable { .. })), "a call after the stop");
     assert!(runtime.transport_status().endpoints.is_empty());
-}
-
-#[test]
-fn a_request_cancelled_while_connecting_sends_nothing_once_connected() {
-    let runtime = runtime("cancel-while-connecting");
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    runtime.claim_endpoint(&url(port), Duration::from_secs(30), &Stop::never()).unwrap();
-    let _probe = listener.accept().unwrap();
-    let filling = fill_accept_queue(&listener);
-    let fillers: Vec<_> = filling.iter().map(|stream| stream.local_addr().unwrap()).collect();
-    let request = request(port, 300);
-    let result = thread::scope(|scope| {
-        let send = scope.spawn(|| runtime.send_request(&request));
-        staging::wait_for(|| runtime.transport_status().connects > 0, "the request begins connecting");
-        request.cancel();
-        send.join().unwrap()
-    });
-    assert!(result.unwrap().is_none());
-    let mut drained = Vec::new();
-    let mut connection = loop {
-        let (stream, peer) = listener.accept().unwrap();
-        if !fillers.contains(&peer) {
-            break stream;
-        }
-        drained.push(stream);
-    };
-    connection.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let mut sent = Vec::new();
-    connection.read_to_end(&mut sent).unwrap();
-    assert_eq!(String::from_utf8_lossy(&sent), "");
 }

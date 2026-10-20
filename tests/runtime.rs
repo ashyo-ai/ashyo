@@ -70,7 +70,8 @@ fn prepare_creates_the_directories_and_loads_defaults() {
 #[test]
 fn a_second_runtime_on_the_same_folders_is_refused_until_the_first_is_dropped() {
     let (paths, runtime) = scratch::prepared("one-copy");
-    let Err(error) = Runtime::prepare_sharing(paths.clone(), Arc::clone(scratch::vocabularies())) else {
+    let network = Arc::new(http::Routes::default());
+    let Err(error) = Runtime::prepare_sharing(paths.clone(), Arc::clone(scratch::vocabularies()), network) else {
         panic!("a second runtime shared the folders")
     };
     assert!(matches!(error, Error::AlreadyRunning), "{error}");
@@ -85,7 +86,7 @@ fn prepare_fails_on_an_invalid_config() {
     let paths = scratch::paths("invalid-config");
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
     fs::write(&paths.config_file, "{").unwrap();
-    assert!(Runtime::prepare(paths).is_err());
+    assert!(Runtime::prepare(paths, Arc::new(http::Routes::default())).is_err());
 }
 
 #[test]

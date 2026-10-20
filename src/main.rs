@@ -1,4 +1,5 @@
 mod logging;
+mod network;
 mod tui;
 
 use std::env;
@@ -99,7 +100,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let runtime = match Runtime::prepare(paths) {
+    let runtime = match Runtime::prepare(paths, Arc::new(network::Sockets::new())) {
         Ok(runtime) => Arc::new(runtime),
         Err(error) => {
             fail(&error, Chain(&error));

@@ -1,7 +1,5 @@
 #![allow(dead_code)]
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -14,7 +12,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
-use super::http::serve;
+use super::http::{listening, serve};
 use super::port::point_at_loopback;
 
 pub const ACCOUNT: &str = "Work";
@@ -94,12 +92,5 @@ pub fn query(url: &str, key: &str) -> Option<String> {
 pub fn fetch(url: &str) -> (u16, String) {
     let rest = url.strip_prefix("http://localhost:").unwrap();
     let (port, target) = rest.split_at(rest.find('/').unwrap());
-    let mut stream = TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).unwrap();
-    let request = format!("GET {target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
-    let status = answer.split(' ').nth(1).unwrap().parse().unwrap();
-    let body = answer.split_once("\r\n\r\n").unwrap().1.to_owned();
-    (status, body)
+    listening(port.parse().unwrap()).unwrap().get(target).unwrap()
 }

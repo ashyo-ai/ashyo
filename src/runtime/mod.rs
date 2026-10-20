@@ -37,7 +37,7 @@ use crate::prompt::apply_context_formatting;
 use crate::report::Chain;
 use crate::rules::{self, Rules, chat_macros};
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
-use crate::transport::Stop;
+use crate::transport::{Network, Stop};
 use crate::view::{BranchView, ChatView, GreetingChange, TurnView};
 
 pub use crate::chat::Direction;
@@ -221,8 +221,7 @@ pub struct Runtime {
     stopped: Arc<AtomicBool>,
     state: Arc<State>,
     auth: Arc<auth::Store>,
-    agent: ureq::Agent,
-    connects: Arc<AtomicU64>,
+    network: Arc<dyn Network>,
     vocabularies: Arc<Vocabularies>,
     _folder_locks: Arc<[File]>,
     first_run: bool,
@@ -298,12 +297,16 @@ impl Drop for Teardown<'_> {
 }
 
 impl Runtime {
-    pub fn prepare(paths: Paths) -> Result<Runtime> {
+    pub fn prepare(paths: Paths, network: Arc<dyn Network>) -> Result<Runtime> {
         let vocabularies = Arc::new(Vocabularies::new(paths.shipped_tokenizers_dir.clone()));
-        Runtime::prepare_sharing(paths, vocabularies)
+        Runtime::prepare_sharing(paths, vocabularies, network)
     }
 
-    pub fn prepare_sharing(paths: Paths, vocabularies: Arc<Vocabularies>) -> Result<Runtime> {
+    pub fn prepare_sharing(
+        paths: Paths,
+        vocabularies: Arc<Vocabularies>,
+        network: Arc<dyn Network>,
+    ) -> Result<Runtime> {
         create_dir(folder(&paths.config_file))?;
         create_dir(&paths.chats_dir)?;
         let folder_locks = lock_folders([folder(&paths.config_file), folder(&paths.chats_dir)])?;
@@ -311,7 +314,6 @@ impl Runtime {
         let config = Config::load(&paths.config_file)?;
         let auth = Arc::new(auth::Store::new(paths.credentials_file.clone()));
         let catalog = catalog::scan(&paths.chats_dir, |_| None)?;
-        let connects = Arc::new(AtomicU64::new(0));
         info!(
             "Prepared the runtime: config {}, chats {} ({} cataloged), tokenizers {}",
             paths.config_file.display(),
@@ -358,8 +360,7 @@ impl Runtime {
                 waits: AtomicU64::new(0),
             }),
             auth,
-            agent: crate::transport::agent(&connects),
-            connects,
+            network,
             vocabularies,
             _folder_locks: folder_locks,
             first_run,

@@ -16,7 +16,7 @@ use super::callback::Callback;
 use super::{Error, OAUTH, Result, Store};
 use crate::chat::Source;
 use crate::provider::ProviderKey;
-use crate::transport::{self, ContentType, Stop};
+use crate::transport::{self, ContentType, Listener, Stop};
 
 pub(super) const CALLBACK_PATH: &str = "/auth/callback";
 
@@ -66,6 +66,8 @@ pub trait Http {
         timeout: Duration,
         stop: &Stop,
     ) -> transport::Result<(u16, String)>;
+
+    fn listen(&self, ports: &[u16]) -> io::Result<Box<dyn Listener>>;
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -370,7 +372,7 @@ impl Oauth<'_> {
         notify: &dyn Fn(String),
         open: &dyn Fn(&str) -> io::Result<()>,
     ) -> Result<()> {
-        let callback = Callback::bind(self.client.callback_ports)?;
+        let callback = Callback::bind(self.http, self.client.callback_ports)?;
         let state = random_token(32)?;
         let verifier = random_token(32)?;
         let redirect = format!("http://localhost:{}{CALLBACK_PATH}", callback.port());

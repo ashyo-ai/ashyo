@@ -13,6 +13,7 @@ use ashyo::runtime::{CatalogEntry, Paths, Runtime};
 use ashyo::tokenizer::{Vocabularies, shipped_tokenizers_dir};
 use serde_json::Value;
 
+use super::http::Routes;
 use super::port;
 
 const TMPDIR: &str = match option_env!("CARGO_TARGET_TMPDIR") {
@@ -72,7 +73,11 @@ pub fn paths(name: &str) -> Paths {
 }
 
 pub fn prepare(paths: Paths) -> Runtime {
-    port::offline(Runtime::prepare_sharing(paths, Arc::clone(vocabularies())).unwrap())
+    prepare_on(paths, &Routes::default())
+}
+
+pub fn prepare_on(paths: Paths, network: &Routes) -> Runtime {
+    port::offline(Runtime::prepare_sharing(paths, Arc::clone(vocabularies()), Arc::new(network.clone())).unwrap())
 }
 
 pub fn listed(runtime: &Runtime, id: &str) -> Option<CatalogEntry> {

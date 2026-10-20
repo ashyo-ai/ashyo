@@ -1,6 +1,4 @@
 use std::fs;
-use std::io::{ErrorKind, Read};
-use std::net::TcpStream;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -310,9 +308,8 @@ fn send_code(url: &str, code: &str) -> (u16, String) {
     fetch(&callback(url, &format!("code={code}&state={state}")))
 }
 
-fn unanswered(mut stream: &TcpStream) -> bool {
-    stream.set_nonblocking(true).unwrap();
-    matches!(stream.read(&mut [0; 1]), Err(error) if error.kind() == ErrorKind::WouldBlock)
+fn unanswered(silent: &http::Silent) -> bool {
+    silent.unanswered()
 }
 
 #[test]
@@ -597,7 +594,7 @@ fn a_silent_connection_delays_neither_the_callback_nor_a_stop() {
     let logged_in = browser_login(&runtime, &provider, |url, _| {
         let port = codex_query(url, "redirect_uri").unwrap();
         let port: u16 = port.split(':').nth(2).unwrap().split('/').next().unwrap().parse().unwrap();
-        silent.push(TcpStream::connect(("127.0.0.1", port)).unwrap());
+        silent.push(http::listening(port).unwrap().silent().unwrap());
         let (status, _) = send_code(url, "code-1");
         assert_eq!(status, 200);
         assert!(unanswered(&silent[0]), "not held behind the silent one");
@@ -606,7 +603,7 @@ fn a_silent_connection_delays_neither_the_callback_nor_a_stop() {
     let stopped = browser_login(&runtime, &provider, |url, stop| {
         let port = codex_query(url, "redirect_uri").unwrap();
         let port: u16 = port.split(':').nth(2).unwrap().split('/').next().unwrap().parse().unwrap();
-        silent.push(TcpStream::connect(("127.0.0.1", port)).unwrap());
+        silent.push(http::listening(port).unwrap().silent().unwrap());
         assert_eq!(fetch(&callback(url, "state=other")).0, 400);
         stop.cancel();
     });

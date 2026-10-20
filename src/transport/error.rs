@@ -13,7 +13,7 @@ pub enum Error {
     #[error("HTTP transport error: {0:?}")]
     Transport(String),
     #[error("{0}")]
-    Http(#[source] ureq::Error),
+    Http(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("HTTP request timed out.")]
     Stalled,
     #[error("The response was cut off.")]

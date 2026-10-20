@@ -1,11 +1,10 @@
 use std::io;
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
+use http::Uri;
 use log::{info, warn};
-use ureq::http::Uri;
 
-use super::{Error, Result};
+use super::{Error, Network, Result};
 
 const PROBE_BACKOFF_BASE: u64 = 1;
 
@@ -60,7 +59,6 @@ pub struct EndpointReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransportStatus {
     pub endpoints: Vec<EndpointReport>,
-    pub connects: u64,
 }
 
 pub(crate) enum GateStep {
@@ -104,19 +102,15 @@ fn probe_failure(error: &io::Error) -> Verdict {
     }
 }
 
-pub(crate) fn run_probe(host: &str, port: u16) -> Verdict {
-    let addresses: Vec<SocketAddr> = match (host, port).to_socket_addrs() {
-        Ok(addresses) => addresses.collect(),
-        Err(_) => Vec::new(),
-    };
-    let mut verdict = Verdict::Failed(Cause::Dns, format!("cannot resolve host {host}"));
-    for address in addresses {
-        match TcpStream::connect_timeout(&address, GATED_CONNECT_TIMEOUT) {
-            Ok(_) => return Verdict::Connected,
-            Err(error) => verdict = probe_failure(&error),
+pub(crate) fn run_probe(network: &dyn Network, host: &str, port: u16) -> Verdict {
+    let address = if host.contains(':') { format!("[{host}]:{port}") } else { label(host, port) };
+    match network.probe(&address, GATED_CONNECT_TIMEOUT) {
+        Ok(()) => Verdict::Connected,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Verdict::Failed(Cause::Dns, format!("cannot resolve host {host}"))
         }
+        Err(error) => probe_failure(&error),
     }
-    verdict
 }
 
 #[derive(Debug, Clone, Default)]

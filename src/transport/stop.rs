@@ -30,7 +30,7 @@ impl Stop {
         [&self.own, &self.runtime].into_iter().flatten().any(|flag| flag.load(Ordering::SeqCst))
     }
 
-    pub(crate) fn can_stop(&self) -> bool {
+    pub fn can_stop(&self) -> bool {
         self.own.is_some() || self.runtime.is_some()
     }
 }

@@ -1,21 +1,19 @@
 use std::collections::HashMap;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read};
 use std::panic;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{PoisonError, Weak};
+use std::sync::{Arc, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use log::{trace, warn};
 use serde_json::Value;
-use ureq::Agent;
 
 use crate::auth;
 use crate::chat::Source;
 use crate::transport::{
-    self, ContentType, Delta, Endpoint, Error, Event, GateStep, IMMEDIATE_GATE, Reply, Request, Result, Stop,
-    StreamBody, TransportStatus, WAIT_INTERVAL,
+    self, ContentType, Delta, Endpoint, Error, Event, GateStep, IMMEDIATE_GATE, Listener, Network, Reply, Request,
+    Result, Stop, TransportStatus, WAIT_INTERVAL,
 };
 
 use super::{Runtime, State};
@@ -42,7 +40,14 @@ pub(super) struct Endpoints {
 }
 
 impl Endpoints {
-    fn ensure(&mut self, state: Weak<State>, source: Source, host: &str, port: u16) -> &mut Entry {
+    fn ensure(
+        &mut self,
+        state: Weak<State>,
+        source: Source,
+        network: Arc<dyn Network>,
+        host: &str,
+        port: u16,
+    ) -> &mut Entry {
         let id = &mut self.next_id;
         self.entries.entry((host.to_owned(), port)).or_insert_with(|| {
             *id += 1;
@@ -51,7 +56,7 @@ impl Endpoints {
             let key = (host.to_owned(), port, *id);
             thread::Builder::new()
                 .name(format!("ashyo-endpoint {}", endpoint.label()))
-                .spawn(move || supervise(&state, &source, key, &received))
+                .spawn(move || supervise(&state, &source, &*network, key, &received))
                 .expect("the OS starts a thread");
             Entry { id: *id, endpoint, orders }
         })
@@ -71,9 +76,15 @@ fn now_ms(source: &Source) -> u64 {
     u64::try_from(source.now().as_microsecond() / 1000).unwrap_or(0)
 }
 
-fn supervise(state: &Weak<State>, source: &Source, (host, port, id): (String, u16, u64), orders: &Receiver<u64>) {
+fn supervise(
+    state: &Weak<State>,
+    source: &Source,
+    network: &dyn Network,
+    (host, port, id): (String, u16, u64),
+    orders: &Receiver<u64>,
+) {
     while let Ok(token) = orders.recv() {
-        let verdict = transport::run_probe(&host, port);
+        let verdict = transport::run_probe(network, &host, port);
         let Some(state) = state.upgrade() else {
             return;
         };
@@ -96,7 +107,7 @@ pub struct Claim {
 }
 
 pub struct Response {
-    body: StreamBody,
+    body: Box<dyn Read + Send>,
     claim: Claim,
 }
 
@@ -116,10 +127,6 @@ impl<T: Send + 'static> Worker<T> {
 
 fn timed_out(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::TimedOut
-        || error
-            .get_ref()
-            .and_then(|inner| inner.downcast_ref::<ureq::Error>())
-            .is_some_and(|inner| matches!(inner, ureq::Error::Timeout(_)))
 }
 
 fn error_message(request: &Request, status: u16, body: &str) -> String {
@@ -142,7 +149,8 @@ impl Runtime {
             return Err(Endpoint::new(&host, port).deadline_error(seconds, hard_fail_only));
         }
         let start = now_ms(&self.source);
-        let entry = shared.endpoints.ensure(self.weak_state(), self.source.clone(), &host, port);
+        let network = Arc::clone(&self.network);
+        let entry = shared.endpoints.ensure(self.weak_state(), self.source.clone(), network, &host, port);
         let claim = Claim { host, port, id: entry.id, label: entry.endpoint.label().to_owned() };
         let mut last = entry.endpoint.clone();
         loop {
@@ -171,7 +179,7 @@ impl Runtime {
         let shared = self.lock();
         let mut endpoints: Vec<_> = shared.endpoints.entries.values().map(|entry| entry.endpoint.report()).collect();
         endpoints.sort_by(|a, b| a.label.cmp(&b.label));
-        TransportStatus { endpoints, connects: self.connects.load(Ordering::SeqCst) }
+        TransportStatus { endpoints }
     }
 
     pub fn http_get(
@@ -183,8 +191,8 @@ impl Runtime {
     ) -> Result<String> {
         let read_timeout = self.read_timeout();
         let (called, headers) = (url.to_owned(), headers.to_vec());
-        self.call(url, error_message, stop, move |agent, stop| {
-            transport::get(agent, &called, &headers, read_timeout, stop)
+        self.call(url, error_message, stop, move |network, stop| {
+            transport::get(network, &called, &headers, read_timeout, stop)
         })
     }
 
@@ -198,8 +206,8 @@ impl Runtime {
     ) -> Result<String> {
         let read_timeout = self.read_timeout();
         let (called, headers, content) = (url.to_owned(), headers.to_vec(), content.to_owned());
-        self.call(url, error_message, stop, move |agent, stop| {
-            transport::post(agent, &called, &headers, (content_type, &content), read_timeout, stop)
+        self.call(url, error_message, stop, move |network, stop| {
+            transport::post(network, &called, &headers, (content_type, &content), read_timeout, stop)
         })
     }
 
@@ -208,20 +216,20 @@ impl Runtime {
         url: &str,
         error_message: &str,
         stop: &Stop,
-        work: impl FnOnce(&Agent, &Stop) -> Reply<String> + Send + 'static,
+        work: impl FnOnce(&dyn Network, &Stop) -> Reply<String> + Send + 'static,
     ) -> Result<String> {
         let Some(claim) = self.claim(url, IMMEDIATE_GATE, stop, true)? else {
             return Err(Error::Cancelled);
         };
         let reply = if stop.can_stop() {
-            let (agent, stopping) = (self.agent.clone(), stop.clone());
+            let (network, stopping) = (Arc::clone(&self.network), stop.clone());
             let mut worker = Worker::start("ashyo-call", move |results| {
-                let _ = results.send(work(&agent, &stopping));
+                let _ = results.send(work(&*network, &stopping));
             });
             let waited = self.wait_for_worker(&mut worker, stop, self.read_timeout(), &claim)?;
             waited.ok_or(Error::Cancelled)?
         } else {
-            work(&self.agent, stop)
+            work(&*self.network, stop)
         };
         self.settle(&claim, reply, self.read_timeout(), |_, _| error_message.to_owned())
     }
@@ -230,15 +238,9 @@ impl Runtime {
         let Some(claim) = self.claim_endpoint(&request.url, request.connect_timeout, &request.stop)? else {
             return Ok(None);
         };
-        let agent = self.agent.clone();
-        let url = request.url.clone();
-        let headers = request.headers.clone();
-        let prompt = request.prompt.clone();
-        let read_timeout = request.read_timeout;
-        let stop = request.stop.clone();
+        let (network, sent) = (Arc::clone(&self.network), request.clone());
         let mut worker = Worker::start("ashyo-request", move |results| {
-            let reply = transport::post_stream(&agent, &url, &headers, &prompt, read_timeout, &stop);
-            let _ = results.send(reply);
+            let _ = results.send(transport::post_stream(&*network, &sent));
         });
         let Some(reply) = self.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim)? else {
             return Ok(None);
@@ -354,7 +356,7 @@ impl Runtime {
                 self.note_failure(claim);
                 Err(Error::Transport(message))
             }
-            Reply::Broken(error) => Err(Error::Http(error)),
+            Reply::Broken(error) => Err(error),
         }
     }
 
@@ -381,8 +383,12 @@ impl auth::Http for Runtime {
     fn post(&self, url: &str, body: (ContentType, &str), timeout: Duration, stop: &Stop) -> Result<(u16, String)> {
         let claim =
             self.claim(url, IMMEDIATE_GATE, &Stop::never(), true)?.expect("an immediate gate is never cancelled");
-        let reply = transport::post_secret(&self.agent, url, body, timeout, stop);
+        let reply = transport::post_secret(&*self.network, url, body, timeout, stop);
         self.settle(&claim, reply, timeout, |_, _| String::new())
+    }
+
+    fn listen(&self, ports: &[u16]) -> io::Result<Box<dyn Listener>> {
+        self.network.listen(ports)
     }
 }
 

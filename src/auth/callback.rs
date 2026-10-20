@@ -1,5 +1,3 @@
-use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,14 +8,10 @@ use log::warn;
 use percent_encoding::percent_decode_str;
 
 use super::oauth::{CALLBACK_PATH, WAIT_INTERVAL};
-use super::{Error, Result};
-use crate::transport::Stop;
+use super::{Error, Http, Result};
+use crate::transport::{Arrival, Listener, Stop};
 
 const LINGER: Duration = Duration::from_secs(1);
-
-const HEAD_LIMIT: usize = 8 * 1024;
-
-const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 
 const COMPLETE: &str = "Ashyo authentication complete. You may close this tab.";
 
@@ -33,12 +27,12 @@ const LOGIN_FAILED: &str = "Ashyo's login failed before it finished. Return to A
 
 const STATE_MISMATCH: &str = "OAuth state mismatch";
 
-struct Arrival {
+struct Target {
     path: String,
     query: Vec<(String, String)>,
 }
 
-impl Arrival {
+impl Target {
     fn get(&self, key: &str) -> Option<&str> {
         (self.query.iter()).find(|(name, _)| name == key).map(|(_, value)| value.as_str())
     }
@@ -49,21 +43,9 @@ fn decode(text: &str) -> String {
     percent_decode_str(&text).decode_utf8_lossy().into_owned()
 }
 
-fn read_arrival(stream: &mut TcpStream) -> Option<Arrival> {
-    stream.set_nonblocking(false).ok()?;
-    stream.set_read_timeout(Some(HEAD_TIMEOUT)).ok()?;
-    let mut head = Vec::new();
-    let mut buffer = [0; 1024];
-    while !head.windows(4).any(|window| window == b"\r\n\r\n") {
-        let read = stream.read(&mut buffer).ok()?;
-        if read == 0 || head.len() + read > HEAD_LIMIT {
-            return None;
-        }
-        head.extend_from_slice(&buffer[..read]);
-    }
-    let head = String::from_utf8_lossy(&head);
-    let target = head.lines().next()?.split(' ').nth(1)?;
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+fn read_target(arrival: &mut dyn Arrival) -> Option<Target> {
+    let target = arrival.target()?;
+    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let query = (query.split('&'))
         .filter(|pair| !pair.is_empty())
         .map(|pair| {
@@ -71,26 +53,7 @@ fn read_arrival(stream: &mut TcpStream) -> Option<Arrival> {
             (decode(key), decode(value))
         })
         .collect();
-    Some(Arrival { path: path.to_owned(), query })
-}
-
-fn respond(stream: &mut TcpStream, status: u16, text: &str) {
-    let reason = match status {
-        200 => "OK",
-        400 => "Bad Request",
-        404 => "Not Found",
-        409 => "Conflict",
-        _ => "Bad Gateway",
-    };
-    let body = format!("{text}\n");
-    let answer = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    if let Err(error) = stream.write_all(answer.as_bytes()) {
-        warn!("Answering the login's callback failed: {error}");
-    }
+    Some(Target { path: path.to_owned(), query })
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -139,84 +102,54 @@ impl Shared {
     }
 }
 
-fn answer(mut stream: TcpStream, shared: &Shared, claimed: &Sender<Claimed>) {
-    let Some(arrival) = read_arrival(&mut stream) else {
+fn answer(mut arrival: Box<dyn Arrival>, shared: &Shared, claimed: &Sender<Claimed>) {
+    let Some(target) = read_target(&mut *arrival) else {
         return;
     };
-    let known = arrival.path == CALLBACK_PATH || arrival.path == "/cancel";
+    let known = target.path == CALLBACK_PATH || target.path == "/cancel";
     if !known {
-        return respond(&mut stream, 404, "Not found");
+        return arrival.reply(404, "Not found");
     }
-    if !same_state(arrival.get("state"), &shared.state) {
-        return respond(&mut stream, 400, STATE_MISMATCH);
+    if !same_state(target.get("state"), &shared.state) {
+        return arrival.reply(400, STATE_MISMATCH);
     }
-    let by = if arrival.path == "/cancel" { BY_CANCEL } else { BY_CALLBACK };
+    let by = if target.path == "/cancel" { BY_CANCEL } else { BY_CALLBACK };
     if !shared.take(by) {
-        return respond(&mut stream, 409, shared.refused());
+        return arrival.reply(409, shared.refused());
     }
     if by == BY_CANCEL {
         let _ = claimed.send(Claimed::Cancelled);
-        return respond(&mut stream, 200, "Login cancelled");
+        return arrival.reply(200, "Login cancelled");
     }
-    if let Some(error) = arrival.get("error").filter(|error| !error.is_empty()) {
+    if let Some(error) = target.get("error").filter(|error| !error.is_empty()) {
         let reason = format!("The authorization failed: {error}.");
         let _ = claimed.send(Claimed::Failed(Error::Oauth(reason)));
-        return respond(&mut stream, 400, "Authorization failed");
+        return arrival.reply(400, "Authorization failed");
     }
-    let Some(code) = arrival.get("code").filter(|code| !code.is_empty()) else {
+    let Some(code) = target.get("code").filter(|code| !code.is_empty()) else {
         let reason = "The authorization callback carried no code.".to_owned();
         let _ = claimed.send(Claimed::Failed(Error::Oauth(reason)));
-        return respond(&mut stream, 400, "Missing authorization code");
+        return arrival.reply(400, "Missing authorization code");
     };
     let (rendered, outcome) = mpsc::channel();
     let _ = claimed.send(Claimed::Code(code.to_owned(), rendered));
     match outcome.recv() {
-        Ok(true) => respond(&mut stream, 200, COMPLETE),
-        _ => respond(&mut stream, 502, FAILED),
+        Ok(true) => arrival.reply(200, COMPLETE),
+        _ => arrival.reply(502, FAILED),
     }
 }
 
-pub(super) struct Callback {
-    families: Vec<TcpListener>,
-    port: u16,
-}
+pub(super) struct Callback(Box<dyn Listener>);
 
 impl Callback {
-    pub(super) fn bind(ports: &[u16]) -> Result<Callback> {
-        let mut failures = Vec::new();
-        for &port in ports {
-            let primary = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
-                Ok(listener) => listener,
-                Err(error) => {
-                    failures.push(format!("{port}: {error}"));
-                    continue;
-                }
-            };
-            let bound = |error: io::Error| Error::Oauth(format!("Listening for the login's callback failed: {error}"));
-            let port = primary.local_addr().map_err(bound)?.port();
-            let mut families = vec![primary];
-            families.extend(TcpListener::bind((Ipv6Addr::LOCALHOST, port)).ok());
-            for family in &families {
-                family.set_nonblocking(true).map_err(bound)?;
-            }
-            return Ok(Callback { families, port });
-        }
-        Err(Error::Oauth(format!("Listening for the login's callback failed on every port: {}.", failures.join("; "))))
+    pub(super) fn bind(http: &dyn Http, ports: &[u16]) -> Result<Callback> {
+        let listener = (http.listen(ports))
+            .map_err(|error| Error::Oauth(format!("Listening for the login's callback failed: {error}")))?;
+        Ok(Callback(listener))
     }
 
     pub(super) fn port(&self) -> u16 {
-        self.port
-    }
-
-    fn accept(&self) -> Option<TcpStream> {
-        (self.families.iter()).find_map(|family| match family.accept() {
-            Ok((stream, _)) => Some(stream),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
-            Err(error) => {
-                warn!("Accepting the login's callback failed: {error}");
-                None
-            }
-        })
+        self.0.port()
     }
 
     fn listen(self, shared: &Arc<Shared>, claimed: &Sender<Claimed>) {
@@ -225,14 +158,14 @@ impl Callback {
             if ended.is_some_and(|ended| ended.elapsed() >= LINGER) {
                 return;
             }
-            let Some(stream) = self.accept() else {
+            let Some(arrival) = self.0.accept() else {
                 thread::sleep(WAIT_INTERVAL);
                 continue;
             };
             let (shared, claimed) = (Arc::clone(shared), claimed.clone());
             let answering = thread::Builder::new()
                 .name("ashyo-login-arrival".to_owned())
-                .spawn(move || answer(stream, &shared, &claimed));
+                .spawn(move || answer(arrival, &shared, &claimed));
             if let Err(error) = answering {
                 warn!("Answering the login's callback failed: {error}");
             }
