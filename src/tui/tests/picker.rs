@@ -35,8 +35,7 @@ fn a_box_has_gos_border_padding_and_title() {
     let (border, title, _) = app.box_areas();
     assert_eq!(cells(&buffer, title.y, border.x, border.right()).trim_end_matches(['│', ' ']), "│ Chats — Modified ↓");
     type_text(&mut app, "q");
-    ctrl_c_twice(&mut app);
-    assert!(!app.quit && composer(&app).is_empty(), "the box owns every key");
+    assert!(composer(&app).is_empty(), "the box owns every key");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty());
 }

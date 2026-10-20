@@ -200,13 +200,8 @@ fn esc_closes(app: &mut App) {
     assert!(app.boxes.is_empty());
 }
 
-fn ctrl_c_twice(app: &mut App) {
-    ctrl(app, 'c');
-    ctrl(app, 'c');
-}
-
 fn quit(app: &mut App) {
-    ctrl_c_twice(app);
+    command(app, "/quit");
     wait_until(app, |app| app.quit);
 }
 

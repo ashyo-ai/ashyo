@@ -127,7 +127,7 @@ impl App {
             return;
         }
         self.set_notice(None);
-        if self.quit_prompt.is_some() {
+        if self.quit_prompt {
             return self.quit_prompt_key(key);
         }
         if self.selection_key(&key) {
@@ -148,14 +148,11 @@ impl App {
         if self.focus == Focus::Composer && self.dock.is_some() && self.dock_key(&key) {
             return;
         }
-        if self.menu().is_some() && !control(&key, 'c') {
+        if self.menu().is_some() {
             return self.menu_key(key);
         }
         if self.focus == Focus::Transcript && self.edit_key(&key) {
             return;
-        }
-        if control(&key, 'c') {
-            return self.quit_key();
         }
         if control(&key, 'v') {
             return self.paste_key();
@@ -225,9 +222,8 @@ impl App {
         match key.code {
             KeyCode::Char('y') if key.modifiers.is_empty() => self.leave(),
             KeyCode::Char('n') | KeyCode::Esc if key.modifiers.is_empty() => {
-                if let Some(back) = self.quit_prompt.take() {
-                    self.set_focus(back);
-                }
+                self.quit_prompt = false;
+                self.set_focus(Focus::Composer);
             }
             _ => {}
         }
@@ -536,28 +532,6 @@ impl App {
         }
     }
 
-    fn quit_key(&mut self) {
-        let now = self.now();
-        match self.quit_armed.take() {
-            Some(armed) if now.saturating_duration_since(armed) <= PAIR_WINDOW => {
-                self.request_quit();
-            }
-            _ => self.quit_armed = Some(now),
-        }
-    }
-
-    fn request_quit(&mut self) {
-        if !self.streaming() && !self.editing() {
-            self.leave();
-            return;
-        }
-        if self.quit_prompt.is_none() {
-            self.quit_prompt = Some(self.focus);
-            self.prompt_offset = 0;
-            self.set_focus(Focus::Prompt);
-        }
-    }
-
     pub fn paste_key(&mut self) {
         if let Ok(text) = (self.read_clipboard)() {
             self.paste(&text);
@@ -581,7 +555,7 @@ impl App {
             }
             return;
         }
-        if self.quit_prompt.is_some() || self.menu().is_some() {
+        if self.quit_prompt || self.menu().is_some() {
             return;
         }
         let text = line_breaks(text);
@@ -599,16 +573,11 @@ impl App {
 
     pub fn set_focus(&mut self, focus: Focus) {
         if focus != self.focus
-            && ![focus, self.focus].contains(&Focus::Prompt)
             && let Some(chat) = self.chat_mut()
         {
             chat.reset_mark(focus == Focus::Transcript);
         }
         self.focus = focus;
-    }
-
-    pub fn docked_prompt(&self) -> bool {
-        self.quit_prompt.is_some()
     }
 
     fn escape(&mut self) {
@@ -738,7 +707,12 @@ impl App {
                 _ if !open && needs_chat(&text) => self.refuse_command(Failure::refusal(NO_CHAT)),
                 _ if bare && !argument.is_empty() => self.refuse_command(usage(name)),
                 TREE => self.open_tree(),
-                QUIT => self.request_quit(),
+                QUIT if !self.streaming() && !self.editing() => self.leave(),
+                QUIT => {
+                    self.quit_prompt = true;
+                    self.prompt_offset = 0;
+                    self.set_focus(Focus::Prompt);
+                }
                 SETTINGS => self.command(Action::OpenSettings),
                 LIBRARY => self.command(Action::OpenLibrary),
                 LOG => self.command(Action::OpenLogs),
@@ -872,7 +846,7 @@ impl App {
         {
             return dock.scroll(rows, usize::from(layout.dock));
         }
-        if self.docked_prompt() && (layout.prompt_top()..layout.refusal_top()).contains(&y) {
+        if self.quit_prompt && (layout.prompt_top()..layout.refusal_top()).contains(&y) {
             return self.scroll_prompt(rows);
         }
         if (layout.composer_top()..layout.dock_top()).contains(&y) {

@@ -259,7 +259,7 @@ fn focus_moves_by_chord_and_by_click() {
         assert_eq!(app.focus, focus, "{why}");
     }
     set_live(&mut app, Generate::Send(String::new()));
-    ctrl_c_twice(&mut app);
+    command(&mut app, "/quit");
     assert_eq!(app.focus, Focus::Prompt);
     draw(&mut app, 80, 24);
     let (composer_y, prompt_y) = (app.layout.composer_top() + 1, app.layout.prompt_top() + 1);
@@ -365,21 +365,18 @@ fn a_message_number_list_is_the_union_of_its_numbers_and_ranges() {
 }
 
 #[test]
-fn ctrl_c_twice_quits_asks_while_streaming_or_editing_or_copies_text() {
+fn only_the_quit_command_quits_asking_first_while_streaming_or_editing() {
     let (mut app, _events) = start();
     ctrl(&mut app, 'c');
-    assert!(!app.quit, "a single press does nothing");
-    advance(600);
     ctrl(&mut app, 'c');
-    assert!(!app.quit, "a press outside the window arms it again");
-    advance(400);
-    ctrl(&mut app, 'c');
-    assert!(app.quit);
+    assert!(!app.quit, "ctrl+c twice is no quit");
+    command(&mut app, "/quit");
+    assert!(app.quit, "with nothing running it leaves at once");
 
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 1);
     set_live(&mut app, Generate::Send(String::new()));
-    ctrl_c_twice(&mut app);
+    command(&mut app, "/quit");
     assert!(!app.quit && app.focus == Focus::Prompt);
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.prompt_top();
@@ -387,42 +384,26 @@ fn ctrl_c_twice_quits_asks_while_streaming_or_editing_or_copies_text() {
     assert_eq!(row(&buffer, top + 1), QUIT_QUESTION);
     assert_eq!(row(&buffer, top + 2), "  y: quit   n / esc: keep working");
     press(&mut app, &[KeyCode::Enter, KeyCode::Char('Y'), KeyCode::Char('x')]);
-    ctrl(&mut app, 'c');
-    assert!(!app.quit && app.quit_prompt.is_some(), "the prompt owns every key");
+    assert!(!app.quit && app.quit_prompt, "the prompt owns every key");
     press(&mut app, &[KeyCode::Char('n')]);
-    assert!(app.quit_prompt.is_none() && app.focus == Focus::Composer, "n keeps working, focus goes back");
+    assert!(!app.quit_prompt && app.focus == Focus::Composer, "n keeps working, focus goes back");
     assert!(app.live().is_some(), "the generation keeps running");
     command(&mut app, "/quit");
-    assert!(app.quit_prompt.is_some());
+    assert!(app.quit_prompt);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.quit_prompt.is_none());
-    ctrl_c_twice(&mut app);
-    press(&mut app, &[KeyCode::Char('y')]);
-    wait_until(&mut app, |app| app.quit);
+    assert!(!app.quit_prompt);
 
     let (mut app, _events) = start();
     reply_chat(&mut app, "Answer.");
     mark(&mut app, 0);
     act(&mut app, "Edit");
-    ctrl_c_twice(&mut app);
+    command(&mut app, "/quit");
     let question = |app: &mut App| row(&draw(app, 80, 24), app.layout.prompt_top() + 1);
     assert_eq!(question(&mut app), EDIT_QUIT_QUESTION, "an open message edit asks");
     set_live(&mut app, Generate::Send(String::new()));
     assert_eq!(question(&mut app), BOTH_QUIT_QUESTION);
     press(&mut app, &[KeyCode::Char('y')]);
     wait_until(&mut app, |app| app.quit);
-
-    let (mut app, _events) = start();
-    app.focus = Focus::Composer;
-    type_text(&mut app, "copy me");
-    ctrl(&mut app, 'a');
-    ctrl(&mut app, 'c');
-    assert_eq!(app.output, [clipboard::copy("copy me")]);
-    assert!(app.composer.editor.selection().is_none());
-    ctrl(&mut app, 'c');
-    assert!(!app.quit, "the copy is no press of the pair");
-    command(&mut app, "/quit");
-    assert!(app.quit);
 }
 
 #[test]
@@ -431,7 +412,7 @@ fn a_termination_request_leaves_mid_stream_without_the_question() {
     chat_with_turns(&mut app, 1);
     set_live(&mut app, Generate::Send(String::new()));
     app.terminate();
-    assert!(app.quit_prompt.is_none() && (app.quit || !app.saving.is_empty()), "straight to leaving, no question");
+    assert!(!app.quit_prompt && (app.quit || !app.saving.is_empty()), "straight to leaving, no question");
 }
 
 #[test]
@@ -560,7 +541,7 @@ fn a_quit_names_each_chat_until_it_is_saved() {
     let (x, y) = reach(&empty, "No messages yet.", false);
     command(&mut app, "/rename Tea");
     add_user_turn(&app, &id, "Hello.");
-    ctrl_c_twice(&mut app);
+    command(&mut app, "/quit");
     assert!(!app.quit, "the write is waited on");
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(row(&buffer, y), format!("{}Saving Tea…", " ".repeat(x.into())));
@@ -629,8 +610,8 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     app.handle_event(delta(&long, reply.id, "Once upon"));
     let parked = app.parked.iter().find(|session| session.chat.id == long).unwrap();
     assert_eq!(parked.chat.live.as_ref().unwrap().content, "Once upon", "it goes on");
-    ctrl_c_twice(&mut app);
-    assert!(!app.quit && app.quit_prompt.is_some(), "a generation in any chat asks");
+    command(&mut app, "/quit");
+    assert!(!app.quit && app.quit_prompt, "a generation in any chat asks");
     press(&mut app, &[KeyCode::Char('n')]);
     app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
     open_chat(&mut app, &long);
@@ -682,7 +663,8 @@ fn each_chat_keeps_its_own_draft_handed_over_on_a_switch_a_pause_a_send_and_a_qu
     assert_eq!(draft(&app, &first), "", "a send clears it");
     wait_until(&mut app, |app| app.live().is_none());
     type_text(&mut app, "Later.");
-    quit(&mut app);
+    app.terminate();
+    wait_until(&mut app, |app| app.quit);
     let saved = Store::new(app.runtime.catalog_entry(&first).unwrap().path).open().unwrap();
     assert_eq!(saved.draft, "Later.", "a quit saves it");
 }
@@ -770,7 +752,7 @@ fn a_quit_waits_for_the_renames_queued_for_closed_chats() {
     let (mut app, _events) = start();
     saved_chat(&app, "Tea");
     app.runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
-    ctrl_c_twice(&mut app);
+    command(&mut app, "/quit");
     assert!(!app.quit, "the queued rename is written before the app quits");
     let saving: Vec<&str> = app.saving.iter().map(|(_, name)| name.as_str()).collect();
     assert_eq!(saving, ["Tea"]);

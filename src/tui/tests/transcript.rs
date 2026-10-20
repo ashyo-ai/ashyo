@@ -133,7 +133,7 @@ fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
     assert!(buffer[(9, first)].bg == P.selection && buffer[(8, first)].bg != P.selection, "band starts at the drag");
     ctrl(&mut app, 'c');
     assert_eq!(app.output, [clipboard::copy(&copied)]);
-    assert!(!shown_session(&app).selection.on && !app.quit);
+    assert!(!shown_session(&app).selection.on);
     drag(&mut app, (9, first), (14, first));
     assert_eq!(app.selected_text().as_deref(), Some("quick "));
     click(&mut app, 3, first);
@@ -643,12 +643,6 @@ fn shift_selects_a_range_that_every_movement_key_extends() {
         chord(&mut app, code, KeyModifiers::SHIFT);
         assert_eq!(place(&app), (Some((0, 29)), 0), "shift+{code:?} is unbound");
     }
-    set_live(&mut app, Generate::Send(String::new()));
-    ctrl_c_twice(&mut app);
-    assert_eq!(app.focus, Focus::Prompt);
-    press(&mut app, &[KeyCode::Char('n')]);
-    shown_chat_mut(&mut app).live = None;
-    assert_eq!((app.focus, place(&app)), (Focus::Transcript, (Some((0, 29)), 0)), "the quit prompt keeps the range");
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
     let bottom = first_row(&app, 29) + 2 - usize::from(app.layout.transcript);
     assert_eq!(place(&app), (Some((29, 29)), bottom), "ctrl+end to the last, back on the anchor a range of one");
@@ -817,7 +811,7 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
 #[test]
 fn the_marked_messages_actions_open_in_a_menu_and_run() {
     let (mut app, _events) = start();
-    let id = chat_of(&mut app, &[User("first"), User("second"), Model("Answer.", "Hmm.")]);
+    chat_of(&mut app, &[User("first"), User("second"), Model("Answer.", "Hmm.")]);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Tab]);
     let menu = popup(&app).expect("tab opens the menu");
@@ -909,10 +903,6 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     press(&mut app, &[KeyCode::Tab]);
     app.perform(Action::CreateChat(None));
     assert!(app.menu().is_none(), "another chat closes it");
-    open_chat(&mut app, &id);
-    to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Tab]);
-    quit(&mut app);
 
     let (mut app, _events) = start();
     chat_with_greetings(&mut app);

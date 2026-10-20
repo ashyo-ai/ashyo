@@ -205,7 +205,7 @@ impl App {
     }
 
     pub fn prompt_lines(&self) -> Vec<String> {
-        if self.quit_prompt.is_none() {
+        if !self.quit_prompt {
             return Vec::new();
         }
         let question = match (self.streaming(), self.editing()) {
@@ -217,7 +217,7 @@ impl App {
     }
 
     fn prompt_footer(&self) -> Vec<Line<'static>> {
-        if self.quit_prompt.is_none() {
+        if !self.quit_prompt {
             return Vec::new();
         }
         vec![Line::raw(QUIT_KEYS)]
@@ -255,7 +255,7 @@ impl App {
     }
 
     fn layout_with(&self, dock: usize) -> Layout {
-        let prompt = self.docked_prompt().then(|| {
+        let prompt = self.quit_prompt.then(|| {
             let chrome = 1 + self.prompt_footer().len() as u16;
             (chrome, self.prompt_lines().len())
         });
@@ -438,7 +438,7 @@ impl App {
     }
 
     fn render_prompt(&mut self, frame: &mut Frame) {
-        if !self.docked_prompt() {
+        if !self.quit_prompt {
             return;
         }
         let (w, _) = self.size;

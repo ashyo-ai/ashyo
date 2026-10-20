@@ -271,10 +271,9 @@ pub struct App {
     history_failed: Option<String>,
     refresh_failed: Option<String>,
     pub drag: Option<Drag>,
-    pub quit_prompt: Option<Focus>,
+    pub quit_prompt: bool,
     pub search: Option<Editor>,
     pub prompt_offset: usize,
-    pub quit_armed: Option<Instant>,
     pub esc_armed: Option<Instant>,
     pub notice: Option<Report>,
     pub notice_drawn: bool,
@@ -391,10 +390,9 @@ impl App {
             history_failed: None,
             refresh_failed: None,
             drag: None,
-            quit_prompt: None,
+            quit_prompt: false,
             search: None,
             prompt_offset: 0,
-            quit_armed: None,
             esc_armed: None,
             notice: None,
             notice_drawn: false,
@@ -1870,7 +1868,7 @@ impl App {
         self.saving = self.runtime.unwritten().iter().map(|id| (id.clone(), name(id))).collect();
         self.boxes.clear();
         self.search = None;
-        self.quit_prompt = None;
+        self.quit_prompt = false;
         if self.saving.is_empty() {
             self.quit = true;
         } else {
