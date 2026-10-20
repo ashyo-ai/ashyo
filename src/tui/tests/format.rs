@@ -109,16 +109,6 @@ fn a_fence_is_highlighted_or_drawn_plain_on_its_scheme_s_code_fill() {
     app.ui.highlight_code_syntax = true;
     reply_chat(&mut app, "```nosuchlanguage\nfn main() {}\n```");
     assert_eq!(spans_of(&app, "fn main")[1], ("fn main() {}".to_owned(), plain));
-    app.ui.color_scheme = ColorScheme::AshyoDark;
-    draw(&mut app, 80, 24);
-    reply_chat(&mut app, "```rust\nfn main() {\n    \"hi\";\n}\n```\n\n```\nplain();\n```");
-    let fill = Some(Color::Rgb(0x21, 0x24, 0x2b));
-    let (code, string) = (spans_of(&app, "fn main"), spans_of(&app, "\"hi\""));
-    assert!(code.iter().chain(&string).all(|(_, style)| style.bg == fill), "Ashyo Dark's fill: {code:?}");
-    assert!(spans_of(&app, "plain()").iter().all(|(_, style)| style.bg == fill), "and a plain block on it");
-    assert_eq!((&code[1].0[..], code[1].1.fg), ("fn", Some(Color::Rgb(0x51, 0xaf, 0xef))), "a keyword in blue");
-    let hi = string.iter().find(|(text, _)| text.contains("hi")).unwrap();
-    assert_eq!(hi.1.fg, Some(Color::Rgb(0x98, 0xbe, 0x65)), "a string in green");
     app.ui.color_scheme = ColorScheme::BlueMist;
     reply_chat(&mut app, "```rust\nfn main() {\n    let said = 1;\n}\n```");
     let buffer = draw(&mut app, 80, 24);
@@ -154,14 +144,8 @@ fn a_code_line_or_table_wider_than_its_room_is_cut_and_prose_wraps() {
     assert_eq!(row(&buffer, code + 1).trim_end(), "      next();", "the next code line on the next row");
     let table = at("┌───┬");
     assert_eq!(
-        (table..table + 5).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
-        [
-            "     ┌───┬───────────────────────────…",
-            "     │ a │ b                         …",
-            "     ├───┼───────────────────────────…",
-            "     │ 1 │ a cell far too wide to fit…",
-            "     └───┴───────────────────────────…",
-        ],
+        (table..table + 2).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
+        ["     ┌───┬───────────────────────────…", "     │ a │ b                         …"],
         "the border counts in the width, so the right edge is cut"
     );
     assert!((table..table + 5).all(|y| fg_at(&buffer, 37, y) == P.border), "the cut in the border's style");

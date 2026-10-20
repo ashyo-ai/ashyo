@@ -1286,12 +1286,6 @@ fn participant_and_time(app: &App) -> (String, String) {
     (message.participant.to_string(), super::format::time(message.time_created))
 }
 
-fn timing_stamp(timestamp: ashyo::chat::Timestamp) -> String {
-    let zoned = timestamp.jiff().to_zoned(jiff::tz::TimeZone::system());
-    let (month, day, year) = (zoned.month(), zoned.day(), zoned.year());
-    format!("{month:02}/{day:02}/{year} {}", zoned.strftime("%I:%M:%S%P"))
-}
-
 const MEASURED: &str = "Reading formats center the prose at measures, so a long line of said text wraps where the \
                         standard puts it, never at the far edge of a wide terminal screen.";
 
