@@ -1,6 +1,6 @@
 use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use log::{info, warn};
 use ureq::http::Uri;
@@ -18,10 +18,6 @@ pub(crate) const IMMEDIATE_GATE: Duration = Duration::from_secs(3);
 pub(crate) const GATED_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) const WAIT_INTERVAL: Duration = Duration::from_millis(100);
-
-pub(crate) fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64)
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Status {
@@ -58,6 +54,7 @@ pub struct EndpointReport {
     pub label: String,
     pub status: Status,
     pub cause_message: Option<String>,
+    pub probes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,7 +248,12 @@ impl Endpoint {
     }
 
     pub fn report(&self) -> EndpointReport {
-        EndpointReport { label: self.label.clone(), status: self.status, cause_message: self.cause_message.clone() }
+        EndpointReport {
+            label: self.label.clone(),
+            status: self.status,
+            cause_message: self.cause_message.clone(),
+            probes: self.probe_token,
+        }
     }
 }
 

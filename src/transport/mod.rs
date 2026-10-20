@@ -12,6 +12,6 @@ pub use request::Request;
 pub use stop::Stop;
 pub use stream::{Delta, Event};
 
-pub(crate) use endpoint::{GateStep, IMMEDIATE_GATE, WAIT_INTERVAL, address, label, now_ms, run_probe};
+pub(crate) use endpoint::{GateStep, IMMEDIATE_GATE, WAIT_INTERVAL, address, label, run_probe};
 pub(crate) use http::{Reply, StreamBody, agent, get, post, post_secret, post_stream};
 pub(crate) use stream::{decode, read_event};

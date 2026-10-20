@@ -11,9 +11,10 @@ use serde_json::Value;
 use ureq::Agent;
 
 use crate::auth;
+use crate::chat::Source;
 use crate::transport::{
     self, ContentType, Delta, Endpoint, Error, Event, GateStep, IMMEDIATE_GATE, Reply, Request, Result, Stop,
-    StreamBody, TransportStatus, WAIT_INTERVAL, now_ms,
+    StreamBody, TransportStatus, WAIT_INTERVAL,
 };
 
 use super::{Runtime, State};
@@ -40,7 +41,7 @@ pub(super) struct Endpoints {
 }
 
 impl Endpoints {
-    fn ensure(&mut self, state: Weak<State>, host: &str, port: u16) -> &mut Entry {
+    fn ensure(&mut self, state: Weak<State>, source: Source, host: &str, port: u16) -> &mut Entry {
         let id = &mut self.next_id;
         self.entries.entry((host.to_owned(), port)).or_insert_with(|| {
             *id += 1;
@@ -49,7 +50,7 @@ impl Endpoints {
             let key = (host.to_owned(), port, *id);
             thread::Builder::new()
                 .name(format!("ashyo-endpoint {}", endpoint.label()))
-                .spawn(move || supervise(&state, key, &received))
+                .spawn(move || supervise(&state, &source, key, &received))
                 .expect("the OS starts a thread");
             Entry { id: *id, endpoint, orders }
         })
@@ -65,7 +66,11 @@ impl Endpoints {
     }
 }
 
-fn supervise(state: &Weak<State>, (host, port, id): (String, u16, u64), orders: &Receiver<u64>) {
+fn now_ms(source: &Source) -> u64 {
+    u64::try_from(source.now().as_microsecond() / 1000).unwrap_or(0)
+}
+
+fn supervise(state: &Weak<State>, source: &Source, (host, port, id): (String, u16, u64), orders: &Receiver<u64>) {
     while let Ok(token) = orders.recv() {
         let verdict = transport::run_probe(&host, port);
         let Some(state) = state.upgrade() else {
@@ -74,7 +79,7 @@ fn supervise(state: &Weak<State>, (host, port, id): (String, u16, u64), orders: 
         let mut shared = state.lock();
         let entry = shared.endpoints.entries.get_mut(&(host.clone(), port)).filter(|entry| entry.id == id);
         if let Some(entry) = entry {
-            entry.endpoint.report_probe_result(token, verdict, now_ms());
+            entry.endpoint.report_probe_result(token, verdict, now_ms(source));
         }
         drop(shared);
         state.endpoint_changed.notify_all();
@@ -135,12 +140,12 @@ impl Runtime {
         if shared.endpoints.closed {
             return Err(Endpoint::new(&host, port).deadline_error(seconds, hard_fail_only));
         }
-        let start = now_ms();
-        let entry = shared.endpoints.ensure(self.weak_state(), &host, port);
+        let start = now_ms(&self.source);
+        let entry = shared.endpoints.ensure(self.weak_state(), self.source.clone(), &host, port);
         let claim = Claim { host, port, id: entry.id, label: entry.endpoint.label().to_owned() };
         let mut last = entry.endpoint.clone();
         loop {
-            let now = now_ms();
+            let now = now_ms(&self.source);
             let cancelled = stop.stopped();
             let Some(entry) = shared.endpoints.claimed(&claim) else {
                 return Err(last.deadline_error(seconds, hard_fail_only));
@@ -322,7 +327,7 @@ impl Runtime {
     fn stall(&self, claim: &Claim, read_timeout: Duration) -> Error {
         let seconds = read_timeout.as_secs();
         warn!("{} stalled: nothing came back within {seconds} s, so the request was abandoned", claim.label);
-        self.with_endpoint(claim, |endpoint| endpoint.note_stalled(seconds, now_ms()));
+        self.with_endpoint(claim, |endpoint| endpoint.note_stalled(seconds, now_ms(&self.source)));
         Error::Stalled
     }
 
@@ -333,7 +338,7 @@ impl Runtime {
         read_timeout: Duration,
         error_message: impl FnOnce(u16, &str) -> String,
     ) -> Result<T> {
-        let record_success = |endpoint: &mut Endpoint| endpoint.record_success(now_ms());
+        let record_success = |endpoint: &mut Endpoint| endpoint.record_success(now_ms(&self.source));
         match reply {
             Reply::Ok(value) => {
                 self.with_endpoint(claim, record_success);
@@ -361,7 +366,7 @@ impl Runtime {
 
     fn note_failure(&self, claim: &Claim) {
         if let Some(entry) = self.lock().endpoints.claimed(claim) {
-            let token = entry.endpoint.note_failure(now_ms());
+            let token = entry.endpoint.note_failure(now_ms(&self.source));
             entry.order(token);
         }
     }

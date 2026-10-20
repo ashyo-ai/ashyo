@@ -874,7 +874,7 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
         [(Status::Probing, "Connecting", P.warning), (Status::Connected, "Connected", P.success)]
     {
         settings(&mut app).transport.endpoints =
-            vec![EndpointReport { label: label.clone(), status, cause_message: None }];
+            vec![EndpointReport { label: label.clone(), status, cause_message: None, probes: 0 }];
         board(&mut app).rebuild();
         assert_eq!(
             (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
@@ -898,7 +898,8 @@ fn the_verdict_waits_out_a_probe_and_yields_only_to_a_settled_change() {
     on_koboldcpp(&mut app, port::closed_port());
     open_settings(&mut app, Category::Connection);
     let label = settings(&mut app).endpoint.clone().expect("an endpoint");
-    let report = |label: &str, status| EndpointReport { label: label.to_owned(), status, cause_message: None };
+    let report =
+        |label: &str, status| EndpointReport { label: label.to_owned(), status, cause_message: None, probes: 0 };
     let observe = |app: &mut App, endpoints: Vec<EndpointReport>| {
         settings(app).observe(TransportStatus { endpoints });
         settings(app).verdict.is_some()
