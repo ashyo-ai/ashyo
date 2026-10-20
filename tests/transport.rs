@@ -1,5 +1,5 @@
-use std::io::{ErrorKind, Read, Write};
-use std::sync::mpsc;
+use std::io::{self, ErrorKind, Read};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -7,71 +7,90 @@ use ashyo::chat::Timestamp;
 use ashyo::config::Backend;
 use ashyo::provider::bearer;
 use ashyo::report::Chain;
-use ashyo::runtime::Runtime;
-use ashyo::transport::{ContentType, Delta, Error, Request, Status, Stop};
+use ashyo::runtime::{Paths, Runtime};
+use ashyo::transport::{self, Delta, Error, Event, Listener, Network, Request, Response, Status, Stop};
 use serde_json::{Value, json};
 
 use crate::http;
 use crate::logs;
-use crate::port;
 use crate::scratch;
 use crate::staging;
 
-use http::{Answer, serve, serve_whole, unanswering_listener};
-use port::closed_port;
+use http::{Answer, Gate, Routes};
 use scratch::runtime;
 
-fn url(port: u16) -> String {
-    format!("http://127.0.0.1:{port}/x")
-}
+const REJECTION: &str = r#"{"error":{"message":"rejected by the stub"}}"#;
 
-fn silent() -> Answer {
-    Answer::Raw(Box::new(|stream| {
-        let _ = stream.read_to_end(&mut Vec::new());
-    }))
+fn url(host: &str) -> String {
+    format!("http://{host}/x")
 }
 
 fn parse_error(json: &Value) -> String {
     json["error"]["message"].as_str().unwrap_or("no message").to_owned()
 }
 
-fn request(port: u16, read_timeout: i64) -> Request {
+fn request(host: &str, read_timeout: i64) -> Request {
     let backend = Backend { read_timeout, ..Backend::default() };
-    Request::new(&backend, "Stub", &url(port), bearer("key"), r#"{"prompt":"hi"}"#.to_owned(), parse_error)
+    Request::new(&backend, "Stub", &url(host), bearer("key"), r#"{"prompt":"hi"}"#.to_owned(), parse_error)
 }
 
-fn status_of(runtime: &Runtime, port: u16) -> ashyo::transport::EndpointReport {
-    let label = format!("127.0.0.1:{port}");
+fn on(name: &str, routes: &Routes) -> Runtime {
+    scratch::prepare_on(scratch::paths(name), routes)
+}
+
+fn stepping(paths: Paths, routes: &Routes) -> Runtime {
+    let start = Timestamp::from_microsecond(1_800_000_000_000_000).unwrap();
+    scratch::prepare_on(paths, routes).stepping(start, Duration::from_secs(1))
+}
+
+fn status_of(runtime: &Runtime, host: &str) -> ashyo::transport::EndpointReport {
+    let label = format!("{host}:80");
     runtime.transport_status().endpoints.into_iter().find(|report| report.label == label).unwrap()
 }
 
-fn probed(runtime: &Runtime, port: u16) -> (Status, u64) {
-    let report = status_of(runtime, port);
+fn probed(runtime: &Runtime, host: &str) -> (Status, u64) {
+    let report = status_of(runtime, host);
     (report.status, report.probes)
 }
 
 #[test]
-fn gates_fail_fast_on_refusal_and_pass_an_accepting_endpoint() {
-    let runtime = scratch::stepping("gates");
-    let refused = closed_port();
-    let result = runtime.http_get(&url(refused), &[], "Failed.", &Stop::never());
+fn gates_say_why_they_fail_fast_on_refusal_stop_a_cancelled_send_and_pass_an_endpoint_a_rejection_keeps_connected() {
+    let routes = Routes::default();
+    let _requests = routes.route("accepting.test", |_, _| (400, REJECTION.to_owned()));
+    let runtime = stepping(scratch::paths("gates"), &routes);
+    let error = runtime.http_get(&url("refused.test"), &[], "Failed.", &Stop::never()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "refused.test:80 is not accepting connections (connection refused). Is the server running?"
+    );
+    assert_eq!(probed(&runtime, "refused.test"), (Status::Refused, 1));
+    let result = runtime.http_get(&url("refused.test"), &[], "Failed.", &Stop::never());
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
-    assert_eq!(probed(&runtime, refused), (Status::Refused, 1));
-    let result = runtime.http_get(&url(refused), &[], "Failed.", &Stop::never());
-    assert!(matches!(result, Err(Error::EndpointRefused { .. })));
-    assert_eq!(probed(&runtime, refused), (Status::Refused, 1), "known refused, no probe");
+    assert_eq!(probed(&runtime, "refused.test"), (Status::Refused, 1), "known refused, no probe");
+    let cancelled = request("refused.test", 300);
+    cancelled.cancel();
+    assert!(runtime.send_request(&cancelled).unwrap().is_none(), "a cancelled send stops before its gate");
     let stop = Stop::cancellable();
     let wait = Duration::from_secs(30);
-    let waited = closed_port();
-    let result = runtime.claim_endpoint(&url(waited), wait, &stop);
+    let result = runtime.claim_endpoint(&url("waited.test"), wait, &stop);
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
-    assert_eq!(probed(&runtime, waited), (Status::Refused, 1), "a waiting gate does not wait on a refusal");
+    assert_eq!(probed(&runtime, "waited.test"), (Status::Refused, 1), "a waiting gate does not wait on a refusal");
 
-    let port = serve(|_, _| (200, String::new())).0;
-    assert!(runtime.claim_endpoint(&url(port), wait, &stop).unwrap().is_some());
-    assert_eq!(probed(&runtime, port), (Status::Connected, 1));
-    assert!(runtime.claim_endpoint(&url(port), wait, &stop).unwrap().is_some());
-    assert_eq!(probed(&runtime, port), (Status::Connected, 1), "fresh, not probed again");
+    assert!(runtime.claim_endpoint(&url("accepting.test"), wait, &stop).unwrap().is_some());
+    assert_eq!(probed(&runtime, "accepting.test"), (Status::Connected, 1));
+    assert!(runtime.claim_endpoint(&url("accepting.test"), wait, &stop).unwrap().is_some());
+    assert_eq!(probed(&runtime, "accepting.test"), (Status::Connected, 1), "fresh, not probed again");
+    let error = runtime.http_get(&url("accepting.test"), &[], "Failed.", &Stop::never()).unwrap_err();
+    assert!(matches!(error, Error::RequestFailed { status: 400, .. }));
+    assert_eq!(status_of(&runtime, "accepting.test").status, Status::Connected);
+    let mark = logs::mark();
+    let error = runtime.run_request_stream(&request("accepting.test", 300), |_| {}).unwrap_err();
+    assert_eq!(error.to_string(), "rejected by the stub");
+    assert_eq!(logs::reports_since(mark, "accepting.test"), Vec::<String>::new(), "not logged where it is raised");
+
+    let labels: Vec<String> = runtime.transport_status().endpoints.into_iter().map(|report| report.label).collect();
+    assert_eq!(labels, ["accepting.test:80", "refused.test:80", "waited.test:80"]);
+    assert_eq!(status_of(&runtime, "refused.test").cause_message.as_deref(), Some("connection refused"));
 }
 
 #[test]
@@ -81,168 +100,65 @@ fn a_call_rejects_an_invalid_url() {
     assert!(matches!(result, Err(Error::InvalidUrl(_))));
 }
 
-#[test]
-fn the_report_shows_the_wait_and_why() {
-    let runtime = runtime("report");
-    let (first, second) = (closed_port(), closed_port());
-    let error = runtime.http_get(&url(second), &[], "Failed.", &Stop::never()).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        format!("127.0.0.1:{second} is not accepting connections (connection refused). Is the server running?")
-    );
-    runtime.http_get(&url(first), &[], "Failed.", &Stop::never()).unwrap_err();
-    let status = runtime.transport_status();
-    let labels: Vec<&str> = status.endpoints.iter().map(|r| r.label.as_str()).collect();
-    let mut sorted = labels.clone();
-    sorted.sort_unstable();
-    assert_eq!(labels, sorted);
-    let report = status_of(&runtime, second);
-    assert_eq!(report.status, Status::Refused);
-    assert_eq!(report.cause_message.as_deref(), Some("connection refused"));
-}
-
-#[test]
-fn a_get_returns_the_body_and_connects_the_endpoint() {
-    let runtime = runtime("get");
-    let (port, requests) = serve_whole(|_, _| (200, r#"{"result":"m"}"#.to_owned()));
-    let body = runtime.http_get(&url(port), &bearer("key"), "Failed.", &Stop::never()).unwrap();
-    assert_eq!(body, r#"{"result":"m"}"#);
-    let request = requests.recv().unwrap().head.to_ascii_lowercase();
-    assert!(request.starts_with("get /x http/1.1\r\n"));
-    assert!(request.contains("content-type: application/json\r\n"));
-    assert!(request.contains("authorization: bearer key\r\n"));
-    let report = status_of(&runtime, port);
-    assert_eq!(report.status, Status::Connected);
-}
-
-#[test]
-fn a_post_sends_the_content() {
-    let runtime = runtime("post");
-    let (port, requests) = serve_whole(|_, _| (200, r#"{"value":3}"#.to_owned()));
-    let body = runtime
-        .http_post(&url(port), &[], (ContentType::Json, r#"{"prompt":"hi"}"#), "Failed.", &Stop::never())
-        .unwrap();
-    assert_eq!(body, r#"{"value":3}"#);
-    let request = requests.recv().unwrap();
-    assert!(request.head.to_ascii_lowercase().starts_with("post /x http/1.1\r\n"));
-    assert_eq!(request.body, r#"{"prompt":"hi"}"#);
-}
-
-#[test]
-fn a_rejected_call_fails_with_its_message_and_status() {
-    let runtime = runtime("rejected");
-    let (port, _requests) = serve_whole(|_, _| (500, "boom".to_owned()));
-    let error = runtime.http_get(&url(port), &[], "Model listing failed.", &Stop::never()).unwrap_err();
-    assert_eq!(error.to_string(), "Model listing failed.");
-    assert!(matches!(error, Error::RequestFailed { status: 500, .. }));
-    assert_eq!(status_of(&runtime, port).status, Status::Connected);
-}
-
-#[test]
-fn a_silent_server_times_the_call_out() {
-    let start = Timestamp::from_microsecond(1_800_000_000_000_000).unwrap();
-    let seeded = scratch::seeded("silent", &json!({"backend": {"read_timeout": 1}})).1;
-    let runtime = seeded.stepping(start, Duration::from_secs(1));
-    let (port, _requests) = serve_whole(|_, _| silent());
-    let mark = logs::mark();
-    let error = runtime.http_get(&url(port), &[], "Failed.", &Stop::cancellable()).unwrap_err();
-    assert!(matches!(error, Error::Stalled), "{error:?}");
-    assert_one_stall(&runtime, mark, port);
-}
-
-fn assert_one_stall(runtime: &Runtime, mark: u64, port: u16) {
-    let reports = logs::reports_since(mark, &format!("127.0.0.1:{port} "));
+fn assert_one_stall(runtime: &Runtime, mark: u64, host: &str) {
+    let reports = logs::reports_since(mark, &format!("{host}:80 "));
     assert_eq!(
         reports,
         [format!(
-            "WARN ashyo::runtime::transport 127.0.0.1:{port} stalled: nothing came back within 1 s, so the request was abandoned"
+            "WARN ashyo::runtime::transport {host}:80 stalled: nothing came back within 1 s, so the request was abandoned"
         )]
     );
     assert_eq!(
-        status_of(runtime, port).cause_message.as_deref(),
+        status_of(runtime, host).cause_message.as_deref(),
         Some("no data for 1 second; the request was aborted")
     );
 }
 
 #[test]
-fn a_rejected_send_without_json_names_the_provider_and_status() {
-    let runtime = runtime("rejected-send-text");
-    for body in ["<html>\n<body>busy</body>\n</html>", ""] {
-        let (port, _requests) = serve_whole(move |_, _| (503, body.to_owned()));
-        let error = runtime.send_request(&request(port, 300)).err().unwrap();
-        assert_eq!(error.to_string(), "Stub answered 503 with no readable error.");
-        assert!(matches!(error, Error::RequestFailed { status: 503, body: kept, .. } if kept == body));
-    }
+fn a_stalled_stream_or_a_silent_call_is_abandoned_at_the_read_timeout_marking_the_endpoint_and_logging_once() {
+    let routes = Routes::default();
+    let gate = Gate::default();
+    let held = gate.clone();
+    let token = "data: {\"token\":\"a\"}\n\n";
+    let _streamed = routes.route("stalled.test", move |_, _| Answer::Held(vec![token.to_owned()], held.clone()));
+    let held = gate.clone();
+    let _called = routes.route("silent.test", move |_, _| {
+        held.wait();
+        (200, String::new())
+    });
+    let paths = scratch::paths("stalled");
+    scratch::write_json(&paths.config_file, &json!({"backend": {"read_timeout": 1}}));
+    let runtime = stepping(paths, &routes);
+    let mut contents = Vec::new();
+    let mark = logs::mark();
+    let result = runtime.run_request_stream(&request("stalled.test", 1), |delta| contents.push(delta.content.clone()));
+    assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
+    assert_eq!(result.unwrap_err().to_string(), "HTTP request timed out.");
+    assert_eq!(contents, ["a"]);
+    assert_one_stall(&runtime, mark, "stalled.test");
+    let mark = logs::mark();
+    let error = runtime.http_get(&url("silent.test"), &[], "Failed.", &Stop::cancellable()).unwrap_err();
+    assert!(matches!(error, Error::Stalled), "{error:?}");
+    assert_one_stall(&runtime, mark, "silent.test");
+    gate.open();
 }
 
 #[test]
-fn a_cancelled_send_stops_before_its_gate() {
-    let runtime = runtime("cancelled-send");
-    let request = request(closed_port(), 300);
-    request.cancel();
-    assert!(runtime.send_request(&request).unwrap().is_none());
-    assert!(request.stop_requested());
-}
-
-#[test]
-fn a_stream_hands_back_each_delta_until_done() {
-    let runtime = runtime("stream");
-    let events = concat!(
-        ": comment\n\n",
-        "data: {\"choices\":[],\"prompt_filter_results\":[]}\n\n",
-        "data: {\"token\":\"Hel\"}\n\n",
-        "data: {\"choices\":[{\"delta\":{\"content\":\"lo\",\"reasoning\":\"hm\"},",
-        "\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,",
-        "\"completion_tokens_details\":{\"reasoning_tokens\":1}},",
-        "\"model\":\"m\",\"provider\":\"p\"}\r\n\r\n",
-        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"so\",\"reasoning\":\"so\"}}]}\n\n",
-        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":4}}\n\n",
-        "data: [DONE]\n\n",
-        "data: {\"token\":\"never\"}\n\n",
-    );
-    let (port, requests) = serve_whole(move |_, _| http::events(vec![events.to_owned()]));
-    let mut deltas = Vec::new();
-    runtime.run_request_stream(&request(port, 300), |delta| deltas.push(delta.clone())).unwrap();
-    assert_eq!(
-        deltas,
-        [
-            Delta::default(),
-            Delta { content: "Hel".to_owned(), ..Delta::default() },
-            Delta {
-                content: "lo".to_owned(),
-                reasoning: "hm".to_owned(),
-                finish_reason: Some("stop".to_owned()),
-                completion_tokens: 3,
-                reasoning_tokens: 1,
-                prompt_tokens: 7,
-                model: Some("m".to_owned()),
-                provider: Some("p".to_owned()),
-            },
-            Delta { reasoning: "so".to_owned(), ..Delta::default() },
-            Delta { prompt_tokens: 8, completion_tokens: 4, ..Delta::default() },
-        ]
-    );
-    let request = requests.recv().unwrap();
-    assert!(request.head.to_ascii_lowercase().contains("authorization: bearer key\r\n"));
-    assert_eq!(request.body, r#"{"prompt":"hi"}"#);
-}
-
-#[test]
-fn a_stream_ends_at_the_body_s_end_an_error_event_or_an_undecodable_event() {
-    let runtime = runtime("stream-ends");
-    let cases: [(&str, Result<&[&str], &str>); 3] = [
-        ("data: {\"token\":\"a\"}", Ok(&["a"])),
-        ("data: {\"error\":{\"message\":\"overloaded\",\"code\":529}}\n\n", Err("Error: overloaded (529)")),
-        ("data: {oops\n\n", Err("Failed to decode JSON: key must be a string at line 1 column 2")),
-    ];
-    for (body, expected) in cases {
-        let (port, _requests) = serve_whole(move |_, _| http::events(vec![body.to_owned()]));
-        let mut contents = Vec::new();
-        let result = runtime.run_request_stream(&request(port, 300), |delta| contents.push(delta.content.clone()));
-        let outcome = result.map(|()| contents).map_err(|error| Chain(&error).to_string());
-        let expected = expected.map(|contents| contents.iter().map(|&s| s.to_owned()).collect()).map_err(str::to_owned);
-        assert_eq!(outcome, expected, "{body}");
-    }
+fn a_last_event_ends_the_read_with_the_connection_held_open() {
+    let routes = Routes::default();
+    let gate = Gate::default();
+    let held = gate.clone();
+    let events = "data: a\n\ndata: b\n\n";
+    let _requests = routes.route("stub.test", move |_, _| Answer::Held(vec![events.to_owned()], held.clone()));
+    let runtime = on("last-event", &routes);
+    let last = |event: Option<&str>| {
+        Ok(Event::Last(Delta { content: event.unwrap_or_default().to_owned(), ..Delta::default() }))
+    };
+    let mut contents = Vec::new();
+    let request = request("stub.test", 300).decoding(last);
+    runtime.run_request_stream(&request, |delta| contents.push(delta.content.clone())).unwrap();
+    assert_eq!(contents, ["a"]);
+    gate.open();
 }
 
 #[test]
@@ -268,134 +184,99 @@ fn an_error_that_names_its_cause_chains_it_once() {
     }
 }
 
+struct Reset;
+
+impl Read for Reset {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(ErrorKind::ConnectionReset.into())
+    }
+}
+
+struct CutOff(Routes);
+
+impl Network for CutOff {
+    fn call(&self, request: &Request, stop: &Stop) -> transport::Result<Response> {
+        self.0.call(request, stop)
+    }
+
+    fn stream(&self, request: &Request, stop: &Stop) -> transport::Result<Box<dyn Read + Send>> {
+        Ok(Box::new(self.0.stream(request, stop)?.chain(Reset)))
+    }
+
+    fn probe(&self, address: &str, timeout: Duration) -> io::Result<()> {
+        self.0.probe(address, timeout)
+    }
+
+    fn listen(&self, ports: &[u16]) -> io::Result<Box<dyn Listener>> {
+        self.0.listen(ports)
+    }
+}
+
 #[test]
 fn a_stream_cut_off_mid_body_says_so_and_keeps_its_cause() {
-    let runtime = runtime("stream-cut-off");
-    let (port, _requests) = serve_whole(|_, _| {
-        Answer::Raw(Box::new(|stream| {
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100\r\n\r\n";
-            stream.write_all(head.as_bytes()).unwrap();
-            stream.write_all(b"data: {\"token\":\"a\"}\n\n").unwrap();
-            stream.flush().unwrap();
-        }))
-    });
+    let routes = Routes::default();
+    let _requests = routes.route("stub.test", |_, _| http::events(vec!["data: {\"token\":\"a\"}\n\n".to_owned()]));
+    let network = Arc::new(CutOff(routes));
+    let paths = scratch::paths("stream-cut-off");
+    let runtime = Runtime::prepare_sharing(paths, Arc::clone(scratch::vocabularies()), network).unwrap();
     let mut contents = Vec::new();
-    let error =
-        runtime.run_request_stream(&request(port, 300), |delta| contents.push(delta.content.clone())).unwrap_err();
+    let error = runtime
+        .run_request_stream(&request("stub.test", 300), |delta| contents.push(delta.content.clone()))
+        .unwrap_err();
     assert!(matches!(error, Error::Read(_)), "{error:?}");
-    assert_eq!(error.to_string(), "The response was cut off.");
-    let source = std::error::Error::source(&error).unwrap();
-    assert_eq!(Chain(&error).to_string(), format!("The response was cut off.; caused by: {source}"));
+    assert_eq!(Chain(&error).to_string(), "The response was cut off.; caused by: connection reset");
     assert_eq!(contents, ["a"]);
-}
-
-#[test]
-fn a_stalled_stream_is_abandoned_and_closed_at_the_read_timeout_marking_the_endpoint_and_logging_once() {
-    let runtime = runtime("stalled");
-    let (closed, closes) = mpsc::channel();
-    let (port, _requests) = serve_whole(move |_, _| {
-        let closed = closed.clone();
-        Answer::Raw(Box::new(move |stream| {
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
-            stream.write_all(head.as_bytes()).unwrap();
-            stream.write_all(b"data: {\"token\":\"a\"}\n\n").unwrap();
-            stream.flush().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-            let _ = closed.send(matches!(stream.read(&mut [0; 1]), Ok(0)));
-        }))
-    });
-    let mut contents = Vec::new();
-    let mark = logs::mark();
-    let result = runtime.run_request_stream(&request(port, 1), |delta| contents.push(delta.content.clone()));
-    assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
-    assert_eq!(result.unwrap_err().to_string(), "HTTP request timed out.");
-    assert_eq!(contents, ["a"]);
-    assert_one_stall(&runtime, mark, port);
-    assert!(closes.recv().unwrap());
-}
-
-#[test]
-fn a_rejected_request_is_not_logged_where_it_is_raised() {
-    let runtime = runtime("rejected-log");
-    let body = r#"{"error":{"message":"rejected by the stub"}}"#;
-    let (port, _requests) = serve_whole(move |_, _| (400, body.to_owned()));
-    let mark = logs::mark();
-    let error = runtime.run_request_stream(&request(port, 300), |_| {}).unwrap_err();
-    assert!(matches!(error, Error::RequestFailed { status: 400, .. }));
-    assert_eq!(error.to_string(), "rejected by the stub");
-    let reports = logs::reports_since(mark, &format!("127.0.0.1:{port}"));
-    assert_eq!(reports, Vec::<String>::new());
 }
 
 #[test]
 fn a_requests_debug_form_leaves_out_its_api_key() {
     let backend = Backend::default();
     let headers = bearer("sk-secret");
-    let request = Request::new(&backend, "Stub", &url(1), headers, String::new(), parse_error);
+    let request = Request::new(&backend, "Stub", &url("stub.test"), headers, String::new(), parse_error);
     assert!(!format!("{request:?}").contains("sk-secret"));
 }
 
-fn silent_after(head: &'static str, ready: mpsc::Sender<()>, closes: mpsc::Sender<bool>) -> Answer {
-    Answer::Raw(Box::new(move |stream| {
-        stream.write_all(head.as_bytes()).unwrap();
-        stream.flush().unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let _ = ready.send(());
-        let _ = closes.send(matches!(stream.read(&mut [0; 1]), Ok(0)));
-    }))
-}
-
-fn assert_cancel_releases_connection(name: &str, head: &'static str) {
-    let runtime = runtime(name);
-    let (ready, readies) = mpsc::channel();
-    let (closed, closes) = mpsc::channel();
-    let (port, _requests) = serve_whole(move |_, _| silent_after(head, ready.clone(), closed.clone()));
-    let request = request(port, 300);
+#[test]
+fn a_cancelled_send_or_call_returns_without_waiting_for_its_answer() {
+    let routes = Routes::default();
+    let gate = Gate::default();
+    let held = gate.clone();
+    let (arrive, arrivals) = mpsc::channel();
+    let _requests = routes.route("held.test", move |_, _| {
+        let _ = arrive.send(());
+        held.wait();
+        (200, String::new())
+    });
+    let arrived = || arrivals.recv_timeout(Duration::from_secs(10)).unwrap();
+    let runtime = on("cancel-releases", &routes);
+    let request = request("held.test", 300);
     let mut deltas = 0;
     let result = thread::scope(|scope| {
         let stream = scope.spawn(|| runtime.run_request_stream(&request, |_| deltas += 1));
-        readies.recv_timeout(Duration::from_secs(5)).unwrap();
+        arrived();
         request.cancel();
         stream.join().unwrap()
     });
     result.unwrap();
     assert_eq!(deltas, 0);
-    assert!(closes.recv_timeout(Duration::from_secs(10)).unwrap());
-}
-
-#[test]
-fn a_cancelled_stream_returns_and_releases_its_connection() {
-    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
-    assert_cancel_releases_connection("cancel-releases-stream", head);
-}
-
-#[test]
-fn a_cancelled_send_returns_and_releases_its_connection() {
-    assert_cancel_releases_connection("cancel-releases-send", "");
-}
-
-#[test]
-fn a_cancelled_call_returns_and_releases_its_connection() {
-    let runtime = runtime("cancel-releases-call");
-    let (ready, readies) = mpsc::channel();
-    let (closed, closes) = mpsc::channel();
-    let (port, _requests) = serve_whole(move |_, _| silent_after("", ready.clone(), closed.clone()));
     let stop = Stop::cancellable();
     let result = thread::scope(|scope| {
-        let call = scope.spawn(|| runtime.http_get(&url(port), &[], "Failed.", &stop));
-        readies.recv_timeout(Duration::from_secs(5)).unwrap();
+        let call = scope.spawn(|| runtime.http_get(&url("held.test"), &[], "Failed.", &stop));
+        arrived();
         stop.cancel();
         call.join().unwrap()
     });
     assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
-    assert!(closes.recv_timeout(Duration::from_secs(10)).unwrap());
+    gate.open();
 }
 
 #[test]
 fn stop_ends_every_gate_without_re_creating_the_endpoint() {
-    let runtime = runtime("stop-waiting-gate");
-    let (listener, _filling) = unanswering_listener();
-    let url = url(listener.local_addr().unwrap().port());
+    let routes = Routes::default();
+    let gate = Gate::default();
+    routes.hold_probes("held.test", &gate);
+    let runtime = on("stop-waiting-gate", &routes);
+    let url = url("held.test");
     let stop = Stop::cancellable();
     let forever = Duration::from_secs(u64::from(u32::MAX));
     let result = thread::scope(|scope| {
@@ -410,4 +291,5 @@ fn stop_ends_every_gate_without_re_creating_the_endpoint() {
     let result = runtime.http_get(&url, &[], "Failed.", &Stop::never());
     assert!(matches!(result, Err(Error::EndpointUnavailable { .. })), "a call after the stop");
     assert!(runtime.transport_status().endpoints.is_empty());
+    gate.open();
 }

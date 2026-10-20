@@ -110,6 +110,72 @@ mod tests {
     use super::*;
     use crate::report::Chain;
 
+    fn decoded(body: &str) -> Result<Vec<Event>> {
+        let mut reader = body.as_bytes();
+        let mut events = Vec::new();
+        loop {
+            let event = decode(read_event(&mut reader)?.as_deref())?;
+            let end = !matches!(event, Event::Delta(_));
+            events.push(event);
+            if end {
+                return Ok(events);
+            }
+        }
+    }
+
+    #[test]
+    fn a_stream_hands_back_each_delta_until_done() {
+        let events = concat!(
+            ": comment\n\n",
+            "data: {\"choices\":[],\"prompt_filter_results\":[]}\n\n",
+            "data: {\"token\":\"Hel\"}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"lo\",\"reasoning\":\"hm\"},",
+            "\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,",
+            "\"completion_tokens_details\":{\"reasoning_tokens\":1}},",
+            "\"model\":\"m\",\"provider\":\"p\"}\r\n\r\n",
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"so\",\"reasoning\":\"so\"}}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":4}}\n\n",
+            "data: [DONE]\n\n",
+            "data: {\"token\":\"never\"}\n\n",
+        );
+        assert_eq!(
+            decoded(events).unwrap(),
+            [
+                Event::Delta(Delta::default()),
+                Event::Delta(Delta { content: "Hel".to_owned(), ..Delta::default() }),
+                Event::Delta(Delta {
+                    content: "lo".to_owned(),
+                    reasoning: "hm".to_owned(),
+                    finish_reason: Some("stop".to_owned()),
+                    completion_tokens: 3,
+                    reasoning_tokens: 1,
+                    prompt_tokens: 7,
+                    model: Some("m".to_owned()),
+                    provider: Some("p".to_owned()),
+                }),
+                Event::Delta(Delta { reasoning: "so".to_owned(), ..Delta::default() }),
+                Event::Delta(Delta { prompt_tokens: 8, completion_tokens: 4, ..Delta::default() }),
+                Event::Done,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stream_ends_at_the_body_s_end_an_error_event_or_an_undecodable_event() {
+        let token = Event::Delta(Delta { content: "a".to_owned(), ..Delta::default() });
+        let cases = [
+            ("data: {\"token\":\"a\"}", Ok(vec![token, Event::Done])),
+            (
+                "data: {\"error\":{\"message\":\"overloaded\",\"code\":529}}\n\n",
+                Ok(vec![Event::Failed("overloaded (529)".to_owned())]),
+            ),
+            ("data: {oops\n\n", Err("Failed to decode JSON: key must be a string at line 1 column 2".to_owned())),
+        ];
+        for (body, expected) in cases {
+            assert_eq!(decoded(body).map_err(|error| Chain(&error).to_string()), expected, "{body}");
+        }
+    }
+
     #[test]
     fn a_read_error_cuts_the_stream_off_and_only_bytes_that_are_not_utf8_are_not_text() {
         struct Broken;

@@ -416,4 +416,13 @@ mod tests {
         assert_eq!(payload.downcast_ref::<&str>(), Some(&"worker exploded"));
         assert!(worker.thread.is_none());
     }
+
+    #[test]
+    fn a_rejected_send_without_json_names_the_provider_and_status() {
+        let url = "http://stub.test/x";
+        let request = Request::new(&Backend::default(), "Stub", url, Vec::new(), String::new(), |_| String::new());
+        for body in ["<html>\n<body>busy</body>\n</html>", ""] {
+            assert_eq!(error_message(&request, 503, body), "Stub answered 503 with no readable error.");
+        }
+    }
 }
