@@ -27,7 +27,6 @@ fn section_kinds(section: ContextSection) -> &'static [CandidateKind] {
 
 #[derive(Clone, Copy)]
 struct Speech<'a> {
-    kind: CandidateKind,
     role: Role,
     participant: Option<&'a str>,
     content: &'a str,
@@ -35,15 +34,8 @@ struct Speech<'a> {
 
 impl<'a> From<&'a Candidate> for Speech<'a> {
     fn from(item: &'a Candidate) -> Self {
-        Speech { kind: item.kind, role: item.role, participant: item.participant.as_deref(), content: &item.content }
+        Speech { role: item.role, participant: item.participant.as_deref(), content: &item.content }
     }
-}
-
-#[derive(Clone, Copy)]
-enum Sequence {
-    User,
-    Assistant,
-    System,
 }
 
 impl Inputs {
@@ -90,20 +82,11 @@ impl Inputs {
         units
     }
 
-    pub(super) fn render_row_unit(&self, items: &[Candidate], unit: &RowUnit) -> String {
-        format!("{}{}", unit.prefix, items[unit.index].content)
-    }
-
-    fn render_rows(&self, items: &[Candidate]) -> String {
-        let units = self.row_units(items);
-        units.iter().map(|unit| self.render_row_unit(items, unit)).collect::<Vec<_>>().join("\n")
-    }
-
     pub fn render_context_row_item(&self, items: &[Candidate], index: usize) -> Option<String> {
         let units = self.row_units(items);
         let position = units.iter().position(|unit| unit.index == index)?;
         let newline = if position + 1 < units.len() { "\n" } else { "" };
-        Some(format!("{}{newline}", self.render_row_unit(items, &units[position])))
+        Some(format!("{}{}{newline}", units[position].prefix, items[index].content))
     }
 
     pub(super) fn speaker_name<'a>(&'a self, role: Role, participant: Option<&'a str>) -> &'a str {
@@ -140,63 +123,50 @@ impl InstructTemplate {
         if self.wrap_sequences_with_newlines { "\n" } else { "" }
     }
 
-    fn prefix_sequence(&self, item: Speech) -> Sequence {
-        match item.role {
-            Role::User => Sequence::User,
-            _ if item.kind == CandidateKind::UserFillerMessage => Sequence::User,
-            Role::Assistant => Sequence::Assistant,
-            Role::System if self.system_uses_user_format => Sequence::User,
-            Role::System => Sequence::System,
+    fn prefix(&self, role: Role) -> &str {
+        match role {
+            Role::User => &self.user_prefix,
+            Role::Assistant => &self.assistant_prefix,
+            Role::System if self.system_uses_user_format => &self.user_prefix,
+            Role::System => &self.system_prefix,
         }
     }
 
-    fn suffix_sequence(&self, item: Speech) -> Sequence {
-        match item.role {
-            Role::User => Sequence::User,
-            Role::Assistant => Sequence::Assistant,
-            Role::System if self.system_uses_user_format => Sequence::User,
-            Role::System => Sequence::System,
+    fn suffix(&self, role: Role) -> &str {
+        match role {
+            Role::User => &self.user_suffix,
+            Role::Assistant => &self.assistant_suffix,
+            Role::System if self.system_uses_user_format => &self.user_suffix,
+            Role::System => &self.system_suffix,
         }
     }
 
-    fn prefix(&self, sequence: Sequence) -> &str {
-        match sequence {
-            Sequence::User => &self.user_prefix,
-            Sequence::Assistant => &self.assistant_prefix,
-            Sequence::System => &self.system_prefix,
-        }
-    }
-
-    fn suffix(&self, sequence: Sequence) -> &str {
-        match sequence {
-            Sequence::User => &self.user_suffix,
-            Sequence::Assistant => &self.assistant_suffix,
-            Sequence::System => &self.system_suffix,
-        }
-    }
-
-    fn write_story_string(&self, out: &mut String, context: &str) {
-        let prefix = &self.story_string_prefix;
-        let suffix = &self.story_string_suffix;
-        if prefix.is_empty() && trim_whitespace(context).is_empty() {
-            return;
+    pub fn render_story_string(&self, inputs: &Inputs, selected: &[Candidate]) -> String {
+        let units = inputs.row_units(selected).into_iter();
+        let rows: Vec<String> = units.map(|unit| format!("{}{}", unit.prefix, selected[unit.index].content)).collect();
+        let context = rows.join("\n");
+        let (prefix, suffix) = (&self.story_string_prefix, &self.story_string_suffix);
+        let mut out = String::new();
+        if prefix.is_empty() && trim_whitespace(&context).is_empty() {
+            return out;
         }
         if !prefix.is_empty() {
             out.push_str(prefix);
             out.push_str(self.separator());
         }
-        out.push_str(context);
+        out.push_str(&context);
         if suffix.is_empty() && self.wrap_sequences_with_newlines {
             out.push('\n');
         } else {
             out.push_str(suffix);
         }
+        out
     }
 
     fn message_parts(&self, inputs: &Inputs, item: Speech, open: bool) -> (String, String) {
         let name = inputs.speaker_name(item.role, item.participant);
-        let prefix_sequence = self.prefix(self.prefix_sequence(item));
-        let suffix_sequence = self.suffix(self.suffix_sequence(item));
+        let prefix_sequence = self.prefix(item.role);
+        let suffix_sequence = self.suffix(item.role);
         let mut prefix = String::new();
         if !prefix_sequence.is_empty() {
             prefix.push_str(prefix_sequence);
@@ -216,30 +186,30 @@ impl InstructTemplate {
         (prefix, suffix.to_owned())
     }
 
-    fn write_message(&self, out: &mut String, inputs: &Inputs, item: Speech, open: bool) {
-        let (prefix, suffix) = self.message_parts(inputs, item, open);
-        out.push_str(&prefix);
-        if item.role == Role::Assistant {
-            out.push_str(trim_whitespace(item.content));
-        } else {
-            out.push_str(item.content);
-        }
+    fn message(&self, inputs: &Inputs, item: Speech, open: bool) -> String {
+        let (mut out, suffix) = self.message_parts(inputs, item, open);
+        out.push_str(if item.role == Role::Assistant { trim_whitespace(item.content) } else { item.content });
         out.push_str(&suffix);
+        out
     }
 
-    fn write_filler_message(&self, out: &mut String, inputs: &Inputs) {
-        if !self.user_filler_message.is_empty() {
-            let filler = Speech {
-                kind: CandidateKind::UserFillerMessage,
-                role: Role::User,
-                participant: None,
-                content: &self.user_filler_message,
-            };
-            self.write_message(out, inputs, filler, false);
+    pub fn render_message_parts(&self, inputs: &Inputs, item: &Candidate) -> (String, String) {
+        self.message_parts(inputs, item.into(), false)
+    }
+
+    pub fn render_message(&self, inputs: &Inputs, item: &Candidate) -> String {
+        self.message(inputs, item.into(), false)
+    }
+
+    pub fn render_filler_message(&self, inputs: &Inputs) -> String {
+        if self.user_filler_message.is_empty() {
+            return String::new();
         }
+        self.message(inputs, Speech { role: Role::User, participant: None, content: &self.user_filler_message }, false)
     }
 
-    fn write_messages(&self, out: &mut String, inputs: &Inputs, items: &[&Candidate], open_tail: bool) {
+    pub fn render_messages(&self, inputs: &Inputs, items: &[&Candidate], open_tail: bool) -> String {
+        let mut out = String::new();
         let order = arrange_items(items, open_tail);
         let turns: Vec<&[usize]> = order
             .chunk_by(|&a, &b| {
@@ -253,7 +223,7 @@ impl InstructTemplate {
             let item = items[turn[0]];
             if item.kind == CandidateKind::SysgenPrompt && !history_seen {
                 history_seen = true;
-                self.write_filler_message(out, inputs);
+                out.push_str(&self.render_filler_message(inputs));
             }
             if item.kind.is_example() {
                 if !inputs.example_separator.is_empty() && item.parent_id.as_deref() != previous_example_parent {
@@ -269,7 +239,7 @@ impl InstructTemplate {
                     out.push('\n');
                 }
                 if item.role != Role::User {
-                    self.write_filler_message(out, inputs);
+                    out.push_str(&self.render_filler_message(inputs));
                 }
             }
             let open = open_tail && index + 1 == turns.len();
@@ -277,14 +247,15 @@ impl InstructTemplate {
                 [_] => Cow::Borrowed(item.content.as_str()),
                 _ => Cow::Owned(turn.iter().map(|&at| items[at].content.as_str()).collect::<Vec<_>>().join("\n")),
             };
-            self.write_message(out, inputs, Speech { content: &content, ..Speech::from(item) }, open);
+            out.push_str(&self.message(inputs, Speech { content: &content, ..Speech::from(item) }, open));
         }
         if !history_seen {
-            self.write_filler_message(out, inputs);
+            out.push_str(&self.render_filler_message(inputs));
         }
+        out
     }
 
-    fn write_generation_prefix(&self, out: &mut String, inputs: &Inputs, speaker: Role) {
+    pub fn render_generation_prefix(&self, inputs: &Inputs, speaker: Role) -> String {
         let name = inputs.speaker_name(speaker, None);
         let sequence = if self.turn_end_assistant_prefix.is_empty() {
             &self.assistant_prefix
@@ -296,7 +267,7 @@ impl InstructTemplate {
             Some(last) if !wrap && !WHITESPACE.contains(&last) => " ",
             _ => "",
         };
-        out.push_str(sequence);
+        let mut out = sequence.clone();
         out.push_str(self.separator());
         if self.generation_emits_empty_reasoning {
             out.push_str(&self.reasoning_prefix);
@@ -307,41 +278,6 @@ impl InstructTemplate {
             out.push_str(name);
             out.push_str(": ");
         }
-    }
-}
-
-impl InstructTemplate {
-    pub fn render_story_string(&self, inputs: &Inputs, selected: &[Candidate]) -> String {
-        let mut out = String::new();
-        self.write_story_string(&mut out, &inputs.render_rows(selected));
-        out
-    }
-
-    pub fn render_message_parts(&self, inputs: &Inputs, item: &Candidate) -> (String, String) {
-        self.message_parts(inputs, item.into(), false)
-    }
-
-    pub fn render_message(&self, inputs: &Inputs, item: &Candidate) -> String {
-        let mut out = String::new();
-        self.write_message(&mut out, inputs, item.into(), false);
-        out
-    }
-
-    pub fn render_filler_message(&self, inputs: &Inputs) -> String {
-        let mut out = String::new();
-        self.write_filler_message(&mut out, inputs);
-        out
-    }
-
-    pub fn render_messages(&self, inputs: &Inputs, items: &[&Candidate], open_tail: bool) -> String {
-        let mut out = String::new();
-        self.write_messages(&mut out, inputs, items, open_tail);
-        out
-    }
-
-    pub fn render_generation_prefix(&self, inputs: &Inputs, speaker: Role) -> String {
-        let mut out = String::new();
-        self.write_generation_prefix(&mut out, inputs, speaker);
         out
     }
 }
@@ -352,9 +288,9 @@ impl Inputs {
         let items: Vec<&Candidate> = selected.iter().filter(|item| !item.is_context_row()).collect();
         let mut out = instruct.render_story_string(self, selected);
         let speaker = request_type.speaker();
-        instruct.write_messages(&mut out, self, &items, speaker.is_none());
+        out.push_str(&instruct.render_messages(self, &items, speaker.is_none()));
         if let Some(speaker) = speaker {
-            instruct.write_generation_prefix(&mut out, self, speaker);
+            out.push_str(&instruct.render_generation_prefix(self, speaker));
         }
         trace!("Rendered the text-completions prompt: {out}");
         Some(out)

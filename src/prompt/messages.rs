@@ -71,10 +71,10 @@ fn enforce_leading_user_message(mut messages: Vec<ChatMessage>) -> Vec<ChatMessa
     messages
 }
 
-fn chat_completions_content(inputs: &Inputs, units: &[RowUnit], items: &[Candidate], index: usize) -> String {
+fn chat_completions_content(units: &[RowUnit], items: &[Candidate], index: usize) -> String {
     let item = &items[index];
     match units.iter().find(|unit| unit.index == index) {
-        Some(unit) if item.is_context_row() => inputs.render_row_unit(items, unit),
+        Some(unit) if item.is_context_row() => format!("{}{}", unit.prefix, item.content),
         _ => item.content.clone(),
     }
 }
@@ -94,7 +94,7 @@ impl Inputs {
         if !item.is_context_row() {
             return item.content.clone();
         }
-        chat_completions_content(self, &self.row_units(items), items, index)
+        chat_completions_content(&self.row_units(items), items, index)
     }
 
     fn squashes(&self, role: Role, kind: CandidateKind) -> bool {
@@ -122,7 +122,7 @@ impl Inputs {
         let messages = arrange_items(selected, false).into_iter().map(|index| {
             let item = &selected[index];
             let mut content = self.render_speaker_label(item).unwrap_or_default();
-            content.push_str(&chat_completions_content(self, &units, selected, index));
+            content.push_str(&chat_completions_content(&units, selected, index));
             (self.squashes(item.role, item.kind), message(item.role, content))
         });
         let messages = self.post_process(squash(messages));
