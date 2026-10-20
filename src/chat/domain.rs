@@ -1145,6 +1145,7 @@ impl Chat {
 mod tests {
     use super::*;
     use crate::chat::hash;
+    use crate::chat::tests::{committed, reopened};
     use crate::chat::{Message, Store};
 
     fn said(chat: &Chat, parent: Option<Uuid>) -> Turn {
@@ -1280,7 +1281,7 @@ mod tests {
         let ends: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
         for end in ends {
             chat.switch_leaf(Some(end)).unwrap();
-            chat.save(&store).unwrap();
+            committed(&mut chat, &store);
             let (mut read, reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
             if let Some(mut reader) = reader {
                 while let Some(batch) = reader.next(2).unwrap() {
@@ -1312,7 +1313,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::new(dir.join("chat.db"));
-        chat.save(&store).unwrap();
+        committed(chat, &store);
         store
     }
 
@@ -1354,8 +1355,8 @@ mod tests {
         check(&read, "landed with its turns placed");
         assert_eq!(read.turns[..whole.turns.len()], whole.turns[..], "the file's turns in its order, then the new one");
         let personas = read.meta().personas;
-        read.save(&store).unwrap();
-        let reopened = Chat::load(&store, &Config::default()).unwrap();
+        committed(&mut read, &store);
+        let reopened = reopened(&store, &Config::default());
         assert_eq!((&reopened.turns, reopened.meta().personas), (&read.turns, personas), "as a reopen reads it");
     }
 
@@ -1374,7 +1375,7 @@ mod tests {
         chat.toggle_turn(ids[4]).unwrap();
         chat.toggle_turn(ids[2]).unwrap();
         let store = saved(&mut chat, "shielded-twice");
-        let reopened = Chat::load(&store, &Config::default()).unwrap();
+        let reopened = reopened(&store, &Config::default());
         assert_eq!(reopened.chain(Some(leaf)).len(), before, "the file reopens with the branch whole");
     }
 
@@ -1424,8 +1425,8 @@ mod tests {
         let first = read.find_turn(link).unwrap().shares.unwrap().first;
         let replaced = read.find_turn(first).unwrap().copy_of;
         assert_eq!(replaced, read.message_turn(message).ok().map(|turn| turn.id), "starts at the copy");
-        read.save(&store).unwrap();
-        let reopened = Chat::load(&store, &Config::default()).unwrap();
+        committed(&mut read, &store);
+        let reopened = reopened(&store, &Config::default());
         let said = |chat: &Chat| -> Vec<String> {
             (chat.chain(Some(link)).into_iter())
                 .map(|index| chat.turns[index].alternates[0].content.to_string())
@@ -1475,7 +1476,7 @@ mod tests {
             let taken = read.take_commit(&store);
             assert_eq!(store.commit(&taken).unwrap(), !kept, "{what}: a scan called for when the greeting's rows go");
             read.land_commit(&taken);
-            let reopened = Chat::load(&store, &config).unwrap();
+            let reopened = reopened(&store, &config);
             assert_eq!(reopened.find_turn(greeting).is_ok(), kept, "{what}: as a reopen reads it");
             let (stored, meta) = (store.listing().unwrap(), reopened.meta());
             assert_eq!((stored.personas, stored.characters), (meta.personas, meta.characters), "{what}: its names");
@@ -1512,8 +1513,8 @@ mod tests {
         while reader.branches(2).unwrap() {}
         read.finish_load(reader).unwrap();
         assert!(read.unsaved(), "a stored Duration that is off is saved at the next tick");
-        read.save(&store).unwrap();
-        assert!(!Chat::load(&store, &Config::default()).unwrap().unsaved(), "one that is right is not");
+        committed(&mut read, &store);
+        assert!(!reopened(&store, &Config::default()).unsaved(), "one that is right is not");
     }
 
     #[test]

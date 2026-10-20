@@ -1,11 +1,9 @@
 #![allow(dead_code)]
 
-use std::fs;
 use std::sync::Arc;
 
-use ashyo::chat::{Bundle, Message, Meta, ModelReply, Role, State, Store, Timestamp, Timing, Turn};
+use ashyo::chat::{Bundle, Message, Meta, ModelReply, Role, State, Timestamp, Timing, Turn};
 use ashyo::config::Kind;
-use ashyo::runtime::Paths;
 use uuid::Uuid;
 
 pub fn uuid(name: &str) -> Uuid {
@@ -122,9 +120,4 @@ pub fn bundle(id: &str, persona: &str, character: &str, mut turns: Vec<Turn>) ->
         turns: shared(turns),
         draft: String::new(),
     }
-}
-
-pub fn write(paths: &Paths, bundle: &Bundle) {
-    fs::create_dir_all(&paths.chats_dir).unwrap();
-    Store::new(paths.chats_dir.join(format!("{}.db", bundle.meta.id))).save(bundle).unwrap();
 }

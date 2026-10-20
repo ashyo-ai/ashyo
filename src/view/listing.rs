@@ -29,3 +29,54 @@ pub(crate) fn list_chats(catalog: &Catalog, ui: &Ui) -> Vec<CatalogEntry> {
     });
     entries
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::support::bundle::{bundle, ts, uuid};
+
+    #[test]
+    fn the_chat_list_follows_the_chosen_sort_ties_breaking_on_the_id() {
+        let chats = [
+            ("a", "Cherry", 1, 50, 100),
+            ("b", "apple", 3, 10, 400),
+            ("c", "banana", 0, 40, 300),
+            ("d", "Apple", 2, 30, 200),
+        ];
+        let catalog: Catalog = (chats.into_iter())
+            .map(|(id, name, turns, duration, file_size)| {
+                let mut meta = bundle(&uuid(id).to_string(), "User", "Assistant", Vec::new()).meta;
+                meta.name = Some(name.to_owned());
+                (meta.turn_count, meta.duration) = (turns, duration);
+                match id {
+                    "a" => meta.time_modified = Some(ts("2026-08-05T10:00:00.000000Z")),
+                    "c" => meta.time_created = ts("2026-08-03T10:00:00.000000Z"),
+                    _ => {}
+                }
+                let display_name = name.to_owned();
+                (meta.id.clone(), CatalogEntry { meta, display_name, path: PathBuf::new(), file_size, modified: None })
+            })
+            .collect();
+        let named = |id: String| ["a", "b", "c", "d"].into_iter().find(|name| uuid(name).to_string() == id).unwrap();
+        let listed =
+            |ui: &Ui| -> Vec<&str> { list_chats(&catalog, ui).into_iter().map(|e| named(e.meta.id)).collect() };
+        assert_eq!(
+            listed(&Ui::default()),
+            ["a", "c", "b", "d"],
+            "by default the latest change first, else the creation"
+        );
+        for (chat_sort_by, chat_sort_ascending, order) in [
+            (ChatSortBy::TimeModified, true, ["b", "d", "c", "a"]),
+            (ChatSortBy::DisplayName, true, ["b", "d", "c", "a"]),
+            (ChatSortBy::TimeCreated, false, ["c", "a", "b", "d"]),
+            (ChatSortBy::TurnCount, false, ["b", "d", "a", "c"]),
+            (ChatSortBy::Duration, true, ["b", "d", "c", "a"]),
+            (ChatSortBy::FileSize, false, ["b", "c", "d", "a"]),
+        ] {
+            let ui = Ui { chat_sort_by, chat_sort_ascending, ..Ui::default() };
+            assert_eq!(listed(&ui), order, "{chat_sort_by:?}, ascending {chat_sort_ascending}");
+        }
+    }
+}

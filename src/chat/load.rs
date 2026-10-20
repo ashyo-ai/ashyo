@@ -288,22 +288,6 @@ impl Chat {
         }
     }
 
-    pub fn to_bundle(&self) -> Bundle {
-        Bundle { meta: self.meta(), state: self.state.clone(), turns: self.turns.to_vec(), draft: self.draft.clone() }
-    }
-
-    pub fn load(store: &Store, config: &Config) -> Result<Chat> {
-        let (mut chat, reader) = Chat::open(store, config, usize::MAX, |_| false)?;
-        if let Some(mut reader) = reader {
-            while let Some(batch) = reader.next(usize::MAX)? {
-                chat.merge(batch);
-            }
-            while reader.branches(usize::MAX)? {}
-            chat.finish_load(reader)?;
-        }
-        Ok(chat)
-    }
-
     pub(crate) fn open(
         store: &Store,
         config: &Config,

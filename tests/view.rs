@@ -1,4 +1,4 @@
-use ashyo::chat::{self, Bundle, Message, ModelReply, Patch, Role, Spot, Timing, Turn};
+use ashyo::chat::{self, Message, ModelReply, Patch, Role, Spot, Timing, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::provider::{CredentialState, koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
@@ -18,7 +18,7 @@ use crate::json;
 use crate::scratch;
 use crate::staging;
 
-use bundle::{ts, uuid, write};
+use bundle::{ts, uuid};
 use json::map;
 use scratch::seeded;
 use staging::stage_account;
@@ -553,23 +553,20 @@ fn turn(id: Uuid, messages: Vec<Message>) -> Turn {
     Turn { id, time_created: ts("2026-08-02T10:01:00.000000Z"), ..bundle::turn("t", messages, active) }
 }
 
-fn bundle(id: &str, turns: Vec<Turn>) -> Bundle {
-    let mut bundle = bundle::bundle(id, "User", "Assistant", turns);
-    bundle.meta.name = Some("Tea".to_owned());
-    bundle
+fn closed(runtime: &Runtime, turns: Vec<Turn>) -> String {
+    let id = runtime.create_chat(Some("Tea".to_owned()), false);
+    runtime.with_chat(&id, |chat| turns.into_iter().for_each(|turn| chat.register_turn(turn))).unwrap();
+    runtime.close_chat(&id).unwrap();
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    id
 }
 
 #[test]
 fn a_chat_view_lists_its_path_s_turns_and_their_active_message() {
-    let c1 = uuid("c1").to_string();
     let [t1, t2, m1, m2, m3] = ["t1", "t2", "m1", "m2", "m3"].map(uuid);
-    let (paths, runtime) = seeded("chat-view", &config_value());
+    let (_, runtime) = seeded("chat-view", &config_value());
     let turns = vec![turn(t1, vec![human(m1, "Hello.")]), turn(t2, vec![model(m2, "Hi."), model(m3, "Hey.")])];
-    write(&paths, &bundle(&c1, turns));
-    let runtime = {
-        drop(runtime);
-        scratch::prepare(paths)
-    };
+    let c1 = closed(&runtime, turns);
     runtime.open_chat(&c1).unwrap();
     let view = runtime.chat_view(&c1).unwrap();
     assert_eq!((view.name.as_deref(), view.temporary, view.can_continue), (Some("Tea"), false, false));
@@ -587,10 +584,9 @@ fn a_chat_view_lists_its_path_s_turns_and_their_active_message() {
 #[test]
 fn the_tree_lists_every_branch_and_the_leaf() {
     type Row = (Uuid, Option<Uuid>, String, Option<String>);
-    let c1 = uuid("c1").to_string();
     let [t0, t1, t2, t3, x1, m0, m1, m2, m3, m4, m5] =
         ["t0", "t1", "t2", "t3", "x1", "m0", "m1", "m2", "m3", "m4", "m5"].map(uuid);
-    let (paths, runtime) = seeded("tree-view", &config_value());
+    let (_, runtime) = seeded("tree-view", &config_value());
     let mut empty = turn(t0, vec![human(m0, "unused")]);
     empty.alternates.clear();
     empty.active_message = None;
@@ -600,11 +596,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
         turn(t2, vec![model(m2, "Hi."), model(m3, "Hey.")]),
         turn(t3, vec![human(m4, "Tell me a story.")]),
     ];
-    write(&paths, &bundle(&c1, turns));
-    let runtime = {
-        drop(runtime);
-        scratch::prepare(paths)
-    };
+    let c1 = closed(&runtime, turns);
     runtime.open_chat(&c1).unwrap();
     runtime.switch_leaf(&c1, Some(&Spot::owned(t1))).unwrap();
     runtime
@@ -726,18 +718,15 @@ fn the_temporary_chat_is_marked() {
 
 #[test]
 fn the_frontend_view_hides_stale_counts() {
-    let c1 = uuid("c1").to_string();
     let [t1, t2, m1, m2] = ["t1", "t2", "m1", "m2"].map(uuid);
-    let (paths, runtime) = seeded("stale-counts", &config_value());
+    let (_, runtime) = seeded("stale-counts", &config_value());
     let mut message = model(m2, "A reply.");
     message.content_tokens = Some(2);
     message.reply_mut().completion_tokens = 7;
     message.reply_mut().reasoning = Arc::new("Thinking.".into());
     message.reply_mut().reasoning_tokens = 3;
     let turns = vec![turn(t1, vec![human(m1, "Hello.")]), turn(t2, vec![message])];
-    write(&paths, &bundle(&c1, turns));
-    drop(runtime);
-    let runtime = scratch::prepare(paths);
+    let c1 = closed(&runtime, turns);
     runtime.open_chat(&c1).unwrap();
     let tokens = || {
         let tokens = runtime.turn_view(&c1, t2).unwrap().active().unwrap().current_tokens();
@@ -765,45 +754,6 @@ fn the_frontend_view_hides_stale_counts() {
     let chat = runtime.open_chat(&c1).unwrap();
     let Some(kept) = &chat.turns[1].alternates[0].reply else { unreachable!() };
     assert_eq!((kept.completion_tokens, kept.reasoning_tokens), (7, 3));
-}
-
-#[test]
-fn the_chat_list_follows_the_chosen_sort_ties_breaking_on_the_id() {
-    let (paths, runtime) = seeded("chat-list", &config_value());
-    drop(runtime);
-    let chats = [
-        ("a", "Cherry", 1, 50, 100),
-        ("b", "apple", 3, 10, 400),
-        ("c", "banana", 0, 40, 300),
-        ("d", "Apple", 2, 30, 200),
-    ];
-    for (id, name, turns, duration, excerpt) in chats {
-        let mut chat = bundle(&uuid(id).to_string(), Vec::new());
-        chat.meta.name = Some(name.to_owned());
-        (chat.meta.turn_count, chat.meta.duration) = (turns, duration);
-        chat.meta.last_message_excerpt = "x".repeat(excerpt * 100);
-        match id {
-            "a" => chat.meta.time_modified = Some(ts("2026-08-05T10:00:00.000000Z")),
-            "c" => chat.meta.time_created = ts("2026-08-03T10:00:00.000000Z"),
-            _ => {}
-        }
-        write(&paths, &chat);
-    }
-    let runtime = scratch::prepare(paths);
-    let named = |id: String| ["a", "b", "c", "d"].into_iter().find(|name| uuid(name).to_string() == id).unwrap();
-    let listed = || -> Vec<&str> { runtime.list_chats().into_iter().map(|entry| named(entry.meta.id)).collect() };
-    assert_eq!(listed(), ["a", "c", "b", "d"], "by default the latest change first, else the creation");
-    for (by, ascending, order) in [
-        ("time_modified", true, ["b", "d", "c", "a"]),
-        ("display_name", true, ["b", "d", "c", "a"]),
-        ("time_created", false, ["c", "a", "b", "d"]),
-        ("turn_count", false, ["b", "d", "a", "c"]),
-        ("duration", true, ["b", "d", "c", "a"]),
-        ("file_size", false, ["b", "c", "d", "a"]),
-    ] {
-        runtime.update_ui(&map(json!({"chat_sort_by": by, "chat_sort_ascending": ascending}))).unwrap();
-        assert_eq!(listed(), order, "{by}, ascending {ascending}");
-    }
 }
 
 #[test]

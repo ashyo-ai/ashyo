@@ -159,6 +159,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::chat::tests::committed;
     use crate::chat::{Message, Patch, SettingsPatch, Store};
     use crate::config::{Config, Kind, Protocol, ProviderKey};
     use crate::context::{LoreRolls, ParityDeltas, ProviderCounts, RequestType, Transcript};
@@ -260,7 +261,7 @@ mod tests {
         let (store, config, mut chat, id) = replied("record-landing", &["Hello there."]);
         let vocabularies = Vocabularies::new(PathBuf::new());
         let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
-        chat.save(&store).unwrap();
+        committed(&mut chat, &store);
         let continued = snapshot(&chat, &config, RequestType::CompletionContinue);
         chat.keep_snapshot(id, continued);
         let itemize = |chat: &Chat| {
@@ -298,7 +299,7 @@ mod tests {
                 .map(str::to_owned)
                 .to_vec();
         assert_eq!(itemize(&chat), (ItemizationStatus::InMemory, numbered.clone()));
-        chat.save(&store).unwrap();
+        committed(&mut chat, &store);
         assert_eq!(itemize(&chat), (ItemizationStatus::Recorded, numbered));
     }
 }

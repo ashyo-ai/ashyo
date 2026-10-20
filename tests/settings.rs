@@ -734,25 +734,28 @@ fn the_endpoint_label_names_the_host_and_port_the_chat_s_protocol_reaches() {
 fn loading_derives_the_protocol_and_drops_a_provider_naming_none() {
     let mut value = config_value();
     value["connection_presets"][0]["protocol"] = json!("chat_completions");
-    let config = Config::from_value(&value).unwrap();
+    let (_, runtime) = seeded("derive", &value);
+    let closed = |overrides: Value| {
+        let id = runtime.create_chat(None, false);
+        let select = |chat: &mut Chat| {
+            chat.state.select(Kind::Connection, Some("Local".to_owned()));
+            *chat.state.overrides_mut(Kind::Connection).unwrap() = map(overrides);
+        };
+        runtime.with_chat(&id, select).unwrap();
+        runtime.close_chat(&id).unwrap();
+        assert_eq!(runtime.flush(), Vec::<String>::new());
+        id
+    };
 
-    let store = Store::new(scratch::dir("derive").join("chat.db"));
-    let mut chat = Chat::new(None);
-    chat.state.select(Kind::Connection, Some("Local".to_owned()));
-    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
-    Chat::from_bundle(chat.to_bundle()).save(&store).unwrap();
-    let mut loaded = Chat::load(&store, &config).unwrap();
+    let id = closed(json!({}));
+    let loaded = runtime.open_chat(&id).unwrap();
     let expected = map(json!({"protocol": "text_completions"}));
     assert_eq!(*loaded.state.overrides(Kind::Connection).unwrap(), expected);
-    loaded.save(&store).unwrap();
-    let state = store.open().unwrap().state;
+    let state = saved_state(&runtime, &id);
     assert_eq!(*state.overrides(Kind::Connection).unwrap(), expected);
 
-    let store = Store::new(scratch::dir("bogus").join("chat.db"));
-    *chat.state.overrides_mut(Kind::Connection).unwrap() = map(json!({"provider": "nobody", "port": 7000}));
-    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
-    Chat::from_bundle(chat.to_bundle()).save(&store).unwrap();
-    let loaded = Chat::load(&store, &config).unwrap();
+    let id = closed(json!({"provider": "nobody", "port": 7000}));
+    let loaded = runtime.open_chat(&id).unwrap();
     assert_eq!(loaded.state.selection(Kind::Connection), None);
     assert!(loaded.state.overrides(Kind::Connection).unwrap().is_empty());
 }
@@ -1023,13 +1026,17 @@ fn a_settings_patch_saves_the_chat_and_config_it_changed() {
 fn a_failing_settings_patch_changes_nothing() {
     let (paths, runtime) = seeded("patch-fails", &config_value());
     let id = runtime.create_chat(None, false);
-    let before = live_chat(&runtime, &id).to_bundle();
+    let contents = || {
+        let chat = live_chat(&runtime, &id);
+        (chat.meta(), chat.state, chat.turns, chat.draft)
+    };
+    let before = contents();
     let patch = settings_patch!(
         global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()),
         character: Some("Nobody".to_owned()),
     );
     assert!(runtime.update_chat_settings(&id, &patch).is_err());
-    assert_eq!(live_chat(&runtime, &id).to_bundle(), before);
+    assert_eq!(contents(), before);
     assert_eq!(runtime.config(), config());
     assert_eq!(saved_config(&paths), config());
     assert_eq!(runtime.flush(), Vec::<String>::new());
@@ -1378,13 +1385,13 @@ fn a_book_rename_and_delete_reach_every_chat_list_naming_it() {
     runtime.rename_preset(Kind::LoreBook, "World", "Realm").unwrap();
     expected.lore.books = vec!["Realm".to_owned(), "Kingdoms".to_owned()];
     sites.assert_every_site(Kind::LoreBook, &expected);
-    let lazy = Store::new(scratch::listed(runtime, &sites.closed).unwrap().path).open().unwrap();
+    let closed = scratch::listed(runtime, &sites.closed).unwrap().path;
+    let stale = fs::read(&closed).unwrap();
     runtime.delete_preset(Kind::LoreBook, "Kingdoms").unwrap();
     expected.lore.books = vec!["Realm".to_owned()];
     sites.assert_every_site(Kind::LoreBook, &expected);
-    let loaded = Store::new(sites.paths.chats_dir.with_file_name("lazy.db"));
-    Chat::from_bundle(lazy).save(&loaded).unwrap();
-    let normalized = Chat::load(&loaded, &runtime.config()).unwrap().state;
+    fs::write(&closed, stale).unwrap();
+    let normalized = runtime.open_chat(&sites.closed).unwrap().state;
     assert_eq!(normalized.lore.books, ["Realm"], "a load drops a book no longer in the library");
 }
 

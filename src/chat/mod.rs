@@ -8,6 +8,8 @@ mod place;
 mod read;
 mod records;
 mod settings;
+#[cfg(test)]
+pub(crate) mod tests;
 mod timestamp;
 mod turn;
 mod unsaved;

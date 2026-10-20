@@ -814,9 +814,10 @@ fn opening_the_picker_rescans_the_chats_folder() {
     let (kept, gone) = (path(&app, &kept), path(&app, &gone));
     fs::remove_file(&gone).unwrap();
     sql(&kept, "UPDATE chat SET name = 'Renamed'", []);
-    ashyo::chat::Chat::new(Some("Arrived".to_owned()))
-        .save(&ashyo::chat::Store::new(kept.with_file_name("arrived.db")))
-        .unwrap();
+    let elsewhere = runtime_with(None);
+    let arrived = elsewhere.create_chat(Some("Arrived".to_owned()), false);
+    elsewhere.close_chat(&arrived).unwrap();
+    fs::copy(scratch::saved(&elsewhere, &arrived), kept.with_file_name("arrived.db")).unwrap();
     command(&mut app, "/chat");
     let shows = |app: &App, label: &str| match app.boxes.last() {
         Some(Surface::Picker(picker)) => {

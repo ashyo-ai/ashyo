@@ -604,7 +604,9 @@ fn a_failed_write_keeps_the_reply_and_retries() {
     assert!(live_chat(&runtime, &id).unsaved(), "kept to retry");
     scratch::writable(&path, true);
     assert!(read_record(&runtime, &id, message.id).is_some(), "written on the next try");
-    assert_eq!(Store::new(&path).open().unwrap(), live_chat(&runtime, &id).to_bundle());
+    let (saved, chat) = (Store::new(&path).open().unwrap(), live_chat(&runtime, &id));
+    let stands = (chat.meta(), chat.state, chat.turns.to_vec(), chat.draft);
+    assert_eq!((saved.meta, saved.state, saved.turns, saved.draft), stands);
 }
 
 #[test]
@@ -1657,7 +1659,9 @@ fn stream_to_the_end(continued: bool, end: End, during: Option<During>) {
     }
     worker.join().unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert_eq!(Store::new(&path).open().unwrap(), live_chat(&runtime, &id).to_bundle(), "{name}: the end as it stands");
+    let (saved, chat) = (Store::new(&path).open().unwrap(), live_chat(&runtime, &id));
+    let stands = (chat.meta(), chat.state, chat.turns.to_vec(), chat.draft);
+    assert_eq!((saved.meta, saved.state, saved.turns, saved.draft), stands, "{name}: the end as it stands");
 }
 
 #[test]

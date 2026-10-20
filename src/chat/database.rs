@@ -822,18 +822,6 @@ impl Store {
         self.read(read_bundle)
     }
 
-    pub fn save(&self, bundle: &Bundle) -> Result<()> {
-        self.done(create(&self.path, |tx| {
-            insert_chat(tx, &bundle.meta, &bundle.state, &bundle.draft)?;
-            let mut texts = Texts::load(tx)?;
-            for (seq, turn) in (0..).zip(&bundle.turns) {
-                insert_turn(tx, turn, seq)?;
-                write_messages(tx, &mut texts, turn, false)?;
-            }
-            texts.finish(tx)
-        }))
-    }
-
     pub(crate) fn reader(&self, rows: usize) -> Result<(Bundle, Reader)> {
         if !self.path.is_file() {
             return Err(Error::NotAChat { dir: self.path.clone() });

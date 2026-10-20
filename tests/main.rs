@@ -25,7 +25,6 @@ mod transcript;
 
 mod auth;
 mod card;
-mod chat;
 mod chat_model;
 mod config;
 mod context;

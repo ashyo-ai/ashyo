@@ -270,6 +270,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::chat::tests::committed;
     use crate::chat::{Message, Patch, SettingsPatch, Store, Turn};
     use crate::config::Config;
     use crate::context::{LoreRolls, TimedEffect, Transcript};
@@ -302,7 +303,7 @@ mod tests {
         chat.register_turn(Turn::new(Message::human(&chat, &config, "Two.".to_owned())));
         chat.register_turn(Turn::new(Message::model(&chat, &config)));
         let store = Store::new(dir.join("chat.db"));
-        chat.save(&store).unwrap();
+        committed(&mut chat, &store);
         let mut chat = Chat::from_bundle(store.open().unwrap());
         let turn = chat.message_turn(reply).unwrap().id;
         chat.move_turns(&[turn], 0).unwrap();
@@ -320,7 +321,7 @@ mod tests {
         store.commit(&commit).unwrap();
         chat.land_commit(&commit);
         assert_eq!(read(&chat), snapshot.lore.timed, "once the first save landed");
-        chat.save(&store).unwrap();
+        committed(&mut chat, &store);
         assert_eq!(read(&chat), snapshot.lore.timed, "and once the second did");
     }
 }

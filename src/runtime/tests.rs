@@ -97,7 +97,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     );
     let loaded = |runtime: &Runtime| runtime.with_chat(&id, |chat| chat.unloaded.is_none()).unwrap();
     awaited(&events, |event| matches!(event, StreamEvent::Loaded { .. }) && loaded(&runtime));
-    assert_eq!(runtime.with_chat(&id, |chat| chat.to_bundle().turns).unwrap(), whole.turns, "then the rest");
+    assert_eq!(runtime.with_chat(&id, |chat| chat.turns.to_vec()).unwrap(), whole.turns, "then the rest");
     runtime.close_chat(&id).unwrap();
     let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
     let (opening, reader) = rest.expect("more to read");
@@ -118,7 +118,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
         runtime.load_rest(&id, opening, reader).unwrap();
         opened.join().unwrap()
     });
-    assert_eq!(opened.to_bundle().turns, whole.turns, "an open waits for the chat's load to finish");
+    assert_eq!(*opened.turns, whole.turns, "an open waits for the chat's load to finish");
     runtime.close_chat(&id).unwrap();
     runtime.delete_preset(Kind::Persona, "Ghost").unwrap();
     sql(&path, "UPDATE turn SET active = 9 WHERE seq = 0", []);

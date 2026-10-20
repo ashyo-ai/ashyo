@@ -1,20 +1,35 @@
 use std::fs;
 use std::sync::Arc;
 
-use ashyo::chat::{
-    Bundle, Chat, Error, Message, Meta, ModelReply, Role, SWIPE_LIMIT, Selection, State, Store, Timestamp, Timing,
-    TreeViewKind, Turn, parse_state, state_to_string,
-};
-use ashyo::config::{Config, Kind, LoreInsertionStrategy, LoreSettings};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::bundle;
-use crate::json;
-use crate::scratch;
+use super::{
+    Bundle, Chat, Error, Message, Meta, ModelReply, Role, SLOTS, SWIPE_LIMIT, Selection, State, Store, Timestamp,
+    Timing, TreeViewKind, Turn, parse_state, state_to_string,
+};
+use crate::config::{Config, Kind, LoreInsertionStrategy, LoreSettings};
+use crate::support::bundle::{shared, ts};
+use crate::support::json::map;
+use crate::support::scratch;
 
-use bundle::{shared, ts};
-use json::map;
+pub(crate) fn committed(chat: &mut Chat, store: &Store) {
+    let commit = chat.take_commit(store);
+    store.commit(&commit).unwrap();
+    chat.land_commit(&commit);
+}
+
+pub(crate) fn reopened(store: &Store, config: &Config) -> Chat {
+    let (mut chat, reader) = Chat::open(store, config, usize::MAX, |_| false).unwrap();
+    if let Some(mut reader) = reader {
+        while let Some(batch) = reader.next(usize::MAX).unwrap() {
+            chat.merge(batch);
+        }
+        while reader.branches(usize::MAX).unwrap() {}
+        chat.finish_load(reader).unwrap();
+    }
+    chat
+}
 
 fn parsed(text: &str) -> Uuid {
     Uuid::parse_str(text).unwrap()
@@ -132,7 +147,7 @@ fn null_bundle() -> Bundle {
         Message { time_created: at, ..Message::with_participant(Role::Assistant, "Assistant", String::new()) };
     let null_model = Message { time_created: at, ..Message::model(&Chat::new(None), &Config::default()) };
     let mut state = state();
-    for slot in ashyo::chat::SLOTS.iter().filter(|slot| !slot.required) {
+    for slot in SLOTS.iter().filter(|slot| !slot.required) {
         state.select(slot.kind, None);
         state.clear_overrides(slot.kind);
     }
@@ -157,7 +172,7 @@ fn null_bundle() -> Bundle {
 fn round_trip(name: &str, bundle: &Bundle) {
     let store = scratch::store(name);
     let mut chat = Chat::from_bundle(bundle.clone());
-    chat.save(&store).unwrap();
+    committed(&mut chat, &store);
     let saved = store.open().unwrap();
     assert_eq!(saved.turns, bundle.turns);
     let fitted = saved.turns.iter().all(|turn| turn.alternates.capacity() == turn.alternates.len());
@@ -181,15 +196,15 @@ fn a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn() 
     let mut turns: Vec<Turn> = (0..8200).map(|n| said(n, n, format!("Line {}.", n % 8000))).collect();
     turns.insert(8000, said(9000, 7999, "Aside.".to_owned()));
     let bundle = Bundle { state: State { leaf: Some(id(8199)), ..state() }, turns: shared(turns), ..full_bundle() };
-    store.save(&bundle).unwrap();
-    let loaded = Chat::load(&store, &ashyo::config::Config::default()).unwrap();
+    committed(&mut Chat::from_bundle(bundle.clone()), &store);
+    let loaded = reopened(&store, &Config::default());
     assert_eq!(*loaded.turns, bundle.turns, "a full path chunk, the rest, a branch, texts shared in and across chunks");
 }
 
 #[test]
 fn a_token_count_past_the_largest_a_message_holds_reads_as_the_largest() {
     let store = scratch::store("huge-token-counts");
-    store.save(&full_bundle()).unwrap();
+    committed(&mut Chat::from_bundle(full_bundle()), &store);
     let huge = "UPDATE message SET content_tokens = ?1, completion_tokens = ?1, reasoning_tokens = ?1 WHERE generated";
     rusqlite::Connection::open(store.path()).unwrap().execute(huge, [1_i64 << 40]).unwrap();
     let saved = store.open().unwrap();
@@ -247,7 +262,7 @@ fn the_leaf_must_name_a_turn_of_the_chat() {
     let store = scratch::store("stray-leaf");
     let mut bundle = tree_bundle();
     bundle.state.leaf = Some(parsed("a38c453f-749b-4fdd-9b10-1fc566c03e12"));
-    store.save(&bundle).unwrap();
+    committed(&mut Chat::from_bundle(bundle), &store);
     let error = store.open().unwrap_err().to_string();
     assert!(error.contains("the leaf is not valid"), "{error}");
 }
@@ -392,12 +407,12 @@ fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_ea
     let mut chat = Chat::new(None);
     let add = |chat: &mut Chat, seeds: std::ops::Range<usize>| {
         for seed in seeds {
-            let message = Message::human(chat, &ashyo::config::Config::default(), passage(seed));
+            let message = Message::human(chat, &Config::default(), passage(seed));
             chat.register_turn(Turn::new(message));
         }
     };
     add(&mut chat, 0..300);
-    chat.save(&store).unwrap();
+    committed(&mut chat, &store);
     let first: Vec<i64> = query(&store, "SELECT size FROM dictionary");
     assert_eq!(first.len(), 1);
     assert!(first[0] >= 2 * 1024 * 1024, "{first:?}");
@@ -406,7 +421,7 @@ fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_ea
     assert_eq!(query::<i64>(&store, "SELECT count(*) FROM text WHERE dictionary = 1"), [44]);
 
     add(&mut chat, 300..560);
-    chat.save(&store).unwrap();
+    committed(&mut chat, &store);
     let sizes: Vec<i64> = query(&store, "SELECT size FROM dictionary ORDER BY id");
     assert_eq!(sizes.len(), 2);
     assert!(sizes[1] >= 2 * sizes[0], "{sizes:?}");
@@ -422,7 +437,7 @@ fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_ea
         let turn = chat.message_turn(id).unwrap().id;
         chat.change_message(turn, id, |message| message.edit(String::new())).unwrap();
     }
-    chat.save(&store).unwrap();
+    committed(&mut chat, &store);
     let before = fs::metadata(store.path()).unwrap().len();
     store.sweep(&chat.id).unwrap();
     assert_eq!(query::<i64>(&store, "SELECT id FROM dictionary"), [2], "the newest stays though no row uses it");
@@ -436,15 +451,15 @@ fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_co
     let store = scratch::store("shared-names");
     let mut chat = Chat::new(None);
     for (content, reasoning) in [("Why.", "Hmm."), ("Hmm.", "Why."), ("A.", ""), ("B.", "")] {
-        let mut message = Message::model(&chat, &ashyo::config::Config::default());
+        let mut message = Message::model(&chat, &Config::default());
         message.content = Arc::new(content.into());
         let model = message.reply_mut();
         model.reasoning = Arc::new(reasoning.into());
         (model.provider, model.model) = (Some("KoboldCpp".into()), Some("m".into()));
         chat.register_turn(Turn::new(message));
     }
-    chat.save(&store).unwrap();
-    let loaded = Chat::load(&store, &ashyo::config::Config::default()).unwrap();
+    committed(&mut chat, &store);
+    let loaded = reopened(&store, &Config::default());
     let models: Vec<(&Message, &ModelReply)> = (loaded.turns.iter())
         .map(|turn| match turn.active() {
             Some(message @ Message { reply: Some(model), .. }) => (message, &**model),
@@ -472,7 +487,7 @@ fn a_turn_holding_more_messages_than_a_turn_can_is_refused() {
     let said = |_| Message::with_participant(Role::User, "Ada".to_owned(), "Hi.".to_owned());
     let turn = turn(true, Some(0), (0..=SWIPE_LIMIT).map(said).collect());
     let bundle = Bundle { state: State { leaf: Some(turn.id), ..state() }, turns: shared(vec![turn]), ..full_bundle() };
-    store.save(&bundle).unwrap();
+    committed(&mut Chat::from_bundle(bundle), &store);
     let error = store.open().unwrap_err().to_string();
     assert!(error.contains("a turn's message count is not valid"), "{error}");
 }
@@ -482,12 +497,12 @@ fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
     let store = scratch::store("database-loop");
     let mut chat = Chat::new(None);
     for text in ["Hello.", "Again.", "Bye."] {
-        let message = Message::human(&chat, &ashyo::config::Config::default(), text.to_owned());
+        let message = Message::human(&chat, &Config::default(), text.to_owned());
         chat.register_turn(Turn::new(message));
     }
     let first = chat.turns[0].id;
     chat.delete_turns(&[first]).unwrap();
-    chat.save(&store).unwrap();
+    committed(&mut chat, &store);
     let corrupted = |sql: &str| {
         let backup = store.path().with_extension("backup");
         fs::copy(store.path(), &backup).unwrap();

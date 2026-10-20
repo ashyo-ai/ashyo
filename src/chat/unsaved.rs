@@ -209,20 +209,6 @@ impl Chat {
         self.prompt_snapshots.insert(message_id, Arc::new(snapshot));
     }
 
-    pub fn save(&mut self, store: &Store) -> Result<()> {
-        let commit = self.take_commit(store);
-        match store.commit(&commit) {
-            Ok(_) => {
-                self.land_commit(&commit);
-                Ok(())
-            }
-            Err(failure) => {
-                self.restore_commit(commit);
-                Err(failure)
-            }
-        }
-    }
-
     pub(crate) fn take_commit(&mut self, store: &Store) -> Commit {
         let whole = !store.path().exists();
         let saved_before = self.time_saved;
@@ -269,6 +255,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::chat::tests::committed;
     use crate::chat::{Message, Patch, SettingsPatch};
     use crate::config::{Config, ProviderKey};
     use crate::context::{Plan, RequestType};
@@ -309,19 +296,19 @@ mod tests {
         chat.move_turns(&[reply_turn], 0).unwrap();
         let copy = chat.path()[0].alternates[0].id;
         chat.restore_commit(commit);
-        chat.save(&store).unwrap();
+        committed(&mut chat, &store);
         assert!(store.records().unwrap().unwrap().record(copy).unwrap().is_some());
     }
 
     #[test]
     fn a_copy_of_a_copy_made_while_the_first_copys_write_failed_keeps_the_record() {
         let (store, mut chat, _) = replied("record-copy-chain", &["Hello there.", "Go on."]);
-        chat.save(&store).unwrap();
+        committed(&mut chat, &store);
         moved(&mut chat, 2, 1);
         let commit = chat.take_commit(&store);
         let second = moved(&mut chat, 1, 0);
         chat.restore_commit(commit);
-        chat.save(&store).unwrap();
+        committed(&mut chat, &store);
         assert!(store.records().unwrap().unwrap().record(second).unwrap().is_some());
     }
 
@@ -337,7 +324,7 @@ mod tests {
             chat.turns.last().unwrap().id
         };
         let ids: Vec<Uuid> = (0..4).map(|_| said(&mut chat)).collect();
-        chat.save(&store).unwrap();
+        committed(&mut chat, &store);
         chat.toggle_turn(ids[3]).unwrap();
         chat.toggle_turn(ids[1]).unwrap();
         let new = said(&mut chat);
@@ -350,7 +337,13 @@ mod tests {
         assert_eq!(Arc::as_ptr(&chat.turns), list, "a change while the write is under way copies no turn list");
         store.commit(&taken).unwrap();
         chat.land_commit(&taken);
-        chat.save(&store).unwrap();
-        assert_eq!(store.open().unwrap(), chat.to_bundle(), "the file reopens as the chat stands");
+        committed(&mut chat, &store);
+        let reopened = store.open().unwrap();
+        let stands = (chat.meta(), chat.state, chat.turns.to_vec(), chat.draft);
+        assert_eq!(
+            (reopened.meta, reopened.state, reopened.turns, reopened.draft),
+            stands,
+            "the file reopens as the chat stands"
+        );
     }
 }

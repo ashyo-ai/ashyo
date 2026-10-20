@@ -110,7 +110,9 @@ mod tests {
             assert!(runtime.flush().is_empty(), "{what}");
             let chat = runtime.with_chat(&chat_id, |chat| chat.clone()).unwrap();
             assert!(!chat.unsaved(), "{what}");
-            assert_eq!(saved(&runtime, &chat_id), chat.to_bundle(), "{what}");
+            let saved = saved(&runtime, &chat_id);
+            let stands = (chat.meta(), chat.state, chat.turns.to_vec(), chat.draft);
+            assert_eq!((saved.meta, saved.state, saved.turns, saved.draft), stands, "{what}");
         };
         add_turn(&runtime, &chat_id, "a", &["a1"], None);
         check("a new turn");
@@ -172,8 +174,10 @@ mod tests {
         let leaf = runtime.with_chat(&chat_id, |chat| chat.leaf().unwrap()).unwrap();
         let fork = runtime.fork_chat(&chat_id, &crate::chat::Spot::owned(leaf)).unwrap();
         runtime.flush();
-        let forked = runtime.with_chat(&fork, |chat| chat.to_bundle()).unwrap();
-        assert_eq!(saved(&runtime, &fork), forked, "a fork");
+        let forked = runtime.with_chat(&fork, |chat| chat.clone()).unwrap();
+        let saved = saved(&runtime, &fork);
+        let stands = (forked.meta(), forked.state, forked.turns.to_vec(), forked.draft);
+        assert_eq!((saved.meta, saved.state, saved.turns, saved.draft), stands, "a fork");
     }
 
     fn run_tasks(runtime: &Runtime) {

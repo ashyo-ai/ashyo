@@ -6,7 +6,8 @@ use ashyo::chat::{
     Unsaved,
 };
 use ashyo::config::{Config, Kind};
-use serde_json::json;
+use ashyo::runtime::Runtime;
+use serde_json::{Value, json};
 
 use crate::bundle;
 use crate::json;
@@ -36,6 +37,10 @@ fn chat(turns: Vec<Turn>) -> Chat {
     chat.state.leaf = turns.last().map(|turn| turn.id);
     chat.turns = Arc::new(shared(chain(turns)));
     chat
+}
+
+fn contents(chat: &Chat) -> (Meta, State, Vec<Arc<Turn>>, String) {
+    (chat.meta(), chat.state.clone(), chat.turns.to_vec(), chat.draft.clone())
 }
 
 fn chat_of(ids: &[&str]) -> Chat {
@@ -492,9 +497,9 @@ fn a_label_is_trimmed_and_replaces_the_one_before() {
     assert!(chat.time_modified.is_some());
     chat.unsaved = Unsaved::default();
     chat.time_saved = chat.time_modified;
-    let saved = chat.to_bundle();
+    let saved = contents(&chat);
     chat.label_turn(&Spot::owned(id("y")), "  checkpoint \t").unwrap();
-    assert_eq!(chat.to_bundle(), saved, "its own label changes nothing");
+    assert_eq!(contents(&chat), saved, "its own label changes nothing");
     assert!(!chat.unsaved(), "nothing to save");
     chat.label_turn(&Spot::owned(id("y")), "the fork").unwrap();
     assert_eq!(chat.find_turn(id("y")).unwrap().label.as_deref(), Some("the fork"));
@@ -535,7 +540,7 @@ fn a_fork_copies_the_path_down_to_the_turn() {
     chat.label_turn(&Spot::owned(id("b")), "before the fork").unwrap();
     chat.label_turn(&Spot::owned(id("y")), "elsewhere").unwrap();
     chat.append_message(id("x"), user("x2")).unwrap();
-    let original = chat.to_bundle();
+    let original = contents(&chat);
 
     let fork = chat.fork(&Spot::owned(id("x"))).unwrap();
     assert_ne!(fork.id, chat.id);
@@ -549,7 +554,7 @@ fn a_fork_copies_the_path_down_to_the_turn() {
     assert_eq!(fork.find_turn(id("b")).unwrap().label.as_deref(), Some("before the fork"));
     assert_eq!(alternate_ids(fork.find_turn(id("x")).unwrap()), ["x-m", "x2"]);
     assert_eq!(fork.state, ashyo::chat::State { leaf: Some(id("x")), ..chat.state.clone() });
-    assert_eq!(chat.to_bundle(), original, "the original is left as it was");
+    assert_eq!(contents(&chat), original, "the original is left as it was");
     assert!(matches!(chat.fork(&Spot::owned(id("zz"))), Err(Error::TurnNotFound)));
     chat.delete_turns(&[id("a")]).unwrap();
     let fork = chat.fork(&Spot { turn: id("c"), via: chat.leaf() }).unwrap();
@@ -596,14 +601,13 @@ fn transcript() -> Vec<Turn> {
 }
 
 #[test]
-fn to_bundle_derives_the_metadata() {
+fn a_chat_s_metadata_is_derived_from_its_turns_and_selections() {
     let mut chat = chat(transcript());
     chat.name = Some("Tea".to_owned());
     chat.time_saved = Some(ts("2026-08-02T10:05:00.000000Z"));
     chat.state.select(Kind::Persona, Some("Ada".to_owned()));
-    let bundle = chat.to_bundle();
     assert_eq!(
-        bundle.meta,
+        chat.meta(),
         Meta {
             id: chat.id.clone(),
             name: Some("Tea".to_owned()),
@@ -619,8 +623,6 @@ fn to_bundle_derives_the_metadata() {
             characters: vec!["Aria".to_owned(), "Assistant".to_owned(), "Narrator".to_owned(),],
         }
     );
-    assert_eq!(bundle.state, chat.state);
-    assert_eq!(bundle.turns, *chat.turns);
 }
 
 fn bundle() -> Bundle {
@@ -630,22 +632,23 @@ fn bundle() -> Bundle {
     chat.time_modified = Some(ts("2026-08-02T10:04:00.000000Z"));
     chat.time_saved = Some(ts("2026-08-02T10:05:00.000000Z"));
     chat.name = Some("Tea".to_owned());
-    chat.to_bundle()
+    Bundle { meta: chat.meta(), state: chat.state, turns: chat.turns.to_vec(), draft: chat.draft }
 }
 
 #[test]
-fn a_bundle_round_trips_ignoring_derived_metadata_and_selecting_defaults_for_absent_prompt_items() {
+fn a_bundle_reads_into_a_chat_ignoring_derived_metadata_and_selecting_defaults_for_absent_prompt_items() {
     let bundle = bundle();
     let chat = Chat::from_bundle(bundle.clone());
     assert_eq!((chat.id.as_str(), chat.name.as_deref()), ("c", Some("Tea")));
     assert_eq!((chat.time_modified, chat.time_saved), (bundle.meta.time_modified, bundle.meta.time_saved));
-    assert_eq!(chat.to_bundle(), bundle);
+    let stored = (bundle.meta.clone(), bundle.state.clone(), bundle.turns.clone(), bundle.draft.clone());
+    assert_eq!(contents(&chat), stored);
     assert_ne!(Chat::from_bundle(bundle.clone()).revision(), chat.revision(), "equal content, its own revision");
     let mut stale = bundle.clone();
     stale.meta.duration = 99;
     stale.meta.personas.clear();
     stale.meta.last_message_excerpt = "stale".to_owned();
-    assert_eq!(Chat::from_bundle(stale).to_bundle(), bundle);
+    assert_eq!(contents(&Chat::from_bundle(stale)), stored);
     let mut unselected = bundle;
     for kind in [Kind::SystemPrompt, Kind::ContextTemplate, Kind::InstructTemplate] {
         unselected.state.select(kind, None);
@@ -678,8 +681,8 @@ fn uuid_shape(id: impl std::fmt::Display) -> bool {
         && b"89ab".contains(&bytes[19])
 }
 
-fn full_config() -> Config {
-    Config::from_value(&json!({
+fn full_config() -> Value {
+    json!({
         "connection_presets": [
             {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions"}
         ],
@@ -692,15 +695,11 @@ fn full_config() -> Config {
         "instruct_templates": [{"name": "Plain"}],
         "personas": [{"name": "Ada", "description": "Me."}],
         "characters": [{"name": "Aria", "description": "Her."}]
-    }))
-    .unwrap()
+    })
 }
 
-fn full_bundle(turns: Vec<Turn>) -> Bundle {
-    let mut bundle = bundle();
-    bundle.state.leaf = turns.last().map(|turn| turn.id);
-    bundle.turns = shared(chain(turns));
-    let state = &mut bundle.state;
+fn full_state() -> State {
+    let mut state = State::default();
     state.select(Kind::Connection, Some("Local".to_owned()));
     *state.overrides_mut(Kind::Connection).unwrap() = map(json!({"port": 5002}));
     state.select(Kind::ChatCompletions, Some("Creative".to_owned()));
@@ -715,14 +714,7 @@ fn full_bundle(turns: Vec<Turn>) -> Bundle {
     *state.overrides_mut(Kind::Persona).unwrap() = map(json!({"description": "Tired."}));
     state.select(Kind::Character, Some("Aria".to_owned()));
     *state.overrides_mut(Kind::Character).unwrap() = map(json!({"scenario": "Tea."}));
-    bundle
-}
-
-fn saved(name: &str, bundle: &Bundle) -> Store {
-    let store = scratch::store(name);
-    let bundle = Bundle { meta: Meta { id: bundle::uuid("c").to_string(), ..bundle.meta.clone() }, ..bundle.clone() };
-    Chat::from_bundle(bundle).save(&store).unwrap();
-    store
+    state
 }
 
 fn loaded_turns() -> Vec<Turn> {
@@ -733,20 +725,40 @@ fn loaded_turns() -> Vec<Turn> {
     )]
 }
 
+type Remove = fn(&mut Value);
+
+fn reopened_without(name: &str, remove: Remove) -> (Runtime, String, State, Vec<Arc<Turn>>) {
+    let mut config = full_config();
+    let (paths, runtime) = scratch::seeded(name, &config);
+    let id = runtime.create_chat(None, false);
+    let written = |chat: &mut Chat| {
+        chat.state = full_state();
+        for turn in loaded_turns() {
+            chat.register_turn(turn);
+        }
+        (chat.state.clone(), chat.turns.to_vec())
+    };
+    let (state, turns) = runtime.with_chat(&id, written).unwrap();
+    runtime.close_chat(&id).unwrap();
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    drop(runtime);
+    remove(&mut config);
+    scratch::write_json(&paths.config_file, &config);
+    (scratch::prepare(paths), id, state, turns)
+}
+
 #[test]
 fn loading_resets_only_the_selections_whose_items_are_absent() {
-    type Remove = fn(&mut Config);
     let cases: [(&str, Remove); 5] = [
-        ("connection", |c| c.connection_presets.clear()),
-        ("chat_completions", |c| c.sampler_presets.chat_completions.clear()),
-        ("persona", |c| c.personas.retain(|i| i.name != "Ada")),
+        ("connection", |c| c["connection_presets"] = json!([])),
+        ("chat_completions", |c| c["sampler_presets"]["chat_completions"] = json!([])),
+        ("persona", |c| c["personas"] = json!([])),
         ("none", |_| {}),
-        ("all", |c| *c = Config::default()),
+        ("all", |c| *c = json!({})),
     ];
-    let bundle = full_bundle(loaded_turns());
-    let full = Chat::load(&saved("only-full", &bundle), &full_config()).unwrap();
-    assert_eq!((&full.state, &*full.turns), (&bundle.state, &bundle.turns), "every item present loads as written");
-    let full = full.state;
+    let (runtime, id, full, turns) = reopened_without("only-full", |_| {});
+    let loaded = runtime.open_chat(&id).unwrap();
+    assert_eq!((&loaded.state, &*loaded.turns), (&full, &turns), "every item present loads as written");
     let reset = |expected: &mut State, kind: &str| {
         let (kind, preset) = match kind {
             "connection" => (Kind::Connection, None),
@@ -765,10 +777,8 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         }
     };
     for (kind, remove) in cases {
-        let store = saved(&format!("only-{kind}"), &full_bundle(loaded_turns()));
-        let mut config = full_config();
-        remove(&mut config);
-        let mut chat = Chat::load(&store, &config).unwrap();
+        let (runtime, id, _, _) = reopened_without(&format!("only-{kind}"), remove);
+        let chat = runtime.open_chat(&id).unwrap();
         let mut expected = full.clone();
         match kind {
             "all" => SLOTS.iter().for_each(|slot| reset(&mut expected, slot.key)),
@@ -776,16 +786,15 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         }
         assert_eq!(chat.state, expected, "{kind}");
         assert_eq!(*chat.state.overrides(Kind::Connection).unwrap(), map(json!({"port": 5002})), "{kind}: kept");
-        assert_eq!(*chat.turns, bundle.turns, "{kind}");
+        assert_eq!(*chat.turns, turns, "{kind}");
         assert_eq!(chat.unsaved(), kind != "none", "{kind}: a normalized state is left to write");
-        chat.save(&store).unwrap();
-        let written = store.open().unwrap();
-        assert_eq!((written.state, written.turns), (expected, bundle.turns.clone()), "{kind}");
+        let written = Store::new(scratch::saved(&runtime, &id)).open().unwrap();
+        assert_eq!((written.state, written.turns), (expected, turns.clone()), "{kind}");
     }
 }
 
 #[test]
-fn loading_a_directory_without_a_chat_fails() {
+fn opening_a_directory_without_a_chat_fails() {
     let dir = scratch::dir("missing");
-    assert!(matches!(Chat::load(&Store::new(dir), &Config::default()), Err(Error::NotAChat { .. })));
+    assert!(matches!(Store::new(dir).open(), Err(Error::NotAChat { .. })));
 }
