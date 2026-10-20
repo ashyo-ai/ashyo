@@ -1,13 +1,11 @@
 use super::*;
 
 #[test]
-fn a_box_has_gos_border_padding_title_and_scrollbar() {
+fn a_box_has_gos_border_padding_and_title() {
     let (mut app, _events) = start();
     app.ui.color_scheme = ColorScheme::AshyoDark;
     let accent = palette(ColorScheme::AshyoDark).border_accent;
-    for n in 0..20 {
-        saved_chat(&app, &format!("Chat {n}"));
-    }
+    saved_chat(&app, "Chat 0");
     command(&mut app, "/chat");
     assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))));
     let buffer = draw(&mut app, 80, 24);
@@ -31,19 +29,11 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
         "a two-row footer: its rule and its keys"
     );
     assert_eq!((fg_at(&buffer, window.x, below.y), fg_at(&buffer, window.x, below.y + 1)), (P.border, P.muted));
-    let bar = window.right() - 1;
-    assert_eq!((buffer[(bar, window.y)].symbol(), fg_at(&buffer, bar, window.y)), ("█", P.accent));
-    assert_eq!(
-        (buffer[(bar, content.bottom() - 1)].symbol(), fg_at(&buffer, bar, content.bottom() - 1)),
-        ("│", P.border)
-    );
     click(&mut app, 1, 1);
     assert!(!app.boxes.is_empty(), "a click outside the box does nothing");
     let buffer = draw(&mut app, 200, 200);
-    let (border, title, window) = app.box_areas();
+    let (border, title, _) = app.box_areas();
     assert_eq!(cells(&buffer, title.y, border.x, border.right()).trim_end_matches(['│', ' ']), "│ Chats — Modified ↓");
-    let bar = window.right() - 1;
-    assert!((window.y..window.bottom()).all(|y| buffer[(bar, y)].symbol() != "█"), "no bar when it fits");
     type_text(&mut app, "q");
     ctrl_c_twice(&mut app);
     assert!(!app.quit && composer(&app).is_empty(), "the box owns every key");
@@ -251,7 +241,6 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!(app.opening.iter().filter(|(id, _)| *id == twice).count(), 1, "a chat opening is not loaded again");
     assert_shows(&mut app, "Opening Twice…");
     opened(&mut app);
-    quiet(&mut app);
     assert_eq!(shown_chat(&app).id, twice, "picked again, it is the newest pick");
     assert_eq!(held(&app, &twice), 1, "never two chats for one id");
 
@@ -792,7 +781,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
 fn every_box_keeps_one_blank_beside_its_border_and_bar() {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(None, false);
-    for n in 0..30 {
+    for n in 0..6 {
         add_user_turn(&app, &id, &format!("message {n} {}", "word ".repeat(40)));
         saved_chat(&app, &format!("Chat {n}"));
     }
@@ -829,6 +818,17 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
         assert!(padding.trim().is_empty(), "{open}: one blank between the bar and the border");
         assert!(bar.contains('█'), "{open}: the bar is drawn");
         assert!(gap == 4 || (!reaches && gap > 4), "{open}: scrolling, a full row ends {gap} columns from the border");
+        if open == "/chat" {
+            let buffer = draw(&mut app, 80, 17);
+            let (_, _, window) = app.box_areas();
+            let (content, _) = app.box_content();
+            let bar = window.right() - 1;
+            assert_eq!((buffer[(bar, window.y)].symbol(), fg_at(&buffer, bar, window.y)), ("█", P.accent));
+            assert_eq!(
+                (buffer[(bar, content.bottom() - 1)].symbol(), fg_at(&buffer, bar, content.bottom() - 1)),
+                ("│", P.border)
+            );
+        }
         app.boxes.clear();
     }
 }

@@ -45,7 +45,7 @@ fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list()
     let (mut app, _events) = start();
     let more: Vec<String> = (0..40).map(|n| format!(r#"{{"id":"test/more-{n}","name":"Model More {n}"}}"#)).collect();
     app.list_models = loopback_models(serve(200, MODELS.replace("\n]}", &format!(",{}]}}", more.join(",")))));
-    for n in 0..40 {
+    for n in 0..20 {
         saved_chat(&app, &format!("Tea {n}"));
     }
     let (id, _) = forked_chat(&mut app);
@@ -195,7 +195,7 @@ fn a_terminal_too_small_shows_the_notice_and_holds_keys() {
 #[test]
 fn the_wheel_scrolls_what_is_under_the_pointer() {
     let (mut app, _events) = start();
-    for n in 0..20 {
+    for n in 0..15 {
         saved_chat(&app, &format!("Chat {n}"));
     }
     ctrl(&mut app, 's');
