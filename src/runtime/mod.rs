@@ -20,7 +20,7 @@ mod writer;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
@@ -220,6 +220,7 @@ pub struct Runtime {
     state: Arc<State>,
     auth: Arc<auth::Store>,
     agent: ureq::Agent,
+    connects: Arc<AtomicU64>,
     vocabularies: Arc<Vocabularies>,
     _folder_locks: Arc<[File]>,
     first_run: bool,
@@ -308,6 +309,7 @@ impl Runtime {
         let config = Config::load(&paths.config_file)?;
         let auth = Arc::new(auth::Store::new(paths.credentials_file.clone()));
         let catalog = catalog::scan(&paths.chats_dir, |_| None)?;
+        let connects = Arc::new(AtomicU64::new(0));
         info!(
             "Prepared the runtime: config {}, chats {} ({} cataloged), tokenizers {}",
             paths.config_file.display(),
@@ -352,7 +354,8 @@ impl Runtime {
                 writer: Mutex::new(()),
             }),
             auth,
-            agent: crate::transport::agent(),
+            agent: crate::transport::agent(&connects),
+            connects,
             vocabularies,
             _folder_locks: folder_locks,
             first_run,

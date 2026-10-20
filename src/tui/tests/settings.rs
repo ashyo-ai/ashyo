@@ -901,7 +901,7 @@ fn the_verdict_waits_out_a_probe_and_yields_only_to_a_settled_change() {
     let report =
         |label: &str, status| EndpointReport { label: label.to_owned(), status, cause_message: None, probes: 0 };
     let observe = |app: &mut App, endpoints: Vec<EndpointReport>| {
-        settings(app).observe(TransportStatus { endpoints });
+        settings(app).observe(TransportStatus { endpoints, connects: 0 });
         settings(app).verdict.is_some()
     };
     let own = |status| vec![report(&label, status)];

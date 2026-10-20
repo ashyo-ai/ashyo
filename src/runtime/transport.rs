@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufReader};
 use std::panic;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{PoisonError, Weak};
 use std::thread::{self, JoinHandle};
@@ -170,7 +171,7 @@ impl Runtime {
         let shared = self.lock();
         let mut endpoints: Vec<_> = shared.endpoints.entries.values().map(|entry| entry.endpoint.report()).collect();
         endpoints.sort_by(|a, b| a.label.cmp(&b.label));
-        TransportStatus { endpoints }
+        TransportStatus { endpoints, connects: self.connects.load(Ordering::SeqCst) }
     }
 
     pub fn http_get(

@@ -1,5 +1,7 @@
 use std::cell::RefCell;
 use std::io::{self, Read};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use log::{debug, trace};
@@ -47,6 +49,18 @@ fn cancellation() -> Option<Stop> {
 
 fn cancelled_error() -> ureq::Error {
     ureq::Error::Io(io::Error::new(io::ErrorKind::ConnectionAborted, "the request was cancelled"))
+}
+
+#[derive(Debug)]
+struct Connecting(Arc<AtomicU64>);
+
+impl<In: Transport> Connector<In> for Connecting {
+    type Out = In;
+
+    fn connect(&self, _: &ConnectionDetails, chained: Option<In>) -> Result<Option<In>, ureq::Error> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(chained)
+    }
 }
 
 #[derive(Debug)]
@@ -121,7 +135,7 @@ impl<T: Transport> Transport for BoundedReads<T> {
     }
 }
 
-pub(crate) fn agent() -> Agent {
+pub(crate) fn agent(connects: &Arc<AtomicU64>) -> Agent {
     let config = Agent::config_builder()
         .http_status_as_error(false)
         .timeout_connect(Some(GATED_CONNECT_TIMEOUT))
@@ -129,6 +143,7 @@ pub(crate) fn agent() -> Agent {
         .build();
     let connector =
         ().chain(ConnectProxyConnector::default())
+            .chain(Connecting(Arc::clone(connects)))
             .chain(TcpConnector::default())
             .chain(ReadBound)
             .chain(RustlsConnector::default());

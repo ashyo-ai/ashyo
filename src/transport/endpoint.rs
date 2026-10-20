@@ -60,6 +60,7 @@ pub struct EndpointReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransportStatus {
     pub endpoints: Vec<EndpointReport>,
+    pub connects: u64,
 }
 
 pub(crate) enum GateStep {
