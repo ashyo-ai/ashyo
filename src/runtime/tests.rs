@@ -94,7 +94,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     runtime.close_chat(&id).unwrap();
     let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
     let (opening, reader) = rest.expect("more to read");
-    let exported = runtime.export_transcript(&id, "Tea", Format::PlainText, &path.with_extension("txt"));
+    let exported = runtime.export_transcript(&id, "Tea", Format::Markdown, &path.with_extension("md"));
     assert!(matches!(exported, Err(Error::Chat(chat::Error::StillLoading))), "no export until it is in: {exported:?}");
     let message = runtime.with_chat(&id, |chat| chat.turns[0].alternates[0].id).unwrap();
     let itemized = runtime.read_message_itemization(&id, message).map(|_| ());
@@ -155,8 +155,8 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     let refused = |result: super::Result<()>| matches!(result, Err(Error::Chat(chat::Error::StillLoading)));
     assert!(refused(runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(root)))), "no branch switch");
     assert!(refused(runtime.read_message_itemization(&id, uuid::Uuid::nil()).map(drop)), "no Itemization");
-    let text = path.with_extension("txt");
-    assert!(runtime.export_transcript(&id, "Tea", Format::PlainText, &text).is_ok(), "an export");
+    let markdown = path.with_extension("md");
+    assert!(runtime.export_transcript(&id, "Tea", Format::Markdown, &markdown).is_ok(), "an export");
     said("During.");
     assert!(runtime.flush().is_empty());
     sql(&path, "INSERT INTO record (data) VALUES ('{}')", []);

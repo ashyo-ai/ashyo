@@ -285,7 +285,7 @@ fn a_chat_exports_from_the_picker_in_the_format_chosen() {
     app.runtime.flush();
     ctrl(&mut app, 's');
     run_act(&mut app, EXPORT);
-    let formats = named(&["Plain text", "Markdown", "ShareGPT", "SillyTavern JSONL"]);
+    let formats = named(&["Markdown", "ShareGPT", "SillyTavern JSONL"]);
     assert_eq!(asked(&app), (Some(EXPORT_AS.to_owned()), None, formats));
     backs_to_menu(&mut app, EXPORT);
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);

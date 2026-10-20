@@ -12,8 +12,6 @@ use crate::prompt::apply_context_formatting;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, VariantArray)]
 pub enum Format {
-    #[strum(serialize = "Plain text")]
-    PlainText,
     Markdown,
     #[strum(serialize = "ShareGPT")]
     ShareGpt,
@@ -24,7 +22,6 @@ pub enum Format {
 impl Format {
     pub fn extensions(self) -> &'static [&'static str] {
         match self {
-            Format::PlainText => &["txt"],
             Format::Markdown => &["md"],
             Format::ShareGpt => &["json"],
             Format::SillyTavern => &["jsonl"],
@@ -131,32 +128,21 @@ fn entries(chat: &Chat, format: Format) -> Vec<Entry> {
         .collect()
 }
 
-fn spoken(entries: &[Entry]) -> impl Iterator<Item = &Said> {
-    entries.iter().map(Entry::shown).filter(|said| !said.content.is_empty())
-}
-
-fn plain(name: &str, content: &str) -> String {
-    format!("{name}: {}", content.replace("\r\n", "\n"))
-}
-
-fn plain_text(entries: &[Entry]) -> String {
-    spoken(entries).map(|said| plain(said.name(), &said.content) + "\n\n").collect()
-}
-
 pub fn plain_messages<'a>(messages: impl IntoIterator<Item = &'a Message>) -> String {
     let spoken = messages.into_iter().filter(|message| !message.content.is_empty());
-    spoken.map(|message| plain(&message.participant, message.content.as_str())).collect::<Vec<_>>().join("\n\n")
+    let content = |message: &Message| message.content.as_str().replace("\r\n", "\n");
+    spoken.map(|message| format!("{}: {}", message.participant, content(message))).collect::<Vec<_>>().join("\n\n")
 }
 
 fn markdown(title: &str, entries: &[Entry]) -> String {
-    let messages = spoken(entries).map(|said| format!("\n### {}\n\n{}\n", said.name(), said.content));
+    let spoken = entries.iter().map(Entry::shown).filter(|said| !said.content.is_empty());
+    let messages = spoken.map(|said| format!("\n### {}\n\n{}\n", said.name(), said.content));
     format!("# {title}\n") + &messages.collect::<String>()
 }
 
 pub fn export(chat: &Chat, title: &str, format: Format) -> String {
     let entries = entries(chat, format);
     match format {
-        Format::PlainText => plain_text(&entries),
         Format::Markdown => markdown(title, &entries),
         Format::ShareGpt => sharegpt::write(&entries),
         Format::SillyTavern => sillytavern::write(&entries),

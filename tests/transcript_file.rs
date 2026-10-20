@@ -96,14 +96,10 @@ fn every_format_writes_the_enabled_messages_on_the_open_path_with_the_parts_it_c
     let chat = sample();
     let export = |format| transcript::export(&chat, "Tea party", format);
     assert_eq!(
-        export(Format::PlainText),
-        "User: Hello there.\n\nAssistant: Hello again.\n\nSystem: The storm breaks.\n\nAssistant: Goodbye.\n\n",
-        "enabled messages, shown alternates, never the branch off the path"
-    );
-    assert_eq!(
         export(Format::Markdown),
         "# Tea party\n\n### User\n\nHello there.\n\n### Assistant\n\nHello again.\n\n### System\n\n\
-         The storm breaks.\n\n### Assistant\n\nGoodbye.\n"
+         The storm breaks.\n\n### Assistant\n\nGoodbye.\n",
+        "enabled messages, shown alternates, never the branch off the path"
     );
     let entry = |from: &str, value: &str| json!({"from": from, "value": value});
     let conversation = [

@@ -146,8 +146,8 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
     let refused = format!("chat {} has format version 3, not the 4 this app reads", path.display());
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     assert!(matches!(&opened, Err(error) if error.to_string() == refused), "{opened:?}");
-    let export = paths.data_dir().join("Tea.txt");
-    let exported = runtime.export_transcript(&id, "Tea", Format::PlainText, &export);
+    let export = paths.data_dir().join("Tea.md");
+    let exported = runtime.export_transcript(&id, "Tea", Format::Markdown, &export);
     assert!(matches!(&exported, Err(error) if error.to_string() == refused), "{exported:?}");
     assert!(!export.exists());
     let renamed = runtime.rename_chat(&id, "Coffee");
