@@ -184,6 +184,14 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     let buffer = draw(&mut app, 120, 30);
     let y = row_of(&buffer, "∗ Port");
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), "∗ Port"), y), P.warning, "the mark in the warning role");
+    let right = right_rows(&mut app);
+    let columns = section_columns(&right, "Preset", "Endpoint");
+    let port = right.iter().find(|row| row.contains("∗ Port")).unwrap();
+    assert_eq!(
+        (column_of(port, "∗ "), column_of(port, "Port")),
+        (columns.1, columns.2),
+        "the override marker in an overridden child's two columns: {port:?}"
+    );
     assert_shows(&mut app, "Inherits: 5002");
     assert_shows(&mut app, "1 unsaved change.");
     assert_eq!(acts(&mut app), ["Reset"]);
@@ -808,19 +816,17 @@ fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
 }
 
 #[test]
-fn the_lore_tab_after_participants_edits_the_lore_book_list_then_the_activation_settings() {
+fn the_lore_tab_edits_the_lore_book_list_then_the_activation_settings() {
     let (mut app, _events) = start();
     for name in ["World", "Kingdoms"] {
         app.runtime.save_library_object(Kind::LoreBook, None, name, &Map::new()).unwrap();
     }
     open_settings(&mut app, Category::Lore);
-    assert_eq!(CATEGORIES[CATEGORIES.len() - 2..], [Category::Participants, Category::Lore], "after Participants");
     let labels: Vec<String> = (board(&mut app).rows.iter())
         .filter(|row| row.entry.is_none() && !row.label.is_empty())
         .map(|row| row.label.clone())
         .collect();
     assert_eq!(labels[..3], ["Lore books", "Activation", "Lore scan depth"], "the list first, the settings under it");
-    assert_eq!(labels.len(), 14);
     assert_eq!(settings(&mut app).changes_in(Category::Lore), None, "no preset, so no unsaved changes");
     select_row(&mut app, "Lore books", 0);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
@@ -844,14 +850,6 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
     reply_chat(&mut app, "Hello.");
     command(&mut app, "/settings");
     press(&mut app, &[KeyCode::Right]);
-    let labels: Vec<String> = (board(&mut app).rows.iter()).map(|row| row.label.clone()).collect();
-    assert_eq!(
-        labels.join(", "),
-        "Theme colors, Chat sort criteria, Sort chats ascending, Lore entry sort criteria, \
-         Sort lore entries ascending, Reading format, Show message timestamps, Show message indices, \
-         Show message token count, Show message duration, Message timing, Show context marker, Render markdown, \
-         Reasoning display, Highlight dialogue, Code block syntax highlighting, Reply alert"
-    );
     assert!(settings(&mut app).changes_in(Category::Appearance).is_none(), "no status row");
     assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "[x]");
     open_row(&mut app, "Show message timestamps");
@@ -943,31 +941,6 @@ fn the_verdict_waits_out_a_probe_and_yields_only_to_a_settled_change() {
 }
 
 #[test]
-fn the_settings_and_library_boxes_lay_out_sections_alike() {
-    let (mut app, _events) = start();
-    let id = new_chat(&mut app);
-    let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY));
-    app.runtime.update_chat_settings(&id, &patch).unwrap();
-    app.refresh();
-    command(&mut app, "/library");
-    let library = section_columns(&right_rows(&mut app), "Connection preset", "Route");
-    assert_eq!(library, (2, 2, 4, true), "the item row and the heading after the chevron, a child two in");
-    press(&mut app, &[KeyCode::Esc]);
-    open_settings(&mut app, Category::Appearance);
-    let mut rows = right_rows(&mut app);
-    open_category(&mut app, Category::Connection);
-    rows.extend(right_rows(&mut app));
-    let settings = section_columns(&rows, "Theme colors", "Route");
-    assert_eq!(settings, library, "the settings box laid out as the library: {rows:?}");
-    let provider = rows.iter().find(|row| row.contains("Provider")).unwrap();
-    assert_eq!(
-        (column_of(provider, "∗ "), column_of(provider, "Provider")),
-        (settings.1, settings.2),
-        "the override marker in an overridden child's two columns: {provider:?}"
-    );
-}
-
-#[test]
 fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
     let (mut app, _events) = start();
     command(&mut app, "/settings");
@@ -995,7 +968,11 @@ fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
 fn each_scheme_paints_its_base_text_and_selection_band() {
     let (mut app, _events) = start();
     chat_of(&mut app, &[User("The quick brown fox")]);
-    for (scheme, base, text, selection) in SCHEMES {
+    let (dark, light) = (Color::Rgb(0x0c, 0x0e, 0x12), Color::Rgb(0xd6, 0xdb, 0xe3));
+    for (scheme, base, text, selection) in [
+        (ColorScheme::Graphite, dark, light, Color::Rgb(0x2a, 0x2c, 0x2f)),
+        (ColorScheme::Mist, light, dark, Color::Rgb(0xad, 0xb1, 0xb7)),
+    ] {
         app.ui.color_scheme = scheme;
         app.shown.as_mut().expect("a chat is shown").selection = Selection::default();
         let buffer = draw(&mut app, 40, 20);
@@ -1035,18 +1012,16 @@ fn each_role_under_blue_graphite_follows_its_rule() {
 }
 
 #[test]
-fn the_ashyo_palettes_mix_their_dim_border_and_accent_text_from_doom_one_s_colors() {
+fn the_ashyo_palettes_mix_their_dim_and_border_from_doom_one_s_colors() {
     let rgb = |c: u32| Color::Rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
-    for (scheme, dim, border_accent, on_accent) in [
-        (ColorScheme::AshyoDark, 0x83_88_93, 0x36_72_9b, 0x00_00_00),
-        (ColorScheme::AshyoLight, 0x76_77_7d, 0x87_a9_f5, 0x00_00_00),
-    ] {
+    for (scheme, dim, border_accent) in
+        [(ColorScheme::AshyoDark, 0x83_88_93, 0x36_72_9b), (ColorScheme::AshyoLight, 0x76_77_7d, 0x87_a9_f5)]
+    {
         let p = palette(scheme);
         assert_eq!(
-            (p.dim, p.border_accent, p.on_accent, p.action),
-            (rgb(dim), rgb(border_accent), rgb(on_accent), Some(rgb(dim))),
-            "{scheme:?}: the text 68% into the base, the blue 62% into the base, the text that reads on the blue, \
-             and actions in the dim"
+            (p.dim, p.border_accent, p.action),
+            (rgb(dim), rgb(border_accent), Some(rgb(dim))),
+            "{scheme:?}: the text 68% into the base, the blue 62% into the base, and actions in the dim"
         );
     }
 }

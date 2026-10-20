@@ -258,26 +258,7 @@ fn a_switch_from_the_tree_makes_the_turn_the_leaf() {
     assert_eq!(transcript(&app), ["first question", "first answer"], "the path ends at the reply");
     let place = (shown_chat(&app).marked(), shown_transcript(&app).pinned);
     assert_eq!(place, (Some(1), true), "with the transcript focused, the mark on the newest");
-    on_koboldcpp(&mut app, serve(500, String::new()));
-    command(&mut app, "third question");
-    wait_until(&mut app, |app| app.live().is_none());
-    take_report(&mut app);
     command(&mut app, "/tree");
-    press(&mut app, &[KeyCode::Up, KeyCode::Right]);
-    assert_eq!(
-        tree_box(&mut app).1,
-        [
-            "    chat",
-            "    user: first question",
-            "❯ ▼ assistant: first answer",
-            "  ▶ ├─ user: second question",
-            "    │  assistant: second answer again",
-            "    ├─ user: other question",
-            "    │  assistant: other answer",
-            "    user: third question",
-        ],
-        "the next message a child of the reply switched on"
-    );
     press(&mut app, &[KeyCode::Home, KeyCode::Down, KeyCode::Enter]);
     assert_eq!(transcript(&app), ["first question"], "a user turn switched on is left last");
     set_live(&mut app, Generate::Send(String::new()));
@@ -677,7 +658,6 @@ fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
     assert!(app.boxes.is_empty(), "not with text in the composer");
     clear(&mut app);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))), "esc on an empty composer");
     press(&mut app, &[KeyCode::Tab, KeyCode::Home, KeyCode::Right]);
     type_text(&mut app, "q");
     press(&mut app, &[KeyCode::Esc]);

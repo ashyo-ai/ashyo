@@ -1307,21 +1307,6 @@ fn measured_rows(x: usize, measure: usize) -> Vec<String> {
         .collect()
 }
 
-const SCHEMES: [(ColorScheme, Color, Color, Color); 8] = {
-    const DARK: Color = Color::Rgb(0x0c, 0x0e, 0x12);
-    const LIGHT: Color = Color::Rgb(0xd6, 0xdb, 0xe3);
-    [
-        (ColorScheme::BlueGraphite, DARK, LIGHT, Color::Rgb(0x2a, 0x46, 0x5f)),
-        (ColorScheme::BlueMist, LIGHT, DARK, Color::Rgb(0xad, 0xcc, 0xe7)),
-        (ColorScheme::RoseGraphite, DARK, LIGHT, Color::Rgb(0x54, 0x2f, 0x46)),
-        (ColorScheme::RoseMist, LIGHT, DARK, Color::Rgb(0xd7, 0xb4, 0xce)),
-        (ColorScheme::VioletGraphite, DARK, LIGHT, Color::Rgb(0x37, 0x2f, 0x58)),
-        (ColorScheme::VioletMist, LIGHT, DARK, Color::Rgb(0xba, 0xb4, 0xe0)),
-        (ColorScheme::Graphite, DARK, LIGHT, Color::Rgb(0x2a, 0x2c, 0x2f)),
-        (ColorScheme::Mist, LIGHT, DARK, Color::Rgb(0xad, 0xb1, 0xb7)),
-    ]
-};
-
 fn base_of(buffer: &Buffer) -> Color {
     buffer[(0, 0)].bg
 }

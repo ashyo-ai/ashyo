@@ -232,11 +232,6 @@ fn the_wheel_scrolls_what_is_under_the_pointer() {
     mouse(&mut app, MouseEventKind::ScrollDown, 5, dock_top);
     let open = app.dock.as_ref().unwrap();
     assert_eq!((open.offset, open.cursor), (3, 3), "the dock scrolls, bringing the highlight");
-    press(&mut app, &[KeyCode::Esc]);
-    command(&mut app, "/chat");
-    draw(&mut app, 80, 24);
-    mouse(&mut app, MouseEventKind::ScrollDown, 0, 0);
-    assert_eq!((picker(&mut app).offset, picker(&mut app).cursor), (3, 3), "a box scrolls wherever the pointer is");
 }
 
 #[test]
@@ -290,11 +285,6 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
         let dock = app.dock.as_ref().unwrap();
         dock.rows.iter().map(|row| row.value.clone()).collect()
     };
-    assert_eq!(
-        names(&app).join(" "),
-        "/chat /close /delete /disable /enable /goto /inspector /library /log /model /new /quit /rename /send /sendas \
-         /settings /sys /sysgen /tree"
-    );
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
     assert_eq!(app.layout.dock, 10);

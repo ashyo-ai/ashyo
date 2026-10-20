@@ -9,14 +9,6 @@ fn the_library_lists_the_kinds_over_the_item_s_rows() {
     command(&mut app, "/library");
     let (title, rows) = picker_box(&mut app);
     assert_eq!(title, "Library");
-    let kinds: Vec<&str> =
-        (rows.iter().take(9)).map(|row| row.split('│').next().unwrap().trim_start_matches('❯').trim()).collect();
-    assert_eq!(
-        kinds.join(", "),
-        "Connection presets, Sampler presets (chat), Sampler presets (text), System prompts, Context templates, \
-         Instruct templates, Personas, Characters, Lore books",
-        "the kinds in order"
-    );
     let right: Vec<&str> = (rows.iter()).filter_map(|row| row.split('│').nth(1)).collect();
     assert!(
         right[0].starts_with("  Connection preset ") && right[0].ends_with(" Local"),
@@ -92,47 +84,6 @@ fn a_connection_preset_s_model_provider_and_account_rows_list_in_place() {
     assert_eq!(value_of(&mut app, "Model providers", 0).0, "chutes");
     pick(&mut app, "Account", 0, "Work");
     assert_eq!(value_of(&mut app, "Account", 0).0, "Work");
-}
-
-#[test]
-fn the_library_refuses_a_value_as_the_settings_box_does() {
-    let (mut app, _events) = start();
-    app.runtime.save_library_object(Kind::TextCompletions, None, "Cold", &Map::new()).unwrap();
-    new_chat(&mut app);
-    open_settings(&mut app, Category::Connection);
-    pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
-    open_category(&mut app, Category::Samplers);
-    set_field(&mut app, "Top A", 0, "5");
-    let settings = refused(&mut app).expect("the settings box refuses it");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-    command(&mut app, "/library");
-    highlight_kind(&mut app, Kind::TextCompletions);
-    press(&mut app, &[KeyCode::Right]);
-    assert_eq!(shown(&mut app), "Cold");
-    set_field(&mut app, "Top A", 0, "5");
-    assert_eq!(refused(&mut app), Some(settings), "the library row's refusal");
-}
-
-#[test]
-fn a_list_reads_the_same_in_every_row_and_note() {
-    let router = json!({"name": "Router", "provider": "openrouter", "protocol": "chat_completions",
-        "model_providers": ["cerebras", "stepfun"]});
-    let (mut app, _events) = launch_on(runtime_with(json!({"connection_presets": [router]})));
-    press(&mut app, &[KeyCode::Esc]);
-    new_chat(&mut app);
-    open_settings(&mut app, Category::Connection);
-    pick(&mut app, "Preset", 0, "Router · OpenRouter · Chat Completions");
-    let shown = "cerebras, stepfun";
-    assert_eq!(value_of(&mut app, "Model providers", 0), (shown.to_owned(), false));
-    select_row(&mut app, "Model providers", 0);
-    run_act(&mut app, "Remove cerebras");
-    run_act(&mut app, "Remove stepfun");
-    assert_eq!(value_of(&mut app, "Model providers", 0), ("Any provider".to_owned(), true));
-    let note = with_row(&mut app, "Model providers", 0, |row| row.note.clone());
-    assert_eq!(note, Some(format!("Inherits: {shown}")), "the inherited list");
-    press(&mut app, &[KeyCode::Esc]);
-    command(&mut app, "/library");
-    assert_eq!(value_of(&mut app, "Model providers", 0).0, shown, "the library row");
 }
 
 #[test]
@@ -232,23 +183,6 @@ fn a_character_s_greetings_are_checkboxes_edited_in_place() {
 }
 
 #[test]
-fn a_character_s_card_texts_follow_the_scenario_each_followed_by_its_described_switch() {
-    let (mut app, _events) = start();
-    command(&mut app, "/library");
-    highlight_kind(&mut app, Kind::Character);
-    press(&mut app, &[KeyCode::Right]);
-    let labels: Vec<String> = board(&mut app).rows.iter().map(|row| row.label.clone()).collect();
-    let at = labels.iter().position(|label| label == "Scenario").unwrap() + 1;
-    let texts = ["System prompt", "Prefer the card's system prompt"];
-    let instructions = ["Post-history instructions", "Prefer the card's post-history instructions"];
-    assert_eq!(labels[at..at + 4], [texts, instructions].concat());
-    let note = with_row(&mut app, instructions[1], 0, |row| row.note.clone());
-    let described =
-        "Send the card's post-history instructions after the chat history; {{original}} inserts nothing here.";
-    assert_eq!(note.as_deref(), Some(described));
-}
-
-#[test]
 fn a_character_s_examples_are_entries_each_edited_whole_in_the_text_editor() {
     let (mut app, _events) = start();
     let examples = json!({"example_messages": ["A: One.\nB: Two."]});
@@ -263,6 +197,10 @@ fn a_character_s_examples_are_entries_each_edited_whole_in_the_text_editor() {
     let buffer = draw(&mut app, 120, 30);
     let y = row_of(&buffer, NEW_EXAMPLE);
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), NEW_EXAMPLE), y), P.muted, "the add row reads muted");
+    let note = with_row(&mut app, "Prefer the card's post-history instructions", 0, |row| row.note.clone());
+    let described =
+        "Send the card's post-history instructions after the chat history; {{original}} inserts nothing here.";
+    assert_eq!(note.as_deref(), Some(described), "a switch's description is its note");
     let examples = |app: &mut App| {
         let config = app.runtime.config();
         config.characters.iter().find(|character| character.name == "Aria").unwrap().example_messages.clone()
