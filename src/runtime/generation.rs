@@ -330,6 +330,116 @@ impl GenerationState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::Patch;
+    use crate::config::{ContextTemplate, InstructTemplate, Provider, builtin};
+    use crate::context::{Plan, RequestType};
+    use crate::prompt::Inputs;
+    use crate::settings_patch;
+
+    fn delimited(prefix: &str, suffix: &str) -> (Chat, Config) {
+        let mut config = Config::default();
+        let default = |template: &&mut InstructTemplate| template.name == builtin::DEFAULT_INSTRUCT_TEMPLATE;
+        let template = config.instruct_templates.iter_mut().find(default).unwrap();
+        (template.reasoning_prefix, template.reasoning_suffix) = (prefix.to_owned(), suffix.to_owned());
+        let completing = |provider: &&Provider| provider.protocol(None) == Some(Protocol::TextCompletions);
+        let provider = config.providers.iter().find(completing).unwrap().key;
+        let mut chat = Chat::new(None);
+        chat.update_settings(&mut config, &settings_patch!(connection_provider: Patch::Set(provider))).unwrap();
+        (chat, config)
+    }
+
+    fn generating(chat: &Chat, config: &Config) -> (GenerationState, Message, Snapshot) {
+        let inputs = Inputs::freeze(chat, config).unwrap();
+        let snapshot = Snapshot::from_plan(Plan::new(Vec::new()), inputs, None, RequestType::Completion, None);
+        (GenerationState::new(chat, config).unwrap(), Message::model(chat, config), snapshot)
+    }
+
+    fn at(second: i64) -> Timestamp {
+        Timestamp::from_microsecond(1_800_000_000_000_000 + second * 1_000_000).unwrap()
+    }
+
+    fn said(content: &str) -> Delta {
+        Delta { content: content.to_owned(), ..Delta::default() }
+    }
+
+    fn split(content: &str, reasoning: &str) -> (String, String) {
+        (content.to_owned(), reasoning.to_owned())
+    }
+
+    #[test]
+    fn reasoning_is_split_from_the_content_across_chunks_and_both_are_timed() {
+        let (chat, config) = delimited("<think>", "</think>");
+        let (mut state, mut message, mut snapshot) = generating(&chat, &config);
+        let mut shown = Vec::new();
+        for (second, chunk) in (0..).zip(["<thi", "nk>Plan", " it.</th", "ink>Answer."]) {
+            shown.push(state.apply_delta(&mut message, &mut snapshot, &said(chunk), at(second)));
+            if second == 1 {
+                let timing = message.reply_mut().timing;
+                assert_eq!((timing.reasoning_duration, timing.reply_received_time), (0.0, Some(at(1))), "at its first");
+            }
+        }
+        assert_eq!(shown, [None, Some(split("", "Plan")), Some(split("", " it.")), Some(split("Answer.", ""))]);
+        state.finish(message.reply_mut(), at(6));
+        let model = message.reply.as_deref().unwrap();
+        assert_eq!((message.content.as_str(), model.reasoning.as_str()), ("Answer.", "Plan it."));
+        let timing = model.timing;
+        assert_eq!((timing.reasoning_duration, timing.content_duration), (2.0, 3.0));
+        assert!(snapshot.streamed_reasoning);
+    }
+
+    #[test]
+    fn a_partial_delimiter_is_flushed_at_the_stream_s_end_to_its_side_and_nothing_splits_without_both_delimiters() {
+        let (chat, config) = delimited("<think>", "</think>");
+        let (mut state, mut message, mut snapshot) = generating(&chat, &config);
+        assert_eq!(state.apply_delta(&mut message, &mut snapshot, &said("Hi <th"), at(0)), Some(split("Hi ", "")));
+        assert_eq!(state.flush(&mut message, &mut snapshot), Some(split("<th", "")));
+        assert_eq!(message.content.as_str(), "Hi <th");
+        let (mut state, mut message, mut snapshot) = generating(&chat, &config);
+        for chunk in ["<think>", "</th"] {
+            assert_eq!(state.apply_delta(&mut message, &mut snapshot, &said(chunk), at(0)), None);
+        }
+        assert!(!snapshot.streamed_reasoning);
+        assert_eq!(state.flush(&mut message, &mut snapshot), Some(split("", "</th")));
+        assert_eq!(message.reply_mut().reasoning.as_str(), "</th");
+        assert!(snapshot.streamed_reasoning, "the reasoning held to the end is counted");
+        let (chat, config) = delimited("<think>", "");
+        let (mut state, mut message, mut snapshot) = generating(&chat, &config);
+        let shown = state.apply_delta(&mut message, &mut snapshot, &said("<think>Plan."), at(0));
+        assert_eq!((shown, state.flush(&mut message, &mut snapshot)), (Some(split("<think>Plan.", "")), None));
+    }
+
+    #[test]
+    fn a_stream_s_usage_and_served_names_are_kept_on_the_snapshot() {
+        let (chat, config) = delimited("", "");
+        let (mut state, mut message, mut snapshot) = generating(&chat, &config);
+        state.apply_delta(&mut message, &mut snapshot, &said("OK."), at(0));
+        let kept = |snapshot: &Snapshot| {
+            (snapshot.backend_count, snapshot.served_model.clone(), snapshot.served_provider.clone())
+        };
+        assert_eq!(kept(&snapshot), (None, None, None));
+        let named = |name: &str| Some(name.to_owned());
+        let usage =
+            Delta { prompt_tokens: 112, model: named("test/model-1b"), provider: named("DeepInfra"), ..said("") };
+        state.apply_delta(&mut message, &mut snapshot, &usage, at(1));
+        let unnamed = Delta { model: named(""), provider: named(""), ..said("") };
+        state.apply_delta(&mut message, &mut snapshot, &unnamed, at(2));
+        assert_eq!(kept(&snapshot), (Some(112), named("test/model-1b"), named("DeepInfra")));
+    }
+
+    #[test]
+    fn a_reply_cleanup_strips_the_characters_name_and_ends_at_the_personas_unless_the_template_switches_them_off() {
+        let (chat, mut config) = (Chat::new(None), Config::default());
+        let cleanup = ReplyCleanup::new(&chat, &config).unwrap();
+        assert_eq!(
+            (cleanup.strip, cleanup.persona),
+            (Strip::Pending("Assistant:".to_owned()), Some("User:".to_owned()))
+        );
+        let default = |template: &&mut ContextTemplate| template.name == builtin::DEFAULT_CONTEXT_TEMPLATE;
+        let template = config.context_templates.iter_mut().find(default).unwrap();
+        (template.strip_character_name, template.end_at_persona_line) = (false, false);
+        let cleanup = ReplyCleanup::new(&chat, &config).unwrap();
+        assert_eq!((cleanup.strip, cleanup.persona), (Strip::Done, None));
+    }
 
     fn cleanup(character: Option<&str>, persona: Option<&str>) -> ReplyCleanup {
         let colon = |name: Option<&str>| name.map(|name| format!("{name}:"));

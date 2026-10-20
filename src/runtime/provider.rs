@@ -480,3 +480,26 @@ impl Runtime {
         Connection::new(self, &chat, &config)?.list_models()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_unavailable_or_cancelled_endpoint_anywhere_in_the_causes_is_down_or_stopped_and_nothing_else() {
+        let label = || "127.0.0.1:5001".to_owned();
+        let down = [
+            transport::Error::EndpointRefused { label: label(), message: None },
+            transport::Error::EndpointUnavailable { label: label(), message: None, seconds: 3 },
+            transport::Error::Cancelled,
+        ];
+        for error in down {
+            assert!(endpoint_down_or_stopped(&error), "{error}");
+            assert!(endpoint_down_or_stopped(&Error::from(error)), "as a cause");
+        }
+        let failed = transport::Error::RequestFailed { message: String::new(), status: 500, body: String::new() };
+        for error in [transport::Error::Stalled, failed] {
+            assert!(!endpoint_down_or_stopped(&Error::from(error)));
+        }
+    }
+}

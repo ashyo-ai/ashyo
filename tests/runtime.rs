@@ -28,7 +28,7 @@ use crate::scratch;
 use crate::staging;
 
 use bundle::{sorted, user_turn, uuid, uuids};
-use estimate::full_snapshot;
+use estimate::{NoCounts, estimated, full_snapshot};
 use http::Held;
 use json::map;
 use staging::{add_model_turn, add_user_turn, stage_stub_account, wait_refreshed};
@@ -623,10 +623,10 @@ fn connect(runtime: &Runtime, id: &str) {
     runtime.update_chat_settings(id, &patch).unwrap();
 }
 
-fn record_reply(runtime: &Runtime, id: &str, content: &str) -> Uuid {
+pub(crate) fn record_reply(runtime: &Runtime, id: &str, content: &str) -> Uuid {
     let config = runtime.config();
     let chat = runtime.open_chat(id).unwrap();
-    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let snapshot = estimated(&chat, &config, &NoCounts);
     let message_id = add_model_turn(runtime, id, content);
     runtime.with_chat(id, |chat| chat.keep_snapshot(message_id, snapshot)).unwrap();
     message_id
