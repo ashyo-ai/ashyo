@@ -6,7 +6,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::text::Line;
 
-use super::format::{clusters, width};
+use super::format::{clusters, fitting, width};
 use super::scroll::{box_columns, draw_rows, fitted, moved};
 use super::theme::P;
 
@@ -95,16 +95,8 @@ impl Reader {
         let row = if clamped { row.clamp(top, total.saturating_sub(1)) } else { row };
         let range = self.rows.ranges.get(row.checked_sub(top)?)?;
         let column = usize::from(x.saturating_sub(window.x));
-        let mut taken = 0;
-        let found = clusters(&text[range.clone()]).find(|&(_, cluster_width)| {
-            taken += cluster_width;
-            taken > column
-        });
-        Some(
-            found.map_or((range.end, range.end), |(cluster, _)| {
-                (range.start + cluster.start, range.start + cluster.end)
-            }),
-        )
+        let at = range.start + fitting(&text[range.clone()], column);
+        Some((at, clusters(&text[at..range.end]).next().map_or(at, |(cluster, _)| at + cluster.end)))
     }
 
     pub fn select_at(&mut self, text: &str, x: u16, y: u16, window: Rect) -> bool {

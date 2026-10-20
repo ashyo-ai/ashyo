@@ -142,6 +142,16 @@ pub fn clusters(text: &str) -> impl DoubleEndedIterator<Item = (Range<usize>, us
     text.grapheme_indices(true).map(|(at, cluster)| (at..at + cluster.len(), width(cluster)))
 }
 
+pub fn fitting(text: &str, room: usize) -> usize {
+    let mut taken = 0;
+    clusters(text)
+        .find(|&(_, cluster_width)| {
+            taken += cluster_width;
+            taken > room
+        })
+        .map_or(text.len(), |(cluster, _)| cluster.start)
+}
+
 pub fn wrap_ranges(text: &str, width: usize) -> Vec<Range<usize>> {
     let width = width.max(1);
     let mut lines = Vec::new();
@@ -193,13 +203,7 @@ pub fn wrap_words(text: &str, width: usize) -> Vec<String> {
     for word in text.split_whitespace() {
         let mut word = word;
         while self::width(word) > width {
-            let mut taken = 0;
-            let head = clusters(word)
-                .find(|&(_, cluster_width)| {
-                    taken += cluster_width;
-                    taken > width
-                })
-                .map_or(word.len(), |(cluster, _)| cluster.start);
+            let head = fitting(word, width);
             if head == 0 {
                 break;
             }
@@ -231,18 +235,21 @@ pub fn truncate(text: &str, width: usize) -> String {
     if self::width(text) <= width {
         return text.to_owned();
     }
-    let mut taken = 0;
-    let end = clusters(text)
-        .find(|&(_, cluster_width)| {
-            taken += cluster_width;
-            taken + 1 > width
-        })
-        .map_or(text.len(), |(cluster, _)| cluster.start);
+    let end = width.checked_sub(1).map_or(0, |room| fitting(text, room));
     let mut out = text[..end].to_owned();
     if width > 0 {
         out.push('…');
     }
     out
+}
+
+pub fn cut(mut rows: Vec<String>, kept: usize, columns: usize) -> Vec<String> {
+    if rows.len() > kept && kept > 0 {
+        let rest = rows.split_off(kept - 1).join(" ");
+        rows.push(truncate(&rest, columns));
+    }
+    rows.truncate(kept);
+    rows
 }
 
 #[cfg(test)]

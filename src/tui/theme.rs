@@ -130,14 +130,8 @@ impl Source {
 }
 
 struct Doom {
-    base: u32,
-    text: u32,
+    source: Source,
     muted: u32,
-    blue: u32,
-    green: u32,
-    red: u32,
-    yellow: u32,
-    border: u32,
     fill: u32,
     selection: u32,
     search: u32,
@@ -147,37 +141,25 @@ struct Doom {
 
 impl Doom {
     const fn palette(self) -> Palette {
-        let dim = mix(self.text, 68, self.base);
+        let Source { highlight, error, success, .. } = self.source;
+        let quote = Some(self.syntax.doc);
+        let source = self.source.palette(rgb(self.search), Some(self.syntax));
         Palette {
-            base: rgb(self.base),
-            text: rgb(self.text),
             muted: rgb(self.muted),
-            dim,
-            accent: rgb(self.blue),
-            on_accent: on(self.blue),
-            border: rgb(self.border),
-            border_accent: mix(self.blue, 62, self.base),
-            success: rgb(self.green),
-            error: rgb(self.red),
             selected_bg: rgb(self.fill),
             selection: rgb(self.selection),
-            user: rgb(self.blue),
-            assistant: rgb(self.green),
-            system: rgb(self.text),
-            warning: rgb(self.yellow),
             code_fill: rgb(self.fill),
-            search: rgb(self.search),
             search_text: rgb(self.search_text),
-            action: Some(dim),
+            action: Some(source.dim),
             markdown: Markdown {
-                heading: Some(rgb(self.red)),
-                list: Some(rgb(self.red)),
-                link: Some(rgb(self.blue)),
-                quote: Some(self.syntax.doc),
-                code: Some(rgb(self.green)),
+                heading: Some(rgb(error)),
+                list: Some(rgb(error)),
+                link: Some(rgb(highlight)),
+                quote,
+                code: Some(rgb(success)),
                 markup: Some(rgb(self.muted)),
             },
-            syntax: Some(self.syntax),
+            ..source
         }
     }
 }
@@ -252,14 +234,16 @@ static VIOLET_MIST: Palette = mist(VIOLET);
 static GRAPHITE: Palette = graphite(NEUTRAL);
 static MIST: Palette = mist(NEUTRAL);
 static ASHYO_DARK: Palette = Doom {
-    base: 0x0b0e12,
-    text: 0xbbc2cf,
+    source: Source {
+        base: 0x0b0e12,
+        undertone: 0x3f444a,
+        highlight: 0x51afef,
+        text: 0xbbc2cf,
+        error: 0xff6c6b,
+        warning: 0xecbe7b,
+        success: 0x98be65,
+    },
     muted: 0x5b6268,
-    blue: 0x51afef,
-    green: 0x98be65,
-    red: 0xff6c6b,
-    yellow: 0xecbe7b,
-    border: 0x3f444a,
     fill: 0x21242b,
     selection: 0x2257a0,
     search: 0x397aa7,
@@ -268,14 +252,16 @@ static ASHYO_DARK: Palette = Doom {
 }
 .palette();
 static ASHYO_LIGHT: Palette = Doom {
-    base: 0xfafafa,
-    text: 0x383a42,
+    source: Source {
+        base: 0xfafafa,
+        undertone: 0xc6c7c7,
+        highlight: 0x4078f2,
+        text: 0x383a42,
+        error: 0xe45649,
+        warning: 0x986801,
+        success: 0x50a14f,
+    },
     muted: 0x9ca0a4,
-    blue: 0x4078f2,
-    green: 0x50a14f,
-    red: 0xe45649,
-    yellow: 0x986801,
-    border: 0xc6c7c7,
     fill: 0xf0f0f0,
     selection: 0xa0bcf8,
     search: 0xc2d3f8,

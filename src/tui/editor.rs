@@ -6,7 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::format::{clusters, width, wrap_ranges};
+use super::format::{clusters, fitting, width, wrap_ranges};
 use super::theme::P;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,16 +204,7 @@ impl Editor {
         let Some(range) = self.laid(width, |rows| rows.get(row).cloned()) else {
             return self.text.len();
         };
-        let mut at = range.start;
-        let mut taken = 0;
-        for (cluster, cluster_width) in clusters(&self.text[range.clone()]) {
-            if taken + cluster_width > column {
-                break;
-            }
-            taken += cluster_width;
-            at = range.start + cluster.end;
-        }
-        at
+        range.start + fitting(&self.text[range], column)
     }
 
     pub fn vertical(&self, down: bool, step: usize) -> usize {

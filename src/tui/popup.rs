@@ -7,7 +7,7 @@ use ratatui::widgets::{Block, Clear, Widget};
 
 use super::composer::Composer;
 use super::editor::{EditKind, Editor, inserted};
-use super::format::{truncate, width, wrap_words};
+use super::format::{cut, truncate, width, wrap_words};
 use super::scroll::{MARKER_WIDTH, box_columns, draw_list, follow_row, scrollbar};
 use super::theme::{self, P, band, bold, fg};
 
@@ -165,15 +165,6 @@ impl Popup {
         self.offset = follow_row(self.offset, self.cursor, shown, count);
         draw_list(buffer, list, &lines, self.offset, Some(self.cursor), Some(band()), true);
     }
-}
-
-fn cut(mut rows: Vec<String>, kept: usize, columns: usize) -> Vec<String> {
-    if rows.len() > kept && kept > 0 {
-        let rest = rows.split_off(kept - 1).join(" ");
-        rows.push(truncate(&rest, columns));
-    }
-    rows.truncate(kept);
-    rows
 }
 
 pub fn paste_line(field: &mut Composer, text: &str) {

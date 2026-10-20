@@ -12,7 +12,7 @@ use super::app::{App, Focus, Report, Selection};
 use super::chat::Page;
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
-use super::format::{spans_width, truncate, width, wrap_words};
+use super::format::{cut, spans_width, truncate, width, wrap_words};
 use super::scroll::{draw_list, draw_rows, follow_row, scrollbar};
 use super::status;
 use super::theme::{self, P, band, bold, fg};
@@ -150,12 +150,7 @@ fn footer_lines(footer: &Footer, columns: u16, rows: usize) -> Vec<Line<'static>
     let mut lines = vec![Line::styled("─".repeat(width), fg(P.border))];
     if let Some(note) = &footer.note {
         let room = rows.saturating_sub(lines.len() + 1).min(NOTE_ROWS);
-        let mut wrapped = wrap_words(&note.to_string(), width);
-        if wrapped.len() > room && room > 0 {
-            let rest = wrapped.split_off(room - 1).join(" ");
-            wrapped.push(truncate(&rest, width));
-        }
-        wrapped.truncate(room);
+        let wrapped = cut(wrap_words(&note.to_string(), width), room, width);
         lines.extend(wrapped.into_iter().map(|row| Line::styled(row, note.style)));
     }
     lines.push(Line::styled(truncate(&footer.keys, width), fg(P.muted)));

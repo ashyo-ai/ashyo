@@ -43,17 +43,6 @@ fn plain(key: &KeyEvent, code: KeyCode) -> bool {
     key.code == code && key.modifiers.is_empty()
 }
 
-fn byte_at(text: &str, column: usize) -> usize {
-    let mut taken = 0;
-    for (cluster, cluster_width) in clusters(text) {
-        taken += cluster_width;
-        if taken > column {
-            return cluster.start;
-        }
-    }
-    text.len()
-}
-
 fn byte_after(text: &str, column: usize) -> usize {
     let mut taken = 0;
     for (cluster, cluster_width) in clusters(text) {
@@ -283,7 +272,7 @@ impl App {
                 let (from, to) = match &source.rendered {
                     None => {
                         let text = &rows.texts[source.text][source.range.clone()];
-                        let from = if first { byte_at(text, start.2.saturating_sub(source.indent)) } else { 0 };
+                        let from = if first { format::fitting(text, start.2.saturating_sub(source.indent)) } else { 0 };
                         let to =
                             if last { byte_after(text, (end.2 + 1).saturating_sub(source.indent)) } else { text.len() };
                         (source.range.start + from, source.range.start + to.max(from))

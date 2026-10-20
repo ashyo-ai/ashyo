@@ -4,7 +4,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::composer::Composer;
-use super::format::{clusters, width};
+use super::format::{clusters, fitting, width};
 use super::popup::{field_edit, paste_line};
 use super::theme::{P, fg};
 
@@ -51,16 +51,7 @@ impl Search {
     }
 
     fn end(&self, start: usize, room: usize) -> usize {
-        let mut left = room.saturating_sub(1 + usize::from(start > 0));
-        let mut end = start;
-        for (cluster, cluster_width) in clusters(&self.text()[start..]) {
-            if cluster_width > left {
-                break;
-            }
-            left -= cluster_width;
-            end = start + cluster.end;
-        }
-        end
+        start + fitting(&self.text()[start..], room.saturating_sub(1 + usize::from(start > 0)))
     }
 
     fn window(&self, room: usize) -> (usize, usize) {

@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::app::{Action, Command, Failure, Generate, Live, Report};
 use super::editor::Editor;
-use super::format::{self, wrap_ranges};
+use super::format::{self, fitting, wrap_ranges};
 use super::markdown::{self, Changed, Code, Fenced, Flags, Rendering};
 use super::theme::{P, bold, fg};
 use super::transcript::{fold_into, folded};
@@ -396,16 +396,6 @@ fn figures(lines: &[&markdown::Line], indent: usize, width: usize, page: Option<
         at = end + 1;
     }
     placed
-}
-
-fn fitting(text: &str, room: usize) -> usize {
-    let mut taken = 0;
-    format::clusters(text)
-        .find(|&(_, cluster_width)| {
-            taken += cluster_width;
-            taken > room
-        })
-        .map_or(text.len(), |(cluster, _)| cluster.start)
 }
 
 fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
