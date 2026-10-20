@@ -443,11 +443,7 @@ fn a_bad_key_or_value_is_rejected_with_its_path() {
     let cases: &[Case] = &[
         (&|v| v["text_completions"]["extra"] = json!(1), UnknownKey, "state.text_completions.extra"),
         (&|v| v["extra"] = json!({}), UnknownKey, "state.extra"),
-        (
-            &|v| v["context_template"]["overrides"] = json!({}),
-            UnknownKey,
-            "state.context_template.overrides",
-        ),
+        (&|v| v["context_template"]["overrides"] = json!({}), UnknownKey, "state.context_template.overrides"),
         (&|v| remove(v, "kind"), MissingKey, "state.kind"),
         (&|v| remove(&mut v["chat_completions"], "preset"), MissingKey, "state.chat_completions.preset"),
         (&|v| v["persona"]["preset"] = Value::Null, InvalidValue, "state.persona.preset"),
