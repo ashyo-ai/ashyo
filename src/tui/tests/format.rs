@@ -407,7 +407,7 @@ fn edits_to_a_message_s_content_and_reasoning_show_in_the_transcript() {
 #[test]
 fn an_appearance_change_renders_the_transcript_and_its_cards_again() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_figured_turn(&app, &id, Figures { completion_tokens: 20, content_duration: 2.0, ..Figures::default() });
     add_model_turn(&app, &id, "A [link](https://example.com).", "");
     open_chat(&mut app, &id);
@@ -715,7 +715,7 @@ fn a_delete_move_or_insert_renumbers_the_window_and_keeps_the_mark() {
 #[test]
 fn every_change_leaves_the_layout_a_whole_layout_would() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 0..40 {
         match n % 3 {
             0 => drop(add_user_turn(&app, &id, &format!("Turn {n} asks.\n\nAt length."))),
@@ -802,7 +802,7 @@ fn a_delta_wraps_into_the_rows_a_full_wrap_gives() {
     let fence = ["\n\n```", "\nshort", "\nlonger line", &code, "\nback", "\n```", "\n\nAfter."].map(str::to_owned);
     for markdown in [true, false] {
         app.ui.render_markdown = markdown;
-        let id = app.runtime.create_chat(None);
+        let id = app.runtime.create_chat(None, false);
         let turn = add_model_turn(&app, &id, "It began.", "");
         open_chat(&mut app, &id);
         set_live(&mut app, Generate::Continue(turn.id));
@@ -825,7 +825,7 @@ fn a_send_that_streamed_reasoning_and_then_failed_expands_the_last_reasoning_kep
     let (mut app, _events) = start();
     app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
     let id = chat_of(&mut app, &[User("First."), Model("Answered.", "Kept thought."), User("Second.")]);
-    let elsewhere = app.runtime.create_chat(None);
+    let elsewhere = app.runtime.create_chat(None, false);
     let reply = add_model_turn(&app, &elsewhere, "", "");
     set_live(&mut app, Generate::Send(String::new()));
     app.handle_event(turn_event!(Start, &id, reply.clone()));
@@ -843,7 +843,7 @@ fn a_send_that_streamed_reasoning_and_then_failed_expands_the_last_reasoning_kep
 #[test]
 fn the_window_holds_its_rows_through_height_changes_above_it() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_figured_turn(&app, &id, Figures { completion_tokens: 20, content_duration: 2.0, ..Figures::default() });
     add_long_turns(&app, &id, 0..200);
     open_chat(&mut app, &id);
@@ -876,7 +876,7 @@ fn the_window_holds_its_rows_through_height_changes_above_it() {
 #[test]
 fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
     let (mut app, events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_long_turns(&app, &id, 0..60);
     let tall = |name: &str| (0..15).map(|n| format!("{name} {n}.")).collect::<Vec<_>>().join("\n\n");
     for name in ["Tall", "Taller"] {
@@ -940,7 +940,7 @@ fn the_scrollbar_settles_as_estimates_become_rows_shown() {
 #[test]
 fn a_narrower_window_grows_every_estimate_as_its_lines_wrap() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 0..100 {
         add_user_turn(
             &app,

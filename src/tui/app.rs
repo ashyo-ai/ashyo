@@ -11,6 +11,7 @@ use ashyo::auth::Method;
 use ashyo::chat::{Role, SettingsPatch, Spot, Timing, TreeViewKind};
 use ashyo::config::{ImportedItem, Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
+pub use ashyo::runtime::Generate;
 use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transcript::Include;
@@ -81,14 +82,6 @@ pub enum Focus {
     Transcript,
     Prompt,
     Composer,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Generate {
-    Send(String),
-    Sysgen(String),
-    Swipe(Uuid),
-    Continue(Uuid),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -743,14 +736,14 @@ impl App {
                     if self.shown.is_some() {
                         self.park();
                     }
-                    let chat = Chat::open(&runtime, runtime.create_chat(name))?;
+                    let chat = Chat::open(&runtime, runtime.create_chat(name, false))?;
                     self.show(Session::new(chat, Blocks::default()));
                 }
             }
             Action::CreateTemporaryChat => {
                 if self.creatable() {
                     self.park();
-                    let chat = Chat::open(&runtime, runtime.create_temporary_chat(None))?;
+                    let chat = Chat::open(&runtime, runtime.create_chat(None, true))?;
                     self.show(Session::new(chat, Blocks::default()));
                 }
             }
@@ -805,13 +798,7 @@ impl App {
                 let id = self.chat_id()?;
                 let inspected = generate.clone();
                 let request = runtime.start_request("prompt inspection", move |runtime| {
-                    match &inspected {
-                        Generate::Send(content) => runtime.inspect_chat_send(&id, content),
-                        Generate::Sysgen(prompt) => runtime.inspect_chat_sysgen(&id, prompt),
-                        Generate::Swipe(turn) => runtime.inspect_chat_swipe(&id, *turn),
-                        Generate::Continue(turn) => runtime.inspect_chat_continue(&id, *turn),
-                    }
-                    .map(|inspection| Answer::Inspection(Box::new(inspection)))
+                    runtime.inspect(&id, &inspected).map(|inspection| Answer::Inspection(Box::new(inspection)))
                 });
                 self.pending.insert(request, Awaiting::Box);
                 let inspector = Inspector::loading(generate, request);
@@ -819,11 +806,11 @@ impl App {
             }
             Action::Stop => runtime.stop_streaming(&self.chat_id()?)?,
             Action::EditMessage(turn, message, content) => {
-                let turn = runtime.edit_message(&self.chat_id()?, turn, message, &content)?;
+                let turn = runtime.edit_message(&self.chat_id()?, turn, message, false, &content)?;
                 self.put_edited(turn);
             }
             Action::EditReasoning(turn, message, reasoning) => {
-                let turn = runtime.edit_reasoning(&self.chat_id()?, turn, message, &reasoning)?;
+                let turn = runtime.edit_message(&self.chat_id()?, turn, message, true, &reasoning)?;
                 self.put_edited(turn);
             }
             Action::SetTurnsEnabled(turns, enabled) => {
@@ -1537,15 +1524,7 @@ impl App {
     }
 
     fn generate(&mut self, generate: Generate, preview: Option<Box<Preview>>) -> Outcome {
-        let id = self.chat_id()?;
-        let runtime = &self.runtime;
-        let generation = match (&generate, preview) {
-            (_, Some(preview)) => runtime.prepare_preview(&id, *preview),
-            (Generate::Send(content), None) => runtime.prepare_chat_send(&id, content),
-            (Generate::Sysgen(prompt), None) => runtime.prepare_chat_sysgen(&id, prompt),
-            (Generate::Swipe(turn), None) => runtime.prepare_chat_swipe(&id, *turn),
-            (Generate::Continue(turn), None) => runtime.prepare_chat_continue(&id, *turn),
-        }?;
+        let generation = self.runtime.prepare_stream(&self.chat_id()?, &generate, preview.map(|preview| *preview))?;
         if let Generate::Send(_) = &generate {
             self.composer.take();
             self.dock = None;

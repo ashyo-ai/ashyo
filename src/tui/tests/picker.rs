@@ -413,10 +413,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     events
         .send(StreamEvent::Answered {
             request,
-            answer: Answer::Inspection(Box::new(Preview {
-                prompt: synthetic_prompt(),
-                previewed: Previewed::Send(None),
-            })),
+            answer: Answer::Inspection(Box::new(Preview { prompt: synthetic_prompt(), draft: None })),
         })
         .unwrap();
     app.drain_events();
@@ -510,7 +507,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     for name in ["Tea party", "Picnic", "Garden tea"] {
         saved_chat(&app, name);
     }
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_user_turn(&app, &id, "Shall we  have\ntea?");
     app.runtime.rename_chat(&id, "Tea party").unwrap();
     app.runtime.close_chat(&id).unwrap();
@@ -830,7 +827,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
 #[test]
 fn every_box_keeps_one_blank_beside_its_border_and_bar() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 0..30 {
         add_user_turn(&app, &id, &format!("message {n} {}", "word ".repeat(40)));
         saved_chat(&app, &format!("Chat {n}"));

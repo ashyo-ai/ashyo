@@ -277,7 +277,7 @@ fn a_chat_exports_from_the_picker_in_the_format_and_parts_chosen() {
     let exports = exports_in(&app);
     fs::write(exports.join("chat.jsonl"), "").unwrap();
     fs::write(exports.join("data.json"), "").unwrap();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_model_turn(&app, &id, "Tea?", "They like tea.");
     app.runtime.rename_chat(&id, "Tea party").unwrap();
     app.runtime.close_chat(&id).unwrap();

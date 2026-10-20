@@ -31,10 +31,6 @@ pub struct Estimate {
 }
 
 impl Estimate {
-    pub fn estimated(tokens: i64, method: Method) -> Estimate {
-        Estimate { value: Some(tokens), method }
-    }
-
     pub fn measured(tokens: i64, method: Method) -> Estimate {
         Estimate { value: Some(tokens), method }
     }
@@ -56,7 +52,7 @@ pub fn measure_token_weight(text: &str) -> i64 {
 }
 
 pub fn estimate_token_weight(weight: i64) -> Estimate {
-    Estimate::estimated(-(-weight).div_euclid(WEIGHT_DENOMINATOR), Method::ByteClasses)
+    Estimate::measured(-(-weight).div_euclid(WEIGHT_DENOMINATOR), Method::ByteClasses)
 }
 
 pub fn sum_context_estimates(estimates: &[Estimate]) -> i64 {

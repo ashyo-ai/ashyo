@@ -20,7 +20,7 @@ use crate::transport::{self, Request, Stop};
 use crate::view::{ChatView, TurnView};
 
 use super::generation::GenerationState;
-use super::inspection::{Preview, Previewed};
+use super::inspection::{Generate, Preview};
 use super::provider::{counted, stored_count};
 use super::{Answer, Connection, Error, Result, Runtime, Shared, changed, typed, view_turn};
 
@@ -212,52 +212,55 @@ impl Runtime {
         Ok(chat)
     }
 
-    pub fn prepare_chat_send(&self, chat_id: &str, content: &str) -> Result<Generation> {
+    pub fn prepare_stream(&self, chat_id: &str, generate: &Generate, preview: Option<Preview>) -> Result<Generation> {
         let mut shared = self.lock();
         let config = shared.config.clone();
-        let chat = Runtime::streamable_chat(&mut shared, chat_id)?;
-        let content = typed(chat, &config, content, Role::User)?;
-        let draft = (!content.is_empty()).then(|| Turn::new(Message::human(chat, &config, content)));
-        Runtime::send_draft(&mut shared, chat_id, draft)
-    }
-
-    fn send_draft(shared: &mut Shared, chat_id: &str, draft: Option<Turn>) -> Result<Generation> {
-        let chat = Runtime::streamable_chat(shared, chat_id)?;
-        let sent = match draft {
-            Some(turn) => {
-                let (id, turn_id) = (turn.alternates[0].id, turn.id);
-                chat.register_turn(turn);
-                let turn = view_turn(chat, turn_id)?;
-                shared.publish_turn(TurnEvent::Append, chat_id, turn);
-                Some(id)
+        let (frozen, drafted) = preview.map(|preview| (Box::new(preview.prompt.snapshot), preview.draft)).unzip();
+        let intent = match *generate {
+            Generate::Send(ref content) => {
+                let chat = Runtime::streamable_chat(&mut shared, chat_id)?;
+                let draft = match drafted {
+                    Some(draft) => draft,
+                    None => {
+                        let content = typed(chat, &config, content, Role::User)?;
+                        (!content.is_empty()).then(|| Turn::new(Message::human(chat, &config, content)))
+                    }
+                };
+                let sent = match draft {
+                    Some(turn) => {
+                        let (id, turn_id) = (turn.alternates[0].id, turn.id);
+                        chat.register_turn(turn);
+                        let turn = view_turn(chat, turn_id)?;
+                        shared.publish_turn(TurnEvent::Append, chat_id, turn);
+                        Some(id)
+                    }
+                    None => None,
+                };
+                Intent::Send { sent }
             }
-            None => None,
+            Generate::Sysgen(ref prompt) => {
+                Runtime::streamable_chat(&mut shared, chat_id)?;
+                Intent::Sysgen { prompt: Prompt(prompt.to_owned()) }
+            }
+            Generate::Swipe(turn_id) => {
+                let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
+                chat.check_owning(turn.id)?;
+                chat.check_swipe_room(turn.id)?;
+                Intent::Swipe { turn_id: turn.id, message_id: message.id }
+            }
+            Generate::Continue(turn_id) => {
+                let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
+                chat.check_continuable(&config, turn, message)?;
+                chat.check_owning(turn.id)?;
+                let (turn_id, message_id) = (turn.id, message.id);
+                shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.hold(turn_id)?;
+                Intent::Continue { turn_id, message_id }
+            }
         };
-        Runtime::claim_generation(shared, chat_id, Intent::Send { sent })
-    }
-
-    pub fn prepare_chat_sysgen(&self, chat_id: &str, prompt: &str) -> Result<Generation> {
-        let mut shared = self.lock();
-        Runtime::streamable_chat(&mut shared, chat_id)?;
-        Runtime::claim_generation(&mut shared, chat_id, Intent::Sysgen { prompt: Prompt(prompt.to_owned()) })
-    }
-
-    pub fn prepare_preview(&self, chat_id: &str, preview: Preview) -> Result<Generation> {
-        let mut generation = match preview.previewed {
-            Previewed::Send(draft) => Runtime::send_draft(&mut self.lock(), chat_id, draft),
-            Previewed::Sysgen(prompt) => self.prepare_chat_sysgen(chat_id, &prompt),
-            Previewed::Swipe(turn_id) => self.prepare_chat_swipe(chat_id, turn_id),
-            Previewed::Continue(turn_id) => self.prepare_chat_continue(chat_id, turn_id),
-        }?;
-        generation.frozen = Some(Box::new(preview.prompt.snapshot));
-        Ok(generation)
-    }
-
-    fn claim_generation(shared: &mut Shared, chat_id: &str, intent: Intent) -> Result<Generation> {
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.streaming = true;
         shared.generation_stops.insert(chat_id.to_owned(), Arc::new(AtomicBool::new(false)));
-        Ok(Generation { chat_id: chat_id.to_owned(), intent, frozen: None })
+        Ok(Generation { chat_id: chat_id.to_owned(), intent, frozen })
     }
 
     fn end_generation(shared: &mut Shared, chat_id: &str) {
@@ -279,27 +282,6 @@ impl Runtime {
         let turn = chat.find_turn(turn_id)?;
         let message = turn.active().ok_or(chat::Error::MessageNotFound)?;
         Ok((chat, turn, message))
-    }
-
-    pub fn prepare_chat_swipe(&self, chat_id: &str, turn_id: Uuid) -> Result<Generation> {
-        let mut shared = self.lock();
-        let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
-        chat.check_owning(turn.id)?;
-        chat.check_swipe_room(turn.id)?;
-        let intent = Intent::Swipe { turn_id: turn.id, message_id: message.id };
-        Runtime::claim_generation(&mut shared, chat_id, intent)
-    }
-
-    pub fn prepare_chat_continue(&self, chat_id: &str, turn_id: Uuid) -> Result<Generation> {
-        let mut shared = self.lock();
-        let config = shared.config.clone();
-        let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
-        chat.check_continuable(&config, turn, message)?;
-        chat.check_owning(turn.id)?;
-        let turn_id = turn.id;
-        let intent = Intent::Continue { turn_id, message_id: message.id };
-        shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.hold(turn_id)?;
-        Runtime::claim_generation(&mut shared, chat_id, intent)
     }
 
     pub fn start_stream(&self, generation: Generation) {

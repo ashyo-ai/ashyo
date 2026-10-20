@@ -18,7 +18,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
             "swipe" => start(),
             _ => start(),
         };
-        let id = app.runtime.create_chat(None);
+        let id = app.runtime.create_chat(None, false);
         add_user_turn(&app, &id, "Go on.");
         let tail = add_model_turn(&app, &id, "It was late.", "");
         open_chat(&mut app, &id);

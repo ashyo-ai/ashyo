@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::{Catalog, CatalogEntry, Error, Runtime, StreamEvent, catalog};
+use super::{Catalog, CatalogEntry, Error, Generate, Runtime, StreamEvent, catalog};
 use crate::chat::{self, Chat, Store};
 use crate::config::Kind;
 use crate::settings_patch;
@@ -27,7 +27,7 @@ fn loopback_runtime(name: &str, port: u16) -> Runtime {
 #[test]
 fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
     let runtime = runtime("off-lock");
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     runtime.rename_chat(&id, "Tea").unwrap();
     let database = rusqlite::Connection::open(closed(&runtime, &id)).unwrap();
     database.pragma_update(None, "locking_mode", "EXCLUSIVE").unwrap();
@@ -51,7 +51,7 @@ fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
 #[test]
 fn the_context_marker_reads_no_record_until_every_branch_has_loaded() {
     let runtime = runtime("marker-loading");
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     for n in 0..3 {
         staging::add_user_turn(&runtime, &id, &format!("Message {n}."));
     }
@@ -73,7 +73,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     let events = runtime.stream_events();
     let values = json!({"description": "Gone soon."});
     runtime.save_library_object(Kind::Persona, None, "Ghost", values.as_object().unwrap()).unwrap();
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ghost".to_owned()))).unwrap();
     for n in 0..4 {
         runtime.add_message(&id, chat::Role::User, &format!("Message {n}.")).unwrap();
@@ -142,7 +142,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
 fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_open_when_they_fail() {
     let runtime = runtime("branches");
     let events = runtime.stream_events();
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     let said = |text: &str| runtime.add_message(&id, chat::Role::User, text).unwrap().id;
     let root = said("First.");
     said("Second.");
@@ -199,7 +199,7 @@ fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_u
     assert!(runtime.flush().is_empty());
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (_opening, _reader) = rest.expect("a branch to read");
-    let swipe = runtime.prepare_chat_swipe(&id, turn).map(drop);
+    let swipe = runtime.prepare_stream(&id, &Generate::Swipe(turn), None).map(drop);
     assert!(matches!(swipe, Err(Error::Chat(chat::Error::StillLoading))), "{swipe:?}");
     assert!(!runtime.with_chat(&id, |chat| chat.streaming).unwrap(), "nothing claimed");
 }
@@ -207,7 +207,7 @@ fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_u
 #[test]
 fn a_delete_refuses_while_the_chat_saves() {
     let runtime = runtime("saving");
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     runtime.rename_chat(&id, "Tea").unwrap();
     runtime.flush();
     let path = runtime.catalog_entry(&id).unwrap().path;
@@ -232,7 +232,7 @@ fn a_delete_refuses_while_the_chat_saves() {
         shared.closed.clear();
         shared.writing.clear();
     }
-    let unwritten = runtime.create_chat(None);
+    let unwritten = runtime.create_chat(None, false);
     runtime.rename_chat(&unwritten, "Coffee").unwrap();
     runtime.close_chat(&unwritten).unwrap();
     assert!(matches!(runtime.delete_chat(&unwritten), Err(Error::ChatSaving)), "closed before its file exists");
@@ -242,7 +242,7 @@ fn a_delete_refuses_while_the_chat_saves() {
 fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
     let runtime = runtime("rename-listed");
     runtime.save_library_object(Kind::Persona, None, "Ada", &serde_json::Map::new()).unwrap();
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
     let path = closed(&runtime, &id);
     let saved = Store::new(&path).open().unwrap();
@@ -319,7 +319,7 @@ fn a_chat_reopened_mid_fetch_records_no_provider_names() {
 #[test]
 fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     let runtime = runtime("written");
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     let said = |text: &str| {
         let turn = runtime.add_message(&id, chat::Role::User, text).unwrap();
         (turn.id, turn.active().unwrap().id)
@@ -343,7 +343,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     );
     runtime.sweep_open_chats();
     assert_eq!((count(records), count(free)), (1, 0), "its sweep returns the free pages and skips the scan");
-    runtime.edit_message(&id, hello.0, hello.1, "Goodbye.").unwrap();
+    runtime.edit_message(&id, hello.0, hello.1, false, "Goodbye.").unwrap();
     assert!(runtime.flush().is_empty());
     assert!(marked(), "an edit of a saved message marks the chat");
     runtime.sweep_open_chats();
@@ -351,9 +351,9 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     stale();
     runtime.sweep_open_chats();
     assert_eq!(count(records), 1, "not again until it is written");
-    runtime.edit_message(&id, hello.0, hello.1, "Farewell.").unwrap();
+    runtime.edit_message(&id, hello.0, hello.1, false, "Farewell.").unwrap();
     assert!(runtime.flush().is_empty());
-    let streaming = runtime.create_chat(None);
+    let streaming = runtime.create_chat(None, false);
     runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
     runtime.sweep_open_chats();
     assert_eq!(count(records), 1, "not while a reply streams");
@@ -365,7 +365,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
 #[test]
 fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
     let runtime = runtime("close");
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     runtime.rename_chat(&id, "Tea").unwrap();
     assert!(runtime.flush().is_empty());
     runtime.lock().sweeping.push(id.clone());
@@ -377,7 +377,7 @@ fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
 fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
     let runtime = runtime("rescan-merge");
     let saved = |name: &str| {
-        let id = runtime.create_chat(None);
+        let id = runtime.create_chat(None, false);
         runtime.rename_chat(&id, name).unwrap();
         runtime.close_chat(&id).unwrap();
         assert!(runtime.flush().is_empty());
@@ -403,12 +403,12 @@ fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() 
     let runtime = loopback_runtime("stream-panic", serve(|_, _| (500, String::new())).0);
     let events = runtime.stream_events();
     let id = test_model_chat(&runtime, None, json!({}));
-    let generation = runtime.prepare_chat_send(&id, "Hi.").unwrap();
+    let generation = runtime.prepare_stream(&id, &Generate::Send("Hi.".to_owned()), None).unwrap();
     runtime.spawn_stream(generation, |_, _| panic!("a stream panicked on purpose"));
     let failed = awaited(&events, |event| matches!(event, StreamEvent::Failed { .. }));
     assert!(matches!(&failed, StreamEvent::Failed { chat_id, error: Error::Panicked("stream") } if *chat_id == id));
     assert!(runtime.lock().generation_threads.is_empty(), "the ended stream's thread is let go");
-    let generation = runtime.prepare_chat_send(&id, "Again.").unwrap();
+    let generation = runtime.prepare_stream(&id, &Generate::Send("Again.".to_owned()), None).unwrap();
     let tailed = Arc::new(AtomicBool::new(false));
     let tail = Arc::clone(&tailed);
     runtime.spawn_stream(generation, move |runtime, generation| {
@@ -418,7 +418,7 @@ fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() 
         panic!("a stream panicked after its generation ended");
     });
     awaited(&events, |event| matches!(event, StreamEvent::Failed { .. }));
-    let generation = runtime.prepare_chat_send(&id, "Once more.").unwrap();
+    let generation = runtime.prepare_stream(&id, &Generate::Send("Once more.".to_owned()), None).unwrap();
     runtime.spawn_stream(generation, |_, _| ());
     runtime.stop();
     assert!(tailed.load(Ordering::SeqCst), "the stop waited for the chat's earlier stream as well");

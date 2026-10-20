@@ -167,7 +167,7 @@ impl Estimator<'_> {
         let Some(instruct) = &inputs.instruct else {
             let messages = inputs.build_chat_completions_messages(&selected);
             let tokens = messages.len() as i64 * CHAT_MESSAGE_OVERHEAD_TOKENS;
-            return vec![(Overhead::MessageEnvelope, Estimate::estimated(tokens, Method::FixedOverhead))];
+            return vec![(Overhead::MessageEnvelope, Estimate::measured(tokens, Method::FixedOverhead))];
         };
         let speaker = snapshot.request_type.speaker();
         let items: Vec<&Candidate> = selected.iter().filter(|item| !item.is_context_row()).collect();

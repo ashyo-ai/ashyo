@@ -15,7 +15,7 @@ use ashyo::provider::{
     ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, llamacpp, openai_compatible,
     render_proxy_prompt,
 };
-use ashyo::runtime::{Connection, Error as RuntimeError, Runtime};
+use ashyo::runtime::{Connection, Error as RuntimeError, Generate, Runtime};
 use ashyo::settings_patch;
 use ashyo::tokenizer::find_canonical_vocabulary;
 use ashyo::transport::{Delta, Error as TransportError, Event};
@@ -190,8 +190,8 @@ fn koboldcpp_sends_swipes_tests_the_connection_and_budgets_as_its_goldens() {
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("01_kobold_text_baseline_send"));
     assert_eq!(encode_swipe(&runtime, &id), golden("02_kobold_text_baseline_swipe"));
-    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap().prompt, "03_kobold_text_inspect_send");
-    let swipe = runtime.inspect_chat_swipe(&id, tail_turn_id(&runtime, &id)).unwrap().prompt;
+    assert_inspection(&inspect(&runtime, &id), "03_kobold_text_inspect_send");
+    let swipe = runtime.inspect(&id, &Generate::Swipe(tail_turn_id(&runtime, &id))).unwrap().prompt;
     assert_inspection(&swipe, "04_kobold_text_inspect_swipe");
     update(&runtime, &id, settings_patch!(sampler_overrides: map(json!({"temperature": 0.5}))));
     assert_eq!(encode_connection_test(&runtime, &id), golden("15_kobold_text_connection_test"));
@@ -199,7 +199,7 @@ fn koboldcpp_sends_swipes_tests_the_connection_and_budgets_as_its_goldens() {
     set_connection(&runtime, &budgeted, json!({"context_size": 4096}));
     populate(&runtime, &budgeted, populate_standard_transcript);
     assert_eq!(encode(&runtime, &budgeted), golden("21_kobold_text_budget_send"));
-    assert_inspection(&runtime.inspect_chat_send(&budgeted, "").unwrap().prompt, "22_kobold_text_inspect_budget");
+    assert_inspection(&inspect(&runtime, &budgeted), "22_kobold_text_inspect_budget");
 }
 
 #[test]
@@ -377,7 +377,7 @@ fn openrouter_sends_swipes_tests_the_connection_and_goes_without_a_system_prompt
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("16_openrouter_chat_baseline_send"));
     assert_eq!(encode_swipe(&runtime, &id), golden("17_openrouter_chat_baseline_swipe"));
-    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap().prompt, "18_openrouter_chat_inspect_send");
+    assert_inspection(&inspect(&runtime, &id), "18_openrouter_chat_inspect_send");
     assert_eq!(encode_connection_test(&runtime, &id), golden("20_openrouter_chat_connection_test"));
     let unprompted = test_model_chat(&runtime, None, json!({}));
     populate(&runtime, &unprompted, populate_standard_transcript);
@@ -535,7 +535,7 @@ fn serve_body(status: u16, body: &'static str) -> (u16, Receiver<(String, String
 #[test]
 fn the_connection_test_reports_its_refusals_and_the_providers_errors() {
     let runtime = staged("connection-test-refusals");
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     assert_eq!(runtime.test_chat_connection(&id).unwrap_err().to_string(), "Choose a connection provider first.");
     let id = test_model_chat(&runtime, None, json!({}));
     assert_eq!(runtime.test_chat_connection(&id).unwrap_err().to_string(), "API key is required.");
@@ -1003,7 +1003,7 @@ fn a_routed_send_learns_provider_names_once_for_the_listing() {
     let config = loopback_openrouter_config(&runtime, port);
     stage_stub_account(&runtime);
     let generate = |id: &str| {
-        let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
+        let generation = runtime.prepare_stream(id, &Generate::Send("Hello there.".to_owned()), None).unwrap();
         Connection::new(&runtime, &live_chat(&runtime, id), &config).unwrap().stream(generation);
     };
     let unrouted = test_model_chat(&runtime, None, json!({"account": STUB_ACCOUNT, "context_size": 8192}));
@@ -1093,7 +1093,7 @@ fn set_samplers(runtime: &Runtime, id: &str, values: Value) {
 }
 
 fn inspect(runtime: &Runtime, id: &str) -> ItemizedPrompt {
-    runtime.inspect_chat_send(id, "").unwrap().prompt
+    runtime.inspect(id, &Generate::Send(String::new())).unwrap().prompt
 }
 
 #[test]
@@ -1104,12 +1104,12 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
     let before = runtime.open_chat(&id).unwrap().to_bundle();
-    let inspection = runtime.inspect_chat_send(&id, "  And then?  ").unwrap().prompt;
+    let inspection = runtime.inspect(&id, &Generate::Send("  And then?  ".to_owned())).unwrap().prompt;
     assert!(inspection.artifact.ends_with("User:\nAnd then?\n\nAssistant:\n"));
     assert_eq!(inspection.items.len(), 6);
     assert_eq!(runtime.open_chat(&id).unwrap().to_bundle(), before);
-    let blank = runtime.inspect_chat_send(&id, "   ").unwrap().prompt;
-    let empty = runtime.inspect_chat_send(&id, "").unwrap().prompt;
+    let blank = runtime.inspect(&id, &Generate::Send("   ".to_owned())).unwrap().prompt;
+    let empty = inspect(&runtime, &id);
     assert_eq!((blank.artifact, blank.overview, blank.budget), (empty.artifact, empty.overview, empty.budget));
 }
 
@@ -1119,23 +1119,23 @@ fn inspecting_a_continue_leaves_the_message_open() {
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
     let tail = tail_turn_id(&runtime, &id);
-    let inspection = runtime.inspect_chat_continue(&id, tail).unwrap().prompt;
+    let inspection = runtime.inspect(&id, &Generate::Continue(tail)).unwrap().prompt;
     assert!(inspection.artifact.ends_with("Its first customer was the sunrise itself."));
 }
 
 #[test]
 fn inspecting_refuses_as_generating_does() {
     let runtime = staged("inspect-refusals");
-    let bare = runtime.create_chat(None);
-    let error = runtime.inspect_chat_send(&bare, "Hello.").unwrap_err();
+    let bare = runtime.create_chat(None, false);
+    let error = runtime.inspect(&bare, &Generate::Send("Hello.".to_owned())).unwrap_err();
     assert_eq!(error.to_string(), "Choose a connection provider first.");
     let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     populate(&runtime, &id, populate_standard_transcript);
     let tail = tail_turn_id(&runtime, &id);
-    let error = runtime.inspect_chat_continue(&id, tail).unwrap_err();
+    let error = runtime.inspect(&id, &Generate::Continue(tail)).unwrap_err();
     assert_eq!(error.to_string(), "Continuing a message requires a text-completions connection.");
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
-    let error = runtime.inspect_chat_swipe(&id, tail).unwrap_err();
+    let error = runtime.inspect(&id, &Generate::Swipe(tail)).unwrap_err();
     assert_eq!(error.to_string(), "Streaming in progress.");
 }
 

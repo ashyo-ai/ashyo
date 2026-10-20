@@ -5,7 +5,6 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::chat::{self, Chat, Message, Role, Store, Timestamp, Turn};
-use crate::config::Config;
 use crate::context::{
     self, ContextMarker, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType,
     Snapshot, build_prompt_overview, decode_context_record, effective_context_size,
@@ -16,9 +15,9 @@ use crate::view::ContextUsage;
 use super::streaming::continuation;
 use super::{Connection, Error, Result, Runtime, StreamEvent, typed};
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Previewed {
-    Send(Option<Turn>),
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Generate {
+    Send(String),
     Sysgen(String),
     Swipe(Uuid),
     Continue(Uuid),
@@ -27,7 +26,7 @@ pub enum Previewed {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preview {
     pub prompt: ItemizedPrompt,
-    pub previewed: Previewed,
+    pub draft: Option<Turn>,
 }
 
 struct Recorded<'a>(&'a Runtime);
@@ -39,77 +38,46 @@ impl ProviderCounts for Recorded<'_> {
     }
 }
 
-impl Connection<'_> {
-    fn inspect_prompt(
-        &self,
-        (chat, draft, prompt): (Chat, Option<&Turn>, Option<&str>),
-        request_type: RequestType,
-        source_turn: Option<Uuid>,
-    ) -> Result<ItemizedPrompt> {
-        let parity = self.runtime.providers(|state| state.parity.clone());
-        let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
-        let records = self.runtime.chat_records(&chat.id)?;
-        let planned = (&chat, draft, prompt);
-        let generation = (request_type, source_turn);
-        let snapshot =
-            estimator.freeze_prompt_snapshot(planned, &self.config, &parity, generation, None, records.as_ref());
-        let itemized = snapshot.map(|snapshot| ItemizedPrompt::new(&snapshot, &chat, draft, &estimator));
-        drop(chat);
-        self.stamp_counted();
-        Ok(itemized?)
-    }
-}
-
 impl Runtime {
-    fn streamable_copy(&self, chat_id: &str) -> Result<(Chat, Config)> {
+    pub fn inspect(&self, chat_id: &str, generate: &Generate) -> Result<Preview> {
         let mut shared = self.lock();
         let config = shared.config.clone();
-        Ok((Runtime::streamable_chat(&mut shared, chat_id)?.clone(), config))
-    }
-
-    pub fn inspect_chat_send(&self, chat_id: &str, content: &str) -> Result<Preview> {
-        let (chat, config) = self.streamable_copy(chat_id)?;
-        let content = typed(&chat, &config, content, Role::User)?;
-        let draft = (!content.is_empty())
-            .then(|| Turn { parent: chat.leaf(), ..Turn::new(Message::human(&chat, &config, content)) });
-        let connection = Connection::new(self, &chat, &config)?;
-        let prompt = connection.inspect_prompt((chat, draft.as_ref(), None), RequestType::Completion, None)?;
-        Ok(Preview { prompt, previewed: Previewed::Send(draft) })
-    }
-
-    pub fn inspect_chat_sysgen(&self, chat_id: &str, prompt: &str) -> Result<Preview> {
-        let (chat, config) = self.streamable_copy(chat_id)?;
-        let connection = Connection::new(self, &chat, &config)?;
-        let inspected = connection.inspect_prompt((chat, None, Some(prompt)), RequestType::Sysgen, None)?;
-        Ok(Preview { prompt: inspected, previewed: Previewed::Sysgen(prompt.to_owned()) })
-    }
-
-    pub fn inspect_chat_swipe(&self, chat_id: &str, turn_id: Uuid) -> Result<Preview> {
-        let (chat, config) = {
-            let mut shared = self.lock();
-            let config = shared.config.clone();
-            let (chat, _, _) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
-            (chat.clone(), config)
+        let (chat, draft, prompt, generation) = match *generate {
+            Generate::Send(ref content) => {
+                let chat = Runtime::streamable_chat(&mut shared, chat_id)?.clone();
+                let content = typed(&chat, &config, content, Role::User)?;
+                let draft = (!content.is_empty())
+                    .then(|| Turn { parent: chat.leaf(), ..Turn::new(Message::human(&chat, &config, content)) });
+                (chat, draft, None, (RequestType::Completion, None))
+            }
+            Generate::Sysgen(ref prompt) => {
+                let chat = Runtime::streamable_chat(&mut shared, chat_id)?.clone();
+                (chat, None, Some(prompt.as_str()), (RequestType::Sysgen, None))
+            }
+            Generate::Swipe(turn_id) => {
+                let (chat, _, _) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
+                (chat.clone(), None, None, (RequestType::CompletionSwipe, Some(turn_id)))
+            }
+            Generate::Continue(turn_id) => {
+                let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
+                chat.check_continuable(&config, turn, message)?;
+                let continued = continuation(chat, turn.id, message.id)?;
+                let mut chat = chat.clone();
+                chat.put_message(turn_id, continued)?;
+                (chat, None, None, (RequestType::CompletionContinue, None))
+            }
         };
+        drop(shared);
         let connection = Connection::new(self, &chat, &config)?;
-        let prompt = connection.inspect_prompt((chat, None, None), RequestType::CompletionSwipe, Some(turn_id))?;
-        Ok(Preview { prompt, previewed: Previewed::Swipe(turn_id) })
-    }
-
-    pub fn inspect_chat_continue(&self, chat_id: &str, turn_id: Uuid) -> Result<Preview> {
-        let (chat, config) = {
-            let mut shared = self.lock();
-            let config = shared.config.clone();
-            let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
-            chat.check_continuable(&config, turn, message)?;
-            let continued = continuation(chat, turn.id, message.id)?;
-            let mut chat = chat.clone();
-            chat.put_message(turn_id, continued)?;
-            (chat, config)
-        };
-        let connection = Connection::new(self, &chat, &config)?;
-        let prompt = connection.inspect_prompt((chat, None, None), RequestType::CompletionContinue, None)?;
-        Ok(Preview { prompt, previewed: Previewed::Continue(turn_id) })
+        let parity = self.providers(|state| state.parity.clone());
+        let estimator = Estimator { provider: &connection, vocabularies: &self.vocabularies };
+        let records = self.chat_records(&chat.id)?;
+        let planned = (&chat, draft.as_ref(), prompt);
+        let snapshot = estimator.freeze_prompt_snapshot(planned, &config, &parity, generation, None, records.as_ref());
+        let itemized = snapshot.map(|snapshot| ItemizedPrompt::new(&snapshot, &chat, draft.as_ref(), &estimator));
+        drop(chat);
+        connection.stamp_counted();
+        Ok(Preview { prompt: itemized?, draft })
     }
 
     pub fn read_message_itemization(&self, chat_id: &str, message_id: Uuid) -> Result<Itemization> {

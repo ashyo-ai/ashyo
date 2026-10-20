@@ -17,7 +17,7 @@ use ashyo::context::{
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, OutletFeed, Role};
 use ashyo::provider::ModelProvider;
 use ashyo::provider::{codex, koboldcpp, llamacpp, openai_compatible, openrouter};
-use ashyo::runtime::{Answer, Error, Paths, Preview, Previewed, Runtime, StreamEvent};
+use ashyo::runtime::{Answer, Error, Paths, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Request, Status, TransportStatus};
 use ashyo::view::{ContextUsage, Control, Loading, Number, TurnView};
@@ -234,7 +234,7 @@ fn box_at(app: &mut App, width: u16, height: u16) -> (String, Vec<String>) {
 }
 
 fn saved_chat(app: &App, name: &str) -> String {
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     app.runtime.rename_chat(&id, name).unwrap();
     app.runtime.close_chat(&id).unwrap();
     app.runtime.flush();
@@ -698,7 +698,7 @@ fn transcript(app: &App) -> Vec<String> {
 }
 
 fn chat_with_turns(app: &mut App, count: usize) -> String {
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 0..count {
         add_user_turn(app, &id, &format!("message {n}"));
     }
@@ -715,7 +715,7 @@ enum Said<'a> {
 use Said::{Model, System, User};
 
 fn chat_of(app: &mut App, said: &[Said]) -> String {
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for said in said {
         match *said {
             User(text) => drop(add_user_turn(app, &id, text)),
@@ -833,7 +833,7 @@ fn synthetic_inputs() -> Inputs {
 fn synthetic_prompt() -> ItemizedPrompt {
     let candidate = |kind, content: &str, tokens| {
         let mut candidate = Candidate::new(kind, Role::User, content.to_owned(), 0, Collector::Transcript);
-        candidate.estimate = Estimate::estimated(tokens, Method::ByteClasses);
+        candidate.estimate = Estimate::measured(tokens, Method::ByteClasses);
         candidate
     };
     let presentation = |header: &str, origin, eviction| Presentation {
@@ -1138,7 +1138,7 @@ fn tree_box(app: &mut App) -> (String, Vec<String>) {
 }
 
 fn forked_chat(app: &mut App) -> (String, Vec<Uuid>) {
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     let mut turns = Vec::new();
     let user = |app: &App, text: &str| add_user_turn(app, &id, text).id;
     let model = |app: &App, text: &str| add_model_turn(app, &id, text, "").id;
@@ -1266,7 +1266,7 @@ fn add_figured_turn(app: &App, id: &str, figures: Figures) {
 }
 
 fn figured_chat(app: &mut App, figures: Figures) -> String {
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_figured_turn(app, &id, figures);
     open_chat(app, &id);
     id
@@ -1395,7 +1395,7 @@ fn add_long_turns(app: &App, id: &str, turns: std::ops::Range<usize>) {
 }
 
 fn long_chat(app: &mut App, count: usize) -> String {
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_long_turns(app, &id, 0..count);
     open_chat(app, &id);
     id
@@ -1408,7 +1408,7 @@ fn turn_id(app: &App, said: &str) -> Uuid {
 }
 
 fn fenced_chat(app: &mut App, count: usize) {
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 0..count {
         add_user_turn(app, &id, &format!("Turn {n} opens.\n\n```\ncode\n```\n\nIt closes."));
     }

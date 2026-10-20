@@ -45,7 +45,7 @@ pub use catalog::{Catalog, CatalogEntry};
 pub use dialog::DialogState;
 pub use error::{Error, Result};
 pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
-pub use inspection::{Preview, Previewed};
+pub use inspection::{Generate, Preview};
 pub use provider::{Connection, endpoint_label};
 pub use streaming::{Generation, StreamEvent};
 pub use transcript::Imported;
@@ -439,24 +439,18 @@ impl Runtime {
         self.lock().catalog.get(id).map(|entry| entry.path.clone()).ok_or(Error::ChatNotFound)
     }
 
-    pub fn create_chat(&self, name: Option<String>) -> String {
+    pub fn create_chat(&self, name: Option<String>, temporary: bool) -> String {
         let mut shared = self.lock();
         let chat = shared.new_chat(Chat::new(name));
         let id = chat.id.clone();
         let chat = shared.opening(chat);
-        shared.registered_chats.insert(id.clone(), chat);
+        if temporary {
+            shared.temporary_chat = Some(chat);
+        } else {
+            shared.registered_chats.insert(id.clone(), chat);
+        }
         drop(shared);
-        info!("Created chat {id}");
-        id
-    }
-
-    pub fn create_temporary_chat(&self, name: Option<String>) -> String {
-        let mut shared = self.lock();
-        let chat = shared.new_chat(Chat::new(name));
-        let id = chat.id.clone();
-        shared.temporary_chat = Some(shared.opening(chat));
-        drop(shared);
-        info!("Created temporary chat {id}");
+        info!("Created {}chat {id}", if temporary { "temporary " } else { "" });
         id
     }
 
@@ -840,18 +834,12 @@ impl Runtime {
         Ok(view_turn(chat, turn_id)?)
     }
 
-    pub fn edit_message(&self, chat_id: &str, turn_id: Uuid, message_id: Uuid, content: &str) -> Result<TurnView> {
+    pub fn edit_message(&self, chat_id: &str, turn: Uuid, id: Uuid, reasoning: bool, text: &str) -> Result<TurnView> {
         let mut shared = self.lock();
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        Ok(changed(chat, turn_id, |chat| chat.edit_message(&config, turn_id, message_id, content))?.1)
-    }
-
-    pub fn edit_reasoning(&self, chat_id: &str, turn_id: Uuid, message_id: Uuid, reasoning: &str) -> Result<TurnView> {
-        let mut shared = self.lock();
-        let config = shared.config.clone();
-        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        Ok(changed(chat, turn_id, |chat| chat.edit_reasoning(&config, turn_id, message_id, reasoning))?.1)
+        let edit = if reasoning { Chat::edit_reasoning } else { Chat::edit_message };
+        Ok(changed(chat, turn, |chat| edit(chat, &config, turn, id, text))?.1)
     }
 
     pub fn set_turns_enabled(&self, chat_id: &str, turn_ids: &[Uuid], enabled: bool) -> Result<Vec<TurnView>> {

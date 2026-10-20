@@ -46,7 +46,7 @@ fn config_value() -> Value {
 }
 
 fn chat(runtime: &Runtime, preset: &str) -> String {
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     let patch = settings_patch!(connection_preset: Some(Some(preset.to_owned())));
     runtime.update_chat_settings(&id, &patch).unwrap();
     id
@@ -133,7 +133,7 @@ fn a_connection_without_a_provider_has_no_fields() {
     assert!(item.groups.is_empty());
     assert_eq!(item.connection_provider, None);
     assert!(item.connection_protocols.is_empty());
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     let settings = runtime.chat_settings(&id).unwrap();
     assert!(settings.connection.is_empty());
     assert!(settings.samplers.is_empty());
@@ -960,7 +960,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
 #[test]
 fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
     let (_, runtime) = seeded("tree-cut-order", &config_value());
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     let names = ["t1", "t2", "t3", "t4", "t5", "n"];
     let ids = names.map(uuid);
     let add = |name: &str| {
@@ -1000,7 +1000,7 @@ fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
 #[test]
 fn the_temporary_chat_is_marked() {
     let (_, runtime) = seeded("temporary", &config_value());
-    let id = runtime.create_temporary_chat(None);
+    let id = runtime.create_chat(None, true);
     let view = runtime.chat_view(&id).unwrap();
     assert!(view.temporary);
     assert!(view.turns.is_empty());
@@ -1035,7 +1035,7 @@ fn the_frontend_view_hides_stale_counts() {
     };
     runtime.with_chat(&c1, stamp).unwrap();
     assert_eq!(tokens(), (Some(7), Some(3)));
-    runtime.edit_message(&c1, t2, m2, "An edited reply.").unwrap();
+    runtime.edit_message(&c1, t2, m2, false, "An edited reply.").unwrap();
     assert_eq!(tokens(), (None, Some(3)));
     let edit_reasoning = |chat: &mut ashyo::chat::Chat| {
         chat.change_message(t2, m2, |message| message.edit_reasoning("Edited thinking.".to_owned()))
@@ -1063,7 +1063,7 @@ fn a_human_message_hides_its_edited_content_count() {
         turn.active().unwrap().current_tokens().content
     };
     assert_eq!(count(), Some(2));
-    runtime.edit_message(&c1, t1, m1, "Goodbye.").unwrap();
+    runtime.edit_message(&c1, t1, m1, false, "Goodbye.").unwrap();
     assert_eq!(count(), None);
 }
 
@@ -1153,7 +1153,7 @@ fn a_saved_routing_preset_shows_its_routing() {
 #[test]
 fn the_lore_settings_are_one_group_of_labelled_fields_at_sillytavern_s_defaults() {
     let (_, runtime) = seeded("lore-settings", &config_value());
-    let settings = runtime.chat_settings(&runtime.create_chat(None)).unwrap();
+    let settings = runtime.chat_settings(&runtime.create_chat(None, false)).unwrap();
     let fields = &settings.lore_settings;
     assert_eq!(fields.iter().map(|group| group.title).collect::<Vec<_>>(), ["Activation"]);
     let shown: Vec<(&str, &str)> =
@@ -1185,7 +1185,7 @@ fn the_lore_settings_are_one_group_of_labelled_fields_at_sillytavern_s_defaults(
 #[test]
 fn context_template_fields_mark_their_protocol() {
     let (_, runtime) = seeded("template-fields", &config_value());
-    let settings = runtime.chat_settings(&runtime.create_chat(None)).unwrap();
+    let settings = runtime.chat_settings(&runtime.create_chat(None, false)).unwrap();
     let marked = |protocol| -> Vec<&str> {
         let fields = settings.context_template_fields.iter();
         fields.filter(|field| field.extra == Some(protocol)).map(|field| field.key).collect()

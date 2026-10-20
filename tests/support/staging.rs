@@ -115,7 +115,7 @@ pub fn staged(name: &str) -> Runtime {
 }
 
 pub fn open_chat(runtime: &Runtime, provider: ProviderKey, system_prompt: Option<&str>, connection: Value) -> String {
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     let patch = settings_patch!(
         connection_provider: Some(Some(provider)),
         system_prompt: system_prompt.map(|text| Some(text.to_owned())),

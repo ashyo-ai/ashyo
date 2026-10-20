@@ -319,7 +319,7 @@ fn assert_default_provenance(candidates: &[Candidate]) {
 #[test]
 fn connection_test_candidates_have_the_default_provenance() {
     let runtime = scratch::runtime("connection-test-provenance");
-    let id = runtime.create_chat(None);
+    let id = runtime.create_chat(None, false);
     let patch = settings_patch!(
         connection_provider: Some(Some(koboldcpp::KEY)),
         system_prompt: Some(Some(SYSTEM_PROMPT.to_owned())),
@@ -536,7 +536,7 @@ fn a_row_item_is_priced_as_its_row_renders_it_and_costs_nothing_without_a_row() 
     let chat = chats::chat(&mut config, koboldcpp::KEY, Some("Be brief."));
     let system = &estimated(&chat, &config, &NoCounts).plan.candidates[0];
     assert_eq!(system.kind, CandidateKind::SystemPrompt);
-    assert_eq!(system.estimate, Estimate::estimated(0, Method::ByteClasses));
+    assert_eq!(system.estimate, Estimate::measured(0, Method::ByteClasses));
 }
 
 #[test]
@@ -632,7 +632,7 @@ fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
     let estimator = estimator(&NoCounts);
     estimate_every_item(&estimator, &mut snapshot);
     let estimate = estimator.build_prompt_estimate(&snapshot);
-    assert_eq!(estimate.overhead, [(Overhead::MessageEnvelope, Estimate::estimated(12, Method::FixedOverhead))]);
+    assert_eq!(estimate.overhead, [(Overhead::MessageEnvelope, Estimate::measured(12, Method::FixedOverhead))]);
 }
 
 #[test]
@@ -807,7 +807,7 @@ fn an_untokenized_prompt_is_neither_sampled_nor_fitted() {
     let mut snapshot = tokenized_snapshot();
     snapshot.backend_count = Some(500);
     snapshot.served_provider = Some("Alpha".to_owned());
-    snapshot.plan.candidates[0].estimate = Estimate::estimated(3, Method::ByteClasses);
+    snapshot.plan.candidates[0].estimate = Estimate::measured(3, Method::ByteClasses);
     let mut calibration = Calibration::default();
     calibration.record_prompt_envelope_sample(&snapshot);
     assert_eq!(calibration, Calibration::default());

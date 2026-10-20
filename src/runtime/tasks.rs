@@ -115,7 +115,7 @@ mod tests {
         let runtime = runtime("writes");
         let greetings = json!({"description": "Cat.", "greetings": ["Hi.", "Back?"]});
         runtime.save_library_object(Kind::Character, None, "Nyx", greetings.as_object().unwrap()).unwrap();
-        let chat_id = runtime.create_chat(None);
+        let chat_id = runtime.create_chat(None, false);
         runtime.rename_chat(&chat_id, "Tea").unwrap();
         let check = |what: &str| {
             assert!(runtime.flush().is_empty(), "{what}");
@@ -145,9 +145,9 @@ mod tests {
         check("a disabled turn");
         runtime.set_turns_enabled(&chat_id, &[uuid("a")], true).unwrap();
         check("an enabled turn");
-        runtime.edit_message(&chat_id, uuid("a"), uuid("a1"), "Edited.").unwrap();
+        runtime.edit_message(&chat_id, uuid("a"), uuid("a1"), false, "Edited.").unwrap();
         check("an edit");
-        runtime.edit_reasoning(&chat_id, uuid("b"), uuid("b1"), "Hmm.").unwrap();
+        runtime.edit_message(&chat_id, uuid("b"), uuid("b1"), true, "Hmm.").unwrap();
         check("an edited reasoning");
         let alternate = |chat: &mut Chat| chat.append_message(uuid("b"), generated("b2", 0.0, 0.0)).unwrap();
         runtime.with_chat(&chat_id, alternate).unwrap();
@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn the_writer_commits_on_a_fixed_clock() {
         let runtime = runtime("writer-clock");
-        let chat_id = runtime.create_chat(None);
+        let chat_id = runtime.create_chat(None, false);
         let tick = runtime.lock().next_write;
         runtime.rename_chat(&chat_id, "Tea").unwrap();
         assert_eq!(runtime.lock().next_write, tick, "a change does not restart the clock");
@@ -211,7 +211,7 @@ mod tests {
     fn an_open_waits_for_the_closed_chats_pending_write() {
         let runtime = runtime("pending-open");
         let events = runtime.stream_events();
-        let chat_id = runtime.create_chat(None);
+        let chat_id = runtime.create_chat(None, false);
         add_turn(&runtime, &chat_id, "a", &["a1"], None);
         runtime.flush();
         runtime.set_turns_enabled(&chat_id, &[uuid("a")], false).unwrap();

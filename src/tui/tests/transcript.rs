@@ -522,7 +522,7 @@ fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
 #[test]
 fn a_continue_appends_its_deltas_to_the_shown_message() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_user_turn(&app, &id, "Go on.");
     let continued = add_model_turn(&app, &id, "  It was late.  ", "Hmm.");
     open_chat(&mut app, &id);
@@ -987,7 +987,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
 #[test]
 fn the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_user_turn(&app, &id, "Run:\r\n~~~sh\nls\n~~~");
     let said = "    indented\n\n```rust\nfn main() {\n}\n```\n\n- step\n\n  ```\n\n  echo hi\n  ```\n\n```\n```";
     let reply = add_model_turn(&app, &id, said, "Think.");
@@ -1272,7 +1272,7 @@ fn goto_marks_a_message_by_number_and_brings_it_into_view() {
 fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
     let (mut app, _events) = start();
     app.ui.show_message_timestamps = false;
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 0..30 {
         add_user_turn(&app, &id, &format!("message {n}"));
     }
@@ -1811,7 +1811,7 @@ fn a_cards_text_starts_at_its_roles_column() {
     app.ui.show_message_timestamps = false;
     app.ui.reasoning_display = ashyo::config::ReasoningDisplay::AlwaysExpanded;
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 1..=8 {
         add_user_turn(&app, &id, &format!("message {n}"));
     }
@@ -1877,7 +1877,7 @@ fn a_cards_text_starts_at_its_roles_column() {
 #[test]
 fn ctrl_o_toggles_the_reasoning_blocks_until_the_display_changes() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 1..=3 {
         add_model_turn(&app, &id, &format!("Answer {n}."), &format!("Thought {n}."));
     }
@@ -1921,7 +1921,7 @@ fn ctrl_o_toggles_the_reasoning_blocks_until_the_display_changes() {
 fn the_menu_folds_one_messages_reasoning_until_ctrl_o_or_the_display_changes() {
     let (mut app, events) = start();
     app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 1..=3 {
         add_model_turn(&app, &id, &format!("Answer {n}."), &format!("Thought {n}."));
     }
@@ -1981,7 +1981,7 @@ fn the_menu_folds_one_messages_reasoning_until_ctrl_o_or_the_display_changes() {
 #[test]
 fn remove_reasoning_asks_then_empties_it_keeping_the_thinking_time() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_turn(&app, &id, |chat| {
         let mut message = model_message(chat, "Answer.");
         message.reply_mut().reasoning = Arc::new("Pondering.".into());
@@ -2024,7 +2024,7 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
 #[test]
 fn a_search_matches_message_content_never_its_card_or_reasoning() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_long_turns(&app, &id, 0..198);
     let figured = add_turn(&app, &id, |chat| {
         let mut message = Message::model(chat, &Config::default());
@@ -2073,7 +2073,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
 #[test]
 fn a_search_finds_a_needle_split_across_wrapped_lines_and_n_and_shift_n_walk_the_matches() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     let straddler = format!("Turn 50 {}hides a needle.", "word ".repeat(12));
     assert!(wrap_ranges(&straddler, 74).iter().all(|range| !straddler[range.clone()].contains("hides a needle")));
     for n in 0..200 {
@@ -2111,7 +2111,7 @@ fn a_search_finds_a_needle_split_across_wrapped_lines_and_n_and_shift_n_walk_the
 fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
     use super::super::transcript::matches;
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     let texts = [
         "- first item\n-  second  item\n\n1. one\n2) two\n\n2024. was a year",
         "Title\n=====\n\nSub\n---\n\nAfter the rule.",
@@ -2189,7 +2189,7 @@ fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
 #[test]
 fn a_continued_message_is_searched_as_it_streams_and_as_it_ends() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_user_turn(&app, &id, "first");
     let reply = add_model_turn(&app, &id, "The tail", "");
     open_chat(&mut app, &id);
@@ -2206,7 +2206,7 @@ fn a_continued_message_is_searched_as_it_streams_and_as_it_ends() {
 #[test]
 fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 0..8 {
         add_user_turn(&app, &id, &format!("message {n}"));
     }
@@ -2232,7 +2232,7 @@ fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
 #[test]
 fn n_steps_through_current_matches_after_an_edit_or_delete() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 0..5 {
         add_user_turn(&app, &id, &format!("needle {n}"));
     }
@@ -2275,7 +2275,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
 #[test]
 fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_hid() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     let first = add_user_turn(&app, &id, "first").id;
     let reply = add_model_turn(&app, &id, "other words", "").id;
     let swiped = app.runtime.with_chat(&id, |chat| {
@@ -2303,7 +2303,7 @@ fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_
 #[test]
 fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     let first = add_user_turn(&app, &id, "first").id;
     let said = add_model_turn(&app, &id, "needle here", "");
     let (said_turn, said) = (said.id, said.active().unwrap().id);
@@ -2312,9 +2312,9 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     find(&mut app, "needle");
-    let other = app.runtime.create_chat(None);
+    let other = app.runtime.create_chat(None, false);
     open_chat(&mut app, &other);
-    let copy = app.runtime.edit_message(&id, said_turn, said, "needle there").unwrap();
+    let copy = app.runtime.edit_message(&id, said_turn, said, false, "needle there").unwrap();
     assert!(copy.was.is_some());
     app.handle_event(StreamEvent::Finished { chat_id: id.clone(), turn: copy.clone() });
     let Session { transcript, .. } = app.parked.iter().find(|session| session.chat.id == id).unwrap();
@@ -2324,7 +2324,7 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
 #[test]
 fn a_continue_that_fails_shows_its_message_as_the_chat_keeps_it() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     add_user_turn(&app, &id, "first");
     let reply = add_model_turn(&app, &id, "It was late.  \n", "");
     open_chat(&mut app, &id);
@@ -2356,7 +2356,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
 #[test]
 fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 0..2 {
         add_user_turn(&app, &id, &format!("Turn {n} goes, {}hides a needle.", "word ".repeat(11)));
     }
@@ -2449,7 +2449,7 @@ fn a_click_reads_the_kept_window_as_a_built_one() {
 #[test]
 fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 1..=12 {
         let said = format!("message {n}{}", "\nline".repeat(8));
         if n == 5 {
@@ -2570,7 +2570,7 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
 fn a_chat_whose_other_branches_fail_closes_once_its_reply_and_edit_end() {
     let (mut app, _events) = start();
     let open = |app: &mut App, text: &str| {
-        let id = app.runtime.create_chat(Some(text.to_owned()));
+        let id = app.runtime.create_chat(Some(text.to_owned()), false);
         add_model_turn(app, &id, text, "");
         open_chat(app, &id);
         id
@@ -2646,7 +2646,7 @@ fn a_display_rule_sizes_cards_loaded_in_batches_by_the_text_they_show() {
     let rule = json!({"global": true, "pattern": "/ \\[status\\][\\s\\S]*\\[\\/status\\]/", "mode": "display_only",
                       "applies_to": ["your_messages"]});
     app.runtime.save_library_object(Kind::RegexScript, None, "Status", rule.as_object().unwrap()).unwrap();
-    let id = app.runtime.create_chat(None);
+    let id = app.runtime.create_chat(None, false);
     for n in 0..100 {
         add_user_turn(&app, &id, &format!("Turn {n}. [status]\nOne.\n\nTwo.\n\nThree.\n[/status]"));
     }
