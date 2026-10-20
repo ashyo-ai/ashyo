@@ -1,6 +1,6 @@
 use std::fs;
 
-use ashyo::chat::{self, Chat, Setting, SettingsPatch, Store, parse_state, state_to_string};
+use ashyo::chat::{self, Chat, Direction, Setting, SettingsPatch, Store, parse_state, state_to_string};
 use ashyo::config::{
     self, Config, ContextRow, ContextSection, EndpointIntent, Kind, Protocol, StopSequence, builtin, sampler_active,
 };
@@ -654,7 +654,7 @@ fn a_persona_switch_reseeds_an_untouched_greeting_keeping_its_swipe_label_and_sw
     add_hoot(&mut config);
     let mut chat = nyx_chat(&mut config);
     let first = chat.turns[0].id;
-    chat.cycle_turn_left(first).unwrap();
+    chat.cycle_turn(first, Direction::Left).unwrap();
     chat.label_turn(&chat.spot(first).unwrap(), "Gate").unwrap();
     chat.toggle_turn(first).unwrap();
     update(&mut chat, &mut config, persona("Ada")).unwrap();
@@ -1210,14 +1210,14 @@ fn a_chats_participants_are_its_settings_persona_and_character() {
 fn a_failing_settings_patch_changes_nothing() {
     let (paths, runtime) = seeded("patch-fails", &config_value());
     let id = runtime.create_chat(None);
-    let before = live_chat(&runtime, &id);
+    let before = live_chat(&runtime, &id).to_bundle();
     let patch = settings_patch!(
         global_banned_tokens: Some(vec!["ban".to_owned()]),
         persona: Some("Ada".to_owned()),
         character: Some("Nobody".to_owned()),
     );
     assert!(runtime.update_chat_settings(&id, &patch).is_err());
-    assert_eq!(live_chat(&runtime, &id), before);
+    assert_eq!(live_chat(&runtime, &id).to_bundle(), before);
     assert_eq!(runtime.config(), config());
     assert_eq!(saved_config(&paths), config());
     assert_eq!(runtime.flush(), Vec::<String>::new());

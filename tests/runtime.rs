@@ -260,9 +260,8 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
     assert_eq!(bundle.meta.characters, ["Assistant"]);
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta, bundle.meta);
 
-    let reopened = runtime.open_chat(&id).unwrap();
-    assert_eq!(reopened.to_bundle(), bundle);
-    assert_eq!(runtime.open_chat(&id).unwrap(), reopened);
+    assert_eq!(runtime.open_chat(&id).unwrap().to_bundle(), bundle);
+    assert_eq!(runtime.open_chat(&id).unwrap().to_bundle(), bundle, "and again while it is open");
 
     runtime.delete_chat(&id).unwrap();
     assert!(files(&paths).is_empty());
@@ -519,10 +518,10 @@ fn an_added_message_takes_its_role_and_the_formatting() {
         assert!(message.reply.is_none() && counted.is_none(), "{role:?}: written, counted later");
     }
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
-    let before = runtime.open_chat(&id).unwrap();
+    let before = runtime.open_chat(&id).unwrap().to_bundle();
     let error = runtime.add_message(&id, Role::User, "More.").unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::StreamingInProgress)));
-    assert_eq!(runtime.open_chat(&id).unwrap(), before, "refused, nothing changes");
+    assert_eq!(runtime.open_chat(&id).unwrap().to_bundle(), before, "refused, nothing changes");
 }
 
 #[test]
@@ -629,11 +628,11 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     assert!(matches!(error, Error::Chat(chat::Error::ReasoningNotModel)));
     assert_eq!(error.to_string(), "Only a model message has reasoning.");
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
-    let before = runtime.open_chat(&id).unwrap();
+    let before = runtime.open_chat(&id).unwrap().to_bundle();
     let error = runtime.swipe_turn(&id, a, Direction::Right).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::StreamingInProgress)));
     assert_eq!(error.to_string(), "Streaming in progress.");
-    assert_eq!(runtime.open_chat(&id).unwrap(), before, "refused, nothing changes");
+    assert_eq!(runtime.open_chat(&id).unwrap().to_bundle(), before, "refused, nothing changes");
 }
 
 #[test]

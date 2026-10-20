@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::load::{Tally, Unloaded};
 use super::place::{Branch, Grown, Joins, Key, Links, Placed, Placement, Remembered};
 use super::walk::{self, Join, Walker};
-use super::{Error, Hash, Message, Result, Spot, State, Stretch, Timestamp, TreeViewKind, Turn, Unsaved};
+use super::{Direction, Error, Hash, Message, Result, Spot, State, Stretch, Timestamp, TreeViewKind, Turn, Unsaved};
 use crate::config::{Config, Protocol, RegexTarget};
 use crate::context::{ContextMarker, Snapshot};
 use crate::prompt::apply_context_formatting;
@@ -17,7 +17,7 @@ use crate::rules::{self, Rules, chat_macros};
 use crate::text::{WHITESPACE, trim_whitespace, width};
 use crate::transport::Request;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Chat {
     pub id: String,
     pub name: Option<String>,
@@ -61,12 +61,6 @@ pub struct Revision(u64);
 impl Default for Revision {
     fn default() -> Revision {
         Revision(REVISIONS.fetch_add(1, Ordering::Relaxed))
-    }
-}
-
-impl PartialEq for Revision {
-    fn eq(&self, _: &Revision) -> bool {
-        true
     }
 }
 
@@ -1080,20 +1074,12 @@ impl Chat {
         self.change_turn(id, Turn::toggle)
     }
 
-    pub fn cycle_turn_left(&mut self, id: Uuid) -> Result<()> {
+    pub fn cycle_turn(&mut self, id: Uuid, direction: Direction) -> Result<()> {
         let id = self.follow(id);
         if self.find_turn(id)?.item_count() < 2 {
             return Ok(());
         }
-        self.change_turn(id, Turn::cycle_left)
-    }
-
-    pub fn cycle_turn_right(&mut self, id: Uuid) -> Result<()> {
-        let id = self.follow(id);
-        if self.find_turn(id)?.item_count() < 2 {
-            return Ok(());
-        }
-        self.change_turn(id, Turn::cycle_right)
+        self.change_turn(id, |turn| turn.cycle(direction))
     }
 
     pub fn check_swipe_room(&self, turn_id: Uuid) -> Result<()> {

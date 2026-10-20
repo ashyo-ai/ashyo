@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
-    Branched, Bundle, Chat, Error, Message, Meta, Role, Spot, State, Store, TreeViewKind, Turn, Unsaved,
+    Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, Spot, State, Store, TreeViewKind, Turn, Unsaved,
 };
 use ashyo::config::{Config, Kind};
 use serde_json::json;
@@ -177,20 +177,20 @@ fn toggling_marks_the_turn_and_chat() {
 #[test]
 fn cycling_wraps_around_and_changes_nothing_without_alternates() {
     let mut chat = chat(vec![alternates(&["a", "b", "c"], 0)]);
-    chat.cycle_turn_left(id("t")).unwrap();
+    chat.cycle_turn(id("t"), Direction::Left).unwrap();
     assert_eq!(chat.turns[0].active_message, Some(2));
     assert!(chat.turns[0].time_modified.is_some());
     assert!(chat.time_modified.is_some());
-    chat.cycle_turn_right(id("t")).unwrap();
+    chat.cycle_turn(id("t"), Direction::Right).unwrap();
     assert_eq!(chat.turns[0].active_message, Some(0));
-    chat.cycle_turn_right(id("t")).unwrap();
-    chat.cycle_turn_right(id("t")).unwrap();
+    chat.cycle_turn(id("t"), Direction::Right).unwrap();
+    chat.cycle_turn(id("t"), Direction::Right).unwrap();
     assert_eq!(chat.turns[0].active_message, Some(2));
-    chat.cycle_turn_right(id("t")).unwrap();
+    chat.cycle_turn(id("t"), Direction::Right).unwrap();
     assert_eq!(chat.turns[0].active_message, Some(0));
     let mut chat = self::chat(vec![turn("t", Vec::new(), 0)]);
-    chat.cycle_turn_left(id("t")).unwrap();
-    chat.cycle_turn_right(id("t")).unwrap();
+    chat.cycle_turn(id("t"), Direction::Left).unwrap();
+    chat.cycle_turn(id("t"), Direction::Right).unwrap();
     assert_eq!((chat.turns[0].active_message, chat.time_modified), (None, None));
 }
 
@@ -415,7 +415,7 @@ fn a_change_named_by_a_turn_or_message_a_copy_replaced_lands_on_the_active_branc
     chat.append_message(id("y"), user("y-n")).unwrap();
     chat.delete_turns(&[id("a")]).unwrap();
     let shared = chat.find_turn(id("y")).unwrap().clone();
-    chat.cycle_turn_left(id("y")).unwrap();
+    chat.cycle_turn(id("y"), Direction::Left).unwrap();
     let copy = chat.path().last().unwrap().id;
     chat.change_message(copy, id("y-n"), |message| *message = user("y-edited")).unwrap();
     chat.append_message(id("y"), user("y-o")).unwrap();
@@ -425,7 +425,7 @@ fn a_change_named_by_a_turn_or_message_a_copy_replaced_lands_on_the_active_branc
     let mut cycled = forked("y");
     cycled.delete_turns(&[id("a")]).unwrap();
     cycled.append_message(id("y"), user("y-n")).unwrap();
-    cycled.cycle_turn_left(id("y")).unwrap();
+    cycled.cycle_turn(id("y"), Direction::Left).unwrap();
     assert_eq!(
         cycled.path().last().unwrap().active_message,
         Some(0),
@@ -561,7 +561,7 @@ fn operations_act_on_a_turn_where_it_stands() {
     assert_eq!(chat.find_message(id("x-m")).unwrap().content.as_str(), "Edited.");
     chat.append_message(id("y"), user("y2")).unwrap();
     assert_eq!(path_ids(&chat), ["a", "b", "c"], "the leaf stays");
-    chat.cycle_turn_left(id("y")).unwrap();
+    chat.cycle_turn(id("y"), Direction::Left).unwrap();
     assert_eq!(chat.find_turn(id("y")).unwrap().active().unwrap().id, id("y-m"));
 }
 
@@ -574,9 +574,9 @@ fn a_label_is_trimmed_and_replaces_the_one_before() {
     assert!(chat.time_modified.is_some());
     chat.unsaved = Unsaved::default();
     chat.time_saved = chat.time_modified;
-    let saved = chat.clone();
+    let saved = chat.to_bundle();
     chat.label_turn(&Spot::owned(id("y")), "  checkpoint \t").unwrap();
-    assert_eq!(chat, saved, "its own label changes nothing");
+    assert_eq!(chat.to_bundle(), saved, "its own label changes nothing");
     assert!(!chat.unsaved(), "nothing to save");
     chat.label_turn(&Spot::owned(id("y")), "the fork").unwrap();
     assert_eq!(chat.find_turn(id("y")).unwrap().label.as_deref(), Some("the fork"));
@@ -617,7 +617,7 @@ fn a_fork_copies_the_path_down_to_the_turn() {
     chat.label_turn(&Spot::owned(id("b")), "before the fork").unwrap();
     chat.label_turn(&Spot::owned(id("y")), "elsewhere").unwrap();
     chat.append_message(id("x"), user("x2")).unwrap();
-    let original = chat.clone();
+    let original = chat.to_bundle();
 
     let fork = chat.fork(&Spot::owned(id("x"))).unwrap();
     assert_ne!(fork.id, chat.id);
@@ -632,7 +632,7 @@ fn a_fork_copies_the_path_down_to_the_turn() {
     assert_eq!(fork.find_turn(id("b")).unwrap().label.as_deref(), Some("before the fork"));
     assert_eq!(alternate_ids(fork.find_turn(id("x")).unwrap()), ["x-m", "x2"]);
     assert_eq!(fork.state, ashyo::chat::State { leaf: Some(id("x")), ..chat.state.clone() });
-    assert_eq!(chat, original, "the original is left as it was");
+    assert_eq!(chat.to_bundle(), original, "the original is left as it was");
     assert!(matches!(chat.fork(&Spot::owned(id("zz"))), Err(Error::TurnNotFound)));
     chat.delete_turns(&[id("a")]).unwrap();
     let fork = chat.fork(&Spot { turn: id("c"), via: chat.leaf() }).unwrap();
@@ -725,8 +725,7 @@ fn a_bundle_round_trips_ignoring_derived_metadata_and_selecting_defaults_for_abs
     assert_eq!(chat.time_modified, bundle.meta.time_modified);
     assert_eq!(chat.time_saved, bundle.meta.time_saved);
     assert_eq!(chat.to_bundle(), bundle);
-    let again = Chat::from_bundle(bundle.clone());
-    assert!(again.revision() != chat.revision() && again == chat, "equal content, equal chats, whatever the revision");
+    assert_ne!(Chat::from_bundle(bundle.clone()).revision(), chat.revision(), "equal content, its own revision");
     let mut stale = bundle.clone();
     stale.meta.duration = 99;
     stale.meta.personas.clear();

@@ -98,12 +98,6 @@ impl Clone for Tally {
     }
 }
 
-impl PartialEq for Tally {
-    fn eq(&self, _: &Tally) -> bool {
-        true
-    }
-}
-
 type First = (usize, String, Uuid);
 
 fn firsts<'a>(turns: impl IntoIterator<Item = (usize, &'a Turn)>, role: Role) -> Vec<First> {

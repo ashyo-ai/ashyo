@@ -108,20 +108,15 @@ pub(super) fn sweep(connection: &Connection) -> Done<Swept> {
     };
     let (mut hashes, mut seqs, mut understood) = (HashSet::new(), HashSet::new(), true);
     for (id, data) in pairs::<String>(connection, "SELECT id, data FROM record", [])? {
-        let record: Option<Value> = serde_json::from_str(&data).ok();
-        match record.as_ref().and_then(|record| record.get("version")) {
-            None | Some(Value::Null) => {
-                connection.execute("UPDATE message SET record = NULL WHERE record = ?1", [id])?;
-                swept.records += connection.execute("DELETE FROM record WHERE id = ?1", [id])?;
-            }
-            Some(version) => {
-                let record = record.as_ref().expect("a versioned record was read");
-                if version.as_u64() != Some(RECORD_VERSION)
-                    || !mark_context_record_references(record, &mut hashes, &mut seqs)
-                {
-                    understood = false;
-                }
-            }
+        let Ok(record) = serde_json::from_str::<Value>(&data) else {
+            connection.execute("UPDATE message SET record = NULL WHERE record = ?1", [id])?;
+            swept.records += connection.execute("DELETE FROM record WHERE id = ?1", [id])?;
+            continue;
+        };
+        if record.get("version").and_then(Value::as_u64) != Some(RECORD_VERSION)
+            || !mark_context_record_references(&record, &mut hashes, &mut seqs)
+        {
+            understood = false;
         }
     }
     if understood {

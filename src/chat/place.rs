@@ -476,12 +476,6 @@ impl Clone for Placement {
     }
 }
 
-impl PartialEq for Placement {
-    fn eq(&self, _: &Placement) -> bool {
-        true
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Joins(pub(super) BTreeMap<Uuid, Join>);
 

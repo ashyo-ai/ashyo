@@ -34,7 +34,6 @@ pub use domain::{Branched, Chat, LABEL_LIMIT, collapse_extra_whitespace};
 pub use error::{Error, Result};
 pub(crate) use load::Finished;
 pub use load::Unloaded;
-pub use place::Joins;
 pub(crate) use read::parse_settings;
 pub use read::parse_state;
 pub(crate) use records::{ItemRow, RECORD_VERSION, RecordRows};
@@ -125,6 +124,12 @@ pub struct Turn {
 pub struct Stretch {
     pub first: Uuid,
     pub last: Uuid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Right,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

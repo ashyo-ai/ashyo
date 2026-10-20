@@ -40,6 +40,7 @@ use crate::tokenizer::{self, Vocabularies, Vocabulary};
 use crate::transport::Stop;
 use crate::view::{BranchView, ChatView, GreetingChange, TurnView};
 
+pub use crate::chat::Direction;
 pub use catalog::{Catalog, CatalogEntry};
 pub use dialog::DialogState;
 pub use error::{Error, Result};
@@ -66,12 +67,6 @@ fn typed(chat: &Chat, config: &Config, content: &str, role: Role) -> chat::Resul
     let macros = chat_macros(chat, config);
     let content = Rules::of(&chat.state, config)?.stored(content, rules::target(role), false, &macros);
     Ok(apply_context_formatting(chat.state.context_template(config)?, &macros.expand(&content), false))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    Left,
-    Right,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -879,11 +874,7 @@ impl Runtime {
     pub fn swipe_turn(&self, chat_id: &str, turn_id: Uuid, direction: Direction) -> Result<TurnView> {
         self.change_chat(chat_id, |chat| {
             chat.check_streamable()?;
-            let (_, view) = changed(chat, turn_id, |chat| match direction {
-                Direction::Left => chat.cycle_turn_left(turn_id),
-                Direction::Right => chat.cycle_turn_right(turn_id),
-            })?;
-            Ok(view)
+            Ok(changed(chat, turn_id, |chat| chat.cycle_turn(turn_id, direction))?.1)
         })
     }
 

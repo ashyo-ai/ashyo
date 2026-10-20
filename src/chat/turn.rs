@@ -3,7 +3,9 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::container;
-use super::{Chat, Hash, Message, ModelReply, Role, SWIPE_LIMIT, SYSTEM_NAME, Stretch, Text, Timestamp, Tokens, Turn};
+use super::{
+    Chat, Direction, Hash, Message, ModelReply, Role, SWIPE_LIMIT, SYSTEM_NAME, Stretch, Text, Timestamp, Tokens, Turn,
+};
 use crate::config::{Config, Kind};
 
 pub(crate) fn participant(chat: &Chat, config: &Config, role: Role) -> String {
@@ -93,23 +95,16 @@ impl Message {
 
 impl Turn {
     pub fn new(message: Message) -> Turn {
-        let mut turn = Turn {
-            id: Uuid::new_v4(),
-            parent: None,
-            label: None,
-            enabled: true,
-            time_created: Timestamp::now(),
-            time_modified: None,
-            active_message: None,
-            alternates: Vec::new(),
-            shares: None,
-            copy_of: None,
-        };
+        let mut turn = Turn::bare(None, None);
         turn.append_item(message);
         turn
     }
 
     pub(super) fn link(first: Uuid, last: Uuid, parent: Option<Uuid>) -> Turn {
+        Turn::bare(parent, Some(Stretch { first, last }))
+    }
+
+    fn bare(parent: Option<Uuid>, shares: Option<Stretch>) -> Turn {
         Turn {
             id: Uuid::new_v4(),
             parent,
@@ -119,7 +114,7 @@ impl Turn {
             time_modified: None,
             active_message: None,
             alternates: Vec::new(),
-            shares: Some(Stretch { first, last }),
+            shares,
             copy_of: None,
         }
     }
@@ -174,37 +169,19 @@ impl Turn {
         self.mark_modified();
     }
 
-    pub fn enable(&mut self) {
-        self.enabled = true;
-        self.mark_modified();
-    }
-
-    pub fn disable(&mut self) {
-        self.enabled = false;
-        self.mark_modified();
-    }
-
     pub fn toggle(&mut self) {
-        if self.enabled {
-            self.disable();
-        } else {
-            self.enable();
-        }
+        self.enabled = !self.enabled;
+        self.mark_modified();
     }
 
-    pub fn cycle_left(&mut self) {
-        let count = self.item_count();
-        self.cycle(|active| (active + count - 1) % count);
-    }
-
-    pub fn cycle_right(&mut self) {
-        let count = self.item_count();
-        self.cycle(|active| (active + 1) % count);
-    }
-
-    fn cycle(&mut self, next: impl FnOnce(usize) -> usize) {
-        if let Some(active) = self.active_message {
-            self.active_message = Some(container::swipe(next(usize::from(active))));
+    pub fn cycle(&mut self, direction: Direction) {
+        if let Some(active) = self.active_message.map(usize::from) {
+            let count = self.item_count();
+            let next = match direction {
+                Direction::Left => active + count - 1,
+                Direction::Right => active + 1,
+            };
+            self.active_message = Some(container::swipe(next % count));
             self.mark_modified();
         }
     }

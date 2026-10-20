@@ -1103,11 +1103,11 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
     runtime.save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &values).unwrap();
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
-    let before = runtime.open_chat(&id).unwrap();
+    let before = runtime.open_chat(&id).unwrap().to_bundle();
     let inspection = runtime.inspect_chat_send(&id, "  And then?  ").unwrap().prompt;
     assert!(inspection.artifact.ends_with("User:\nAnd then?\n\nAssistant:\n"));
     assert_eq!(inspection.items.len(), 6);
-    assert_eq!(runtime.open_chat(&id).unwrap(), before);
+    assert_eq!(runtime.open_chat(&id).unwrap().to_bundle(), before);
     let blank = runtime.inspect_chat_send(&id, "   ").unwrap().prompt;
     let empty = runtime.inspect_chat_send(&id, "").unwrap().prompt;
     assert_eq!((blank.artifact, blank.overview, blank.budget), (empty.artifact, empty.overview, empty.budget));

@@ -1191,7 +1191,7 @@ fn the_preflight_passes_reach_the_itemization() {
 fn a_swept_unreadable_record_leaves_its_message_pointing_nowhere() {
     let (store, config, mut chat) = scratch_chat("gc-unreadable-pointer", Some("You are a stern archivist."));
     let first = exchange(&store, &config, &mut chat, "One.", "Two.");
-    write_record(&store, first, "{}");
+    write_record(&store, first, "{");
     sweep(&store, &mut chat);
     let second = exchange(&store, &config, &mut chat, "Three.", "Four.");
     assert_eq!(read_record(&store, second)["message_id"], second.to_string());
