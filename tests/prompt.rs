@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{self, Chat, Patch};
 use ashyo::config::{Config, InstructTemplate, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{Collector, RequestType};
-use ashyo::prompt::{Candidate, CandidateKind, ChatMessage, Inputs, Placement, Role, apply_context_formatting};
+use ashyo::prompt::{Candidate, CandidateKind, ChatMessage, Inputs, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
@@ -385,20 +385,6 @@ fn a_participant_s_display_name_speaks_for_it_wherever_its_name_did() {
 }
 
 #[test]
-fn frozen_inputs_ignore_later_changes() {
-    let mut config = config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    populate_standard_transcript(&mut chat);
-    let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let selected = candidates(&chat, &config);
-    set_instruct_value(&chat, &mut config, "user_prefix", json!("Human:\n"));
-    stage_context(&mut config, json!({"rows": []}));
-    let rendered = inputs.render_text_completions_prompt(&selected, RequestType::Completion).unwrap();
-    assert_eq!(rendered, golden("instruct/raw-role-labels.baseline"));
-    assert_ne!(render(&chat, &config, false), rendered);
-}
-
-#[test]
 fn freezing_needs_a_provider() {
     let config = config();
     let chat = Chat::new(None);
@@ -610,26 +596,6 @@ fn editing_a_message_applies_the_context_formatting() {
     chat.edit_message(&config, turn, id, "  spaced\n\n\n\nout reply  ").unwrap();
     assert_eq!(chat.find_message(id).unwrap().content.as_str(), "spaced\n\n\n\nout reply");
     assert!(matches!(chat.edit_message(&config, turn, Uuid::nil(), "x"), Err(chat::Error::MessageNotFound)));
-}
-
-#[test]
-fn formatting_output_trims_an_incomplete_last_sentence() {
-    let mut config = config();
-    stage_context(&mut config, json!({"trim_spaces": true, "trim_incomplete_sentences": true}));
-    let template = &config.context_templates[0];
-    let format = |text, output| apply_context_formatting(template, text, output);
-    assert_eq!(format("\"It holds.\" She checked the rope again and then", true), "\"It holds.\"");
-    assert_eq!(format("No terminator here", true), "No terminator here");
-    assert_eq!(format("Wait… “Really?”» and", true), "Wait… “Really?”»");
-    assert_eq!(format(" Done. and ", false), "Done. and");
-}
-
-#[test]
-fn normalizing_caps_line_feed_runs_at_two_and_trims() {
-    let mut config = config();
-    stage_context(&mut config, json!({"normalize_whitespace": true}));
-    let template = &config.context_templates[0];
-    assert_eq!(apply_context_formatting(template, "\n a\n\n\n\nb\r\n\n\nc \t", false), "a\n\nb\r\n\nc");
 }
 
 #[test]

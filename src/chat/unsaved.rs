@@ -269,8 +269,61 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::chat::Message;
-    use crate::config::Config;
+    use crate::chat::{Message, Patch, SettingsPatch};
+    use crate::config::{Config, ProviderKey};
+    use crate::context::{Plan, RequestType};
+    use crate::prompt::Inputs;
+
+    fn replied(name: &str, prompts: &[&str]) -> (Store, Chat, Uuid) {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat").join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut config = Config::default();
+        let mut chat = Chat::new(None);
+        let provider = Patch::from(ProviderKey::all().next());
+        chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
+            .unwrap();
+        for text in prompts {
+            chat.register_turn(Turn::new(Message::human(&chat, &config, (*text).to_owned())));
+        }
+        let inputs = Inputs::freeze(&chat, &config).unwrap();
+        let prompt = Snapshot::from_plan(Plan::new(Vec::new()), inputs, None, RequestType::Completion, None);
+        let message = Message::model(&chat, &config);
+        let reply = message.id;
+        chat.register_turn(Turn::new(message));
+        chat.keep_snapshot(reply, prompt);
+        (Store::new(dir.join("chat.db")), chat, reply)
+    }
+
+    fn moved(chat: &mut Chat, from: usize, to: usize) -> Uuid {
+        let id = chat.path()[from].id;
+        chat.move_turns(&[id], to).unwrap();
+        chat.path()[to].alternates[0].id
+    }
+
+    #[test]
+    fn a_reply_moved_while_its_failed_write_was_under_way_keeps_its_record_under_its_copy() {
+        let (store, mut chat, reply) = replied("record-moved-landing", &["Hello there."]);
+        let commit = chat.take_commit(&store);
+        let reply_turn = chat.message_turn(reply).unwrap().id;
+        chat.move_turns(&[reply_turn], 0).unwrap();
+        let copy = chat.path()[0].alternates[0].id;
+        chat.restore_commit(commit);
+        chat.save(&store).unwrap();
+        assert!(store.records().unwrap().unwrap().record(copy).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_copy_of_a_copy_made_while_the_first_copys_write_failed_keeps_the_record() {
+        let (store, mut chat, _) = replied("record-copy-chain", &["Hello there.", "Go on."]);
+        chat.save(&store).unwrap();
+        moved(&mut chat, 2, 1);
+        let commit = chat.take_commit(&store);
+        let second = moved(&mut chat, 1, 0);
+        chat.restore_commit(commit);
+        chat.save(&store).unwrap();
+        assert!(store.records().unwrap().unwrap().record(second).unwrap().is_some());
+    }
 
     #[test]
     fn a_save_takes_only_the_touched_turns_and_leaves_the_chats_turn_list_its_own() {

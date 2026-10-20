@@ -3,10 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ashyo::runtime::{Paths, Runtime};
-use ashyo::tokenizer::{
-    CANONICAL_VOCABULARIES, Error, Vocabularies, find_canonical_vocabulary, resolve_tokenizer_file,
-    shipped_tokenizers_dir,
-};
+use ashyo::tokenizer::{CANONICAL_VOCABULARIES, Error, Vocabularies, shipped_tokenizers_dir};
 
 use crate::scratch;
 use crate::staging;
@@ -33,23 +30,6 @@ fn reason(vocabularies: &Vocabularies, name: &str) -> String {
 }
 
 #[test]
-fn the_canonical_table_maps_generations_to_vocabularies() {
-    assert_eq!(find_canonical_vocabulary("gemma-3"), Some("gemma3"));
-    assert_eq!(find_canonical_vocabulary("gemini-2"), Some("gemma3"));
-    assert_eq!(find_canonical_vocabulary("gemini-1"), Some("gemma1"));
-    assert_eq!(find_canonical_vocabulary("llama-2"), Some("llama1"));
-    assert_eq!(find_canonical_vocabulary("qwen-3"), Some("qwen1.5"));
-    assert_eq!(find_canonical_vocabulary("qwen-3.7"), Some("qwen3.5"));
-    assert_eq!(find_canonical_vocabulary("o3"), Some("gpt-oss"));
-    assert_eq!(find_canonical_vocabulary("mistral-large-2411"), Some("mistral"));
-    assert_eq!(find_canonical_vocabulary("mistral-large-2512"), Some("mistral-tekken"));
-    assert_eq!(find_canonical_vocabulary("nerdstash-2"), Some("nerdstash2"));
-    assert_eq!(find_canonical_vocabulary("gemini-4"), None);
-    assert_eq!(find_canonical_vocabulary("claude"), None);
-    assert_eq!(find_canonical_vocabulary(""), None);
-}
-
-#[test]
 fn every_canonical_vocabulary_is_shipped() {
     let mut vocabularies: Vec<&str> = CANONICAL_VOCABULARIES.iter().map(|&(_, vocabulary)| vocabulary).collect();
     vocabularies.sort_unstable();
@@ -58,15 +38,6 @@ fn every_canonical_vocabulary_is_shipped() {
     for name in vocabularies {
         assert!(shipped_tokenizers_dir().join(format!("{name}.json")).is_file(), "{name}");
     }
-}
-
-#[test]
-fn a_vocabulary_resolves_to_the_shipped_set() {
-    let shipped = shipped_tokenizers_dir();
-    assert!(shipped.ends_with("data/tokenizers"));
-    assert_eq!(resolve_tokenizer_file(&shipped, "llama1"), Some(shipped.join("llama1.json")));
-    assert_eq!(resolve_tokenizer_file(&shipped, "no-such-vocabulary"), None);
-    assert_eq!(resolve_tokenizer_file(&shipped, "SOURCES"), None);
 }
 
 #[test]

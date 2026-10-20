@@ -552,4 +552,20 @@ mod tests {
         assert_eq!(expand("{{// a note :: about {{user}}}}kept"), "kept");
         assert_eq!(expand("Top\n\n{{trim}}\r\n\nBottom {{random::{{trim}}}}\nend"), "TopBottom end");
     }
+
+    #[test]
+    fn formatting_output_trims_an_incomplete_last_sentence() {
+        let template = ContextTemplate { trim_spaces: true, trim_incomplete_sentences: true, ..Default::default() };
+        let format = |text, output| apply_context_formatting(&template, text, output);
+        assert_eq!(format("\"It holds.\" She checked the rope again and then", true), "\"It holds.\"");
+        assert_eq!(format("No terminator here", true), "No terminator here");
+        assert_eq!(format("Wait… “Really?”» and", true), "Wait… “Really?”»");
+        assert_eq!(format(" Done. and ", false), "Done. and");
+    }
+
+    #[test]
+    fn normalizing_caps_line_feed_runs_at_two_and_trims() {
+        let template = ContextTemplate { normalize_whitespace: true, trim_spaces: false, ..Default::default() };
+        assert_eq!(apply_context_formatting(&template, "\n a\n\n\n\nb\r\n\n\nc \t", false), "a\n\nb\r\n\nc");
+    }
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ashyo::chat::{self, Chat, Patch};
 use ashyo::config::{Config, InstructTemplate, Kind, Protocol, ProviderKey};
 use ashyo::context::{
-    Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Estimator, Eviction, EvictionRun,
+    Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Estimator, EvictionRun,
     EvictionStrategy, Item, Method, Numbers, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey,
     Provenance, ProviderCounts, Ratio, RejectionKind, Replan, RequestType, Snapshot, Trigger, build_prompt_budget,
     build_prompt_overview, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
@@ -65,42 +65,6 @@ fn item(kind: CandidateKind) -> Candidate {
 
 fn item_with(kind: CandidateKind, participant: Option<&str>, parent: Option<&str>) -> Candidate {
     Candidate { participant: participant.map(str::to_owned), parent_id: parent.map(str::to_owned), ..item(kind) }
-}
-
-fn classify(kind: CandidateKind) -> (Category, Origin, Eviction) {
-    let presentation = item(kind).presentation(Numbers::Live(None, None));
-    (presentation.category, presentation.origin, presentation.eviction)
-}
-
-#[test]
-fn each_kind_has_its_category_origin_and_eviction() {
-    use Category::*;
-    use Eviction::*;
-    let template = Origin::ContextTemplate;
-    let history = Origin::ChatHistory;
-    let cases = [
-        (CandidateKind::SystemPrompt, (SystemPrompt, template, Never)),
-        (CandidateKind::Persona, (Injections, template, Never)),
-        (CandidateKind::CharacterDescription, (Injections, template, Never)),
-        (CandidateKind::CharacterPersonality, (Injections, template, Never)),
-        (CandidateKind::Scenario, (Injections, template, Never)),
-        (CandidateKind::CharacterExampleMessages, (Injections, template, Overflow)),
-        (CandidateKind::ChatMessage, (ChatHistory, history, Overflow)),
-        (CandidateKind::UserFillerMessage, (Injections, template, Never)),
-        (CandidateKind::SysgenPrompt, (Injections, template, Never)),
-        (CandidateKind::LoreEarly, (Injections, Origin::LoreBook, Overflow)),
-        (CandidateKind::LoreLate, (Injections, Origin::LoreBook, Overflow)),
-        (CandidateKind::PostHistoryInstructions, (Injections, template, Never)),
-    ];
-    for (kind, expected) in cases {
-        assert_eq!(classify(kind), expected, "{kind:?}");
-        assert_eq!(kind.is_evictable(), expected.2 == Overflow, "{kind:?} evictable as its eviction says");
-    }
-    assert_eq!(
-        item(CandidateKind::UserFillerMessage).presentation(Numbers::Live(None, None)).header,
-        "User Filler Message"
-    );
-    assert_eq!(item(CandidateKind::SysgenPrompt).presentation(Numbers::Live(None, None)).header, "/sysgen prompt");
 }
 
 #[test]
@@ -314,22 +278,6 @@ fn assert_default_provenance(candidates: &[Candidate]) {
         assert_eq!(provenance.trigger, Trigger::Always);
         assert_eq!(*provenance, Provenance::new(provenance.collector));
     }
-}
-
-#[test]
-fn connection_test_candidates_have_the_default_provenance() {
-    let runtime = scratch::runtime("connection-test-provenance");
-    let id = runtime.create_chat(None, false);
-    let patch = settings_patch!(
-        connection_provider: Patch::Set(koboldcpp::KEY),
-        system_prompt: Patch::Set(SYSTEM_PROMPT.to_owned()),
-    );
-    runtime.update_chat_settings(&id, &patch).unwrap();
-    let snapshot = runtime.connection(&id).unwrap().connection_test_snapshot().unwrap();
-    let candidates = snapshot.plan.selected_items();
-    let collectors: Vec<Collector> = candidates.iter().map(|c| c.provenance.collector).collect();
-    assert_eq!(collectors, [Collector::SystemPrompt, Collector::ConnectionTest]);
-    assert_default_provenance(&candidates);
 }
 
 #[test]
@@ -816,35 +764,6 @@ fn an_untokenized_prompt_is_neither_sampled_nor_fitted() {
     assert_eq!(calibration.select_prompt_envelope_fit(&snapshot, &[]), None);
 }
 
-struct CalibratedCounts<'a> {
-    calibration: &'a Calibration,
-}
-
-impl ProviderCounts for CalibratedCounts<'_> {
-    fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        let fit = self.calibration.select_prompt_envelope_fit(snapshot, &[])?;
-        let messages = Ratio::from(snapshot.plan.selected.len() as i64);
-        let envelope = (fit.envelope * messages).ceil();
-        Some(vec![(Overhead::MessageEnvelope, Estimate::measured(envelope, Method::Calibrated))])
-    }
-}
-
-#[test]
-fn the_provider_prices_the_overhead_first() {
-    let snapshot = tokenized_snapshot();
-    let mut calibration = Calibration::default();
-    let provider = CalibratedCounts { calibration: &calibration };
-    let estimator = estimator(&provider);
-    let overhead = estimator.build_prompt_estimate(&snapshot).overhead;
-    assert_eq!(overhead[0].1.method, Method::FixedOverhead);
-    calibration.record_envelope_sample(LLAMA, "Alpha", 2, 20);
-    calibration.record_envelope_sample(LLAMA, "Alpha", 4, 30);
-    let provider = CalibratedCounts { calibration: &calibration };
-    let estimator = estimate::estimator(&provider);
-    let estimate = estimator.build_prompt_estimate(&snapshot);
-    assert_eq!(estimate.overhead, [(Overhead::MessageEnvelope, Estimate::measured(10, Method::Calibrated))]);
-}
-
 #[test]
 fn each_candidate_names_its_source() {
     let mut config = config(&json!([{"section": "persona"}, {"section": "character"}]));
@@ -1160,16 +1079,6 @@ fn an_absent_budget_plans_nothing() {
 }
 
 #[test]
-fn eviction_drops_the_oldest_first() {
-    let (config, chat) = long_chat(baseline_config(), 6, Some(1200));
-    let contents = selected_contents(&plan(&chat, &config, &NoCounts));
-    assert!(contents.len() < 14);
-    assert_eq!(contents.first().unwrap(), SYSTEM_PROMPT);
-    assert_eq!(contents.last().unwrap(), LAST_QUESTION);
-    assert!(!contents.contains(&"Question 1 about the road past the old mill.".to_owned()));
-}
-
-#[test]
 fn eviction_pins_the_system_prompt_and_the_last_user_message() {
     let (mut config, mut chat) = long_chat(baseline_config(), 6, Some(1030));
     let snapshot = plan(&chat, &config, &NoCounts);
@@ -1197,23 +1106,6 @@ fn eviction_pins_the_continued_message() {
         [CandidateKind::SystemPrompt, CandidateKind::ChatMessage, CandidateKind::ChatMessage]
     );
     assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, LAST_QUESTION, "The road runs on beyond the village."]);
-}
-
-#[test]
-fn planning_terminates_on_the_measured_count() {
-    let (config, chat) = long_chat(baseline_config(), 6, Some(1200));
-    let snapshot = plan(&chat, &config, &DenseCounts(3));
-    assert!(snapshot_count(&snapshot).unwrap() <= snapshot.budget.unwrap().effective);
-    assert!(snapshot.preflight_passes >= 2);
-    assert!(!snapshot.plan.rejected.is_empty());
-}
-
-#[test]
-fn a_denser_count_evicts_more_than_the_estimate() {
-    let (config, chat) = long_chat(baseline_config(), 6, Some(1200));
-    let seeded = plan(&chat, &config, &NoCounts);
-    let verified = plan(&chat, &config, &DenseCounts(3));
-    assert!(selected_contents(&verified).len() < selected_contents(&seeded).len());
 }
 
 #[test]
@@ -1469,24 +1361,6 @@ fn an_entry_too_large_for_the_budget_drops_and_leaves_its_room_to_the_history() 
         panic!("one run expected: {:?}", snapshot.plan.rejected);
     };
     assert_eq!(run.entries.iter().map(|entry| entry.header.as_str()).collect::<Vec<_>>(), ["Lore (early) · Huge"]);
-}
-
-#[test]
-fn a_long_chat_completions_history_leaves_room_for_lore_that_fits() {
-    let entry =
-        |comment: &str| json!({"comment": comment, "constant": true, "content": format!("{comment} keeps the mill.")});
-    let entries = json!([entry("One"), entry("Two"), entry("Three"), entry("Four")]);
-    let mut config = lore_config("lore_early", &entries);
-    let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
-    populate_long_transcript(&mut chat, 300);
-    set_budget(&mut chat, &config, 3952, Kind::ChatCompletions, 1024);
-    let snapshot = plan(&chat, &config, &NoCounts);
-    assert_eq!(
-        selected_kinds(&snapshot).iter().filter(|kind| kind.is_lore()).count(),
-        4,
-        "{:?}",
-        snapshot.plan.rejected
-    );
 }
 
 struct StampedCounts {

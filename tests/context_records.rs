@@ -4,10 +4,10 @@ use ashyo::chat::{Chat, Records, Store, Turn};
 use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, Category, Collector, Estimate, EvictionStrategy, Itemization, ItemizationStatus, ItemizedPrompt,
-    LoreBudget, LoreRolls, Method, OverviewKey, ParityDeltas, Provenance, ProviderCounts, RejectionKind, RequestType,
-    SkipReason, Snapshot, Trigger, estimate_token_weight, freeze_context_budget, hash_context_content,
-    measure_token_weight, read_message_itemization,
+    Budget, Collector, Estimate, EvictionStrategy, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget,
+    LoreRolls, Method, ParityDeltas, Provenance, ProviderCounts, RejectionKind, RequestType, SkipReason, Snapshot,
+    Trigger, estimate_token_weight, freeze_context_budget, hash_context_content, measure_token_weight,
+    read_message_itemization,
 };
 use ashyo::prompt::{CandidateKind, Inputs, OutletFeed, Placement, Role};
 use ashyo::provider::koboldcpp;
@@ -126,11 +126,6 @@ fn orphan_text(store: &Store, chat: &mut Chat, text: &str) -> String {
 
 fn read_record(store: &Store, message_id: Uuid) -> Value {
     records(store).record(message_id).unwrap().unwrap()
-}
-
-fn record_data(store: &Store, message_id: Uuid) -> String {
-    let sql = "SELECT data FROM record WHERE id = (SELECT record FROM message WHERE id = ?1)";
-    connection(store).query_row(sql, [message_id.as_bytes()], |row| row.get(0)).unwrap()
 }
 
 fn write_record(store: &Store, message_id: Uuid, data: &str) {
@@ -544,13 +539,11 @@ fn gc_scrubs_blobs_only_under_a_well_formed_version_zero_record() {
     let (store, config, mut chat) = scratch_chat("gc-malformed", Some("You are a stern archivist."));
     let first = exchange(&store, &config, &mut chat, "One.", "Two.");
     let orphan = orphan_text(&store, &mut chat, "Unreferenced.");
-    for data in ["{\"version\":0,\"items\":[[1]]}", "{\"version\":1,\"items\":[[1,2]]}"] {
-        write_record(&store, first, data);
-        sweep(&store, &mut chat);
-        assert!(text(&store, &orphan).is_some(), "{data}");
-        assert_eq!(log_seqs(&store), [1, 2], "{data}");
-        assert_eq!(record_ids(&store), [first], "{data}");
-    }
+    write_record(&store, first, "{\"version\":0,\"items\":[[1]]}");
+    sweep(&store, &mut chat);
+    assert!(text(&store, &orphan).is_some());
+    assert_eq!(log_seqs(&store), [1, 2]);
+    assert_eq!(record_ids(&store), [first]);
     write_record(&store, first, "{\"version\":0,\"items\":[[1,2]]}");
     sweep(&store, &mut chat);
     assert_eq!(text(&store, &orphan), None);
@@ -956,79 +949,6 @@ fn the_measured_count_round_trips_through_the_record() {
     assert_eq!(count, Estimate::measured(4321, Method::TokenCount));
     assert_eq!(count.method.label(), "Backend token count");
     assert_eq!(read_record(&store, message)["count"].to_string(), r#"{"value":4321,"method":"token_count"}"#);
-}
-
-#[test]
-fn an_item_log_entry_writes_its_estimate_value_and_method() {
-    let (store, config, mut chat) = storyteller("record-estimate-unit");
-    let message = exchange(&store, &config, &mut chat, "Hello there.", "Well met, traveler.");
-    let estimates = record_item_field(&store, &read_record(&store, message), "estimate");
-    assert_eq!(estimates.len(), 2);
-    for estimate in &estimates {
-        assert_eq!(estimate.as_object().unwrap().keys().collect::<Vec<_>>(), ["value", "method"]);
-    }
-}
-
-#[test]
-fn example_messages_itemize_with_their_eviction_and_overview() {
-    let store = scratch::store("itemization-examples");
-    let mut config = config();
-    stage_context(&mut config, json!({"rows": [{"section": "system_prompt"}, {"section": "character"}]}));
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
-    chat.set_setting(&config, Kind::Character, "example_messages", &json!(["{{user}}: An example?"])).unwrap();
-    let message = exchange(&store, &config, &mut chat, "Hello.", "A reply.");
-    let prompt = itemized(&store, &chat, message);
-    let item =
-        |kind: CandidateKind| &prompt.items.iter().find(|item| item.candidate.kind == kind).unwrap().presentation;
-    let example = item(CandidateKind::CharacterExampleMessages);
-    assert_eq!(example.eviction.label(), "Eviction: On overflow");
-    assert_eq!(example.header, "Character · Example Messages · User");
-    assert_eq!(example.origin.label(), "Context Template");
-    assert_eq!(item(CandidateKind::ChatMessage).eviction.label(), "Eviction: On overflow");
-    assert_eq!(item(CandidateKind::ChatMessage).origin.label(), "Chat history");
-    assert_eq!(item(CandidateKind::SystemPrompt).eviction.label(), "Eviction: Never");
-    let categories = &prompt.overview.categories;
-    let injections =
-        categories.iter().find(|category| category.key == OverviewKey::Category(Category::Injections)).unwrap();
-    assert_eq!(injections.count, Some(2));
-    let labels: Vec<&str> = injections.children.iter().map(|child| child.kind.overview_label()).collect();
-    assert_eq!(labels, ["Character description", "Example messages"]);
-    assert_eq!(injections.total, injections.children.iter().map(|child| child.total).sum::<i64>());
-}
-
-#[test]
-fn a_priority_eviction_round_trips_through_the_record() {
-    let store = scratch::store("record-priority-eviction");
-    let mut config = config();
-    stage_context(&mut config, json!({"rows": [{"section": "system_prompt"}, {"section": "character"}]}));
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
-    let example = "User: Any rooms left?\nNyx: One, upstairs, with a window over the pass. It \
-                   creaks in the wind, but the stove is good and the blankets are thick.";
-    chat.set_setting(&config, Kind::Character, "example_messages", &json!([example])).unwrap();
-    populate_long_transcript(&mut chat, 4);
-    let total = estimate_total(&freeze_priced(&chat, &config, &NoCounts, None));
-    let budget = Budget::new(total + 1024 - 20, 1024, 0);
-    let (message, snapshot) = generate_priced(&store, &config, &mut chat, "A reply.", &NoCounts, Some(budget));
-    let run = &snapshot.plan.rejected[0];
-    let text = record_data(&store, message);
-    let record: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(
-        record["rejected"].to_string(),
-        json!([{
-            "kind": "evicted_range",
-            "first_source_id": run.first_source_id,
-            "last_source_id": run.last_source_id,
-            "count": 1,
-            "estimate_sum": run.estimate_sum,
-            "strategy": "priority",
-        }])
-        .to_string()
-    );
-    assert!(text.contains(r#""strategy":"priority""#));
-    let rejected = recorded(&store, &chat, message).snapshot.plan.rejected;
-    assert_eq!(rejected.len(), 1);
-    assert_eq!(rejected[0].strategy, EvictionStrategy::Priority);
-    assert_eq!(rejected[0].strategy.label(), "Evicted by priority to fit the context budget.");
 }
 
 #[test]

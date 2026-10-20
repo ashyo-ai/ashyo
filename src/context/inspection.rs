@@ -278,30 +278,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_moved_while_its_failed_write_was_under_way_keeps_its_record_under_its_copy() {
-        let (store, _, mut chat, reply) = replied("record-moved-landing", &["Hello there."]);
-        let commit = chat.take_commit(&store);
-        let reply_turn = chat.message_turn(reply).unwrap().id;
-        chat.move_turns(&[reply_turn], 0).unwrap();
-        let copy = chat.path()[0].alternates[0].id;
-        chat.restore_commit(commit);
-        chat.save(&store).unwrap();
-        assert!(store.records().unwrap().unwrap().record(copy).unwrap().is_some());
-    }
-
-    #[test]
-    fn a_copy_of_a_copy_made_while_the_first_copys_write_failed_keeps_the_record() {
-        let (store, _, mut chat, _) = replied("record-copy-chain", &["Hello there.", "Go on."]);
-        chat.save(&store).unwrap();
-        moved(&mut chat, 2, 1);
-        let commit = chat.take_commit(&store);
-        let second = moved(&mut chat, 1, 0);
-        chat.restore_commit(commit);
-        chat.save(&store).unwrap();
-        assert!(store.records().unwrap().unwrap().record(second).unwrap().is_some());
-    }
-
-    #[test]
     fn a_reply_copied_again_while_its_first_copy_s_write_is_under_way_numbers_along_the_path_it_was_made_for() {
         let (store, _, mut chat, _) = replied("record-copied-twice", &["One.", "Two.", "Three."]);
         let vocabularies = Vocabularies::new(PathBuf::new());
