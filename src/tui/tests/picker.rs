@@ -678,7 +678,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     press(&mut app, &[KeyCode::Backspace, KeyCode::Down, KeyCode::Enter]);
     assert!(app.dock.is_none() && composer(&app).is_empty(), "enter sets the model and empties the composer");
     assert_eq!(shown_chat(&app).status.model.as_deref(), Some("test/model-3"));
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(composer(&app), "model-", "the emptying a step");
     clear(&mut app);
     command(&mut app, "/model");

@@ -82,38 +82,42 @@ fn the_composer_edits_undoes_and_redoes_as_gos() {
     let (mut app, _events) = start();
     app.focus = Focus::Composer;
     type_text(&mut app, "hello world");
-    for (c, text, why) in [
-        ('u', "hello ", "a word a step"),
-        ('u', "", ""),
-        ('u', "", "nothing left to undo"),
-        ('r', "hello ", ""),
-        ('r', "hello world", ""),
-        ('r', "hello world", "nothing left to redo"),
+    let (control, shifted) = (KeyModifiers::CONTROL, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    for (c, modifiers, text, why) in [
+        ('u', control, "hello world", "ctrl+u no longer undoes"),
+        ('z', control, "hello ", "a word a step"),
+        ('z', control, "", ""),
+        ('z', control, "", "nothing left to undo"),
+        ('z', shifted, "hello ", "ctrl+shift+z redoes"),
+        ('Z', control, "hello world", "as does the shifted letter a terminal may report"),
+        ('z', control, "hello ", ""),
+        ('r', control, "hello world", "as does ctrl+r"),
+        ('r', control, "hello world", "nothing left to redo"),
     ] {
-        ctrl(&mut app, c);
+        chord(&mut app, KeyCode::Char(c), modifiers);
         assert_eq!(composer(&app), text, "{why}");
     }
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     type_text(&mut app, "there");
-    ctrl(&mut app, 'r');
+    chord(&mut app, KeyCode::Char('z'), shifted);
     assert_eq!(composer(&app), "hello there", "an edit after an undo drops the redo");
     replace(&mut app, "abc");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(composer(&app), "abc", "a run of deletions is one step");
     app.handle_input(Event::Paste("def".to_owned()));
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(composer(&app), "abc", "a paste is one step");
     press(&mut app, &[KeyCode::Left]);
     type_text(&mut app, "X");
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!((composer(&app), app.composer.editor.cursor()), ("abc", 2), "the cursor goes back too");
     replace(&mut app, "xyz");
     draw(&mut app, 40, 20);
     let line = app.layout.composer_top() + 1;
     click(&mut app, 2, line);
     type_text(&mut app, "Y");
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(composer(&app), "xyz", "a click ends the step as an arrow does");
     replace(&mut app, "/settings/sub/");
     chord(&mut app, KeyCode::Backspace, KeyModifiers::CONTROL);
@@ -165,7 +169,7 @@ fn a_drag_copies_unwrapped_on_its_release_and_a_click_copies_nothing() {
     assert_eq!(app.composer.editor.selected_text(), Some(" this"));
     ctrl(&mut app, 'x');
     assert_eq!((composer(&app), app.output.last()), ("cut out", Some(&clipboard::copy(" this"))));
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(composer(&app), "cut this out", "a cut is a step");
     press(&mut app, &[KeyCode::End]);
     chord(&mut app, KeyCode::Left, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
@@ -803,7 +807,7 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 10, 0);
     let copied = drag_copy(&mut app, (10, 3), (4, 0));
     assert!(!copied.contains(hidden.trim()), "a drag onto the line stops below it: {copied:?}, {hidden:?}");
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(app.search.as_ref().unwrap().text(), "MESSAGE ", "the list filters' undo");
     ctrl(&mut app, 'r');
     press(&mut app, &[KeyCode::Enter]);
@@ -1483,7 +1487,7 @@ fn up_and_down_walk_the_history_from_an_empty_composer() {
     }
     assert_eq!(app.recall, None, "once emptied, the walk ended");
     press(&mut app, &[KeyCode::Up]);
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(composer(&app), "", "a recall is a step");
     press(&mut app, &[KeyCode::Up]);
     type_text(&mut app, "!");
@@ -1527,7 +1531,7 @@ fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
     assert_eq!(app.dock.as_ref().unwrap().cursor, 1);
     press(&mut app, &[KeyCode::Enter]);
     assert!(composer(&app) == "two\nlines" && app.dock.is_none(), "enter puts the entry in the composer");
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(composer(&app), "ES", "a step");
     alt(&mut app, 'h');
     press(&mut app, &[KeyCode::Tab]);

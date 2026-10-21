@@ -137,13 +137,13 @@ fn the_text_editor_undoes_pastes_copies_and_cuts() {
     let (mut app, _events) = start();
     open_description(&mut app, "Me. Hi");
     type_text(&mut app, "!");
-    ctrl(&mut app, 'u');
-    assert_eq!(written(&mut app).text(), "Me. Hi", "ctrl+u undoes");
-    ctrl(&mut app, 'r');
-    assert_eq!(written(&mut app).text(), "Me. Hi!", "ctrl+r redoes");
+    ctrl(&mut app, 'z');
+    assert_eq!(written(&mut app).text(), "Me. Hi", "ctrl+z undoes");
+    chord(&mut app, KeyCode::Char('z'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    assert_eq!(written(&mut app).text(), "Me. Hi!", "ctrl+shift+z redoes");
     app.handle_input(Event::Paste("\r\none\rtwo".to_owned()));
     assert_eq!(written(&mut app).text(), "Me. Hi!\none\ntwo", "a paste's line breaks are newlines");
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(written(&mut app).text(), "Me. Hi!", "a paste is one step");
     chord(&mut app, KeyCode::Left, KeyModifiers::SHIFT | KeyModifiers::CONTROL);
     ctrl(&mut app, 'c');
@@ -152,7 +152,7 @@ fn the_text_editor_undoes_pastes_copies_and_cuts() {
     ctrl(&mut app, 'x');
     assert_eq!(app.output.pop(), Some(clipboard::copy("Me. ")), "cut");
     assert_eq!(written(&mut app).text(), "Hi!");
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(written(&mut app).text(), "Me. Hi!", "a cut is one step");
     ctrl(&mut app, 'x');
     assert!(app.output.is_empty() && written(&mut app).text() == "Me. Hi!", "nothing to cut, nothing cut");
@@ -177,7 +177,7 @@ fn the_mouse_places_selects_and_scrolls_in_the_text_editor() {
     assert_eq!(written(&mut app).offset, WHEEL_STEP as usize, "the wheel scrolls");
     assert_eq!(line(&mut app), WHEEL_STEP as usize + visible - 1, "the cursor kept on screen");
     type_text(&mut app, "y");
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert!(written(&mut app).text().contains("\nx\n"), "the scroll ended the typing's step");
 }
 

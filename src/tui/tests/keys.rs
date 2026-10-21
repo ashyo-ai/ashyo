@@ -462,7 +462,7 @@ fn esc_closes_one_thing_a_press_in_order() {
     advance(300);
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(composer(&app), "", "two presses within the window clear it");
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(composer(&app), "draft", "the clear is a step");
 }
 
@@ -664,7 +664,7 @@ fn each_chat_keeps_its_own_draft_handed_over_on_a_switch_a_pause_a_send_and_a_qu
     assert_eq!(composer(&app), "Loose", "an empty draft leaves the text typed with no chat shown");
     open_chat(&mut app, &on_disk);
     assert_eq!((composer(&app), draft(&app, &first).as_str()), ("Kept on disk.", "Loose"), "the chat left keeps it");
-    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'z');
     assert_eq!(composer(&app), "Kept on disk.", "nothing to undo across a switch");
     open_chat(&mut app, &first);
     type_text(&mut app, " end");

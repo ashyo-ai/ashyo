@@ -8,7 +8,7 @@ use super::popup::{Outcome, Popup, draw_field};
 use super::scroll::moved;
 use super::settings::UNSAVED_CHANGES;
 
-pub const KEYS: &str = "ctrl+s: save, ctrl+u: undo, ctrl+r: redo, esc: close";
+pub const KEYS: &str = "ctrl+s: save, ctrl+z: undo, ctrl+shift+z: redo, esc: close";
 
 pub const SELECTED_KEYS: &str = "ctrl+c: copy, ctrl+x: cut, esc: clear";
 
@@ -115,7 +115,6 @@ impl TextEditor {
             KeyCode::Enter if key.modifiers.is_empty() => {
                 self.composer.edit(EditKind::Space, |editor| editor.insert_str("\n"));
             }
-            KeyCode::Char(letter @ ('u' | 'r')) if chord => self.composer.step(letter == 'r'),
             KeyCode::Home | KeyCode::End if !alt => {
                 let editor = &self.composer.editor;
                 let (start, end) = editor.line_bounds();
@@ -131,7 +130,9 @@ impl TextEditor {
                 self.page(key.code == KeyCode::PageDown, shift, visible);
             }
             _ => {
-                self.composer.handle_key(key);
+                if !self.composer.step_key(&key) {
+                    self.composer.handle_key(key);
+                }
             }
         }
         Typed::None

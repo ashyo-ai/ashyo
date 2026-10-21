@@ -637,8 +637,7 @@ impl App {
         if plain(&key, KeyCode::Enter) {
             return self.submit();
         }
-        if control(&key, 'u') || control(&key, 'r') {
-            self.composer.step(key.code == KeyCode::Char('r'));
+        if self.composer.step_key(&key) {
             return self.derive_dock();
         }
         let arrow = plain(&key, KeyCode::Up) || plain(&key, KeyCode::Down);

@@ -1,4 +1,4 @@
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::editor::{EditKind, Editor};
 use super::scroll::moved;
@@ -85,13 +85,22 @@ impl Composer {
         self.editor.set(text, end);
     }
 
-    pub fn step(&mut self, forward: bool) {
-        let (from, to) = if forward { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
-        let Some((text, cursor)) = from.pop() else {
-            return;
+    pub fn step_key(&mut self, key: &KeyEvent) -> bool {
+        let control = key.modifiers == KeyModifiers::CONTROL;
+        let shifted = key.modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        let forward = match key.code {
+            KeyCode::Char('z') if shifted => true,
+            KeyCode::Char('Z') if control || shifted => true,
+            KeyCode::Char('r') if control => true,
+            KeyCode::Char('z') if control => false,
+            _ => return false,
         };
-        to.push((self.editor.text().to_owned(), self.editor.cursor()));
-        self.editor.set(text, cursor);
-        self.last = None;
+        let (from, to) = if forward { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
+        if let Some((text, cursor)) = from.pop() {
+            to.push((self.editor.text().to_owned(), self.editor.cursor()));
+            self.editor.set(text, cursor);
+            self.last = None;
+        }
+        true
     }
 }
