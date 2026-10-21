@@ -468,7 +468,11 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Esc]);
     assert!(picker(&mut app).search.is_empty() && picker_rows(&mut app).len() == 6, "esc clears the text first");
     assert_eq!(picker_box(&mut app).1[0], format!("  {unnamed}"), "and the search row goes");
-    press(&mut app, &[KeyCode::Esc]);
+    type_text(&mut app, "picn");
+    press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace, KeyCode::Backspace, KeyCode::Backspace]);
+    ctrl(&mut app, 'z');
+    assert_eq!(picker(&mut app).search.text(), "picn", "an emptied search undoes");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "then closes");
 
     ctrl(&mut app, 's');

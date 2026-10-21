@@ -41,12 +41,15 @@ impl Search {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<bool> {
+        let before = self.text().to_owned();
+        if self.field.step_key(&key) {
+            return Some(self.text() != before);
+        }
         let rows = matches!(key.code, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown);
         let typed = matches!(key.code, KeyCode::Char(_)) && (key.modifiers - KeyModifiers::SHIFT).is_empty();
         if rows || !typed && self.is_empty() {
             return None;
         }
-        let before = self.text().to_owned();
         self.edit(key).then(|| self.text() != before)
     }
 
