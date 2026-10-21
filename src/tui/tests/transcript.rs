@@ -27,6 +27,7 @@ fn the_row_budget_is_gos_at_every_size() {
         (Layout::new(12, true, Some((2, 30)), false, 1, 0), 2, 0, 0, 4),
         (Layout::new(24, false, None, false, 1, 4), 0, 0, 4, 16),
         (Layout::new(12, false, None, false, 1, 10), 0, 0, 3, 5),
+        (Layout::new(12, true, None, false, 1, 10), 0, 0, 1, 5),
     ] {
         assert_eq!(
             (layout.prompt, layout.prompt_content, layout.dock, layout.transcript),

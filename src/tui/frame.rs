@@ -73,7 +73,7 @@ impl Layout {
         let body = (text as i32).clamp(1, cap.max(1));
         layout.body = body as u16;
         let composer = body + COMPOSER_CHROME;
-        let room = height - 1 - i32::from(layout.prompt) - refusal - composer - MIN_TRANSCRIPT_ROWS;
+        let room = avail - composer - MIN_TRANSCRIPT_ROWS;
         if rows > 0 && room >= 1 {
             layout.dock = rows.min(LIMIT).min(room as usize) as u16;
         }
@@ -264,9 +264,7 @@ impl App {
     }
 
     pub fn dock_room(&self) -> usize {
-        let layout = self.layout_with(0);
-        let taken = 1 + layout.prompt + layout.refusal + layout.composer_rows() + MIN_TRANSCRIPT_ROWS as u16;
-        usize::from(self.size.1.saturating_sub(taken)).min(LIMIT)
+        usize::from(self.layout_with(LIMIT).dock)
     }
 
     pub fn lay_out(&mut self) {
