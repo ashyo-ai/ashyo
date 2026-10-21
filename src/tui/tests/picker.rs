@@ -241,29 +241,15 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!(take_report(&mut app), None, "and fails silently");
     assert!(matches!(app.runtime.chat_view(&doomed), Err(Error::ChatNotLoaded)), "nothing left in the runtime");
 
-    command(&mut app, "/chat temp");
-    let temporary = shown_chat(&app).id.clone();
-    let gone = saved_chat(&app, "Gone too");
-    app.runtime.delete_chat(&gone).unwrap();
-    app.perform(Action::OpenChat(gone.clone()));
-    assert!(app.chat().is_none(), "the temporary chat steps aside");
-    assert_shows(&mut app, &format!("Opening {gone}…"));
-    to_transcript(&mut app);
-    ctrl(&mut app, 's');
-    opened(&mut app);
-    assert_eq!(failure(&mut app).as_deref(), Some("Chat not found."));
-    assert_eq!(shown_chat(&app).id, temporary, "a failed open brings the temporary chat back");
-    assert!(
-        app.focus == Focus::Transcript && matches!(app.boxes[..], [Surface::Picker(_)]),
-        "with the focus where it was and the picker opened meanwhile still up"
-    );
-    open_chat(&mut app, &garden);
-    assert!(matches!(app.runtime.chat_view(&temporary), Err(Error::ChatNotLoaded)), "an open discards it");
-
     let pending = saved_chat(&app, "Pending");
     app.perform(Action::OpenChat(pending));
     quit(&mut app);
     assert!(!app.opening.is_empty(), "the quit never waited for the load");
+
+    let (mut app, _events) = start();
+    command(&mut app, "/chat temp");
+    open_chat(&mut app, "missing");
+    assert!(app.chat().is_none() && matches!(app.boxes[..], [Surface::Picker(_)]), "with none parked, the picker");
 }
 
 #[test]

@@ -1337,25 +1337,18 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
 #[test]
 fn a_selection_leaves_with_its_chat_while_another_opens() {
     let (mut app, _events) = start();
-    for chat in ["/new", "/chat temp"] {
-        let other = saved_chat(&app, "Other");
-        command(&mut app, chat);
-        command(&mut app, "/send The quick brown fox");
-        let left = shown_chat(&app).id.clone();
-        let y = row_of(&draw(&mut app, 40, 20), "The quick");
-        hold(&mut app, (9, y), (14, y));
-        assert!(shown_session(&app).selection.on, "{chat}");
-        app.perform(Action::OpenChat(other.clone()));
-        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 14, y);
-        assert!(app.chat().is_none() && app.output.is_empty(), "{chat}: the release copies nothing while Other opens");
-        app.handle_event(StreamEvent::OpenFailed { chat_id: other, error: Error::ChatNotLoaded });
-        let selection = &shown_session(&app).selection;
-        assert!(
-            shown_chat(&app).id == left && selection.anchor.is_none(),
-            "{chat}: back without it as Other fails to open"
-        );
-        advance(1000);
-    }
+    let other = saved_chat(&app, "Other");
+    let left = new_chat(&mut app);
+    command(&mut app, "/send The quick brown fox");
+    let y = row_of(&draw(&mut app, 40, 20), "The quick");
+    hold(&mut app, (9, y), (14, y));
+    assert!(shown_session(&app).selection.on);
+    app.perform(Action::OpenChat(other.clone()));
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 14, y);
+    assert!(app.chat().is_none() && app.output.is_empty(), "the release copies nothing while Other opens");
+    app.handle_event(StreamEvent::OpenFailed { chat_id: other, error: Error::ChatNotLoaded });
+    let selection = &shown_session(&app).selection;
+    assert!(shown_chat(&app).id == left && selection.anchor.is_none(), "back without it as Other fails to open");
 }
 
 #[test]

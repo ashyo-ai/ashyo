@@ -637,10 +637,18 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     assert!(composer(&app).is_empty() && shown_chat(&app).name != "Tea");
     command(&mut app, "/close");
     assert!(shown_chat(&app).id == first && app.parked.is_empty(), "closed, it is gone");
-    command(&mut app, "/chat temp");
+    let leave_temporary = |app: &mut App, to: &str, away: &dyn Fn(&mut App)| {
+        command(app, "/chat temp");
+        let temporary = shown_chat(app).id.clone();
+        away(app);
+        let gone = matches!(app.runtime.chat_view(&temporary), Err(Error::ChatNotLoaded));
+        assert!(gone && open_chats_named(app, &temporary) == 0, "moving to {to} discards it");
+    };
+    leave_temporary(&mut app, "a new chat", &|app| command(app, "/new"));
+    let saved = saved_chat(&app, "Saved");
+    leave_temporary(&mut app, "a saved chat as its open starts", &|app| app.perform(Action::OpenChat(saved.clone())));
+    opened(&mut app);
     let id = new_chat(&mut app);
-    assert_eq!(app.parked.len(), 1, "switching away discards it");
-    assert_eq!(app.parked[0].chat.id, first);
 
     let long = chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
@@ -764,7 +772,7 @@ fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
         assert_eq!(app.chat().map(|chat| &chat.id), Some(&shown), "{text} leaves the shown chat");
         let notice = app.notice.take();
         assert!(matches!(&notice, Some(Report::Failure(text)) if text.contains("permissions 0644")), "{notice:?}");
-        assert!(shown_chat(&app).notes.is_empty() && app.parked.is_empty() && app.temporary.is_none());
+        assert!(shown_chat(&app).notes.is_empty() && app.parked.is_empty());
     }
     assert!(matches!(app.runtime.discard_temporary_chat(""), Err(Error::ChatNotFound)), "no temporary chat is held");
     app.runtime.flush();

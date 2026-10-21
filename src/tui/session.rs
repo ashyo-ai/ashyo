@@ -23,13 +23,6 @@ impl Session {
         Session { chat, transcript, kept: None, selection: Selection::default(), menu: None, idle_since: None }
     }
 
-    pub fn park(&mut self, now: Instant) {
-        self.idle_since = Some(now);
-        self.kept = None;
-        self.selection = Selection::default();
-        self.menu = None;
-    }
-
     pub fn reproject(&mut self, runtime: &Runtime, focused: bool) -> runtime::Result<()> {
         let Session { chat, transcript, .. } = self;
         chat.reproject(runtime)?;

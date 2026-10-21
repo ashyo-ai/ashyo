@@ -284,7 +284,6 @@ pub struct App {
     flushed: bool,
     pub saving: Vec<(String, String)>,
     pub opening: Vec<(String, String)>,
-    pub temporary: Option<Session>,
     left: Vec<String>,
     pub clock: Box<dyn Fn() -> Instant>,
     pub started: (jiff::Timestamp, Instant),
@@ -404,7 +403,6 @@ impl App {
             flushed: false,
             saving: Vec::new(),
             opening: Vec::new(),
-            temporary: None,
             left: Vec::new(),
             clock: Box::new(Instant::now),
             started: (jiff::Timestamp::now(), Instant::now()),
@@ -488,12 +486,11 @@ impl App {
     }
 
     pub fn open_chats(&self) -> impl Iterator<Item = &Chat> {
-        self.shown.iter().chain(&self.parked).chain(&self.temporary).map(|session| &session.chat)
+        self.shown.iter().chain(&self.parked).map(|session| &session.chat)
     }
 
     fn open_session_mut(&mut self, id: &str) -> Option<&mut Session> {
-        let mut sessions = self.shown.iter_mut().chain(&mut self.parked).chain(&mut self.temporary);
-        sessions.find(|session| session.chat.id == id)
+        self.shown.iter_mut().chain(&mut self.parked).find(|session| session.chat.id == id)
     }
 
     fn open_chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
@@ -747,19 +744,10 @@ impl App {
                     self.start_opening(id);
                 }
             }
-            Action::CreateChat => {
-                if self.creatable() {
-                    if self.shown.is_some() {
-                        self.park();
-                    }
-                    let chat = Chat::open(&runtime, runtime.create_chat(false))?;
-                    self.show(Session::new(chat, Blocks::default()));
-                }
-            }
-            Action::CreateTemporaryChat => {
+            create @ (Action::CreateChat | Action::CreateTemporaryChat) => {
                 if self.creatable() {
                     self.park();
-                    let chat = Chat::open(&runtime, runtime.create_chat(true))?;
+                    let chat = Chat::open(&runtime, runtime.create_chat(create == Action::CreateTemporaryChat))?;
                     self.show(Session::new(chat, Blocks::default()));
                 }
             }
@@ -1159,15 +1147,7 @@ impl App {
     }
 
     fn start_opening(&mut self, id: String) {
-        if self.chat().is_some_and(|chat| chat.temporary) {
-            self.leave_draft();
-        }
-        if let Some(mut session) = self.shown.take_if(|session| session.chat.temporary) {
-            session.park(self.now());
-            self.temporary = Some(session);
-        } else if self.shown.is_some() {
-            self.park();
-        }
+        self.park();
         self.close_picker();
         self.set_focus(Focus::Composer);
         let picked = self.opening.iter().position(|(opening, _)| *opening == id);
@@ -1356,19 +1336,22 @@ impl App {
 
     fn park(&mut self) {
         self.leave_draft();
-        for session in self.shown.take().into_iter().chain(self.temporary.take()) {
-            if session.chat.temporary {
+        match self.shown.take() {
+            Some(session) if session.chat.temporary => {
                 if let Err(e) = self.runtime.discard_temporary_chat(&session.chat.id) {
                     self.fail(e.into());
                 }
-            } else {
-                self.park_session(session);
             }
+            Some(session) => self.park_session(session),
+            None => {}
         }
     }
 
     fn park_session(&mut self, mut session: Session) {
-        session.park(self.now());
+        session.idle_since = Some(self.now());
+        session.kept = None;
+        session.selection = Selection::default();
+        session.menu = None;
         self.parked.insert(0, session);
     }
 
@@ -1397,10 +1380,8 @@ impl App {
     }
 
     fn take(&mut self, id: &str) -> Option<Session> {
-        match self.parked.iter().position(|parked| parked.chat.id == id) {
-            Some(at) => Some(self.parked.remove(at)),
-            None => self.temporary.take_if(|temporary| temporary.chat.id == id),
-        }
+        let at = self.parked.iter().position(|parked| parked.chat.id == id)?;
+        Some(self.parked.remove(at))
     }
 
     fn close(&mut self, id: &str) {
@@ -1411,12 +1392,8 @@ impl App {
             self.shown = None;
             return self.show_next();
         }
-        if self.chat().is_some() || !self.opening.is_empty() {
-            return;
-        }
-        match self.temporary.take() {
-            Some(session) => self.present(session),
-            None => self.show_next(),
+        if self.chat().is_none() && self.opening.is_empty() {
+            self.show_next();
         }
     }
 
@@ -1936,8 +1913,8 @@ impl App {
 
     fn close_all(&mut self) -> Result<(), String> {
         self.keep_draft();
-        let held = self.parked.drain(..).chain(self.temporary.take());
-        let chats: Vec<Chat> = self.shown.take().into_iter().chain(held).map(|session| session.chat).collect();
+        let sessions = self.shown.take().into_iter().chain(self.parked.drain(..));
+        let chats: Vec<Chat> = sessions.map(|session| session.chat).collect();
         for chat in &chats {
             if chat.live.is_some() {
                 let _ = self.runtime.cancel_streaming(&chat.id);
