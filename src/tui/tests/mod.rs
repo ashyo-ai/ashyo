@@ -42,6 +42,7 @@ use super::commands::{
     COMMANDS, Command as SlashCommand, Kind as ArgumentKind, Unnumbered, argument_hint, message_numbers,
 };
 use super::completion::{self, Source};
+use super::composer::Composer;
 use super::editor::Editor;
 use super::field::{Field, Target};
 use super::format::{self, width, wrap};

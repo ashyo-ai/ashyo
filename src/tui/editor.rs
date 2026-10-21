@@ -94,6 +94,13 @@ impl Editor {
         self.changed = change();
     }
 
+    pub fn splice(&mut self, range: Range<usize>, with: &str, cursor: usize) {
+        self.text.replace_range(range, with);
+        self.cursor = cursor;
+        self.anchor = None;
+        self.changed = change();
+    }
+
     pub fn set_width(&mut self, width: usize) {
         self.width = Some(width.max(1));
     }

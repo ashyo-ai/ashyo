@@ -1,17 +1,50 @@
+use std::ops::Range;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::editor::{EditKind, Editor};
 use super::scroll::moved;
 
-const HISTORY_LIMIT: usize = 500;
-
 type State = (String, usize);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Step {
+    at: usize,
+    removed: String,
+    inserted: String,
+    before: usize,
+    after: usize,
+}
+
+impl Step {
+    fn between(old: &str, new: &str, before: usize, after: usize) -> Step {
+        let at = old.floor_char_boundary(old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count());
+        let (old, new) = (&old[at..], &new[at..]);
+        let same = old.bytes().rev().zip(new.bytes().rev()).take_while(|(a, b)| a == b).count();
+        let kept = old.len() - old.ceil_char_boundary(old.len() - same);
+        Step {
+            at,
+            removed: old[..old.len() - kept].to_owned(),
+            inserted: new[..new.len() - kept].to_owned(),
+            before,
+            after,
+        }
+    }
+
+    fn splice(&self, forward: bool) -> (Range<usize>, &str, usize) {
+        if forward {
+            (self.at..self.at + self.removed.len(), &self.inserted, self.after)
+        } else {
+            (self.at..self.at + self.inserted.len(), &self.removed, self.before)
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Composer {
     pub editor: Editor,
-    undo: Vec<State>,
-    redo: Vec<State>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     last: Option<EditKind>,
 }
 
@@ -24,21 +57,21 @@ impl Composer {
         (self.editor.text().to_owned(), self.editor.cursor())
     }
 
-    fn record(&mut self, before: State, kind: EditKind) {
-        if before.0 == self.editor.text() {
-            if before.1 != self.editor.cursor() {
+    fn record(&mut self, (mut text, mut before): State, kind: EditKind) {
+        if text == self.editor.text() {
+            if before != self.editor.cursor() {
                 self.last = None;
             }
             return;
         }
         let joins = kind != EditKind::Other
             && (Some(kind) == self.last || (kind == EditKind::Space && self.last == Some(EditKind::Word)));
-        if !joins {
-            self.undo.push(before);
-            if self.undo.len() > HISTORY_LIMIT {
-                self.undo.remove(0);
-            }
+        if joins && let Some(step) = self.undo.pop() {
+            let (range, removed, cursor) = step.splice(false);
+            text.replace_range(range, removed);
+            before = cursor;
         }
+        self.undo.push(Step::between(&text, self.editor.text(), before, self.editor.cursor()));
         self.redo.clear();
         self.last = Some(kind);
     }
@@ -96,9 +129,10 @@ impl Composer {
             _ => return false,
         };
         let (from, to) = if forward { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
-        if let Some((text, cursor)) = from.pop() {
-            to.push((self.editor.text().to_owned(), self.editor.cursor()));
-            self.editor.set(text, cursor);
+        if let Some(step) = from.pop() {
+            let (range, put, cursor) = step.splice(forward);
+            self.editor.splice(range, put, cursor);
+            to.push(step);
             self.last = None;
         }
         true

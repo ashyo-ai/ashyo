@@ -41,6 +41,36 @@ fn the_editor_steps_over_and_deletes_a_cluster_whole() {
 }
 
 #[test]
+fn the_composer_undoes_every_step_back_to_its_first_without_splitting_a_character() {
+    let undo = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL);
+    let redo = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    let mut composer = Composer::default();
+    for c in "a ".repeat(600).chars() {
+        composer.handle_key(key(KeyCode::Char(c)));
+    }
+    composer.handle_key(key(KeyCode::Home));
+    composer.step_key(&undo);
+    assert_eq!(composer.editor.cursor(), 1198, "undo puts the cursor where the step began");
+    for _ in 1..600 {
+        composer.step_key(&undo);
+    }
+    assert_eq!(composer.text(), "", "six hundred steps undo back to the first");
+    for _ in 0..600 {
+        composer.step_key(&redo);
+    }
+    assert_eq!((composer.text().len(), composer.editor.cursor()), (1200, 1200), "redo to where the last step ended");
+    for (typed, why) in [('è', "a first byte in common"), ('©', "a last byte in common")] {
+        composer.replace("é".to_owned());
+        composer.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        composer.handle_key(key(KeyCode::Char(typed)));
+        composer.step_key(&undo);
+        assert_eq!(composer.text(), "é", "{why}");
+        composer.step_key(&redo);
+        assert_eq!(composer.text(), typed.to_string(), "{why}");
+    }
+}
+
+#[test]
 fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list() {
     let (mut app, _events) = start();
     let more = (0..40).map(|n| model(&format!("test/more-{n}"), &format!("Model More {n}"), None));
