@@ -64,7 +64,7 @@ pub fn line(session: Option<&Session>, flash: Option<&str>, columns: usize) -> L
     let mut left: Vec<Vec<Span<'static>>> = Vec::new();
     let mut right = None;
     if let Some(Session { chat, transcript, .. }) = session {
-        let mut name = vec![Span::styled(chat.name.clone(), fg(P.user))];
+        let mut name = vec![Span::styled(chat.name.clone(), fg(P.accent))];
         if chat.temporary {
             name.push(Span::styled(TEMPORARY, fg(P.text)));
         }

@@ -542,7 +542,7 @@ mod look {
         fg(P.markdown.code.unwrap_or(P.success))
     }
     pub fn link() -> Style {
-        fg(P.markdown.link.unwrap_or(P.user)).add_modifier(Modifier::UNDERLINED)
+        fg(P.markdown.link.unwrap_or(P.accent)).add_modifier(Modifier::UNDERLINED)
     }
     pub fn heading() -> Style {
         let heading = Style::new().add_modifier(Modifier::BOLD);

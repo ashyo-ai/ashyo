@@ -60,7 +60,7 @@ fn each_markdown_element_renders_as_recorded() {
     );
     let muted = Style::new().fg(P.muted);
     let bold = Style::new().add_modifier(Modifier::BOLD);
-    let link = Style::new().fg(P.user).add_modifier(Modifier::UNDERLINED);
+    let link = Style::new().fg(P.accent).add_modifier(Modifier::UNDERLINED);
     for (text, style, what) in [
         ("# ", muted, "a heading's marks"),
         ("Title", bold, "a heading"),

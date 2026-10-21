@@ -205,7 +205,7 @@ fn the_status_line_reads_the_chat_model_and_context() {
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), (shown_chat(&app).name.clone(), P.user));
+    assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), (shown_chat(&app).name.clone(), P.accent));
     let connection = json!({"model": "z-ai/glm-4.6", "context_size": 8192}).as_object().unwrap().clone();
     let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: connection);
     app.runtime.update_chat_settings(&id, &patch).unwrap();
@@ -243,7 +243,7 @@ fn the_status_line_reads_the_chat_model_and_context() {
     let line = row(&buffer, 23);
     assert_eq!(line, format!("{} (temp)", shown_chat(&app).name));
     let at = column_of(&line, "(temp)");
-    assert_eq!((fg_at(&buffer, at - 2, 23), fg_at(&buffer, at + 1, 23)), (P.user, P.text), "annotation in own style");
+    assert_eq!((fg_at(&buffer, at - 2, 23), fg_at(&buffer, at + 1, 23)), (P.accent, P.text), "annotation in own style");
     command(&mut app, "/close");
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "Picnic · openrouter/z-ai/glm-4.6", "the chat shown before");
 }
