@@ -604,6 +604,11 @@ impl App {
         }
     }
 
+    pub fn copy_out(&mut self, text: &str) {
+        self.output.push(super::clipboard::copy(text));
+        self.set_notice(Some(Report::Notice("Copied.".to_owned())));
+    }
+
     pub fn set_notice(&mut self, notice: Option<Report>) {
         let replaced = std::mem::replace(&mut self.notice, notice);
         if let Some(Report::Failure(text)) = replaced.filter(|_| !self.notice_drawn) {
@@ -825,10 +830,7 @@ impl App {
                 let itemization = runtime.read_message_itemization(&self.chat_id()?, message)?;
                 self.open_box(Surface::Itemization(Box::new(Itemization::new(itemization))));
             }
-            Action::Copy(text) => {
-                self.output.push(super::clipboard::copy(&text));
-                self.set_notice(Some(Report::Notice("Copied.".to_owned())));
-            }
+            Action::Copy(text) => self.copy_out(&text),
             Action::SwitchLeaf(_) | Action::RestartChat => {
                 self.close_tree();
                 let id = self.chat_id()?;

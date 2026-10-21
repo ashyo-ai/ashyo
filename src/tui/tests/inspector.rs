@@ -292,7 +292,7 @@ fn the_prompt_as_sent_selects_and_copies_exactly() {
     assert_eq!(backward, &artifact[from..to], "both ends' characters, whichever comes first");
     assert_eq!(drag_select(&mut app, (start, long), (window.x + 2, long + 1)), &artifact[from..to]);
     draw(&mut app, 90, 30);
-    assert_eq!(app.selected_text().as_deref(), Some(&artifact[from..to]), "a resize keeps the text");
+    assert_eq!(app.selected_text(), Some(&artifact[from..to]), "a resize keeps the text");
     ctrl(&mut app, 'c');
     assert_eq!(app.output.last(), Some(&clipboard::copy(&artifact[from..to])));
     ctrl(&mut app, 'a');
@@ -331,7 +331,7 @@ fn a_drag_in_the_itemization_scrolls_and_selects_past_the_window() {
         itemization.reader.offset = offset;
         drag(app, (x, from), (x, to));
         let Some(Surface::Itemization(itemization)) = app.boxes.last() else { panic!("the itemization is open") };
-        (itemization.reader.offset, app.selected_text().unwrap())
+        (itemization.reader.offset, app.selected_text().unwrap().to_owned())
     };
     let above = up(&mut app, 10, y, window.y);
     assert_eq!(above, up(&mut app, 9, y + 1, window.y + 1), "a drag above scrolls up one and selects to the top row");

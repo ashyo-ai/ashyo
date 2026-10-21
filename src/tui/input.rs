@@ -229,21 +229,11 @@ impl App {
         }
     }
 
-    pub fn has_selection(&self) -> bool {
-        if !self.boxes.is_empty() {
-            return self.boxes.last().and_then(|surface| surface.text()).is_some();
+    pub fn selected_text(&self) -> Option<&str> {
+        match self.boxes.last() {
+            Some(surface) => surface.text(),
+            None => self.composer.editor.selected_text(),
         }
-        self.shown.as_ref().is_some_and(|session| session.selection.on) || self.composer.editor.selection().is_some()
-    }
-
-    pub fn selected_text(&self) -> Option<String> {
-        if !self.boxes.is_empty() {
-            return self.boxes.last().and_then(|surface| surface.text()).map(str::to_owned);
-        }
-        if self.shown.as_ref().is_some_and(|session| session.selection.on) {
-            return Some(self.transcript_text());
-        }
-        self.composer.editor.selected_text().map(str::to_owned)
     }
 
     fn transcript_text(&self) -> String {
@@ -313,14 +303,19 @@ impl App {
     }
 
     fn copy(&mut self) {
-        if let Some(text) = self.selected_text() {
-            self.output.push(clipboard::copy(&text));
+        if let Some(copied) = self.selected_text().map(clipboard::copy) {
+            self.output.push(copied);
         }
         self.clear_selection();
     }
 
     fn selection_key(&mut self, key: &KeyEvent) -> bool {
-        if !self.has_selection() {
+        let dragged = self.boxes.is_empty() && self.shown.as_ref().is_some_and(|session| session.selection.on);
+        if plain(key, KeyCode::Esc) && self.search.is_none() && (dragged || self.selected_text().is_some()) {
+            self.clear_selection();
+            return true;
+        }
+        if self.selected_text().is_none() {
             return false;
         }
         if control(key, 'c') || control(key, 'C') {
@@ -346,10 +341,6 @@ impl App {
                 return true;
             }
             return false;
-        }
-        if plain(key, KeyCode::Esc) && self.search.is_none() {
-            self.clear_selection();
-            return true;
         }
         false
     }
@@ -813,11 +804,13 @@ impl App {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
-        if self.too_small() || self.menu().is_some() {
+        if self.too_small() {
             return;
         }
         let (x, y) = (mouse.column, mouse.row);
         match mouse.kind {
+            MouseEventKind::Up(MouseButton::Left) => self.release(),
+            _ if self.menu().is_some() => {}
             MouseEventKind::ScrollUp => self.wheel(x, y, -WHEEL_STEP),
             MouseEventKind::ScrollDown => self.wheel(x, y, WHEEL_STEP),
             MouseEventKind::Down(MouseButton::Left) => {
@@ -825,7 +818,6 @@ impl App {
                 self.click(x, y);
             }
             MouseEventKind::Drag(MouseButton::Left) => self.drag_to(x, y),
-            MouseEventKind::Up(MouseButton::Left) => self.release(),
             _ => {}
         }
     }
@@ -948,10 +940,15 @@ impl App {
     }
 
     fn release(&mut self) {
-        if self.drag.take() == Some(Drag::Transcript)
-            && let Some(Session { selection, .. }) = &mut self.shown
-        {
-            selection.on = selection.anchor != selection.head;
+        if self.drag.take() != Some(Drag::Transcript) {
+            return;
+        }
+        let text = self.shown.as_ref().is_some_and(|session| session.selection.on).then(|| self.transcript_text());
+        if let Some(session) = &mut self.shown {
+            session.selection = Selection::default();
+        }
+        if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+            self.copy_out(&text);
         }
     }
 }

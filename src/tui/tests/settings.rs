@@ -952,7 +952,6 @@ fn each_scheme_paints_its_base_text_and_selection_band() {
         (ColorScheme::Mist, light, dark, Color::Rgb(0xad, 0xb1, 0xb7)),
     ] {
         app.ui.color_scheme = scheme;
-        app.shown.as_mut().expect("a chat is shown").selection = Selection::default();
         let buffer = draw(&mut app, 40, 20);
         let y = row_of(&buffer, "The quick");
         let bands = [base, palette(scheme).selected_bg, selection];
@@ -962,13 +961,14 @@ fn each_scheme_paints_its_base_text_and_selection_band() {
             (base, text, base),
             "{scheme:?}: the message's text"
         );
-        drag(&mut app, (4, y), (12, y));
+        hold(&mut app, (4, y), (12, y));
         let buffer = draw(&mut app, 40, 20);
         assert_eq!(
             (buffer[(8, y)].bg, buffer[(8, y)].fg, buffer[(20, y)].bg),
             (selection, text, base),
             "{scheme:?}: the band, and past it"
         );
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 12, y);
     }
 }
 

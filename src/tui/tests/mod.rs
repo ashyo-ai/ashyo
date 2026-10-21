@@ -31,9 +31,7 @@ use ratatui::style::{Color, Modifier, Style};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::app::{
-    Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Live, Report, Selection, Transcript,
-};
+use super::app::{Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Live, Report, Transcript};
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Act, Board, CANCEL_LOGIN, Content, DELETE_ENTRY, LOG_IN_BROWSER, LOG_IN_DEVICE,
     LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
@@ -348,15 +346,27 @@ fn click(app: &mut App, x: u16, y: u16) {
     mouse(app, MouseEventKind::Up(MouseButton::Left), x, y);
 }
 
-fn drag(app: &mut App, from: (u16, u16), to: (u16, u16)) {
+fn hold(app: &mut App, from: (u16, u16), to: (u16, u16)) {
     mouse(app, MouseEventKind::Down(MouseButton::Left), from.0, from.1);
     mouse(app, MouseEventKind::Drag(MouseButton::Left), to.0, to.1);
+}
+
+fn drag(app: &mut App, from: (u16, u16), to: (u16, u16)) {
+    hold(app, from, to);
     mouse(app, MouseEventKind::Up(MouseButton::Left), to.0, to.1);
+}
+
+fn drag_copy(app: &mut App, from: (u16, u16), to: (u16, u16)) -> String {
+    let copies = app.output.len();
+    drag(app, from, to);
+    assert_eq!(app.output.len(), copies + 1, "the release copies");
+    let copied = app.output.pop().unwrap_or_default();
+    clipboard::answer(copied.trim_start_matches("\x1b]").trim_end_matches('\x07')).unwrap_or_default()
 }
 
 fn drag_select(app: &mut App, from: (u16, u16), to: (u16, u16)) -> String {
     drag(app, from, to);
-    app.selected_text().unwrap()
+    app.selected_text().unwrap().to_owned()
 }
 
 fn draw(app: &mut App, width: u16, height: u16) -> Buffer {

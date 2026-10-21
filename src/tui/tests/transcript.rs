@@ -123,7 +123,7 @@ fn the_composer_edits_undoes_and_redoes_as_gos() {
 }
 
 #[test]
-fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
+fn a_drag_copies_unwrapped_on_its_release_and_a_click_copies_nothing() {
     let (mut app, _events) = start();
     let said = "The quick brown fox jumps over the lazy dog and keeps running far away";
     chat_of(&mut app, &[User(said)]);
@@ -131,24 +131,32 @@ fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
     let first = row_of(&buffer, "The quick");
     assert_eq!(row(&buffer, first), "     The quick brown fox jumps over");
     assert_eq!(row(&buffer, first + 2), "     far away");
-    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 9, first);
-    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 31, first + 2);
-    let buffer = draw(&mut app, 40, 20);
-    assert_eq!(buffer[(9, first)].bg, P.selection, "the band shows under the drag before the release");
-    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 31, first + 2);
-    assert!(shown_session(&app).selection.on);
-    let copied = app.selected_text().unwrap();
-    assert_eq!(copied, &said["The ".len()..], "unwrapped");
+    hold(&mut app, (9, first), (31, first + 2));
     let buffer = draw(&mut app, 40, 20);
     assert!(buffer[(9, first)].bg == P.selection && buffer[(8, first)].bg != P.selection, "band starts at the drag");
     ctrl(&mut app, 'c');
-    assert_eq!(app.output, [clipboard::copy(&copied)]);
-    assert!(!shown_session(&app).selection.on);
-    drag(&mut app, (9, first), (14, first));
-    assert_eq!(app.selected_text().as_deref(), Some("quick "));
-    click(&mut app, 3, first);
-    assert!(!shown_session(&app).selection.on, "a click takes it down and selects nothing");
+    ctrl(&mut app, 'C');
+    assert!(app.output.is_empty(), "ctrl+c and ctrl+shift+c copy nothing from the transcript");
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 31, first + 2);
+    let copied = (app.output.pop(), app.notice.clone());
+    let notice = Some(Report::Notice("Copied.".to_owned()));
+    assert_eq!(copied, (Some(clipboard::copy(&said["The ".len()..])), notice), "the release copies it unwrapped");
+    let buffer = draw(&mut app, 40, 20);
+    assert!(buffer[(9, first)].bg != P.selection && !shown_session(&app).selection.on, "and takes the band down");
+    click(&mut app, 9, first);
+    assert!(app.output.is_empty() && app.notice.is_none(), "a click copies nothing");
     assert_eq!(app.focus, Focus::Transcript);
+    hold(&mut app, (9, first), (14, first));
+    press(&mut app, &[KeyCode::Esc]);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 14, first);
+    let dropped = (app.boxes.len(), app.output.len());
+    assert_eq!(dropped, (0, 0), "esc only takes a held selection down, so its release copies nothing");
+    hold(&mut app, (9, first), (14, first));
+    press(&mut app, &[KeyCode::Tab]);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 14, first);
+    let copied = (app.menu().is_some(), app.output.pop());
+    assert_eq!(copied, (true, Some(clipboard::copy("quick "))), "a menu opened mid-drag still lets it copy");
+    press(&mut app, &[KeyCode::Esc]);
     draw(&mut app, 40, 20);
     let y = app.layout.composer_top() + 1;
     click(&mut app, 3, y);
@@ -180,8 +188,8 @@ fn a_drag_beside_a_cluster_lands_on_its_edges_and_copies_it_whole() {
     let buffer = draw(&mut app, 40, 20);
     let y = row_of(&buffer, "Say a");
     let x = (0..buffer.area.width).find(|&x| buffer[(x, y)].symbol().starts_with('\u{2665}')).unwrap();
-    assert_eq!(drag_select(&mut app, (x - 1, y), (x + 2, y)), format!("a{heart}b"));
-    assert_eq!(drag_select(&mut app, (x + 1, y), (x + 2, y)), format!("{heart}b"), "from the heart's second cell");
+    assert_eq!(drag_copy(&mut app, (x - 1, y), (x + 2, y)), format!("a{heart}b"));
+    assert_eq!(drag_copy(&mut app, (x + 1, y), (x + 2, y)), format!("{heart}b"), "from the heart's second cell");
     let y = app.layout.composer_top() + 1;
     click(&mut app, 3, y);
     type_text(&mut app, &format!("a{heart}b"));
@@ -676,13 +684,9 @@ fn shift_selects_a_range_that_every_movement_key_extends() {
     assert_eq!(shown_chat(&app).selection(), Some((29, 29)), "while editing, paging and ctrl+home only scroll");
     press(&mut app, &[KeyCode::Esc]);
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
-    let y = row_of(&draw(&mut app, 80, 24), "message 29");
-    drag(&mut app, (6, y), (10, y));
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(!shown_session(&app).selection.on && shown_chat(&app).anchor.is_some(), "esc clears text selection first");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(shown_chat(&app).anchor.is_none() && app.boxes.is_empty(), "then ends the range and does nothing else");
+    assert!(shown_chat(&app).anchor.is_none() && app.boxes.is_empty(), "esc ends the range and does nothing else");
     press(&mut app, &[KeyCode::Home]);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     assert_eq!(place(&app), (Some((0, 1)), 0), "off screen, anchored where down starts");
@@ -1237,7 +1241,7 @@ fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
     assert_eq!((y, text_row(&buffer, y), fg_at(&buffer, 2, y)), (5, rule, P.dim), "a quarter down the window");
     assert_eq!(text_row(&buffer, y + 2), "┃  #4 User", "the marked message under it");
     assert_eq!((buffer[(0, y)].symbol(), buffer[(0, y + 2)].symbol()), (" ", "┃"), "the rule never marked");
-    assert_eq!(drag_select(&mut app, (2, y), (20, y + 3)), "message 3", "nor copied");
+    assert_eq!(drag_copy(&mut app, (2, y), (20, y + 3)), "message 3", "nor copied");
     app.ui.show_context_marker = false;
     mark(&mut app, 10);
     press(&mut app, &[KeyCode::Char('c')]);
@@ -1279,13 +1283,17 @@ fn a_selection_leaves_with_its_chat_while_another_opens() {
         command(&mut app, "/send The quick brown fox");
         let left = shown_chat(&app).id.clone();
         let y = row_of(&draw(&mut app, 40, 20), "The quick");
-        drag(&mut app, (9, y), (14, y));
-        assert!(app.has_selection(), "{chat}");
+        hold(&mut app, (9, y), (14, y));
+        assert!(shown_session(&app).selection.on, "{chat}");
         app.perform(Action::OpenChat(other.clone()));
-        ctrl(&mut app, 'c');
-        assert!(app.chat().is_none() && app.output.is_empty(), "{chat}: nothing is copied while Other opens");
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 14, y);
+        assert!(app.chat().is_none() && app.output.is_empty(), "{chat}: the release copies nothing while Other opens");
         app.handle_event(StreamEvent::OpenFailed { chat_id: other, error: Error::ChatNotLoaded });
-        assert!(shown_chat(&app).id == left && !app.has_selection(), "{chat}: back without it as Other fails to open");
+        let selection = &shown_session(&app).selection;
+        assert!(
+            shown_chat(&app).id == left && selection.anchor.is_none(),
+            "{chat}: back without it as Other fails to open"
+        );
         advance(1000);
     }
 }
@@ -1299,7 +1307,6 @@ fn a_drag_selects_nothing_once_its_start_is_gone() {
     let copies = |app: &mut App| {
         mouse(app, MouseEventKind::Drag(MouseButton::Left), 14, y);
         mouse(app, MouseEventKind::Up(MouseButton::Left), 14, y);
-        ctrl(app, 'c');
         advance(1000);
         !app.output.is_empty()
     };
@@ -1307,7 +1314,7 @@ fn a_drag_selects_nothing_once_its_start_is_gone() {
     let error = Error::NotLoaded { chat: "Fox".to_owned(), source: Box::new(Error::ChatNotLoaded) };
     app.handle_event(StreamEvent::LoadFailed { chat_id: id, error });
     assert_eq!(shown_chat(&app).id, parked);
-    assert!(!copies(&mut app), "its chat replaced mid-drag, ctrl+c copies nothing");
+    assert!(!copies(&mut app), "its chat replaced mid-drag, the release copies nothing");
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 9, y);
     draw(&mut app, 41, 20);
     assert!(!copies(&mut app), "nor after a resize mid-drag");
@@ -1324,9 +1331,9 @@ fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
     for y in [layout.transcript, layout.transcript + 1] {
         app.focus = Focus::Composer;
         drag(&mut app, (10, y), (20, y));
-        assert!(app.focus == Focus::Transcript && !shown_session(&app).selection.on && app.selected_text().is_none());
+        assert!(app.focus == Focus::Transcript && app.output.is_empty());
     }
-    drag(&mut app, (4, 0), (10, layout.transcript + 1));
+    hold(&mut app, (4, 0), (10, layout.transcript + 1));
     let (_, head) = shown_session(&app).selection_bounds().unwrap();
     assert!(
         shown_transcript(&app).blocks.start(head.0) + head.1
@@ -1918,20 +1925,22 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
     let (mut app, _events) = start();
     fenced_chat(&mut app, 100);
     let buffer = draw(&mut app, 80, 24);
-    let y = row_of(&buffer, "Turn 99 opens");
-    assert_eq!(drag_select(&mut app, (7, y), (19, y)), "Turn 99 opens");
+    let mut y = row_of(&buffer, "Turn 99 opens");
+    hold(&mut app, (7, y), (19, y));
     for _ in 0..3 {
         let (session, look, visible) = app.session().expect("a chat is shown");
         session.scroll(-1, &look, visible);
         let buffer = draw(&mut app, 80, 24);
-        let y = row_of(&buffer, "Turn 99 opens");
+        y = row_of(&buffer, "Turn 99 opens");
         assert!(buffer[(7, y)].bg == P.selection && buffer[(20, y)].bg != P.selection, "the band on its text");
-        assert_eq!(app.selected_text().as_deref(), Some("Turn 99 opens"));
     }
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 19, y);
+    assert_eq!(app.output.pop(), Some(clipboard::copy("Turn 99 opens")), "the release copies its text");
+    hold(&mut app, (7, y), (19, y));
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "Turn 99 ")]));
     settle(&mut app);
     draw(&mut app, 80, 24);
-    assert!(!shown_session(&app).selection.on && app.selected_text().is_none(), "its card deleted, the selection goes");
+    assert!(!shown_session(&app).selection.on, "its card deleted, the selection goes");
 }
 
 #[test]
