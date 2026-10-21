@@ -57,7 +57,7 @@ fn a_first_start_opens_the_connection_settings_over_the_picker() {
     assert_eq!(settings_category(&mut app), Category::Connection);
     assert_eq!(settings(&mut app).chat_id, None, "the defaults for new chats");
     assert_shows(&mut app, FIRST_RUN);
-    app.report(Report::Notice("Saved.".to_owned()));
+    app.report(Report::Notice("Imported 1 message.".to_owned()));
     assert_hides(&mut app, FIRST_RUN);
     press(&mut app, &[KeyCode::Right]);
     assert_shows(&mut app, FIRST_RUN);
@@ -240,7 +240,6 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     assert_eq!(field_text(&app).as_deref(), Some(" "), "the field stays open with its text");
     erase(&mut app);
     submit(&mut app, "Warm");
-    assert_eq!(app.notice, Some(Report::Notice("Saved as Warm.".to_owned())));
     assert!(on_rows(&mut app));
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Warm");
     assert_eq!(value_of(&mut app, "Temperature", 0), ("0.7".to_owned(), false));
@@ -504,7 +503,7 @@ fn the_sampler_preset_row_runs_its_actions_and_the_connection_row_runs_its_test(
     assert_eq!(fg_at(&buffer, x, window.y), P.warning, "in the warning role");
     select_row(&mut app, "Preset", 0);
     run_act(&mut app, "Save");
-    assert_eq!(app.notice, Some(Report::Notice("Saved.".to_owned())));
+    assert_eq!((app.flashed(), &app.notice), (Some("saved preset"), &None));
     assert_eq!(value_of(&mut app, "Temperature", 0), ("1.0".to_owned(), false), "saved into the preset");
     open_category(&mut app, Category::Connection);
     let live = |app: &mut App| {
@@ -786,7 +785,6 @@ fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
     run_act(&mut app, "Save as");
     erase(&mut app);
     submit(&mut app, "Nine");
-    assert_eq!(app.notice, Some(Report::Notice("Saved as Nine.".to_owned())));
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Nine");
     press(&mut app, &[KeyCode::Esc]);
     let id = new_chat(&mut app);

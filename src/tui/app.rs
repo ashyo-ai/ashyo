@@ -27,6 +27,7 @@ use super::completion::Dock;
 use super::composer::Composer;
 use super::field::{Field, Target};
 use super::files::{self, Files, Pick};
+use super::format;
 use super::inspector::{Inspector, Itemization};
 use super::logs::Logs;
 use super::picker::{Entry, Picker};
@@ -38,6 +39,8 @@ use super::surface::{Answered, Surface};
 use super::tree::Tree;
 
 const DRAFT_PAUSE: Duration = Duration::from_secs(1);
+
+const FLASH: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Report {
@@ -275,6 +278,7 @@ pub struct App {
     pub esc_armed: Option<Instant>,
     pub notice: Option<Report>,
     pub notice_drawn: bool,
+    flash: Option<(String, Instant)>,
     pub refusal: Option<String>,
     pub quit: bool,
     flushed: bool,
@@ -394,6 +398,7 @@ impl App {
             esc_armed: None,
             notice: None,
             notice_drawn: false,
+            flash: None,
             refusal: None,
             quit: false,
             flushed: false,
@@ -606,7 +611,16 @@ impl App {
 
     pub fn copy_out(&mut self, text: &str) {
         self.output.push(super::clipboard::copy(text));
-        self.set_notice(Some(Report::Notice("Copied.".to_owned())));
+        self.flash("copied");
+    }
+
+    fn flash(&mut self, text: impl Into<String>) {
+        self.flash = Some((text.into(), self.now()));
+    }
+
+    pub fn flashed(&self) -> Option<&str> {
+        let (text, at) = self.flash.as_ref()?;
+        (self.now().saturating_duration_since(*at) < FLASH).then_some(text.as_str())
     }
 
     pub fn set_notice(&mut self, notice: Option<Report>) {
@@ -885,26 +899,13 @@ impl App {
                 }
             }
             Action::SaveThenSelect(kind, name) => {
-                match self.subject()? {
-                    Some(id) => runtime.save_preset(&id, kind),
-                    None => runtime.save_default_preset(kind),
-                }?;
+                self.save_preset(kind, None)?;
                 self.patch(&select_patch(kind, name, false)?)?;
             }
-            Action::SavePreset(kind) => {
-                match self.subject()? {
-                    Some(id) => runtime.save_preset(&id, kind),
-                    None => runtime.save_default_preset(kind),
-                }?;
-                self.report(Report::Notice("Saved.".to_owned()));
-            }
+            Action::SavePreset(kind) => self.save_preset(kind, None)?,
             Action::SavePresetAs(kind, name) => {
-                let name = match self.subject()? {
-                    Some(id) => runtime.save_preset_as(&id, kind, &name),
-                    None => runtime.save_default_preset_as(kind, &name),
-                }?;
+                self.save_preset(kind, Some(&name))?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
-                self.report(Report::Notice(format!("Saved as {name}.")));
             }
             Action::RenamePreset(kind, name, new_name) => {
                 runtime.rename_preset(kind, &name, &new_name)?;
@@ -1090,6 +1091,18 @@ impl App {
         Ok(())
     }
 
+    fn save_preset(&mut self, kind: Kind, name: Option<&str>) -> Outcome {
+        let runtime = &self.runtime;
+        match (self.subject()?, name) {
+            (Some(id), None) => runtime.save_preset(&id, kind),
+            (None, None) => runtime.save_default_preset(kind),
+            (Some(id), Some(name)) => runtime.save_preset_as(&id, kind, name).map(drop),
+            (None, Some(name)) => runtime.save_default_preset_as(kind, name).map(drop),
+        }?;
+        self.flash("saved preset");
+        Ok(())
+    }
+
     fn branch(&mut self, branching: Branching) -> Outcome {
         let id = self.chat_id()?;
         let request = self.runtime.start_branch(&id, branching.clone());
@@ -1101,6 +1114,7 @@ impl App {
     }
 
     fn branched(&mut self, chat_id: &str, request: u64, answer: runtime::Result<Answer>) {
+        let shown = self.chat().is_some_and(|chat| chat.id == chat_id);
         let Some(session) = self.open_session_mut(chat_id) else {
             return;
         };
@@ -1117,8 +1131,12 @@ impl App {
         };
         let renamed = session.chat.branched(branch);
         session.rename(&renamed);
-        if matches!(branching, Branching::Move(..)) {
-            session.transcript.follow = true;
+        match branching {
+            Branching::Move(..) => session.transcript.follow = true,
+            Branching::Delete(turns) if shown => {
+                self.flash(format!("deleted {}", format::count(turns.len(), "message")));
+            }
+            _ => {}
         }
         self.refresh();
     }

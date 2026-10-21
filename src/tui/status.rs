@@ -1,8 +1,8 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::chat::Chat;
 use super::format::{spans_width, width};
+use super::session::Session;
 use super::theme::{P, fg};
 
 pub const TEMPORARY: &str = " (temp)";
@@ -58,11 +58,12 @@ pub fn bar(percent: f64, cells: usize) -> Vec<Span<'static>> {
     spans
 }
 
-pub fn line(chat: Option<&Chat>, columns: usize) -> Line<'static> {
+pub fn line(session: Option<&Session>, flash: Option<&str>, columns: usize) -> Line<'static> {
     let base = fg(P.dim);
+    let plain = |text: String| vec![Span::styled(text, fg(P.text))];
     let mut left: Vec<Vec<Span<'static>>> = Vec::new();
     let mut right = None;
-    if let Some(chat) = chat {
+    if let Some(Session { chat, transcript, .. }) = session {
         let mut name = vec![Span::styled(chat.name.clone(), fg(P.user))];
         if chat.temporary {
             name.push(Span::styled(TEMPORARY, fg(P.text)));
@@ -80,6 +81,15 @@ pub fn line(chat: Option<&Chat>, columns: usize) -> Line<'static> {
         if chat.inspector {
             left.push(vec![Span::styled("inspect", fg(P.warning))]);
         }
+        if let Some((first, last)) = chat.selection().filter(|_| chat.anchor.is_some()) {
+            left.push(plain(format!("{} selected", last - first + 1)));
+        }
+        if !transcript.query.is_empty() {
+            left.push(plain(match transcript.matches.len() {
+                0 => "no matches".to_owned(),
+                total => format!("{}/{total}", transcript.current + 1),
+            }));
+        }
         if let Some((used, size)) =
             status.usage.and_then(|usage| usage.used.zip(usage.size)).filter(|&(_, size)| size > 0)
         {
@@ -87,6 +97,7 @@ pub fn line(chat: Option<&Chat>, columns: usize) -> Line<'static> {
             right = Some((percent, format!(" {} / {} ({}%)", aligned(used), count(size), percent.floor() as i64)));
         }
     }
+    left.extend(flash.map(|text| plain(text.to_owned())));
     let joined = |pieces: &[Vec<Span<'static>>]| {
         let mut spans = Vec::new();
         for (i, piece) in pieces.iter().enumerate() {

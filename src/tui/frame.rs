@@ -310,7 +310,7 @@ impl App {
         self.render_prompt(frame);
         self.render_composer(frame);
         self.render_dock(frame);
-        let status = status::line(self.chat(), area.width.into());
+        let status = status::line(self.shown.as_ref(), self.flashed(), area.width.into());
         frame.buffer_mut().set_line(0, self.layout.status_top(), &status, area.width);
         self.render_box(frame);
         self.render_search(frame);

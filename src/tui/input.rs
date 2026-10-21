@@ -303,8 +303,8 @@ impl App {
     }
 
     fn copy(&mut self) {
-        if let Some(copied) = self.selected_text().map(clipboard::copy) {
-            self.output.push(copied);
+        if let Some(text) = self.selected_text().map(str::to_owned) {
+            self.copy_out(&text);
         }
         self.clear_selection();
     }
@@ -325,12 +325,12 @@ impl App {
         let cut =
             (self.boxes.last_mut().filter(|_| control(key, 'x'))).and_then(Surface::board_mut).and_then(Board::cut);
         if let Some(text) = cut {
-            self.output.push(clipboard::copy(&text));
+            self.copy_out(&text);
             return true;
         }
         if control(key, 'x') && self.focus == Focus::Composer && self.boxes.is_empty() {
             if let Some(text) = self.composer.editor.selected_text().map(str::to_owned) {
-                self.output.push(clipboard::copy(&text));
+                self.copy_out(&text);
                 self.composer.edit(EditKind::Other, |editor| {
                     editor.delete_selection();
                 });

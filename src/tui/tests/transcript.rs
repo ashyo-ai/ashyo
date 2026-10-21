@@ -142,13 +142,12 @@ fn a_drag_copies_unwrapped_on_its_release_and_a_click_copies_nothing() {
     ctrl(&mut app, 'C');
     assert!(app.output.is_empty(), "ctrl+c and ctrl+shift+c copy nothing from the transcript");
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 31, first + 2);
-    let copied = (app.output.pop(), app.notice.clone());
-    let notice = Some(Report::Notice("Copied.".to_owned()));
-    assert_eq!(copied, (Some(clipboard::copy(&said["The ".len()..])), notice), "the release copies it unwrapped");
+    let copied = (app.output.pop(), app.notice.is_none());
+    assert_eq!(copied, (Some(clipboard::copy(&said["The ".len()..])), true), "the release copies it unwrapped");
     let buffer = draw(&mut app, 40, 20);
     assert!(buffer[(9, first)].bg != P.selection && !shown_session(&app).selection.on, "and takes the band down");
     click(&mut app, 9, first);
-    assert!(app.output.is_empty() && app.notice.is_none(), "a click copies nothing");
+    assert!(app.output.is_empty(), "a click copies nothing");
     assert_eq!(app.focus, Focus::Transcript);
     hold(&mut app, (9, first), (14, first));
     press(&mut app, &[KeyCode::Esc]);
@@ -247,6 +246,51 @@ fn the_status_line_reads_the_chat_model_and_context() {
     assert_eq!((fg_at(&buffer, at - 2, 23), fg_at(&buffer, at + 1, 23)), (P.user, P.text), "annotation in own style");
     command(&mut app, "/close");
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "Picnic · openrouter/z-ai/glm-4.6", "the chat shown before");
+}
+
+#[test]
+fn the_status_line_names_a_range_a_search_and_for_three_seconds_a_copy_or_deletion() {
+    let (mut app, _events) = start();
+    let status = |app: &mut App| row(&draw(app, 120, 24), 23);
+    app.perform(Action::Copy("x".to_owned()));
+    assert_eq!(status(&mut app), "copied", "alone with no chat shown");
+    advance(3000);
+    assert_eq!(status(&mut app), "", "for three seconds");
+    chat_with_turns(&mut app, 5);
+    let base = status(&mut app);
+    to_transcript(&mut app);
+    find(&mut app, "zebra");
+    assert_eq!(status(&mut app), format!("{base} · no matches"));
+    find(&mut app, "message");
+    press(&mut app, &[KeyCode::Char('n')]);
+    assert_eq!(status(&mut app), format!("{base} · 2/5"), "the current match of all");
+    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
+    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    assert_eq!(status(&mut app), format!("{base} · 1 selected · 2/5"), "a range of one");
+    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
+    act(&mut app, "Copy");
+    let buffer = draw(&mut app, 120, 24);
+    let line = row(&buffer, 23);
+    assert_eq!(line, format!("{base} · 2 selected · 2/5 · copied"));
+    let colors = ["2 selected", "2/5", "copied"].map(|text| fg_at(&buffer, column_of(&line, text), 23));
+    assert_eq!(colors, [P.text; 3]);
+    find(&mut app, "");
+    assert_eq!(status(&mut app), format!("{base} · 2 selected · copied"), "a blank search counts nothing");
+    advance(2000);
+    act(&mut app, "Delete");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
+    settle(&mut app);
+    assert_eq!(status(&mut app), format!("{base} · deleted 2 messages"), "the newer replaces the older");
+    advance(2999);
+    assert_eq!(status(&mut app), format!("{base} · deleted 2 messages"));
+    advance(1);
+    assert_eq!(status(&mut app), base);
+    let turn = shown_chat(&app).turns[0].id;
+    app.perform(Action::DeleteTurns(vec![turn]));
+    app.perform(Action::CreateChat);
+    settle(&mut app);
+    let parked = app.parked[0].chat.turns.len();
+    assert_eq!((app.flashed(), parked), (None, 2), "nothing for a chat no longer shown");
 }
 
 #[test]
@@ -958,7 +1002,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     settle(&mut app);
     assert_eq!(popup(&app).unwrap().items, ["Disable", "Delete", "Copy", "Edit", "Itemization"], "relisted for copy");
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(transcript(&app), ["Hello."]);
+    assert_eq!((transcript(&app), app.flashed()), (vec!["Hello.".to_owned()], None), "a swipe is no message");
     assert_hides(&mut app, "‹ 1/2 ›");
     assert!(!offered(&mut app).contains(&"Delete swipe".to_owned()));
 }
@@ -978,8 +1022,7 @@ fn the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
         ["Disable", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Unfold reasoning", "Copy reasoning"];
     assert_eq!(offered(&mut app), [&offers[..], &["Remove reasoning", "Copy code", "Itemization"]].concat());
     act(&mut app, "Copy");
-    let copied = (app.output.pop(), app.notice.take(), app.menu().is_none());
-    assert_eq!(copied, (Some(clipboard::copy(said)), Some(Report::Notice("Copied.".to_owned())), true));
+    assert_eq!((app.output.pop(), app.menu().is_none()), (Some(clipboard::copy(said)), true));
     act(&mut app, "Copy reasoning");
     assert_eq!(app.output.pop(), Some(clipboard::copy("Think.")));
     act(&mut app, "Copy code");
