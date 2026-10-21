@@ -15,6 +15,8 @@ use super::completion::{Dock, LIMIT, LOADING_MODELS, Source, no_models};
 use super::format::{cut, spans_width, truncate, width, wrap_words};
 use super::scroll::{draw_list, draw_rows, follow_row, scrollbar};
 use super::status;
+use super::surface::Surface;
+use super::tabs;
 use super::theme::{self, P, band, bold, fg};
 
 pub const MIN_WIDTH: u16 = 24;
@@ -308,16 +310,39 @@ impl App {
         self.render_prompt(frame);
         self.render_composer(frame);
         self.render_dock(frame);
-        let status = match &self.search {
-            Some(editor) => {
-                let mut line = editor.row(0..editor.text().len(), true);
-                line.spans.splice(0..0, [Span::styled("find", fg(P.accent)), Span::raw(" / ")]);
-                line
-            }
-            None => status::line(self.chat(), area.width.into()),
-        };
+        let status = status::line(self.chat(), area.width.into());
         frame.buffer_mut().set_line(0, self.layout.status_top(), &status, area.width);
         self.render_box(frame);
+        self.render_search(frame);
+    }
+
+    pub fn search_line(&self) -> Option<(Rect, Rect)> {
+        let (taken, line) = if let Some(Surface::Logs(logs)) = self.boxes.last() {
+            let (bar, window) = tabs::split(self.box_content().0);
+            let line = Rect { width: logs.columns(window), height: window.height.min(1), ..window };
+            (bar.union(line), line)
+        } else {
+            let rows = self.layout.transcript.min(1);
+            let line = Rect::new(self.transcript_left(), 0, self.transcript_width() as u16, rows);
+            (Rect::new(0, 0, self.size.0, rows), line)
+        };
+        (line.height > 0).then_some((taken, line))
+    }
+
+    fn render_search(&mut self, frame: &mut Frame) {
+        let Some((taken, line)) = self.search_line() else {
+            self.search = None;
+            return;
+        };
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        let cleared =
+            Rect { y: line.y, height: 1, width: (line.right() - taken.x).max(taken.width.saturating_sub(1)), ..taken };
+        frame.render_widget(Clear, cleared);
+        let buffer = frame.buffer_mut();
+        buffer.set_style(cleared, theme::screen());
+        search.line(buffer, line);
     }
 
     fn render_resize(&self, frame: &mut Frame) {

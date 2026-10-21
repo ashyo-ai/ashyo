@@ -787,12 +787,25 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
 fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
-    draw(&mut app, 80, 24);
+    let buffer = draw(&mut app, 80, 24);
+    let (status, hidden) = (row(&buffer, 23), text_row(&buffer, 0));
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Char('/')]);
+    assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "  🔍", "the line as soon as / opens the search");
     type_text(&mut app, "MESSAGE 1");
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), ("find / MESSAGE 1".to_owned(), P.accent));
+    let shown = [text_row(&buffer, 0), buffer[(79, 0)].symbol().to_owned(), row(&buffer, 23)];
+    let kept = ["  🔍 MESSAGE 1".to_owned(), "│".to_owned(), status];
+    assert_eq!(shown, kept, "over the transcript's top row, its scrollbar and the status bar kept");
+    let marked = shown_chat(&app).marked();
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 0);
+    assert_eq!((shown_chat(&app).marked(), app.drag.is_none()), (marked, true), "a click on the line does nothing");
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 10, 0);
+    let copied = drag_copy(&mut app, (10, 3), (4, 0));
+    assert!(!copied.contains(hidden.trim()), "a drag onto the line stops below it: {copied:?}, {hidden:?}");
+    ctrl(&mut app, 'u');
+    assert_eq!(app.search.as_ref().unwrap().text(), "MESSAGE ", "the list filters' undo");
+    ctrl(&mut app, 'r');
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.search.is_none());
     let (blocks, turns) = (&shown_transcript(&app).blocks, &shown_chat(&app).turns);

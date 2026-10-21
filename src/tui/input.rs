@@ -3,7 +3,7 @@ use std::time::Duration;
 use ashyo::chat::Role;
 use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use serde_json::Value;
 
 use super::app::{
@@ -536,9 +536,8 @@ impl App {
         if text.is_empty() {
             return;
         }
-        if let Some(editor) = &mut self.search {
-            editor.insert_str(&text.replace(['\r', '\n'], " "));
-            return;
+        if let Some(search) = &mut self.search {
+            return search.paste(text);
         }
         if let Some(surface) = self.boxes.last_mut() {
             if surface.paste(text) {
@@ -872,6 +871,9 @@ impl App {
     }
 
     fn click(&mut self, x: u16, y: u16) {
+        if self.search.is_some() && self.search_line().is_some_and(|(taken, _)| taken.contains(Position::new(x, y))) {
+            return;
+        }
         let window = self.box_content().0;
         if let Some(surface) = self.boxes.last_mut() {
             let (dragging, command) = surface.click(x, y, window);
@@ -905,6 +907,11 @@ impl App {
     }
 
     fn drag_to(&mut self, x: u16, y: u16) {
+        let top = self.search.as_ref().and(self.search_line()).map_or(0, |(_, line)| line.bottom());
+        if y < top && self.drag == Some(Drag::Box) {
+            self.box_key(KeyEvent::from(KeyCode::Up));
+        }
+        let y = y.max(top);
         match self.drag {
             Some(Drag::Composer) => {
                 let at = self.composer_byte(x, y);

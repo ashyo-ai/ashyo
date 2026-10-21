@@ -25,13 +25,13 @@ use super::board::{Board, Choosing, Mode};
 use super::chat::{Batch, Blocks, Chat, Key, Look, Match, Stamp};
 use super::completion::Dock;
 use super::composer::Composer;
-use super::editor::Editor;
 use super::field::{Field, Target};
 use super::files::{self, Files, Pick};
 use super::inspector::{Inspector, Itemization};
 use super::logs::Logs;
 use super::picker::{Entry, Picker};
 use super::popup::Popup;
+use super::search::Search;
 use super::session::Session;
 use super::settings::{Login, login_under_way};
 use super::surface::{Answered, Surface};
@@ -270,7 +270,7 @@ pub struct App {
     refresh_failed: Option<String>,
     pub drag: Option<Drag>,
     pub quit_prompt: bool,
-    pub search: Option<Editor>,
+    pub search: Option<Search>,
     pub prompt_offset: usize,
     pub esc_armed: Option<Instant>,
     pub notice: Option<Report>,
@@ -1025,7 +1025,7 @@ impl App {
                     self.pending.insert(logs.read(&runtime), Awaiting::Box);
                 }
             }
-            Action::Find => self.search = Some(Editor::default()),
+            Action::Find => self.search = self.search_line().map(|_| Search::default()),
             Action::NewItem(kind, name) => {
                 let name = runtime.save_library_object(kind, None, &name, &Map::new())?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));

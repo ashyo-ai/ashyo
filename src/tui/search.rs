@@ -47,7 +47,11 @@ impl Search {
             return None;
         }
         let before = self.text().to_owned();
-        field_edit(&mut self.field, key).then(|| self.text() != before)
+        self.edit(key).then(|| self.text() != before)
+    }
+
+    pub fn edit(&mut self, key: KeyEvent) -> bool {
+        field_edit(&mut self.field, key)
     }
 
     pub fn listed(&self, visible: usize) -> usize {
@@ -80,6 +84,11 @@ impl Search {
         if self.is_empty() || area.height == 0 {
             return area;
         }
+        self.line(buffer, area);
+        Rect { y: area.y + 1, height: area.height - 1, ..area }
+    }
+
+    pub fn line(&mut self, buffer: &mut Buffer, area: Rect) {
         let (start, end) = self.window(usize::from(area.width).saturating_sub(width(GLASS)));
         self.start = start;
         let text = fg(P.text);
@@ -89,6 +98,5 @@ impl Search {
             .chain(shown.map(|span| Span { style: text.patch(span.style), ..span }))
             .chain((end < self.text().len()).then(|| Span::styled(CUT, text)));
         buffer.set_line(area.x, area.y, &Line::from_iter(spans), area.width);
-        Rect { y: area.y + 1, height: area.height - 1, ..area }
     }
 }

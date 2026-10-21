@@ -8,11 +8,11 @@ use uuid::Uuid;
 
 use super::app::{Action, App, Asked, End, Focus, MessageMenu, Selection};
 use super::chat::{Blocks, Chat, Content, Key, Look, Match, MessageAction, Page, Row, Rows};
-use super::editor::Editor;
 use super::format::{self, width};
 use super::markdown::Code;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::follow_row;
+use super::search::Search;
 use super::session::Session;
 use super::surface::Surface;
 
@@ -623,7 +623,7 @@ impl App {
             KeyCode::End if bare => return self.scroll_end(false),
             KeyCode::Char('/' | 'n' | 'N') if loading => return,
             KeyCode::Char('/') => {
-                self.search = Some(Editor::default());
+                self.search = Some(Search::default());
                 return;
             }
             KeyCode::Char('n') => return self.jump_match(1),
@@ -639,23 +639,21 @@ impl App {
     }
 
     pub fn search_key(&mut self, key: KeyEvent) {
-        let Some(editor) = &mut self.search else {
+        let Some(search) = &mut self.search else {
             return;
         };
-        let control = key.modifiers == KeyModifiers::CONTROL;
         match key.code {
             KeyCode::Esc if key.modifiers.is_empty() => self.search = None,
             KeyCode::Enter if key.modifiers.is_empty() => self.commit_search(),
-            KeyCode::Char('v') if control => self.paste_key(),
-            KeyCode::Enter | KeyCode::Char('j') if control || key.code == KeyCode::Enter => {}
+            KeyCode::Char('v') if key.modifiers == KeyModifiers::CONTROL => self.paste_key(),
             _ => {
-                editor.handle_key(key);
+                search.edit(key);
             }
         }
     }
 
     fn commit_search(&mut self) {
-        let query = (self.search.take()).map(|editor| editor.text().to_owned()).unwrap_or_default();
+        let query = (self.search.take()).map(|search| search.text().to_owned()).unwrap_or_default();
         if let Some(Surface::Logs(logs)) = self.boxes.last_mut() {
             return logs.find(query);
         }
