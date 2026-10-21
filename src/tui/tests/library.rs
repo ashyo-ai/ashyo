@@ -317,6 +317,8 @@ fn an_entry_duplicates_below_itself_and_moves_or_copies_to_another_book() {
         (list_labels(&mut app), footer(&mut app)),
         (vec!["Realm".to_owned()], "enter: choose, esc: clear".into())
     );
+    type_text(&mut app, "x");
+    assert_shows(&mut app, "No matches for \"rEx\".");
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(list_labels(&mut app), ["Kingdoms", "Realm"], "esc clears the typed text first");
     backs_to_menu(&mut app, "Copy to book");

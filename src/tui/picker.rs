@@ -21,7 +21,7 @@ use super::popup::{self, Outcome, Popup};
 use super::scroll::{
     MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_list, draw_rows, fitted, follow_row, moved, nearest_row,
 };
-use super::search::Search;
+use super::search::{Search, no_matches};
 use super::surface::Pane;
 use super::theme::{P, band, bold, fg};
 
@@ -366,11 +366,8 @@ impl Pane for Picker {
         let rows = listed(&self.open, &self.disk, self.search.text());
         let text = usize::from(box_columns(list, rows.len()).saturating_sub(MARKER_WIDTH));
         if rows.is_empty() {
-            let why = if self.search.is_empty() {
-                "(no known chats)".to_owned()
-            } else {
-                format!("(nothing here says \"{}\" — esc clears it)", self.search.text())
-            };
+            let why =
+                if self.search.is_empty() { "(no known chats)".to_owned() } else { no_matches(self.search.text()) };
             draw_empty(buffer, list, &why);
             if let Mode::Popup(popup, _) = &mut self.mode {
                 popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y));

@@ -475,7 +475,7 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     assert!(picker_rows(&mut app).is_empty());
     assert_eq!(footer(&mut app), "esc: clear");
     let rows = picker_box(&mut app).1;
-    assert_eq!(rows[1], "  (nothing here says \"tea x\" — esc clears it)");
+    assert_eq!(rows[1], "  No matches for \"tea x\".");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
     assert_eq!(picker_rows(&mut app).len(), 4, "backspace widens");
     press(&mut app, &[KeyCode::Esc]);
@@ -679,7 +679,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
         assert_eq!(dock_values(&mut app), listed, "{why}");
     }
     type_text(&mut app, "x");
-    assert_eq!(dock_rows(&mut app), ["  no model matches"], "up with no row");
+    assert_eq!(dock_rows(&mut app), ["  No matches for \"model-x\"."], "up with no row");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Down, KeyCode::Enter]);
     assert!(app.dock.is_none() && composer(&app).is_empty(), "enter sets the model and empties the composer");
     assert_eq!(shown_chat(&app).status.model.as_deref(), Some("test/model-3"));
@@ -690,6 +690,11 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     assert_eq!(dock_values(&mut app).len(), 3, "a bare /model opens it too");
     press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
     assert!(app.dock.is_none() && shown_chat(&app).status.model.as_deref() == Some("test/model-3"), "esc closes it");
+    app.list_models = listing(Vec::new());
+    ctrl(&mut app, 'p');
+    assert_eq!(dock_rows(&mut app), ["  No models."], "nothing typed and no models");
+    press(&mut app, &[KeyCode::Esc]);
+    app.list_models = listing(models());
     type_text(&mut app, "draft");
     ctrl(&mut app, 'p');
     assert!(app.dock.is_none(), "ctrl+p only from an empty composer");

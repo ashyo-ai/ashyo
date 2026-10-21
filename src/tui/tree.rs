@@ -19,7 +19,7 @@ use super::format::{self, clusters, spans_width, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
 use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
-use super::search::Search;
+use super::search::{Search, no_matches};
 use super::surface::{Answered, Pane};
 use super::tabs;
 use super::theme::{P, fg};
@@ -766,7 +766,7 @@ impl Tree {
         let total = self.rows.len();
         let text = usize::from(box_columns(list, total).saturating_sub(MARKER_WIDTH));
         if total == 0 {
-            draw_empty(buffer, list, &format!("(nothing here says \"{}\" — esc clears it)", self.search.text()));
+            draw_empty(buffer, list, &no_matches(self.search.text()));
             return Some(0);
         }
         self.cursor = self.cursor.min(total - 1);
@@ -799,6 +799,8 @@ impl Pane for Tree {
         };
         let keys = if self.search.is_empty() {
             format!("enter: switch, {arrow}esc: close")
+        } else if self.rows.is_empty() && !self.searching() {
+            "esc: clear".to_owned()
         } else {
             "enter: switch, esc: clear".to_owned()
         };

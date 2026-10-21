@@ -610,7 +610,8 @@ fn the_model_and_model_provider_rows_list_in_place() {
     );
     type_text(&mut app, "x");
     assert!(list_labels(&mut app).is_empty());
-    assert_shows(&mut app, "no model matches");
+    assert_shows(&mut app, "No matches for \"AUTOx\".");
+    assert_eq!(footer(&mut app), "esc: clear", "enter sets nothing");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Model", 0).0, "openrouter/auto");
     assert_eq!(shown_chat(&app).status.model.as_deref(), Some("openrouter/auto"));
@@ -621,6 +622,11 @@ fn the_model_and_model_provider_rows_list_in_place() {
     assert!(picker_box(&mut app).1[0].contains("│  Model One"), "and the search row goes");
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app));
+    app.list_models = listing(Vec::new());
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(list_labels(&mut app).is_empty());
+    assert_shows(&mut app, "No models.");
+    press(&mut app, &[KeyCode::Esc]);
     app.list_models = failed_listing();
     press(&mut app, &[KeyCode::Enter]);
     assert_refused(&mut app, "a failed listing is reported");

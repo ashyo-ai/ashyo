@@ -11,7 +11,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 use super::app::{App, Focus, Report, Selection};
 use super::chat::Page;
 use super::commands::{COMMANDS, argument_hint};
-use super::completion::{Dock, LIMIT, LOADING_MODELS, NO_MODELS, Source};
+use super::completion::{Dock, LIMIT, LOADING_MODELS, Source, no_models};
 use super::format::{cut, spans_width, truncate, width, wrap_words};
 use super::scroll::{draw_list, draw_rows, follow_row, scrollbar};
 use super::status;
@@ -504,8 +504,8 @@ impl App {
         let buffer = frame.buffer_mut();
         if dock.rows.is_empty() {
             let why = match dock.source {
-                Source::Loading(..) => LOADING_MODELS,
-                _ => NO_MODELS,
+                Source::Loading(..) => LOADING_MODELS.to_owned(),
+                _ => no_models(self.composer.text()),
             };
             buffer.set_line(2, top, &Line::styled(why, fg(P.muted)), text as u16);
             return;

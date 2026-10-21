@@ -14,14 +14,14 @@ use serde_json::{Value, json};
 use strum::IntoStaticStr;
 
 use super::app::{Action, Command, Failure};
-use super::completion::{Choice, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
+use super::completion::{Choice, LOADING_MODELS, MODEL_ROWS, no_models};
 use super::editor::{Editor, inserted, line_breaks};
 use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, width};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::{LIST_CHROME, MARKER_WIDTH, box_columns, draw_list, fitted, follow_row, nearest_row};
-use super::search::Search;
+use super::search::{Search, no_matches};
 use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING, Login};
 use super::surface::{Answered, Pane};
 use super::text_editor::{TextEditor, Typed};
@@ -36,8 +36,6 @@ pub const NAME_REQUIRED: &str = "Name is required.";
 pub const USE_MODEL: &str = "Use";
 
 pub const DELETE_ENTRY: &str = "Delete this entry?";
-
-pub const NO_BOOKS: &str = "No lore book matches.";
 
 const INDENT: &str = "  ";
 
@@ -421,12 +419,12 @@ impl List {
         let shown = self.shown();
         if shown.is_empty() {
             let why = match (self.choosing, self.loading) {
-                (Choosing::Additions, Some(_)) => LOADING,
-                (_, Some(_)) => LOADING_MODELS,
-                (Choosing::Additions, None) => NOTHING_TO_ADD,
-                (Choosing::Login, None) => NOTHING_TO_START,
-                (Choosing::Books { .. }, _) => NO_BOOKS,
-                _ => NO_MODELS,
+                (Choosing::Additions, Some(_)) => LOADING.to_owned(),
+                (_, Some(_)) => LOADING_MODELS.to_owned(),
+                (Choosing::Additions, None) => NOTHING_TO_ADD.to_owned(),
+                (Choosing::Login, None) => NOTHING_TO_START.to_owned(),
+                (Choosing::Books { .. }, _) => no_matches(self.search.text()),
+                _ => no_models(self.search.text()),
             };
             if lines.is_empty() {
                 lines.push(Line::styled(why, fg(P.muted)));
@@ -1412,6 +1410,7 @@ impl Pane for Board {
             }
             Mode::List(list) => match list.choosing {
                 _ if list.previews() => "↑↓: preview, enter: choose, esc: cancel",
+                _ if list.loading.is_none() && !list.search.is_empty() && list.shown().is_empty() => "esc: clear",
                 Choosing::Models if !list.search.is_empty() => "enter: set, esc: clear",
                 Choosing::Models => "enter: set, esc: back",
                 Choosing::Additions => "enter: add, esc: back",

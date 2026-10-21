@@ -121,9 +121,10 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     type_text(&mut app, "second");
     assert_eq!(
         tree_box(&mut app).1,
-        ["🔍 second", "  (nothing here says \"second\" — esc clears it)"],
+        ["🔍 second", "  No matches for \"second\"."],
         "a turn off the path is not searched on the active branch"
     );
+    assert_eq!(footer(&mut app), "esc: clear", "enter switches to nothing");
     press(&mut app, &[KeyCode::Tab]);
     let rows = tree_box(&mut app).1;
     assert_eq!(footer(&mut app), "enter: switch, esc: clear");
@@ -472,8 +473,8 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     type_text(&mut app, "answer");
     assert_eq!(tree_box(&mut app).1, ["🔍 answer", "  (searching…)"], "the text at once, one line for the rows");
     let buffer = draw(&mut app, 120, 30);
-    let ((x, y), line) = (reach(&buffer, "(searching…)", false), row_of(&nothing, "(nothing here says"));
-    assert_eq!((x, y), (column_of(&row(&nothing, line), "(nothing"), line), "where the nothing-here line sits");
+    let ((x, y), line) = (reach(&buffer, "(searching…)", false), row_of(&nothing, "No matches for"));
+    assert_eq!((x, y), (column_of(&row(&nothing, line), "No matches"), line), "where the no-match line sits");
     assert_eq!(fg_at(&buffer, x, y), fg_at(&nothing, x, line), "muted as it is");
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     ctrl(&mut app, 'f');
@@ -542,7 +543,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     landed(&mut app);
     assert_eq!(
         tree_box(&mut app).1,
-        ["🔍 second", "  (nothing here says \"second\" — esc clears it)"],
+        ["🔍 second", "  No matches for \"second\"."],
         "searched in the view tab switched to"
     );
     press(&mut app, &[KeyCode::Esc, KeyCode::Tab]);
@@ -631,7 +632,7 @@ fn a_search_finds_its_words_in_order_and_a_capital_only_as_typed() {
         ("hey drinking", &[asked][..], "words apart, in the order typed, whatever their case"),
         ("drinking hey", &[answered], "not in the other order"),
         ("Drinking hey", &[answered], "a word typed with a capital finds only that capital"),
-        ("hey Drinking", &["(nothing here says \"hey Drinking\" — esc clears it)"], "and nothing without it"),
+        ("hey Drinking", &["No matches for \"hey Drinking\"."], "and nothing without it"),
         ("x Tail", &[tail], "a letter whose lowercase is another length keeps the words' places"),
     ] {
         type_text(&mut app, search);

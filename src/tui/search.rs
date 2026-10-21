@@ -12,6 +12,10 @@ const GLASS: &str = "🔍 ";
 
 const CUT: &str = "…";
 
+pub fn no_matches(term: &str) -> String {
+    format!("No matches for \"{term}\".")
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Search {
     field: Composer,

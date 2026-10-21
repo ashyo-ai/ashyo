@@ -4,12 +4,11 @@ use jiff::Timestamp;
 
 use super::commands::{COMMANDS, Command, Kind, RENAME, description, lookup};
 use super::scroll::{drag_row, follow_row, moved};
+use super::search::no_matches;
 
 pub const LIMIT: usize = 10;
 
 pub const MODEL_ROWS: usize = 100;
-
-pub const NO_MODELS: &str = "no model matches";
 
 pub const LOADING_MODELS: &str = "Loading models...";
 
@@ -61,6 +60,10 @@ pub struct Dock {
     pub offset: usize,
     pub command: Option<&'static Command>,
     pub prefix: String,
+}
+
+pub fn no_models(typed: &str) -> String {
+    if typed.trim().is_empty() { "No models.".to_owned() } else { no_matches(typed) }
 }
 
 fn history_line(text: &str) -> String {
