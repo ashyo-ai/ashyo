@@ -7,8 +7,8 @@ use ashyo::provider::CredentialState;
 use ashyo::runtime::{self, Runtime};
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
-    ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, SamplerField, ViewField,
-    appearance_values, setting_value, ungrouped,
+    ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, SamplerField, ViewField, setting_value,
+    ui_values, ungrouped,
 };
 use ratatui::style::Color;
 use ratatui::text::Line;
@@ -75,6 +75,7 @@ fn participant_field(kind: Kind, key: &str) -> &'static ConfigField {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum Category {
+    General,
     Appearance,
     Connection,
     Samplers,
@@ -83,7 +84,8 @@ pub enum Category {
     Lore,
 }
 
-pub const CATEGORIES: [Category; 6] = [
+pub const CATEGORIES: [Category; 7] = [
+    Category::General,
     Category::Appearance,
     Category::Connection,
     Category::Samplers,
@@ -143,7 +145,7 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
         chat.state = config.defaults.clone();
         runtime::endpoint_label(&chat, &config)
     };
-    Ok((settings, participants, appearance_values(&config.ui.values()), endpoint))
+    Ok((settings, participants, ui_values(&config.ui.values()), endpoint))
 }
 
 fn without_learned(settings: &ChatSettings) -> ChatSettings {
@@ -202,7 +204,7 @@ impl Content for Settings {
 
     fn sections(&self, index: usize) -> Vec<Section> {
         match CATEGORIES[index] {
-            Category::Appearance => vec![Section::top(self.appearance_rows())],
+            category @ (Category::General | Category::Appearance) => vec![Section::top(self.ui_rows(category))],
             Category::Connection => self.connection_sections(),
             Category::Samplers => self.sampler_sections(),
             Category::Prompt => self.prompt_sections(),
@@ -361,7 +363,7 @@ impl Settings {
     pub fn changes_in(&self, category: Category) -> Option<usize> {
         let s = &self.view;
         Some(match category {
-            Category::Appearance | Category::Lore => return None,
+            Category::General | Category::Appearance | Category::Lore => return None,
             Category::Connection => self.changes(Kind::Connection),
             Category::Samplers => (s.connection_protocol).map_or(0, |protocol| self.changes(Kind::samplers(protocol))),
             Category::Prompt => self.changes(Kind::SystemPrompt),
@@ -369,8 +371,9 @@ impl Settings {
         })
     }
 
-    fn appearance_rows(&self) -> Vec<Row> {
+    fn ui_rows(&self, category: Category) -> Vec<Row> {
         (self.ui.iter())
+            .filter(|spec| spec.category == Some(category.name()))
             .map(|spec| {
                 let options = field::choices(&spec.options);
                 let row = Row::of(Target::Ui(spec.key), spec, &spec.value.value, &spec.value.display, options);

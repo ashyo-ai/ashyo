@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::time::Instant;
 
 use ashyo::runtime::{self, Runtime};
 use uuid::Uuid;
@@ -13,15 +14,17 @@ pub struct Session {
     pub kept: Option<Kept>,
     pub selection: Selection,
     pub menu: Option<MessageMenu>,
+    pub idle_since: Option<Instant>,
 }
 
 impl Session {
     pub fn new(chat: Chat, blocks: Blocks) -> Session {
         let transcript = Transcript { blocks, pinned: true, ..Transcript::default() };
-        Session { chat, transcript, kept: None, selection: Selection::default(), menu: None }
+        Session { chat, transcript, kept: None, selection: Selection::default(), menu: None, idle_since: None }
     }
 
-    pub fn park(&mut self) {
+    pub fn park(&mut self, now: Instant) {
+        self.idle_since = Some(now);
         self.kept = None;
         self.selection = Selection::default();
         self.menu = None;

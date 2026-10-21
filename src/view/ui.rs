@@ -4,12 +4,12 @@ use super::field::{ViewField, display};
 use super::library::ItemValue;
 use crate::config::Ui;
 
-pub fn appearance_fields() -> Vec<ViewField<()>> {
+pub fn ui_fields() -> Vec<ViewField<()>> {
     Ui::FIELDS.iter().map(|field| ViewField::new(field, ())).collect()
 }
 
-pub fn appearance_values(ui: &Map<String, Value>) -> Vec<ViewField<ItemValue>> {
-    (appearance_fields().into_iter())
+pub fn ui_values(ui: &Map<String, Value>) -> Vec<ViewField<ItemValue>> {
+    (ui_fields().into_iter())
         .map(|field| {
             let value = ui.get(field.key).cloned().unwrap_or(Value::Null);
             let display = display(&value, field.control, &field.options, &[]);

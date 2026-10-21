@@ -748,6 +748,9 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
         } else {
             command(&mut app, open);
         }
+        if open == "/settings" {
+            press(&mut app, &[KeyCode::Down]);
+        }
         let (padding, bar, gap) = edge(&mut app, fits);
         assert!(padding.trim().is_empty() && bar.is_empty(), "{open}: one blank before the border, no bar");
         assert!(gap == 2 || (!reaches && gap > 2), "{open}: fitting, a full row ends {gap} columns from the border");

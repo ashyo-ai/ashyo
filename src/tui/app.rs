@@ -647,6 +647,7 @@ impl App {
             }
             _ => {}
         }
+        self.close_idle();
     }
 
     fn keep_draft(&mut self) {
@@ -1162,7 +1163,7 @@ impl App {
             self.leave_draft();
         }
         if let Some(mut session) = self.shown.take_if(|session| session.chat.temporary) {
-            session.park();
+            session.park(self.now());
             self.temporary = Some(session);
         } else if self.shown.is_some() {
             self.park();
@@ -1245,7 +1246,7 @@ impl App {
         if newest && self.chat().is_none() {
             self.show(session);
         } else {
-            self.parked.insert(0, session);
+            self.park_session(session);
         }
         self.estimate(batch);
         self.refresh();
@@ -1355,15 +1356,43 @@ impl App {
 
     fn park(&mut self) {
         self.leave_draft();
-        for mut session in self.shown.take().into_iter().chain(self.temporary.take()) {
+        for session in self.shown.take().into_iter().chain(self.temporary.take()) {
             if session.chat.temporary {
                 if let Err(e) = self.runtime.discard_temporary_chat(&session.chat.id) {
                     self.fail(e.into());
                 }
             } else {
-                session.park();
-                self.parked.insert(0, session);
+                self.park_session(session);
             }
+        }
+    }
+
+    fn park_session(&mut self, mut session: Session) {
+        session.park(self.now());
+        self.parked.insert(0, session);
+    }
+
+    fn close_idle(&mut self) {
+        let hours = u64::try_from(self.ui.close_idle_chats_after).unwrap_or_default();
+        if hours == 0 {
+            return;
+        }
+        let now = self.now();
+        let idle = |session: &&Session| {
+            let chat = &session.chat;
+            !chat.busy()
+                && chat.edit.is_none()
+                && (session.idle_since)
+                    .is_some_and(|since| now.saturating_duration_since(since).as_secs() / 3600 >= hours)
+        };
+        let closing: Vec<String> = self.parked.iter().filter(idle).map(|session| session.chat.id.clone()).collect();
+        for id in &closing {
+            if self.runtime.close_chat(id).is_ok() {
+                self.close(id);
+            }
+        }
+        if !closing.is_empty() {
+            self.refresh();
         }
     }
 
@@ -1668,7 +1697,7 @@ impl App {
                 } else if let Some(chat) = self.open_chat_mut(&chat_id) {
                     let failure = chat.refresh(&runtime).err().map(Failure::from);
                     if let Some(failure) = unseen(&mut chat.refresh_failed, failure) {
-                        chat.note(failure.shown());
+                        self.report_on(&chat_id, failure.shown());
                     }
                 }
             }
@@ -1700,9 +1729,12 @@ impl App {
     }
 
     fn report_on(&mut self, chat_id: &str, report: Report) {
-        let shown = self.chat().is_some_and(|chat| chat.id == chat_id);
-        match self.open_chat_mut(chat_id) {
-            Some(chat) if !shown => chat.note(report),
+        let (shown, now) = (self.chat().is_some_and(|chat| chat.id == chat_id), self.now());
+        match self.open_session_mut(chat_id) {
+            Some(session) if !shown => {
+                session.chat.note(report);
+                session.idle_since = Some(now);
+            }
             _ => self.report(report),
         }
     }
@@ -1835,9 +1867,11 @@ impl App {
 
     fn finish(&mut self, chat_id: &str, turn: Option<TurnView>) {
         self.outcome(chat_id, turn);
-        if let Some(chat) = self.open_chat_mut(chat_id) {
-            chat.live = None;
-            chat.bound_notes();
+        let now = self.now();
+        if let Some(session) = self.open_session_mut(chat_id) {
+            session.chat.live = None;
+            session.chat.bound_notes();
+            session.idle_since = Some(now);
         }
         self.refresh();
         self.close_failed();

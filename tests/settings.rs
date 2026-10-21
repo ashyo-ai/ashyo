@@ -5,7 +5,7 @@ use ashyo::config::{self, Config, EndpointIntent, Kind, Protocol, StopSequence, 
 use ashyo::provider::{koboldcpp, openai_compatible, openrouter};
 use ashyo::runtime::{self, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::view::{Control, LabeledOption, LibraryItem, Number, appearance_fields, ungrouped};
+use ashyo::view::{Control, LabeledOption, LibraryItem, Number, ui_fields, ungrouped};
 use serde_json::{Map, Value, json};
 use strum::IntoEnumIterator;
 
@@ -1000,9 +1000,9 @@ fn every_refusal_uses_its_field_label_through_every_path() {
             checked += 1;
         }
     }
-    for field in appearance_fields() {
-        let mut cases = cases(&field.label, None, None, &field.options);
-        if field.options.is_empty() {
+    for field in ui_fields() {
+        let mut cases = cases(&field.label, field.min, field.max, &field.options);
+        if field.control == Control::Boolean {
             cases.push((json!("yes"), format!("{} must be true or false.", field.label)));
         }
         for (value, refusal) in cases {

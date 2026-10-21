@@ -268,6 +268,10 @@ pub(super) fn s(text: &str) -> String {
 fields! {
     #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct Ui {
+        "General" {
+            close_idle_chats_after: i64 = 4 => Number(0..) "Close idle chats after"
+                "Close a parked chat once it has been idle this many hours, freeing its memory. 0 keeps every chat open.",
+        }
         "Appearance" {
             color_scheme: ColorScheme = ColorScheme::AshyoDark => Enum "Theme colors" "Choose the color scheme.",
             chat_sort_by: ChatSortBy = ChatSortBy::TimeModified => Enum

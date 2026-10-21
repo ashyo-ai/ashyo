@@ -717,6 +717,43 @@ fn each_chat_keeps_its_own_draft_handed_over_on_a_switch_a_pause_a_send_and_a_qu
 }
 
 #[test]
+fn a_parked_chat_closes_silently_once_idle_for_the_set_hours_unless_busy_or_editing() {
+    let (mut app, _events) = start();
+    let hour = 3_600_000;
+    let editing = reply_chat(&mut app, "Answer.");
+    mark(&mut app, 0);
+    act(&mut app, "Edit");
+    let replying = new_chat(&mut app);
+    set_live(&mut app, Generate::Send(String::new()));
+    let idle = new_chat(&mut app);
+    let shown = new_chat(&mut app);
+    let open = |app: &App| app.open_chats().map(|chat| chat.id.clone()).collect::<Vec<_>>();
+    advance(4 * hour - 1);
+    app.tick();
+    assert_eq!(open(&app), [shown.as_str(), &idle, &replying, &editing], "not yet four hours");
+    advance(1);
+    app.tick();
+    assert_eq!(open(&app), [shown.as_str(), &replying, &editing], "a reply or an edit holds a chat open");
+    assert!(app.runtime.with_chat(&idle, |_| ()).is_err(), "closed in the runtime too");
+    assert!(app.notice.is_none() && shown_chat(&app).notes.is_empty(), "silently");
+    app.handle_event(StreamEvent::Discarded { chat_id: replying.clone(), turn: None, stopped: true });
+    advance(4 * hour - 1);
+    app.tick();
+    assert_eq!(open(&app).len(), 3, "the reply's end restarted its clock");
+    app.handle_event(StreamEvent::WriteFailed { chat_id: replying.clone(), error: Error::ChatSaving });
+    advance(4 * hour - 1);
+    app.tick();
+    assert_eq!(open(&app).len(), 3, "so did a failure arriving in it");
+    app.perform(Action::Set(Target::Ui("close_idle_chats_after"), json!(0)));
+    advance(1);
+    app.tick();
+    assert_eq!(open(&app).len(), 3, "0 keeps every chat open");
+    app.perform(Action::Set(Target::Ui("close_idle_chats_after"), json!(1)));
+    app.tick();
+    assert_eq!(open(&app), [shown.as_str(), &editing], "the setting is read on each tick");
+}
+
+#[test]
 fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
     let (mut app, _events) = start();
     let shown = new_chat(&mut app);

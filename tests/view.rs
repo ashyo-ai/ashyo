@@ -6,8 +6,8 @@ use ashyo::settings_patch;
 use ashyo::view::{
     ADD_CHARACTER, ADD_LORE_BOOK, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue,
     LabeledOption, LibraryConnection, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, NEW_ENTRY, NEW_EXAMPLE,
-    NamedOption, Number, ParticipantOption, SystemPromptOption, ViewField, appearance_fields, display,
-    lore_entry_fields, ungrouped,
+    NamedOption, Number, ParticipantOption, SystemPromptOption, ViewField, display, lore_entry_fields, ui_fields,
+    ungrouped,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -358,18 +358,19 @@ fn an_entry_s_matching_options_read_as_their_board_rows() {
 }
 
 #[test]
-fn every_appearance_field_is_labeled_and_described() {
+fn every_ui_field_is_labeled_and_described() {
     let described = |field: &ViewField<()>| field.description.is_some_and(|text| !text.is_empty());
-    assert!(appearance_fields().iter().all(|field| !field.label.is_empty() && described(field)));
+    assert!(ui_fields().iter().all(|field| !field.label.is_empty() && described(field)));
 }
 
 #[test]
-fn every_appearance_option_saves_as_a_ui_preference() {
+fn every_ui_option_saves_as_a_ui_preference() {
     let mut config = ashyo::config::Config::default();
-    for field in appearance_fields() {
-        let values: Vec<Value> = match field.options.as_slice() {
-            [] => vec![json!(true), json!(false)],
-            options => options.iter().map(|option| json!(option.value)).collect(),
+    for field in ui_fields() {
+        let values: Vec<Value> = match (field.control, field.options.as_slice()) {
+            (Control::Number, _) => vec![json!(0), json!(12)],
+            (_, []) => vec![json!(true), json!(false)],
+            (_, options) => options.iter().map(|option| json!(option.value)).collect(),
         };
         for value in values {
             config.update_ui(&map(json!({field.key: value.clone()}))).unwrap();

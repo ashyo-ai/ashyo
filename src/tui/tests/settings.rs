@@ -73,7 +73,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     command(&mut app, "/settings");
     let (title, rows) = picker_box(&mut app);
     assert_eq!(title, SETTINGS);
-    assert!(rows[0].starts_with("❯ Appearance    │  ") && rows[1].starts_with("  Connection    │"), "{rows:?}");
+    assert!(rows[0].starts_with("❯ General       │  ") && rows[1].starts_with("  Appearance    │"), "{rows:?}");
     let buffer = draw(&mut app, 36, 30);
     let (_, _, window) = app.box_areas();
     assert_eq!(
@@ -81,21 +81,25 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
         Some(window.x + 10),
         "at an odd content width too narrow for the longest category, the divider sits at half the content"
     );
-    let theme = rows[0].split('│').nth(1).unwrap().trim_end();
+    let idle = rows[0].split('│').nth(1).unwrap().trim_end();
     assert!(
-        theme.starts_with("  Theme colors ") && theme.ends_with(" Blue Graphite"),
-        "the name left, the value right, no chevron off focus: {theme:?}"
+        idle.starts_with("  Close idle chats after ") && idle.ends_with(" 4"),
+        "the name left, the value right, no chevron off focus: {idle:?}"
     );
     assert_eq!(
         footer_rows(&mut app)[1..],
-        ["Choose the color scheme.", "← →: switch pane, esc: close"],
+        [
+            "Close a parked chat once it has been idle this many hours, freeing its memory. 0",
+            "keeps every chat open.",
+            "← →: switch pane, esc: close"
+        ],
         "the row's note between the rule and the keys"
     );
     let lists = app.box_content().0.height;
     let buffer = draw(&mut app, 120, 30);
     let (_, _, window) = app.box_areas();
-    assert_eq!(fg_at(&buffer, window.x + 2, window.y + 2), P.muted, "Samplers inert without a protocol");
-    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    assert_eq!(fg_at(&buffer, window.x + 2, window.y + 3), P.muted, "Samplers inert without a protocol");
+    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     assert_eq!(settings_category(&mut app), Category::Prompt, "the highlight steps over the inert Samplers");
     press(&mut app, &[KeyCode::Up]);
     assert_eq!(settings_category(&mut app), Category::Connection);
@@ -108,11 +112,11 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     press(&mut app, &[KeyCode::Right]);
     let rows = picker_box(&mut app).1;
     assert!(
-        rows[1].starts_with("  Connection    │") && rows[3].contains("│❯   Preset"),
+        rows[2].starts_with("  Connection    │") && rows[3].contains("│❯   Preset"),
         "the chevron moved to the rows: {rows:?}"
     );
     assert_eq!(footer_rows(&mut app)[1..], ["enter: change, tab: actions, esc: close"], "no note: rule and keys alone");
-    assert_eq!(app.box_content().0.height, lists + 1, "the lists grow into the note's row");
+    assert_eq!(app.box_content().0.height, lists + 2, "the lists grow into the note's rows");
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     assert_eq!(board(&mut app).current().unwrap().label, "Connection", "headings are stepped over");
     press(&mut app, &[KeyCode::Down]);
@@ -603,7 +607,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     assert_eq!(search_row(&mut app, 120), "🔍 AUTO|", "the search atop the rows pane");
     let shown = picker_box(&mut app).1;
     assert!(
-        shown[0].starts_with("  Appearance    │🔍 AUTO") && shown[1].contains("│❯ Auto Router"),
+        shown[0].starts_with("  General       │🔍 AUTO") && shown[1].contains("│❯ Auto Router"),
         "the categories untouched, the match below:\n{}",
         shown.join("\n")
     );
@@ -825,8 +829,7 @@ fn the_lore_tab_edits_the_lore_book_list_then_the_activation_settings() {
 fn the_appearance_rows_edit_the_preferences_in_place() {
     let (mut app, _events) = start();
     reply_chat(&mut app, "Hello.");
-    command(&mut app, "/settings");
-    press(&mut app, &[KeyCode::Right]);
+    open_settings(&mut app, Category::Appearance);
     assert!(settings(&mut app).changes_in(Category::Appearance).is_none(), "no status row");
     assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "[x]");
     open_row(&mut app, "Show message timestamps");

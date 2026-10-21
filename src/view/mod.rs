@@ -1,4 +1,3 @@
-mod appearance;
 mod chat;
 mod connection;
 mod field;
@@ -6,8 +5,8 @@ mod library;
 mod listing;
 mod sampler;
 mod settings;
+mod ui;
 
-pub use appearance::{appearance_fields, appearance_values};
 pub use chat::{
     BranchView, ChatView, ContextUsage, GreetingChange, LoadView, Loading, TreeLink, TreeTurnView, TreeView, TurnView,
 };
@@ -25,6 +24,7 @@ pub use settings::{
     ChatSettings, ChatStatus, ConnectionPresetOption, CredentialRow, ParticipantOption, SystemPromptOption,
     setting_value,
 };
+pub use ui::{ui_fields, ui_values};
 
 pub(crate) use library::library_item;
 pub(crate) use listing::list_chats;
