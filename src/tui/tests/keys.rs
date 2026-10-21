@@ -219,7 +219,7 @@ fn the_wheel_scrolls_what_is_under_the_pointer() {
     assert_eq!(shown_transcript(&app).top, bottom - 3, "the window holds its place");
     mouse(&mut app, MouseEventKind::ScrollDown, 5, 23);
     assert_eq!(shown_transcript(&app).top, bottom, "the status row scrolls the transcript");
-    for n in 0..9 {
+    for n in 0..14 {
         type_text(&mut app, &format!("line {n}"));
         chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     }

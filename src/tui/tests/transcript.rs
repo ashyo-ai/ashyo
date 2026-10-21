@@ -10,13 +10,21 @@ fn the_row_budget_is_gos_at_every_size() {
     assert_eq!(row(&buffer, 21), "❯");
     assert_eq!(row(&buffer, 22), "─".repeat(80));
     app.focus = Focus::Composer;
-    for _ in 0..7 {
+    for _ in 0..15 {
         chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     }
     draw(&mut app, 80, 24);
-    assert_eq!((app.layout.transcript, app.layout.body), (16, 5), "the composer grows into the transcript");
-    draw(&mut app, 80, 12);
-    assert_eq!((app.layout.transcript, app.layout.body), (5, 4), "and is capped short");
+    assert_eq!((app.layout.transcript, app.layout.body), (11, 10), "the composer grows to half the window");
+    press(&mut app, &[KeyCode::Up; 12]);
+    draw(&mut app, 80, 24);
+    press(&mut app, &[KeyCode::Down; 2]);
+    ctrl(&mut app, 's');
+    draw(&mut app, 80, 24);
+    let (layout, border) = (app.layout, app.box_areas().0);
+    assert_eq!((layout.transcript, layout.body, border.height), (11, 1, 18), "a box sees a one-row composer");
+    press(&mut app, &[KeyCode::Esc]);
+    draw(&mut app, 80, 24);
+    assert_eq!((app.layout.body, app.composer_offset), (10, 3), "and the draft returns as it stood");
     let prompted = Layout::new(24, true, Some((2, 1)), false, 1, 0);
     assert_eq!(
         (prompted.transcript, prompted.activity, prompted.prompt, prompted.prompt_content, prompted.body),
@@ -24,7 +32,8 @@ fn the_row_budget_is_gos_at_every_size() {
     );
     for (layout, prompt, prompt_content, dock, transcript) in [
         (Layout::new(20, false, Some((2, 30)), false, 1, 0), 8, 6, 0, 8),
-        (Layout::new(12, true, Some((2, 30)), false, 1, 0), 2, 0, 0, 4),
+        (Layout::new(12, true, Some((2, 30)), false, 30, 0), 2, 0, 0, 4),
+        (Layout::new(13, true, None, false, 30, 0), 0, 0, 0, 5),
         (Layout::new(24, false, None, false, 1, 4), 0, 0, 4, 16),
         (Layout::new(12, false, None, false, 1, 10), 0, 0, 3, 5),
         (Layout::new(12, true, None, false, 1, 10), 0, 0, 1, 5),
