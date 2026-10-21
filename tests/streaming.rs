@@ -486,7 +486,8 @@ fn a_failed_write_keeps_the_reply_and_retries() {
     let mark = logs::mark();
     let failures = runtime.flush();
     assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(failures[0].starts_with("Could not save User / Assistant: "), "{}", failures[0]);
+    let named = format!("Could not save {}: ", path.file_stem().unwrap().to_str().unwrap());
+    assert!(failures[0].starts_with(&named), "{}", failures[0]);
     let failed = events.try_iter().find_map(|event| match event {
         StreamEvent::WriteFailed { chat_id, error } => Some((chat_id, error.to_string())),
         _ => None,

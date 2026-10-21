@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use log::{error, warn};
 
-use crate::chat::{Meta, Store};
+use crate::chat::{self, Meta, Store};
 use crate::files::io_error;
 use crate::report::Chain;
 
@@ -29,7 +29,7 @@ pub(super) fn stamp(path: &Path) -> Stamp {
 }
 
 pub(super) fn display_name(meta: &Meta) -> String {
-    meta.name.clone().unwrap_or_else(|| format!("{} / {}", meta.persona, meta.character))
+    meta.name.clone().unwrap_or_else(|| chat::default_name(meta.time_created, &meta.id))
 }
 
 pub(super) fn entry_at(meta: Meta, path: PathBuf, (file_size, modified): Stamp) -> CatalogEntry {

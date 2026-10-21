@@ -184,12 +184,12 @@ fn the_status_line_reads_the_chat_model_and_context() {
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), ("User / Assistant".to_owned(), P.user));
+    assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), (shown_chat(&app).name.clone(), P.user));
     let connection = json!({"model": "z-ai/glm-4.6", "context_size": 8192}).as_object().unwrap().clone();
     let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: connection);
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.runtime.rename_chat(&id, "Picnic").unwrap();
-    shown_chat_mut(&mut app).name = Some("Picnic".to_owned());
+    shown_chat_mut(&mut app).name = "Picnic".to_owned();
     app.refresh();
     assert_eq!(shown_chat(&app).status.usage, Some(ContextUsage { used: None, size: Some(8192) }));
     let buffer = draw(&mut app, 80, 24);
@@ -219,8 +219,10 @@ fn the_status_line_reads_the_chat_model_and_context() {
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, 23), "█"), 23), P.error, "the bar reddens near the limit");
     command(&mut app, "/chat temp");
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!(row(&buffer, 23), "User / Assistant (temp)");
-    assert_eq!((fg_at(&buffer, 15, 23), fg_at(&buffer, 18, 23)), (P.user, P.text), "annotation in line's own style");
+    let line = row(&buffer, 23);
+    assert_eq!(line, format!("{} (temp)", shown_chat(&app).name));
+    let at = column_of(&line, "(temp)");
+    assert_eq!((fg_at(&buffer, at - 2, 23), fg_at(&buffer, at + 1, 23)), (P.user, P.text), "annotation in own style");
     command(&mut app, "/close");
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "Picnic · openrouter/z-ai/glm-4.6", "the chat shown before");
 }
@@ -248,7 +250,7 @@ fn failures_show_in_the_transcript_or_else_above_the_composer() {
         .find(|&y| row(&buffer, y).starts_with("  error: "))
         .unwrap_or_else(|| panic!("no failure row:\n{}", rows(&buffer).join("\n")));
     assert_eq!(fg_at(&buffer, 2, at), P.error);
-    assert_eq!((row(&buffer, 19), row(&buffer, 23).as_str()), (String::new(), "User / Assistant"), "no notice");
+    assert_eq!((row(&buffer, 19), row(&buffer, 23)), (String::new(), shown_chat(&app).name.clone()), "no notice");
     assert_eq!(composer(&app), "Hello there", "a refused send keeps its text");
     open_settings(&mut app, Category::Connection);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
@@ -465,6 +467,12 @@ fn a_generation_s_end_notifies_the_desktop_by_the_setting_and_the_terminal_s_foc
     for event in [turn_event!(Stopped, &id, reply.clone()), turn_event!(Discarded, &id, None, stopped: true)] {
         assert_eq!(end(&mut app, vec![event]), none, "a generation the user stopped raises none");
     }
+    command(&mut app, "/chat temp");
+    let temporary = shown_chat(&app).id.clone();
+    let replied = turn_event!(Finished, &temporary, add_model_turn(&app, &temporary, "Hi.", ""));
+    let named = format!("Assistant replied in {} (temp)", shown_chat(&app).name);
+    assert_eq!(end(&mut app, vec![replied]), [named], "a temporary chat's default name marked");
+    command(&mut app, "/close");
     app.handle_input(Event::FocusGained);
     assert_eq!(end(&mut app, finished()), none, "focused");
     app.ui.reply_alert = ashyo::config::ReplyAlert::Always;

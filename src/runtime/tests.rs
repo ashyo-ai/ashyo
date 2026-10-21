@@ -39,7 +39,7 @@ fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
         unreachable!()
     };
     assert_eq!(opened, id);
-    assert_eq!(view.name.as_deref(), Some("Tea"), "the view arrives ready with the event");
+    assert_eq!(view.name, "Tea", "the view arrives ready with the event");
     assert_eq!(runtime.with_chat(&id, |chat| chat.name.clone()).unwrap(), Some("Tea".to_owned()));
 }
 

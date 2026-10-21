@@ -115,13 +115,6 @@ impl Runtime {
         Ok(Shown::new(chat, &shared.config)?)
     }
 
-    pub fn participants(&self, id: &str) -> Result<String> {
-        let shared = self.lock();
-        let chat = shared.chat(id).ok_or(Error::ChatNotLoaded)?;
-        let (state, config) = (&chat.state, &shared.config);
-        Ok(format!("{} / {}", state.persona(config)?.name, state.character(config)?.name))
-    }
-
     pub fn default_settings(&self) -> Result<ChatSettings> {
         let settings = {
             let config = &self.lock().config;

@@ -5,6 +5,8 @@ use super::chat::Chat;
 use super::format::{spans_width, width};
 use super::theme::{P, fg};
 
+pub const TEMPORARY: &str = " (temp)";
+
 const MAX_BAR_CELLS: usize = 24;
 
 const RIGHT_GAP: usize = 2;
@@ -61,9 +63,9 @@ pub fn line(chat: Option<&Chat>, columns: usize) -> Line<'static> {
     let mut left: Vec<Vec<Span<'static>>> = Vec::new();
     let mut right = None;
     if let Some(chat) = chat {
-        let mut name = vec![Span::styled(chat.name().to_owned(), fg(P.user))];
+        let mut name = vec![Span::styled(chat.name.clone(), fg(P.user))];
         if chat.temporary {
-            name.push(Span::styled(" (temp)", fg(P.text)));
+            name.push(Span::styled(TEMPORARY, fg(P.text)));
         }
         left.push(name);
         let status = &chat.status;

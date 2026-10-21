@@ -36,11 +36,6 @@ fn contents(chat: &Chat) -> (Meta, chat::State, Vec<Arc<Turn>>, String) {
     (chat.meta(), chat.state.clone(), chat.turns.to_vec(), chat.draft.clone())
 }
 
-fn ada_and_aria(chat: &mut Chat) {
-    chat.state.select(Kind::Persona, Some("Ada".to_owned()));
-    chat.state.select(Kind::Character, Some("Aria".to_owned()));
-}
-
 fn file_len(path: &Path) -> u64 {
     fs::metadata(path).unwrap().len()
 }
@@ -94,9 +89,6 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let (unnamed, damaged) = (runtime.create_chat(false), runtime.create_chat(false));
     let coffee = runtime.create_chat(false);
     runtime.rename_chat(&coffee, "Coffee").unwrap();
-    for id in [&unnamed, &damaged] {
-        runtime.with_chat(id, ada_and_aria).unwrap();
-    }
     for id in [&unnamed, &damaged, &coffee] {
         runtime.close_chat(id).unwrap();
     }
@@ -131,7 +123,8 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     assert_eq!((entry.meta, entry.file_size), (coffee_meta, file_len(&coffee_path)));
     let entry = scratch::listed(&runtime, &unnamed).unwrap();
     assert_eq!(entry.meta, unnamed_meta);
-    assert_eq!(entry.display_name, "Ada / Aria", "unnamed, the persona and character");
+    let stem = unnamed_path.file_stem().unwrap().to_str().unwrap().to_owned();
+    assert_eq!((entry.meta.name, entry.display_name), (None, stem), "unnamed, its file name without .db, never saved");
 }
 
 #[test]
@@ -257,7 +250,12 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
 fn opening_normalizes_the_chat_and_writes_its_state_unless_temporary() {
     let (paths, runtime) = scratch::prepared("open-normalizes");
     let a = runtime.create_chat(false);
-    runtime.with_chat(&a, ada_and_aria).unwrap();
+    runtime
+        .with_chat(&a, |chat| {
+            chat.state.select(Kind::Persona, Some("Ada".to_owned()));
+            chat.state.select(Kind::Character, Some("Aria".to_owned()));
+        })
+        .unwrap();
     runtime.close_chat(&a).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
     let chat = runtime.open_chat(&a).unwrap();
@@ -1008,8 +1006,8 @@ fn a_chat_s_status_reuses_a_passed_settings_check_until_they_or_the_auth_file_s_
     let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: connection);
     runtime.update_chat_settings(&id, &patch).unwrap();
     let status = runtime.chat_status(&id).unwrap();
-    let named = (status.persona.as_str(), status.character.as_str(), status.model.as_deref(), status.can_continue);
-    assert_eq!(named, ("User", "Assistant", Some("m"), false));
+    let named = (status.character.as_str(), status.model.as_deref(), status.can_continue);
+    assert_eq!(named, ("Assistant", Some("m"), false));
     let file = &paths.credentials_file;
     let (text, modified) = (fs::read_to_string(file).unwrap(), fs::metadata(file).unwrap().modified().unwrap());
     let rewrite = |contents: &str, at: std::time::SystemTime| {

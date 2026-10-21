@@ -1067,7 +1067,6 @@ pub struct Note {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
-    pub participants: String,
     pub provider: Option<String>,
     pub model: Option<String>,
     pub usage: Option<ContextUsage>,
@@ -1132,7 +1131,7 @@ impl Edit {
 #[expect(clippy::struct_excessive_bools)]
 pub struct Chat {
     pub id: String,
-    pub name: Option<String>,
+    pub name: String,
     pub temporary: bool,
     can_continue: bool,
     pub turns: VecDeque<TurnView>,
@@ -1206,7 +1205,6 @@ impl Chat {
         self.refresh_marker(runtime);
         let status = runtime.chat_status(&self.id)?;
         self.status = Status {
-            participants: format!("{} / {}", status.persona, status.character),
             provider: status.provider.map(|key| key.name().to_owned()),
             model: status.model,
             usage: runtime.context_usage(&self.id).ok(),
@@ -1298,10 +1296,6 @@ impl Chat {
         };
         self.rewrites.borrow_mut().insert(key, Rewrite { hash, class, text: changed });
         said
-    }
-
-    pub fn name(&self) -> &str {
-        self.name.as_deref().unwrap_or(&self.status.participants)
     }
 
     pub fn sync(&mut self, runtime: &Runtime, look: &Look) -> Option<Batch> {

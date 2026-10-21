@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::config::{Kind, LoreSettings};
 
 pub use content::Text;
-pub(crate) use database::{Reader, file_name, hex};
+pub(crate) use database::{Reader, default_name, hex};
 pub use database::{Records, Store, hash};
 pub(crate) use domain::chat_name;
 pub use domain::{Branched, Chat, LABEL_LIMIT, collapse_extra_whitespace};

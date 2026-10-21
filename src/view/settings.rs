@@ -73,7 +73,6 @@ pub struct ChatSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatStatus {
-    pub persona: String,
     pub character: String,
     pub provider: Option<ProviderKey>,
     pub model: Option<String>,
@@ -89,7 +88,6 @@ impl ChatStatus {
             None
         };
         Ok(ChatStatus {
-            persona: state.persona(config)?.name.clone(),
             character: state.character(config)?.name.clone(),
             provider,
             model: model.filter(|model| !model.is_empty()),

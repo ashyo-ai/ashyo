@@ -395,23 +395,6 @@ fn a_box_popup_opens_under_its_row() {
 }
 
 #[test]
-fn a_persona_rename_reaches_the_built_name_of_a_parked_chat() {
-    let (mut app, _events) = start();
-    let persona = settings_patch!(persona: Some("Ada".to_owned()));
-    for name in [None, Some("Own")] {
-        let id = new_chat(&mut app);
-        app.runtime.update_chat_settings(&id, &persona).unwrap();
-        if let Some(name) = name {
-            app.perform(Action::RenameChat(name.to_owned()));
-        }
-    }
-    new_chat(&mut app);
-    app.perform(Action::RenamePreset(Kind::Persona, "Ada".to_owned(), "Ida".to_owned()));
-    ctrl(&mut app, 's');
-    assert_eq!(picker_rows(&mut app), ["User / Assistant", "Own", "Ida / Assistant"]);
-}
-
-#[test]
 fn the_picker_opens_chats_and_runs_their_actions() {
     let (mut app, _events) = launch_on(stepping());
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "up at start");
@@ -443,16 +426,17 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     assert!(app.boxes.is_empty() && app.chat().is_none(), "the picker goes down at once, the chat still opening");
     opened(&mut app);
     assert!(
-        shown_chat(&app).name() == "Garden tea" && app.boxes.is_empty() && app.focus == Focus::Composer,
+        shown_chat(&app).name == "Garden tea" && app.boxes.is_empty() && app.focus == Focus::Composer,
         "enter opens the highlighted chat and takes the picker down"
     );
     command(&mut app, "/new");
+    let unnamed = shown_chat(&app).name.clone();
     command(&mut app, "/chat temp");
     let temporary = shown_chat(&app).id.clone();
     command(&mut app, "/chat");
     assert_eq!(
         picker_rows(&mut app)[..3],
-        ["User / Assistant", "Garden tea", "─"],
+        [unnamed.as_str(), "Garden tea", "─"],
         "the open chats pinned, the one shown last first, a temporary chat never listed"
     );
     assert!(picker(&mut app).rows().iter().all(|row| !matches!(row, Row::Chat(entry) if entry.id == temporary)));
@@ -480,7 +464,7 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     assert_eq!(picker_rows(&mut app).len(), 4, "backspace widens");
     press(&mut app, &[KeyCode::Esc]);
     assert!(picker(&mut app).search.is_empty() && picker_rows(&mut app).len() == 6, "esc clears the text first");
-    assert_eq!(picker_box(&mut app).1[0], "  User / Assistant", "and the search row goes");
+    assert_eq!(picker_box(&mut app).1[0], format!("  {unnamed}"), "and the search row goes");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "then closes");
 
@@ -581,9 +565,9 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
     saved_chat(&app, "Picnic");
     open_chat(&mut app, &garden);
     new_chat(&mut app);
+    let default = shown_chat(&app).name.clone();
     ctrl(&mut app, 's');
     type_text(&mut app, "t");
-    press(&mut app, &[KeyCode::Down]);
     run_act(&mut app, "Rename");
     assert_eq!(
         (asked(&app), field_text(&app)),
@@ -600,7 +584,7 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
     assert_eq!(refused(&mut app).as_deref(), Some("Chat name is required."));
     assert_eq!(field_text(&app).as_deref(), Some(" "), "the field stays open");
     submit(&mut app, "Iced  coffee");
-    assert_eq!(picker_rows(&mut app), ["User / Assistant", "Garden", "─", "Iced coffee", "Picnic"]);
+    assert_eq!(picker_rows(&mut app), [default.as_str(), "Garden", "─", "Iced coffee", "Picnic"]);
     let picker = picker(&mut app);
     assert_eq!(
         (picker.chosen().unwrap().id.as_str(), picker.mode == Mode::Rows),
@@ -612,7 +596,7 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
     erase(&mut app);
     submit(&mut app, "Rose garden");
     assert_eq!(picker_rows(&mut app)[1], "Rose garden");
-    assert_eq!(app.parked[0].chat.name.as_deref(), Some("Rose garden"), "the parked chat's own name");
+    assert_eq!(app.parked[0].chat.name, "Rose garden", "the parked chat's own name");
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
     ctrl(&mut app, 's');
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
@@ -629,8 +613,9 @@ fn ctrl_o_and_ctrl_t_sort_the_chats_below_the_rule_and_save_the_choice() {
         saved_chat(&app, name);
     }
     new_chat(&mut app);
+    let unnamed = shown_chat(&app).name.clone();
     ctrl(&mut app, 's');
-    assert_eq!(picker_rows(&mut app), ["User / Assistant", "─", "gamma", "Alpha", "beta"]);
+    assert_eq!(picker_rows(&mut app), [unnamed.as_str(), "─", "gamma", "Alpha", "beta"]);
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     for sort in ["Turns", "Duration", "Size", "Name"] {
         ctrl(&mut app, 'o');
@@ -638,7 +623,7 @@ fn ctrl_o_and_ctrl_t_sort_the_chats_below_the_rule_and_save_the_choice() {
     }
     ctrl(&mut app, 't');
     assert_eq!(picker_box(&mut app).0, "Chats — Name ↑");
-    assert_eq!(picker_rows(&mut app), ["User / Assistant", "─", "Alpha", "beta", "gamma"], "the open chat stays first");
+    assert_eq!(picker_rows(&mut app), [unnamed.as_str(), "─", "Alpha", "beta", "gamma"], "the open chat stays first");
     assert_eq!(picker(&mut app).chosen().unwrap().label, "Alpha", "the highlight stays on its chat");
     assert!(app.ui.chat_sort_by == ChatSortBy::DisplayName && app.ui.chat_sort_ascending, "saved");
     type_text(&mut app, "a");
@@ -646,7 +631,7 @@ fn ctrl_o_and_ctrl_t_sort_the_chats_below_the_rule_and_save_the_choice() {
         ctrl(&mut app, key);
     }
     assert_eq!(picker_box(&mut app).0, "Chats — Modified ↓", "wrapped, even with a search typed");
-    assert_eq!(picker_rows(&mut app), ["User / Assistant", "─", "gamma", "Alpha", "beta"]);
+    assert_eq!(picker_rows(&mut app), ["gamma", "Alpha", "beta"]);
     assert_eq!(picker(&mut app).search.text(), "a", "the search keeps its text");
     press(&mut app, &[KeyCode::Tab]);
     ctrl(&mut app, 'o');
@@ -709,7 +694,8 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     assert_eq!(app.history[0].text, "/model", "the command is recorded; the chord is not");
     command(&mut app, "/model some/unlisted-model");
     assert!(app.dock.is_none() && composer(&app).is_empty());
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), "User / Assistant · openrouter/some/unlisted-model", "set outright");
+    let line = format!("{} · openrouter/some/unlisted-model", shown_chat(&app).name);
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), line, "set outright");
     command(&mut app, "/model two words");
     assert_eq!(refused(&mut app).as_deref(), Some("usage: /model <id>"));
 }

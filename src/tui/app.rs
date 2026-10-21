@@ -500,9 +500,7 @@ impl App {
             .filter(|chat| !chat.temporary)
             .map(|chat| Entry {
                 id: chat.id.clone(),
-                label: (chat.name.clone())
-                    .or_else(|| self.runtime.participants(&chat.id).ok())
-                    .unwrap_or_else(|| chat.name().to_owned()),
+                label: chat.name.clone(),
                 catalog: self.runtime.catalog_entry(&chat.id),
             })
             .collect();
@@ -748,7 +746,7 @@ impl App {
                 let id = self.chat_id()?;
                 let renamed = runtime.rename_chat(&id, &name)?;
                 if let Some(chat) = self.chat_mut() {
-                    chat.name = Some(renamed);
+                    chat.name = renamed;
                 }
             }
             Action::RenameListedChat(id, name) => {
@@ -757,7 +755,7 @@ impl App {
                 }
                 let renamed = runtime.rename_chat(&id, &name).map_err(listed_refusal)?;
                 if let Some(chat) = self.open_chat_mut(&id) {
-                    chat.name = Some(renamed.clone());
+                    chat.name.clone_from(&renamed);
                 }
                 if let Some(Surface::Picker(picker)) = self.boxes.last_mut() {
                     picker.renamed(&renamed);

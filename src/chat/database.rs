@@ -140,9 +140,9 @@ fn corrupt(what: &str) -> Fault {
     Fault::Io(io::Error::new(io::ErrorKind::InvalidData, format!("{what} is not valid")))
 }
 
-pub(crate) fn file_name(time_created: Timestamp, id: &str) -> String {
+pub(crate) fn default_name(time_created: Timestamp, id: &str) -> String {
     let group = id.split('-').next().unwrap_or(id);
-    format!("{}_{group}.db", time_created.jiff().strftime("%Y-%m-%d_%H-%M-%SZ"))
+    format!("{}_{group}", time_created.jiff().strftime("%Y-%m-%d_%H-%M-%SZ"))
 }
 
 pub(crate) fn uuid(id: &str) -> Done<[u8; 16]> {

@@ -9,7 +9,7 @@ use crate::config::{Config, Protocol};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatView {
-    pub name: Option<String>,
+    pub name: String,
     pub temporary: bool,
     pub can_continue: bool,
     pub turns: VecDeque<TurnView>,
@@ -125,7 +125,7 @@ impl ChatView {
         let above = chat.above();
         let path = chat.path().into_iter().enumerate();
         ChatView {
-            name: chat.name.clone(),
+            name: chat.name.clone().unwrap_or_else(|| chat::default_name(chat.time_created, &chat.id)),
             temporary,
             can_continue: chat.state.protocol(config).is_some_and(Protocol::continues_message),
             turns: path.map(|(index, turn)| TurnView::new(turn, above + index)).collect(),

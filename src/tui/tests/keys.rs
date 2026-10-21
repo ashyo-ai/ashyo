@@ -511,11 +511,12 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
     assert!(matches!(runtime.chat_view(&id), Err(Error::ChatNotLoaded)), "closed on the way out");
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
+    let named = format!("Could not save {}: ", shown_chat(&app).name);
     let chats = paths().chats_dir;
     fs::remove_dir_all(&chats).unwrap();
     fs::write(&chats, "").unwrap();
     let message = app.shutdown().unwrap_err();
-    assert!(message.starts_with("Could not save User / Assistant: ") && app.chat().is_none(), "{message}");
+    assert!(message.starts_with(&named) && app.chat().is_none(), "{message}");
     assert!(app.runtime.saving().contains(&id), "still unwritten");
     assert_eq!(app.shutdown(), Ok(()));
 }
@@ -533,6 +534,7 @@ fn the_exit_message_names_a_failed_close_before_the_failed_saves() {
     assert_eq!(app.shutdown(), Err(format!("{closing}; Could not save Tea.")));
     let (mut app, _events) = start();
     let streaming = new_chat(&mut app);
+    let named = format!("{closing}; Could not save {}: ", shown_chat(&app).name);
     app.runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
     app.leave();
     assert!(app.quit, "no closed chat waits to be saved");
@@ -542,7 +544,7 @@ fn the_exit_message_names_a_failed_close_before_the_failed_saves() {
     fs::remove_dir_all(&chats).unwrap();
     fs::write(&chats, "").unwrap();
     let message = app.shutdown().unwrap_err();
-    assert!(message.starts_with(&format!("{closing}; Could not save User / Assistant: ")), "{message}");
+    assert!(message.starts_with(&named), "{message}");
 }
 
 #[test]
@@ -571,14 +573,14 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
         assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
     }
     let first = new_chat(&mut app);
-    assert!(app.boxes.is_empty() && shown_chat(&app).name.is_none(), "unnamed");
+    assert!(app.boxes.is_empty());
     for (text, usage) in [("/new now", "usage: /new"), ("/chat nope", "usage: /chat [temp]")] {
         command(&mut app, text);
         assert_eq!(refused(&mut app).as_deref(), Some(usage));
     }
     command(&mut app, "/rename   Tea   time ");
     assert_eq!(refused(&mut app), None);
-    assert_eq!(shown_chat(&app).name.as_deref(), Some("Tea time"), "collapsed, and the transcript patched");
+    assert_eq!(shown_chat(&app).name, "Tea time", "collapsed, and the transcript patched");
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "Tea time");
     command(&mut app, "/rename    ");
     assert!(refused(&mut app).is_some(), "a name is required");
@@ -599,7 +601,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     assert!(app.dock.as_ref().unwrap().rows.iter().all(|row| row.value != "/rename"), "no /rename on a temporary chat");
     submit(&mut app, "rename Tea");
     assert_eq!(refused(&mut app).as_deref(), Some("unknown command /rename"), "typed anyway it is unknown");
-    assert!(composer(&app).is_empty() && shown_chat(&app).name.is_none());
+    assert!(composer(&app).is_empty() && shown_chat(&app).name != "Tea");
     command(&mut app, "/close");
     assert!(shown_chat(&app).id == first && app.parked.is_empty(), "closed, it is gone");
     command(&mut app, "/chat temp");

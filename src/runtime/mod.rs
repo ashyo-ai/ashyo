@@ -452,7 +452,9 @@ impl Runtime {
 
     fn chat_path(&self, shared: &Shared, chat: &Chat) -> PathBuf {
         let listed = shared.catalog.get(&chat.id).map(|entry| entry.path.clone());
-        listed.unwrap_or_else(|| self.paths.chats_dir.join(chat::file_name(chat.time_created, &chat.id)))
+        listed.unwrap_or_else(|| {
+            self.paths.chats_dir.join(format!("{}.db", chat::default_name(chat.time_created, &chat.id)))
+        })
     }
 
     pub(super) fn chat_records(&self, id: &str) -> Result<Option<Records>> {
