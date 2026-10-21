@@ -649,10 +649,6 @@ fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "no chat, no tree");
     forked_chat(&mut app);
-    type_text(&mut app, "draft");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty(), "not with text in the composer");
-    clear(&mut app);
     press(&mut app, &[KeyCode::Esc]);
     press(&mut app, &[KeyCode::Tab, KeyCode::Home, KeyCode::Right]);
     type_text(&mut app, "q");

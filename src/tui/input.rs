@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use ashyo::chat::Role;
 use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -24,8 +22,6 @@ use super::markdown::Fenced;
 use super::scroll::{WHEEL_STEP, moved};
 use super::session::Session;
 use super::surface::Surface;
-
-const PAIR_WINDOW: Duration = Duration::from_millis(500);
 
 pub const NO_CHAT: &str = "no chat is open; press ctrl+s to pick a chat";
 
@@ -579,20 +575,7 @@ impl App {
             return self.perform(Action::Stop);
         }
         if self.composer.text().is_empty() {
-            self.esc_armed = None;
-            return self.open_tree();
-        }
-        let now = self.now();
-        match self.esc_armed.take() {
-            Some(armed) if now.saturating_duration_since(armed) <= PAIR_WINDOW => {
-                if !self.composer.text().is_empty() {
-                    self.dock = None;
-                    self.composer.edit(EditKind::Other, |editor| {
-                        editor.take();
-                    });
-                }
-            }
-            _ => self.esc_armed = Some(now),
+            self.open_tree();
         }
     }
 

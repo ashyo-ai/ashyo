@@ -482,18 +482,12 @@ fn esc_closes_one_thing_a_press_in_order() {
     shown_chat_mut(&mut app).live = None;
     press(&mut app, &[KeyCode::Esc]);
     assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))), "nothing to close or stop, composer empty: turn tree");
-    advance(100);
     esc_closes(&mut app);
     type_text(&mut app, "draft");
-    press(&mut app, &[KeyCode::Esc]);
-    advance(600);
-    press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(composer(&app), "draft", "a second press outside the window");
-    advance(300);
-    press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(composer(&app), "", "two presses within the window clear it");
-    ctrl(&mut app, 'z');
-    assert_eq!(composer(&app), "draft", "the clear is a step");
+    for _ in 0..2 {
+        press(&mut app, &[KeyCode::Esc]);
+        assert!(composer(&app) == "draft" && app.boxes.is_empty(), "a draft: nothing, press after press");
+    }
 }
 
 #[test]
