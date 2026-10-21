@@ -134,7 +134,7 @@ pub trait Content: Any {
 
     fn judge(&mut self, _verdict: Result<(), String>) {}
 
-    fn sort(&self, _index: usize, _reverse: bool) -> Option<Action> {
+    fn sort(&self, _index: usize, _sorting: Sorting) -> Option<Action> {
         None
     }
 
@@ -148,6 +148,23 @@ pub trait Content: Any {
 
     fn filters(&self, _field: &Field) -> bool {
         false
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Sorting {
+    Next,
+    Ascending(bool),
+}
+
+pub fn sort_chord(key: &KeyEvent) -> Option<Sorting> {
+    if key.modifiers != KeyModifiers::ALT {
+        return None;
+    }
+    match key.code {
+        KeyCode::Char('s') => Some(Sorting::Next),
+        KeyCode::Char(c @ ('<' | '>')) => Some(Sorting::Ascending(c == '<')),
+        _ => None,
     }
 }
 
@@ -865,20 +882,16 @@ impl Board {
         }
     }
 
-    fn sort(&mut self, reverse: bool) -> Command {
-        let Some(action) = self.content.sort(self.category, reverse) else {
-            return Command::None;
-        };
-        self.landing = self.entry().and_then(|(entry, _)| entry.index);
-        Command::Do(action)
-    }
-
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        let chord = key.modifiers == KeyModifiers::CONTROL;
+        if let Some(sorting) = sort_chord(&key) {
+            let Some(action) = self.content.sort(self.category, sorting) else {
+                return Command::None;
+            };
+            self.landing = self.entry().and_then(|(entry, _)| entry.index);
+            return Command::Do(action);
+        }
         let visible = visible.saturating_sub(usize::from(self.filter_text().is_some())).max(1);
         match key.code {
-            KeyCode::Char('o') if chord => return self.sort(false),
-            KeyCode::Char('t') if chord => return self.sort(true),
             KeyCode::Esc if self.close_entry() => {}
             KeyCode::Esc if self.clear_filter() => {}
             KeyCode::Esc => return Command::Back,

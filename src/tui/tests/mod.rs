@@ -311,6 +311,10 @@ fn ctrl(app: &mut App, c: char) {
     chord(app, KeyCode::Char(c), KeyModifiers::CONTROL);
 }
 
+fn alt(app: &mut App, c: char) {
+    chord(app, KeyCode::Char(c), KeyModifiers::ALT);
+}
+
 fn type_text(app: &mut App, text: &str) {
     for c in text.chars() {
         press(app, &[KeyCode::Char(c)]);
@@ -1078,10 +1082,6 @@ fn send_all(app: &mut App, texts: &[&str]) {
     for text in texts {
         command(app, text);
     }
-}
-
-fn alt_h(app: &mut App) {
-    chord(app, KeyCode::Char('h'), KeyModifiers::ALT);
 }
 
 fn dock_rows(app: &mut App) -> Vec<String> {

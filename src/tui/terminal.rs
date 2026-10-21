@@ -25,7 +25,8 @@ pub type Screen = ManuallyDrop<Terminal<CrosstermBackend<Stdout>>>;
 pub fn enter(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
     execute!(out, EnterAlternateScreen, SetTitle("ashyo"), EnableBracketedPaste, EnableFocusChange)?;
     if enhanced {
-        let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
+        let flags =
+            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
         execute!(out, PushKeyboardEnhancementFlags(flags))?;
     }
     out.write_all(MOUSE_ON.as_bytes())?;

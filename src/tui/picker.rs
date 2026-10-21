@@ -5,7 +5,7 @@ use ashyo::chat::collapse_extra_whitespace;
 use ashyo::config::{ChatSortBy, Ui};
 use ashyo::runtime::{CatalogEntry, Runtime};
 use ashyo::transcript::Format;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use strum::VariantArray;
 
 use super::app::{Action, Command};
+use super::board::{Sorting, sort_chord};
 use super::field::Target;
 use super::files::{ChatExport, Pick};
 use super::format::{self, truncate, width, wrap_words};
@@ -75,7 +76,6 @@ pub struct Picker {
     pub offset: usize,
     pub mode: Mode,
     sort_by: ChatSortBy,
-    ascending: bool,
     name: String,
 }
 
@@ -119,7 +119,6 @@ impl Picker {
             offset: 0,
             mode: Mode::Rows,
             sort_by: ui.chat_sort_by,
-            ascending: ui.chat_sort_ascending,
             name: String::new(),
         };
         picker.refresh(open, disk, ui);
@@ -129,8 +128,8 @@ impl Picker {
     pub fn refresh(&mut self, open: Vec<Entry>, disk: Vec<Entry>, ui: &Ui) {
         let was = self.chosen().map(|entry| entry.id.clone());
         (self.open, self.disk) = (open, disk);
-        (self.sort_by, self.ascending) = (ui.chat_sort_by, ui.chat_sort_ascending);
-        let arrow = if self.ascending { '↑' } else { '↓' };
+        self.sort_by = ui.chat_sort_by;
+        let arrow = if ui.chat_sort_ascending { '↑' } else { '↓' };
         self.name = format!("Chats — {} {arrow}", <&str>::from(self.sort_by));
         self.place(was.as_deref());
         if self.chosen().map(|entry| &entry.id) != was.as_ref() {
@@ -276,15 +275,15 @@ impl Picker {
     }
 
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+        if let Some(sorting) = sort_chord(&key) {
+            let (setting, value) = match sorting {
+                Sorting::Next => (SORT_BY, json!(self.sort_by.next())),
+                Sorting::Ascending(ascending) => (ASCENDING, Value::Bool(ascending)),
+            };
+            return Command::Do(Action::Set(Target::Ui(setting), value));
+        }
         let page = self.search.listed(visible).max(1) as isize;
-        let chord = key.modifiers == KeyModifiers::CONTROL;
         match key.code {
-            KeyCode::Char('o') if chord => {
-                return Command::Do(Action::Set(Target::Ui(SORT_BY), json!(self.sort_by.next())));
-            }
-            KeyCode::Char('t') if chord => {
-                return Command::Do(Action::Set(Target::Ui(ASCENDING), Value::Bool(!self.ascending)));
-            }
             KeyCode::Esc if self.search.is_empty() => return Command::Back,
             KeyCode::Esc => self.narrow(|picker| picker.search.clear()),
             KeyCode::Up => self.step(-1),

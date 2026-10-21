@@ -1501,17 +1501,17 @@ fn up_and_down_walk_the_history_from_an_empty_composer() {
 #[test]
 fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
     let (mut app, _events) = start();
-    alt_h(&mut app);
+    alt(&mut app, 'h');
     assert!(app.dock.is_none(), "no entry, no dock");
     let history = app.runtime.history();
     for (text, seconds) in [("two\nlines", 3 * 86_400), ("minutes", 180), ("just now", 2)] {
         history.append(text, ago(&app, seconds), 1000).unwrap();
     }
     to_transcript(&mut app);
-    alt_h(&mut app);
+    alt(&mut app, 'h');
     assert!(app.dock.is_none(), "only with the composer focused");
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
-    alt_h(&mut app);
+    alt(&mut app, 'h');
     assert_eq!(
         dock_rows(&mut app),
         [
@@ -1529,14 +1529,14 @@ fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
     assert!(composer(&app) == "two\nlines" && app.dock.is_none(), "enter puts the entry in the composer");
     ctrl(&mut app, 'u');
     assert_eq!(composer(&app), "ES", "a step");
-    alt_h(&mut app);
+    alt(&mut app, 'h');
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(composer(&app), "minutes", "tab takes the row and keeps the dock");
     assert_eq!(dock_values(&mut app), ["minutes"]);
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.dock.is_none() && composer(&app) == "minutes");
     replace(&mut app, "zzz");
-    alt_h(&mut app);
+    alt(&mut app, 'h');
     assert!(app.dock.is_none(), "nothing holds the text");
 }
 

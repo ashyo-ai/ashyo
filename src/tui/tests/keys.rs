@@ -469,9 +469,9 @@ fn esc_closes_one_thing_a_press_in_order() {
 #[test]
 fn the_mouse_is_taken_and_released_even_on_a_panic() {
     let mut out = Vec::new();
-    terminal::enter(&mut out, false).unwrap();
+    terminal::enter(&mut out, true).unwrap();
     let entered = String::from_utf8(out).unwrap();
-    let taken = [terminal::MOUSE_ON, "\x1b[?1049h", "\x1b[?2004h", "\x1b[?1004h"];
+    let taken = [terminal::MOUSE_ON, "\x1b[?1049h", "\x1b[?2004h", "\x1b[?1004h", "\x1b[>5u"];
     assert!(taken.iter().all(|escape| entered.contains(escape)), "{entered:?}");
     let mut out = Vec::new();
     terminal::leave(&mut out, true).unwrap();

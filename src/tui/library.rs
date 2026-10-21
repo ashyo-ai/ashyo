@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::app::Action;
 use super::board::{
-    Act, Ask, Board, Content, Reread, Run, account_actions, account_deletion, account_named, account_run, removal,
-    removals,
+    Act, Ask, Board, Content, Reread, Run, Sorting, account_actions, account_deletion, account_named, account_run,
+    removal, removals,
 };
 use super::field::{self, Field, Row, Section, Target, limits, notes};
 use super::files::Pick;
@@ -294,15 +294,13 @@ impl Content for Library {
         self.kinds.iter().position(|k| k.key == kind)
     }
 
-    fn sort(&self, index: usize, reverse: bool) -> Option<Action> {
+    fn sort(&self, index: usize, sorting: Sorting) -> Option<Action> {
         if !self.lists_entries(index) {
             return None;
         }
-        let (by, ascending) = self.sort;
-        Some(if reverse {
-            Action::Set(Target::Ui(LORE_ASCENDING), Value::Bool(!ascending))
-        } else {
-            Action::Set(Target::Ui(LORE_SORT_BY), json!(by.next()))
+        Some(match sorting {
+            Sorting::Next => Action::Set(Target::Ui(LORE_SORT_BY), json!(self.sort.0.next())),
+            Sorting::Ascending(ascending) => Action::Set(Target::Ui(LORE_ASCENDING), Value::Bool(ascending)),
         })
     }
 

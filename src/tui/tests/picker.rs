@@ -606,7 +606,7 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
 }
 
 #[test]
-fn ctrl_o_and_ctrl_t_sort_the_chats_below_the_rule_and_save_the_choice() {
+fn alt_s_and_alt_angle_brackets_sort_the_chats_below_the_rule_and_save_the_choice() {
     let (mut app, _events) = launch_on(stepping());
     esc_closes(&mut app);
     for name in ["beta", "Alpha", "gamma"] {
@@ -617,24 +617,30 @@ fn ctrl_o_and_ctrl_t_sort_the_chats_below_the_rule_and_save_the_choice() {
     ctrl(&mut app, 's');
     assert_eq!(picker_rows(&mut app), [unnamed.as_str(), "─", "gamma", "Alpha", "beta"]);
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    for key in ['o', 't'] {
+        ctrl(&mut app, key);
+    }
+    assert_eq!(picker_box(&mut app).0, "Chats — Modified ↓", "Ctrl+O and Ctrl+T sort nothing");
     for sort in ["Turns", "Duration", "Size", "Name"] {
-        ctrl(&mut app, 'o');
+        alt(&mut app, 's');
         assert_eq!(picker_box(&mut app).0, format!("Chats — {sort} ↓"));
     }
-    ctrl(&mut app, 't');
-    assert_eq!(picker_box(&mut app).0, "Chats — Name ↑");
+    for _ in 0..2 {
+        alt(&mut app, '<');
+        assert_eq!(picker_box(&mut app).0, "Chats — Name ↑", "set, not flipped");
+    }
     assert_eq!(picker_rows(&mut app), [unnamed.as_str(), "─", "Alpha", "beta", "gamma"], "the open chat stays first");
     assert_eq!(picker(&mut app).chosen().unwrap().label, "Alpha", "the highlight stays on its chat");
     assert!(app.ui.chat_sort_by == ChatSortBy::DisplayName && app.ui.chat_sort_ascending, "saved");
     type_text(&mut app, "a");
-    for key in ['o', 'o', 't'] {
-        ctrl(&mut app, key);
+    for key in ['s', 's', '>'] {
+        alt(&mut app, key);
     }
     assert_eq!(picker_box(&mut app).0, "Chats — Modified ↓", "wrapped, even with a search typed");
     assert_eq!(picker_rows(&mut app), ["gamma", "Alpha", "beta"]);
     assert_eq!(picker(&mut app).search.text(), "a", "the search keeps its text");
     press(&mut app, &[KeyCode::Tab]);
-    ctrl(&mut app, 'o');
+    alt(&mut app, 's');
     assert_eq!(app.ui.chat_sort_by, ChatSortBy::TimeModified, "the keys sort only the list");
 }
 

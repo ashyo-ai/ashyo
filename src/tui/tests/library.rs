@@ -412,7 +412,7 @@ fn typing_on_a_book_s_entry_list_filters_it_until_esc_another_book_tab_or_box() 
 }
 
 #[test]
-fn ctrl_o_and_ctrl_t_sort_a_book_s_entries_in_view_and_save_the_choice() {
+fn alt_s_and_alt_angle_brackets_sort_a_book_s_entries_in_view_and_save_the_choice() {
     let (mut app, _events) = start();
     save_books(
         &app,
@@ -424,16 +424,22 @@ fn ctrl_o_and_ctrl_t_sort_a_book_s_entries_in_view_and_save_the_choice() {
     assert_eq!(box_title(&mut app), "Library — Book order ↑");
     select_row(&mut app, "Entries", 0);
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
-    ctrl(&mut app, 'o');
+    for key in ['o', 't'] {
+        ctrl(&mut app, key);
+    }
+    assert_eq!(box_title(&mut app), "Library — Book order ↑", "Ctrl+O and Ctrl+T sort nothing");
+    alt(&mut app, 's');
     assert_eq!(box_title(&mut app), "Library — Comment ↑");
     assert_eq!(listed_entries(&mut app), ["Alpha", "beta", "gamma", NEW_ENTRY], "ignoring case");
     assert_eq!(entry_text(&mut app).as_deref(), Some("Alpha"), "the highlight stays on its entry");
     for sort in ["Insertion order ↑", "Priority ↑"] {
-        ctrl(&mut app, 'o');
+        alt(&mut app, 's');
         assert_eq!(box_title(&mut app), format!("Library — {sort}"));
     }
-    ctrl(&mut app, 't');
-    assert_eq!(box_title(&mut app), "Library — Priority ↓");
+    for _ in 0..2 {
+        alt(&mut app, '>');
+        assert_eq!(box_title(&mut app), "Library — Priority ↓", "set, not flipped");
+    }
     assert!(app.ui.lore_entry_sort_by == LoreEntrySortBy::Priority && !app.ui.lore_entry_sort_ascending, "saved");
     let comments = |app: &mut App| entries(app, "World").iter().map(|entry| entry.comment.clone()).collect::<Vec<_>>();
     assert_eq!(comments(&mut app), ["beta", "Alpha", "gamma"], "the book keeps its order");
@@ -441,9 +447,10 @@ fn ctrl_o_and_ctrl_t_sort_a_book_s_entries_in_view_and_save_the_choice() {
     run_act(&mut app, "Duplicate");
     assert_eq!(listed_entries(&mut app), ["gamma", "beta", "beta", "Alpha", NEW_ENTRY]);
     assert_eq!(board(&mut app).current().and_then(|row| row.entry.as_ref()?.index), Some(1), "on the copy");
-    ctrl(&mut app, 'o');
+    alt(&mut app, 's');
     assert_eq!(box_title(&mut app), "Library — Book order ↓");
-    ctrl(&mut app, 't');
+    alt(&mut app, '<');
+    assert_eq!(box_title(&mut app), "Library — Book order ↑");
     run_act(&mut app, "Edit");
     assert_eq!(box_title(&mut app), "Library", "an entry's board shows no order");
 }

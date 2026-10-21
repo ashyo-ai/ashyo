@@ -82,7 +82,7 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
     assert_eq!(listing(&mut app)[2], "❯ zed/");
     press(&mut app, &[KeyCode::Backspace]);
     assert_eq!(listing(&mut app)[2], "❯ sub/", "the directory just left");
-    alt_h(&mut app);
+    alt(&mut app, 'h');
     assert_eq!(listing(&mut app)[1..], ["  ../", "❯ sub/", "  .secret.json", "  Nova.JSON", "  bad.json"]);
     assert!(app.runtime.file_dialog().hidden, "the toggle saved");
     press(&mut app, &[KeyCode::Up, KeyCode::Up]);
