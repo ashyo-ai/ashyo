@@ -402,8 +402,8 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     assert!(row(&buffer, 23).is_empty() && row(&buffer, 0).is_empty(), "with no chat only messages");
     assert_eq!(picker_box(&mut app).1[0], "  (no known chats)");
     press(&mut app, &[KeyCode::Tab]);
-    let bare = "enter: open, alt+i: import, esc: close";
-    assert!(popup(&app).is_none() && footer(&mut app) == bare, "an empty list has no actions");
+    let empty = "alt+i: import, esc: close";
+    assert!(popup(&app).is_none() && footer(&mut app) == empty, "an empty list has no actions and nothing to open");
     type_text(&mut app, "q");
     assert!(!app.quit, "the box owns the keys");
     press(&mut app, &[KeyCode::Enter]);
@@ -475,6 +475,7 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     ctrl(&mut app, 's');
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]), "ctrl+s leaves the picker open");
     press(&mut app, &[KeyCode::Tab]);
+    let bare = "enter: open, alt+i: import, esc: close";
     assert!(popup(&app).is_none() && footer(&mut app) == bare, "a chat never saved has no actions");
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).chosen().unwrap().id, id, "past the rule");

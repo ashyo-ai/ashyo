@@ -352,6 +352,7 @@ impl Pane for Picker {
             Mode::Rows if self.search.is_empty() && self.saved() => {
                 "enter: open, alt+i: import, tab: actions, esc: close"
             }
+            Mode::Rows if self.search.is_empty() && self.chosen().is_none() => "alt+i: import, esc: close",
             Mode::Rows if self.search.is_empty() => "enter: open, alt+i: import, esc: close",
             Mode::Rows if self.chosen().is_none() => "esc: clear",
             Mode::Rows => "enter: open, esc: clear",
