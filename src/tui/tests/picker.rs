@@ -25,7 +25,7 @@ fn a_box_has_gos_border_padding_and_title() {
     assert_eq!((content.bottom(), below.y, below.bottom()), (window.bottom() - 2, content.bottom(), window.bottom()));
     assert_eq!(
         [cells(&buffer, below.y, window.x, window.right()), cells(&buffer, below.y + 1, window.x, window.right())],
-        ["─".repeat(54), format!("enter: open, tab: actions, esc: close{}", " ".repeat(17))],
+        ["─".repeat(54), format!("enter: open, alt+i: import, tab: actions, esc: close{}", " ".repeat(2))],
         "a two-row footer: its rule and its keys"
     );
     assert_eq!((fg_at(&buffer, window.x, below.y), fg_at(&buffer, window.x, below.y + 1)), (P.border, P.muted));
@@ -401,6 +401,9 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     let buffer = draw(&mut app, 80, 24);
     assert!(row(&buffer, 23).is_empty() && row(&buffer, 0).is_empty(), "with no chat only messages");
     assert_eq!(picker_box(&mut app).1[0], "  (no known chats)");
+    press(&mut app, &[KeyCode::Tab]);
+    let bare = "enter: open, alt+i: import, esc: close";
+    assert!(popup(&app).is_none() && footer(&mut app) == bare, "an empty list has no actions");
     type_text(&mut app, "q");
     assert!(!app.quit, "the box owns the keys");
     press(&mut app, &[KeyCode::Enter]);
@@ -419,7 +422,7 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     let (title, rows) = picker_box(&mut app);
     assert_eq!(
         (title.as_str(), footer(&mut app).as_str()),
-        ("Chats — Modified ↓", "enter: open, tab: actions, esc: close")
+        ("Chats — Modified ↓", "enter: open, alt+i: import, tab: actions, esc: close")
     );
     assert_eq!(rows[..3], ["❯ Tea party", "  Garden tea", "  Picnic"]);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
@@ -472,15 +475,15 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     ctrl(&mut app, 's');
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]), "ctrl+s leaves the picker open");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(asked(&app), (None, None, vec![IMPORT.to_owned()]), "a chat never saved offers only an import");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Down, KeyCode::Down]);
+    assert!(popup(&app).is_none() && footer(&mut app) == bare, "a chat never saved has no actions");
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).chosen().unwrap().id, id, "past the rule");
     press(&mut app, &[KeyCode::Tab]);
-    let acts = ["Details", "Rename", IMPORT, EXPORT, "Delete"].map(str::to_owned).to_vec();
+    let acts = ["Details", "Rename", EXPORT, "Delete"].map(str::to_owned).to_vec();
     assert_eq!(asked(&app), (None, None, acts), "tab opens a menu");
     assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the menu's keys");
     type_text(&mut app, "x");
-    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).search.text(), "", "the menu owns the keys");
     let (cursor, offset) = (picker(&mut app).cursor, picker(&mut app).offset);
     mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);

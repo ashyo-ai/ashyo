@@ -5,7 +5,7 @@ use ashyo::chat::collapse_extra_whitespace;
 use ashyo::config::{ChatSortBy, Ui};
 use ashyo::runtime::{CatalogEntry, Runtime};
 use ashyo::transcript::Format;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -41,7 +41,6 @@ pub enum Row<'a> {
 
 const DETAILS: &str = "Details";
 const RENAME: &str = "Rename";
-pub const IMPORT: &str = "Import…";
 pub const EXPORT: &str = "Export…";
 const DELETE: &str = "Delete";
 
@@ -149,10 +148,12 @@ impl Picker {
         }
     }
 
-    fn menu(&self) -> Popup {
-        let saved = self.chosen().is_some_and(|entry| entry.catalog.is_some());
-        let items: &[&str] = if saved { &[DETAILS, RENAME, IMPORT, EXPORT, DELETE] } else { &[IMPORT] };
-        Popup::menu(items.iter().map(|&item| item.to_owned()).collect())
+    fn saved(&self) -> bool {
+        self.chosen().is_some_and(|entry| entry.catalog.is_some())
+    }
+
+    fn menu() -> Popup {
+        Popup::menu([DETAILS, RENAME, EXPORT, DELETE].map(str::to_owned).to_vec())
     }
 
     pub fn rows(&self) -> Vec<Row<'_>> {
@@ -220,9 +221,9 @@ impl Picker {
     fn back(&mut self, step: Step) {
         self.mode = match step {
             Step::Menu => Mode::Rows,
-            Step::Rename => on(self.menu(), RENAME, Step::Menu),
-            Step::Delete => on(self.menu(), DELETE, Step::Menu),
-            Step::Format => on(self.menu(), EXPORT, Step::Menu),
+            Step::Rename => on(Picker::menu(), RENAME, Step::Menu),
+            Step::Delete => on(Picker::menu(), DELETE, Step::Menu),
+            Step::Format => on(Picker::menu(), EXPORT, Step::Menu),
         };
     }
 
@@ -237,7 +238,6 @@ impl Picker {
                     let label = self.chosen().map_or_else(String::new, |entry| entry.label.clone());
                     self.mode = Mode::Popup(Box::new(Popup::field(RENAME, label)), Step::Rename);
                 }
-                IMPORT => return Command::Do(Action::ImportTranscript),
                 EXPORT => return Command::Do(Action::StartExport),
                 _ => {
                     let label = self.chosen().map_or("", |entry| entry.label.as_str());
@@ -295,7 +295,10 @@ impl Picker {
                     return Command::Do(Action::OpenChat(entry.id.clone()));
                 }
             }
-            KeyCode::Tab if key.modifiers.is_empty() => self.mode = Mode::Popup(Box::new(self.menu()), Step::Menu),
+            KeyCode::Char('i') if key.modifiers == KeyModifiers::ALT => return Command::Do(Action::ImportTranscript),
+            KeyCode::Tab if key.modifiers.is_empty() && self.saved() => {
+                self.mode = Mode::Popup(Box::new(Picker::menu()), Step::Menu);
+            }
             _ => {
                 let was = self.chosen().map(|entry| entry.id.clone());
                 if self.search.handle_key(key) == Some(true) {
@@ -346,7 +349,10 @@ impl Pane for Picker {
 
     fn footer(&self) -> Footer {
         Footer::keys(match &self.mode {
-            Mode::Rows if self.search.is_empty() => "enter: open, tab: actions, esc: close",
+            Mode::Rows if self.search.is_empty() && self.saved() => {
+                "enter: open, alt+i: import, tab: actions, esc: close"
+            }
+            Mode::Rows if self.search.is_empty() => "enter: open, alt+i: import, esc: close",
             Mode::Rows if self.chosen().is_none() => "esc: clear",
             Mode::Rows => "enter: open, esc: clear",
             Mode::Details(_) => "esc: back",
@@ -368,9 +374,6 @@ impl Pane for Picker {
             let why =
                 if self.search.is_empty() { "(no known chats)".to_owned() } else { no_matches(self.search.text()) };
             draw_empty(buffer, list, &why);
-            if let Mode::Popup(popup, _) = &mut self.mode {
-                popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y));
-            }
             return;
         }
         self.offset = follow_row(self.offset, self.cursor, visible, rows.len());

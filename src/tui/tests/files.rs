@@ -268,10 +268,6 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     assert_eq!(box_title(&mut app), "Export");
 }
 
-fn named(items: &[&str]) -> Vec<String> {
-    items.iter().map(|&item| item.to_owned()).collect()
-}
-
 #[test]
 fn a_chat_exports_from_the_picker_in_the_format_chosen() {
     let (mut app, _events) = start();
@@ -285,7 +281,7 @@ fn a_chat_exports_from_the_picker_in_the_format_chosen() {
     app.runtime.flush();
     ctrl(&mut app, 's');
     run_act(&mut app, EXPORT);
-    let formats = named(&["Markdown", "ShareGPT", "SillyTavern JSONL"]);
+    let formats = ["Markdown", "ShareGPT", "SillyTavern JSONL"].map(str::to_owned).to_vec();
     assert_eq!(asked(&app), (Some(EXPORT_AS.to_owned()), None, formats));
     backs_to_menu(&mut app, EXPORT);
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
@@ -305,7 +301,7 @@ fn a_chat_exports_from_the_picker_in_the_format_chosen() {
 }
 
 #[test]
-fn a_transcript_imports_from_any_picker_list_into_a_highlighted_new_chat() {
+fn alt_i_imports_a_transcript_from_any_picker_list_into_a_highlighted_new_chat() {
     let (mut app, _events) = launch();
     let dir = root().join("transcripts");
     fs::create_dir_all(&dir).unwrap();
@@ -321,10 +317,7 @@ fn a_transcript_imports_from_any_picker_list_into_a_highlighted_new_chat() {
     fs::write(dir.join("tea.jsonl"), tea.map(|line| line.to_string()).join("\n")).unwrap();
     fs::write(dir.join("two.json"), json!([conversation(&["A."]), conversation(&["B."])]).to_string()).unwrap();
     app.runtime.save_file_dialog(&DialogState { directory: Some(dir.clone()), hidden: false }).unwrap();
-    press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(asked(&app), (None, None, named(&[IMPORT])), "an empty list offers an import");
-    assert!(picker_box(&mut app).1.iter().any(|row| row.contains("❯ Import…")), "drawn over the empty list");
-    press(&mut app, &[KeyCode::Enter]);
+    alt(&mut app, 'i');
     assert_eq!(listing(&mut app)[1..], ["  ../", "❯ bad.json", "  one.json", "  tea.jsonl", "  two.json"]);
     assert_eq!((box_title(&mut app), footer(&mut app)), ("Import".to_owned(), IMPORT_KEYS.to_owned()));
     press(&mut app, &[KeyCode::Enter]);
@@ -334,14 +327,14 @@ fn a_transcript_imports_from_any_picker_list_into_a_highlighted_new_chat() {
     settle(&mut app);
     assert_eq!(app.notice.take(), Some(Report::Notice("Imported 2 messages.".to_owned())));
     assert_eq!(picker(&mut app).chosen().unwrap().label, "tea", "the new chat highlighted");
-    run_act(&mut app, IMPORT);
+    alt(&mut app, 'i');
     settle(&mut app);
     press(&mut app, &[KeyCode::End, KeyCode::Enter]);
     settle(&mut app);
     assert_eq!(app.notice.take(), Some(Report::Notice("Imported 2 chats.".to_owned())));
     assert_eq!(picker(&mut app).chosen().unwrap().label, "two 1", "the first of several highlighted");
     type_text(&mut app, "tea");
-    run_act(&mut app, IMPORT);
+    alt(&mut app, 'i');
     settle(&mut app);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     settle(&mut app);
@@ -349,7 +342,7 @@ fn a_transcript_imports_from_any_picker_list_into_a_highlighted_new_chat() {
     assert!(picker(&mut app).search.is_empty() && picker(&mut app).chosen().unwrap().label == "one", "past a search");
     assert!(app.chat().is_none(), "nothing opens");
     fs::write(dir.join("zed.json"), conversation(&["Late."]).to_string()).unwrap();
-    run_act(&mut app, IMPORT);
+    alt(&mut app, 'i');
     settle(&mut app);
     press(&mut app, &[KeyCode::End, KeyCode::Enter, KeyCode::Esc]);
     assert!(matches!(app.boxes.last(), Some(Surface::Files(_))), "the dialog waits out the import's writing");
@@ -360,10 +353,13 @@ fn a_transcript_imports_from_any_picker_list_into_a_highlighted_new_chat() {
     new_chat(&mut app);
     set_live(&mut app, Generate::Send("Hi.".to_owned()));
     ctrl(&mut app, 's');
-    for act in [IMPORT, EXPORT] {
-        run_act(&mut app, act);
-        assert_eq!(failure(&mut app).as_deref(), Some("Streaming in progress."), "{act} while a reply streams");
+    let refused = |app: &mut App, act: &str| {
+        assert_eq!(failure(app).as_deref(), Some("Streaming in progress."), "{act} while a reply streams");
         assert!(matches!(app.boxes.last(), Some(Surface::Picker(picker)) if picker.mode == Mode::Rows));
-        press(&mut app, &[KeyCode::Down]);
-    }
+    };
+    alt(&mut app, 'i');
+    refused(&mut app, "an import");
+    press(&mut app, &[KeyCode::Down]);
+    run_act(&mut app, EXPORT);
+    refused(&mut app, "an export");
 }
