@@ -7,25 +7,14 @@
 # A hung test is killed after three periods instead of stalling the run.
 slow-timeout = { period = "10s", terminate-after = 3 }
 
-# The 17 tests that take a second or more start first, so none of them ends the run alone.
+# The six tests that take a second or more alone start first, so none of them ends the run alone.
 [[profile.default.overrides]]
 priority = 100
 filter = '''
-    test(=tui::tests::keys::a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list) |
-    test(=chat::database::tests::a_save_calls_for_a_scan_only_when_it_can_leave_rows_that_nothing_holds) |
-    test(=tui::tests::logs::the_log_file_tab_reads_the_newest_lines_of_ashyo_log_each_time_it_is_shown) |
-    test(=settings::a_rename_follows_every_reference_to_the_preset) |
-    test(=runtime::tasks::tests::every_saved_change_reloads_as_the_chat_stands) |
-    test(=settings::a_delete_resolves_every_reference_to_the_preset) |
-    test(=tui::tests::transcript::a_delta_wraps_into_the_rows_a_full_wrap_gives) |
-    test(=chat_model::loading_resets_only_the_selections_whose_items_are_absent) |
-    test(=tokenizer::every_shipped_vocabulary_loads_and_encodes_its_golden) |
-    test(=chat::tests::a_turn_holding_more_messages_than_a_turn_can_is_refused) |
+    test(=tokenizer::a_shipped_vocabulary_encodes_its_golden::gemma3) |
     test(=provider::codex_counts_its_slugs_by_the_shared_fragments_vocabulary) |
-    test(=chat::tests::text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_each_time_it_doubles) |
-    test(=context_records::gc_crash_uninterpretable_record_aborts_blob_gc) |
-    test(=runtime::tests::a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_what_is_pending) |
-    test(=chat::tests::a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn) |
     test(=provider::codex_sends_its_golden_and_no_instructions_without_a_system_prompt) |
-    test(=context::the_planner_keeps_exactly_the_most_history_that_fits)
+    test(=tokenizer::a_shipped_vocabulary_encodes_its_golden::llama4) |
+    test(=tokenizer::a_shipped_vocabulary_encodes_its_golden::gemma1) |
+    test(=tokenizer::a_shipped_vocabulary_encodes_its_golden::gpt_oss)
 '''

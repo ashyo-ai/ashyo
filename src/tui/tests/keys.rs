@@ -70,20 +70,7 @@ fn the_composer_undoes_every_step_back_to_its_first_without_splitting_a_characte
     }
 }
 
-#[test]
-fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list() {
-    let (mut app, _events) = start();
-    let more = (0..40).map(|n| model(&format!("test/more-{n}"), &format!("Model More {n}"), None));
-    app.list_models = listing(models().into_iter().chain(more).collect());
-    for n in 0..20 {
-        saved_chat(&app, &format!("Tea {n}"));
-    }
-    let (id, _) = forked_chat(&mut app);
-    for n in 0..40 {
-        add_user_turn(&app, &id, &format!("first of many {n}"));
-    }
-    app.refresh();
-    on_openrouter(&mut app, "test/model-3");
+fn assert_edits_its_search(app: &mut App, surface: &str, word: &'static str) -> String {
     let cursor = |app: &mut App| match app.boxes.last_mut() {
         Some(Surface::Tree(tree)) => tree.cursor,
         Some(Surface::Picker(picker)) => picker.cursor,
@@ -94,8 +81,71 @@ fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list()
         Some(Surface::Picker(picker)) => (picker.cursor, picker.offset),
         _ => (box_list(app).cursor, box_list(app).offset),
     };
+    let unmarked =
+        |app: &mut App| -> Vec<String> { box_at(app, 120, 30).1.iter().map(|row| row.replace('❯', " ")).collect() };
+    type_text(app, &format!("x{word}"));
+    let nothing = unmarked(app);
+    press(app, &[KeyCode::Home, KeyCode::Delete]);
+    assert_eq!(search_row(app, 120), format!("🔍 |{word}"), "{surface}: an edit at the start");
+    let edited = unmarked(app);
+    assert_ne!(edited, nothing, "{surface}: an edit at the start narrows");
+    press(app, &[KeyCode::Esc]);
+    type_text(app, word);
+    assert_eq!(unmarked(app), edited, "{surface}: as typing it narrows");
+    press(app, &[KeyCode::Esc]);
+    if surface == "picker" {
+        let all = unmarked(app);
+        app.read_clipboard = Box::new(|| Err("none".to_owned()));
+        ctrl(app, 'v');
+        app.handle_input(Event::Paste(word.to_owned()));
+        let reached = (unmarked(app), app.output.len());
+        assert_eq!(reached, (all, 0), "picker: no paste reaches the filter, and ctrl+v reads no clipboard");
+        type_text(app, &format!("{word} "));
+    } else {
+        app.read_clipboard = Box::new(move || Ok(word.to_owned()));
+        ctrl(app, 'v');
+        let pasted = unmarked(app);
+        assert_eq!(pasted, edited, "{surface}: ctrl+v lands the tool's text and narrows as typing would");
+        app.handle_input(Event::Paste("\n".to_owned()));
+        let shown = search_row(app, 120);
+        assert_eq!(shown, format!("🔍 {word} |"), "{surface}: a terminal paste, a newline a space");
+        assert_eq!(unmarked(app), edited, "{surface}: narrowed as typing it would");
+    }
+    press(app, &[KeyCode::Backspace]);
+    press(app, &[KeyCode::Up; 50]);
+    press(app, &[KeyCode::Left]);
+    let held = format!("🔍 {}|{}", &word[..word.len() - 1], &word[word.len() - 1..]);
+    assert_eq!((cursor(app), search_row(app, 120)), (0, held.clone()), "{surface}: up moves the rows");
+    for code in [KeyCode::Down, KeyCode::PageDown, KeyCode::PageUp, KeyCode::Up] {
+        let before = place(app);
+        press(app, &[code]);
+        assert_eq!(search_row(app, 120), held, "{surface}: {code:?} leaves the search");
+        assert_ne!(place(app), before, "{surface}: {code:?} moves the rows");
+    }
+    held
+}
+
+#[test]
+fn a_search_is_edited_at_its_cursor_in_the_tree() {
+    let (mut app, _events) = start();
+    let (id, _) = forked_chat(&mut app);
+    for n in 0..40 {
+        add_user_turn(&app, &id, &format!("first of many {n}"));
+    }
+    app.refresh();
+    command(&mut app, "/tree");
+    let held = assert_edits_its_search(&mut app, "tree", "first");
     let (none, control, alt, shift) =
         (KeyModifiers::NONE, KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::SHIFT);
+    for modifiers in [control, alt, shift] {
+        chord(&mut app, KeyCode::End, modifiers);
+        assert!(tree(&mut app).cursor > 40, "{modifiers:?} end: the last row");
+        chord(&mut app, KeyCode::Home, modifiers);
+        assert_eq!(tree(&mut app).cursor, 0, "{modifiers:?} home: the first row");
+        assert_eq!(search_row(&mut app, 120), held, "{modifiers:?} home and end leave the search");
+    }
+    press(&mut app, &[KeyCode::Esc]);
+    type_text(&mut app, "one two three");
     let edits = [
         (KeyCode::Left, none, "🔍 one two thre|e"),
         (KeyCode::Left, alt, "🔍 one two |three"),
@@ -119,95 +169,56 @@ fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list()
         (KeyCode::Char('c'), none, "🔍 bc|"),
         (KeyCode::Char('h'), control, "🔍 b|"),
     ];
-    let unmarked =
-        |app: &mut App| -> Vec<String> { box_at(app, 120, 30).1.iter().map(|row| row.replace('❯', " ")).collect() };
-    for (surface, word) in [("tree", "first"), ("picker", "tea"), ("model list", "model")] {
-        match surface {
-            "tree" => command(&mut app, "/tree"),
-            "picker" => ctrl(&mut app, 's'),
-            _ => {
-                open_settings(&mut app, Category::Connection);
-                open_row(&mut app, "Model");
-                settle(&mut app);
-            }
-        }
-        type_text(&mut app, &format!("x{word}"));
-        let nothing = unmarked(&mut app);
-        press(&mut app, &[KeyCode::Home, KeyCode::Delete]);
-        assert_eq!(search_row(&mut app, 120), format!("🔍 |{word}"), "{surface}: an edit at the start");
-        let edited = unmarked(&mut app);
-        assert_ne!(edited, nothing, "{surface}: an edit at the start narrows");
-        press(&mut app, &[KeyCode::Esc]);
-        type_text(&mut app, word);
-        assert_eq!(unmarked(&mut app), edited, "{surface}: as typing it narrows");
-        press(&mut app, &[KeyCode::Esc]);
-        if surface == "picker" {
-            let all = unmarked(&mut app);
-            app.read_clipboard = Box::new(|| Err("none".to_owned()));
-            ctrl(&mut app, 'v');
-            app.handle_input(Event::Paste(word.to_owned()));
-            let reached = (unmarked(&mut app), app.output.len());
-            assert_eq!(reached, (all, 0), "picker: no paste reaches the filter, and ctrl+v reads no clipboard");
-            type_text(&mut app, &format!("{word} "));
-        } else {
-            app.read_clipboard = Box::new(move || Ok(word.to_owned()));
-            ctrl(&mut app, 'v');
-            let pasted = unmarked(&mut app);
-            assert_eq!(pasted, edited, "{surface}: ctrl+v lands the tool's text and narrows as typing would");
-            app.handle_input(Event::Paste("\n".to_owned()));
-            let shown = search_row(&mut app, 120);
-            assert_eq!(shown, format!("🔍 {word} |"), "{surface}: a terminal paste, a newline a space");
-            assert_eq!(unmarked(&mut app), edited, "{surface}: narrowed as typing it would");
-        }
-        press(&mut app, &[KeyCode::Backspace]);
-        press(&mut app, &[KeyCode::Up; 50]);
-        press(&mut app, &[KeyCode::Left]);
-        let held = format!("🔍 {}|{}", &word[..word.len() - 1], &word[word.len() - 1..]);
-        assert_eq!((cursor(&mut app), search_row(&mut app, 120)), (0, held.clone()), "{surface}: up moves the rows");
-        for code in [KeyCode::Down, KeyCode::PageDown, KeyCode::PageUp, KeyCode::Up] {
-            let before = place(&mut app);
-            press(&mut app, &[code]);
-            assert_eq!(search_row(&mut app, 120), held, "{surface}: {code:?} leaves the search");
-            assert_ne!(place(&mut app), before, "{surface}: {code:?} moves the rows");
-        }
-        if surface == "tree" {
-            for modifiers in [control, alt, shift] {
-                chord(&mut app, KeyCode::End, modifiers);
-                assert!(cursor(&mut app) > 40, "{modifiers:?} end: the last row");
-                chord(&mut app, KeyCode::Home, modifiers);
-                assert_eq!(cursor(&mut app), 0, "{modifiers:?} home: the first row");
-                assert_eq!(search_row(&mut app, 120), held, "{modifiers:?} home and end leave the search");
-            }
-            press(&mut app, &[KeyCode::Esc]);
-            type_text(&mut app, "one two three");
-            for (code, modifiers, shown) in edits {
-                chord(&mut app, code, modifiers);
-                assert_eq!(search_row(&mut app, 120), shown, "{surface}: {modifiers:?} {code:?}");
-            }
-            press(&mut app, &[KeyCode::Esc]);
-            let long = "one two three four five six seven eight nine ten ".repeat(4);
-            type_text(&mut app, long.trim_end());
-            let end = search_row(&mut app, 120);
-            let tail = end.strip_prefix("🔍 …").and_then(|tail| tail.strip_suffix('|')).unwrap_or_default();
-            assert!(!tail.is_empty() && long.trim_end().ends_with(tail), "{surface}: the end as before: {end}");
-            press(&mut app, &[KeyCode::Home]);
-            let start = search_row(&mut app, 120);
-            assert!(start.starts_with("🔍 |one two") && start.ends_with('…'), "{surface}: scrolled to start: {start}");
-            press(&mut app, &[KeyCode::End]);
-            assert_eq!(search_row(&mut app, 120), end, "{surface}: and back");
-            for _ in 0..3 {
-                chord(&mut app, KeyCode::Left, control);
-            }
-            let back = search_row(&mut app, 120);
-            assert_eq!(back.replace('|', ""), end.replace('|', ""), "{surface}: window holds while cursor is in it");
-            assert_ne!(back, end);
-        }
-        press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-        if surface == "model list" {
-            press(&mut app, &[KeyCode::Esc]);
-        }
-        assert!(app.boxes.is_empty(), "{surface}: closed");
+    for (code, modifiers, shown) in edits {
+        chord(&mut app, code, modifiers);
+        assert_eq!(search_row(&mut app, 120), shown, "{modifiers:?} {code:?}");
     }
+    press(&mut app, &[KeyCode::Esc]);
+    let long = "one two three four five six seven eight nine ten ".repeat(4);
+    type_text(&mut app, long.trim_end());
+    let end = search_row(&mut app, 120);
+    let tail = end.strip_prefix("🔍 …").and_then(|tail| tail.strip_suffix('|')).unwrap_or_default();
+    assert!(!tail.is_empty() && long.trim_end().ends_with(tail), "the end as before: {end}");
+    press(&mut app, &[KeyCode::Home]);
+    let start = search_row(&mut app, 120);
+    assert!(start.starts_with("🔍 |one two") && start.ends_with('…'), "scrolled to start: {start}");
+    press(&mut app, &[KeyCode::End]);
+    assert_eq!(search_row(&mut app, 120), end, "and back");
+    for _ in 0..3 {
+        chord(&mut app, KeyCode::Left, control);
+    }
+    let back = search_row(&mut app, 120);
+    assert_eq!(back.replace('|', ""), end.replace('|', ""), "window holds while cursor is in it");
+    assert_ne!(back, end);
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    assert!(app.boxes.is_empty(), "closed");
+}
+
+#[test]
+fn a_search_is_edited_at_its_cursor_in_the_picker() {
+    let (mut app, _events) = start();
+    for n in 0..20 {
+        saved_chat(&app, &format!("Tea {n}"));
+    }
+    ctrl(&mut app, 's');
+    assert_edits_its_search(&mut app, "picker", "tea");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    assert!(app.boxes.is_empty(), "closed");
+}
+
+#[test]
+fn a_search_is_edited_at_its_cursor_in_a_settings_list() {
+    let (mut app, _events) = start();
+    let more = (0..40).map(|n| model(&format!("test/more-{n}"), &format!("Model More {n}"), None));
+    app.list_models = listing(models().into_iter().chain(more).collect());
+    forked_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    open_settings(&mut app, Category::Connection);
+    open_row(&mut app, "Model");
+    settle(&mut app);
+    assert_edits_its_search(&mut app, "model list", "model");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc, KeyCode::Esc]);
+    assert!(app.boxes.is_empty(), "closed");
 }
 
 #[test]

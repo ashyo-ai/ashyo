@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -7,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Map, json};
 
 use super::{Catalog, CatalogEntry, Error, Generate, Runtime, StreamEvent, catalog};
-use crate::chat::{self, Chat, Patch, Store};
+use crate::chat::{self, Bundle, Chat, Patch, Store};
 use crate::config::Kind;
 use crate::prompt::Inputs;
 use crate::provider::koboldcpp;
@@ -62,10 +63,8 @@ fn the_context_marker_reads_no_record_until_every_branch_has_loaded() {
     assert!(read(&runtime), "the latest reply's record once it is in");
 }
 
-#[test]
-fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_what_is_pending() {
-    let runtime = runtime("in-parts");
-    let events = runtime.stream_events();
+fn closed_with_four_messages(name: &str) -> (Runtime, String, PathBuf, Bundle) {
+    let runtime = runtime(name);
     let values = json!({"description": "Gone soon."});
     runtime.save_library_object(Kind::Persona, None, "Ghost", values.as_object().unwrap()).unwrap();
     let id = runtime.create_chat(false);
@@ -77,6 +76,13 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     runtime.close_chat(&id).unwrap();
     let path = runtime.catalog_entry(&id).unwrap().path;
     let whole = Store::new(&path).open().unwrap();
+    (runtime, id, path, whole)
+}
+
+#[test]
+fn a_chat_shows_its_last_turns_and_loads_the_rest_after() {
+    let (runtime, id, _, whole) = closed_with_four_messages("in-parts");
+    let events = runtime.stream_events();
     let count = whole.turns.len();
     runtime.start_open_chat(&id, 2);
     let StreamEvent::Opened { view, .. } = awaited(&events, |event| matches!(event, StreamEvent::Opened { .. })) else {
@@ -91,7 +97,11 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     let loaded = |runtime: &Runtime| runtime.with_chat(&id, |chat| chat.unloaded.is_none()).unwrap();
     awaited(&events, |event| matches!(event, StreamEvent::Loaded { .. }) && loaded(&runtime));
     assert_eq!(runtime.with_chat(&id, |chat| chat.turns.to_vec()).unwrap(), whole.turns, "then the rest");
-    runtime.close_chat(&id).unwrap();
+}
+
+#[test]
+fn a_chat_still_loading_exports_nothing_and_stops_loading_once_it_closes() {
+    let (runtime, id, path, _) = closed_with_four_messages("still-loading");
     let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
     let (opening, reader) = rest.expect("more to read");
     let exported = runtime.export_transcript(&id, "Tea", Format::Markdown, &path.with_extension("md"));
@@ -102,6 +112,11 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     runtime.close_chat(&id).unwrap();
     runtime.load_rest(&id, opening, reader).unwrap();
     assert!(runtime.with_chat(&id, |_| ()).is_err(), "a load stops once its chat closes");
+}
+
+#[test]
+fn an_open_waits_for_the_chats_load_to_finish() {
+    let (runtime, id, _, whole) = closed_with_four_messages("open-waits");
     let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
     let (opening, reader) = rest.expect("more to read");
     let waits = runtime.state.waits.load(Ordering::SeqCst);
@@ -111,8 +126,13 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
         runtime.load_rest(&id, opening, reader).unwrap();
         opened.join().unwrap()
     });
-    assert_eq!(*opened.turns, whole.turns, "an open waits for the chat's load to finish");
-    runtime.close_chat(&id).unwrap();
+    assert_eq!(*opened.turns, whole.turns);
+}
+
+#[test]
+fn a_chat_that_fails_to_open_closes_committing_what_is_pending() {
+    let (runtime, id, path, _) = closed_with_four_messages("failed-open");
+    let events = runtime.stream_events();
     runtime.delete_preset(Kind::Persona, "Ghost").unwrap();
     sql(&path, "UPDATE turn SET active = 9 WHERE seq = 0", []);
     runtime.start_open_chat(&id, 2);
@@ -122,7 +142,12 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     assert_eq!(runtime.saving(), std::slice::from_ref(&id), "with the persona rewrite it took on opening");
     assert!(runtime.flush().is_empty());
     assert_ne!(Store::new(&path).listing().unwrap().persona, "Ghost", "committed");
-    sql(&path, "UPDATE turn SET active = 0 WHERE seq = 0", []);
+}
+
+#[test]
+fn an_open_is_refused_when_a_turn_off_the_path_names_itself_its_parent() {
+    let (runtime, id, path, whole) = closed_with_four_messages("looped-branch");
+    let count = whole.turns.len();
     let fork = runtime.open_chat(&id).unwrap().turns[count - 2].id;
     runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(fork))).unwrap();
     runtime.close_chat(&id).unwrap();

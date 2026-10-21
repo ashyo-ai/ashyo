@@ -2690,10 +2690,10 @@ fn a_scheme_change_keeps_every_height() {
     assert_eq!(shown_transcript(&app).blocks.total(), before.1, "nor under the preview");
 }
 
-#[test]
-fn a_delta_wraps_into_the_rows_a_full_wrap_gives() {
+fn assert_each_delta_wraps_as_a_full_wrap(markdown: bool) {
     let (mut app, _events) = start();
     app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
+    app.ui.render_markdown = markdown;
     let words = |text: &str| text.split_inclusive(' ').map(str::to_owned).collect::<Vec<_>>();
     let mut prose = Vec::new();
     for n in 0..6 {
@@ -2706,24 +2706,30 @@ fn a_delta_wraps_into_the_rows_a_full_wrap_gives() {
     }
     let code = format!("\n{}", "a wide line of code ".repeat(4));
     let fence = ["\n\n```", "\nshort", "\nlonger line", &code, "\nback", "\n```", "\n\nAfter."].map(str::to_owned);
-    for markdown in [true, false] {
-        app.ui.render_markdown = markdown;
-        let id = app.runtime.create_chat(false);
-        let turn = add_model_turn(&app, &id, "It began.", "");
-        open_chat(&mut app, &id);
-        set_live(&mut app, Generate::Continue(turn.id));
-        app.handle_event(turn_event!(Start, &id, turn.clone()));
-        for piece in prose.iter().chain(&fence) {
-            app.handle_event(delta(&id, turn.id, piece));
-            draw(&mut app, 60, 30);
-            let streamed = all_rows(&app);
-            draw(&mut app, 61, 30);
-            draw(&mut app, 60, 30);
-            assert_eq!(all_rows(&app), streamed, "a full wrap after {piece:?}, Markdown {markdown}");
-        }
-        assert!(all_rows(&app).len() > 60, "longer than the window, Markdown {markdown}");
-        shown_chat_mut(&mut app).live = None;
+    let id = app.runtime.create_chat(false);
+    let turn = add_model_turn(&app, &id, "It began.", "");
+    open_chat(&mut app, &id);
+    set_live(&mut app, Generate::Continue(turn.id));
+    app.handle_event(turn_event!(Start, &id, turn.clone()));
+    for piece in prose.iter().chain(&fence) {
+        app.handle_event(delta(&id, turn.id, piece));
+        draw(&mut app, 60, 30);
+        let streamed = all_rows(&app);
+        draw(&mut app, 61, 30);
+        draw(&mut app, 60, 30);
+        assert_eq!(all_rows(&app), streamed, "a full wrap after {piece:?}");
     }
+    assert!(all_rows(&app).len() > 60, "longer than the window");
+}
+
+#[test]
+fn a_delta_wraps_into_the_rows_a_full_wrap_gives_with_markdown() {
+    assert_each_delta_wraps_as_a_full_wrap(true);
+}
+
+#[test]
+fn a_delta_wraps_into_the_rows_a_full_wrap_gives_without_markdown() {
+    assert_each_delta_wraps_as_a_full_wrap(false);
 }
 
 #[test]

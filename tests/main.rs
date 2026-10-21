@@ -21,6 +21,21 @@ mod staging;
 #[path = "support/transcript.rs"]
 mod transcript;
 
+macro_rules! scenarios {
+    ($module:ident: $($test:ident => $check:expr;)*) => {
+        mod $module {
+            use super::*;
+
+            $(
+                #[test]
+                fn $test() {
+                    $check;
+                }
+            )*
+        }
+    };
+}
+
 mod auth;
 mod card;
 mod chat_model;

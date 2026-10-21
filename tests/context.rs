@@ -1420,7 +1420,8 @@ fn keeping_more_history_lowers_the_estimate_by_no_more_than_the_front_slack() {
     assert_eq!(dipped, [true, true], "the front merge and the filler both lower the estimate somewhere");
 }
 
-fn assert_keeps_the_most_history_that_fits(chat: &mut Chat, config: &Config, label: &str) {
+fn assert_keeps_the_most_history_that_fits(chat: &mut Chat, config: &Config) {
+    set_context_size(chat, config, 4096);
     let (totals, _) = kept_totals(chat, config);
     let budget = plan(chat, config, &NoCounts).budget.unwrap();
     let reserve = budget.context_size - budget.effective;
@@ -1429,28 +1430,33 @@ fn assert_keeps_the_most_history_that_fits(chat: &mut Chat, config: &Config, lab
         let snapshot = plan(chat, config, &NoCounts);
         let kept = selected_kinds(&snapshot).iter().filter(|&&kind| kind == CandidateKind::ChatMessage).count() - 1;
         let most = totals.iter().rposition(|&total| total <= effective).unwrap_or(0);
-        assert_eq!(kept, most, "{label}: history kept within {effective}");
+        assert_eq!(kept, most, "history kept within {effective}");
     }
 }
 
-#[test]
-fn the_planner_keeps_exactly_the_most_history_that_fits() {
-    let question = [('u', LAST_QUESTION)];
-    let merges =
-        [[('u', "Hi."), ('s', "Night falls."), ('a', "The fire crackles low.")].repeat(40), question.to_vec()].concat();
-    for mode in POST_PROCESSING {
-        let mut config = config(&json!([]));
-        stage_context(&mut config, json!({"prompt_post_processing": mode}));
-        let mut chat = turns_chat(&mut config, openrouter::KEY, "Raw role labels", false, &merges);
-        set_context_size(&mut chat, &config, 4096);
-        assert_keeps_the_most_history_that_fits(&mut chat, &config, mode);
-    }
-    let long_replies = [[('u', "Ok."), ('a', REPLY)].repeat(60), question.to_vec()].concat();
-    let short_replies = [[('u', "Ok."), ('a', "Go on.")].repeat(60), question.to_vec()].concat();
-    for (template, turns) in [("Mistral V1", long_replies), ("Llama 2 Chat", short_replies)] {
-        let mut config = baseline_config();
-        let mut chat = turns_chat(&mut config, koboldcpp::KEY, template, true, &turns);
-        set_context_size(&mut chat, &config, 4096);
-        assert_keeps_the_most_history_that_fits(&mut chat, &config, template);
-    }
+fn merged(mode: &str) {
+    let mut config = config(&json!([]));
+    stage_context(&mut config, json!({"prompt_post_processing": mode}));
+    let mut turns = [('u', "Hi."), ('s', "Night falls."), ('a', "The fire crackles low.")].repeat(40);
+    turns.push(('u', LAST_QUESTION));
+    let mut chat = turns_chat(&mut config, openrouter::KEY, "Raw role labels", false, &turns);
+    assert_keeps_the_most_history_that_fits(&mut chat, &config);
+}
+
+fn filled(template: &str, reply: &str) {
+    let mut config = baseline_config();
+    let mut turns = [('u', "Ok."), ('a', reply)].repeat(60);
+    turns.push(('u', LAST_QUESTION));
+    let mut chat = turns_chat(&mut config, koboldcpp::KEY, template, true, &turns);
+    assert_keeps_the_most_history_that_fits(&mut chat, &config);
+}
+
+scenarios! { the_planner_keeps_exactly_the_most_history_that_fits:
+    with_no_post_processing => merged("none");
+    merging_consecutive_messages => merged("merge_consecutive");
+    under_semi_strict_post_processing => merged("semi_strict");
+    under_strict_post_processing => merged("strict");
+    under_single_user_post_processing => merged("single_user");
+    between_mistral_v1_fillers_and_long_replies => filled("Mistral V1", REPLY);
+    between_llama_2_chat_fillers_and_short_replies => filled("Llama 2 Chat", "Go on.");
 }

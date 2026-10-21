@@ -1348,43 +1348,57 @@ impl Sites {
     }
 }
 
-#[test]
-fn a_rename_follows_every_reference_to_the_preset() {
-    let sites = sites("propagate-rename");
+fn renamed(kind: Kind, name: &str) {
+    let sites = sites(&format!("propagate-rename-of-{kind:?}"));
     let runtime = &sites.runtime;
     let mut expected = runtime.config().defaults;
-    for (kind, name) in PRESETS {
-        assert_eq!(expected.selection(kind), Some(name));
-        let saved = runtime.rename_preset(kind, name, &format!(" {name} 2 ")).unwrap();
-        let new_name = format!("{name} 2");
-        assert_eq!(saved, new_name);
-        for config in [runtime.config(), saved_config(&sites.paths)] {
-            assert!(config.item_exists(kind, &new_name), "{kind:?}");
-            assert!(!config.item_exists(kind, name), "{kind:?}");
-        }
-        expected.select(kind, Some(new_name.clone()));
-        sites.assert_every_site(kind, &expected);
+    assert_eq!(expected.selection(kind), Some(name));
+    let saved = runtime.rename_preset(kind, name, &format!(" {name} 2 ")).unwrap();
+    let new_name = format!("{name} 2");
+    assert_eq!(saved, new_name);
+    for config in [runtime.config(), saved_config(&sites.paths)] {
+        assert!(config.item_exists(kind, &new_name));
+        assert!(!config.item_exists(kind, name));
     }
+    expected.select(kind, Some(new_name));
+    sites.assert_every_site(kind, &expected);
 }
 
-#[test]
-fn a_delete_resolves_every_reference_to_the_preset() {
-    let sites = sites("propagate-delete");
+fn deleted(kind: Kind, name: &str) {
+    let sites = sites(&format!("propagate-delete-of-{kind:?}"));
     let runtime = &sites.runtime;
     let mut expected = runtime.config().defaults;
-    let mut presets = PRESETS;
-    presets.rotate_left(1);
-    for (kind, name) in presets {
-        runtime.delete_preset(kind, name).unwrap();
-        for config in [runtime.config(), saved_config(&sites.paths)] {
-            assert!(!config.item_exists(kind, name), "{kind:?}");
-        }
-        expected.select(kind, kind.default_name().map(str::to_owned));
-        if kind != Kind::Connection {
-            expected.clear_overrides(kind);
-        }
-        sites.assert_every_site(kind, &expected);
+    runtime.delete_preset(kind, name).unwrap();
+    for config in [runtime.config(), saved_config(&sites.paths)] {
+        assert!(!config.item_exists(kind, name));
     }
+    expected.select(kind, kind.default_name().map(str::to_owned));
+    if kind != Kind::Connection {
+        expected.clear_overrides(kind);
+    }
+    sites.assert_every_site(kind, &expected);
+}
+
+scenarios! { a_rename_follows_every_reference_to_the_preset:
+    of_a_connection => renamed(Kind::Connection, "Local");
+    of_chat_completions_samplers => renamed(Kind::ChatCompletions, "Creative");
+    of_text_completions_samplers => renamed(Kind::TextCompletions, "Precise");
+    of_a_system_prompt => renamed(Kind::SystemPrompt, "Neutral");
+    of_a_context_template => renamed(Kind::ContextTemplate, "Story");
+    of_an_instruct_template => renamed(Kind::InstructTemplate, "Plain");
+    of_a_persona => renamed(Kind::Persona, "Ada");
+    of_a_character => renamed(Kind::Character, "Aria");
+}
+
+scenarios! { a_delete_resolves_every_reference_to_the_preset:
+    of_a_connection => deleted(Kind::Connection, "Local");
+    of_chat_completions_samplers => deleted(Kind::ChatCompletions, "Creative");
+    of_text_completions_samplers => deleted(Kind::TextCompletions, "Precise");
+    of_a_system_prompt => deleted(Kind::SystemPrompt, "Neutral");
+    of_a_context_template => deleted(Kind::ContextTemplate, "Story");
+    of_an_instruct_template => deleted(Kind::InstructTemplate, "Plain");
+    of_a_persona => deleted(Kind::Persona, "Ada");
+    of_a_character => deleted(Kind::Character, "Aria");
 }
 
 #[test]

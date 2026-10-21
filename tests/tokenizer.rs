@@ -25,27 +25,6 @@ fn a_vocabulary_is_loaded_once_and_kept() {
     assert!(std::ptr::eq(Vocabulary::built_in("llama1"), Vocabulary::built_in("llama1")));
 }
 
-const SHIPPED: &[(&str, [&str; 3])] = &[
-    ("command-a", ["<PAD>", "<UNK>", "<CLS>"]),
-    ("command-r", ["<PAD>", "<UNK>", "<CLS>"]),
-    ("deepseek3", ["<｜begin▁of▁sentence｜>", "<｜end▁of▁sentence｜>", "<｜▁pad▁｜>"]),
-    ("gemma1", ["<pad>", "<eos>", "<bos>"]),
-    ("gemma3", ["<pad>", "<eos>", "<bos>"]),
-    ("glm4", ["<|endoftext|>", "[MASK]", "[gMASK]"]),
-    ("glm5", ["<|endoftext|>", "[MASK]", "[gMASK]"]),
-    ("gpt-oss", ["<|startoftext|>", "<|endoftext|>", "<|reserved_200000|>"]),
-    ("kimi-k2", ["[BOS]", "[EOS]", "<|im_end|>"]),
-    ("llama1", ["<unk>", "<s>", "</s>"]),
-    ("llama3", ["<|begin_of_text|>", "<|end_of_text|>", "<|reserved_special_token_0|>"]),
-    ("llama4", ["<|begin_of_text|>", "<|end_of_text|>", "<|fim_prefix|>"]),
-    ("mistral", ["<s>", "</s>", "[INST]"]),
-    ("mistral-tekken", ["<unk>", "<s>", "</s>"]),
-    ("nerdstash1", ["<|pad|>", "<|startoftext|>", "<|endoftext|>"]),
-    ("nerdstash2", ["<|pad|>", "<|startoftext|>", "<|endoftext|>"]),
-    ("qwen1.5", ["<|endoftext|>", "<|im_start|>", "<|im_end|>"]),
-    ("qwen3.5", ["<|endoftext|>", "<|im_start|>", "<|im_end|>"]),
-];
-
 const GOLDEN_CORPUS: &[&str] = &[
     "",
     " ",
@@ -70,7 +49,7 @@ const GOLDEN_CORPUS: &[&str] = &[
     "she offered him tea\tthen coffee\tthen silence",
 ];
 
-fn check_shipped(name: &str, added: [&str; 3]) -> Result<(), String> {
+fn check_shipped(name: &str, added: [&str; 3]) {
     let vocabulary = Vocabulary::built_in(name);
     let added_case = format!("before {} after", added.join(" mid "));
     let mut rendered = String::new();
@@ -79,14 +58,47 @@ fn check_shipped(name: &str, added: [&str; 3]) -> Result<(), String> {
         rendered.push_str(&ids.join(" "));
         rendered.push('\n');
     }
-    if rendered != staging::golden(&format!("tokenizer_{name}")) {
-        return Err(format!("{name} mismatches its golden"));
-    }
-    Ok(())
+    assert_eq!(rendered, staging::golden(&format!("tokenizer_{name}")));
+}
+
+macro_rules! shipped {
+    ($($test:ident: $name:literal, $added:expr;)*) => {
+        const SHIPPED: &[&str] = &[$($name),*];
+
+        mod a_shipped_vocabulary_encodes_its_golden {
+            $(
+                #[test]
+                fn $test() {
+                    super::check_shipped($name, $added);
+                }
+            )*
+        }
+    };
+}
+
+shipped! {
+    command_a: "command-a", ["<PAD>", "<UNK>", "<CLS>"];
+    command_r: "command-r", ["<PAD>", "<UNK>", "<CLS>"];
+    deepseek3: "deepseek3", ["<｜begin▁of▁sentence｜>", "<｜end▁of▁sentence｜>", "<｜▁pad▁｜>"];
+    gemma1: "gemma1", ["<pad>", "<eos>", "<bos>"];
+    gemma3: "gemma3", ["<pad>", "<eos>", "<bos>"];
+    glm4: "glm4", ["<|endoftext|>", "[MASK]", "[gMASK]"];
+    glm5: "glm5", ["<|endoftext|>", "[MASK]", "[gMASK]"];
+    gpt_oss: "gpt-oss", ["<|startoftext|>", "<|endoftext|>", "<|reserved_200000|>"];
+    kimi_k2: "kimi-k2", ["[BOS]", "[EOS]", "<|im_end|>"];
+    llama1: "llama1", ["<unk>", "<s>", "</s>"];
+    llama3: "llama3", ["<|begin_of_text|>", "<|end_of_text|>", "<|reserved_special_token_0|>"];
+    llama4: "llama4", ["<|begin_of_text|>", "<|end_of_text|>", "<|fim_prefix|>"];
+    mistral: "mistral", ["<s>", "</s>", "[INST]"];
+    mistral_tekken: "mistral-tekken", ["<unk>", "<s>", "</s>"];
+    nerdstash1: "nerdstash1", ["<|pad|>", "<|startoftext|>", "<|endoftext|>"];
+    nerdstash2: "nerdstash2", ["<|pad|>", "<|startoftext|>", "<|endoftext|>"];
+    qwen1_5: "qwen1.5", ["<|endoftext|>", "<|im_start|>", "<|im_end|>"];
+    qwen3_5: "qwen3.5", ["<|endoftext|>", "<|im_start|>", "<|im_end|>"];
 }
 
 #[test]
-fn every_shipped_vocabulary_loads_and_encodes_its_golden() {
+fn the_shipped_vocabularies_are_the_json_files_of_the_checkout_folder() {
     let mut names: Vec<String> = fs::read_dir(checkout_vocabularies())
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -94,11 +106,5 @@ fn every_shipped_vocabulary_loads_and_encodes_its_golden() {
         .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
     names.sort_unstable();
-    assert_eq!(names, SHIPPED.iter().map(|&(name, _)| name).collect::<Vec<_>>());
-    let failures: Vec<String> = std::thread::scope(|scope| {
-        let checks: Vec<_> =
-            SHIPPED.iter().map(|&(name, added)| scope.spawn(move || check_shipped(name, added))).collect();
-        checks.into_iter().filter_map(|check| check.join().unwrap().err()).collect()
-    });
-    assert!(failures.is_empty(), "{failures:#?}");
+    assert_eq!(names, SHIPPED);
 }

@@ -5,7 +5,6 @@ use ashyo::chat::{
     Turn, Unsaved,
 };
 use ashyo::config::{Config, Kind};
-use ashyo::runtime::Runtime;
 use serde_json::{Value, json};
 
 use crate::bundle;
@@ -722,11 +721,10 @@ fn loaded_turns() -> Vec<Turn> {
     )]
 }
 
-type Remove = fn(&mut Value);
-
-fn reopened_without(name: &str, port: u16, remove: Remove) -> (Runtime, String, State, Vec<Arc<Turn>>) {
+fn loads_without(kind: &str, remove: fn(&mut Value)) {
+    let port = 5001;
     let mut config = full_config();
-    let (paths, runtime) = scratch::seeded(name, &config);
+    let (paths, runtime) = scratch::seeded(&format!("only-{kind}"), &config);
     let id = runtime.create_chat(false);
     let written = |chat: &mut Chat| {
         chat.state = full_state(port);
@@ -735,30 +733,16 @@ fn reopened_without(name: &str, port: u16, remove: Remove) -> (Runtime, String, 
         }
         (chat.state.clone(), chat.turns.to_vec())
     };
-    let (state, turns) = runtime.with_chat(&id, written).unwrap();
+    let (mut expected, turns) = runtime.with_chat(&id, written).unwrap();
     runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
     drop(runtime);
     remove(&mut config);
     scratch::write_json(&paths.config_file, &config);
-    (scratch::prepare(paths), id, state, turns)
-}
-
-#[test]
-fn loading_resets_only_the_selections_whose_items_are_absent() {
-    let cases: [(&str, Remove); 5] = [
-        ("connection", |c| c["connection_presets"] = json!([])),
-        ("chat_completions", |c| c["sampler_presets"]["chat_completions"] = json!([])),
-        ("persona", |c| c["personas"] = json!([])),
-        ("none", |_| {}),
-        ("all", |c| *c = json!({})),
-    ];
-    let port = 5001;
-    let (runtime, id, full, turns) = reopened_without("only-full", port, |_| {});
-    let loaded = runtime.open_chat(&id).unwrap();
-    assert_eq!((&loaded.state, &*loaded.turns), (&full, &turns), "every item present loads as written");
-    let reset = |expected: &mut State, kind: &str| {
-        let (kind, preset) = match kind {
+    let runtime = scratch::prepare(paths);
+    let chat = runtime.open_chat(&id).unwrap();
+    let reset = |expected: &mut State, key: &str| {
+        let (kind, preset) = match key {
             "connection" => (Kind::Connection, None),
             "chat_completions" => (Kind::ChatCompletions, None),
             "text_completions" => (Kind::TextCompletions, None),
@@ -774,21 +758,25 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
             expected.clear_overrides(kind);
         }
     };
-    for (kind, remove) in cases {
-        let (runtime, id, _, _) = reopened_without(&format!("only-{kind}"), port, remove);
-        let chat = runtime.open_chat(&id).unwrap();
-        let mut expected = full.clone();
-        match kind {
-            "all" => SLOTS.iter().for_each(|slot| reset(&mut expected, slot.key)),
-            kind => reset(&mut expected, kind),
-        }
-        assert_eq!(chat.state, expected, "{kind}");
-        assert_eq!(*chat.state.overrides(Kind::Connection).unwrap(), map(json!({"port": port})), "{kind}: kept");
-        assert_eq!(*chat.turns, turns, "{kind}");
-        assert_eq!(chat.unsaved(), kind != "none", "{kind}: a normalized state is left to write");
-        let written = Store::new(scratch::saved(&runtime, &id)).open().unwrap();
-        assert_eq!((written.state, written.turns), (expected, turns.clone()), "{kind}");
+    match kind {
+        "all" => SLOTS.iter().for_each(|slot| reset(&mut expected, slot.key)),
+        kind => reset(&mut expected, kind),
     }
+    assert_eq!(chat.state, expected);
+    assert_eq!(*chat.state.overrides(Kind::Connection).unwrap(), map(json!({"port": port})), "kept");
+    assert_eq!(*chat.turns, turns);
+    assert_eq!(chat.unsaved(), kind != "none", "a normalized state is left to write");
+    let written = Store::new(scratch::saved(&runtime, &id)).open().unwrap();
+    assert_eq!((written.state, written.turns), (expected, turns));
+}
+
+scenarios! { loading_resets_only_the_selections_whose_items_are_absent:
+    with_no_connection_presets => loads_without("connection", |c| c["connection_presets"] = json!([]));
+    with_no_chat_completions_presets =>
+        loads_without("chat_completions", |c| c["sampler_presets"]["chat_completions"] = json!([]));
+    with_no_personas => loads_without("persona", |c| c["personas"] = json!([]));
+    with_every_item_present => loads_without("none", |_| {});
+    with_no_items_at_all => loads_without("all", |c| *c = json!({}));
 }
 
 #[test]

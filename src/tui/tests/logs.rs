@@ -60,32 +60,58 @@ fn this_sessions_records_show_beside_their_targets_and_take_the_crates_keys() {
     assert!(!awaiting(&app) && footer(&mut app) == "esc: close", "nothing read");
 }
 
-#[test]
-fn the_log_file_tab_reads_the_newest_lines_of_ashyo_log_each_time_it_is_shown() {
-    let (mut app, _events) = start();
-    let path = app.runtime.data_dir().join(LOG_FILE);
+fn log_file_tab() -> (App, mpsc::Sender<StreamEvent>) {
+    let (mut app, events) = start();
     let mut text: Vec<u8> = (1..=10_001).flat_map(|n| format!("Line {n} of the log.\n").into_bytes()).collect();
     text.extend(b"A bad \xff byte.\n");
-    fs::write(&path, &text).unwrap();
+    fs::write(app.runtime.data_dir().join(LOG_FILE), &text).unwrap();
     command(&mut app, "/log");
     press(&mut app, &[KeyCode::Tab]);
+    draw(&mut app, 120, 30);
+    (app, events)
+}
+
+#[test]
+fn the_log_file_tab_reads_the_newest_ten_thousand_lines_of_ashyo_log_lossily() {
+    let (mut app, _events) = log_file_tab();
     assert_eq!(box_at(&mut app, 120, 30).1[1], LOADING);
     settle(&mut app);
     let (_, rows) = box_at(&mut app, 120, 30);
     assert_eq!(rows.last().map(String::as_str), Some("A bad \u{FFFD} byte."), "scrolled to the newest, read lossily");
     assert_eq!(footer(&mut app), "/: find, n/N: next/previous match, esc: close");
-    press(&mut app, &[KeyCode::Char('/')]);
-    draw(&mut app, 80, 13);
-    press(&mut app, &[KeyCode::Char('/')]);
-    assert!(app.search.is_none(), "no search while the log has no row to show it on");
     press(&mut app, &[KeyCode::Home]);
     let buffer = draw(&mut app, 120, 30);
     let window = app.box_content().0;
     assert_eq!(box_at(&mut app, 120, 30).1[1..3], [CUT, "Line 3 of the log."], "the last 10,000 lines");
     assert_eq!(fg_at(&buffer, window.x, window.y + 1), P.muted);
+}
+
+#[test]
+fn the_log_file_tabs_cut_notice_wraps_in_a_narrow_box() {
+    let (mut app, _events) = log_file_tab();
+    settle(&mut app);
+    press(&mut app, &[KeyCode::Home]);
     let narrow = box_at(&mut app, 48, 30).1;
-    assert_eq!((narrow[1..3].join(" "), narrow[3].as_str()), (CUT.to_owned(), "Line 3 of the log."), "wrapped");
+    assert_eq!((narrow[1..3].join(" "), narrow[3].as_str()), (CUT.to_owned(), "Line 3 of the log."));
+}
+
+#[test]
+fn the_log_file_tab_holds_no_search_while_it_has_no_row_to_show_it_on() {
+    let (mut app, _events) = log_file_tab();
+    settle(&mut app);
     press(&mut app, &[KeyCode::Char('/')]);
+    draw(&mut app, 80, 13);
+    press(&mut app, &[KeyCode::Char('/')]);
+    assert!(app.search.is_none());
+}
+
+#[test]
+fn the_log_file_tabs_find_line_covers_its_top_row_and_scrolls_to_the_first_match() {
+    let (mut app, _events) = log_file_tab();
+    settle(&mut app);
+    press(&mut app, &[KeyCode::Home, KeyCode::Char('/')]);
+    draw(&mut app, 120, 30);
+    let window = app.box_content().0;
     type_text(&mut app, "300 OF");
     let shown = box_at(&mut app, 120, 30).1;
     assert_eq!(shown[1..3], ["🔍 300 OF", "Line 3 of the log."], "over the log's top row, its scrollbar kept");
@@ -99,16 +125,32 @@ fn the_log_file_tab_reads_the_newest_lines_of_ashyo_log_each_time_it_is_shown() 
     press(&mut app, &[KeyCode::Char('/')]);
     drag(&mut app, (window.x, window.y + 5), (window.x, window.y + 1));
     assert_eq!(box_at(&mut app, 120, 30).1[2], "Line 300 of the log.", "a drag onto the line scrolls up a row");
-    press(&mut app, &[KeyCode::Esc]);
-    press(&mut app, &[KeyCode::Char('N')]);
-    assert_shows(&mut app, "Line 9300 of the log.");
+}
+
+#[test]
+fn n_and_shift_n_step_through_the_log_file_tabs_matches_wrapping_both_ways() {
+    let (mut app, _events) = log_file_tab();
+    settle(&mut app);
+    press(&mut app, &[KeyCode::Home, KeyCode::Char('/')]);
+    type_text(&mut app, "300 OF");
+    press(&mut app, &[KeyCode::Enter, KeyCode::Char('N')]);
+    assert_eq!(box_at(&mut app, 120, 30).1[1], "Line 9300 of the log.");
     press(&mut app, &[KeyCode::Char('n')]);
-    assert_eq!(box_at(&mut app, 120, 30).1[1], "Line 300 of the log.", "wrapping both ways");
+    assert_eq!(box_at(&mut app, 120, 30).1[1], "Line 300 of the log.");
+    let window = app.box_content().0;
     let y = window.y + 2;
     assert_eq!(drag_select(&mut app, (window.x, y), (window.x + 7, y)), "Line 301");
+}
+
+#[test]
+fn the_log_file_tab_reads_ashyo_log_again_each_time_it_is_shown() {
+    let (mut app, _events) = log_file_tab();
+    settle(&mut app);
+    let path = app.runtime.data_dir().join(LOG_FILE);
     fs::remove_file(&path).unwrap();
     press(&mut app, &[KeyCode::BackTab, KeyCode::BackTab]);
-    drag(&mut app, (window.x, y), (window.x + 7, y));
+    let window = app.box_content().0;
+    drag(&mut app, (window.x, window.y + 2), (window.x + 7, window.y + 2));
     assert_eq!(app.selected_text(), None, "a drag while it reads again selects nothing");
     settle(&mut app);
     let buffer = draw(&mut app, 120, 30);

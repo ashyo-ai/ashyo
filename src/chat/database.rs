@@ -1558,7 +1558,7 @@ mod tests {
     }
 
     #[test]
-    fn a_save_calls_for_a_scan_only_when_it_can_leave_rows_that_nothing_holds() {
+    fn a_save_calls_for_a_scan_only_when_a_change_can_leave_rows_that_nothing_holds() {
         let mut config = Config::default();
         let mut chat = Chat::new(None);
         let provider =
@@ -1590,8 +1590,12 @@ mod tests {
         let drafted = turn(&chat, draft);
         chat.edit_message(&config, drafted, draft, "Final.").unwrap();
         saved(&mut chat, &store, "a prompt naming a message as it was before its first save", (true, ONE_TEXT));
+    }
 
-        let mut long = Chat::new(None);
+    #[test]
+    fn a_save_that_trains_a_dictionary_calls_for_a_scan_only_beside_an_older_one() {
+        let config = Config::default();
+        let mut chat = Chat::new(None);
         let store = file("dictionary");
         let dictionaries = || -> i64 {
             Connection::open(store.path())
@@ -1603,9 +1607,9 @@ mod tests {
             for seed in seeds {
                 let words: Vec<String> =
                     (0..1200_u64).map(|n| (seed * 7919 + n * 104_729 % 1_000_003).to_string()).collect();
-                say(&mut long, &config, &words.join(" "));
+                say(&mut chat, &config, &words.join(" "));
             }
-            saved(&mut long, &store, &format!("a save that trains dictionary {trained}"), expected);
+            saved(&mut chat, &store, &format!("a save that trains dictionary {trained}"), expected);
             assert_eq!(dictionaries(), trained);
         }
     }
