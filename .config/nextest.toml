@@ -7,7 +7,7 @@
 # A hung test is killed after three periods instead of stalling the run.
 slow-timeout = { period = "10s", terminate-after = 3 }
 
-# The 18 tests that take a second or more start first, so none of them ends the run alone.
+# The 17 tests that take a second or more start first, so none of them ends the run alone.
 [[profile.default.overrides]]
 priority = 100
 filter = '''
@@ -27,6 +27,5 @@ filter = '''
     test(=runtime::tests::a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_what_is_pending) |
     test(=chat::tests::a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn) |
     test(=provider::codex_sends_its_golden_and_no_instructions_without_a_system_prompt) |
-    test(=tokenizer::the_cache_keeps_both_outcomes) |
     test(=context::the_planner_keeps_exactly_the_most_history_that_fits)
 '''

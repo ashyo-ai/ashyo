@@ -1,8 +1,6 @@
-use std::sync::Arc;
-
 use crate::prompt::{Candidate, Inputs};
 use crate::report::Chain;
-use crate::tokenizer::{Vocabularies, Vocabulary};
+use crate::tokenizer::Vocabulary;
 use log::warn;
 
 use super::{
@@ -107,20 +105,9 @@ fn render_item(inputs: &Inputs, items: &[Candidate], index: usize) -> Option<Str
 
 pub struct Estimator<'a> {
     pub provider: &'a dyn ProviderCounts,
-    pub vocabularies: &'a Vocabularies,
 }
 
 impl Estimator<'_> {
-    fn vocabulary(&self, inputs: &Inputs) -> Option<Arc<Vocabulary>> {
-        let name = self.provider.tokenizer_vocabulary(inputs)?;
-        self.vocabularies
-            .get(name)
-            .inspect_err(|error| {
-                warn!("Counting with vocabulary {name} fell back a rung: {}", Chain(error));
-            })
-            .ok()
-    }
-
     fn count_text(vocabulary: Option<&Vocabulary>, text: &str) -> Option<i64> {
         let vocabulary = vocabulary?;
         let count = vocabulary
@@ -145,8 +132,8 @@ impl Estimator<'_> {
         }
         let label = inputs.render_speaker_label(&items[index]);
         let text = render_item(inputs, items, index);
-        let vocabulary = self.vocabulary(inputs);
-        let count = |text: &str| Self::count_text(vocabulary.as_deref(), text);
+        let vocabulary = self.provider.tokenizer_vocabulary(inputs).map(Vocabulary::built_in);
+        let count = |text: &str| Self::count_text(vocabulary, text);
         if let Some(text) = &text
             && let Some(content) = count(text)
             && let Some(label) = label.as_deref().map_or(Some(0), count)

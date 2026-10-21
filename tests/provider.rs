@@ -13,7 +13,7 @@ use ashyo::provider::{
 };
 use ashyo::runtime::{Connection, Error as RuntimeError, Generate, Runtime};
 use ashyo::settings_patch;
-use ashyo::tokenizer::find_canonical_vocabulary;
+use ashyo::tokenizer::{Vocabulary, find_canonical_vocabulary};
 use ashyo::transport::{Delta, Error as TransportError, Event};
 use serde_json::{Map, Value, json};
 
@@ -860,8 +860,7 @@ fn codex_counts_its_slugs_by_the_shared_fragments_vocabulary() {
     let (count, method) = connection.count_prompt(&snapshot).unwrap();
     assert_eq!(method, Method::Tokenizer);
     assert_eq!(connection.adapter().provider_model(&connection).unwrap().as_deref(), Some("gpt-5.3-codex"));
-    let vocabulary = runtime.vocabulary("gpt-oss").unwrap();
-    let proxy = vocabulary.count(&render_proxy_prompt(&snapshot)).unwrap();
+    let proxy = Vocabulary::built_in("gpt-oss").count(&render_proxy_prompt(&snapshot)).unwrap();
     assert_eq!(count, i64::try_from(proxy).unwrap());
 }
 
@@ -910,7 +909,7 @@ fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and
     message.content = Arc::new("Hello there, traveler.".into());
     message.reply_mut().reasoning = Arc::new("A greeting.".into());
     message.reply_mut().completion_tokens = 3;
-    let llama = runtime.vocabulary("llama3").unwrap();
+    let llama = Vocabulary::built_in("llama3");
     let count = |text: &str| u32::try_from(llama.count(text).unwrap()).unwrap();
     let streamed =
         |backend_count, streamed_reasoning| Snapshot { backend_count, streamed_reasoning, ..freeze(&runtime, &id) };

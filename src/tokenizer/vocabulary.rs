@@ -1,38 +1,41 @@
-use std::fs;
-use std::path::Path;
+use std::sync::OnceLock;
 
+use log::debug;
 use tokenizers::Tokenizer;
 
 use super::{Error, Result};
 
+static BUILT_IN: &[(&str, &[u8])] = &include!(concat!(env!("OUT_DIR"), "/vocabularies.rs"));
+
+static LOADED: [OnceLock<Vocabulary>; BUILT_IN.len()] = [const { OnceLock::new() }; BUILT_IN.len()];
+
 #[derive(Debug)]
 pub struct Vocabulary {
-    name: String,
+    name: &'static str,
     tokenizer: Tokenizer,
 }
 
-fn reject(name: &str, reason: impl Into<String>) -> Error {
-    Error::Rejected { vocabulary: name.to_owned(), reason: reason.into() }
-}
-
 impl Vocabulary {
-    pub(super) fn load(name: &str, file: Option<&Path>) -> Result<Vocabulary> {
-        let file = file.ok_or_else(|| reject(name, "No vocabulary file found."))?;
-        let unreadable = |error: &dyn std::fmt::Display| reject(name, format!("Unreadable vocabulary file: {error}"));
-        let bytes = fs::read(file).map_err(|error| unreadable(&error))?;
-        let tokenizer = Tokenizer::from_bytes(&bytes).map_err(|error| unreadable(&error))?;
-        Ok(Vocabulary { name: name.to_owned(), tokenizer })
+    pub fn built_in(name: &str) -> &'static Vocabulary {
+        let index = BUILT_IN.iter().position(|&(built_in, _)| built_in == name).expect("the vocabulary is built in");
+        LOADED[index].get_or_init(|| {
+            let (name, compressed) = BUILT_IN[index];
+            let bytes = zstd::decode_all(compressed).expect("a built-in vocabulary decompresses");
+            let tokenizer = Tokenizer::from_bytes(bytes).expect("a built-in vocabulary parses");
+            debug!("Loaded vocabulary {name}");
+            Vocabulary { name, tokenizer }
+        })
     }
 
     pub fn name(&self) -> &str {
-        &self.name
+        self.name
     }
 
     pub fn encode(&self, text: &str) -> Result<Vec<u32>> {
         self.tokenizer
             .encode_fast(text, false)
             .map(|encoding| encoding.get_ids().to_vec())
-            .map_err(|error| Error::Encode { vocabulary: self.name.clone(), reason: error.to_string() })
+            .map_err(|error| Error::Encode { vocabulary: self.name.to_owned(), reason: error.to_string() })
     }
 
     pub fn count(&self, text: &str) -> Result<usize> {

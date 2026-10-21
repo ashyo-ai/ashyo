@@ -36,7 +36,6 @@ use crate::files::{io_error, write_atomic_unique};
 use crate::prompt::apply_context_formatting;
 use crate::report::Chain;
 use crate::rules::{self, Rules, chat_macros};
-use crate::tokenizer::{self, Vocabularies, Vocabulary};
 use crate::transport::{Network, Stop};
 use crate::view::{BranchView, ChatView, GreetingChange, TurnView};
 
@@ -86,7 +85,6 @@ pub struct Paths {
     pub config_file: PathBuf,
     pub chats_dir: PathBuf,
     pub credentials_file: PathBuf,
-    pub shipped_tokenizers_dir: PathBuf,
     pub durable: bool,
 }
 
@@ -97,7 +95,6 @@ impl Paths {
             config_file: config::default_path()?,
             credentials_file: Paths::credentials_file(&chats_dir),
             chats_dir,
-            shipped_tokenizers_dir: tokenizer::shipped_tokenizers_dir(),
             durable: true,
         })
     }
@@ -224,7 +221,6 @@ pub struct Runtime {
     state: Arc<State>,
     auth: Arc<auth::Store>,
     network: Arc<dyn Network>,
-    vocabularies: Arc<Vocabularies>,
     _folder_locks: Arc<[File]>,
     first_run: bool,
     source: chat::Source,
@@ -300,15 +296,6 @@ impl Drop for Teardown<'_> {
 
 impl Runtime {
     pub fn prepare(paths: Paths, network: Arc<dyn Network>) -> Result<Runtime> {
-        let vocabularies = Arc::new(Vocabularies::new(paths.shipped_tokenizers_dir.clone()));
-        Runtime::prepare_sharing(paths, vocabularies, network)
-    }
-
-    pub fn prepare_sharing(
-        paths: Paths,
-        vocabularies: Arc<Vocabularies>,
-        network: Arc<dyn Network>,
-    ) -> Result<Runtime> {
         create_dir(folder(&paths.config_file))?;
         create_dir(&paths.chats_dir)?;
         let folder_locks = lock_folders([folder(&paths.config_file), folder(&paths.chats_dir)])?;
@@ -317,11 +304,10 @@ impl Runtime {
         let auth = Arc::new(auth::Store::new(paths.credentials_file.clone()));
         let catalog = catalog::scan(&paths.chats_dir, |_| None)?;
         info!(
-            "Prepared the runtime: config {}, chats {} ({} cataloged), tokenizers {}",
+            "Prepared the runtime: config {}, chats {} ({} cataloged)",
             paths.config_file.display(),
             paths.chats_dir.display(),
-            catalog.len(),
-            paths.shipped_tokenizers_dir.display()
+            catalog.len()
         );
         Ok(Runtime {
             paths,
@@ -363,7 +349,6 @@ impl Runtime {
             }),
             auth,
             network,
-            vocabularies,
             _folder_locks: folder_locks,
             first_run,
             source: chat::Source::default(),
@@ -430,10 +415,6 @@ impl Runtime {
 
     pub fn credentials(&self) -> &auth::Store {
         &self.auth
-    }
-
-    pub fn vocabulary(&self, name: &str) -> tokenizer::Result<Arc<Vocabulary>> {
-        self.vocabularies.get(name)
     }
 
     pub fn history(&self) -> History {

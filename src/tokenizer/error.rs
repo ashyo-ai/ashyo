@@ -1,7 +1,5 @@
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("Tokenizer vocabulary {vocabulary:?} is unusable: {reason}")]
-    Rejected { vocabulary: String, reason: String },
     #[error("Tokenizer vocabulary {vocabulary:?} failed to encode: {reason}")]
     Encode { vocabulary: String, reason: String },
 }

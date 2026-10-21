@@ -72,7 +72,7 @@ impl Runtime {
         drop(shared);
         let connection = Connection::new(self, &chat, &config)?;
         let parity = self.providers(|state| state.parity.clone());
-        let estimator = Estimator { provider: &connection, vocabularies: &self.vocabularies };
+        let estimator = Estimator { provider: &connection };
         let records = self.chat_records(&chat.id)?;
         let planned = (&chat, draft.as_ref(), prompt);
         let snapshot = estimator.freeze_prompt_snapshot(planned, &config, &parity, generation, None, records.as_ref());
@@ -94,7 +94,7 @@ impl Runtime {
             let path = (!temporary).then(|| self.chat_path(&shared, &chat));
             (chat, path)
         };
-        let estimator = Estimator { provider: &Recorded(self), vocabularies: &self.vocabularies };
+        let estimator = Estimator { provider: &Recorded(self) };
         let records = path.map(|path| Store::new(path).records()).transpose()?.flatten();
         Ok(context::read_message_itemization(records.as_ref(), &chat, message_id, &estimator)?)
     }
@@ -167,7 +167,7 @@ impl Runtime {
     }
 
     pub(super) fn prompt_total(&self, snapshot: &Snapshot) -> i64 {
-        let estimator = Estimator { provider: &Recorded(self), vocabularies: &self.vocabularies };
+        let estimator = Estimator { provider: &Recorded(self) };
         build_prompt_overview(snapshot, &estimator.build_prompt_estimate(snapshot)).total
     }
 

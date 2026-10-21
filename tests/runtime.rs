@@ -65,9 +65,7 @@ fn prepare_creates_the_directories_and_loads_defaults() {
 fn a_second_runtime_on_the_same_folders_is_refused_until_the_first_is_dropped() {
     let (paths, runtime) = scratch::prepared("one-copy");
     let network = Arc::new(http::Routes::default());
-    let Err(error) = Runtime::prepare_sharing(paths.clone(), Arc::clone(scratch::vocabularies()), network) else {
-        panic!("a second runtime shared the folders")
-    };
+    let Err(error) = Runtime::prepare(paths.clone(), network) else { panic!("a second runtime shared the folders") };
     assert!(matches!(error, Error::AlreadyRunning), "{error}");
     assert_eq!(error.to_string(), "Another copy of Ashyo is already running.");
     drop(runtime);

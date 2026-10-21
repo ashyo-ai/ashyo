@@ -186,7 +186,7 @@ impl<'a> Connection<'a> {
         replan: Option<Replan>,
     ) -> Result<Snapshot> {
         let parity = self.runtime.providers(|state| state.parity.clone());
-        let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
+        let estimator = Estimator { provider: self };
         let records = self.runtime.chat_records(&chat.id)?;
         let generation = (request_type, source_turn);
         let planned = (chat, None, prompt);

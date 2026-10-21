@@ -10,6 +10,7 @@ use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
 use crate::context::{Estimate, Method, Overhead, Snapshot};
 use crate::prompt::Inputs;
 use crate::runtime::{Connection, Result, Runtime, counted};
+use crate::tokenizer::Vocabulary;
 use crate::transport::{self, Error};
 
 pub const KEY: ProviderKey = ProviderKey { name: "openai-compatible", label: "OpenAI-compatible" };
@@ -73,8 +74,7 @@ fn served(snapshot: &Snapshot) -> [String; 1] {
 
 fn count_tokens(connection: &Connection, inputs: &Inputs, text: &str, what: &str) -> Option<usize> {
     let name = select_tokenizer_vocabulary(&OpenaiCompatible, connection.runtime, inputs)?;
-    let vocabulary = counted(connection.runtime.vocabulary(name), what)?;
-    counted(vocabulary.count(text), what)
+    counted(Vocabulary::built_in(name).count(text), what)
 }
 
 fn reply_tokens(connection: &Connection, snapshot: &Snapshot, text: &str) -> Option<u32> {

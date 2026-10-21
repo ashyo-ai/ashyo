@@ -10,8 +10,6 @@ use ashyo::provider::openrouter::{self, ModelSlugs};
 use ashyo::tokenizer::find_canonical_vocabulary;
 use uuid::Uuid;
 
-pub use super::scratch::vocabularies;
-
 pub struct NoCounts;
 
 impl ProviderCounts for NoCounts {
@@ -40,7 +38,7 @@ impl ProviderCounts for DenseCounts {
 }
 
 pub fn estimator(provider: &dyn ProviderCounts) -> Estimator<'_> {
-    Estimator { provider, vocabularies: vocabularies() }
+    Estimator { provider }
 }
 
 pub fn frame<'a>(

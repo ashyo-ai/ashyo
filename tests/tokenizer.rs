@@ -1,31 +1,12 @@
 use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 
-use ashyo::tokenizer::{CANONICAL_VOCABULARIES, Error, Vocabularies, shipped_tokenizers_dir};
+use ashyo::tokenizer::{CANONICAL_VOCABULARIES, Vocabulary};
 
-use crate::scratch;
 use crate::staging;
 
-use scratch::vocabularies;
-
-fn staged(test: &str, names: &[&str]) -> PathBuf {
-    let dir = scratch::made(test);
-    for name in names {
-        let file = format!("{name}.json");
-        fs::copy(shipped_tokenizers_dir().join(&file), dir.join(file)).unwrap();
-    }
-    dir
-}
-
-fn reason(vocabularies: &Vocabularies, name: &str) -> String {
-    match vocabularies.get(name).unwrap_err() {
-        Error::Rejected { vocabulary, reason } => {
-            assert_eq!(vocabulary, name);
-            reason
-        }
-        error @ Error::Encode { .. } => panic!("not a rejection: {error}"),
-    }
+fn checkout_vocabularies() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("data").join("tokenizers")
 }
 
 #[test]
@@ -35,42 +16,13 @@ fn every_canonical_vocabulary_is_shipped() {
     vocabularies.dedup();
     assert_eq!(vocabularies.len(), 18);
     for name in vocabularies {
-        assert!(shipped_tokenizers_dir().join(format!("{name}.json")).is_file(), "{name}");
+        assert!(checkout_vocabularies().join(format!("{name}.json")).is_file(), "{name}");
     }
 }
 
 #[test]
-fn a_missing_file_is_rejected() {
-    let vocabularies = Vocabularies::new(staged("absent", &[]));
-    assert_eq!(reason(&vocabularies, "llama1"), "No vocabulary file found.");
-    assert_eq!(
-        vocabularies.get("llama1").unwrap_err().to_string(),
-        "Tokenizer vocabulary \"llama1\" is unusable: No vocabulary file found."
-    );
-}
-
-#[test]
-fn an_unreadable_file_is_rejected() {
-    let dir = staged("unreadable", &["llama1"]);
-    let truncated = fs::read(dir.join("llama1.json")).unwrap();
-    fs::write(dir.join("llama1.json"), &truncated[..truncated.len() / 2]).unwrap();
-    assert!(reason(&Vocabularies::new(dir), "llama1").starts_with("Unreadable vocabulary file: "));
-}
-
-#[test]
-fn the_cache_keeps_both_outcomes() {
-    let dir = staged("cache", &["llama1"]);
-    fs::write(dir.join("llama3.json"), "{").unwrap();
-    let vocabularies = Vocabularies::new(dir.clone());
-    let vocabulary = vocabularies.get("llama1").unwrap();
-    let rejection = vocabularies.get("llama3").unwrap_err();
-    fs::write(dir.join("llama1.json"), "{").unwrap();
-    fs::copy(shipped_tokenizers_dir().join("llama3.json"), dir.join("llama3.json")).unwrap();
-    assert!(Arc::ptr_eq(&vocabulary, &vocabularies.get("llama1").unwrap()));
-    assert_eq!(vocabularies.get("llama3").unwrap_err(), rejection);
-    let fresh = Vocabularies::new(dir);
-    assert!(fresh.get("llama1").is_err());
-    assert!(fresh.get("llama3").is_ok());
+fn a_vocabulary_is_loaded_once_and_kept() {
+    assert!(std::ptr::eq(Vocabulary::built_in("llama1"), Vocabulary::built_in("llama1")));
 }
 
 const SHIPPED: &[(&str, [&str; 3])] = &[
@@ -118,8 +70,8 @@ const GOLDEN_CORPUS: &[&str] = &[
     "she offered him tea\tthen coffee\tthen silence",
 ];
 
-fn check_shipped(vocabularies: &Vocabularies, name: &str, added: [&str; 3]) -> Result<(), String> {
-    let vocabulary = vocabularies.get(name).map_err(|error| error.to_string())?;
+fn check_shipped(name: &str, added: [&str; 3]) -> Result<(), String> {
+    let vocabulary = Vocabulary::built_in(name);
     let added_case = format!("before {} after", added.join(" mid "));
     let mut rendered = String::new();
     for text in GOLDEN_CORPUS.iter().copied().chain([added_case.as_str()]) {
@@ -135,8 +87,7 @@ fn check_shipped(vocabularies: &Vocabularies, name: &str, added: [&str; 3]) -> R
 
 #[test]
 fn every_shipped_vocabulary_loads_and_encodes_its_golden() {
-    let vocabularies = vocabularies();
-    let mut names: Vec<String> = fs::read_dir(shipped_tokenizers_dir())
+    let mut names: Vec<String> = fs::read_dir(checkout_vocabularies())
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
@@ -145,10 +96,8 @@ fn every_shipped_vocabulary_loads_and_encodes_its_golden() {
     names.sort_unstable();
     assert_eq!(names, SHIPPED.iter().map(|&(name, _)| name).collect::<Vec<_>>());
     let failures: Vec<String> = std::thread::scope(|scope| {
-        let checks: Vec<_> = SHIPPED
-            .iter()
-            .map(|&(name, added)| scope.spawn(move || check_shipped(vocabularies, name, added)))
-            .collect();
+        let checks: Vec<_> =
+            SHIPPED.iter().map(|&(name, added)| scope.spawn(move || check_shipped(name, added))).collect();
         checks.into_iter().filter_map(|check| check.join().unwrap().err()).collect()
     });
     assert!(failures.is_empty(), "{failures:#?}");

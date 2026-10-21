@@ -153,7 +153,6 @@ pub fn read_message_itemization(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::sync::Arc;
 
     use serde_json::json;
@@ -164,7 +163,6 @@ mod tests {
     use crate::config::{Config, Kind, Protocol, ProviderKey};
     use crate::context::{LoreRolls, ParityDeltas, ProviderCounts, RequestType, Transcript};
     use crate::prompt::{Inputs, Macros};
-    use crate::tokenizer::Vocabularies;
 
     struct NoCounts;
 
@@ -172,8 +170,7 @@ mod tests {
 
     #[test]
     fn itemizing_a_chat_with_a_draft_matches_itemizing_it_with_the_draft_registered() {
-        let vocabularies = Vocabularies::new(PathBuf::new());
-        let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
+        let estimator = Estimator { provider: &NoCounts };
         for protocol in [Protocol::ChatCompletions, Protocol::TextCompletions] {
             let mut config = Config::default();
             let provider = ProviderKey::all().find(|&key| config.provider(key).protocols().contains(&protocol));
@@ -224,8 +221,7 @@ mod tests {
         let rolls = LoreRolls::default();
         let (mut snapshot, _) =
             Snapshot::frame(framed, config, inputs, None, (request_type, None), rolls, None).unwrap();
-        let vocabularies = Vocabularies::new(PathBuf::new());
-        let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
+        let estimator = Estimator { provider: &NoCounts };
         estimator.plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();
         snapshot
     }
@@ -259,8 +255,7 @@ mod tests {
     #[test]
     fn a_reply_shows_its_held_prompt_until_its_record_is_written() {
         let (store, config, mut chat, id) = replied("record-landing", &["Hello there."]);
-        let vocabularies = Vocabularies::new(PathBuf::new());
-        let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
+        let estimator = Estimator { provider: &NoCounts };
         committed(&mut chat, &store);
         let continued = snapshot(&chat, &config, RequestType::CompletionContinue);
         chat.keep_snapshot(id, continued);
@@ -281,8 +276,7 @@ mod tests {
     #[test]
     fn a_reply_copied_again_while_its_first_copy_s_write_is_under_way_numbers_along_the_path_it_was_made_for() {
         let (store, _, mut chat, _) = replied("record-copied-twice", &["One.", "Two.", "Three."]);
-        let vocabularies = Vocabularies::new(PathBuf::new());
-        let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
+        let estimator = Estimator { provider: &NoCounts };
         moved(&mut chat, 3, 1);
         let commit = chat.take_commit(&store);
         store.commit(&commit).unwrap();

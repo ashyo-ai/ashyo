@@ -21,7 +21,7 @@ use crate::context::{
 use crate::json::{non_empty, value};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
 use crate::runtime::{self, Connection, Notify, Runtime, counted, learned, stored_count};
-use crate::tokenizer::find_canonical_vocabulary;
+use crate::tokenizer::{Vocabulary, find_canonical_vocabulary};
 use crate::transport::{self, Event};
 
 pub static ADAPTERS: &[&dyn Adapter] = &[
@@ -446,14 +446,13 @@ pub(crate) fn count_chat_prompt(
 ) -> Option<(i64, Method)> {
     let runtime = connection.runtime;
     let name = select_tokenizer_vocabulary(connection.adapter(), runtime, &snapshot.inputs)?;
-    let vocabulary = counted(runtime.vocabulary(name), "Counting the prompt")?;
     let count = if let Some(fit) = envelope_fit(runtime, snapshot, providers) {
         let messages = snapshot.plan.selected.len() as i64;
         let items = Ratio::from(sum_tokenized_context_items(snapshot));
         (items + fit.predict(messages)).ceil()
     } else {
         let prompt = render_proxy_prompt(snapshot);
-        let count = counted(vocabulary.count(&prompt), "Counting the prompt")?;
+        let count = counted(Vocabulary::built_in(name).count(&prompt), "Counting the prompt")?;
         i64::try_from(count).ok()?
     };
     Some((count, Method::Tokenizer))
@@ -521,7 +520,7 @@ mod tests {
         populate(&runtime, &id, populate_standard_transcript);
         let connection = runtime.connection(&id).unwrap();
         let snapshot = freeze(&connection, &live_chat(&runtime, &id));
-        let count = runtime.vocabulary("llama3").unwrap().count(&render_proxy_prompt(&snapshot)).unwrap();
+        let count = Vocabulary::built_in("llama3").count(&render_proxy_prompt(&snapshot)).unwrap();
         let counted = Some((i64::try_from(count).unwrap(), Method::Tokenizer));
         assert_eq!(count_chat_prompt(&connection, &snapshot, &[]), counted);
         let inputs = Inputs { model: Some("anthropic/claude-sonnet-5".to_owned()), ..snapshot.inputs.clone() };

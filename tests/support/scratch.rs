@@ -5,12 +5,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::PermissionsExt;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ashyo::chat::{Store, Timestamp};
 use ashyo::runtime::{CatalogEntry, Paths, Runtime};
-use ashyo::tokenizer::{Vocabularies, shipped_tokenizers_dir};
 use serde_json::Value;
 
 use super::http::Routes;
@@ -37,15 +36,8 @@ pub fn layout(root: &Path) -> Paths {
         config_file: root.join("config").join("ashyo").join("ashyo.json"),
         chats_dir: root.join("data").join("ashyo").join("chats"),
         credentials_file: root.join("data").join("ashyo").join("auth.json"),
-        shipped_tokenizers_dir: shipped_tokenizers_dir(),
         durable: false,
     }
-}
-
-pub fn vocabularies() -> &'static Arc<Vocabularies> {
-    static SHIPPED: LazyLock<Arc<Vocabularies>> =
-        LazyLock::new(|| Arc::new(Vocabularies::new(shipped_tokenizers_dir())));
-    &SHIPPED
 }
 
 #[track_caller]
@@ -77,7 +69,7 @@ pub fn prepare(paths: Paths) -> Runtime {
 }
 
 pub fn prepare_on(paths: Paths, network: &Routes) -> Runtime {
-    Runtime::prepare_sharing(paths, Arc::clone(vocabularies()), Arc::new(network.clone())).unwrap()
+    Runtime::prepare(paths, Arc::new(network.clone())).unwrap()
 }
 
 pub fn listed(runtime: &Runtime, id: &str) -> Option<CatalogEntry> {
