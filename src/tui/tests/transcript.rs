@@ -341,6 +341,11 @@ fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
         (P.accent, P.muted),
         "the spinner in the accent, its words muted"
     );
+    ctrl(&mut app, 's');
+    app.report(Report::Notice("Noted.".to_owned()));
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(row(&buffer, app.layout.prompt_top() - 1), "⠋ Generating… 0s", "a box ends above it over a notice");
+    press(&mut app, &[KeyCode::Esc]);
     assert_shows(&mut app, "#1 Assistant");
     assert_hides(&mut app, "Waiting");
     for (millis, label, time) in [

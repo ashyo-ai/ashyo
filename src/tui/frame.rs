@@ -106,11 +106,11 @@ impl Layout {
     }
 }
 
-pub fn box_areas(screen: Rect, notice: u16) -> (Rect, Rect, Rect) {
+pub fn box_areas(screen: Rect, below: u16) -> (Rect, Rect, Rect) {
     let w = screen.width;
     let width = (w * 3 / 4).clamp(24, 24.max(w.saturating_sub(2)));
     let x = w.saturating_sub(width) / 2;
-    let border = Rect::new(x + 1, 1, width.saturating_sub(2), notice.saturating_sub(1)).intersection(screen);
+    let border = Rect::new(x + 1, 1, width.saturating_sub(2), below.saturating_sub(1)).intersection(screen);
     let content =
         Rect::new(border.x + 2, border.y + 1, border.width.saturating_sub(4), border.height.saturating_sub(2));
     let title = Rect { height: 1, ..content };
@@ -251,7 +251,9 @@ impl App {
     }
 
     pub fn box_areas(&self) -> (Rect, Rect, Rect) {
-        box_areas(self.frame_area(), self.layout.composer_top().saturating_sub(1))
+        let layout = self.layout;
+        let below = if layout.activity > 0 { layout.prompt_top() - 1 } else { layout.composer_top().saturating_sub(1) };
+        box_areas(self.frame_area(), below)
     }
 
     fn layout_with(&self, dock: usize) -> Layout {
