@@ -312,6 +312,9 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     assert!(app.dock.is_none() && composer(&app) == "/settings", "esc closes and keeps the text");
     press(&mut app, &[KeyCode::Backspace]);
     assert_eq!(names(&app), ["/settings"], "an edit derives the dock again");
+    ctrl(&mut app, 's');
+    assert!(app.dock.is_none(), "a box closes it");
+    press(&mut app, &[KeyCode::Esc]);
     replace(&mut app, "/t");
     press(&mut app, &[KeyCode::Enter]);
     assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))) && composer(&app).is_empty(), "enter runs the command");
