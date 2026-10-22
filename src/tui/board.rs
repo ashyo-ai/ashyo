@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 use serde_json::{Value, json};
 use strum::IntoStaticStr;
 
-use super::app::{Action, Command, Failure};
+use super::app::{Action, Command, Failure, logged};
 use super::completion::{Choice, LOADING_MODELS, MODEL_ROWS, no_models};
 use super::editor::{Editor, inserted, line_breaks};
 use super::field::{self, Field, Row, Section, Target};
@@ -1644,7 +1644,11 @@ impl Pane for Board {
             Ok(runtime::Answer::Models(models)) => List::models(list.field, &models, typed),
             Ok(runtime::Answer::ModelProviders(providers)) => List::providers(list.field, providers),
             Ok(_) => return Answered::Kept,
-            Err(error) if typed => List { note: Some(error.to_string()), ..List::models(list.field, &[], typed) },
+            Err(error) if typed => {
+                let text = error.to_string();
+                logged(&text, error.is_refusal());
+                List { note: Some(text), ..List::models(list.field, &[], typed) }
+            }
             Err(error) => return Answered::Failed(error),
         };
         if !list.search.is_empty() {

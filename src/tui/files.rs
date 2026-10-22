@@ -13,7 +13,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui_explorer::{File, FileExplorer, FileExplorerBuilder};
 
-use super::app::{Action, Command};
+use super::app::{Action, Command, logged};
 use super::board::{LOADING, NAME_REQUIRED};
 use super::format::{clusters, truncate, width};
 use super::frame::Footer;
@@ -196,6 +196,12 @@ fn export(
     }
 }
 
+fn refuse_name(popup: &mut Popup, refusal: &str) -> Command {
+    logged(refusal, true);
+    popup.error = Some(refusal.to_owned());
+    Command::None
+}
+
 pub fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
@@ -241,11 +247,16 @@ impl Files {
         }
     }
 
+    fn set_note(&mut self, text: String, refusal: bool) {
+        logged(&text, refusal);
+        self.note = Some(text);
+    }
+
     fn refused(&mut self, error: runtime::Error) -> Answered {
         if !error.is_refusal() {
             return Answered::Failed(error);
         }
-        self.note = Some(error.to_string());
+        self.set_note(error.to_string(), true);
         Answered::Kept
     }
 
@@ -263,7 +274,7 @@ impl Files {
                 self.explorer = Some(*explorer);
                 self.offset = 0;
             }
-            Err((dir, error)) => self.note = Some(format!("Cannot open {}: {error}.", dir.display())),
+            Err((dir, error)) => self.set_note(format!("Cannot open {}: {error}.", dir.display()), false),
         }
     }
 
@@ -322,7 +333,7 @@ impl Files {
             }
             Saved::Failed(path, reason) => {
                 self.asking = None;
-                self.note = Some(format!("Cannot write {}: {reason}.", path.display()));
+                self.set_note(format!("Cannot write {}: {reason}.", path.display()), false);
             }
         }
         None
@@ -341,18 +352,9 @@ impl Files {
             Asking::Name(mut popup) => {
                 let command = match popup.handle_key(key) {
                     Outcome::Back => return Command::None,
-                    Outcome::Gave(name) if name.trim().is_empty() => {
-                        popup.error = Some(NAME_REQUIRED.to_owned());
-                        Command::None
-                    }
-                    Outcome::Gave(name) if name.contains('/') => {
-                        popup.error = Some(NO_SLASH.to_owned());
-                        Command::None
-                    }
-                    Outcome::Gave(name) if name == "." || name == ".." => {
-                        popup.error = Some(NO_DOTS.to_owned());
-                        Command::None
-                    }
+                    Outcome::Gave(name) if name.trim().is_empty() => refuse_name(&mut popup, NAME_REQUIRED),
+                    Outcome::Gave(name) if name.contains('/') => refuse_name(&mut popup, NO_SLASH),
+                    Outcome::Gave(name) if name == "." || name == ".." => refuse_name(&mut popup, NO_DOTS),
                     Outcome::Gave(name) => (self.explorer.as_ref())
                         .map_or(Command::None, |explorer| Command::Do(Action::Save(explorer.cwd().join(name), false))),
                     Outcome::None | Outcome::Chose(_) => Command::None,

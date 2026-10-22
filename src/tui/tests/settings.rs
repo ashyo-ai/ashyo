@@ -681,12 +681,14 @@ fn a_compatible_model_picker_takes_a_typed_id_and_notes_a_failed_listing() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Model", 0).0, "deepseek-chat-v2");
     app.list_models = failed_listing();
+    let mark = logfile::mark();
     open_row(&mut app, "Model");
     type_text(&mut app, "local");
     assert_eq!(list_labels(&mut app), ["Use local"], "the picker opens on a failed listing");
     let rows = picker_box(&mut app).1;
     let at = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("no {text:?}"));
     assert_eq!(at("│❯ Use local"), at("│  Model listing failed.") + 1, "the failure noted above it");
+    assert_eq!(logfile::errors_since(mark, "Model listing failed.").len(), 1, "and logged");
 }
 
 #[test]

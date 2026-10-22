@@ -61,12 +61,16 @@ impl Failure {
     }
 
     fn shown(self) -> Report {
-        if self.refusal {
-            info!("{}", self.text);
-        } else {
-            error!("{}", self.text);
-        }
+        logged(&self.text, self.refusal);
         Report::Failure(self.text)
+    }
+}
+
+pub fn logged(text: &str, refusal: bool) {
+    if refusal {
+        info!("{text}");
+    } else {
+        error!("{text}");
     }
 }
 
@@ -716,7 +720,9 @@ impl App {
     fn refuse(&mut self, failure: Failure, boxed: bool) {
         let held =
             boxed && failure.refusal && self.boxes.last_mut().is_some_and(|surface| surface.refuse(&failure.text));
-        if !held {
+        if held {
+            logged(&failure.text, true);
+        } else {
             self.fail(failure);
         }
     }

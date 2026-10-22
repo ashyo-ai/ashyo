@@ -62,11 +62,13 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
     assert_eq!(cwd(&mut app), cards);
     assert_eq!((box_title(&mut app), footer(&mut app)), ("Import".to_owned(), IMPORT_KEYS.to_owned()));
     fs::remove_dir(cards.join("gone")).unwrap();
+    let mark = logfile::mark();
     press(&mut app, &[KeyCode::Enter]);
     let gone = format!("Cannot open {}: No such file or directory (os error 2).", cards.join("gone").display());
     assert_eq!(listing(&mut app)[2], "❯ gone/", "the listing as it was");
     assert_eq!(files(&mut app).note.as_deref(), Some(gone.as_str()));
     assert!(note_row(&mut app).starts_with("Cannot open"), "on the note line");
+    assert_eq!(logfile::errors_since(mark, &gone).len(), 1, "and logged");
     for c in "jkhl".chars() {
         press(&mut app, &[KeyCode::Char(c)]);
     }
@@ -112,7 +114,9 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     press(&mut app, &[KeyCode::End, KeyCode::Enter]);
     let refusal = "The character card has no name.";
     assert_eq!(listing(&mut app)[4], "❯ bad.json", "the dialog stays open");
-    assert_eq!((note_row(&mut app), logfile::errors_since(mark, refusal).len()), (refusal.to_owned(), 0), "not logged");
+    assert_eq!(note_row(&mut app), refusal);
+    let (infos, errors) = (logfile::infos_since(mark, refusal), logfile::errors_since(mark, refusal));
+    assert!(!infos.is_empty() && errors.is_empty(), "logged at info, never as an error");
     fs::remove_file(cards.join("bad.json")).unwrap();
     press(&mut app, &[KeyCode::Enter]);
     settle(&mut app);
@@ -216,6 +220,7 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     assert_eq!((asked(&app).0, field_text(&app)), (Some(FILE_NAME.to_owned()), Some("Ada.json".to_owned())));
     assert_eq!(footer(&mut app), "enter: save, esc: back");
     erase(&mut app);
+    let mark = logfile::mark();
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(refused(&mut app).as_deref(), Some(NAME_REQUIRED));
     submit(&mut app, "a/b");
@@ -223,6 +228,8 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     replace(&mut app, "..");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(refused(&mut app).as_deref(), Some(NO_DOTS));
+    let logged = |refusal: &str| !logfile::infos_since(mark, refusal).is_empty();
+    assert!([NAME_REQUIRED, NO_SLASH, NO_DOTS].into_iter().all(logged), "each refusal logged at info");
     replace(&mut app, "Ada.json");
     press(&mut app, &[KeyCode::Enter, KeyCode::Esc, KeyCode::Esc]);
     assert!(matches!(app.boxes.last(), Some(Surface::Files(_))), "the dialog stays while the export writes");
@@ -257,6 +264,7 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     run_act(&mut app, "Export");
     settle(&mut app);
     fs::create_dir(exports.join("old/ Dir")).unwrap();
+    let mark = logfile::mark();
     ctrl(&mut app, 's');
     replace(&mut app, " Dir");
     press(&mut app, &[KeyCode::Enter]);
@@ -265,6 +273,7 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     assert_eq!(files(&mut app).note.as_deref(), Some(directory.as_str()), "the name as typed, no file to replace");
     assert!(popup(&app).is_none(), "the popup closed");
     assert!(note_row(&mut app).starts_with("Cannot write"), "on the note line");
+    assert_eq!(logfile::errors_since(mark, &directory).len(), 1, "and logged");
     assert_eq!(box_title(&mut app), "Export");
 }
 

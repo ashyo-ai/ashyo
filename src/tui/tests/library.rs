@@ -87,6 +87,19 @@ fn a_connection_preset_s_model_provider_and_account_rows_list_in_place() {
 }
 
 #[test]
+fn a_refusal_shown_inside_a_box_is_logged_at_info() {
+    let (mut app, _events) = start();
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::Persona);
+    run_act(&mut app, "New");
+    let mark = logfile::mark();
+    submit(&mut app, "Ada");
+    let refusal = refused(&mut app).expect("the name is taken");
+    let (infos, errors) = (logfile::infos_since(mark, &refusal), logfile::errors_since(mark, &refusal));
+    assert!(!infos.is_empty() && errors.is_empty(), "logged at info, never as an error");
+}
+
+#[test]
 fn the_item_row_s_actions_open_in_a_popup() {
     let (mut app, _events) = start();
     command(&mut app, "/library");
