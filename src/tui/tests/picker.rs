@@ -386,7 +386,7 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "up at start");
     let buffer = draw(&mut app, 80, 24);
     assert!(row(&buffer, 23).is_empty() && row(&buffer, 0).is_empty(), "with no chat only messages");
-    assert_eq!(picker_box(&mut app).1[0], "  (no known chats)");
+    assert_eq!(picker_box(&mut app).1[0], "  (no chats)");
     press(&mut app, &[KeyCode::Tab]);
     let empty = "alt+i: import, esc: close";
     assert!(popup(&app).is_none() && footer(&mut app) == empty, "an empty list has no actions and nothing to open");

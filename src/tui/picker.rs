@@ -372,8 +372,7 @@ impl Pane for Picker {
         let rows = listed(&self.open, &self.disk, self.search.text());
         let text = usize::from(box_columns(list, rows.len()).saturating_sub(MARKER_WIDTH));
         if rows.is_empty() {
-            let why =
-                if self.search.is_empty() { "(no known chats)".to_owned() } else { no_matches(self.search.text()) };
+            let why = if self.search.is_empty() { "(no chats)".to_owned() } else { no_matches(self.search.text()) };
             draw_empty(buffer, list, &why);
             return;
         }
