@@ -483,7 +483,6 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     let rows = box_at(&mut app, 240, 30).1;
     assert_eq!(footer(&mut app), "esc: back");
     assert_eq!(rows[..2], ["Tea party", "Shall we have tea?"], "the name, then the excerpt");
-    assert!(rows.contains(&"Duration: —".to_owned()), "a chat with no duration shows a dash: {rows:?}");
     press(&mut app, &[KeyCode::Esc]);
     assert!(picker(&mut app).mode == Mode::Rows && picker(&mut app).chosen().unwrap().id == id, "esc returns to rows");
     run_act(&mut app, "Delete");
@@ -505,7 +504,7 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     ctrl(&mut app, 's');
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert!(
-        picker_box(&mut app).1.contains(&"Turns: 1".to_owned())
+        picker_box(&mut app).1.contains(&"Turns:     1".to_owned())
             && app.runtime.list_chats().iter().find(|entry| entry.meta.id == doomed).unwrap().meta.turn_count == 0,
         "an open chat's details are its own, ahead of its last save"
     );
@@ -548,6 +547,30 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     ctrl(&mut app, 's');
     app.tick();
     assert_hides(&mut app, "Saving…");
+}
+
+#[test]
+fn the_details_start_every_value_one_space_after_the_widest_label() {
+    let (mut app, _events) = launch_on(stepping());
+    esc_closes(&mut app);
+    saved_chat(&app, "Tea party");
+    ctrl(&mut app, 's');
+    run_act(&mut app, "Details");
+    let rows = picker_box(&mut app).1;
+    let tags = [
+        "Persona:   ",
+        "Character: ",
+        "Turns:     ",
+        "Size:      ",
+        "Path:      ",
+        "Created:   ",
+        "Modified:  ",
+        "Duration:  ",
+    ];
+    for (row, tag) in rows[3..].iter().zip(tags) {
+        let value = row.strip_prefix(tag).unwrap_or_else(|| panic!("{row:?} starts with {tag:?}"));
+        assert!(!value.is_empty() && !value.starts_with(' '), "{row:?} has its value at the column");
+    }
 }
 
 #[test]

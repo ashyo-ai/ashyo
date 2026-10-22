@@ -128,9 +128,8 @@ pub fn duration(seconds: u64) -> String {
         return "—".to_owned();
     }
     let values = [seconds / 86400, seconds % 86400 / 3600, seconds % 3600 / 60, seconds % 60];
-    let first = values.iter().position(|&value| value > 0).unwrap_or(3);
-    (values.iter().zip(['d', 'h', 'm', 's']).enumerate())
-        .map(|(i, (value, unit))| if i < first { "   ".to_owned() } else { format!("{value:>2}{unit}") })
+    (values.iter().zip(['d', 'h', 'm', 's']).skip_while(|(value, _)| **value == 0))
+        .map(|(value, unit)| format!("{value}{unit}"))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -308,9 +307,12 @@ mod tests {
     }
 
     #[test]
-    fn a_duration_pads_each_unit_from_its_largest_to_a_fixed_width() {
-        assert_eq!(duration(3903), "     1h  5m  3s", "fixed-width units");
-        assert_eq!(duration(42), "            42s");
+    fn a_duration_starts_at_its_largest_unit_and_spaces_its_units_once() {
+        assert_eq!(duration(3903), "1h 5m 3s");
+        assert_eq!(duration(65), "1m 5s");
+        assert_eq!(duration(42), "42s");
+        assert_eq!(duration(86404), "1d 0h 0m 4s", "a zero unit after the first stays");
+        assert_eq!(duration(0), "—");
     }
 
     #[test]

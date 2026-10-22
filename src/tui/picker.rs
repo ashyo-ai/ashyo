@@ -326,7 +326,7 @@ impl Picker {
         let none = |name: &str| {
             if name.is_empty() { "None".to_owned() } else { name.to_owned() }
         };
-        for (label, value) in [
+        let fields = [
             ("Persona", none(&meta.persona)),
             ("Character", none(&meta.character)),
             ("Turns", meta.turn_count.to_string()),
@@ -335,8 +335,11 @@ impl Picker {
             ("Created", format::time(meta.time_created)),
             ("Modified", format::maybe_time(meta.time_modified)),
             ("Duration", format::duration(meta.duration)),
-        ] {
-            lines.push(Line::from(vec![Span::styled(format!("{label}: "), fg(P.muted)), Span::raw(value)]));
+        ];
+        let column = fields.iter().map(|(label, _)| width(label)).max().unwrap_or(0) + 2;
+        for (label, value) in fields {
+            let tag = format!("{label}:");
+            lines.push(Line::from(vec![Span::styled(format!("{tag:<column$}"), fg(P.muted)), Span::raw(value)]));
         }
         lines
     }
