@@ -39,7 +39,7 @@ fn main() -> ExitCode {
     let paths = match Paths::from_env() {
         Ok(paths) => paths,
         Err(error) => {
-            eprintln!("ashyo: {error}");
+            let _ = writeln!(io::stderr(), "ashyo: {error}");
             return ExitCode::FAILURE;
         }
     };
@@ -53,7 +53,7 @@ fn main() -> ExitCode {
         }
     };
     if let Err(message) = logging.apply(runtime.config().ui.log_level) {
-        eprintln!("ashyo: {message}");
+        let _ = writeln!(io::stderr(), "ashyo: {message}");
         return ExitCode::FAILURE;
     }
     let events = runtime.stream_events();
