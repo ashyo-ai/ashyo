@@ -1506,30 +1506,6 @@ mod tests {
     const NOTHING: &str = "0 records, 0 items, 0 texts and 0 dictionaries";
     const ONE_TEXT: &str = "0 records, 0 items, 1 texts and 0 dictionaries";
 
-    fn reply(chat: &mut Chat, config: &Config, text: &str) -> Uuid {
-        let prompt = prompt(chat, config);
-        let mut message = Message::model(chat, config);
-        message.content = Arc::new(text.into());
-        let id = message.id;
-        chat.register_turn(Turn::new(message));
-        chat.keep_snapshot(id, prompt);
-        id
-    }
-
-    fn prompt(chat: &Chat, config: &Config) -> Snapshot {
-        let inputs = Inputs::freeze(chat, config).unwrap();
-        let transcript = Transcript::new(chat, None, None);
-        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
-        let framed = (chat, &transcript, &macros);
-        let rolls = LoreRolls::default();
-        let (mut snapshot, _) =
-            Snapshot::frame(framed, config, inputs, None, (RequestType::Completion, None), rolls, None).unwrap();
-        let mut candidates = std::mem::take(&mut snapshot.plan.candidates);
-        candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
-        snapshot.plan = Plan::new(candidates);
-        snapshot
-    }
-
     #[test]
     fn a_save_calls_for_a_scan_only_when_a_change_can_leave_rows_that_nothing_holds() {
         let mut config = Config::default();
@@ -1554,8 +1530,30 @@ mod tests {
             chat.register_turn(Turn::new(message));
             id
         };
+        let prompt = |chat: &Chat| {
+            let inputs = Inputs::freeze(chat, &config).unwrap();
+            let transcript = Transcript::new(chat, None, None);
+            let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+            let framed = (chat, &transcript, &macros);
+            let rolls = LoreRolls::default();
+            let (mut snapshot, _) =
+                Snapshot::frame(framed, &config, inputs, None, (RequestType::Completion, None), rolls, None).unwrap();
+            let mut candidates = std::mem::take(&mut snapshot.plan.candidates);
+            candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
+            snapshot.plan = Plan::new(candidates);
+            snapshot
+        };
+        let reply = |chat: &mut Chat, text: &str| {
+            let prompt = prompt(chat);
+            let mut message = Message::model(chat, &config);
+            message.content = Arc::new(text.into());
+            let id = message.id;
+            chat.register_turn(Turn::new(message));
+            chat.keep_snapshot(id, prompt);
+            id
+        };
         let hello = say(&mut chat, "Hello.");
-        let answer = reply(&mut chat, &config, "Hi.");
+        let answer = reply(&mut chat, "Hi.");
         saved(&mut chat, "a new chat with a recorded reply", (false, NOTHING));
         let more = say(&mut chat, "More.");
         saved(&mut chat, "an appended turn", (false, NOTHING));
@@ -1572,10 +1570,10 @@ mod tests {
         let other = Message::human(&chat, &config, "Other.".to_owned());
         *chat.find_message_mut(added, more).unwrap().1 = other;
         saved(&mut chat, "a saved message replaced", (true, ONE_TEXT));
-        chat.keep_snapshot(answer, prompt(&chat, &config));
+        chat.keep_snapshot(answer, prompt(&chat));
         saved(&mut chat, "a reply recorded again", (true, "1 records, 0 items, 0 texts and 0 dictionaries"));
         let draft = say(&mut chat, "Draft.");
-        reply(&mut chat, &config, "Noted.");
+        reply(&mut chat, "Noted.");
         let drafted = turn(&chat, draft);
         chat.edit_message(&config, drafted, draft, "Final.").unwrap();
         saved(&mut chat, "a prompt naming a message as it was before its first save", (true, ONE_TEXT));
