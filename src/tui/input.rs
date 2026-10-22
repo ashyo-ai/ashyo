@@ -1,4 +1,3 @@
-use ashyo::chat::Role;
 use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -10,7 +9,7 @@ use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
     CHAT, CLOSE, COMMANDS, DELETE, DISABLE, ENABLE, GOTO, INSPECTOR, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND,
-    SENDAS, SETTINGS, SYS, SYSGEN, TEMP, TREE, Unnumbered, lookup, message_number, message_numbers,
+    SETTINGS, SYSGEN, TEMP, TREE, Unnumbered, lookup, message_number, message_numbers, sent_from,
 };
 use super::completion::{Dock, Source};
 use super::editor::{EditKind, line_breaks};
@@ -706,10 +705,11 @@ impl App {
                     }
                 }
                 RENAME if !temporary => self.command(Action::RenameChat(argument.to_owned())),
-                SEND | SENDAS | SYS | SYSGEN if argument.is_empty() => self.fail(usage_hinted(name)),
-                SEND => self.command(Action::AddMessage(Role::User, argument.to_owned())),
-                SENDAS => self.command(Action::AddMessage(Role::Assistant, argument.to_owned())),
-                SYS => self.command(Action::AddMessage(Role::System, argument.to_owned())),
+                SEND => match sent_from(argument) {
+                    Some((role, text)) => self.command(Action::AddMessage(role, text.to_owned())),
+                    None => self.fail(usage_hinted(name)),
+                },
+                SYSGEN if argument.is_empty() => self.fail(usage_hinted(name)),
                 SYSGEN => {
                     let sysgen = Generate::Sysgen(argument.to_owned());
                     if let Some(Command::Do(action)) = self.chat().map(|chat| chat.generate(sysgen)) {

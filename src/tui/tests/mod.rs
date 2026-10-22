@@ -39,7 +39,7 @@ use super::board::{
 use super::chat::{self, EDIT_HINT};
 use super::clipboard;
 use super::commands::{
-    COMMANDS, Command as SlashCommand, Kind as ArgumentKind, Unnumbered, argument_hint, message_numbers,
+    COMMANDS, Command as SlashCommand, Kind as ArgumentKind, Unnumbered, argument_hint, message_numbers, sent_from,
 };
 use super::completion::{self, Source};
 use super::composer::Composer;

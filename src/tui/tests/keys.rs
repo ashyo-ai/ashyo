@@ -344,7 +344,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     );
     assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
     press(&mut app, &[KeyCode::Down; 20]);
-    assert_eq!(app.dock.as_ref().unwrap().cursor, 18, "the highlight stops at the end");
+    assert_eq!(app.dock.as_ref().unwrap().cursor, 16, "the highlight stops at the end");
     type_text(&mut app, "set");
     assert_eq!(names(&app), ["/settings"], "typing narrows");
     press(&mut app, &[KeyCode::Tab]);
@@ -401,6 +401,17 @@ fn a_commands_argument_hint_follows_its_name() {
     assert_eq!(argument_hint(&table, "/rename"), None);
     assert_eq!(argument_hint(&table, "/rename x"), None);
     assert_eq!(argument_hint(COMMANDS, "/new "), None);
+}
+
+#[test]
+fn a_send_takes_its_role_from_a_leading_from_word() {
+    use ashyo::chat::Role::User;
+    assert_eq!(sent_from("from=user Hello."), Some((User, "Hello.")));
+    assert_eq!(sent_from("from=user from=x"), Some((User, "from=x")), "a literal from= sent as text");
+    assert_eq!(sent_from("Hi from=model"), Some((User, "Hi from=model")), "only the first word counts");
+    for argument in ["from=user", "from=user  ", "from= Hi.", "from=Model Hi.", "from=char Hi."] {
+        assert_eq!(sent_from(argument), None, "{argument:?}");
+    }
 }
 
 #[test]
@@ -604,9 +615,7 @@ fn a_quit_names_each_chat_until_it_is_saved() {
 #[test]
 fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let (mut app, _events) = start();
-    for text in
-        "/rename /close /model /delete /disable /enable /goto /inspector /tree /send /sendas /sys /sysgen".split(' ')
-    {
+    for text in "/rename /close /model /delete /disable /enable /goto /inspector /tree /send /sysgen".split(' ') {
         command(&mut app, text);
         assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
     }

@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use ashyo::chat::Role;
+
 use super::chat::Chat;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,8 +59,6 @@ pub const LIBRARY: &str = "/library";
 pub const LOG: &str = "/log";
 pub const QUIT: &str = "/quit";
 pub const SEND: &str = "/send";
-pub const SENDAS: &str = "/sendas";
-pub const SYS: &str = "/sys";
 pub const SYSGEN: &str = "/sysgen";
 
 pub const TEMP: &str = "temp";
@@ -80,9 +80,12 @@ pub const COMMANDS: &[Command] = &[
     Command::text(DISABLE, NUMBERS, "Disable messages by number or range").held(Chat::busy),
     Command::text(ENABLE, NUMBERS, "Enable messages by number or range").held(Chat::busy),
     Command::text(GOTO, "<n>", "Jump to a message by number").held(Chat::partial),
-    Command::text(SEND, "<text>", "Add a user message, without generating").held(Chat::busy),
-    Command::text(SENDAS, "<text>", "Add a message as the character, without generating").held(Chat::busy),
-    Command::text(SYS, "<text>", "Add a system message, without generating").held(Chat::busy),
+    Command::text(
+        SEND,
+        "[from=user|model|system] <text>",
+        "Add a message from the user, the model or the system, without generating",
+    )
+    .held(Chat::busy),
     Command::text(SYSGEN, "<prompt>", "Generate a system message from a prompt").held(Chat::busy),
     Command::bare(INSPECTOR, INSPECTOR_OFF).in_chat(),
     Command::bare(SETTINGS, "Open the settings menu"),
@@ -109,6 +112,19 @@ pub fn argument_hint(commands: &[Command], text: &str) -> Option<String> {
     let name = text.trim_start().strip_suffix(' ')?;
     let argument = lookup(commands, name)?.argument?;
     Some(argument.replace(['[', ']'], ""))
+}
+
+pub fn sent_from(argument: &str) -> Option<(Role, &str)> {
+    let (word, rest) = argument.split_once(char::is_whitespace).unwrap_or((argument, ""));
+    let (role, text) = match word.strip_prefix("from=") {
+        None => (Role::User, argument),
+        Some("user") => (Role::User, rest),
+        Some("model") => (Role::Assistant, rest),
+        Some("system") => (Role::System, rest),
+        Some(_) => return None,
+    };
+    let text = text.trim();
+    (!text.is_empty()).then_some((role, text))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

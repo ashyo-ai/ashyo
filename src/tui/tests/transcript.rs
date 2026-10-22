@@ -1811,14 +1811,15 @@ fn the_message_commands_add_a_message_under_their_role() {
     use ashyo::chat::Role;
     let (mut app, _events) = start();
     let id = chat_of(&mut app, &[]);
-    for (text, usage) in [("/send", "usage: /send <text>"), ("/sysgen   ", "usage: /sysgen <prompt>")] {
+    let send = "usage: /send [from=user|model|system] <text>";
+    for (text, usage) in [("/send", send), ("/sysgen   ", "usage: /sysgen <prompt>")] {
         command(&mut app, text);
-        assert_eq!(refused(&mut app).as_deref(), Some(usage));
+        assert_eq!(refused(&mut app).as_deref(), Some(usage), "{text}");
     }
     command(&mut app, "/send   Hello.  ");
-    command(&mut app, "/sendas Hi.");
+    command(&mut app, "/send from=model Hi.");
     app.focus = Focus::Composer;
-    app.handle_input(Event::Paste("/sys Night\nfalls.".to_owned()));
+    app.handle_input(Event::Paste("/send from=system\nNight\nfalls.".to_owned()));
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(refused(&mut app), None);
     let added: Vec<(Role, &str)> = (shown_chat(&app).turns.iter())
