@@ -719,7 +719,7 @@ fn the_temporary_chat_is_marked() {
 }
 
 #[test]
-fn the_frontend_view_hides_stale_counts() {
+fn the_frontend_view_hides_stale_counts_and_keeps_the_generation_s_own() {
     let [t1, t2, m1, m2] = ["t1", "t2", "m1", "m2"].map(uuid);
     let (_, runtime) = seeded("stale-counts", &config_value());
     let mut message = model(m2, "A reply.");
@@ -753,9 +753,8 @@ fn the_frontend_view_hides_stale_counts() {
     assert_eq!(tokens(), (None, None));
     let content = runtime.turn_view(&c1, t2).unwrap().active().unwrap().current_tokens();
     assert_eq!(content.content, None);
-    let chat = runtime.open_chat(&c1).unwrap();
-    let Some(kept) = &chat.turns[1].alternates[0].reply else { unreachable!() };
-    assert_eq!((kept.completion_tokens, kept.reasoning_tokens), (7, 3));
+    let generated = runtime.turn_view(&c1, t2).unwrap().active().unwrap().generated_tokens();
+    assert_eq!((generated.completion, generated.reasoning), (Some(7), Some(3)), "the generation's own, through edits");
 }
 
 #[test]

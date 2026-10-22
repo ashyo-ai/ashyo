@@ -849,7 +849,7 @@ fn card_size(
     let timing = model.map_or(Timing::default(), |model| model.timing);
     let mut rows = 1;
     if look.ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured(timing).is_some() {
-        rows += 5 + usize::from(generation_tokens(message.current_tokens()).is_some());
+        rows += 5 + usize::from(generation_tokens(message.generated_tokens()).is_some());
     }
     let editing_reasoning = edit.filter(|edit| edit.reasoning);
     let id = Some(message.id);
@@ -2759,7 +2759,7 @@ impl Chat {
         }
         rows.push(Line::from(header));
         if ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured.is_some() {
-            for line in timing_lines(message.time_created, timing, generation_tokens(tokens)) {
+            for line in timing_lines(message.time_created, timing, generation_tokens(message.generated_tokens())) {
                 rows.push(Line::styled(format!("{}{line}", " ".repeat(column)), fg(P.dim)));
             }
         }
@@ -2839,7 +2839,7 @@ fn generation_tokens(tokens: Tokens) -> Option<u64> {
 }
 
 fn token_count(tokens: Tokens) -> Option<u64> {
-    match tokens.content.filter(|&content| content > 0) {
+    match tokens.content {
         Some(content) => Some(u64::from(content) + u64::from(tokens.reasoning.unwrap_or(0))),
         None => generation_tokens(tokens),
     }

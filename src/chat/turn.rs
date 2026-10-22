@@ -72,6 +72,15 @@ impl Message {
         }
     }
 
+    pub fn generated_tokens(&self) -> Tokens {
+        let model = self.reply.as_deref();
+        Tokens {
+            content: None,
+            completion: model.map(|model| model.completion_tokens),
+            reasoning: model.map(|model| model.reasoning_tokens),
+        }
+    }
+
     pub fn stamp_content_tokens(&mut self, tokens: u32, hash: Hash) {
         (self.content_tokens, self.content_hash) = (Some(tokens), Some(hash));
     }

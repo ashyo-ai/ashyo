@@ -1618,7 +1618,7 @@ fn the_card_header_follows_its_switches_and_its_token_figures() {
     assert_eq!(header(&app), format!("{name} · koboldcpp · m · 15t"), "no duration above zero, none shown");
     app.ui.show_message_duration = false;
     for (figures, count, why) in [
-        (Figures { content_tokens: Some(0), ..figures }, " · 23t", "completion plus reasoning"),
+        (Figures { content_tokens: Some(0), ..figures }, " · 3t", "a content count of zero is a count"),
         (Figures { content_tokens: None, ..figures }, " · 23t", "uncounted content"),
         (Figures { content_tokens: None, completion_tokens: 0, ..figures }, "", "neither above zero, nothing shown"),
         (Figures { content_tokens: Some(7), ..Figures::default() }, " · 7t", "content alone"),
@@ -1728,7 +1728,8 @@ fn a_continue_shows_the_reply_s_counts_from_before_it_until_it_finishes() {
     reword(&mut finished, "Answer. More.");
     app.handle_event(turn_event!(Finished, &id, finished));
     let rows = card_rows(&app);
-    assert!(rows[0].ends_with(" · koboldcpp · m") && rows[6] == "Answer. More.", "a stale count hides once it ends");
+    assert!(rows[0].ends_with(" · koboldcpp · m"), "a stale count hides from the header once it ends");
+    assert_eq!(rows[6..8], ["Token rate: 13.1 t/s", "Answer. More."], "the timing lines keep the generation's own");
 }
 
 #[test]
