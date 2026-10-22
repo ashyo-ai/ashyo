@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use ashyo::auth::Method;
 use ashyo::chat::{Patch, Role, SettingsPatch, Spot, Timing, TreeViewKind};
-use ashyo::config::{ImportedItem, Kind, Protocol, ProviderKey, Ui};
+use ashyo::config::{ImportedItem, Kind, LogLevel, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 pub use ashyo::runtime::Generate;
 use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Preview, Runtime, StreamEvent};
@@ -37,6 +37,7 @@ use super::session::Session;
 use super::settings::{Login, login_under_way};
 use super::surface::{Answered, Surface};
 use super::tree::Tree;
+use crate::logging::Logging;
 
 const DRAFT_PAUSE: Duration = Duration::from_secs(1);
 
@@ -295,7 +296,7 @@ pub struct App {
     pub notify: Notifier,
     pub size: (u16, u16),
     pub layout: super::frame::Layout,
-    pub logging: bool,
+    pub logging: Option<Logging>,
     log_view: Arc<TuiWidgetState>,
 }
 
@@ -417,7 +418,7 @@ impl App {
             notify: Arc::new(alert::notify_send),
             size: (80, 24),
             layout: super::frame::Layout::default(),
-            logging: true,
+            logging: None,
             log_view: Arc::new(TuiWidgetState::new()),
         };
         match app.runtime.history().read() {
@@ -1006,7 +1007,8 @@ impl App {
                 self.open_box(Surface::Board(Box::new(Board::library(&runtime))));
             }
             Action::OpenLogs => {
-                self.open_box(Surface::Logs(Box::new(Logs::new(Arc::clone(&self.log_view), self.logging))));
+                let on = self.ui.log_level != LogLevel::Off;
+                self.open_box(Surface::Logs(Box::new(Logs::new(Arc::clone(&self.log_view), on))));
             }
             Action::ReadLogFile => {
                 if let Some(Surface::Logs(logs)) = self.boxes.last_mut() {
@@ -1501,12 +1503,17 @@ impl App {
             Target::Credential(..) | Target::Login(..) => return Ok(()),
             Target::Ui(key) => {
                 self.runtime.update_ui(&one(key, value))?;
-                let display = self.ui.reasoning_display;
+                let (display, level) = (self.ui.reasoning_display, self.ui.log_level);
                 self.ui = self.runtime.config().ui;
                 if self.ui.reasoning_display != display {
                     for session in self.shown.iter_mut().chain(&mut self.parked) {
                         session.chat.reset_reasoning();
                     }
+                }
+                if self.ui.log_level != level
+                    && let Some(logging) = &self.logging
+                {
+                    logging.apply(self.ui.log_level).map_err(|text| Failure { text, refusal: false })?;
                 }
                 return Ok(());
             }

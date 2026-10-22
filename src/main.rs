@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
 
+use ashyo::config::LogLevel;
 use ashyo::report::Chain;
 use ashyo::runtime::{Paths, Runtime};
 
@@ -42,20 +43,19 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let logging = match logging::configure(paths.data_dir()) {
-        Ok(logging) => logging,
-        Err(message) => {
-            eprintln!("ashyo: {message}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let logging = logging::Logging::install(paths.data_dir());
     let runtime = match Runtime::prepare(paths, Arc::new(network::Sockets::new())) {
         Ok(runtime) => Arc::new(runtime),
         Err(error) => {
             fail(&error, Chain(&error));
+            let _ = logging.apply(LogLevel::Info);
             return ExitCode::FAILURE;
         }
     };
+    if let Err(message) = logging.apply(runtime.config().ui.log_level) {
+        eprintln!("ashyo: {message}");
+        return ExitCode::FAILURE;
+    }
     let events = runtime.stream_events();
     let pass_loop = {
         let runtime = Arc::clone(&runtime);
@@ -77,7 +77,7 @@ fn main() -> ExitCode {
     let termination = tui::terminal::catch_termination();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut app = tui::App::new(Arc::clone(&runtime), events);
-        app.logging = logging;
+        app.logging = Some(logging);
         let result = tui::run(&mut screen, &mut app, &termination);
         (result, app.shutdown())
     }));

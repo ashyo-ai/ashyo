@@ -1,109 +1,132 @@
-use std::env;
-use std::fmt;
-use std::fs;
-use std::io::{self, Write};
+use std::fs::{self, File};
+use std::io::Write;
+use std::mem;
 use std::panic::{self, PanicHookInfo};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 
-use log::{LevelFilter, Record};
-
-const LEVEL_VARIABLE: &str = "ASHYO_LOG";
-
-const OUTPUT_VARIABLE: &str = "ASHYO_LOG_OUTPUT";
+use ashyo::config::LogLevel;
+use log::{Level, LevelFilter, Record};
 
 pub const LOG_FILE: &str = "ashyo.log";
 
 const CRATE: &str = env!("CARGO_CRATE_NAME");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Output {
-    File,
-    Stdout,
-    Stderr,
+struct Held {
+    time: jiff::Timestamp,
+    level: Level,
+    target: String,
+    message: String,
 }
 
-fn variable(name: &str) -> Result<Option<String>, String> {
-    match env::var(name) {
-        Ok(value) if value.trim().is_empty() => Ok(None),
-        Ok(value) => Ok(Some(value)),
-        Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => Err(format!("{name} is not valid Unicode.")),
+enum Sink {
+    Holding(Vec<Held>),
+    Open(File),
+    Shut,
+}
+
+struct State {
+    level: LevelFilter,
+    sink: Sink,
+}
+
+#[derive(Clone)]
+pub struct Logging {
+    state: Arc<Mutex<State>>,
+    data_dir: PathBuf,
+}
+
+fn filter(level: LogLevel) -> LevelFilter {
+    match level {
+        LogLevel::Off => LevelFilter::Off,
+        LogLevel::Error => LevelFilter::Error,
+        LogLevel::Warn => LevelFilter::Warn,
+        LogLevel::Info => LevelFilter::Info,
+        LogLevel::Debug => LevelFilter::Debug,
+        LogLevel::Trace => LevelFilter::Trace,
     }
 }
 
-fn parse_level(value: Option<&str>) -> Result<LevelFilter, String> {
-    let Some(value) = value else {
-        return Ok(LevelFilter::Info);
-    };
-    value
-        .trim()
-        .parse()
-        .map_err(|_| format!("{LEVEL_VARIABLE} is {value:?}, not one of off, error, warn, info, debug, or trace."))
+fn line(time: jiff::Timestamp, record: &Record) -> String {
+    format!("{time:.6} {} {} {}\n", record.level(), record.target(), record.args())
 }
 
-fn parse_outputs(value: Option<&str>) -> Result<Vec<Output>, String> {
-    let Some(value) = value else {
-        return Ok(vec![Output::File]);
-    };
-    let mut outputs = Vec::new();
-    for name in value.split(',').map(str::trim).filter(|name| !name.is_empty()) {
-        let output = match name.to_ascii_lowercase().as_str() {
-            "file" => Output::File,
-            "stdout" => Output::Stdout,
-            "stderr" => Output::Stderr,
-            _ => {
-                return Err(format!("{OUTPUT_VARIABLE} names {name:?}, not one of file, stdout, or stderr."));
-            }
-        };
-        if !outputs.contains(&output) {
-            outputs.push(output);
+fn deliver(file: Option<&mut File>, time: jiff::Timestamp, record: &Record) {
+    if let Some(file) = file {
+        let _ = file.write_all(line(time, record).as_bytes());
+    }
+    tui_logger::Drain::new().log(record);
+}
+
+impl Logging {
+    pub fn new(data_dir: &Path) -> Logging {
+        let state = State { level: LevelFilter::Trace, sink: Sink::Holding(Vec::new()) };
+        Logging { state: Arc::new(Mutex::new(state)), data_dir: data_dir.to_owned() }
+    }
+
+    pub fn install(data_dir: &Path) -> Logging {
+        let logging = Logging::new(data_dir);
+        tui_logger::set_default_level(LevelFilter::Trace);
+        logging.dispatch().apply().expect("Ashyo installs its logger once");
+        logging
+    }
+
+    fn dispatch(&self) -> fern::Dispatch {
+        let logging = self.clone();
+        fern::Dispatch::new()
+            .level(LevelFilter::Warn)
+            .level_for(CRATE, LevelFilter::Trace)
+            .chain(fern::Output::call(move |record| logging.record(record)))
+    }
+
+    fn record(&self, record: &Record) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if record.level() > state.level {
+            return;
+        }
+        let time = jiff::Timestamp::now();
+        match &mut state.sink {
+            Sink::Holding(held) => held.push(Held {
+                time,
+                level: record.level(),
+                target: record.target().to_owned(),
+                message: record.args().to_string(),
+            }),
+            Sink::Open(file) => deliver(Some(file), time, record),
+            Sink::Shut => deliver(None, time, record),
         }
     }
-    Ok(outputs)
-}
 
-fn write_line(out: fern::FormatCallback, time: jiff::Timestamp, message: &fmt::Arguments, record: &Record) {
-    out.finish(format_args!("{time:.6} {} {} {message}", record.level(), record.target()));
-}
-
-fn dispatch(level: LevelFilter, outputs: Vec<Output>, data_dir: &Path) -> Result<fern::Dispatch, String> {
-    let mut written =
-        fern::Dispatch::new().format(|out, message, record| write_line(out, jiff::Timestamp::now(), message, record));
-    for output in outputs {
-        written = match output {
-            Output::File => {
-                let path = data_dir.join(LOG_FILE);
-                let file = fs::create_dir_all(data_dir)
-                    .and_then(|()| fern::log_file(&path))
-                    .map_err(|error: io::Error| format!("{}: {error}", path.display()))?;
-                written.chain(file)
+    pub fn apply(&self, level: LogLevel) -> Result<(), String> {
+        let level = filter(level);
+        log::set_max_level(level);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.level = level;
+        if level == LevelFilter::Off {
+            state.sink = Sink::Shut;
+            return Ok(());
+        }
+        let held = match mem::replace(&mut state.sink, Sink::Shut) {
+            Sink::Open(file) => {
+                state.sink = Sink::Open(file);
+                return Ok(());
             }
-            Output::Stdout => written.chain(fern::Output::call(|record| {
-                let _ = writeln!(io::stdout(), "{}", record.args());
-            })),
-            Output::Stderr => written.chain(fern::Output::call(|record| {
-                let _ = writeln!(io::stderr(), "{}", record.args());
-            })),
+            Sink::Holding(held) => held,
+            Sink::Shut => Vec::new(),
         };
+        let path = self.data_dir.join(LOG_FILE);
+        let mut file = fs::create_dir_all(&self.data_dir)
+            .and_then(|()| fern::log_file(&path))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        for held in held.into_iter().filter(|held| held.level <= level) {
+            let message = format_args!("{}", held.message);
+            let record = Record::builder().level(held.level).target(&held.target).args(message).build();
+            deliver(Some(&mut file), held.time, &record);
+        }
+        state.sink = Sink::Open(file);
+        Ok(())
     }
-    let drain = tui_logger::Drain::new();
-    Ok(fern::Dispatch::new()
-        .level(level.min(LevelFilter::Warn))
-        .level_for(CRATE, level)
-        .chain(written)
-        .chain(fern::Output::call(move |record| drain.log(record))))
-}
-
-pub fn configure(data_dir: &Path) -> Result<bool, String> {
-    let level = parse_level(variable(LEVEL_VARIABLE)?.as_deref())?;
-    let outputs = parse_outputs(variable(OUTPUT_VARIABLE)?.as_deref())?;
-    if level == LevelFilter::Off {
-        return Ok(false);
-    }
-    tui_logger::set_env_filter_from_string(&format!("{},{CRATE}={level}", level.min(LevelFilter::Warn)));
-    dispatch(level, outputs, data_dir)?.apply().map_err(|error| error.to_string())?;
-    Ok(true)
 }
 
 pub fn install_panic_hook() {
@@ -127,14 +150,13 @@ fn on_panic(info: &PanicHookInfo, main: ThreadId, previous: &dyn Fn(&PanicHookIn
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, PoisonError};
 
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ratatui::widgets::Widget;
 
     use super::*;
-    use crate::support::logs;
+    use crate::support::{logs, scratch};
 
     fn probe(name: &'static str, message: &'static str, main: bool) -> bool {
         let _hook = crate::PANIC_HOOK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -182,62 +204,97 @@ mod tests {
         assert!(entries_naming(mark, "the main thread panicked on purpose").is_empty());
     }
 
-    #[test]
-    fn the_level_defaults_to_info_and_takes_a_name_in_any_case_and_padding() {
-        assert_eq!(parse_level(None), Ok(LevelFilter::Info));
-        let names = [("off", LevelFilter::Off), ("DEBUG", LevelFilter::Debug), (" trace ", LevelFilter::Trace)];
-        for (name, level) in names {
-            assert_eq!(parse_level(Some(name)), Ok(level));
-        }
-        assert!(parse_level(Some("loud")).is_err());
+    fn logger(data_dir: &Path) -> (Logging, Box<dyn log::Log>) {
+        let logging = Logging::new(data_dir);
+        let (_, logger) = logging.dispatch().into_log();
+        (logging, logger)
     }
 
-    #[test]
-    fn the_outputs_default_to_the_file_and_take_a_list() {
-        assert_eq!(parse_outputs(None), Ok(vec![Output::File]));
-        assert_eq!(parse_outputs(Some("stderr, FILE,,stderr")), Ok(vec![Output::Stderr, Output::File]));
-        assert_eq!(parse_outputs(Some("stdout")), Ok(vec![Output::Stdout]));
-        assert!(parse_outputs(Some("file,syslog")).is_err());
+    fn send(logger: &dyn log::Log, level: Level, target: &str, message: &str) {
+        logger.log(&Record::builder().level(level).target(target).args(format_args!("{message}")).build());
     }
 
-    #[test]
-    fn what_the_dispatch_passes_reaches_the_session_log() {
-        let (_, logger) = dispatch(LevelFilter::Info, Vec::new(), Path::new("")).unwrap().into_log();
-        for (level, target, message) in [
-            (log::Level::Info, "ashyo::runtime", "Kept, ours."),
-            (log::Level::Debug, "ashyo::runtime", "Dropped, ours."),
-            (log::Level::Info, "ureq", "Dropped, theirs."),
-            (log::Level::Warn, "ureq", "Kept, theirs."),
-        ] {
-            logger.log(&Record::builder().level(level).target(target).args(format_args!("{message}")).build());
-        }
+    fn written(data_dir: &Path) -> Vec<String> {
+        let text = fs::read_to_string(data_dir.join(LOG_FILE)).unwrap();
+        text.lines().map(|line| line.split_once(' ').unwrap().1.to_owned()).collect()
+    }
+
+    fn session() -> Vec<String> {
         tui_logger::move_events();
         let area = Rect::new(0, 0, 60, 8);
         let mut buffer = Buffer::empty(area);
         let widget = tui_logger::TuiLoggerWidget::default().output_timestamp(None).output_separator(' ');
         widget.output_file(false).output_line(false).render(area, &mut buffer);
-        let lines: Vec<String> = (0..area.height)
+        (0..area.height)
             .map(|y| (0..area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>().trim_end().to_owned())
-            .filter(|line| line.contains(", "))
-            .collect();
-        assert_eq!(lines, ["INFO  ashyo::runtime Kept, ours.", "WARN  ureq Kept, theirs."]);
+            .filter(|line| !line.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn what_is_held_until_the_level_is_known_is_written_through_it() {
+        let data_dir = scratch::made("held");
+        let (logging, logger) = logger(&data_dir);
+        for (level, target, message) in [
+            (Level::Info, "ashyo::runtime", "Kept, ours."),
+            (Level::Debug, "ashyo::runtime", "Dropped, ours."),
+            (Level::Info, "ureq", "Dropped, theirs."),
+            (Level::Warn, "ureq", "Kept, theirs."),
+        ] {
+            send(&*logger, level, target, message);
+        }
+        assert!(!data_dir.join(LOG_FILE).exists() && session().is_empty(), "held");
+        logging.apply(LogLevel::Info).unwrap();
+        assert_eq!(written(&data_dir), ["INFO ashyo::runtime Kept, ours.", "WARN ureq Kept, theirs."]);
+        assert_eq!(session(), ["INFO  ashyo::runtime Kept, ours.", "WARN  ureq Kept, theirs."]);
+    }
+
+    #[test]
+    fn off_drops_what_was_held() {
+        let data_dir = scratch::made("off");
+        let (logging, logger) = logger(&data_dir);
+        send(&*logger, Level::Error, "ashyo::runtime", "Held.");
+        logging.apply(LogLevel::Off).unwrap();
+        assert_eq!(log::max_level(), LevelFilter::Off, "the macros skip every record");
+        assert!(!data_dir.join(LOG_FILE).exists() && session().is_empty());
+    }
+
+    #[test]
+    fn turning_logging_on_opens_the_file_and_turning_it_off_stops_both_outputs() {
+        let data_dir = scratch::made("toggled");
+        let (logging, logger) = logger(&data_dir);
+        logging.apply(LogLevel::Off).unwrap();
+        logging.apply(LogLevel::Debug).unwrap();
+        assert!(data_dir.join(LOG_FILE).exists(), "opened as logging turns on");
+        send(&*logger, Level::Debug, "ashyo::tui", "On.");
+        logging.apply(LogLevel::Off).unwrap();
+        send(&*logger, Level::Error, "ashyo::tui", "Off.");
+        logging.apply(LogLevel::Error).unwrap();
+        send(&*logger, Level::Warn, "ashyo::tui", "Below the level.");
+        send(&*logger, Level::Error, "ashyo::tui", "On again.");
+        assert_eq!(written(&data_dir), ["DEBUG ashyo::tui On.", "ERROR ashyo::tui On again."]);
+        assert_eq!(session(), ["DEBUG ashyo::tui On.", "ERROR ashyo::tui On again."]);
+    }
+
+    #[test]
+    fn an_unopenable_file_is_reported_and_the_session_still_records() {
+        let data_dir = scratch::made("blocked").join("data");
+        fs::write(&data_dir, "").unwrap();
+        let (logging, logger) = logger(&data_dir);
+        let error = logging.apply(LogLevel::Info).unwrap_err();
+        assert!(error.starts_with(&format!("{}: ", data_dir.join(LOG_FILE).display())), "{error}");
+        send(&*logger, Level::Info, "ashyo::tui", "Still recorded.");
+        assert_eq!(session(), ["INFO  ashyo::tui Still recorded."]);
     }
 
     #[test]
     fn a_line_is_the_utc_time_level_target_and_message() {
         let time: jiff::Timestamp = "2026-09-27T12:34:56.789Z".parse().unwrap();
-        let (sender, lines) = std::sync::mpsc::channel();
-        let dispatch = fern::Dispatch::new()
-            .format(move |out, message, record| write_line(out, time, message, record))
-            .chain(sender);
-        let (_, logger) = dispatch.into_log();
-        logger.log(
-            &Record::builder()
-                .level(log::Level::Warn)
-                .target("ashyo::runtime::catalog")
-                .args(format_args!("Skipped chat a."))
-                .build(),
-        );
-        assert_eq!(lines.recv().unwrap(), "2026-09-27T12:34:56.789000Z WARN ashyo::runtime::catalog Skipped chat a.\n");
+        let record = Record::builder()
+            .level(Level::Warn)
+            .target("ashyo::runtime::catalog")
+            .args(format_args!("Skipped chat a."))
+            .build();
+        assert_eq!(line(time, &record), "2026-09-27T12:34:56.789000Z WARN ashyo::runtime::catalog Skipped chat a.\n");
     }
 }

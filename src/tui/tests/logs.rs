@@ -1,5 +1,7 @@
 use super::*;
-use crate::logging::LOG_FILE;
+use ashyo::config::LogLevel;
+
+use crate::logging::{LOG_FILE, Logging};
 use crate::tui::board::LOADING;
 use crate::tui::logs::{OFF, SESSION_KEYS, tail};
 
@@ -51,13 +53,25 @@ fn this_sessions_records_show_beside_their_targets_and_take_the_crates_keys() {
     command(&mut app, "/log");
     assert_eq!(footer(&mut app), "esc: close", "each opening leaves scrollback");
     assert_hides(&mut app, "╭Targets");
-    press(&mut app, &[KeyCode::Char('h'), KeyCode::Esc]);
-    app.logging = false;
+}
+
+#[test]
+fn the_log_level_row_applies_at_once() {
+    let (mut app, _events) = start();
+    let blocked = scratch::made("blocked").join("data");
+    fs::write(&blocked, "").unwrap();
+    app.logging = Some(Logging::new(&blocked));
+    app.perform(Action::Set(Target::Ui("log_level"), json!("off")));
     command(&mut app, "/log");
     assert_shows(&mut app, OFF);
     press(&mut app, &[KeyCode::Tab]);
     assert_shows(&mut app, OFF);
     assert!(!awaiting(&app) && footer(&mut app) == "esc: close", "nothing read");
+    press(&mut app, &[KeyCode::Esc]);
+    app.perform(Action::Set(Target::Ui("log_level"), json!("info")));
+    let refused = format!("{}: ", blocked.join(LOG_FILE).display());
+    assert!(failure(&mut app).is_some_and(|text| text.starts_with(&refused)), "turning logging on opens the file");
+    assert_eq!(app.runtime.config().ui.log_level, LogLevel::Info, "the level stays saved");
 }
 
 fn log_file_tab() -> (App, mpsc::Sender<StreamEvent>) {

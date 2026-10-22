@@ -30,7 +30,7 @@ const LINES: usize = 10_000;
 
 const CHUNK: u64 = 1 << 16;
 
-pub const OFF: &str = "Logging is off; set ASHYO_LOG to turn it on.";
+pub const OFF: &str = "Logging is off; set Log level in Settings to turn it on.";
 
 const CUT: &str = "Showing the last 10,000 lines of ashyo.log.";
 

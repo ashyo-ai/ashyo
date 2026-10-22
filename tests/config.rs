@@ -3,7 +3,7 @@ use std::path::Path;
 
 use ashyo::chat::Chat;
 use ashyo::config::{
-    ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind, LoreEntry,
+    ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind, LogLevel, LoreEntry,
     LoreEntrySortBy, LorePosition, MessageTimingDisplay, Number, Persona, Protocol, ReadingFormat, ReasoningDisplay,
     Refusal, ReplyAlert, StopSequence, builtin, join_keys, split_keys,
 };
@@ -106,7 +106,8 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
 fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     let every = json!({"version": 0, "ui": {
         "chat_sort_ascending": true, "chat_sort_by": "file_size", "color_scheme": "violet_mist",
-        "highlight_code_syntax": false, "highlight_dialogue": false, "lore_entry_sort_ascending": false,
+        "highlight_code_syntax": false, "highlight_dialogue": false, "log_level": "debug",
+        "lore_entry_sort_ascending": false,
         "lore_entry_sort_by": "insertion_order", "message_timing_display": "under_header", "reading_format": "classic",
         "reasoning_display": "last_expanded", "render_markdown": false, "reply_alert": "always",
         "show_context_marker": false, "show_message_duration": true, "show_message_indices": false,
@@ -120,6 +121,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     assert_eq!(config.ui.message_timing_display, MessageTimingDisplay::UnderHeader);
     assert_eq!(config.ui.reading_format, ReadingFormat::Classic);
     assert_eq!(config.ui.reply_alert, ReplyAlert::Always);
+    assert_eq!(config.ui.log_level, LogLevel::Debug);
     assert_eq!(config.to_value(), every);
     let mut config = Config::default();
     config.ui.show_message_token_count = true;

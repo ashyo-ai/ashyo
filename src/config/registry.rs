@@ -10,9 +10,9 @@ use super::item::Kind;
 use super::refusal::Number;
 use super::schema::{
     Character, CharacterFilter, ChatCompletionsSamplers, ChatSortBy, ColorScheme, ConnectionPreset, ContextRow,
-    ContextTemplate, GenerationType, Greeting, IncludeNames, InstructTemplate, LoreBook, LoreEntry, LoreEntrySortBy,
-    LoreInsertionStrategy, LorePosition, LoreRole, LoreSettings, MessageTimingDisplay, PatternMacros, Persona,
-    PromptPostProcessing, Protocol, ReadingFormat, ReasoningDisplay, ReasoningEffort, RegexMode, RegexScript,
+    ContextTemplate, GenerationType, Greeting, IncludeNames, InstructTemplate, LogLevel, LoreBook, LoreEntry,
+    LoreEntrySortBy, LoreInsertionStrategy, LorePosition, LoreRole, LoreSettings, MessageTimingDisplay, PatternMacros,
+    Persona, PromptPostProcessing, Protocol, ReadingFormat, ReasoningDisplay, ReasoningEffort, RegexMode, RegexScript,
     RegexTarget, ReplyAlert, SelectiveLogic, StopSequence, SystemPrompt, TextCompletionsSamplers, Ui, Verbosity,
 };
 use super::value::{encode, out_of_range};
@@ -212,6 +212,7 @@ choices! {
     MessageTimingDisplay,
     ReadingFormat,
     ReplyAlert,
+    LogLevel,
     ChatSortBy,
     LoreEntrySortBy,
     LorePosition,

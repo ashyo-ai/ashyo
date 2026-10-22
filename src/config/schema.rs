@@ -203,6 +203,17 @@ pub enum ReplyAlert {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    Off,
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
 pub enum ChatSortBy {
     #[strum(serialize = "Name")]
     DisplayName,
@@ -271,6 +282,8 @@ fields! {
         "General" {
             close_idle_chats_after: i64 = 4 => Number(0..) "Close idle chats after"
                 "Close a parked chat once it has been idle this many hours, freeing its memory. 0 keeps every chat open.",
+            log_level: LogLevel = LogLevel::Info => Enum "Log level"
+                "Choose how much Ashyo records in ashyo.log and the log viewer. Off records nothing.",
         }
         "Appearance" {
             color_scheme: ColorScheme = ColorScheme::AshyoDark => Enum "Theme colors" "Choose the color scheme.",

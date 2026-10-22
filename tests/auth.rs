@@ -218,10 +218,9 @@ fn accounts_are_named_under_the_preset_name_rules() {
 
 #[test]
 fn only_the_allowed_source_files_read_the_environment() {
-    const ALLOWED: [&str; 8] = [
+    const ALLOWED: [&str; 7] = [
         "config/mod.rs",
         "chat/mod.rs",
-        "logging.rs",
         "main.rs",
         "tui/clipboard.rs",
         "tui/files.rs",
