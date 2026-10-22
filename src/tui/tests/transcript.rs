@@ -2520,7 +2520,7 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     app.handle_event(StreamEvent::LoadFailed { chat_id: id.clone(), error });
     assert_eq!(open_chats_named(&app, &id), 0, "a failed load closes the chat");
     let logged = logfile::errors_since(mark, "Could not load Hello: Chat not loaded.").len();
-    assert_eq!((failure(&mut app), logged), (None, 1), "parked, its failure is only logged");
+    assert_eq!((failure(&mut app), logged), (None, 0), "parked, it is left to the runtime's log line alone");
 }
 
 #[test]
@@ -2555,12 +2555,12 @@ fn a_chat_whose_other_branches_fail_closes_once_its_reply_and_edit_end() {
     assert_eq!(composer(&app), "/send Hi", "no change once it failed");
     clear(&mut app);
     to_transcript(&mut app);
+    let mark = logfile::mark();
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(open_chats_named(&app, &id), 0, "closed once the edit ends");
-    assert_eq!(
-        failure(&mut app).as_deref(),
-        Some(format!("Could not load the other branches of {id}: Chat not loaded.").as_str())
-    );
+    let named = format!("Could not load the other branches of {id}: Chat not loaded.");
+    assert_eq!(failure(&mut app).as_deref(), Some(named.as_str()));
+    assert_eq!(logfile::errors_since(mark, &named).len(), 0, "the runtime's log line is the only one");
     let parked = open(&mut app, "Coffee");
     set_live(&mut app, Generate::Send(String::new()));
     let shown = open(&mut app, "Milk");

@@ -1278,18 +1278,18 @@ impl App {
         }
     }
 
-    fn load_failed(&mut self, chat_id: &str, failure: Failure) {
-        self.report_on(chat_id, failure.shown());
+    fn load_failed(&mut self, chat_id: &str, failure: String) {
+        self.report_on(chat_id, Report::Failure(failure));
         self.close(chat_id);
         self.refresh();
     }
 
-    fn branches_failed(&mut self, chat_id: &str, error: runtime::Error) {
-        let notice = match &error {
+    fn branches_failed(&mut self, chat_id: &str, error: &runtime::Error) {
+        let notice = match error {
             runtime::Error::BranchesNotLoaded { reason, .. } => format!("Could not load the other branches: {reason}"),
             error => error.to_string(),
         };
-        let failure = Failure::from(error);
+        let failure = error.to_string();
         let opening = self.opening.iter().any(|(id, _)| id == chat_id);
         match self.open_chat_mut(chat_id) {
             Some(chat) => chat.failed = Some((notice, failure)),
@@ -1302,13 +1302,13 @@ impl App {
     fn close_failed(&mut self) {
         let idle = |chat: &&Chat| chat.live.is_none() && chat.edit.is_none();
         let failed = |chat: &Chat| Some((chat.id.clone(), chat.failed.as_ref()?.1.clone()));
-        let closing: Vec<(String, Failure)> = self.open_chats().filter(idle).filter_map(failed).collect();
+        let closing: Vec<(String, String)> = self.open_chats().filter(idle).filter_map(failed).collect();
         for (id, failure) in closing {
             self.close_unloaded(&id, failure);
         }
     }
 
-    fn close_unloaded(&mut self, chat_id: &str, failure: Failure) {
+    fn close_unloaded(&mut self, chat_id: &str, failure: String) {
         self.keep_draft();
         if let Err(e) = self.runtime.close_chat(chat_id) {
             return self.report_on(chat_id, Failure::from(e).shown());
@@ -1697,8 +1697,8 @@ impl App {
             StreamEvent::Opened { chat_id, view } => self.opened(&chat_id, Ok(*view)),
             StreamEvent::OpenFailed { chat_id, error } => self.opened(&chat_id, Err(error.into())),
             StreamEvent::Loaded { chat_id } => self.sync(&chat_id),
-            StreamEvent::LoadFailed { chat_id, error } => self.load_failed(&chat_id, error.into()),
-            StreamEvent::BranchesFailed { chat_id, error } => self.branches_failed(&chat_id, error),
+            StreamEvent::LoadFailed { chat_id, error } => self.load_failed(&chat_id, error.to_string()),
+            StreamEvent::BranchesFailed { chat_id, error } => self.branches_failed(&chat_id, &error),
             StreamEvent::Saved { .. } => {
                 if !self.saving.is_empty() {
                     let unwritten = self.runtime.unwritten();

@@ -17,7 +17,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
-use super::app::{Action, Command, Failure, Generate, Live};
+use super::app::{Action, Command, Generate, Live};
 use super::editor::Editor;
 use super::format::{self, fitting, wrap_ranges};
 use super::markdown::{self, Changed, Code, Fenced, Flags, Rendering};
@@ -1143,7 +1143,7 @@ pub struct Chat {
     pub refresh_logged: Option<String>,
     pub status: Status,
     pub live: Option<Live>,
-    pub failed: Option<(String, Failure)>,
+    pub failed: Option<(String, String)>,
     misnumbered: bool,
     bodies: RefCell<HashMap<Uuid, Held>>,
     preview: RefCell<[Option<Body>; 2]>,
