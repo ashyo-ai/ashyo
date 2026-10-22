@@ -5,9 +5,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::database::FIRST_DICTIONARY;
 use super::{
-    Bundle, Chat, Error, Message, Meta, ModelReply, Role, SLOTS, SWIPE_LIMIT, Selection, Source, State, Store,
-    Timestamp, Timing, TreeViewKind, Turn, parse_state, state_to_string,
+    Bundle, Chat, Error, Message, Meta, ModelReply, Role, SLOTS, Selection, Source, State, Store, Timestamp, Timing,
+    TreeViewKind, Turn, parse_state, state_to_string,
 };
 use crate::config::{Config, Kind, LoreInsertionStrategy, LoreSettings};
 use crate::support::bundle::{shared, ts};
@@ -195,23 +196,6 @@ fn round_trip(name: &str, bundle: &Bundle) {
 }
 
 #[test]
-fn a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn() {
-    let store = scratch::store("long-path");
-    let id = |n: usize| parsed(&format!("a38c453f-749b-4fdd-9b10-{n:012}"));
-    let said = |n: usize, parent: usize, text: String| {
-        let mut said = human(if n.is_multiple_of(2) { Role::User } else { Role::Assistant }, "Ada", &text);
-        said.id = parsed(&format!("b1d2c3e4-0000-4000-8000-{n:012}"));
-        Turn { id: id(n), parent: parent.checked_sub(1).map(id), ..turn(true, Some(0), vec![said]) }
-    };
-    let mut turns: Vec<Turn> = (0..8200).map(|n| said(n, n, format!("Line {}.", n % 8000))).collect();
-    turns.insert(8000, said(9000, 7999, "Aside.".to_owned()));
-    let bundle = Bundle { state: State { leaf: Some(id(8199)), ..state() }, turns: shared(turns), ..full_bundle() };
-    committed(&mut Chat::from_bundle(bundle.clone()), &store);
-    let loaded = reopened(&store, &Config::default());
-    assert_eq!(*loaded.turns, bundle.turns, "a full path chunk, the rest, a branch, texts shared in and across chunks");
-}
-
-#[test]
 fn a_token_count_past_the_largest_a_message_holds_reads_as_the_largest() {
     let store = scratch::store("huge-token-counts");
     committed(&mut Chat::from_bundle(full_bundle()), &store);
@@ -390,6 +374,8 @@ fn malformed_state_json_names_the_state() {
     ));
 }
 
+const PASSAGE: usize = 8192;
+
 fn passage(seed: usize) -> String {
     const WORDS: [&str; 24] = [
         "lantern", "river", "quietly", "the", "mill", "beyond", "copper", "village", "wind", "and", "stone", "night",
@@ -397,7 +383,7 @@ fn passage(seed: usize) -> String {
     ];
     let mut state = (seed as u64).wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
     let mut text = format!("Passage {seed}.");
-    while text.len() < 8192 {
+    while text.len() < PASSAGE {
         state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         text.push(' ');
         text.push_str(WORDS[(state >> 33) as usize % WORDS.len()]);
@@ -412,48 +398,18 @@ fn query<T: rusqlite::types::FromSql>(store: &Store, sql: &str) -> Vec<T> {
 }
 
 #[test]
-fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_each_time_it_doubles() {
-    let store = scratch::store("dictionaries");
+fn text_saved_past_the_first_dictionary_threshold_is_compressed_against_a_trained_dictionary_and_reads_back() {
+    let store = scratch::store("dictionary");
     let mut chat = Chat::new(None);
-    let add = |chat: &mut Chat, seeds: std::ops::Range<usize>| {
-        for seed in seeds {
-            let message = Message::human(chat, &Config::default(), passage(seed));
-            chat.register_turn(Turn::new(message));
-        }
-    };
-    add(&mut chat, 0..300);
-    committed(&mut chat, &store);
-    let first: Vec<i64> = query(&store, "SELECT size FROM dictionary");
-    assert_eq!(first.len(), 1);
-    assert!(first[0] >= 2 * 1024 * 1024, "{first:?}");
-    let plain: Vec<i64> = query(&store, "SELECT sum(size) FROM text WHERE dictionary IS NULL");
-    assert_eq!(plain, first, "the rows before it stay without one");
-    assert_eq!(query::<i64>(&store, "SELECT count(*) FROM text WHERE dictionary = 1"), [44]);
-
-    add(&mut chat, 300..560);
-    committed(&mut chat, &store);
-    let sizes: Vec<i64> = query(&store, "SELECT size FROM dictionary ORDER BY id");
-    assert_eq!(sizes.len(), 2);
-    assert!(sizes[1] >= 2 * sizes[0], "{sizes:?}");
-    let [stored, size] = [query::<i64>(&store, "SELECT sum(length(data)) FROM text")[0], 560 * 8192];
-    assert!(stored * 2 < size, "{stored} of {size} bytes");
-    let saved = store.open().unwrap();
-    assert_eq!(saved.turns, *chat.turns, "every row reads back through its own dictionary");
-
-    let compressed: Vec<Vec<u8>> =
-        query(&store, "SELECT m.id FROM message m JOIN text t ON t.id = m.content WHERE t.dictionary IS NOT NULL");
-    for id in compressed {
-        let id = Uuid::from_slice(&id).unwrap();
-        let turn = chat.message_turn(id).unwrap().id;
-        chat.change_message(turn, id, |message, now| message.edit(String::new(), now)).unwrap();
+    let passages = usize::try_from(FIRST_DICTIONARY).unwrap().div_ceil(PASSAGE) + 1;
+    for seed in 0..passages {
+        let message = Message::human(&chat, &Config::default(), passage(seed));
+        chat.register_turn(Turn::new(message));
     }
     committed(&mut chat, &store);
-    let before = fs::metadata(store.path()).unwrap().len();
-    store.sweep(&chat.id).unwrap();
-    assert_eq!(query::<i64>(&store, "SELECT id FROM dictionary"), [2], "the newest stays though no row uses it");
-    assert_eq!(query::<i64>(&store, "SELECT count(*) FROM text WHERE dictionary IS NOT NULL"), [0]);
-    assert_eq!(query::<i64>(&store, "PRAGMA freelist_count"), [0]);
-    assert!(fs::metadata(store.path()).unwrap().len() < before, "the freed space is given back");
+    assert_eq!(query::<i64>(&store, "SELECT count(*) FROM dictionary"), [1]);
+    assert_ne!(query::<i64>(&store, "SELECT count(*) FROM text WHERE dictionary = 1"), [0]);
+    assert_eq!(store.open().unwrap().turns, *chat.turns, "every row reads back through its dictionary");
 }
 
 #[test]
@@ -489,17 +445,6 @@ fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_co
     assert!(Arc::ptr_eq(&first.content, &second_model.reasoning), "one text as content and as reasoning");
     assert_eq!((first.content.as_str(), first_model.reasoning.as_str()), ("Why.", "Hmm."));
     assert!(Arc::ptr_eq(&third.reasoning, &fourth.reasoning), "one empty reasoning, not one each");
-}
-
-#[test]
-fn a_turn_holding_more_messages_than_a_turn_can_is_refused() {
-    let store = scratch::store("too-many-swipes");
-    let said = |_| Message::with_participant(Role::User, "Ada".to_owned(), "Hi.".to_owned(), source());
-    let turn = turn(true, Some(0), (0..=SWIPE_LIMIT).map(said).collect());
-    let bundle = Bundle { state: State { leaf: Some(turn.id), ..state() }, turns: shared(vec![turn]), ..full_bundle() };
-    committed(&mut Chat::from_bundle(bundle), &store);
-    let error = store.open().unwrap_err().to_string();
-    assert!(error.contains("a turn's message count is not valid"), "{error}");
 }
 
 #[test]

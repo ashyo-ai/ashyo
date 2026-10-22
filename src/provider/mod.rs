@@ -481,7 +481,7 @@ mod tests {
     use super::*;
     use crate::context::RequestType;
     use crate::support::staging::{
-        LLAMA, add_user_turn, live_chat, openrouter_chat, populate, staged, test_model_chat,
+        LLAMA, add_user_turn, live_chat, llama_vocabulary, openrouter_chat, populate, staged, test_model_chat,
     };
     use crate::support::transcript::{SYSTEM_PROMPT, populate_standard_transcript};
 
@@ -520,7 +520,7 @@ mod tests {
         populate(&runtime, &id, populate_standard_transcript);
         let connection = runtime.connection(&id).unwrap();
         let snapshot = freeze(&connection, &live_chat(&runtime, &id));
-        let count = Vocabulary::built_in("llama3").count(&render_proxy_prompt(&snapshot)).unwrap();
+        let count = llama_vocabulary().count(&render_proxy_prompt(&snapshot)).unwrap();
         let counted = Some((i64::try_from(count).unwrap(), Method::Tokenizer));
         assert_eq!(count_chat_prompt(&connection, &snapshot, &[]), counted);
         let inputs = Inputs { model: Some("anthropic/claude-sonnet-5".to_owned()), ..snapshot.inputs.clone() };

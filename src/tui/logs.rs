@@ -32,7 +32,7 @@ const CHUNK: u64 = 1 << 16;
 
 pub const OFF: &str = "Logging is off; set ASHYO_LOG to turn it on.";
 
-pub const CUT: &str = "Showing the last 10,000 lines of ashyo.log.";
+const CUT: &str = "Showing the last 10,000 lines of ashyo.log.";
 
 pub const SESSION_KEYS: &str = "↑↓: target, ←→: level shown, f: this target only, space: hide targets set to off, \
                                 h: hide the target list, pgup/pgdn: scroll back";
@@ -46,7 +46,7 @@ enum Tab {
 
 const TABS: [(Tab, &str); 2] = [(Tab::Session, "This session"), (Tab::File, "Log file")];
 
-fn tail(path: &Path, limit: usize) -> io::Result<(String, bool)> {
+pub(super) fn tail(path: &Path, limit: usize) -> io::Result<(String, bool)> {
     let mut file = File::open(path)?;
     let size = file.seek(SeekFrom::End(0))?;
     let mut chunks = Vec::new();

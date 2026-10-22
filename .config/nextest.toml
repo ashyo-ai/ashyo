@@ -7,14 +7,7 @@
 # A hung test is killed after three periods instead of stalling the run.
 slow-timeout = { period = "10s", terminate-after = 3 }
 
-# The six tests that take a second or more alone start first, so none of them ends the run alone.
+# The one test that takes a second or more alone starts first, so it never ends the run alone.
 [[profile.default.overrides]]
 priority = 100
-filter = '''
-    test(=tokenizer::a_shipped_vocabulary_encodes_its_golden::gemma3) |
-    test(=provider::codex_counts_its_slugs_by_the_shared_fragments_vocabulary) |
-    test(=provider::codex_sends_its_golden_and_no_instructions_without_a_system_prompt) |
-    test(=tokenizer::a_shipped_vocabulary_encodes_its_golden::llama4) |
-    test(=tokenizer::a_shipped_vocabulary_encodes_its_golden::gemma1) |
-    test(=tokenizer::a_shipped_vocabulary_encodes_its_golden::gpt_oss)
-'''
+filter = 'test(=provider::codex_counts_its_slugs_by_the_shared_fragments_vocabulary)'

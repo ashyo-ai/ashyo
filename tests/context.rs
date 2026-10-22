@@ -15,9 +15,8 @@ use ashyo::context::{
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Placement, Role};
 use ashyo::provider::koboldcpp;
-use ashyo::provider::openrouter::{self, ModelSlugs};
+use ashyo::provider::openrouter;
 use ashyo::settings_patch;
-use ashyo::tokenizer::{Vocabulary, find_canonical_vocabulary};
 use serde_json::{Value, json};
 
 use crate::chats;
@@ -29,7 +28,7 @@ use crate::transcript;
 use chats::{chat, config, openrouter_chat, stage_context, stage_instruct};
 use estimate::{DenseCounts, NoCounts, candidates, estimate_every_item, estimated, estimator, full_snapshot, placed};
 use json::map;
-use staging::{LLAMA, rain_trigger, roll_rain};
+use staging::{LLAMA, llama_vocabulary, rain_trigger, roll_rain};
 use transcript::{
     SYSTEM_PROMPT, add_model_turn, add_system_turn, add_user_turn, populate_greeting_first_transcript,
     populate_long_transcript, populate_standard_transcript, tail_turn_id,
@@ -446,8 +445,7 @@ fn the_provider_count_is_the_first_rung() {
 }
 
 fn llama_count(text: &str) -> i64 {
-    let model = openrouter::canonicalize_model_name(LLAMA, &ModelSlugs::default()).unwrap();
-    Vocabulary::built_in(find_canonical_vocabulary(model).unwrap()).count(text).unwrap() as i64
+    llama_vocabulary().count(text).unwrap() as i64
 }
 
 #[test]

@@ -28,9 +28,9 @@ use crate::transcript;
 use http::{Answer, Gate, Routes, events, received};
 use json::map;
 use staging::{
-    LLAMA, STUB_ACCOUNT, STUB_KEY, add_model_turn, add_turn, add_user_turn, brief_koboldcpp_chat, compatible_chat,
-    fixture, koboldcpp_chat, live_chat, logged_in_codex_chat, open_chat, populate, rain_trigger, roll_rain,
-    set_connection, stage_book, stage_context, stage_instruct, stage_rain_book, stage_rows, stage_stub_account, staged,
+    STUB_ACCOUNT, STUB_KEY, add_model_turn, add_turn, add_user_turn, brief_koboldcpp_chat, compatible_chat, fixture,
+    koboldcpp_chat, live_chat, logged_in_codex_chat, open_chat, populate, rain_trigger, roll_rain, set_connection,
+    stage_book, stage_context, stage_instruct, stage_rain_book, stage_rows, stage_stub_account, staged,
     test_model_chat, wait_for, wait_refreshed,
 };
 use transcript::populate_standard_transcript;
@@ -1112,7 +1112,7 @@ fn an_overflow_is_retried_once_and_recorded_and_a_retried_continue_still_grows_i
             json!({"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 3}}),
         ]),
     });
-    let connection = json!({"protocol": "text_completions", "model": LLAMA, "context_size": 8192});
+    let connection = json!({"protocol": "text_completions", "model": "local-model", "context_size": 8192});
     let id = compatible_chat(&runtime, connection);
     add_user_turn(&runtime, &id, "Hello there.");
     add_turn(&runtime, &id, |chat| {

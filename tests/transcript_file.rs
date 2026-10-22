@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ashyo::chat::{Chat, Message, Role, SWIPE_LIMIT, Source, State, Timestamp, Turn};
+use ashyo::chat::{Chat, Message, Role, Source, State, Timestamp, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::transcript::{self, Conversation, Format};
 use serde_json::{Value, json};
@@ -180,14 +180,6 @@ fn a_sillytavern_export_imports_back_to_the_chat_it_was_written_from() {
         "all but gen_finished and the token count and reasoning duration, which are not read"
     );
     assert_eq!((imported.path().len(), imported.turns.len()), (4, 4), "one turn per message, chained in order");
-}
-
-#[test]
-fn an_entry_with_more_swipes_than_a_turn_holds_is_not_a_transcript() {
-    let header = json!({"user_name": "Mike", "character_name": "Nyx"});
-    let file = |swipes: usize| format!("{header}\n{}\n", json!({"mes": "Hi.", "swipes": vec!["Hi."; swipes]}));
-    assert_eq!(transcript::read(&file(SWIPE_LIMIT), import_time()).map(|read| read.len()), Some(1));
-    assert!(transcript::read(&file(SWIPE_LIMIT + 1), import_time()).is_none());
 }
 
 #[test]

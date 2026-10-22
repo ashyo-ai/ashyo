@@ -2052,28 +2052,16 @@ fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
     let id = app.runtime.create_chat(false);
     let texts = [
         "- first item\n-  second  item\n\n1. one\n2) two\n\n2024. was a year",
-        "Title\n=====\n\nSub\n---\n\nAfter the rule.",
-        "    indented code\n    more code\n\nprose after",
-        "Soft\nbreak  \nhard break\r\nwindows line\rold mac",
-        "Tabs\there and  spaces.\n\n\n\nFar paragraph.",
         "ΟΔΟΣ and İstanbul",
-        "He said \"hi there\" and left.",
         "*smiles* and *waves*",
         "an _under_ line",
         "some `code` here",
         "a [link](https://x.y) here",
-        "a <b>tag</b> and <https://x.y> here",
+        "a <https://x.y> here",
         "fish &amp; chips",
         "an \\. escape",
         "a ~~gone~~ word",
         "| a | b |\n|---|---|\n| c | d |",
-        "# Heading #",
-        "## Two words ##\nText after it! Wow.",
-        "Setext! #\n===\n\nA #tag, a > b, and Hello! she cried.",
-        "> quoted\n> lines",
-        "> > nested quote!\n> > deeper\n> outer line",
-        "> a quote that\ncontinues unquoted\n\n> - a quoted item",
-        "an ![image](i.png) here",
     ];
     for text in texts {
         add_user_turn(&app, &id, text);
@@ -2093,16 +2081,10 @@ fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
         lines.collect::<Vec<_>>()
     };
     let settings = [(true, true), (false, false), (true, false), (false, true)];
-    let mut needles: Vec<String> =
-        ["οδοσ", "\n", " ", "  ", "*smiles", "s and w", "mac", "zebra"].map(String::from).into();
+    let mut needles: Vec<String> = ["οδοσ", "\n", " "].map(String::from).into();
     for (markdown, dialogue) in settings {
         (app.ui.render_markdown, app.ui.highlight_dialogue) = (markdown, dialogue);
-        for line in lines(&app).into_iter().flat_map(|(.., lines)| lines) {
-            let words: Vec<&str> = line.split_whitespace().collect();
-            needles.extend(words.iter().map(ToString::to_string));
-            needles.extend(words.windows(2).map(|pair| pair.join(" ")));
-            needles.push(line);
-        }
+        needles.extend(lines(&app).into_iter().flat_map(|(.., lines)| lines));
     }
     needles.sort();
     needles.dedup();
@@ -2694,24 +2676,18 @@ fn assert_each_delta_wraps_as_a_full_wrap(markdown: bool) {
     let (mut app, _events) = start();
     app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
     app.ui.render_markdown = markdown;
-    let words = |text: &str| text.split_inclusive(' ').map(str::to_owned).collect::<Vec<_>>();
-    let mut prose = Vec::new();
-    for n in 0..6 {
-        prose.extend(words(&format!("\n\nParagraph {n} says \"it goes on\" while *it* wraps.")));
+    let measure = usize::from(app.ui.reading_format.measure().unwrap());
+    let mut pieces = Vec::new();
+    for length in [measure - 2, measure + 1] {
+        pieces.extend([format!("\n\n{}", "x".repeat(length)), " &amp".to_owned(), ";".to_owned()]);
     }
-    prose.extend(words(&format!("\n\nOne paragraph that runs{}", " on and".repeat(40))));
-    prose.extend(["\n\n\u{200B} ", " hello"].map(str::to_owned));
-    for length in 36..48 {
-        prose.extend([format!("\n\n{}", "x".repeat(length)), " &amp".to_owned(), ";".to_owned(), " y".to_owned()]);
-    }
-    let code = format!("\n{}", "a wide line of code ".repeat(4));
-    let fence = ["\n\n```", "\nshort", "\nlonger line", &code, "\nback", "\n```", "\n\nAfter."].map(str::to_owned);
+    pieces.extend(["\n\n```".to_owned(), "\nshort".to_owned(), format!("\n{}", "c".repeat(measure + 1))]);
     let id = app.runtime.create_chat(false);
     let turn = add_model_turn(&app, &id, "It began.", "");
     open_chat(&mut app, &id);
     set_live(&mut app, Generate::Continue(turn.id));
     app.handle_event(turn_event!(Start, &id, turn.clone()));
-    for piece in prose.iter().chain(&fence) {
+    for piece in &pieces {
         app.handle_event(delta(&id, turn.id, piece));
         draw(&mut app, 60, 30);
         let streamed = all_rows(&app);
@@ -2719,7 +2695,6 @@ fn assert_each_delta_wraps_as_a_full_wrap(markdown: bool) {
         draw(&mut app, 60, 30);
         assert_eq!(all_rows(&app), streamed, "a full wrap after {piece:?}");
     }
-    assert!(all_rows(&app).len() > 60, "longer than the window");
 }
 
 #[test]

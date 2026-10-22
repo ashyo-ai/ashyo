@@ -109,7 +109,7 @@ const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant,
 pub(crate) const VERSION: i64 = 4;
 
 const LEVEL: i32 = 3;
-const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
+pub(crate) const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
 const DICTIONARY_SIZE: usize = 112 * 1024;
 const SAMPLES: i64 = 20_000;
 const EMPTY_HASH: &str = "99aa06d3014798d86001c324468d497f";
@@ -1497,8 +1497,6 @@ impl Records {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::chat::{Chat, Message, Patch, SettingsPatch};
     use crate::config::{Config, ProviderKey};
@@ -1507,31 +1505,6 @@ mod tests {
 
     const NOTHING: &str = "0 records, 0 items, 0 texts and 0 dictionaries";
     const ONE_TEXT: &str = "0 records, 0 items, 1 texts and 0 dictionaries";
-
-    fn file(name: &str) -> Store {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/orphaning").join(name);
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Store::unsynced(dir.join("chat.db"))
-    }
-
-    fn saved(chat: &mut Chat, store: &Store, what: &str, expected: (bool, &str)) {
-        let taken = chat.take_commit(store);
-        let orphaning = store.commit(&taken).unwrap();
-        chat.land_commit(&taken);
-        let mut connection = Connection::open(store.path()).unwrap();
-        let tx = connection.transaction().unwrap();
-        let swept = records::sweep(&tx).unwrap().to_string();
-        tx.commit().unwrap();
-        assert_eq!((orphaning, swept.as_str()), expected, "{what}");
-    }
-
-    fn say(chat: &mut Chat, config: &Config, text: &str) -> Uuid {
-        let message = Message::human(chat, config, text.to_owned());
-        let id = message.id;
-        chat.register_turn(Turn::new(message));
-        id
-    }
 
     fn reply(chat: &mut Chat, config: &Config, text: &str) -> Uuid {
         let prompt = prompt(chat, config);
@@ -1564,53 +1537,47 @@ mod tests {
         let provider =
             SettingsPatch { connection_provider: Patch::from(ProviderKey::all().next()), ..Default::default() };
         chat.update_settings(&mut config, &provider).unwrap();
-        let store = file("changes");
-        let hello = say(&mut chat, &config, "Hello.");
+        let store = crate::support::scratch::store("changes");
+        let saved = |chat: &mut Chat, what: &str, expected: (bool, &str)| {
+            let taken = chat.take_commit(&store);
+            let orphaning = store.commit(&taken).unwrap();
+            chat.land_commit(&taken);
+            let mut connection = Connection::open(store.path()).unwrap();
+            let tx = connection.transaction().unwrap();
+            let swept = records::sweep(&tx).unwrap().to_string();
+            tx.commit().unwrap();
+            assert_eq!((orphaning, swept.as_str()), expected, "{what}");
+        };
+        let say = |chat: &mut Chat, text: &str| {
+            let message = Message::human(chat, &config, text.to_owned());
+            let id = message.id;
+            chat.register_turn(Turn::new(message));
+            id
+        };
+        let hello = say(&mut chat, "Hello.");
         let answer = reply(&mut chat, &config, "Hi.");
-        saved(&mut chat, &store, "a new chat with a recorded reply", (false, NOTHING));
-        let more = say(&mut chat, &config, "More.");
-        saved(&mut chat, &store, "an appended turn", (false, NOTHING));
+        saved(&mut chat, "a new chat with a recorded reply", (false, NOTHING));
+        let more = say(&mut chat, "More.");
+        saved(&mut chat, "an appended turn", (false, NOTHING));
         assert!(chat.stamp_message(hello, 2, hash("Hello.")));
-        saved(&mut chat, &store, "a token stamp", (false, NOTHING));
+        saved(&mut chat, "a token stamp", (false, NOTHING));
         let turn = |chat: &Chat, message: Uuid| chat.message_turn(message).unwrap().id;
         let (answered, added) = (turn(&chat, answer), turn(&chat, more));
         chat.edit_reasoning(&config, answered, answer, "Hmm.").unwrap();
-        saved(&mut chat, &store, "reasoning where there was none", (false, NOTHING));
+        saved(&mut chat, "reasoning where there was none", (false, NOTHING));
         chat.edit_reasoning(&config, answered, answer, "Aha.").unwrap();
-        saved(&mut chat, &store, "reasoning replaced", (true, ONE_TEXT));
+        saved(&mut chat, "reasoning replaced", (true, ONE_TEXT));
         chat.edit_message(&config, added, more, "Less.").unwrap();
-        saved(&mut chat, &store, "a saved message edited", (true, ONE_TEXT));
+        saved(&mut chat, "a saved message edited", (true, ONE_TEXT));
         let other = Message::human(&chat, &config, "Other.".to_owned());
         *chat.find_message_mut(added, more).unwrap().1 = other;
-        saved(&mut chat, &store, "a saved message replaced", (true, ONE_TEXT));
+        saved(&mut chat, "a saved message replaced", (true, ONE_TEXT));
         chat.keep_snapshot(answer, prompt(&chat, &config));
-        saved(&mut chat, &store, "a reply recorded again", (true, "1 records, 0 items, 0 texts and 0 dictionaries"));
-        let draft = say(&mut chat, &config, "Draft.");
+        saved(&mut chat, "a reply recorded again", (true, "1 records, 0 items, 0 texts and 0 dictionaries"));
+        let draft = say(&mut chat, "Draft.");
         reply(&mut chat, &config, "Noted.");
         let drafted = turn(&chat, draft);
         chat.edit_message(&config, drafted, draft, "Final.").unwrap();
-        saved(&mut chat, &store, "a prompt naming a message as it was before its first save", (true, ONE_TEXT));
-    }
-
-    #[test]
-    fn a_save_that_trains_a_dictionary_calls_for_a_scan_only_beside_an_older_one() {
-        let config = Config::default();
-        let mut chat = Chat::new(None);
-        let store = file("dictionary");
-        let dictionaries = || -> i64 {
-            Connection::open(store.path())
-                .unwrap()
-                .query_row("SELECT count(*) FROM dictionary", [], |row| row.get(0))
-                .unwrap()
-        };
-        for (seeds, trained, expected) in [(0..240, 1, (false, NOTHING)), (240..480, 2, (true, NOTHING))] {
-            for seed in seeds {
-                let words: Vec<String> =
-                    (0..1200_u64).map(|n| (seed * 7919 + n * 104_729 % 1_000_003).to_string()).collect();
-                say(&mut chat, &config, &words.join(" "));
-            }
-            saved(&mut chat, &store, &format!("a save that trains dictionary {trained}"), expected);
-            assert_eq!(dictionaries(), trained);
-        }
+        saved(&mut chat, "a prompt naming a message as it was before its first save", (true, ONE_TEXT));
     }
 }

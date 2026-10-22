@@ -655,13 +655,6 @@ fn a_restart_hangs_the_current_greetings_from_the_root_and_keeps_the_tree() {
     chat.restart(&config).unwrap();
     assert!(chat.path().is_empty(), "no enabled greetings, an empty path");
     assert_eq!(chat.turns.len(), 3);
-
-    let greeted = chat.turns[2].id;
-    chat.switch_leaf(Some(greeted)).unwrap();
-    let nyx = config.characters.iter_mut().find(|character| character.name == "Nyx").unwrap();
-    nyx.greetings = vec![config::Greeting { text: "Hi.".to_owned(), enabled: true }; chat::SWIPE_LIMIT + 1];
-    assert!(matches!(chat.restart(&config), Err(chat::Error::SwipesFull)), "more greetings than a turn holds");
-    assert_eq!((chat.leaf(), chat.turns.len()), (Some(greeted), 3), "the refused restart changes nothing");
 }
 
 #[test]

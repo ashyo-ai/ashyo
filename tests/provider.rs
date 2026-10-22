@@ -30,8 +30,8 @@ use json::map;
 use scratch::{files, runtime};
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, codex_chat, compatible_chat, fixture,
-    golden, koboldcpp_chat, live_chat, llamacpp_chat, open_chat, openrouter_chat, populate, set_connection, stage,
-    stage_account, stage_stub_account, staged, test_model_chat,
+    golden, koboldcpp_chat, live_chat, llama_vocabulary, llamacpp_chat, open_chat, openrouter_chat, populate,
+    set_connection, stage, stage_account, stage_stub_account, staged, test_model_chat,
 };
 use transcript::{SYSTEM_PROMPT, populate_standard_transcript};
 use uuid::Uuid;
@@ -463,11 +463,11 @@ fn counting_backends_count_each_item_stamp_the_messages_again_when_stale_and_add
 #[test]
 fn the_model_list_resolves_aliases() {
     let mut slugs = ModelSlugs::default();
-    let model = "mistralai/mistral-large";
+    let model = "meta-llama/llama-chat";
     assert_eq!(vocabulary(model, &slugs), None);
     decode_model_list(&fixture("openrouter/models-alias.json"), &mut slugs);
-    assert_eq!(canonicalize_model_name(model, &slugs), Some("mistral-large-2411"));
-    assert_eq!(vocabulary(model, &slugs), Some("mistral"));
+    assert_eq!(canonicalize_model_name(model, &slugs), Some("llama-2"));
+    assert_eq!(vocabulary(model, &slugs), Some("llama1"));
 }
 
 #[test]
@@ -487,13 +487,13 @@ fn listing_openrouter_models_records_their_slugs_for_counting() {
     routes.route("openrouter.ai", move |_, _| (200, models.clone()));
     let runtime = routed("counts-openrouter-slugs", &routes);
     stage_stub_account(&runtime);
-    let connection = json!({"model": "mistralai/mistral-large", "account": STUB_ACCOUNT});
+    let connection = json!({"model": "meta-llama/llama-chat", "account": STUB_ACCOUNT});
     let id = test_model_chat(&runtime, Some("Be brief."), connection);
     let (chat, adapter) = (live_chat(&runtime, &id), runtime.connection(&id).unwrap());
     let before = adapter.freeze_prompt_snapshot(&chat, RequestType::Completion, None, None, None);
     assert_eq!(before.unwrap().measured_count, None);
     let models = adapter.list_models().unwrap();
-    assert_eq!(models[0].name, "Mistral Large");
+    assert_eq!(models[0].name, "Llama Chat");
     let after = adapter.freeze_prompt_snapshot(&chat, RequestType::Completion, None, None, None);
     assert_eq!(after.unwrap().measured_count.unwrap().method, Method::Tokenizer);
 }
@@ -733,10 +733,10 @@ fn each_provider_holds_its_own_kind_of_credential() {
 #[test]
 fn codex_sends_its_golden_and_no_instructions_without_a_system_prompt() {
     let runtime = staged("golden-codex-baseline");
-    let id = codex_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
+    let id = codex_chat(&runtime, Some(SYSTEM_PROMPT), json!({"model": "codex-mini"}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("27_codex_responses_baseline_send"));
-    let id = codex_chat(&runtime, None, json!({}));
+    let id = codex_chat(&runtime, None, json!({"model": "codex-mini"}));
     add_user_turn(&runtime, &id, "Hello there.");
     let body = decode(&encode(&runtime, &id));
     assert_eq!(body.get("instructions"), None, "no system message, no instructions");
@@ -909,7 +909,7 @@ fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and
     message.content = Arc::new("Hello there, traveler.".into());
     message.reply_mut().reasoning = Arc::new("A greeting.".into());
     message.reply_mut().completion_tokens = 3;
-    let llama = Vocabulary::built_in("llama3");
+    let llama = llama_vocabulary();
     let count = |text: &str| u32::try_from(llama.count(text).unwrap()).unwrap();
     let streamed =
         |backend_count, streamed_reasoning| Snapshot { backend_count, streamed_reasoning, ..freeze(&runtime, &id) };

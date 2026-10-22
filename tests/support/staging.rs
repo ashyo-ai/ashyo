@@ -9,9 +9,11 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{Chat, Message, Patch};
 use ashyo::config::{Kind, ProviderKey};
 use ashyo::context::{LoreRolls, Snapshot};
+use ashyo::provider::openrouter::ModelSlugs;
 use ashyo::provider::{codex, koboldcpp, llamacpp, openai_compatible, openrouter};
 use ashyo::runtime::{Runtime, StreamEvent};
 use ashyo::settings_patch;
+use ashyo::tokenizer::{Vocabulary, find_canonical_vocabulary};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -20,7 +22,12 @@ use super::json::map;
 use super::scratch;
 use super::transcript;
 
-pub const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
+pub const LLAMA: &str = "meta-llama/llama-2-13b-chat";
+
+pub fn llama_vocabulary() -> &'static Vocabulary {
+    let model = openrouter::canonicalize_model_name(LLAMA, &ModelSlugs::default()).unwrap();
+    Vocabulary::built_in(find_canonical_vocabulary(model).unwrap())
+}
 
 pub const STUB_ACCOUNT: &str = "Stub";
 

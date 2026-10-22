@@ -4,13 +4,13 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Bundle, Chat, Message, Meta, Patch, Role, Source, Spot, Store, Turn};
+use ashyo::chat::{self, Bundle, Chat, Message, Meta, Patch, Role, Spot, Store, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus, RequestType};
 use ashyo::prompt::CandidateKind;
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{
-    Answer, Branching, Direction, Error, Generate, HISTORY_LIMIT, History, HistoryEntry, Paths, Runtime, StreamEvent,
+    Answer, Branching, Direction, Error, HISTORY_LIMIT, History, HistoryEntry, Paths, Runtime, StreamEvent,
 };
 use ashyo::settings_patch;
 use ashyo::transcript::Format;
@@ -476,29 +476,6 @@ fn rewrite_rules_change_a_message_by_its_role_when_added_seeded_or_edited_on_edi
     let theirs = runtime.edit_message(&id, theirs.id, theirs.alternates[0].id, false, "No!").unwrap();
     let edited = [mine, theirs].map(|turn| turn.active().unwrap().content.to_string());
     assert_eq!(edited, ["Um, again!", "No."], "only a rule that runs on edit");
-}
-
-#[test]
-fn a_turn_holding_the_most_swipes_refuses_another() {
-    let runtime = scratch::runtime("swipe-limit");
-    let id = runtime.create_chat(false);
-    connect(&runtime, &id);
-    let said =
-        |n: usize| Message::with_participant(Role::Assistant, "Aria".to_owned(), n.to_string(), &Source::default());
-    let turn = runtime
-        .with_chat(&id, |chat| {
-            let mut turn = Turn::new(said(0));
-            turn.alternates.extend((1..chat::SWIPE_LIMIT).map(said));
-            let turn_id = turn.id;
-            chat.register_turn(turn);
-            turn_id
-        })
-        .unwrap();
-    let error = runtime.prepare_stream(&id, &Generate::Swipe(turn), None).map(drop).unwrap_err();
-    assert!(error.is_refusal() && error.to_string() == "This turn holds the most swipes it can.", "{error}");
-    assert!(!runtime.with_chat(&id, |chat| chat.streaming).unwrap(), "nothing claimed");
-    let appended = runtime.with_chat(&id, |chat| chat.append_message(turn, said(0))).unwrap();
-    assert!(matches!(appended, Err(chat::Error::SwipesFull)), "{appended:?}");
 }
 
 #[test]

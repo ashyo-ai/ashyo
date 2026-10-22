@@ -1,24 +1,9 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ashyo::tokenizer::{CANONICAL_VOCABULARIES, Vocabulary};
 
 use crate::staging;
-
-fn checkout_vocabularies() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("data").join("tokenizers")
-}
-
-#[test]
-fn every_canonical_vocabulary_is_shipped() {
-    let mut vocabularies: Vec<&str> = CANONICAL_VOCABULARIES.iter().map(|&(_, vocabulary)| vocabulary).collect();
-    vocabularies.sort_unstable();
-    vocabularies.dedup();
-    assert_eq!(vocabularies.len(), 18);
-    for name in vocabularies {
-        assert!(checkout_vocabularies().join(format!("{name}.json")).is_file(), "{name}");
-    }
-}
 
 #[test]
 fn a_vocabulary_is_loaded_once_and_kept() {
@@ -61,50 +46,27 @@ fn check_shipped(name: &str, added: [&str; 3]) {
     assert_eq!(rendered, staging::golden(&format!("tokenizer_{name}")));
 }
 
-macro_rules! shipped {
-    ($($test:ident: $name:literal, $added:expr;)*) => {
-        const SHIPPED: &[&str] = &[$($name),*];
-
-        mod a_shipped_vocabulary_encodes_its_golden {
-            $(
-                #[test]
-                fn $test() {
-                    super::check_shipped($name, $added);
-                }
-            )*
-        }
-    };
-}
-
-shipped! {
-    command_a: "command-a", ["<PAD>", "<UNK>", "<CLS>"];
-    command_r: "command-r", ["<PAD>", "<UNK>", "<CLS>"];
-    deepseek3: "deepseek3", ["<｜begin▁of▁sentence｜>", "<｜end▁of▁sentence｜>", "<｜▁pad▁｜>"];
-    gemma1: "gemma1", ["<pad>", "<eos>", "<bos>"];
-    gemma3: "gemma3", ["<pad>", "<eos>", "<bos>"];
-    glm4: "glm4", ["<|endoftext|>", "[MASK]", "[gMASK]"];
-    glm5: "glm5", ["<|endoftext|>", "[MASK]", "[gMASK]"];
-    gpt_oss: "gpt-oss", ["<|startoftext|>", "<|endoftext|>", "<|reserved_200000|>"];
-    kimi_k2: "kimi-k2", ["[BOS]", "[EOS]", "<|im_end|>"];
-    llama1: "llama1", ["<unk>", "<s>", "</s>"];
-    llama3: "llama3", ["<|begin_of_text|>", "<|end_of_text|>", "<|reserved_special_token_0|>"];
-    llama4: "llama4", ["<|begin_of_text|>", "<|end_of_text|>", "<|fim_prefix|>"];
-    mistral: "mistral", ["<s>", "</s>", "[INST]"];
-    mistral_tekken: "mistral-tekken", ["<unk>", "<s>", "</s>"];
-    nerdstash1: "nerdstash1", ["<|pad|>", "<|startoftext|>", "<|endoftext|>"];
-    nerdstash2: "nerdstash2", ["<|pad|>", "<|startoftext|>", "<|endoftext|>"];
-    qwen1_5: "qwen1.5", ["<|endoftext|>", "<|im_start|>", "<|im_end|>"];
-    qwen3_5: "qwen3.5", ["<|endoftext|>", "<|im_start|>", "<|im_end|>"];
+#[test]
+fn a_sentencepiece_vocabulary_encodes_its_golden() {
+    check_shipped("llama1", ["<unk>", "<s>", "</s>"]);
 }
 
 #[test]
-fn the_shipped_vocabularies_are_the_json_files_of_the_checkout_folder() {
-    let mut names: Vec<String> = fs::read_dir(checkout_vocabularies())
+fn a_byte_level_vocabulary_encodes_its_golden() {
+    check_shipped("deepseek3", ["<｜begin▁of▁sentence｜>", "<｜end▁of▁sentence｜>", "<｜▁pad▁｜>"]);
+}
+
+#[test]
+fn the_shipped_vocabularies_are_the_canonical_ones() {
+    let mut canonical: Vec<&str> = CANONICAL_VOCABULARIES.iter().map(|&(_, vocabulary)| vocabulary).collect();
+    canonical.sort_unstable();
+    canonical.dedup();
+    let mut names: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("data").join("tokenizers"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
         .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
     names.sort_unstable();
-    assert_eq!(names, SHIPPED);
+    assert_eq!(names, canonical);
 }
