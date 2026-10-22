@@ -24,35 +24,9 @@ fn the_version_prints_the_version_line_the_build_stamped() {
 }
 
 #[test]
-fn the_help_lists_the_flags_the_resolved_paths_and_the_logging_variables() {
-    let root = scratch::dir("help");
-    let help = format!(
-        "Usage: ashyo [--help | --version]
-
-Options:
-  --help     Print this help and exit.
-  --version  Print the version and exit.
-
-Files:
-  Config file     {}
-  Data directory  {}/
-
-Environment:
-  ASHYO_LOG         The log level: off, error, warn, info, debug or trace. Default: info.
-  ASHYO_LOG_OUTPUT  Where the log goes: a comma-separated list of file, stdout and stderr.
-                    Default: file, which is ashyo.log in the data directory.
-",
-        root.join("config/ashyo/ashyo.json").display(),
-        root.join("data/ashyo").display()
-    );
-    assert_eq!(ashyo(&root, &["--help"]), (Some(0), help, String::new()));
-}
-
-#[test]
-fn the_first_unknown_argument_is_refused_or_else_the_first_flag_acts() {
+fn the_first_unknown_argument_is_refused_and_help_is_unknown() {
     let root = scratch::dir("arguments");
-    let refused = (Some(2), String::new(), "ashyo: unknown option -h; try --help\n".to_owned());
-    assert_eq!(ashyo(&root, &["--version", "-h", "-V"]), refused);
-    assert_eq!(ashyo(&root, &["--version", "--help"]).1, ashyo(&root, &["--version"]).1);
-    assert!(ashyo(&root, &["--help", "--version"]).1.starts_with("Usage: ashyo"));
+    let refused = |arg: &str| (Some(2), String::new(), format!("ashyo: unknown option {arg}\n"));
+    assert_eq!(ashyo(&root, &["--help"]), refused("--help"));
+    assert_eq!(ashyo(&root, &["--version", "-h", "-V"]), refused("-h"));
 }
