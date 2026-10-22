@@ -851,9 +851,6 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 10, 0);
     let copied = drag_copy(&mut app, (10, 3), (4, 0));
     assert!(!copied.contains(hidden.trim()), "a drag onto the line stops below it: {copied:?}, {hidden:?}");
-    ctrl(&mut app, 'z');
-    assert_eq!(app.search.as_ref().unwrap().text(), "MESSAGE ", "the list filters' undo");
-    ctrl(&mut app, 'r');
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.search.is_none());
     let (blocks, turns) = (&shown_transcript(&app).blocks, &shown_chat(&app).turns);

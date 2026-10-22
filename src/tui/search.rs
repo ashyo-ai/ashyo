@@ -3,9 +3,9 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
-use super::composer::Composer;
+use super::editor::Editor;
 use super::format::{clusters, fitting, width};
-use super::popup::{field_edit, paste_line};
+use super::popup::{ignored_by_line, paste_line};
 use super::theme::{P, fg};
 
 const GLASS: &str = "🔍 ";
@@ -18,7 +18,7 @@ pub fn no_matches(term: &str) -> String {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Search {
-    field: Composer,
+    field: Editor,
     start: usize,
 }
 
@@ -41,20 +41,17 @@ impl Search {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<bool> {
-        let before = self.text().to_owned();
-        if self.field.step_key(&key) {
-            return Some(self.text() != before);
-        }
         let rows = matches!(key.code, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown);
         let typed = matches!(key.code, KeyCode::Char(_)) && (key.modifiers - KeyModifiers::SHIFT).is_empty();
         if rows || !typed && self.is_empty() {
             return None;
         }
+        let before = self.text().to_owned();
         self.edit(key).then(|| self.text() != before)
     }
 
     pub fn edit(&mut self, key: KeyEvent) -> bool {
-        field_edit(&mut self.field, key)
+        !ignored_by_line(&key) && self.field.handle_key(key).is_some()
     }
 
     pub fn listed(&self, visible: usize) -> usize {
@@ -66,7 +63,7 @@ impl Search {
     }
 
     fn window(&self, room: usize) -> (usize, usize) {
-        let (text, cursor) = (self.text(), self.field.editor.cursor());
+        let (text, cursor) = (self.text(), self.field.cursor());
         let starts: Vec<usize> = clusters(text).map(|(cluster, _)| cluster.start).collect();
         let shows = |start: usize| {
             let end = self.end(start, room);
@@ -95,7 +92,7 @@ impl Search {
         let (start, end) = self.window(usize::from(area.width).saturating_sub(width(GLASS)));
         self.start = start;
         let text = fg(P.text);
-        let shown = self.field.editor.row(start..end, true).spans.into_iter();
+        let shown = self.field.row(start..end, true).spans.into_iter();
         let spans = std::iter::once(Span::raw(GLASS))
             .chain((start > 0).then(|| Span::styled(CUT, text)))
             .chain(shown.map(|span| Span { style: text.patch(span.style), ..span }))

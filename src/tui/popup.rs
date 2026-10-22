@@ -69,7 +69,7 @@ impl Popup {
 
     pub fn paste(&mut self, text: &str) {
         if let Some(field) = &mut self.field {
-            paste_line(field, text);
+            field.edit(EditKind::Other, |editor| paste_line(editor, text));
         }
     }
 
@@ -167,8 +167,12 @@ impl Popup {
     }
 }
 
-pub fn paste_line(field: &mut Composer, text: &str) {
-    field.edit(EditKind::Other, |editor| editor.insert_str(&text.replace(['\r', '\n'], " ")));
+pub fn paste_line(editor: &mut Editor, text: &str) {
+    editor.insert_str(&text.replace(['\r', '\n'], " "));
+}
+
+pub fn ignored_by_line(key: &KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Tab | KeyCode::BackTab) || inserted(key) == Some('\n')
 }
 
 pub fn field_key(field: &mut Composer, key: KeyEvent) -> Outcome {
@@ -177,17 +181,12 @@ pub fn field_key(field: &mut Composer, key: KeyEvent) -> Outcome {
         KeyCode::Enter if plain => Outcome::Gave(field.text().to_owned()),
         KeyCode::Esc if plain => Outcome::Back,
         _ => {
-            field_edit(field, key);
+            if !ignored_by_line(&key) && !field.step_key(&key) {
+                field.handle_key(key);
+            }
             Outcome::None
         }
     }
-}
-
-pub fn field_edit(field: &mut Composer, key: KeyEvent) -> bool {
-    if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) || inserted(&key) == Some('\n') {
-        return false;
-    }
-    field.step_key(&key) || field.handle_key(key)
 }
 
 pub fn draw_field(buffer: &mut Buffer, area: Rect, field: &mut Composer, offset: usize) -> (usize, usize) {
