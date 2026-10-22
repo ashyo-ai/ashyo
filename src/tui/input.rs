@@ -8,7 +8,7 @@ use super::board::Board;
 use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
-    CHAT, CLOSE, COMMANDS, DELETE, DISABLE, ENABLE, GOTO, INSPECTOR, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND,
+    CHAT, CLOSE, COMMANDS, DELETE, DISABLE, ENABLE, GOTO, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND,
     SETTINGS, SYSGEN, TEMP, TREE, Unnumbered, lookup, message_number, message_numbers, sent_from,
 };
 use super::completion::{Dock, Source};
@@ -699,7 +699,7 @@ impl App {
                 }
                 DELETE | DISABLE | ENABLE => self.by_number(name, argument),
                 GOTO => self.goto(argument),
-                INSPECTOR => {
+                INSPECT => {
                     if let Some(chat) = self.chat_mut() {
                         chat.inspector = !chat.inspector;
                     }

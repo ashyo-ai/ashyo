@@ -335,8 +335,8 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
     assert_eq!(app.layout.dock, 10);
-    assert_eq!(text_row(&buffer, top), "❯ chat       Open a chat, or start a temporary one");
-    assert_eq!(text_row(&buffer, top + 6), "  inspector  Inspector: off");
+    assert_eq!(text_row(&buffer, top), "❯ chat      Open a chat, or start a temporary one");
+    assert_eq!(text_row(&buffer, top + 6), "  inspect   Inspector: off");
     assert_eq!(
         (buffer[(0, top)].fg, buffer[(10, top)].bg, fg_at(&buffer, 13, top + 1)),
         (P.accent, P.selected_bg, P.muted),
@@ -615,7 +615,7 @@ fn a_quit_names_each_chat_until_it_is_saved() {
 #[test]
 fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let (mut app, _events) = start();
-    for text in "/rename /close /model /delete /disable /enable /goto /inspector /tree /send /sysgen".split(' ') {
+    for text in "/rename /close /model /delete /disable /enable /goto /inspect /tree /send /sysgen".split(' ') {
         command(&mut app, text);
         assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
     }
@@ -668,7 +668,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     draw(&mut app, 80, 24);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
     let offset = shown_transcript(&app).top;
-    command(&mut app, "/inspector");
+    command(&mut app, "/inspect");
     set_live(&mut app, Generate::Send(String::new()));
     open_chat(&mut app, &id);
     assert!(app.live().is_none());
@@ -799,7 +799,7 @@ fn a_refusal_is_logged_as_info_and_a_failure_as_one_error() {
         wait_until(app, |app| app.live().is_none());
     };
     let inspect = |app: &mut App| {
-        command(app, "/inspector");
+        command(app, "/inspect");
         command(app, "Hi");
         settle(app);
     };
@@ -813,7 +813,7 @@ fn a_refusal_is_logged_as_info_and_a_failure_as_one_error() {
     refused(&mut app, "a send", no_provider);
     inspect(&mut app);
     refused(&mut app, "an inspection", no_provider);
-    command(&mut app, "/inspector");
+    command(&mut app, "/inspect");
     command(&mut app, "/model");
     refused(&mut app, "/model", no_provider);
     let local = settings_patch!(connection_preset: Patch::Set("Local".to_owned()));
@@ -833,14 +833,14 @@ fn a_refusal_is_logged_as_info_and_a_failure_as_one_error() {
     app.runtime.update_chat_settings(&id, &size).unwrap();
     send(&mut app);
     failed(&mut app, "a send", "Model detection failed.");
-    command(&mut app, "/inspector");
+    command(&mut app, "/inspect");
     command(&mut app, "Hi");
     let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector opens") };
     let request = inspector.loading.unwrap();
     let source = std::io::Error::other("the disk is gone");
     app.handle_event(StreamEvent::Refused { request, error: Error::Io { path: "inspection".into(), error: source } });
     failed(&mut app, "an inspection", "inspection: the disk is gone");
-    command(&mut app, "/inspector");
+    command(&mut app, "/inspect");
     on_openrouter(&mut app, "test/model-1");
     command(&mut app, "/model");
     failed(&mut app, "/model", "Model listing failed.");

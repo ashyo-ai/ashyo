@@ -152,7 +152,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     connect(&mut app);
     let sized = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]));
     app.runtime.update_chat_settings(&id, &sized).unwrap();
-    command(&mut app, "/inspector");
+    command(&mut app, "/inspect");
     submit(&mut app, "Hi");
     let buffer = draw(&mut app, 120, 40);
     let (_, title, window) = app.box_areas();
@@ -336,7 +336,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     connect(&mut app);
     let sized = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]));
     app.runtime.update_chat_settings(&id, &sized).unwrap();
-    command(&mut app, "/inspector");
+    command(&mut app, "/inspect");
     submit(&mut app, "Hi");
     let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector opens at once") };
     let request = inspector.loading.expect("loading");

@@ -53,7 +53,7 @@ pub const DELETE: &str = "/delete";
 pub const DISABLE: &str = "/disable";
 pub const ENABLE: &str = "/enable";
 pub const GOTO: &str = "/goto";
-pub const INSPECTOR: &str = "/inspector";
+pub const INSPECT: &str = "/inspect";
 pub const SETTINGS: &str = "/settings";
 pub const LIBRARY: &str = "/library";
 pub const LOG: &str = "/log";
@@ -87,7 +87,7 @@ pub const COMMANDS: &[Command] = &[
     )
     .held(Chat::busy),
     Command::text(SYSGEN, "<prompt>", "Generate a system message from a prompt").held(Chat::busy),
-    Command::bare(INSPECTOR, INSPECTOR_OFF).in_chat(),
+    Command::bare(INSPECT, INSPECTOR_OFF).in_chat(),
     Command::bare(SETTINGS, "Open the settings menu"),
     Command::bare(LIBRARY, "Open the library"),
     Command::bare(LOG, "Open the log viewer"),
@@ -98,7 +98,7 @@ const INSPECTOR_OFF: &str = "Inspector: off";
 const INSPECTOR_ON: &str = "Inspector: on";
 
 pub fn description(command: &Command, inspector: bool) -> &'static str {
-    if command.name == INSPECTOR && inspector { INSPECTOR_ON } else { command.description }
+    if command.name == INSPECT && inspector { INSPECTOR_ON } else { command.description }
 }
 
 pub fn lookup<'a>(commands: &'a [Command], name: &str) -> Option<&'a Command> {

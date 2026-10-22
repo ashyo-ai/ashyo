@@ -5,11 +5,15 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
     let (mut app, _events) = start();
     new_chat(&mut app);
     type_text(&mut app, "/insp");
+    assert_eq!(app.dock.as_ref().unwrap().rows[0].value, "/inspect");
     assert_eq!(app.dock.as_ref().unwrap().rows[0].description, "Inspector: off");
-    command(&mut app, "/inspector");
+    command(&mut app, "/inspect");
     assert!(shown_chat(&app).inspector);
     type_text(&mut app, "/insp");
     assert_eq!(app.dock.as_ref().unwrap().rows[0].description, "Inspector: on");
+    command(&mut app, "/inspector");
+    assert_eq!(refused(&mut app).as_deref(), Some("unknown command /inspector"));
+    assert!(shown_chat(&app).inspector, "the old name leaves the inspector as it was");
 
     for path in ["send", "sysgen", "swipe", "continue"] {
         let (mut app, _events) = start();
@@ -21,7 +25,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
         let model = settings_patch!(connection_overrides: Map::from_iter([("model".to_owned(), json!("tiny"))]));
         app.runtime.update_chat_settings(&id, &model).unwrap();
         app.refresh();
-        command(&mut app, "/inspector");
+        command(&mut app, "/inspect");
         let generate = match path {
             "send" => Generate::Send("Hi".to_owned()),
             "sysgen" => Generate::Sysgen("Set the scene.".to_owned()),
