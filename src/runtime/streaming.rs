@@ -20,7 +20,7 @@ use crate::transport::{self, Request, Stop};
 use crate::view::{ChatView, TurnView};
 
 use super::generation::GenerationState;
-use super::inspection::{Generate, Preview};
+use super::inspection::{Generate, Preview, prompt_total};
 use super::provider::{counted, stored_count};
 use super::{Answer, Connection, Error, Result, Runtime, Shared, changed, typed, view_turn};
 
@@ -557,23 +557,6 @@ impl<'a> Connection<'a> {
         Ok(())
     }
 
-    fn ensure_model_provider_names(&self) {
-        let listed = self
-            .chat
-            .state
-            .setting(&self.config, Kind::Connection, "model_providers")
-            .ok()
-            .and_then(|setting| setting.value.as_array().map(|items| !items.is_empty()));
-        if listed != Some(true) || !self.runtime.model_provider_names_missing() {
-            return;
-        }
-        let provider = self.config.provider(self.key);
-        let fetched = self.runtime.fetch_model_provider_list(provider, &self.stop);
-        if let Some(Some(providers)) = super::provider::learned(fetched, "Fetching the model providers") {
-            self.runtime.record_model_provider_names(&providers);
-        }
-    }
-
     fn prepare_stream_message(
         &self,
         chat_id: &str,
@@ -588,7 +571,6 @@ impl<'a> Connection<'a> {
         if let Some((turn, message)) = continued {
             chat.put_message(turn, message.clone())?;
         }
-        connection.ensure_model_provider_names();
         let built = match frozen {
             Some(snapshot) if snapshot.budget.is_some() => connection.encode_snapshot(*snapshot),
             frozen => {
@@ -641,7 +623,7 @@ impl<'a> Connection<'a> {
             Ok(())
         });
         let runtime = self.runtime;
-        let total = generated.is_ok().then(|| runtime.prompt_total(&snapshot));
+        let total = generated.is_ok().then(|| prompt_total(&snapshot));
         let mut shared = runtime.lock();
         if request.stop_requested() && shared.open_chat(chat_id).is_none() {
             info!("Generation in chat {chat_id} stopped: the chat was deleted; {summary}");

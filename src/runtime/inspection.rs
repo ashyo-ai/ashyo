@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use crate::chat::{self, Chat, Message, Role, Store, Timestamp, Turn};
 use crate::context::{
-    self, ContextMarker, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType,
-    Snapshot, build_prompt_overview, decode_context_record, effective_context_size,
+    self, ContextMarker, Estimator, Itemization, ItemizedPrompt, RequestType, Snapshot, build_prompt_estimate,
+    decode_context_record, effective_context_size,
 };
 use crate::report::Chain;
 use crate::view::ContextUsage;
@@ -29,13 +29,29 @@ pub struct Preview {
     pub draft: Option<Turn>,
 }
 
-struct Recorded<'a>(&'a Runtime);
-
-impl ProviderCounts for Recorded<'_> {
-    fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        let adapter = snapshot.inputs.provider.adapter();
-        adapter.estimate_overhead(self.0, snapshot)
+pub(super) fn prompt_total(snapshot: &Snapshot) -> i64 {
+    match snapshot.measured_count {
+        Some(measured) => measured.value.unwrap_or(0),
+        None => build_prompt_estimate(snapshot).total,
     }
+}
+
+pub(super) fn recorded_prompt_total(chat: &Chat, store: &Store) -> Result<Option<i64>> {
+    let Some(stored) = store.records()? else {
+        return Ok(None);
+    };
+    let mut records: Vec<(Option<Timestamp>, i64, Value)> = (stored.records()?.into_iter())
+        .map(|(id, record)| (record.get("time_created").and_then(Value::as_str).and_then(Timestamp::parse), id, record))
+        .collect();
+    records.sort_by_key(|(time, ..)| std::cmp::Reverse(*time));
+    for (_, id, record) in records {
+        if stored.referenced(id, &record)?
+            && let Some(snapshot) = decode_context_record(&stored, chat, &record)?
+        {
+            return Ok(Some(prompt_total(&snapshot)));
+        }
+    }
+    Ok(None)
 }
 
 impl Runtime {
@@ -71,12 +87,11 @@ impl Runtime {
         };
         drop(shared);
         let connection = Connection::new(self, &chat, &config)?;
-        let parity = self.providers(|state| state.parity.clone());
         let estimator = Estimator { provider: &connection };
         let records = self.chat_records(&chat.id)?;
         let planned = (&chat, draft.as_ref(), prompt);
-        let snapshot = estimator.freeze_prompt_snapshot(planned, &config, &parity, generation, None, records.as_ref());
-        let itemized = snapshot.map(|snapshot| ItemizedPrompt::new(&snapshot, &chat, draft.as_ref(), &estimator));
+        let snapshot = estimator.freeze_prompt_snapshot(planned, &config, generation, None, records.as_ref());
+        let itemized = snapshot.map(|snapshot| ItemizedPrompt::new(&snapshot, &chat, draft.as_ref()));
         drop(chat);
         connection.stamp_counted();
         Ok(Preview { prompt: itemized?, draft })
@@ -94,9 +109,8 @@ impl Runtime {
             let path = (!temporary).then(|| self.chat_path(&shared, &chat));
             (chat, path)
         };
-        let estimator = Estimator { provider: &Recorded(self) };
         let records = path.map(|path| Store::new(path).records()).transpose()?.flatten();
-        Ok(context::read_message_itemization(records.as_ref(), &chat, message_id, &estimator)?)
+        Ok(context::read_message_itemization(records.as_ref(), &chat, message_id)?)
     }
 
     pub fn context_marker(&self, chat_id: &str) -> Option<Uuid> {
@@ -164,30 +178,5 @@ impl Runtime {
         let (used, size) =
             self.with_chat(chat_id, |chat| (chat.prompt_total, effective_context_size(chat, &config)))?;
         Ok(ContextUsage { used, size: size? })
-    }
-
-    pub(super) fn prompt_total(&self, snapshot: &Snapshot) -> i64 {
-        let estimator = Estimator { provider: &Recorded(self) };
-        build_prompt_overview(snapshot, &estimator.build_prompt_estimate(snapshot)).total
-    }
-
-    pub(super) fn recorded_prompt_total(&self, chat: &Chat, store: &Store) -> Result<Option<i64>> {
-        let Some(stored) = store.records()? else {
-            return Ok(None);
-        };
-        let mut records: Vec<(Option<Timestamp>, i64, Value)> = (stored.records()?.into_iter())
-            .map(|(id, record)| {
-                (record.get("time_created").and_then(Value::as_str).and_then(Timestamp::parse), id, record)
-            })
-            .collect();
-        records.sort_by_key(|(time, ..)| std::cmp::Reverse(*time));
-        for (_, id, record) in records {
-            if stored.referenced(id, &record)?
-                && let Some(snapshot) = decode_context_record(&stored, chat, &record)?
-            {
-                return Ok(Some(self.prompt_total(&snapshot)));
-            }
-        }
-        Ok(None)
     }
 }

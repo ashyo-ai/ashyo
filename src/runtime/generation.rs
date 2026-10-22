@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::chat::{Chat, Message, ModelReply, Result, Timestamp, token_count};
 use crate::config::{Config, Kind, Protocol};
-use crate::context::Snapshot;
+use crate::context::{Estimate, Method, Snapshot};
 use crate::transport::Delta;
 
 #[derive(Debug, Default)]
@@ -281,7 +281,8 @@ impl GenerationState {
                 token_count(u64::from(self.reasoning_tokens_base).saturating_add(delta.reasoning_tokens));
         }
         if delta.prompt_tokens > 0 {
-            snapshot.backend_count = i64::try_from(delta.prompt_tokens).ok();
+            let count = i64::try_from(delta.prompt_tokens).ok();
+            snapshot.measured_count = count.map(|count| Estimate::measured(count, Method::TokenCount));
         }
         let named = |name: &Option<String>| name.clone().filter(|name| !name.is_empty());
         if let Some(model) = named(&delta.model) {
@@ -409,21 +410,23 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_s_usage_and_served_names_are_kept_on_the_snapshot() {
+    fn a_stream_s_reported_prompt_tokens_become_the_measured_total_and_its_served_names_are_kept_on_the_snapshot() {
         let (chat, config) = delimited("", "");
         let (mut state, mut message, mut snapshot) = generating(&chat, &config);
+        let measured = |count| Some(Estimate::measured(count, Method::TokenCount));
+        snapshot.measured_count = measured(100);
         state.apply_delta(&mut message, &mut snapshot, &said("OK."), at(0));
         let kept = |snapshot: &Snapshot| {
-            (snapshot.backend_count, snapshot.served_model.clone(), snapshot.served_provider.clone())
+            (snapshot.measured_count, snapshot.served_model.clone(), snapshot.served_provider.clone())
         };
-        assert_eq!(kept(&snapshot), (None, None, None));
+        assert_eq!(kept(&snapshot), (measured(100), None, None), "no usage yet");
         let named = |name: &str| Some(name.to_owned());
         let usage =
             Delta { prompt_tokens: 112, model: named("test/model-1b"), provider: named("DeepInfra"), ..said("") };
         state.apply_delta(&mut message, &mut snapshot, &usage, at(1));
         let unnamed = Delta { model: named(""), provider: named(""), ..said("") };
         state.apply_delta(&mut message, &mut snapshot, &unnamed, at(2));
-        assert_eq!(kept(&snapshot), (Some(112), named("test/model-1b"), named("DeepInfra")));
+        assert_eq!(kept(&snapshot), (measured(112), named("test/model-1b"), named("DeepInfra")));
     }
 
     #[test]

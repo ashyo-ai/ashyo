@@ -8,7 +8,7 @@ use super::{
     render_text_completions_prompt, request_samplers, value,
 };
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
-use crate::context::{COLD_START_ESTIMATOR_MARGIN, Snapshot};
+use crate::context::{ESTIMATOR_MARGIN, Snapshot};
 use crate::report::Chain;
 use crate::runtime::{Connection, Result, counted, learned};
 
@@ -104,7 +104,7 @@ impl Adapter for Koboldcpp {
     fn estimator_margin(&self, protocol: Protocol) -> i64 {
         match protocol {
             Protocol::TextCompletions => 0,
-            Protocol::ChatCompletions => COLD_START_ESTIMATOR_MARGIN,
+            Protocol::ChatCompletions => ESTIMATOR_MARGIN,
         }
     }
 

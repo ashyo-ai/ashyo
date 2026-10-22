@@ -5,15 +5,16 @@ use std::sync::Arc;
 
 use ashyo::chat::{self, Message, SettingsPatch};
 use ashyo::config::{Config, ConnectionPreset, Kind, Protocol};
-use ashyo::context::{Estimate, ItemizedPrompt, Method, ProviderCounts, RequestType, Snapshot};
+use ashyo::context::{
+    Estimate, ItemizedPrompt, Method, ProviderCounts, RequestType, Snapshot, estimate_token_weight,
+    measure_token_weight,
+};
 use ashyo::prompt::Inputs;
-use ashyo::provider::openrouter::{self, ModelSlugs, canonicalize_model_name, decode_model_list};
 use ashyo::provider::{
-    ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, openai_compatible, render_proxy_prompt,
+    ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, openai_compatible, openrouter,
 };
 use ashyo::runtime::{Connection, Error as RuntimeError, Generate, Runtime};
 use ashyo::settings_patch;
-use ashyo::tokenizer::{Vocabulary, find_canonical_vocabulary};
 use ashyo::transport::{Delta, Error as TransportError, Event};
 use serde_json::{Map, Value, json};
 
@@ -29,9 +30,9 @@ use http::{Routes, received};
 use json::map;
 use scratch::{files, runtime};
 use staging::{
-    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, codex_chat, compatible_chat, fixture,
-    golden, koboldcpp_chat, live_chat, llama_vocabulary, llamacpp_chat, open_chat, openrouter_chat, populate,
-    set_connection, stage, stage_account, stage_stub_account, staged, test_model_chat,
+    KOBOLDCPP_ERROR_BODY, STUB_ACCOUNT, add_model_turn, add_user_turn, codex_chat, compatible_chat, fixture, golden,
+    koboldcpp_chat, live_chat, llamacpp_chat, open_chat, openrouter_chat, populate, set_connection, stage,
+    stage_account, stage_stub_account, staged, test_model_chat,
 };
 use transcript::{SYSTEM_PROMPT, populate_standard_transcript};
 use uuid::Uuid;
@@ -58,20 +59,6 @@ fn character_counter(path: &str, body: &str) -> (u16, String) {
 
 fn update(runtime: &Runtime, id: &str, patch: &SettingsPatch) {
     runtime.update_chat_settings(id, patch).unwrap();
-}
-
-fn estimated_candidates(snapshot: &Snapshot) -> i64 {
-    snapshot.plan.candidates.iter().map(|item| item.estimate.value.unwrap()).sum()
-}
-
-fn reported(runtime: &Runtime, id: &str, overhead: i64) -> Snapshot {
-    let snapshot = freeze(runtime, id);
-    Snapshot { backend_count: Some(estimated_candidates(&snapshot) + overhead), ..snapshot }
-}
-
-fn estimated_overhead(runtime: &Runtime, id: &str) -> Option<Vec<(Option<i64>, Method)>> {
-    let overhead = runtime.connection(id).unwrap().estimate_overhead(&freeze(runtime, id));
-    overhead.map(|overhead| overhead.iter().map(|(_, estimate)| (estimate.value, estimate.method)).collect())
 }
 
 fn freeze(runtime: &Runtime, id: &str) -> Snapshot {
@@ -140,10 +127,6 @@ fn counts(message: &Message) -> (u32, u32) {
 fn finalize(connection: &Connection, message: &mut Message, base: u32, snapshot: &Snapshot) {
     let adapter = connection.adapter();
     adapter.finalize(connection, message, base, snapshot).unwrap();
-}
-
-fn vocabulary(model: &str, slugs: &ModelSlugs) -> Option<&'static str> {
-    canonicalize_model_name(model, slugs).and_then(find_canonical_vocabulary)
 }
 
 #[test]
@@ -340,34 +323,8 @@ fn each_provider_replans_only_a_refusal_it_reads_as_an_overflow() {
     assert_eq!(recovery(&runtime, &codex, &refusal(401, ""), &resent), Recovery::No, "a resent 401 is not retried");
 }
 
-#[test]
-fn openrouter_usage_calibrates_the_envelope_and_teaches_the_prompt_shapes_margin() {
-    let runtime = staged("usage-calibration");
-    let id = openrouter_chat(&runtime, LLAMA, Some("Be brief."), json!({"context_size": 8192}));
-    add_user_turn(&runtime, &id, "Hello there.");
-    let adapter = runtime.connection(&id).unwrap();
-    let mut message = reply(&runtime, &id);
-    let mut sample = |snapshot| {
-        finalize(&adapter, &mut message, 0, &Snapshot { served_provider: Some("DeepInfra".into()), ..snapshot });
-    };
-    let two = reported(&runtime, &id, 20);
-    assert!(two.plan.candidates.iter().all(|item| item.estimate.method == Method::Tokenizer));
-    assert_eq!(two.budget.unwrap().margin, 500);
-    let parity = two.backend_count.unwrap() - two.measured_count.unwrap().value.unwrap();
-    sample(two);
-    assert_eq!(freeze(&runtime, &id).budget.unwrap().margin, parity.max(0), "the usage taught the margin");
-    add_model_turn(&runtime, &id, "Hi.");
-    add_user_turn(&runtime, &id, "How are you?");
-    sample(reported(&runtime, &id, 30));
-    let values = estimated_overhead(&runtime, &id).unwrap();
-    assert_eq!(values, [(Some(20), Method::Calibrated), (Some(10), Method::Calibrated)]);
-    let snapshot = freeze(&runtime, &id);
-    let items = estimated_candidates(&snapshot);
-    assert_eq!(snapshot.measured_count, Some(Estimate::measured(items + 30, Method::Tokenizer)));
-}
-
 fn context_lengths(body: &str) -> Vec<Option<i64>> {
-    decode_model_list(body, &mut ModelSlugs::default()).into_iter().map(|model| model.context_length).collect()
+    openrouter::KEY.adapter().decode_model_list(body).into_iter().map(|model| model.context_length).collect()
 }
 
 #[test]
@@ -461,69 +418,18 @@ fn counting_backends_count_each_item_stamp_the_messages_again_when_stale_and_add
 }
 
 #[test]
-fn the_model_list_resolves_aliases() {
-    let mut slugs = ModelSlugs::default();
-    let model = "meta-llama/llama-chat";
-    assert_eq!(vocabulary(model, &slugs), None);
-    decode_model_list(&fixture("openrouter/models-alias.json"), &mut slugs);
-    assert_eq!(canonicalize_model_name(model, &slugs), Some("llama-2"));
-    assert_eq!(vocabulary(model, &slugs), Some("llama1"));
-}
-
-#[test]
 fn the_model_list_drops_unresolvable_aliases() {
-    let mut slugs = ModelSlugs::default();
-    let models = decode_model_list(&fixture("openrouter/models-tilde-alias.json"), &mut slugs);
+    let models = openrouter::KEY.adapter().decode_model_list(&fixture("openrouter/models-tilde-alias.json"));
     let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
     assert_eq!(ids, ["moonshotai/kimi-k3"]);
-    let alias = "~moonshotai/kimi-latest";
-    assert_eq!(vocabulary(alias, &slugs), None);
 }
 
 #[test]
-fn listing_openrouter_models_records_their_slugs_for_counting() {
-    let routes = Routes::default();
-    let models = fixture("openrouter/models-alias.json");
-    routes.route("openrouter.ai", move |_, _| (200, models.clone()));
-    let runtime = routed("counts-openrouter-slugs", &routes);
-    stage_stub_account(&runtime);
-    let connection = json!({"model": "meta-llama/llama-chat", "account": STUB_ACCOUNT});
-    let id = test_model_chat(&runtime, Some("Be brief."), connection);
-    let (chat, adapter) = (live_chat(&runtime, &id), runtime.connection(&id).unwrap());
-    let before = adapter.freeze_prompt_snapshot(&chat, RequestType::Completion, None, None, None);
-    assert_eq!(before.unwrap().measured_count, None);
-    let models = adapter.list_models().unwrap();
-    assert_eq!(models[0].name, "Llama Chat");
-    let after = adapter.freeze_prompt_snapshot(&chat, RequestType::Completion, None, None, None);
-    assert_eq!(after.unwrap().measured_count.unwrap().method, Method::Tokenizer);
-}
-
-#[test]
-fn a_routed_send_learns_provider_names_once_for_the_listing() {
+fn openrouter_lists_its_model_providers_by_their_names_or_else_their_slugs() {
     let routes = Routes::default();
     let providers = fixture("openrouter/providers.json");
-    let reply =
-        [r#"data: {"choices":[{"delta":{"content":"OK."},"finish_reason":"stop"}]}"#, "", "data: [DONE]", "", ""]
-            .join("\n");
-    let requests = routes.route("openrouter.ai", move |path, _| match path {
-        "/api/v1/providers" => (200, providers.clone()),
-        _ => (200, reply.clone()),
-    });
+    routes.route("openrouter.ai", move |_, _| (200, providers.clone()));
     let runtime = routed("listing-model-providers", &routes);
-    stage_stub_account(&runtime);
-    let generate = |id: &str| {
-        let generation = runtime.prepare_stream(id, &Generate::Send("Hello there.".to_owned()), None).unwrap();
-        runtime.connection(id).unwrap().stream(generation);
-    };
-    let unrouted = test_model_chat(&runtime, None, json!({"account": STUB_ACCOUNT, "context_size": 8192}));
-    generate(&unrouted);
-    let routed = json!({"account": STUB_ACCOUNT, "context_size": 8192, "model_providers": ["chutes"]});
-    let routed = test_model_chat(&runtime, None, routed);
-    generate(&routed);
-    generate(&routed);
-    let paths: Vec<String> = received(&requests).into_iter().map(|request| request.path).collect();
-    let completions = "/api/v1/chat/completions";
-    assert_eq!(paths, [completions, "/api/v1/providers", completions, completions]);
     let config = runtime.config();
     let listed: Vec<(String, String)> = runtime
         .list_model_providers(config.provider(openrouter::KEY))
@@ -609,24 +515,6 @@ fn inspecting_a_continue_leaves_the_message_open() {
     let tail = tail_turn_id(&runtime, &id);
     let inspection = runtime.inspect(&id, &Generate::Continue(tail)).unwrap().prompt;
     assert!(inspection.artifact.ends_with("Its first customer was the sunrise itself."));
-}
-
-#[test]
-fn openrouter_models_canonicalize_by_their_longest_known_fragment() {
-    let cases: &[(&str, Option<&str>)] = &[
-        ("deepseek/deepseek-r1-distill-llama-70b", Some("llama-3")),
-        ("cohere/command-r7b-12-2024", Some("command-r7b")),
-        ("google/gemma-4-31b-it:free", Some("gemma-4")),
-        ("Meta-Llama/Llama-3.1-8B-Instruct", Some("llama-3")),
-        ("~moonshotai/kimi-latest", None),
-        ("", None),
-        ("anthropic/claude-sonnet-5", None),
-    ];
-    let slugs = ModelSlugs::default();
-    for &(model, canonical) in cases {
-        assert_eq!(canonicalize_model_name(model, &slugs), canonical, "{model}");
-    }
-    assert_eq!(vocabulary("thedrummer/rocinante-12b", &slugs), Some("mistral-tekken"));
 }
 
 #[test]
@@ -837,31 +725,27 @@ const CODEX_MODELS: &str = r#"{"models":[
 
 #[test]
 fn codex_lists_its_visible_models_with_their_windows() {
-    let runtime = runtime("codex-models");
-    let models = codex::KEY.adapter().decode_model_list(&runtime, CODEX_MODELS);
+    let models = codex::KEY.adapter().decode_model_list(CODEX_MODELS);
     let listed: Vec<(&str, &str, Option<i64>)> =
         (models.iter()).map(|model| (model.id.as_str(), model.name.as_str(), model.context_length)).collect();
     assert_eq!(listed, [("gpt-5.3-codex", "GPT 5.3 Codex", Some(272_000)), ("gpt-5.2", "GPT 5.2", Some(400_000)),]);
 }
 
 #[test]
-fn codex_counts_its_slugs_by_the_shared_fragments_vocabulary() {
-    let runtime = runtime("codex-vocabulary");
-    let adapter = codex::KEY.adapter();
-    assert_eq!(adapter.canonicalize_model_name(&runtime, "gpt-5.3-codex"), Some("gpt-5"));
-    assert_eq!(adapter.canonicalize_model_name(&runtime, "GPT-5.1-Codex-Max"), Some("gpt-5"));
-    assert_eq!(adapter.canonicalize_model_name(&runtime, "codex-mini"), None);
-    assert!(find_canonical_vocabulary("gpt-5").is_some());
-    stage(&runtime, json!({}));
-    let id = codex_chat(&runtime, Some("Be brief."), json!({}));
-    add_user_turn(&runtime, &id, "Hello there.");
-    let connection = runtime.connection(&id).unwrap();
-    let snapshot = freeze(&runtime, &id);
-    let (count, method) = connection.count_prompt(&snapshot).unwrap();
-    assert_eq!(method, Method::Tokenizer);
-    assert_eq!(connection.adapter().provider_model(&connection).unwrap().as_deref(), Some("gpt-5.3-codex"));
-    let proxy = Vocabulary::built_in("gpt-oss").count(&render_proxy_prompt(&snapshot)).unwrap();
-    assert_eq!(count, i64::try_from(proxy).unwrap());
+fn a_remote_provider_prices_every_item_by_its_byte_classes_and_measures_no_prompt() {
+    let runtime = staged("byte-class-plans");
+    for id in [
+        openrouter_chat(&runtime, "meta-llama/llama-3.1-8b-instruct", Some("Be brief."), json!({})),
+        codex_chat(&runtime, Some("Be brief."), json!({"model": "gpt-5.3-codex"})),
+        compatible_chat(&runtime, json!({"model": "meta-llama/llama-3.1-8b-instruct"})),
+        compatible_chat(&runtime, json!({"model": "meta-llama/llama-3.1-8b", "protocol": "text_completions"})),
+    ] {
+        add_user_turn(&runtime, &id, "Hello there.");
+        let snapshot = freeze(&runtime, &id);
+        let shape = (snapshot.inputs.provider, snapshot.inputs.protocol);
+        assert!(snapshot.plan.candidates.iter().all(|item| item.estimate.method == Method::ByteClasses), "{shape:?}");
+        assert_eq!(snapshot.measured_count, None, "{shape:?}");
+    }
 }
 
 #[test]
@@ -888,10 +772,9 @@ fn openai_compatible_sends_its_golden_and_merges_its_extra_request_fields_last()
 
 #[test]
 fn openai_compatible_reads_each_models_window_under_any_of_its_keys() {
-    let runtime = runtime("openai-compatible-models");
     let models = r#"{"data":[{"id":"a","context_length":4096},{"id":"b","max_model_len":8192},
         {"id":"c","context_window":16384},{"id":"d","max_context_length":32768},{"id":"e"}]}"#;
-    let listed: Vec<(String, Option<i64>)> = (openai_compatible::KEY.adapter().decode_model_list(&runtime, models))
+    let listed: Vec<(String, Option<i64>)> = (openai_compatible::KEY.adapter().decode_model_list(models))
         .into_iter()
         .map(|model| (model.id, model.context_length))
         .collect();
@@ -900,44 +783,26 @@ fn openai_compatible_reads_each_models_window_under_any_of_its_keys() {
 }
 
 #[test]
-fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and_port_from_chat_replies_alone() {
-    let runtime = staged("openai-compatible-calibration");
-    let id = compatible_chat(&runtime, json!({"model": LLAMA, "context_size": 8192}));
+fn openai_compatible_counts_a_reply_without_usage_by_its_byte_classes() {
+    let runtime = staged("openai-compatible-reply-counts");
+    let id = compatible_chat(&runtime, json!({"model": "local-model"}));
     add_user_turn(&runtime, &id, "Hello there.");
     let adapter = runtime.connection(&id).unwrap();
     let mut message = reply(&runtime, &id);
     message.content = Arc::new("Hello there, traveler.".into());
     message.reply_mut().reasoning = Arc::new("A greeting.".into());
     message.reply_mut().completion_tokens = 3;
-    let llama = llama_vocabulary();
-    let count = |text: &str| u32::try_from(llama.count(text).unwrap()).unwrap();
-    let streamed =
-        |backend_count, streamed_reasoning| Snapshot { backend_count, streamed_reasoning, ..freeze(&runtime, &id) };
+    let count = |text: &str| u32::try_from(estimate_token_weight(measure_token_weight(text)).value.unwrap()).unwrap();
+    let streamed = |reported: Option<i64>, streamed_reasoning| {
+        let measured_count = reported.map(|count| Estimate::measured(count, Method::TokenCount));
+        Snapshot { measured_count, streamed_reasoning, ..freeze(&runtime, &id) }
+    };
     finalize(&adapter, &mut message, 0, &streamed(None, true));
     let counted = (count("Hello there, traveler."), count("A greeting."));
     assert_eq!(counts(&message), counted, "a continued reply recounted");
-    let mut sample = |overhead| {
-        let snapshot = Snapshot { streamed_reasoning: true, ..reported(&runtime, &id, overhead) };
-        (message.reply_mut().completion_tokens, message.reply_mut().reasoning_tokens) = (40, 0);
-        finalize(&adapter, &mut message, 0, &snapshot);
-        assert_eq!(message.reply_mut().completion_tokens, 40 - counted.1, "the counted reasoning taken from the usage");
-    };
-    sample(20);
-    add_model_turn(&runtime, &id, "Hi.");
-    add_user_turn(&runtime, &id, "How are you?");
-    sample(30);
-    let calibrated = |id: &str| {
-        estimated_overhead(&runtime, id).map(|values| values.into_iter().map(|(_, method)| method).collect::<Vec<_>>())
-    };
-    assert_eq!(calibrated(&id), Some(vec![Method::Calibrated, Method::Calibrated]));
-    let elsewhere = compatible_chat(&runtime, json!({"base_url": "http://compatible.test:8001/v1", "model": LLAMA}));
-    add_user_turn(&runtime, &elsewhere, "Hello there.");
-    assert_eq!(calibrated(&elsewhere), None, "a server at another port learned nothing");
-    set_connection(&runtime, &id, json!({"model": "unknown-model"}));
-    (message.reply_mut().completion_tokens, message.reply_mut().reasoning_tokens) = (9, 5);
-    finalize(&adapter, &mut message, 5, &streamed(None, true));
-    assert_eq!(counts(&message), (9, 5), "no tokenizer keeps the counts");
-    set_connection(&runtime, &id, json!({"model": LLAMA}));
+    (message.reply_mut().completion_tokens, message.reply_mut().reasoning_tokens) = (40, 0);
+    finalize(&adapter, &mut message, 0, &streamed(Some(100), true));
+    assert_eq!(message.reply_mut().completion_tokens, 40 - counted.1, "the counted reasoning taken from the usage");
     (message.reply_mut().reasoning, message.reply_mut().reasoning_tokens) = (Arc::new("".into()), 500);
     finalize(&adapter, &mut message, 500, &streamed(None, false));
     assert_eq!(message.reply_mut().reasoning_tokens, 500, "unseen reasoning keeps its reported count");
@@ -949,19 +814,6 @@ fn openai_compatible_counts_a_reply_without_usage_and_calibrates_by_its_host_and
     finalize(&adapter, &mut message, 1, &streamed(Some(100), true));
     let recounted = counts(&message);
     assert_eq!(recounted, (50 - (counted.1 - 1), counted.1), "a continuation reasoning again counted out of the usage");
-    let text = json!({
-        "base_url": "http://compatible.test:8002/v1", "protocol": "text_completions", "model": LLAMA, "context_size": 8192,
-    });
-    let text = compatible_chat(&runtime, text);
-    add_user_turn(&runtime, &text, "Hello there.");
-    let adapter = runtime.connection(&text).unwrap();
-    for overhead in [20, 30] {
-        finalize(&adapter, &mut message, 0, &reported(&runtime, &text, overhead));
-        add_model_turn(&runtime, &text, "Hi.");
-        add_user_turn(&runtime, &text, "How are you?");
-    }
-    set_connection(&runtime, &text, json!({"protocol": "chat_completions"}));
-    assert_eq!(calibrated(&text), None, "a text reply taught the chat calibration nothing");
 }
 
 #[test]

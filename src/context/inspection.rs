@@ -7,8 +7,8 @@ use crate::config::Protocol;
 use crate::prompt::Candidate;
 
 use super::{
-    Estimator, Numbers, Origin, Overview, Presentation, PromptBudget, Snapshot, build_prompt_budget,
-    build_prompt_overview, decode_context_record,
+    Numbers, Origin, Overview, Presentation, PromptBudget, Snapshot, build_prompt_budget, build_prompt_estimate,
+    build_prompt_overview, decode_context_record, share_prompt_total,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumMessage)]
@@ -72,29 +72,25 @@ pub struct ItemizedPrompt {
 }
 
 impl ItemizedPrompt {
-    pub(crate) fn new(
-        snapshot: &Snapshot,
-        chat: &Chat,
-        draft: Option<&Turn>,
-        estimator: &Estimator<'_>,
-    ) -> ItemizedPrompt {
-        ItemizedPrompt::numbered(snapshot, Numbers::Live(Some(chat), draft), estimator)
+    pub(crate) fn new(snapshot: &Snapshot, chat: &Chat, draft: Option<&Turn>) -> ItemizedPrompt {
+        ItemizedPrompt::numbered(snapshot, Numbers::Live(Some(chat), draft))
     }
 
-    fn numbered(snapshot: &Snapshot, numbers: Numbers, estimator: &Estimator<'_>) -> ItemizedPrompt {
-        let estimate = estimator.build_prompt_estimate(snapshot);
-        let mut selected = snapshot.plan.selected_items();
+    fn numbered(snapshot: &Snapshot, numbers: Numbers) -> ItemizedPrompt {
+        let estimate = build_prompt_estimate(snapshot);
+        let (mut selected, total) = share_prompt_total(snapshot, &estimate);
         for (head, feed) in snapshot.inputs.head_outlets(&selected) {
             if !selected[head].outlets.contains(feed) {
                 selected[head].outlets.push(feed.clone());
             }
         }
+        let overview = build_prompt_overview(&selected, total);
         let items = (selected.into_iter())
             .map(|candidate| Item { presentation: candidate.presentation(numbers), candidate })
             .collect();
         ItemizedPrompt {
             artifact: build_prompt_artifact(snapshot),
-            overview: build_prompt_overview(snapshot, &estimate),
+            overview,
             budget: build_prompt_budget(snapshot, &estimate),
             items,
             snapshot: snapshot.clone(),
@@ -109,19 +105,14 @@ pub struct Itemization {
     pub moved: bool,
 }
 
-pub fn read_message_itemization(
-    records: Option<&Records>,
-    chat: &Chat,
-    message_id: Uuid,
-    estimator: &Estimator<'_>,
-) -> Result<Itemization> {
+pub fn read_message_itemization(records: Option<&Records>, chat: &Chat, message_id: Uuid) -> Result<Itemization> {
     let itemization = |status, snapshot: Option<&Snapshot>, made_for: Uuid| {
         let numbered = |snapshot| {
             let numbers = match chat.numbers(made_for) {
                 numbers if numbers.is_empty() => chat.numbers(message_id),
                 numbers => numbers,
             };
-            ItemizedPrompt::numbered(snapshot, Numbers::Recorded(&numbers), estimator)
+            ItemizedPrompt::numbered(snapshot, Numbers::Recorded(&numbers))
         };
         Itemization {
             status,
@@ -161,7 +152,7 @@ mod tests {
     use crate::chat::tests::committed;
     use crate::chat::{Message, Patch, SettingsPatch, Store};
     use crate::config::{Config, Kind, Protocol, ProviderKey};
-    use crate::context::{LoreRolls, ParityDeltas, ProviderCounts, RequestType, Transcript};
+    use crate::context::{Estimate, Estimator, LoreRolls, Method, ProviderCounts, RequestType, Transcript};
     use crate::prompt::{Inputs, Macros};
 
     struct NoCounts;
@@ -193,16 +184,9 @@ mod tests {
             let mut registered = chat.clone();
             registered.register_turn(draft.clone());
             let itemize = |chat: &Chat, draft: Option<&Turn>| {
-                let parity = ParityDeltas::default();
-                let snapshot = estimator.freeze_prompt_snapshot(
-                    (chat, draft, None),
-                    &config,
-                    &parity,
-                    (RequestType::Completion, None),
-                    None,
-                    None,
-                );
-                ItemizedPrompt::new(&snapshot.unwrap(), chat, draft, &estimator)
+                let generation = (RequestType::Completion, None);
+                let snapshot = estimator.freeze_prompt_snapshot((chat, draft, None), &config, generation, None, None);
+                ItemizedPrompt::new(&snapshot.unwrap(), chat, draft)
             };
             let expected = itemize(&registered, None);
             let mut planned = itemize(&chat, Some(&draft));
@@ -246,6 +230,23 @@ mod tests {
         (Store::new(dir.join("chat.db")), config, chat, reply)
     }
 
+    #[test]
+    fn a_measured_prompt_s_rows_carry_the_figures_its_overview_shares_out() {
+        let mut config = Config::default();
+        let mut chat = Chat::new(None);
+        let provider = Patch::from(ProviderKey::all().next());
+        chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
+            .unwrap();
+        chat.register_turn(Turn::new(Message::human(&chat, &config, "Hello there.".to_owned())));
+        let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
+        let doubled = 2 * build_prompt_estimate(&snapshot).total;
+        snapshot.measured_count = Some(Estimate::measured(doubled, Method::TokenCount));
+        let prompt = ItemizedPrompt::new(&snapshot, &chat, None);
+        let rows: i64 = prompt.items.iter().map(|item| item.candidate.estimate.value.unwrap()).sum();
+        let categories: i64 = prompt.overview.categories[1..].iter().map(|category| category.total).sum();
+        assert_eq!(rows, categories);
+    }
+
     fn moved(chat: &mut Chat, from: usize, to: usize) -> Uuid {
         let id = chat.path()[from].id;
         chat.move_turns(&[id], to).unwrap();
@@ -255,13 +256,12 @@ mod tests {
     #[test]
     fn a_reply_shows_its_held_prompt_until_its_record_is_written() {
         let (store, config, mut chat, id) = replied("record-landing", &["Hello there."]);
-        let estimator = Estimator { provider: &NoCounts };
         committed(&mut chat, &store);
         let continued = snapshot(&chat, &config, RequestType::CompletionContinue);
         chat.keep_snapshot(id, continued);
         let itemize = |chat: &Chat| {
             let records = store.records().unwrap();
-            let itemization = read_message_itemization(records.as_ref(), chat, id, &estimator).unwrap();
+            let itemization = read_message_itemization(records.as_ref(), chat, id).unwrap();
             (itemization.status, itemization.prompt.unwrap().snapshot.request_type)
         };
         let held = (ItemizationStatus::InMemory, RequestType::CompletionContinue);
@@ -276,7 +276,6 @@ mod tests {
     #[test]
     fn a_reply_copied_again_while_its_first_copy_s_write_is_under_way_numbers_along_the_path_it_was_made_for() {
         let (store, _, mut chat, _) = replied("record-copied-twice", &["One.", "Two.", "Three."]);
-        let estimator = Estimator { provider: &NoCounts };
         moved(&mut chat, 3, 1);
         let commit = chat.take_commit(&store);
         store.commit(&commit).unwrap();
@@ -284,7 +283,7 @@ mod tests {
         chat.land_commit(&commit);
         let itemize = |chat: &Chat| {
             let records = store.records().unwrap();
-            let itemization = read_message_itemization(records.as_ref(), chat, second, &estimator).unwrap();
+            let itemization = read_message_itemization(records.as_ref(), chat, second).unwrap();
             let items = itemization.prompt.unwrap().items.into_iter();
             (itemization.status, items.map(|item| item.presentation.header).collect::<Vec<_>>())
         };

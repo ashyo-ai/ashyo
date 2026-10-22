@@ -5,7 +5,6 @@ use log::info;
 use crate::auth;
 use crate::chat::State;
 use crate::config::{self, Config, Kind, ProviderKey};
-use crate::context::ParityDeltas;
 
 use super::writer::{Apply, Rewrite};
 use super::{Result, Runtime};
@@ -85,12 +84,6 @@ impl Referent {
         true
     }
 
-    fn rekey(&self, op: &Op, parity: &mut ParityDeltas) {
-        if let (Referent::Preset(Kind::InstructTemplate, name), Op::Rename(new_name)) = (self, op) {
-            parity.rename_instruct_template(name, new_name);
-        }
-    }
-
     fn apply(&self, op: &Op, state: &mut State, config: &Config) -> bool {
         match (self, op) {
             (Referent::Preset(kind, name), Op::Rename(new_name)) => state.rename_selection(*kind, name, new_name),
@@ -125,7 +118,6 @@ impl Runtime {
         if !referent.landed(&op) {
             return Ok(saved);
         }
-        referent.rekey(&op, &mut shared.providers.parity);
         let config = &shared.config;
         if let Some(chat) = &mut shared.temporary_chat {
             referent.apply(&op, &mut chat.state, config);

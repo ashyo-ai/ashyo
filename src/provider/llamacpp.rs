@@ -5,7 +5,7 @@ use super::{Adapter, Model, ProviderKey, Recovery, ServerTokens, Wire, endpoint,
 use crate::auth::form;
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
 use crate::context::Snapshot;
-use crate::runtime::{Connection, Result, Runtime, learned};
+use crate::runtime::{Connection, Result, learned};
 use crate::transport::Error;
 
 pub const KEY: ProviderKey = ProviderKey { name: "llamacpp", label: "llama.cpp" };
@@ -41,8 +41,8 @@ fn context_size_url(connection: &Connection) -> Option<String> {
     })
 }
 
-fn loaded_model(runtime: &Runtime, body: &str) -> Option<String> {
-    Llamacpp.decode_model_list(runtime, body).into_iter().next().map(|model| model.id)
+fn loaded_model(body: &str) -> Option<String> {
+    Llamacpp.decode_model_list(body).into_iter().next().map(|model| model.id)
 }
 
 impl Adapter for Llamacpp {
@@ -98,12 +98,8 @@ impl Adapter for Llamacpp {
         0
     }
 
-    fn canonicalize_model_name(&self, runtime: &Runtime, model: &str) -> Option<&'static str> {
-        OpenaiCompatible.canonicalize_model_name(runtime, model)
-    }
-
-    fn decode_model_list(&self, runtime: &Runtime, body: &str) -> Vec<Model> {
-        OpenaiCompatible.decode_model_list(runtime, body)
+    fn decode_model_list(&self, body: &str) -> Vec<Model> {
+        OpenaiCompatible.decode_model_list(body)
     }
 
     fn provider_model(&self, connection: &Connection) -> Result<Option<String>> {
@@ -114,7 +110,7 @@ impl Adapter for Llamacpp {
             return Ok(None);
         };
         let body = connection.http_get(&url, "Model detection failed.")?;
-        Ok(loaded_model(connection.runtime, &body))
+        Ok(loaded_model(&body))
     }
 
     fn max_context_size(&self, connection: &Connection) -> Option<i64> {
@@ -150,7 +146,7 @@ mod tests {
         let loaded = runtime.connection(&id).unwrap();
         assert_eq!(context_size_url(&loaded).as_deref(), Some("http://127.0.0.1:8080/props"));
         let listing = r#"{"data":[{"id":"first.gguf"},{"id":"org/second.gguf"}]}"#;
-        assert_eq!(loaded_model(&runtime, listing).as_deref(), Some("first.gguf"));
+        assert_eq!(loaded_model(listing).as_deref(), Some("first.gguf"));
         set_connection(&runtime, &id, json!({"model": "org/second.gguf"}));
         let named = runtime.connection(&id).unwrap();
         assert_eq!(context_size_url(&named).as_deref(), Some("http://127.0.0.1:8080/props?model=org%2Fsecond.gguf"));

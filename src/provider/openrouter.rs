@@ -1,21 +1,14 @@
-mod models;
-
-use std::collections::HashMap;
-
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, Model, ModelProvider, ProviderKey, Recovery, Wire, calibrated_overhead, chat_messages, count_chat_prompt,
-    endpoint, maybe_parse, non_empty, parse_answer, place_samplers, rows, value,
+    Adapter, Model, ModelProvider, ProviderKey, Recovery, Wire, chat_messages, endpoint, maybe_parse, non_empty,
+    parse_answer, place_samplers, rows, value,
 };
 use crate::chat::{Chat, Result};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderCategory};
-use crate::context::{Estimate, Method, Overhead, Snapshot};
-use crate::prompt::Inputs;
-use crate::runtime::{Connection, Runtime};
+use crate::context::Snapshot;
+use crate::runtime::Connection;
 use crate::transport::Error;
-
-pub use models::{ModelSlugs, canonicalize_model_name};
 
 pub const KEY: ProviderKey = ProviderKey { name: "openrouter", label: "OpenRouter" };
 
@@ -28,54 +21,10 @@ const FIELDS: &[&str] = &["model", "model_providers", "model_quantizations", "al
 
 const WIRE: Wire = Wire { renamed: &[("reasoning_effort", "reasoning.effort")], skipped: &[] };
 
-#[derive(Default)]
-struct Learned {
-    slugs: ModelSlugs,
-}
-
 pub struct Openrouter;
 
 fn unresolvable_alias(id: &str, slug: Option<&str>) -> bool {
     id.starts_with('~') && slug.is_none_or(|slug| slug.is_empty() || slug == id)
-}
-
-pub fn decode_model_list(body: &str, slugs: &mut ModelSlugs) -> Vec<Model> {
-    let mut models = Vec::new();
-    for item in rows(&parse_answer(body), "data") {
-        let Some(id) = non_empty(item, "id") else {
-            continue;
-        };
-        let slug = value(item, "canonical_slug").and_then(Value::as_str);
-        if unresolvable_alias(id, slug) {
-            continue;
-        }
-        let context_length = value(item, "top_provider")
-            .and_then(|top| value(top, "context_length"))
-            .or_else(|| value(item, "context_length"))
-            .and_then(Value::as_i64);
-        models.push(Model {
-            id: id.to_owned(),
-            name: non_empty(item, "name").unwrap_or(id).to_owned(),
-            context_length,
-        });
-        if let Some(slug) = slug {
-            slugs.record(id, slug);
-        }
-    }
-    models
-}
-
-fn envelope_candidate_providers(inputs: &Inputs, names: &HashMap<String, String>) -> Vec<String> {
-    let only = inputs.routing.get("only").and_then(Value::as_array);
-    only.into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|slug| names.get(slug).cloned().unwrap_or_else(|| slug.to_owned()))
-        .collect()
-}
-
-fn served_providers(runtime: &Runtime, snapshot: &Snapshot) -> Vec<String> {
-    runtime.providers(|state| envelope_candidate_providers(&snapshot.inputs, &state.model_provider_names))
 }
 
 fn recoverable_overflow(error: &Error, snapshot: &Snapshot) -> bool {
@@ -182,16 +131,26 @@ impl Adapter for Openrouter {
         if recoverable_overflow(error, snapshot) { Recovery::Replan } else { Recovery::No }
     }
 
-    fn canonicalize_model_name(&self, runtime: &Runtime, model: &str) -> Option<&'static str> {
-        runtime.provider_state(KEY, |learned: &mut Learned| canonicalize_model_name(model, &learned.slugs))
-    }
-
-    fn estimate_overhead(&self, runtime: &Runtime, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        calibrated_overhead(runtime, snapshot, &served_providers(runtime, snapshot))
-    }
-
-    fn decode_model_list(&self, runtime: &Runtime, body: &str) -> Vec<Model> {
-        runtime.provider_state(KEY, |learned: &mut Learned| decode_model_list(body, &mut learned.slugs))
+    fn decode_model_list(&self, body: &str) -> Vec<Model> {
+        let mut models = Vec::new();
+        for item in rows(&parse_answer(body), "data") {
+            let Some(id) = non_empty(item, "id") else {
+                continue;
+            };
+            if unresolvable_alias(id, value(item, "canonical_slug").and_then(Value::as_str)) {
+                continue;
+            }
+            let context_length = value(item, "top_provider")
+                .and_then(|top| value(top, "context_length"))
+                .or_else(|| value(item, "context_length"))
+                .and_then(Value::as_i64);
+            models.push(Model {
+                id: id.to_owned(),
+                name: non_empty(item, "name").unwrap_or(id).to_owned(),
+                context_length,
+            });
+        }
+        models
     }
 
     fn decode_model_provider_list(&self, body: &str) -> Vec<ModelProvider> {
@@ -201,34 +160,5 @@ impl Adapter for Openrouter {
                 Some(ModelProvider { id: slug.to_owned(), name: non_empty(item, "name").unwrap_or(slug).to_owned() })
             })
             .collect()
-    }
-
-    fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        let providers = served_providers(connection.runtime, snapshot);
-        count_chat_prompt(connection, snapshot, &providers)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-    use crate::chat::Patch;
-    use crate::settings_patch;
-    use crate::support::json::map;
-
-    #[test]
-    fn a_pinned_slug_names_its_envelope_by_its_learned_provider_name_or_else_by_itself() {
-        let mut config = Config::default();
-        let mut chat = Chat::new(None);
-        let patch = settings_patch!(
-            connection_provider: Patch::Set(KEY),
-            connection_overrides: map(json!({"model_providers": ["alpha", "beta"]})),
-        );
-        chat.update_settings(&mut config, &patch).unwrap();
-        let inputs = Inputs::freeze(&chat, &config).unwrap();
-        let names = HashMap::from([("alpha".to_owned(), "Alpha".to_owned())]);
-        assert_eq!(envelope_candidate_providers(&inputs, &names), ["Alpha", "beta"]);
     }
 }

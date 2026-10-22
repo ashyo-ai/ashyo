@@ -1,22 +1,19 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::{Map, json};
+use serde_json::json;
 
 use super::{Catalog, CatalogEntry, Error, Generate, Runtime, StreamEvent, catalog};
-use crate::chat::{self, Bundle, Chat, Patch, Store};
+use crate::chat::{self, Bundle, Chat, Store};
 use crate::config::Kind;
-use crate::prompt::Inputs;
-use crate::provider::koboldcpp;
 use crate::settings_patch;
 use crate::support::http::{Gate, Routes};
 use crate::support::logs;
 use crate::support::scratch::{self, runtime};
-use crate::support::staging::{self, awaited, closed, sql, test_model_chat, wait_for};
+use crate::support::staging::{self, STUB_ACCOUNT, awaited, closed, sql, test_model_chat, wait_for};
 use crate::transcript::Format;
 use crate::view::Loading;
 
@@ -309,13 +306,14 @@ fn a_refresh_answers_only_the_opening_it_was_started_for_and_drops_a_closed_chat
     let (gate, (arrive, arrivals)) = (Gate::default(), mpsc::channel());
     let (held, arrived) = (gate.clone(), AtomicUsize::new(0));
     routes.route("openrouter.ai", move |_, _| {
-        let name = ["Chutes", "DeepInfra", "Groq"][arrived.fetch_add(1, Ordering::SeqCst)];
+        let size = [1024, 2048, 4096][arrived.fetch_add(1, Ordering::SeqCst)];
         let _ = arrive.send(());
         held.wait();
-        (200, json!({"data": [{"slug": name.to_lowercase(), "name": name}]}).to_string())
+        (200, json!({"data": [{"id": "test/model-1", "context_length": size}]}).to_string())
     });
+    staging::stage_stub_account(&runtime);
     let closed_chat = || {
-        let id = test_model_chat(&runtime, None, json!({"context_size": 8192}));
+        let id = test_model_chat(&runtime, None, json!({"account": STUB_ACCOUNT}));
         closed(&runtime, &id);
         id
     };
@@ -338,31 +336,12 @@ fn a_refresh_answers_only_the_opening_it_was_started_for_and_drops_a_closed_chat
     let reports = logs::reports_since(mark, &id);
     assert!(reports[0].starts_with("WARN "), "{reports:?}");
     assert!(reports[0].contains("learned nothing"), "{reports:?}");
-    let names = runtime.lock().providers.model_provider_names.clone();
-    let reopening = HashMap::from([("groq".to_owned(), "Groq".to_owned())]);
-    assert_eq!(names, reopening, "the reopening's names, the earlier openings' dropped");
+    let size = staging::live_chat(&runtime, &id).state.setting(&runtime.config(), Kind::Connection, "context_size");
+    assert_eq!(size.unwrap().value, json!(4096), "the reopening's size, the earlier openings' dropped");
     let quiet = |line: &String| line.contains(&dropped) && line.contains("Dropped");
     assert!(logs::lines_since(mark).iter().any(quiet), "the closed chat's answer was dropped");
     assert_eq!(logs::reports_since(mark, &dropped), Vec::<String>::new());
     assert!(events.try_recv().is_err(), "nothing sent for the earlier openings");
-}
-
-#[test]
-fn renaming_an_instruct_template_moves_its_parity_delta() {
-    let runtime = runtime("parity-rename");
-    runtime.save_library_object(Kind::InstructTemplate, None, "Plain", &Map::new()).unwrap();
-    let id = runtime.create_chat(false);
-    let patch = settings_patch!(
-        connection_provider: Patch::Set(koboldcpp::KEY), instruct_template: Patch::Set("Plain".to_owned()),
-    );
-    runtime.update_chat_settings(&id, &patch).unwrap();
-    let inputs = |runtime: &Runtime| Inputs::freeze(&staging::live_chat(runtime, &id), &runtime.config()).unwrap();
-    let plain = inputs(&runtime);
-    runtime.lock().providers.parity.record(&plain, 12);
-    runtime.rename_preset(Kind::InstructTemplate, "Plain", "Plain 2").unwrap();
-    let renamed = inputs(&runtime);
-    let parity = runtime.lock().providers.parity.clone();
-    assert_eq!((parity.delta(&plain), parity.delta(&renamed)), (None, Some(12)));
 }
 
 #[test]

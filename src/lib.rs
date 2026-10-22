@@ -24,7 +24,6 @@ pub mod report;
 pub mod rules;
 pub mod runtime;
 pub mod text;
-pub mod tokenizer;
 pub mod transcript;
 pub mod transport;
 pub mod view;

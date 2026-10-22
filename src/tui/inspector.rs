@@ -404,9 +404,9 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     lines.push(Line::styled("Budget", bold(P.text)));
     let bolded = |line: Line<'static>| line.style(Style::new().add_modifier(Modifier::BOLD));
     if let Some(budget) = &prompt.budget
-        && budget.budget.effective > 0
+        && budget.limit > 0
     {
-        let percent = percent_of(budget.used, budget.budget.effective);
+        let percent = percent_of(budget.used, budget.limit);
         let label = format!(" {percent:.0}%");
         let cells = width.saturating_sub(format::width(&label)).min(BAR_CELLS);
         let mut spans = bar(percent, cells);

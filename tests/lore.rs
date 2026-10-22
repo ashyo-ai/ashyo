@@ -3,8 +3,8 @@ use std::sync::Arc;
 use ashyo::chat::{Chat, Message, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, ParityDeltas, RequestType, Roll, SkipReason, SkippedEntry,
-    Snapshot, TimedEffect, TimedEffects, Transcript, Trigger, estimate_token_weight, measure_token_weight,
+    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, RequestType, Roll, SkipReason, SkippedEntry, Snapshot,
+    TimedEffect, TimedEffects, Transcript, Trigger, estimate_token_weight, measure_token_weight,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, OutletFeed, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
@@ -967,8 +967,7 @@ fn plan(
     config: &Config,
     generation: (RequestType, Option<Uuid>),
 ) -> Snapshot {
-    let parity = ParityDeltas::default();
-    estimator(&NoCounts).freeze_prompt_snapshot(prompt, config, &parity, generation, None, None).unwrap()
+    estimator(&NoCounts).freeze_prompt_snapshot(prompt, config, generation, None, None).unwrap()
 }
 
 #[test]

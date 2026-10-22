@@ -6,12 +6,12 @@ use log::warn;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, CredentialState, Model, ProviderKey, Recovery, Wire, calibrated_overhead, count_chat_prompt, first_text,
-    fragments::canonical_fragment, names_overflow, non_empty, parse_answer, place_samplers, rows, value,
+    Adapter, CredentialState, Model, ProviderKey, Recovery, Wire, first_text, names_overflow, non_empty, parse_answer,
+    place_samplers, rows, value,
 };
 use crate::auth::{self, Issuer, Method, Oauth, OauthClient, Tokens};
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory, ProviderEndpoint};
-use crate::context::{Estimate, Method as CountMethod, Overhead, Snapshot};
+use crate::context::Snapshot;
 use crate::prompt::Role;
 use crate::runtime::{Connection, Error, Notify, Result, Runtime, learned};
 use crate::transport::{self, Event};
@@ -230,15 +230,7 @@ impl Adapter for Codex {
         Ok(oauth(runtime, runtime.config().provider(KEY), "").revoke(entry)?)
     }
 
-    fn canonicalize_model_name(&self, _runtime: &Runtime, model: &str) -> Option<&'static str> {
-        canonical_fragment(&model.to_lowercase())
-    }
-
-    fn estimate_overhead(&self, runtime: &Runtime, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        calibrated_overhead(runtime, snapshot, &[SERVED_PROVIDER.to_owned()])
-    }
-
-    fn decode_model_list(&self, _runtime: &Runtime, body: &str) -> Vec<Model> {
+    fn decode_model_list(&self, body: &str) -> Vec<Model> {
         let text = |row: &Value, key| non_empty(row, key).map(str::to_owned);
         let window = |row: &Value, key| value(row, key).and_then(Value::as_i64).filter(|n| *n > 0);
         rows(&parse_answer(body), "models")
@@ -253,9 +245,5 @@ impl Adapter for Codex {
                 })
             })
             .collect()
-    }
-
-    fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, CountMethod)> {
-        count_chat_prompt(connection, snapshot, &[SERVED_PROVIDER.to_owned()])
     }
 }

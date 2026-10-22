@@ -1,17 +1,16 @@
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, Model, ProviderKey, Recovery, Wire, calibrated_overhead, chat_messages, count_chat_prompt, endpoint,
-    finalize_from_usage, first_text, fragments::canonical_fragment, names_overflow, non_empty, parse_answer,
-    place_samplers, render_text_completions_prompt, request_samplers, rows, select_tokenizer_vocabulary, value,
+    Adapter, Model, ProviderKey, Recovery, Wire, chat_messages, endpoint, finalize_from_usage, first_text,
+    names_overflow, non_empty, parse_answer, place_samplers, render_text_completions_prompt, request_samplers, rows,
+    value,
 };
-use crate::chat::{Message, token_count};
+use crate::chat::Message;
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
-use crate::context::{Estimate, Method, Overhead, Snapshot};
+use crate::context::{Snapshot, estimate_token_weight, measure_token_weight};
 use crate::prompt::Inputs;
-use crate::runtime::{Connection, Result, Runtime, counted};
-use crate::tokenizer::Vocabulary;
-use crate::transport::{self, Error};
+use crate::runtime::{Connection, Result, stored_count};
+use crate::transport::Error;
 
 pub const KEY: ProviderKey = ProviderKey { name: "openai-compatible", label: "OpenAI-compatible" };
 
@@ -67,22 +66,8 @@ fn text_samplers(inputs: &Inputs) -> Map<String, Value> {
     body
 }
 
-fn served(snapshot: &Snapshot) -> [String; 1] {
-    let address = snapshot.inputs.base_url.as_deref().and_then(|base| transport::address(base).ok());
-    [address.map(|(host, port)| transport::label(&host, port)).unwrap_or_default()]
-}
-
-fn count_tokens(connection: &Connection, inputs: &Inputs, text: &str, what: &str) -> Option<usize> {
-    let name = select_tokenizer_vocabulary(&OpenaiCompatible, connection.runtime, inputs)?;
-    counted(Vocabulary::built_in(name).count(text), what)
-}
-
-fn reply_tokens(connection: &Connection, snapshot: &Snapshot, text: &str) -> Option<u32> {
-    if text.is_empty() {
-        return Some(0);
-    }
-    let count = count_tokens(connection, &snapshot.inputs, text, "Counting the reply")?;
-    Some(token_count(count as u64))
+fn reply_tokens(text: &str) -> u32 {
+    stored_count(estimate_token_weight(measure_token_weight(text)).value.unwrap_or(0))
 }
 
 impl Adapter for OpenaiCompatible {
@@ -161,18 +146,7 @@ impl Adapter for OpenaiCompatible {
         true
     }
 
-    fn canonicalize_model_name(&self, _runtime: &Runtime, model: &str) -> Option<&'static str> {
-        canonical_fragment(&model.to_lowercase())
-    }
-
-    fn estimate_overhead(&self, runtime: &Runtime, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        match snapshot.inputs.protocol {
-            Protocol::ChatCompletions => calibrated_overhead(runtime, snapshot, &served(snapshot)),
-            Protocol::TextCompletions => None,
-        }
-    }
-
-    fn decode_model_list(&self, _runtime: &Runtime, body: &str) -> Vec<Model> {
+    fn decode_model_list(&self, body: &str) -> Vec<Model> {
         rows(&parse_answer(body), "data")
             .filter_map(|row| {
                 let id = non_empty(row, "id")?;
@@ -186,40 +160,20 @@ impl Adapter for OpenaiCompatible {
             .collect()
     }
 
-    fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        match snapshot.inputs.protocol {
-            Protocol::ChatCompletions => count_chat_prompt(connection, snapshot, &served(snapshot)),
-            Protocol::TextCompletions => {
-                let prompt = render_text_completions_prompt(snapshot);
-                let count = count_tokens(connection, &snapshot.inputs, &prompt, "Counting the prompt")?;
-                Some((i64::try_from(count).ok()?, Method::Tokenizer))
-            }
-        }
-    }
-
     fn finalize(
         &self,
-        connection: &Connection,
+        _connection: &Connection,
         message: &mut Message,
         reasoning_tokens_base: u32,
         snapshot: &Snapshot,
     ) -> Result<()> {
-        let count = |text: &str| reply_tokens(connection, snapshot, text);
         let model = message.reply_mut();
-        if snapshot.streamed_reasoning
-            && model.reasoning_tokens <= reasoning_tokens_base
-            && let Some(reasoning) = count(&model.reasoning)
-        {
-            model.reasoning_tokens = reasoning;
+        if snapshot.streamed_reasoning && model.reasoning_tokens <= reasoning_tokens_base {
+            model.reasoning_tokens = reply_tokens(&model.reasoning);
         }
-        let [host] = served(snapshot);
-        let calibrated = snapshot.inputs.protocol == Protocol::ChatCompletions;
-        let served = Snapshot { served_provider: calibrated.then_some(host), ..snapshot.clone() };
-        finalize_from_usage(connection.runtime, model, reasoning_tokens_base, &served);
-        if snapshot.backend_count.is_none()
-            && let Some(content) = count(&message.content)
-        {
-            message.reply_mut().completion_tokens = content;
+        finalize_from_usage(model, reasoning_tokens_base);
+        if snapshot.measured_count.is_none() {
+            message.reply_mut().completion_tokens = reply_tokens(&message.content);
         }
         Ok(())
     }

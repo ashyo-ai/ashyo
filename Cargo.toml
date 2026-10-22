@@ -39,7 +39,6 @@ signal-hook = { version = "0.3.18", default-features = false }
 strum = { version = "0.28.0", default-features = false, features = ["derive"] }
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "default-themes", "regex-fancy"] }
 thiserror = { version = "2.0.21", default-features = false }
-tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
 tui-logger = { version = "0.18.3", default-features = false }
 unicode-segmentation = { version = "1.13.3", default-features = false }
 unicode-width = { version = "0.2.2", default-features = false }
@@ -47,9 +46,6 @@ ureq = { version = "~3.4.2", default-features = false, features = ["rustls"] }
 uuid = { version = "1.26.1", default-features = false, features = ["serde", "std", "v4"] }
 xxhash-rust = { version = "0.8.19", default-features = false, features = ["xxh3"] }
 zstd = { version = "0.13.3", default-features = false, features = ["zdict_builder"] }
-
-[build-dependencies]
-zstd = { version = "0.13.3", default-features = false }
 
 [lints.clippy]
 assigning_clones = "warn"
@@ -101,7 +97,8 @@ codegen-units = 1
 opt-level = "z"
 strip = true
 
-# Dependencies optimized under test: `tokenizers` parses 127 MB of shipped vocabularies, unbearable at opt-level 0.
+# Dependencies optimized in debug builds: a clean test build takes 92 s and the suite 2.1 s at opt-level 0, 1 or 3
+# alike, so optimizing them costs nothing measurable and keeps them fast in a debug session.
 # Without their debug info, which made up nine tenths of every test binary; the crate's own code keeps full debug info.
 [profile.dev.package."*"]
 opt-level = 3

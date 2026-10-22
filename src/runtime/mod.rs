@@ -632,7 +632,7 @@ impl Runtime {
             result => result?,
         };
         chat.source = self.source.clone();
-        chat.prompt_total = self.recorded_prompt_total(&chat, &store)?;
+        chat.prompt_total = inspection::recorded_prompt_total(&chat, &store)?;
         let view = viewed.then(|| ChatView::new(&chat, &config, false));
         let opening;
         {

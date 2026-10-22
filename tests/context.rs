@@ -4,14 +4,14 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ashyo::chat::{self, Chat, Patch};
-use ashyo::config::{Config, InstructTemplate, Kind, Protocol, ProviderKey};
+use ashyo::config::{Config, Kind, Protocol, ProviderKey};
 use ashyo::context::{
-    Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Estimator, EvictionRun,
-    EvictionStrategy, Item, Method, Numbers, Origin, Overhead, ParityDeltas, ProviderCounts, Ratio, RejectionKind,
-    Replan, RequestType, Snapshot, build_prompt_budget, build_prompt_overview, collect_context_item_groups,
-    effective_context_size, ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size,
-    freeze_context_budget, measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
-    update_chat_connection_context_size,
+    Budget, Category, Collector, ESTIMATOR_MARGIN, Estimate, EvictionRun, EvictionStrategy, Item, Method, Numbers,
+    Origin, Overhead, PromptEstimate, ProviderCounts, RejectionKind, Replan, RequestType, Snapshot,
+    build_prompt_budget, build_prompt_estimate, build_prompt_overview, collect_context_item_groups,
+    effective_context_size, ensure_chat_context_size, estimate_overhead, estimate_token_weight,
+    fetch_chat_connection_context_size, freeze_context_budget, front_slack, measure_context_row_item_weight,
+    measure_token_weight, share_prompt_total, update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Placement, Role};
 use ashyo::provider::koboldcpp;
@@ -28,7 +28,7 @@ use crate::transcript;
 use chats::{chat, config, openrouter_chat, stage_context, stage_instruct};
 use estimate::{DenseCounts, NoCounts, candidates, estimate_every_item, estimated, estimator, full_snapshot, placed};
 use json::map;
-use staging::{LLAMA, llama_vocabulary, rain_trigger, roll_rain};
+use staging::{rain_trigger, roll_rain};
 use transcript::{
     SYSTEM_PROMPT, add_model_turn, add_system_turn, add_user_turn, populate_greeting_first_transcript,
     populate_long_transcript, populate_standard_transcript, tail_turn_id,
@@ -44,7 +44,7 @@ fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot
 
 struct StubCounts {
     item: Option<i64>,
-    prompt: Option<(i64, Method)>,
+    prompt: Option<i64>,
 }
 
 impl ProviderCounts for StubCounts {
@@ -52,7 +52,7 @@ impl ProviderCounts for StubCounts {
         self.item
     }
 
-    fn count_prompt(&self, _: &Snapshot) -> Option<(i64, Method)> {
+    fn count_prompt(&self, _: &Snapshot) -> Option<i64> {
         self.prompt
     }
 }
@@ -298,10 +298,10 @@ fn token_weight_prices_each_byte_by_its_class() {
     assert_eq!(estimate_token_weight(negative).value, Some(-1));
 }
 
-fn measure_drift(estimator: &Estimator, snapshot: &Snapshot) -> (i64, i64) {
+fn measure_drift(snapshot: &Snapshot) -> (i64, i64) {
     let rendered =
         snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type).unwrap();
-    let estimate = estimator.build_prompt_estimate(snapshot);
+    let estimate = build_prompt_estimate(snapshot);
     let drift = (estimate.total - estimate_token_weight(measure_token_weight(&rendered)).value.unwrap()).abs();
     let nodes = (snapshot.plan.selected.len() + estimate.overhead.len()) as i64;
     (drift, nodes)
@@ -311,7 +311,7 @@ fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapsh
     let estimator = estimator(&NoCounts);
     let mut snapshot = snapshot(chat, config, request_type);
     estimate_every_item(&estimator, &mut snapshot);
-    let (drift, nodes) = measure_drift(&estimator, &snapshot);
+    let (drift, nodes) = measure_drift(&snapshot);
     (snapshot, drift, nodes)
 }
 
@@ -393,7 +393,7 @@ fn an_inserted_item_is_priced_as_a_message_of_its_role() {
     estimate_every_item(&estimator, &mut snapshot);
     let message = estimate_token_weight(measure_token_weight("System:\nAssistant hears rain.\n\n"));
     assert_eq!(snapshot.plan.candidates[1].estimate, message);
-    let (drift, nodes) = measure_drift(&estimator, &snapshot);
+    let (drift, nodes) = measure_drift(&snapshot);
     assert!(drift <= nodes, "drift {drift} over {nodes} entries");
 }
 
@@ -413,8 +413,7 @@ fn continuing_drops_the_generation_prefix() {
     let (config, chat) = standard_chat();
     let (snapshot, drift, nodes) = reconcile(&chat, &config, RequestType::CompletionContinue);
     assert!(drift <= nodes, "drift {drift} over {nodes} entries");
-    let estimator = estimator(&NoCounts);
-    let overhead: Vec<Overhead> = estimator.estimate_overhead(&snapshot).iter().map(|&(name, _)| name).collect();
+    let overhead: Vec<Overhead> = estimate_overhead(&snapshot).iter().map(|&(name, _)| name).collect();
     assert_eq!(overhead, [Overhead::StoryString, Overhead::FillerMessage]);
 }
 
@@ -444,78 +443,61 @@ fn the_provider_count_is_the_first_rung() {
     assert!(snapshot.plan.candidates.iter().all(|item| item.estimate == Estimate::measured(7, Method::TokenCount)));
 }
 
-fn llama_count(text: &str) -> i64 {
-    llama_vocabulary().count(text).unwrap() as i64
-}
-
-#[test]
-fn a_shipped_vocabulary_counts_chat_completions_items() {
-    let mut config = config(&json!([{"section": "system_prompt"}, {"section": "persona", "prefix": "Persona: "}]));
-    let mut chat = openrouter_chat(&mut config, LLAMA, Some("Be brief."));
-    add_user_turn(&mut chat, "Hello there.");
-    let snapshot = estimated(&chat, &config, &NoCounts);
-    let count = llama_count;
-    let estimates: Vec<Estimate> = snapshot.plan.candidates.iter().map(|c| c.estimate).collect();
-    assert_eq!(
-        estimates,
-        [
-            Estimate::measured(count("Be brief."), Method::Tokenizer),
-            Estimate::measured(count("Persona: A curious human."), Method::Tokenizer),
-            Estimate::measured(count("Hello there."), Method::Tokenizer),
-        ]
-    );
-    assert_eq!(
-        sum_tokenized_context_items(&snapshot),
-        count("Be brief.") + count("Persona: A curious human.") + count("Hello there.")
-    );
-}
-
 #[derive(Default)]
-struct StoringCounts(RefCell<Vec<i64>>);
+struct StoringCounts(RefCell<Vec<(String, i64)>>);
 
 impl ProviderCounts for StoringCounts {
-    fn tokenizer_vocabulary(&self, inputs: &Inputs) -> Option<&'static str> {
-        NoCounts.tokenizer_vocabulary(inputs)
-    }
-
-    fn store_count(&self, _: &Candidate, count: i64) {
-        self.0.borrow_mut().push(count);
+    fn store_count(&self, item: &Candidate, count: i64) {
+        self.0.borrow_mut().push((item.content.clone(), count));
     }
 }
 
+fn message(chat: &mut Chat, index: usize) -> &mut chat::Message {
+    &mut Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[index]).alternates[0]
+}
+
+fn byte_class_count(text: &str) -> i64 {
+    estimate_token_weight(measure_token_weight(text)).value.unwrap()
+}
+
 #[test]
-fn a_single_user_item_is_priced_with_its_speaker_label_and_stores_its_content_count() {
+fn a_single_user_item_is_priced_with_its_speaker_label_and_stores_its_content_s_byte_class_count() {
     let mut config = config(&json!([{"section": "system_prompt"}]));
     stage_context(&mut config, json!({"prompt_post_processing": "single_user"}));
-    let priced = [
-        (LLAMA, Estimate::measured(llama_count("User: ") + llama_count("Hello there."), Method::Tokenizer)),
-        ("test/model-1", estimate_token_weight(measure_token_weight("User: ") + measure_token_weight("Hello there."))),
-    ];
-    for (model, estimate) in priced {
-        let mut chat = openrouter_chat(&mut config, model, Some("Be brief."));
-        add_user_turn(&mut chat, "Hello there.");
-        let counts = StoringCounts::default();
-        let snapshot = estimated(&chat, &config, &counts);
-        let estimates: Vec<Estimate> = snapshot.plan.candidates.iter().map(|c| c.estimate).collect();
-        assert_eq!(estimates[1], estimate, "{model}");
-        let stored = if model == LLAMA { vec![llama_count("Hello there.")] } else { vec![] };
-        assert_eq!(*counts.0.borrow(), stored, "{model}");
-    }
+    let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Be brief."));
+    add_user_turn(&mut chat, "Hello there.");
+    let counts = StoringCounts::default();
+    let snapshot = estimated(&chat, &config, &counts);
+    let weight = measure_token_weight;
+    assert_eq!(snapshot.plan.candidates[1].estimate, estimate_token_weight(weight("User: ") + weight("Hello there.")));
+    assert_eq!(*counts.0.borrow(), [("Hello there.".to_owned(), byte_class_count("Hello there."))]);
 }
 
 #[test]
-fn a_model_without_a_vocabulary_falls_back_to_byte_classes() {
+fn an_estimate_is_stored_only_on_a_message_without_a_current_figure_of_its_own() {
     let mut config = baseline_config();
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Be brief."));
-    add_user_turn(&mut chat, "Hello there.");
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let estimator = estimator(&NoCounts);
-    estimate_every_item(&estimator, &mut snapshot);
-    let weight = |text| estimate_token_weight(measure_token_weight(text));
-    let estimates: Vec<Estimate> = snapshot.plan.candidates.iter().map(|c| c.estimate).collect();
-    assert_eq!(estimates, [weight("Be brief."), weight("Hello there.")]);
-    estimator.measure_prompt_snapshot(&mut snapshot);
-    assert_eq!(snapshot.measured_count, None);
+    let turns = [('u', "Counted."), ('a', "Answered."), ('u', "Edited."), ('a', "Unreported."), ('a', "Reworded.")];
+    for (role, content) in turns.into_iter().chain([('u', "Fresh.")]) {
+        if role == 'u' {
+            add_user_turn(&mut chat, content)
+        } else {
+            add_model_turn(&mut chat, content)
+        };
+    }
+    message(&mut chat, 0).stamp_content_tokens(5, chat::hash("Counted."));
+    let answered = message(&mut chat, 1);
+    answered.reply_mut().completion_tokens = 9;
+    answered.content_hash = Some(chat::hash("Answered."));
+    message(&mut chat, 2).stamp_content_tokens(3, chat::hash("Before the edit."));
+    let reworded = message(&mut chat, 4);
+    reworded.reply_mut().completion_tokens = 7;
+    reworded.content_hash = Some(chat::hash("Before the rewording."));
+    let counts = StoringCounts::default();
+    estimated(&chat, &config, &counts);
+    let stored =
+        ["Edited.", "Unreported.", "Reworded.", "Fresh."].map(|text| (text.to_owned(), byte_class_count(text)));
+    assert_eq!(*counts.0.borrow(), stored);
 }
 
 #[test]
@@ -525,27 +507,36 @@ fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
     add_user_turn(&mut chat, "Hello there.");
     add_user_turn(&mut chat, "Anyone?");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let estimator = estimator(&NoCounts);
-    estimate_every_item(&estimator, &mut snapshot);
-    let estimate = estimator.build_prompt_estimate(&snapshot);
+    estimate_every_item(&estimator(&NoCounts), &mut snapshot);
+    let estimate = build_prompt_estimate(&snapshot);
     assert_eq!(estimate.overhead, [(Overhead::MessageEnvelope, Estimate::measured(12, Method::FixedOverhead))]);
 }
 
 #[test]
-fn a_measured_count_totals_the_overview() {
+fn a_measured_count_keeps_the_estimated_envelope_and_shares_the_rest_among_the_byte_class_items() {
     let (config, chat) = standard_chat();
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let provider = prompt_count(1234);
-    let estimator = estimator(&provider);
-    estimate_every_item(&estimator, &mut snapshot);
-    estimator.measure_prompt_snapshot(&mut snapshot);
-    let estimate = estimator.build_prompt_estimate(&snapshot);
+    let totals = |snapshot: &Snapshot| -> Vec<i64> {
+        let (items, total) = share_prompt_total(snapshot, &build_prompt_estimate(snapshot));
+        build_prompt_overview(&items, total).categories.iter().map(|category| category.total).collect()
+    };
+    let mut snapshot = estimated(&chat, &config, &NoCounts);
+    let estimate = build_prompt_estimate(&snapshot);
     let scaffolding: i64 = estimate.overhead.iter().map(|(_, overhead)| overhead.value.unwrap()).sum();
-    let overview = build_prompt_overview(&snapshot, &estimate);
-    assert_eq!(overview.total, 1234);
-    let sum: i64 = overview.categories.iter().map(|c| c.total).sum();
-    assert_eq!(sum, 1234);
-    assert_eq!(overview.categories[0].total, scaffolding + 1234 - estimate.total);
+    let (before, items) = (totals(&snapshot), estimate.total - scaffolding);
+    for (count, why) in [(scaffolding + 2 * items, "running low"), (scaffolding + items / 2, "running high")] {
+        snapshot.measured_count = Some(Estimate::measured(count, Method::TokenCount));
+        let shared = totals(&snapshot);
+        assert_eq!((shared[0], shared.iter().sum::<i64>()), (scaffolding, count), "estimates {why}");
+        assert!(shared.iter().all(|&total| total >= 0), "estimates {why}: {shared:?}");
+    }
+    snapshot.measured_count = Some(Estimate::measured(scaffolding + 2 * items, Method::TokenCount));
+    let doubled: Vec<i64> = before[1..].iter().map(|total| 2 * total).collect();
+    assert_eq!(totals(&snapshot)[1..], doubled, "each category in proportion to its estimate");
+    let mut counted = estimated(&chat, &config, &StubCounts { item: Some(7), prompt: None });
+    counted.measured_count = Some(Estimate::measured(1234, Method::TokenCount));
+    let (exact, sent) = (totals(&counted), 7 * counted.plan.candidates.len() as i64);
+    let split = (exact[0], exact[1..].iter().sum::<i64>());
+    assert_eq!(split, (1234 - sent, sent), "backend counts keep theirs and the envelope takes the gap");
 }
 
 #[test]
@@ -553,10 +544,9 @@ fn the_overview_s_categories_sum_to_the_estimate_and_the_injections_to_their_kin
     let (config, mut chat) = examples_chat(&json!(["{{user}}: An example?"]));
     add_user_turn(&mut chat, "Hello.");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let estimator = estimator(&NoCounts);
-    estimate_every_item(&estimator, &mut snapshot);
-    let estimate = estimator.build_prompt_estimate(&snapshot);
-    let overview = build_prompt_overview(&snapshot, &estimate);
+    estimate_every_item(&estimator(&NoCounts), &mut snapshot);
+    let estimate = build_prompt_estimate(&snapshot);
+    let overview = build_prompt_overview(&snapshot.plan.selected_items(), estimate.total);
     let injections = &overview.categories[2];
     let children: i64 = injections.children.iter().map(|c| c.total).sum();
     assert_eq!(injections.total, children);
@@ -565,123 +555,6 @@ fn the_overview_s_categories_sum_to_the_estimate_and_the_injections_to_their_kin
     assert_eq!(sum, estimate.total);
     let scaffolding: i64 = estimate.overhead.iter().map(|(_, overhead)| overhead.value.unwrap()).sum();
     assert_eq!(overview.categories[0].total, scaffolding);
-}
-
-#[test]
-fn a_fit_needs_two_distinct_counts_and_solves_them() {
-    let mut calibration = Calibration::default();
-    calibration.record_envelope_sample("m", "p", 3, 25);
-    calibration.record_envelope_sample("m", "p", 3, 25);
-    assert_eq!(calibration.select_envelope_fit("m", &[], 3), None);
-    let mut calibration = Calibration::default();
-    calibration.record_envelope_sample("m", "p", 2, 20);
-    calibration.record_envelope_sample("m", "p", 5, 35);
-    let fit = calibration.select_envelope_fit("m", &[], 10).unwrap();
-    assert_eq!(fit.envelope, Ratio::from(5));
-    assert_eq!(fit.fixed, Ratio::from(10));
-    assert_eq!(fit.residual, Ratio::from(0));
-}
-
-#[test]
-fn the_fit_predicting_the_most_overhead_is_selected() {
-    let mut calibration = Calibration::default();
-    calibration.record_envelope_sample("m", "cheap", 2, 12);
-    calibration.record_envelope_sample("m", "cheap", 4, 20);
-    calibration.record_envelope_sample("m", "verbose", 2, 24);
-    calibration.record_envelope_sample("m", "verbose", 4, 40);
-    let any = calibration.select_envelope_fit("m", &[], 10).unwrap();
-    assert_eq!(any.predict(10), Ratio::from(88));
-    let cheap = calibration.select_envelope_fit("m", &["cheap".to_owned()], 10).unwrap();
-    assert_eq!(cheap.predict(10), Ratio::from(44));
-    assert_eq!(calibration.select_envelope_fit("other", &[], 10), None);
-}
-
-#[test]
-fn the_sample_ring_keeps_the_newest_samples() {
-    let mut calibration = Calibration::default();
-    for i in 1..=40 {
-        calibration.record_envelope_sample("m", "p", i, 10 + 5 * i);
-    }
-    let mut newest = Calibration::default();
-    for i in 9..=40 {
-        newest.record_envelope_sample("m", "p", i, 10 + 5 * i);
-    }
-    assert_eq!(calibration, newest);
-    let fit = calibration.select_envelope_fit("m", &[], 40).unwrap();
-    assert_eq!(fit.envelope, Ratio::from(5));
-    assert_eq!(fit.fixed, Ratio::from(10));
-}
-
-#[test]
-fn a_fractional_fit_predicts_exactly_and_keeps_its_residual() {
-    let mut calibration = Calibration::default();
-    calibration.record_envelope_sample("m", "p", 1, 10);
-    calibration.record_envelope_sample("m", "p", 2, 10);
-    calibration.record_envelope_sample("m", "p", 3, 11);
-    let fit = calibration.select_envelope_fit("m", &[], 3).unwrap();
-    let ratio = |numerator: i64, denominator: i64| Ratio::from(numerator) / Ratio::from(denominator);
-    assert_eq!(fit.envelope, ratio(1, 2));
-    assert_eq!(fit.fixed, ratio(28, 3));
-    assert_eq!(fit.residual, ratio(1, 3));
-    assert_eq!(fit.predict(8), ratio(40, 3));
-    assert_eq!(fit.predict(8).ceil(), 14);
-}
-
-fn tokenized_snapshot() -> Snapshot {
-    let mut config = baseline_config();
-    let mut chat = openrouter_chat(&mut config, LLAMA, Some("Be brief."));
-    add_user_turn(&mut chat, "Hello there.");
-    estimated(&chat, &config, &NoCounts)
-}
-
-#[test]
-fn a_reported_count_samples_the_overhead_beyond_the_tokenized_items() {
-    let mut snapshot = tokenized_snapshot();
-    let content = sum_tokenized_context_items(&snapshot);
-    let mut calibration = Calibration::default();
-    calibration.record_prompt_envelope_sample(&snapshot);
-    assert_eq!(calibration, Calibration::default());
-    snapshot.backend_count = Some(content + 18);
-    snapshot.served_provider = Some("Alpha".to_owned());
-    snapshot.served_model = Some(LLAMA.to_owned());
-    calibration.record_prompt_envelope_sample(&snapshot);
-    let mut sampled = Calibration::default();
-    sampled.record_envelope_sample(LLAMA, "Alpha", 2, 18);
-    assert_eq!(calibration, sampled);
-    assert_eq!(calibration.select_prompt_envelope_fit(&snapshot, &[]), None);
-    calibration.record_envelope_sample(LLAMA, "Alpha", 4, 26);
-    let fit = calibration.select_prompt_envelope_fit(&snapshot, &[]).unwrap();
-    assert_eq!(fit.envelope, Ratio::from(4));
-    assert_eq!(fit.fixed, Ratio::from(10));
-    assert_eq!(calibration.select_prompt_envelope_fit(&snapshot, &["Beta".to_owned()]), None);
-}
-
-#[test]
-fn a_mismatched_served_model_is_not_sampled() {
-    let mut snapshot = tokenized_snapshot();
-    snapshot.backend_count = Some(500);
-    snapshot.served_provider = Some("Alpha".to_owned());
-    snapshot.served_model = Some("other/fallback-model".to_owned());
-    let mut calibration = Calibration::default();
-    calibration.record_prompt_envelope_sample(&snapshot);
-    assert_eq!(calibration, Calibration::default());
-    snapshot.served_model = None;
-    calibration.record_prompt_envelope_sample(&snapshot);
-    assert_ne!(calibration, Calibration::default());
-}
-
-#[test]
-fn an_untokenized_prompt_is_neither_sampled_nor_fitted() {
-    let mut snapshot = tokenized_snapshot();
-    snapshot.backend_count = Some(500);
-    snapshot.served_provider = Some("Alpha".to_owned());
-    snapshot.plan.candidates[0].estimate = Estimate::measured(3, Method::ByteClasses);
-    let mut calibration = Calibration::default();
-    calibration.record_prompt_envelope_sample(&snapshot);
-    assert_eq!(calibration, Calibration::default());
-    calibration.record_envelope_sample(LLAMA, "Alpha", 2, 20);
-    calibration.record_envelope_sample(LLAMA, "Alpha", 4, 30);
-    assert_eq!(calibration.select_prompt_envelope_fit(&snapshot, &[]), None);
 }
 
 fn set_context_size(chat: &mut Chat, config: &Config, size: i64) {
@@ -697,9 +570,9 @@ fn set_budget(chat: &mut Chat, config: &Config, context_size: i64, kind: Kind, m
     set_max_tokens(chat, config, kind, max_tokens);
 }
 
-fn capture_budget(chat: &Chat, config: &Config, parity: &ParityDeltas) -> Option<Budget> {
+fn capture_budget(chat: &Chat, config: &Config) -> Option<Budget> {
     let inputs = Inputs::freeze(chat, config).unwrap();
-    freeze_context_budget(chat, config, &inputs, parity).unwrap()
+    freeze_context_budget(chat, config, &inputs).unwrap()
 }
 
 fn measure_budget(budget: Option<Budget>) -> Option<(i64, i64, i64, i64)> {
@@ -716,92 +589,50 @@ fn greeting_chat() -> (Config, Chat) {
 #[test]
 fn the_margin_is_zero_on_the_exact_path() {
     let (config, mut chat) = greeting_chat();
-    let parity = ParityDeltas::default();
-    assert_eq!(capture_budget(&chat, &config, &parity), None);
+    assert_eq!(capture_budget(&chat, &config), None);
     set_context_size(&mut chat, &config, 4096);
-    assert_eq!(measure_budget(capture_budget(&chat, &config, &parity)), Some((4096, 1024, 0, 3072)));
+    assert_eq!(measure_budget(capture_budget(&chat, &config)), Some((4096, 1024, 0, 3072)));
     set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
-    assert_eq!(measure_budget(capture_budget(&chat, &config, &parity)), Some((4096, 256, 0, 3840)));
+    assert_eq!(measure_budget(capture_budget(&chat, &config)), Some((4096, 256, 0, 3840)));
 }
 
 #[test]
-fn the_margin_starts_cold_on_the_estimate_path() {
+fn the_margin_is_fixed_on_the_estimate_path() {
     let mut config = baseline_config();
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Be brief."));
     add_user_turn(&mut chat, "What is the tallest mountain?");
     set_budget(&mut chat, &config, 32768, Kind::ChatCompletions, 2048);
-    assert_eq!(openrouter::KEY.adapter().estimator_margin(Protocol::ChatCompletions), COLD_START_ESTIMATOR_MARGIN);
-    assert_eq!(
-        measure_budget(capture_budget(&chat, &config, &ParityDeltas::default())),
-        Some((32768, 2048, 500, 32768 - 2048 - 500))
-    );
+    assert_eq!(openrouter::KEY.adapter().estimator_margin(Protocol::ChatCompletions), ESTIMATOR_MARGIN);
+    assert_eq!(measure_budget(capture_budget(&chat, &config)), Some((32768, 2048, 500, 32768 - 2048 - 500)));
 }
 
 #[test]
-fn a_recorded_parity_delta_becomes_the_margin() {
-    let (config, mut chat) = greeting_chat();
-    set_budget(&mut chat, &config, 4096, Kind::TextCompletions, 256);
-    let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let mut parity = ParityDeltas::default();
-    assert_eq!(measure_budget(capture_budget(&chat, &config, &parity)), Some((4096, 256, 0, 3840)));
-    parity.record(&inputs, 2);
-    assert_eq!(measure_budget(capture_budget(&chat, &config, &parity)), Some((4096, 256, 2, 3838)));
-}
-
-#[test]
-fn an_over_count_clamps_the_margin_to_zero() {
-    let (config, mut chat) = greeting_chat();
-    set_budget(&mut chat, &config, 4096, Kind::TextCompletions, 256);
-    let mut parity = ParityDeltas::default();
-    parity.record(&Inputs::freeze(&chat, &config).unwrap(), -3);
-    assert_eq!(measure_budget(capture_budget(&chat, &config, &parity)), Some((4096, 256, 0, 3840)));
-}
-
-#[test]
-fn renaming_an_instruct_template_rekeys_only_its_deltas() {
+fn a_real_count_is_held_against_the_window_less_the_reserve_and_an_estimate_against_the_effective_budget() {
     let (config, chat) = greeting_chat();
-    let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let renamed = |name: &str| {
-        let instruct = InstructTemplate { name: name.to_owned(), ..inputs.instruct.clone().unwrap() };
-        Inputs { instruct: Some(instruct), ..inputs.clone() }
-    };
-    let mut other = renamed("Other");
-    other.model = Some("m".to_owned());
-    let mut parity = ParityDeltas::default();
-    parity.record(&inputs, 2);
-    parity.record(&other, 5);
-    parity.rename_instruct_template("Raw role labels", "Mine");
-    assert_eq!(parity.delta(&inputs), None);
-    assert_eq!(parity.delta(&renamed("Mine")), Some(2));
-    assert_eq!(parity.delta(&other), Some(5));
-}
-
-#[test]
-fn reconciling_parity_learns_the_backend_count_beyond_the_measured_one() {
-    let (config, chat) = greeting_chat();
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let mut parity = ParityDeltas::default();
-    snapshot.backend_count = Some(107);
-    parity.reconcile_prompt_parity(&snapshot);
-    assert_eq!(parity.delta(&snapshot.inputs), None);
-    snapshot.measured_count = Some(Estimate::measured(100, Method::TokenCount));
-    parity.reconcile_prompt_parity(&snapshot);
-    assert_eq!(parity.delta(&snapshot.inputs), Some(7));
+    let budget = Some(Budget::new(4096, 256, 500));
+    let mut snapshot = Snapshot { budget, ..snapshot(&chat, &config, RequestType::Completion) };
+    let estimate = PromptEstimate { total: 3500, overhead: Vec::new() };
+    let figures =
+        |snapshot: &Snapshot| build_prompt_budget(snapshot, &estimate).map(|budget| (budget.remaining, budget.over));
+    assert_eq!(figures(&snapshot), Some((-160, true)), "an estimate within the margin is over");
+    snapshot.measured_count = Some(Estimate::measured(3500, Method::TokenCount));
+    assert_eq!(figures(&snapshot), Some((340, false)), "a real count within the margin fits");
+    snapshot.measured_count = Some(Estimate::measured(3900, Method::TokenCount));
+    assert_eq!(figures(&snapshot), Some((-60, true)), "a real count past the window less the reserve is over");
 }
 
 #[test]
 fn an_impossible_window_is_reported_as_negative() {
     let (config, mut chat) = greeting_chat();
     set_budget(&mut chat, &config, 100, Kind::TextCompletions, 256);
-    assert_eq!(measure_budget(capture_budget(&chat, &config, &ParityDeltas::default())), Some((100, 256, 0, -156)));
-    let estimator = estimator(&NoCounts);
+    assert_eq!(measure_budget(capture_budget(&chat, &config)), Some((100, 256, 0, -156)));
     let snapshot = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, None).unwrap();
-    let estimate = estimator.build_prompt_estimate(&snapshot);
+    let estimate = build_prompt_estimate(&snapshot);
     let budget = build_prompt_budget(&snapshot, &estimate).unwrap();
     assert!(budget.over);
     assert_eq!(budget.budget.effective, -156);
     assert!(budget.remaining < 0);
-    assert_eq!(budget.used, build_prompt_overview(&snapshot, &estimate).total);
+    assert_eq!(budget.used, share_prompt_total(&snapshot, &estimate).1);
 }
 
 #[test]
@@ -809,8 +640,7 @@ fn a_measured_count_is_what_the_prompt_uses() {
     let (config, mut chat) = greeting_chat();
     let counts = prompt_count(1234);
     let unbudgeted = plan_snapshot(&chat, &config, &counts, RequestType::Completion, None).unwrap();
-    let estimator = estimator(&counts);
-    let estimate = estimator.build_prompt_estimate(&unbudgeted);
+    let estimate = build_prompt_estimate(&unbudgeted);
     assert_eq!(build_prompt_budget(&unbudgeted, &estimate), None);
     set_budget(&mut chat, &config, 4096, Kind::TextCompletions, 256);
     let snapshot = plan_snapshot(&chat, &config, &counts, RequestType::Completion, None).unwrap();
@@ -864,14 +694,7 @@ fn plan_snapshot(
     request_type: RequestType,
     replan: Option<Replan>,
 ) -> ashyo::chat::Result<Snapshot> {
-    estimator(provider).freeze_prompt_snapshot(
-        (chat, None, None),
-        config,
-        &ParityDeltas::default(),
-        (request_type, None),
-        replan,
-        None,
-    )
+    estimator(provider).freeze_prompt_snapshot((chat, None, None), config, (request_type, None), replan, None)
 }
 
 fn plan(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Snapshot {
@@ -886,11 +709,7 @@ fn plan_failure_message(chat: &Chat, config: &Config, provider: &dyn ProviderCou
 }
 
 fn prompt_count(count: i64) -> StubCounts {
-    StubCounts { item: None, prompt: Some((count, Method::TokenCount)) }
-}
-
-fn tokenizer_count(count: i64) -> StubCounts {
-    StubCounts { item: None, prompt: Some((count, Method::Tokenizer)) }
+    StubCounts { item: None, prompt: Some(count) }
 }
 
 const LAST_QUESTION: &str = "And what lies beyond the village?";
@@ -907,13 +726,6 @@ fn long_chat(mut config: Config, pairs: usize, context_size: Option<i64>) -> (Co
     (config, chat)
 }
 
-fn long_openrouter_chat() -> (Config, Chat) {
-    let mut config = baseline_config();
-    let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
-    populate_long_transcript(&mut chat, 6);
-    (config, chat)
-}
-
 fn selected_contents(snapshot: &Snapshot) -> Vec<String> {
     snapshot.plan.selected_items().into_iter().map(|item| item.content).collect()
 }
@@ -927,9 +739,7 @@ fn snapshot_count(snapshot: &Snapshot) -> Option<i64> {
 }
 
 fn estimate_total(chat: &Chat, config: &Config) -> i64 {
-    let snapshot = plan(chat, config, &NoCounts);
-    let estimator = estimator(&NoCounts);
-    estimator.build_prompt_estimate(&snapshot).total
+    build_prompt_estimate(&plan(chat, config, &NoCounts)).total
 }
 
 fn row_item_estimates_current(snapshot: &Snapshot) -> bool {
@@ -962,11 +772,22 @@ fn eviction_pins_the_system_prompt_and_the_last_user_message() {
     assert_eq!(contents, [SYSTEM_PROMPT, LAST_QUESTION], "a system message is evicted, even the newest");
     stage_context(&mut config, json!({"normalize_whitespace": true, "trim_spaces": true}));
     let planned = (&chat, None, Some("Describe {{char}}'s night.\n\n\n\nBriefly.  "));
-    let snapshot = estimator(&NoCounts)
-        .freeze_prompt_snapshot(planned, &config, &ParityDeltas::default(), (RequestType::Sysgen, None), None, None)
-        .unwrap();
+    let snapshot =
+        estimator(&NoCounts).freeze_prompt_snapshot(planned, &config, (RequestType::Sysgen, None), None, None).unwrap();
     let sysgen = "Describe Assistant's night.\n\nBriefly.";
     assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, LAST_QUESTION, sysgen], "the /sysgen prompt, last");
+}
+
+#[test]
+fn an_evicted_run_totals_each_message_s_saved_count_or_else_its_server_s_completion_count() {
+    let (config, mut chat) = long_chat(baseline_config(), 6, Some(1030));
+    message(&mut chat, 0).stamp_content_tokens(5, chat::hash("Question 1 about the road past the old mill."));
+    message(&mut chat, 1).reply_mut().completion_tokens = 9;
+    let both = message(&mut chat, 3);
+    both.stamp_content_tokens(4, chat::hash("Answer 2: it climbs toward the quiet village."));
+    both.reply_mut().completion_tokens = 20;
+    let snapshot = plan(&chat, &config, &NoCounts);
+    assert_eq!(snapshot.plan.rejected, [budget_run(12, 5 + 9 + 4, EvictionStrategy::OldestFirst)]);
 }
 
 #[test]
@@ -992,16 +813,6 @@ fn the_floor_refuses_when_the_pinned_set_cannot_fit_but_not_on_the_estimate_path
          system prompt and the last user message are never evicted, so raise the context size, \
          lower the generation reserve, or shorten them."
     );
-}
-
-#[test]
-fn a_tokenizer_count_refuses_past_the_window_and_not_inside_the_margin() {
-    let (config, mut chat) = long_openrouter_chat();
-    set_budget(&mut chat, &config, 1100, Kind::ChatCompletions, 512);
-    assert_eq!(plan_failure_message(&chat, &config, &tokenizer_count(500)), "<no error>");
-    let message = plan_failure_message(&chat, &config, &tokenizer_count(600));
-    assert!(message.contains("does not fit the context budget"));
-    assert!(message.contains("600 tokens against the 588 that fit"));
 }
 
 #[test]
@@ -1217,10 +1028,6 @@ impl LongChatCounts {
         let (prefix, suffix) = inputs.instruct.as_ref()?.render_message_parts(inputs, item);
         Some((prefix.len() + suffix.len()).div_ceil(4) as i64)
     }
-
-    fn saw(&self, snapshot: &Snapshot) {
-        self.widest.set(self.widest.get().max(snapshot.plan.selected.len()));
-    }
 }
 
 impl ProviderCounts for LongChatCounts {
@@ -1242,14 +1049,9 @@ impl ProviderCounts for LongChatCounts {
         self.stored.borrow_mut().insert((item.source_id.clone().unwrap(), count));
     }
 
-    fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        self.saw(snapshot);
+    fn count_prompt(&self, snapshot: &Snapshot) -> Option<i64> {
+        self.widest.set(self.widest.get().max(snapshot.plan.selected.len()));
         DenseCounts(3).count_prompt(snapshot)
-    }
-
-    fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        self.saw(snapshot);
-        None
     }
 }
 
@@ -1305,7 +1107,6 @@ fn planning_a_long_chat_prices_and_renders_only_what_it_may_send_on_either_proto
             }
             Protocol::ChatCompletions => {
                 assert!(items < 3 * sent, "{items} items counted to send {sent}");
-                assert!(widest < 2 * sent, "{widest} items rendered as one prompt to send {sent}");
                 let stored = counts.stored.borrow();
                 let selected = snapshot.plan.selected_items();
                 for item in selected.iter().filter(|item| item.kind == CandidateKind::ChatMessage) {
@@ -1360,14 +1161,14 @@ fn kept_totals(chat: &Chat, config: &Config) -> (Vec<i64>, i64) {
     for &index in &order {
         kept[index] = false;
     }
-    let slack = estimator.front_slack(&mut snapshot);
+    let slack = front_slack(&mut snapshot);
     let mut totals = Vec::new();
     for index in [None].into_iter().chain(order.iter().rev().map(Some)) {
         if let Some(&index) = index {
             kept[index] = true;
         }
         snapshot.plan.selected = (0..kept.len()).filter(|&index| kept[index]).collect();
-        totals.push(estimator.build_prompt_estimate(&snapshot).total);
+        totals.push(build_prompt_estimate(&snapshot).total);
     }
     (totals, slack)
 }

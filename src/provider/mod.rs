@@ -1,11 +1,10 @@
 pub mod codex;
-mod fragments;
 pub mod koboldcpp;
 pub mod llamacpp;
 pub mod openai_compatible;
 pub mod openrouter;
 
-use std::fmt::{self, Write};
+use std::fmt;
 
 use log::warn;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -14,14 +13,10 @@ use serde_json::{Map, Value, json};
 use crate::auth::Method as LoginMethod;
 use crate::chat::{self, Chat, Message, ModelReply};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderEndpoint, request_sampler_value};
-use crate::context::{
-    COLD_START_ESTIMATOR_MARGIN, Estimate, Fit, Method, Overhead, Ratio, Snapshot, hash_context_content,
-    sum_tokenized_context_items,
-};
+use crate::context::{ESTIMATOR_MARGIN, Snapshot, hash_context_content};
 use crate::json::{non_empty, value};
-use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
+use crate::prompt::{Candidate, CandidateKind, Inputs};
 use crate::runtime::{self, Connection, Notify, Runtime, counted, learned, stored_count};
-use crate::tokenizer::{Vocabulary, find_canonical_vocabulary};
 use crate::transport::{self, Event};
 
 pub static ADAPTERS: &[&dyn Adapter] = &[
@@ -166,18 +161,10 @@ pub trait Adapter: Sync {
     }
 
     fn estimator_margin(&self, _protocol: Protocol) -> i64 {
-        COLD_START_ESTIMATOR_MARGIN
+        ESTIMATOR_MARGIN
     }
 
-    fn canonicalize_model_name(&self, _runtime: &Runtime, _model: &str) -> Option<&'static str> {
-        None
-    }
-
-    fn estimate_overhead(&self, _runtime: &Runtime, _snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        None
-    }
-
-    fn decode_model_list(&self, _runtime: &Runtime, _body: &str) -> Vec<Model> {
+    fn decode_model_list(&self, _body: &str) -> Vec<Model> {
         Vec::new()
     }
 
@@ -193,7 +180,7 @@ pub trait Adapter: Sync {
         let model = connection.model()?;
         let url = connection.url(EndpointIntent::ModelList).ok()??;
         let body = learned(connection.http_get(&url, "Context window detection failed."), "Fetching the context size")?;
-        let models = self.decode_model_list(connection.runtime, &body);
+        let models = self.decode_model_list(&body);
         models.into_iter().find(|entry| entry.id == model)?.context_length
     }
 
@@ -216,14 +203,13 @@ pub trait Adapter: Sync {
         count_instruct_envelope(connection, inputs, item)
     }
 
-    fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {
+    fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<i64> {
         let tokens = self.server_tokens()?;
         let prompt = render_text_completions_prompt(snapshot);
         if prompt.is_empty() {
             return None;
         }
-        let count = counted(tokens(connection, &prompt, true), "Counting the prompt")??;
-        Some((count, Method::TokenCount))
+        counted(tokens(connection, &prompt, true), "Counting the prompt")?
     }
 
     fn abort_generation(&self, _connection: &Connection) {}
@@ -233,12 +219,12 @@ pub trait Adapter: Sync {
         connection: &Connection,
         message: &mut Message,
         reasoning_tokens_base: u32,
-        snapshot: &Snapshot,
+        _snapshot: &Snapshot,
     ) -> runtime::Result<()> {
         if let Some(tokens) = self.server_tokens() {
             count_reply(message, |text| tokens(connection, text, false))
         } else {
-            finalize_from_usage(connection.runtime, message.reply_mut(), reasoning_tokens_base, snapshot);
+            finalize_from_usage(message.reply_mut(), reasoning_tokens_base);
             Ok(())
         }
     }
@@ -398,96 +384,16 @@ fn count_reply(message: &mut Message, count: impl Fn(&str) -> runtime::Result<Op
     Ok(())
 }
 
-pub(crate) fn select_tokenizer_vocabulary(
-    adapter: &dyn Adapter,
-    runtime: &Runtime,
-    inputs: &Inputs,
-) -> Option<&'static str> {
-    let model = inputs.model.as_deref()?;
-    adapter.canonicalize_model_name(runtime, model).and_then(find_canonical_vocabulary)
-}
-
-pub fn render_proxy_prompt(snapshot: &Snapshot) -> String {
-    let messages = snapshot.inputs.build_chat_completions_messages(&snapshot.plan.selected_items());
-    let mut prompt = String::new();
-    for message in messages {
-        let role = match message.role {
-            Role::System => "system",
-            Role::User => "user",
-            Role::Assistant => "assistant",
-        };
-        write!(prompt, "<|im_start|>{role}\n{}<|im_end|>\n", message.content).unwrap();
-    }
-    prompt.push_str("<|im_start|>assistant\n");
-    prompt
-}
-
-fn envelope_fit(runtime: &Runtime, snapshot: &Snapshot, providers: &[String]) -> Option<Fit> {
-    runtime.providers(|state| (state.calibration).select_prompt_envelope_fit(snapshot, providers).copied())
-}
-
-pub(crate) fn calibrated_overhead(
-    runtime: &Runtime,
-    snapshot: &Snapshot,
-    providers: &[String],
-) -> Option<Vec<(Overhead, Estimate)>> {
-    let fit = envelope_fit(runtime, snapshot, providers)?;
-    let messages = Ratio::from(snapshot.plan.selected.len() as i64);
-    Some(vec![
-        (Overhead::MessageEnvelope, Estimate::measured((fit.envelope * messages).ceil(), Method::Calibrated)),
-        (Overhead::Request, Estimate::measured(fit.fixed.ceil(), Method::Calibrated)),
-    ])
-}
-
-pub(crate) fn count_chat_prompt(
-    connection: &Connection,
-    snapshot: &Snapshot,
-    providers: &[String],
-) -> Option<(i64, Method)> {
-    let runtime = connection.runtime;
-    let name = select_tokenizer_vocabulary(connection.adapter(), runtime, &snapshot.inputs)?;
-    let count = if let Some(fit) = envelope_fit(runtime, snapshot, providers) {
-        let messages = snapshot.plan.selected.len() as i64;
-        let items = Ratio::from(sum_tokenized_context_items(snapshot));
-        (items + fit.predict(messages)).ceil()
-    } else {
-        let prompt = render_proxy_prompt(snapshot);
-        let count = counted(Vocabulary::built_in(name).count(&prompt), "Counting the prompt")?;
-        i64::try_from(count).ok()?
-    };
-    Some((count, Method::Tokenizer))
-}
-
-pub(crate) fn finalize_from_usage(
-    runtime: &Runtime,
-    model: &mut ModelReply,
-    reasoning_tokens_base: u32,
-    snapshot: &Snapshot,
-) {
+pub(crate) fn finalize_from_usage(model: &mut ModelReply, reasoning_tokens_base: u32) {
     let reasoning = model.reasoning_tokens.saturating_sub(reasoning_tokens_base);
     model.completion_tokens = model.completion_tokens.saturating_sub(reasoning);
-    runtime.providers(|state| {
-        state.calibration.record_prompt_envelope_sample(snapshot);
-        state.parity.reconcile_prompt_parity(snapshot);
-    });
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use serde_json::json;
-
     use super::*;
-    use crate::context::RequestType;
-    use crate::support::staging::{
-        LLAMA, add_user_turn, live_chat, llama_vocabulary, openrouter_chat, populate, staged, test_model_chat,
-    };
-    use crate::support::transcript::{SYSTEM_PROMPT, populate_standard_transcript};
-
-    fn freeze(connection: &Connection, chat: &Chat) -> Snapshot {
-        connection.freeze_prompt_snapshot(chat, RequestType::Completion, None, None, None).unwrap()
-    }
 
     #[test]
     fn a_reply_counts_its_content_and_its_reasoning() {
@@ -501,29 +407,11 @@ mod tests {
 
     #[test]
     fn usage_reasoning_past_its_base_is_taken_out_of_the_completion_count() {
-        let runtime = staged("provider-usage-reasoning");
-        let id = test_model_chat(&runtime, Some("Be brief."), json!({}));
-        add_user_turn(&runtime, &id, "Hello there.");
-        let snapshot = freeze(&runtime.connection(&id).unwrap(), &live_chat(&runtime, &id));
         let mut model = ModelReply { completion_tokens: 142, reasoning_tokens: 30, ..ModelReply::default() };
-        finalize_from_usage(&runtime, &mut model, 0, &snapshot);
+        finalize_from_usage(&mut model, 0);
         assert_eq!((model.completion_tokens, model.reasoning_tokens), (112, 30));
         model.completion_tokens = 142;
-        finalize_from_usage(&runtime, &mut model, 30, &snapshot);
+        finalize_from_usage(&mut model, 30);
         assert_eq!(model.completion_tokens, 142);
-    }
-
-    #[test]
-    fn a_chat_prompt_counts_through_its_models_vocabulary_and_not_without_one() {
-        let runtime = staged("provider-chat-prompt-count");
-        let id = openrouter_chat(&runtime, LLAMA, Some(SYSTEM_PROMPT), json!({}));
-        populate(&runtime, &id, populate_standard_transcript);
-        let connection = runtime.connection(&id).unwrap();
-        let snapshot = freeze(&connection, &live_chat(&runtime, &id));
-        let count = llama_vocabulary().count(&render_proxy_prompt(&snapshot)).unwrap();
-        let counted = Some((i64::try_from(count).unwrap(), Method::Tokenizer));
-        assert_eq!(count_chat_prompt(&connection, &snapshot, &[]), counted);
-        let inputs = Inputs { model: Some("anthropic/claude-sonnet-5".to_owned()), ..snapshot.inputs.clone() };
-        assert_eq!(count_chat_prompt(&connection, &Snapshot { inputs, ..snapshot }, &[]), None);
     }
 }

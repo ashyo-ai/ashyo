@@ -51,7 +51,6 @@ mod runtime;
 mod settings;
 mod sillytavern;
 mod streaming;
-mod tokenizer;
 mod transcript_file;
 mod transport;
 mod view;

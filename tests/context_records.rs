@@ -4,8 +4,8 @@ use ashyo::chat::{Chat, Records, Store, Turn};
 use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, Estimate, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget, LoreRolls, Method, ParityDeltas,
-    ProviderCounts, RequestType, SkipReason, Snapshot, estimate_token_weight, freeze_context_budget,
+    Budget, Estimate, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget, LoreRolls, Method, ProviderCounts,
+    RequestType, SkipReason, Snapshot, build_prompt_estimate, estimate_token_weight, freeze_context_budget,
     hash_context_content, measure_token_weight, read_message_itemization,
 };
 use ashyo::prompt::{CandidateKind, Inputs, OutletFeed, Placement, Role};
@@ -471,11 +471,11 @@ fn gc_scrubs_blobs_only_under_a_well_formed_version_zero_record() {
     assert_eq!(log_seqs(&store), [1, 2]);
 }
 
-struct Counts(i64, Method);
+struct Counts(i64);
 
 impl ProviderCounts for Counts {
-    fn count_prompt(&self, _snapshot: &Snapshot) -> Option<(i64, Method)> {
-        Some((self.0, self.1))
+    fn count_prompt(&self, _snapshot: &Snapshot) -> Option<i64> {
+        Some(self.0)
     }
 }
 
@@ -496,8 +496,7 @@ fn generate_priced(
 }
 
 fn estimate_total(snapshot: &Snapshot) -> i64 {
-    let estimator = estimator(&NoCounts);
-    estimator.build_prompt_estimate(snapshot).total
+    build_prompt_estimate(snapshot).total
 }
 
 fn request_prompt(snapshot: &Snapshot) -> Value {
@@ -517,7 +516,7 @@ fn artifact(prompt: &ItemizedPrompt) -> Value {
 
 fn itemize(store: &Store, chat: &Chat, message_id: Uuid) -> Itemization {
     let records = store.records().unwrap();
-    read_message_itemization(records.as_ref(), chat, message_id, &estimator(&NoCounts)).unwrap()
+    read_message_itemization(records.as_ref(), chat, message_id).unwrap()
 }
 
 fn itemized(store: &Store, chat: &Chat, message_id: Uuid) -> ItemizedPrompt {
@@ -548,9 +547,7 @@ fn a_message_a_prompt_rule_rewrote_keeps_its_rewritten_text_in_the_record_throug
         registered("rewritten-content", chat(&mut config, koboldcpp::KEY, Some("Be brief.")));
     add_user_turn(&mut chat, "Hello [mood].");
     let generation = (RequestType::Completion, None);
-    let parity = ParityDeltas::default();
-    let planned =
-        estimator(&NoCounts).freeze_prompt_snapshot((&chat, None, None), &config, &parity, generation, None, None);
+    let planned = estimator(&NoCounts).freeze_prompt_snapshot((&chat, None, None), &config, generation, None, None);
     let reply = record_reply(&runtime, &mut chat, "Hi.", &planned.unwrap());
     sweep(&runtime, &store, &mut chat);
     reopen(&runtime, &mut chat);
@@ -784,7 +781,7 @@ fn the_recorded_budget_survives_reconfiguration() {
 fn the_measured_count_round_trips_through_the_record() {
     let (runtime, store, config, mut chat) = storyteller("itemization-count");
     add_user_turn(&mut chat, "Hello there.");
-    let counts = Counts(4321, Method::TokenCount);
+    let counts = Counts(4321);
     let (message, _) = generate_priced(&runtime, &config, &mut chat, "A reply.", &counts, None);
     let count = recorded(&store, &chat, message).snapshot.measured_count.unwrap();
     assert_eq!(count, Estimate::measured(4321, Method::TokenCount));
@@ -907,7 +904,7 @@ fn the_preflight_passes_reach_the_itemization() {
     chat.set_setting(&config, Kind::Connection, "context_size", &json!(1200)).unwrap();
     chat.set_setting(&config, Kind::TextCompletions, "max_tokens", &json!(1024)).unwrap();
     let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let budget = freeze_context_budget(&chat, &config, &inputs, &ParityDeltas::default()).unwrap();
+    let budget = freeze_context_budget(&chat, &config, &inputs).unwrap();
     let (message, snapshot) = generate_priced(&runtime, &config, &mut chat, "A reply.", &DenseCounts(3), budget);
     assert!(snapshot.preflight_passes >= 2);
     let record = read_record(&store, message);

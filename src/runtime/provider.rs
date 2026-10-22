@@ -10,11 +10,11 @@ use uuid::Uuid;
 use crate::chat::{self, Chat, Message, Patch, token_count};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
-    Calibration, Collector, Estimate, Estimator, Method, Overhead, ParityDeltas, Plan, ProviderCounts, Replan,
-    RequestType, Snapshot, collect_system_prompt_candidate, fetch_chat_connection_context_size, stamped_content_tokens,
+    Collector, Estimator, Plan, ProviderCounts, Replan, RequestType, Snapshot, collect_system_prompt_candidate,
+    fetch_chat_connection_context_size, stamped_content_tokens,
 };
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
-use crate::provider::{self, Adapter, Model, ModelProvider, Recovery};
+use crate::provider::{Adapter, Model, ModelProvider, Recovery};
 use crate::report::Chain;
 use crate::settings_patch;
 use crate::transport::{self, ContentType, Request, Stop};
@@ -27,9 +27,6 @@ const LOADED_MODEL: &str = "Loaded model";
 
 #[derive(Default)]
 pub(crate) struct ProviderState {
-    pub(crate) parity: ParityDeltas,
-    pub(crate) calibration: Calibration,
-    pub(crate) model_provider_names: HashMap<String, String>,
     pub(crate) fragment_counts: HashMap<(String, Option<String>, String), i64>,
     slots: HashMap<ProviderKey, Box<dyn Any + Send>>,
 }
@@ -185,12 +182,11 @@ impl<'a> Connection<'a> {
         prompt: Option<&str>,
         replan: Option<Replan>,
     ) -> Result<Snapshot> {
-        let parity = self.runtime.providers(|state| state.parity.clone());
         let estimator = Estimator { provider: self };
         let records = self.runtime.chat_records(&chat.id)?;
         let generation = (request_type, source_turn);
         let planned = (chat, None, prompt);
-        Ok(estimator.freeze_prompt_snapshot(planned, &self.config, &parity, generation, replan, records.as_ref())?)
+        Ok(estimator.freeze_prompt_snapshot(planned, &self.config, generation, replan, records.as_ref())?)
     }
 
     pub fn stamp_counted(&self) {
@@ -287,7 +283,7 @@ impl<'a> Connection<'a> {
             name: LOADED_MODEL.to_owned(),
             context_length: None,
         });
-        Ok(loaded.into_iter().chain(self.adapter().decode_model_list(self.runtime, &body)).collect())
+        Ok(loaded.into_iter().chain(self.adapter().decode_model_list(&body)).collect())
     }
 
     pub(crate) fn resolve_content_tokens(&self, item: &Candidate) -> Option<i64> {
@@ -330,16 +326,8 @@ impl ProviderCounts for Connection<'_> {
         }
     }
 
-    fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
+    fn count_prompt(&self, snapshot: &Snapshot) -> Option<i64> {
         self.adapter().count_prompt(self, snapshot)
-    }
-
-    fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        self.adapter().estimate_overhead(self.runtime, snapshot)
-    }
-
-    fn tokenizer_vocabulary(&self, inputs: &Inputs) -> Option<&'static str> {
-        provider::select_tokenizer_vocabulary(self.adapter(), self.runtime, inputs)
     }
 }
 
@@ -377,36 +365,11 @@ impl Runtime {
         self.lock().open_chat(chat_id).is_some_and(|chat| chat.stamp_message(message_id, tokens, hash))
     }
 
-    pub(super) fn fetch_model_provider_list(
-        &self,
-        provider: &Provider,
-        stop: &Stop,
-    ) -> Result<Option<Vec<ModelProvider>>> {
-        let Some(url) = provider.endpoint_url(EndpointIntent::ModelProviderList) else {
-            return Ok(None);
-        };
-        let body = self.http_get(&url, &[], "Model provider listing failed.", stop)?;
-        Ok(Some(provider.key.adapter().decode_model_provider_list(&body)))
-    }
-
     pub fn list_model_providers(&self, provider: &Provider) -> Result<Vec<ModelProvider>> {
-        let providers = self
-            .fetch_model_provider_list(provider, &Stop::never())?
-            .ok_or(Error::ModelProvidersUnavailable(provider.key))?;
-        self.record_model_provider_names(&providers);
-        Ok(providers)
-    }
-
-    pub(super) fn record_model_provider_names(&self, providers: &[ModelProvider]) {
-        let mut shared = self.lock();
-        let names = &mut shared.providers.model_provider_names;
-        for provider in providers {
-            names.insert(provider.id.clone(), provider.name.clone());
-        }
-    }
-
-    pub(super) fn model_provider_names_missing(&self) -> bool {
-        self.lock().providers.model_provider_names.is_empty()
+        let unavailable = Error::ModelProvidersUnavailable(provider.key);
+        let url = provider.endpoint_url(EndpointIntent::ModelProviderList).ok_or(unavailable)?;
+        let body = self.http_get(&url, &[], "Model provider listing failed.", &Stop::never())?;
+        Ok(provider.key.adapter().decode_model_provider_list(&body))
     }
 
     pub fn refresh_chat_connection_metadata(&self, chat_id: &str) -> Result<()> {
@@ -424,14 +387,7 @@ impl Runtime {
             return Ok(false);
         }
         let size = fetch_chat_connection_context_size(&connection.chat, &connection.config, &connection);
-        let providers = if self.model_provider_names_missing() {
-            let fetched = self.fetch_model_provider_list(connection.config.provider(connection.key), &connection.stop);
-            learned(fetched, "Fetching the model providers").flatten()
-        } else {
-            None
-        };
         let mut shared = self.lock();
-        let shared = &mut *shared;
         let chat = match shared.open_chat(chat_id) {
             Some(chat) if chat.opening == opening => chat,
             None => {
@@ -439,7 +395,7 @@ impl Runtime {
                 return Ok(false);
             }
             Some(_) => {
-                if size.is_some() || providers.is_some() {
+                if size.is_some() {
                     warn!(
                         "Fetching chat {chat_id}'s connection metadata learned nothing: the chat \
                          was reopened while it was fetched"
@@ -452,10 +408,6 @@ impl Runtime {
             let config = &connection.config;
             chat.set_setting(config, Kind::Connection, "context_size", &json!(size))?;
             shared.revise();
-        }
-        let names = &mut shared.providers.model_provider_names;
-        for provider in providers.into_iter().flatten() {
-            names.insert(provider.id, provider.name);
         }
         Ok(true)
     }

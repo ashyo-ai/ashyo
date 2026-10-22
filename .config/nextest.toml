@@ -9,11 +9,6 @@
 # A hung test is killed after three periods instead of stalling the run.
 slow-timeout = { period = "10s", terminate-after = 3 }
 
-# The one test that takes a second or more alone starts first, so it never ends the run alone.
-[[profile.default.overrides]]
-priority = 100
-filter = 'test(=provider::codex_counts_its_slugs_by_the_shared_fragments_vocabulary)'
-
 [profile.tui]
 default-filter = 'test(/^tui::/) | test(/^logging::/) | test(/^flags::/) | test(/^text::/)'
 
@@ -28,9 +23,6 @@ default-filter = 'test(/^provider::/) | test(/^transport::/) | test(/^auth::/) |
 
 [profile.prompt]
 default-filter = 'test(/^prompt::/) | test(/^context::/) | test(/^context_records::/) | test(/^lore::/) | test(/^rules::/)'
-
-[profile.tokenizer]
-default-filter = 'test(/^tokenizer::/)'
 
 [profile.config]
 default-filter = 'test(/^config::/) | test(/^settings::/) | test(/^card::/) | test(/^item_file::/) | test(/^sillytavern::/) | test(/^world_info::/)'

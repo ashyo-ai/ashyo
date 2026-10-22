@@ -964,9 +964,10 @@ fn synthetic_prompt() -> ItemizedPrompt {
             ],
         },
         budget: Some(PromptBudget {
-            budget: Budget::new(4512, 512, 0),
+            budget: Budget::new(4512, 112, 400),
             used: 1200,
-            remaining: 2800,
+            limit: 4400,
+            remaining: 3200,
             over: false,
             lore: Some(context::LoreBudget { used: 340, budget: 1920 }),
         }),

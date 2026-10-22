@@ -16,10 +16,6 @@ pub enum Method {
     FixedOverhead,
     #[strum(serialize = "Backend token count")]
     TokenCount,
-    #[strum(serialize = "Ashyo tokenizer")]
-    Tokenizer,
-    #[strum(serialize = "Calibrated envelope")]
-    Calibrated,
 }
 
 crate::labels!(Method);
