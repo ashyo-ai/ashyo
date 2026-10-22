@@ -374,41 +374,34 @@ fn malformed_state_json_names_the_state() {
     ));
 }
 
-const PASSAGE: usize = 8192;
-
-fn passage(seed: usize) -> String {
+#[test]
+fn text_saved_past_the_first_dictionary_threshold_is_compressed_against_a_trained_dictionary_and_reads_back() {
+    const PASSAGE: usize = 8192;
     const WORDS: [&str; 24] = [
         "lantern", "river", "quietly", "the", "mill", "beyond", "copper", "village", "wind", "and", "stone", "night",
         "a", "bridge", "under", "climbs", "old", "pass", "warm", "of", "glass", "slowly", "tower", "over",
     ];
-    let mut state = (seed as u64).wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-    let mut text = format!("Passage {seed}.");
-    while text.len() < PASSAGE {
-        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        text.push(' ');
-        text.push_str(WORDS[(state >> 33) as usize % WORDS.len()]);
-    }
-    text
-}
-
-fn query<T: rusqlite::types::FromSql>(store: &Store, sql: &str) -> Vec<T> {
-    let connection = rusqlite::Connection::open(store.path()).unwrap();
-    let mut statement = connection.prepare(sql).unwrap();
-    statement.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect()
-}
-
-#[test]
-fn text_saved_past_the_first_dictionary_threshold_is_compressed_against_a_trained_dictionary_and_reads_back() {
     let store = scratch::store("dictionary");
     let mut chat = Chat::new(None);
     let passages = usize::try_from(FIRST_DICTIONARY).unwrap().div_ceil(PASSAGE) + 1;
     for seed in 0..passages {
-        let message = Message::human(&chat, &Config::default(), passage(seed));
+        let step = |state: u64| state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        let mut state = step(seed as u64);
+        let mut text = format!("Passage {seed}.");
+        while text.len() < PASSAGE {
+            state = step(state);
+            text.push(' ');
+            text.push_str(WORDS[(state >> 33) as usize % WORDS.len()]);
+        }
+        let message = Message::human(&chat, &Config::default(), text);
         chat.register_turn(Turn::new(message));
     }
     committed(&mut chat, &store);
-    assert_eq!(query::<i64>(&store, "SELECT count(*) FROM dictionary"), [1]);
-    assert_ne!(query::<i64>(&store, "SELECT count(*) FROM text WHERE dictionary = 1"), [0]);
+    let count = |sql: &str| -> i64 {
+        rusqlite::Connection::open(store.path()).unwrap().query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    assert_eq!(count("SELECT count(*) FROM dictionary"), 1);
+    assert_ne!(count("SELECT count(*) FROM text WHERE dictionary = 1"), 0);
     assert_eq!(store.open().unwrap().turns, *chat.turns, "every row reads back through its dictionary");
 }
 
