@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::Path;
 
 use ashyo::chat::Chat;
 use ashyo::config::{
@@ -678,4 +679,47 @@ fn keys_split_at_commas_outside_a_regular_expression() {
     assert_eq!(split_keys("/a{1,3}/i, b, /x,y/"), ["/a{1,3}/i", "b", "/x,y/"]);
     assert_eq!(split_keys("/path/x, y"), ["/path/x", "y"], "a slash pair followed by text is no expression");
     assert_eq!(join_keys(split_keys("/a{1,3}/i, b").iter().map(String::as_str)), "/a{1,3}/i, b");
+}
+
+#[test]
+fn every_module_holding_tests_is_named_by_exactly_one_area_profile() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut holding = Vec::new();
+    for file in ["tests/main.rs", "src/lib.rs", "src/main.rs"].map(|file| root.join(file)) {
+        let dir = file.parent().unwrap();
+        let mut target = None;
+        for line in fs::read_to_string(&file).unwrap().lines() {
+            if let Some(path) = line.strip_prefix("#[path = \"").and_then(|path| path.strip_suffix("\"]")) {
+                target = Some(dir.join(path));
+            }
+            let Some(name) = line.strip_prefix("pub ").unwrap_or(line).strip_prefix("mod ") else {
+                continue;
+            };
+            let name = name.trim_end_matches([';', '{', ' ']);
+            let sources = match target.take() {
+                Some(path) => vec![path],
+                None => vec![dir.join(format!("{name}.rs")), dir.join(name)],
+            };
+            let holds = (sources.into_iter().filter(|path| path.exists()))
+                .flat_map(|path| if path.is_dir() { scratch::files(&path) } else { vec![path] })
+                .map(|path| fs::read_to_string(path).unwrap())
+                .any(|text| text.contains("#[test]") || text.contains("scenarios!"));
+            if holds {
+                holding.push(name.to_owned());
+            }
+        }
+    }
+    holding.sort();
+    holding.dedup();
+    let profiles = fs::read_to_string(root.join(".config/nextest.toml")).unwrap();
+    let mut named: Vec<&str> = (profiles.lines())
+        .filter_map(|line| line.strip_prefix("default-filter = '")?.strip_suffix('\''))
+        .flat_map(|filter| filter.split(" | "))
+        .map(|term| {
+            let module = term.strip_prefix("test(/^").and_then(|term| term.strip_suffix("::/)"));
+            module.unwrap_or_else(|| panic!("{term} is not of the form test(/^module::/)"))
+        })
+        .collect();
+    named.sort_unstable();
+    assert_eq!(named, holding);
 }

@@ -1,7 +1,9 @@
-# The test runner is `cargo nextest run`: one process per test, all in parallel, about 5 s for the suite
-# against 17 s under `cargo test`. Every file in tests/ is a module of the one `suite` binary, so iterate on
-# a file with `cargo nextest run -E 'test(/^runtime::/)'` or on a test with `-E 'test(<name>)'`; run the
-# whole suite once per commit.
+# The test runner is `cargo nextest run`: one process per test, all in parallel, about 2.4 s for the suite against
+# 3.4 s under `cargo test`. Run the whole suite once per commit; while iterating, run an area with
+# `cargo nextest run -P <area>`, one of the profiles below, or one test with `-E 'test(<name>)'`, which also narrows
+# an area. An area's filter names the top-level modules holding its tests across the library, the binary and the
+# `suite` binary of tests/, one `test(/^module::/)` each, and a test in tests/config.rs checks that every module
+# holding tests is named by exactly one area, so a new test file joins one.
 
 [profile.default]
 # A hung test is killed after three periods instead of stalling the run.
@@ -11,3 +13,24 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 [[profile.default.overrides]]
 priority = 100
 filter = 'test(=provider::codex_counts_its_slugs_by_the_shared_fragments_vocabulary)'
+
+[profile.tui]
+default-filter = 'test(/^tui::/) | test(/^logging::/) | test(/^flags::/) | test(/^text::/)'
+
+[profile.chat]
+default-filter = 'test(/^chat::/) | test(/^chat_model::/) | test(/^transcript_file::/)'
+
+[profile.runtime]
+default-filter = 'test(/^runtime::/) | test(/^streaming::/) | test(/^view::/)'
+
+[profile.provider]
+default-filter = 'test(/^provider::/) | test(/^transport::/) | test(/^auth::/) | test(/^network::/)'
+
+[profile.prompt]
+default-filter = 'test(/^prompt::/) | test(/^context::/) | test(/^context_records::/) | test(/^lore::/) | test(/^rules::/)'
+
+[profile.tokenizer]
+default-filter = 'test(/^tokenizer::/)'
+
+[profile.config]
+default-filter = 'test(/^config::/) | test(/^settings::/) | test(/^card::/) | test(/^item_file::/) | test(/^sillytavern::/) | test(/^world_info::/)'
