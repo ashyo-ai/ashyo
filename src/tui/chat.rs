@@ -2735,7 +2735,13 @@ impl Chat {
             ),
         };
         let measured = measured(timing);
-        let tokens = self.counted(turn.id).unwrap_or(message).current_tokens();
+        let (tokens, generated) = match swiping {
+            Some(_) => (Tokens::default(), None),
+            None => (
+                self.counted(turn.id).unwrap_or(message).current_tokens(),
+                generation_tokens(message.generated_tokens()),
+            ),
+        };
         let mut figures = Vec::new();
         if ui.show_message_token_count
             && let Some(count) = token_count(tokens)
@@ -2759,7 +2765,7 @@ impl Chat {
         }
         rows.push(Line::from(header));
         if ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured.is_some() {
-            for line in timing_lines(message.time_created, timing, generation_tokens(message.generated_tokens())) {
+            for line in timing_lines(message.time_created, timing, generated) {
                 rows.push(Line::styled(format!("{}{line}", " ".repeat(column)), fg(P.dim)));
             }
         }

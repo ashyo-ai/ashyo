@@ -1687,8 +1687,11 @@ fn the_timing_lines_are_drawn_under_the_header() {
         reasoning: String::new(),
         timing: Timing { content_duration: 3.0, reasoning_duration: 0.5, reply_received_time: Some(later) },
     });
+    app.ui.show_message_token_count = true;
     let rows = card_rows(&app);
     assert_eq!(rows[4..6], ["   Generation time: 3.00s", "   Thinking time: 0.50s"], "a swipe shows its live timing");
+    let figured = rows.iter().filter(|row| row.contains("Token rate") || row.ends_with(" · 15t")).count();
+    assert_eq!(figured, 0, "and no token figure of the alternate it replaces: {rows:#?}");
 }
 
 #[test]
