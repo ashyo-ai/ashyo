@@ -503,7 +503,6 @@ enum Change {
     Tail(usize),
     Raise(usize),
     Splice(Splice),
-    Open,
 }
 
 type Reused = VecDeque<(usize, Block, Height)>;
@@ -760,12 +759,11 @@ impl Shape {
 struct Sizing {
     shape: Shape,
     ui: Ui,
-    open: Option<bool>,
 }
 
 impl Sizing {
-    fn new(look: &Look, column: usize, open: Option<bool>) -> Sizing {
-        Sizing { shape: Shape::new(0, look, column), ui: look.ui.clone(), open }
+    fn new(look: &Look, column: usize) -> Sizing {
+        Sizing { shape: Shape::new(0, look, column), ui: look.ui.clone() }
     }
 }
 
@@ -784,8 +782,8 @@ pub struct Batch {
 
 impl Batch {
     pub fn estimate(&mut self) {
-        let Sizing { shape, ui, open } = &self.sizing;
-        let (shape, open) = (*shape, opened(*open, false, ui));
+        let Sizing { shape, ui } = &self.sizing;
+        let (shape, open) = (*shape, opened(None, false, ui));
         let look = Look { width: shape.width, page: shape.page, focused: false, now: Instant::now(), ui };
         let mut bodies = Vec::new();
         let mut depth = self.shown.as_ref().map_or(0, |&(_, below)| below) + counted(&self.turns);
@@ -1074,7 +1072,6 @@ pub enum MessageAction {
     Copy,
     Edit,
     EditReasoning,
-    FoldReasoning(bool),
     CopyReasoning,
     RemoveReasoning,
     CopyCode,
@@ -1094,8 +1091,6 @@ impl MessageAction {
             MessageAction::Copy => "Copy",
             MessageAction::Edit => "Edit",
             MessageAction::EditReasoning => "Edit reasoning",
-            MessageAction::FoldReasoning(true) => "Fold reasoning",
-            MessageAction::FoldReasoning(false) => "Unfold reasoning",
             MessageAction::CopyReasoning => "Copy reasoning",
             MessageAction::RemoveReasoning => "Remove reasoning",
             MessageAction::CopyCode => "Copy code",
@@ -1134,7 +1129,6 @@ pub struct Chat {
     pub mark: Option<usize>,
     pub anchor: Option<usize>,
     pub inspector: bool,
-    pub open: Option<bool>,
     opens: HashMap<Uuid, bool>,
     pub edit: Option<Edit>,
     marker: Option<Uuid>,
@@ -1309,7 +1303,7 @@ impl Chat {
             job,
             turns: loaded.turns,
             loading: loaded.loading,
-            sizing: Sizing::new(look, self.column(look.ui), self.open),
+            sizing: Sizing::new(look, self.column(look.ui)),
             shown: self.shown.clone().map(|shown| (shown, below)),
             laid: Vec::new(),
             bodies: Vec::new(),
@@ -1371,7 +1365,7 @@ impl Chat {
             match change {
                 Change::Turn(at) | Change::Tail(at) => *at += count,
                 Change::Splice(splice) => splice.from += count,
-                Change::Raise(_) | Change::Open => {}
+                Change::Raise(_) => {}
             }
         }
         if empty {
@@ -1631,7 +1625,7 @@ impl Chat {
                     None => return false,
                 },
                 Change::Tail(at) => *at = splice.moved(*at).unwrap_or(splice.from),
-                Change::Raise(_) | Change::Open => {}
+                Change::Raise(_) => {}
             }
             true
         });
@@ -1783,20 +1777,25 @@ impl Chat {
         }
     }
 
-    pub fn toggle_reasoning(&mut self, display: ReasoningDisplay) {
-        let open = (self.open).unwrap_or(display == ReasoningDisplay::AlwaysExpanded);
-        self.open = Some(!open);
-        self.opens.clear();
-        self.change(Change::Open);
+    pub fn toggle_reasoning(&mut self, ui: &Ui) {
+        let Some((at, _)) = self.selection().filter(|&(first, last)| first == last) else {
+            return;
+        };
+        let turn = &self.turns[at];
+        let Some(message) = turn.active().filter(|_| !self.streams(turn.id) && self.reasoned(at)) else {
+            return;
+        };
+        let open = self.reasoning_open(message, self.last_reasoning() == Some(at), ui);
+        self.opens.insert(message.id, !open);
+        self.change(Change::Turn(at));
     }
 
     pub fn reset_reasoning(&mut self) {
-        self.open = None;
         self.opens.clear();
     }
 
     fn reasoning_open(&self, message: &Message, last: bool, ui: &Ui) -> bool {
-        opened(self.opens.get(&message.id).copied().or(self.open), last, ui)
+        opened(self.opens.get(&message.id).copied(), last, ui)
     }
 
     fn swipeable(&self) -> Option<&TurnView> {
@@ -1829,17 +1828,10 @@ impl Chat {
         turns.iter().filter_map(|&id| self.place(id).map(|at| (at, &self.turns[at]))).collect()
     }
 
-    fn message_actions(
-        &self,
-        (at, message): (usize, &Message),
-        ui: &Ui,
-        editable: bool,
-    ) -> impl Iterator<Item = MessageAction> {
+    fn message_actions(message: &Message, editable: bool) -> impl Iterator<Item = MessageAction> {
         let reasoned = message.reply.as_deref().is_some_and(|model| !model.reasoning.is_empty());
-        let open = reasoned && self.reasoning_open(message, self.last_reasoning() == Some(at), ui);
         let coded = !markdown::code_blocks(&message.content).is_empty();
         [
-            reasoned.then_some(MessageAction::FoldReasoning(open)),
             reasoned.then_some(MessageAction::CopyReasoning),
             (reasoned && editable).then_some(MessageAction::RemoveReasoning),
             coded.then_some(MessageAction::CopyCode),
@@ -1848,7 +1840,7 @@ impl Chat {
         .flatten()
     }
 
-    pub fn actions(&self, turns: &[Uuid], ui: &Ui) -> Vec<MessageAction> {
+    pub fn actions(&self, turns: &[Uuid]) -> Vec<MessageAction> {
         let found = self.find_all(turns);
         let (Some(&(first, turn)), Some(&(last, _))) = (found.first(), found.last()) else {
             return Vec::new();
@@ -1861,7 +1853,7 @@ impl Chat {
             if !found.iter().any(|(_, turn)| self.streams(turn.id)) {
                 actions.push(MessageAction::Copy);
                 if let Some(message) = single {
-                    actions.extend(self.message_actions((first, message), ui, false));
+                    actions.extend(Self::message_actions(message, false));
                 }
             }
             actions.extend(itemized.then_some(MessageAction::Itemization));
@@ -1883,7 +1875,7 @@ impl Chat {
         if message.reply.is_some() {
             actions.push(MessageAction::EditReasoning);
         }
-        actions.extend(self.message_actions((first, message), ui, true));
+        actions.extend(Self::message_actions(message, true));
         if itemized {
             actions.push(MessageAction::Itemization);
         }
@@ -1927,13 +1919,6 @@ impl Chat {
                 Some(message) => message.content.to_string(),
                 None => transcript::plain_messages(found.iter().filter_map(|(_, turn)| turn.active())),
             })),
-            MessageAction::FoldReasoning(open) => {
-                if let Some(message) = shown().map(|message| message.id) {
-                    self.opens.insert(message, !open);
-                    self.change(Change::Turn(index));
-                }
-                Command::None
-            }
             MessageAction::CopyReasoning => match shown().and_then(|message| message.reply.as_deref()) {
                 Some(model) => Command::Do(Action::Copy(model.reasoning.to_string())),
                 None => Command::None,
@@ -2183,7 +2168,7 @@ impl Chat {
             return;
         }
         let column = self.column(look.ui);
-        let sizing = Sizing::new(look, column, self.open);
+        let sizing = Sizing::new(look, column);
         let mut heights = Vec::with_capacity(count);
         for &(revision, raised) in raises.iter().rev() {
             match prepared.iter().position(|(at, kept, _)| *at == revision && *kept == sizing) {
@@ -2227,7 +2212,7 @@ impl Chat {
         let len = self.turns.len();
         let mut touched = Vec::new();
         let mut tail: Option<usize> = None;
-        let (mut splice, mut open) = (None, false);
+        let mut splice = None;
         let mut cut = |at: usize| tail = Some(tail.map_or(at, |from| from.min(at)));
         for &(revision, change) in &self.changes {
             match change {
@@ -2236,7 +2221,6 @@ impl Chat {
                 Change::Tail(at) => cut(at),
                 Change::Raise(_) => {}
                 Change::Splice(found) => splice = Some(found),
-                Change::Open => open = true,
             }
         }
         if blocks.live != live {
@@ -2278,9 +2262,6 @@ impl Chat {
         let from = tail.unwrap_or(len);
         fresh.push(from..len);
         let last = self.relast((was, lost), &touched, &fresh);
-        if let Some(last) = last.filter(|_| open) {
-            touched.extend((0..len.min(last + 1)).filter(|&at| self.reasoned(at)));
-        }
         if last != was {
             touched.extend(was.into_iter().chain(last));
         }

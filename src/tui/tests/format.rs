@@ -335,8 +335,8 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
 #[test]
 fn edits_to_a_message_s_content_and_reasoning_show_in_the_transcript() {
     let (mut app, _events) = start();
+    app.ui.reasoning_display = ashyo::config::ReasoningDisplay::AlwaysExpanded;
     chat_of(&mut app, &[Model("One.\n\nTwo.", "*Thinks.*")]);
-    shown_chat_mut(&mut app).open = Some(true);
     assert_shows(&mut app, "    Thinks.");
     let turn = shown_chat(&app).turns[0].clone();
     let message = turn.active().unwrap().id;

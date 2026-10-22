@@ -92,7 +92,6 @@ pub struct Shown {
     revised: u64,
     edit: Option<Editing>,
     mark: Option<(usize, usize)>,
-    open: Option<bool>,
     blocks: u64,
     visible: usize,
     place: (Option<(Key, usize)>, usize, bool),
@@ -141,8 +140,8 @@ fn turn_above(blocks: &Blocks, block: usize) -> Option<usize> {
     (0..=block).rev().find(|&at| matches!(list[at].key, Key::Turn(_)))
 }
 
-fn action_labels(chat: &Chat, turns: &[Uuid], ui: &Ui) -> Vec<String> {
-    chat.actions(turns, ui).iter().map(|action| action.label().to_owned()).collect()
+fn action_labels(chat: &Chat, turns: &[Uuid]) -> Vec<String> {
+    chat.actions(turns).iter().map(|action| action.label().to_owned()).collect()
 }
 
 fn marked_end(rows: &Rows) -> usize {
@@ -241,7 +240,6 @@ impl Session {
             revised: chat.revised(),
             edit,
             mark: chat.selection(),
-            open: chat.open,
             blocks: view.blocks.version(),
             visible,
             place: (view.anchor, view.top, view.pinned),
@@ -630,6 +628,7 @@ impl App {
             KeyCode::Left if !live => chat.swipe(Direction::Left),
             KeyCode::Right if !live => chat.swipe(Direction::Right),
             KeyCode::Tab | KeyCode::BackTab => return self.open_actions(),
+            KeyCode::Char(' ') => return self.toggle_reasoning(),
             KeyCode::Delete if !live => return self.delete_marked(),
             _ => return,
         };
@@ -690,7 +689,7 @@ impl App {
         let Some(turns) = menu.as_ref().map(|menu| &menu.turns) else {
             return;
         };
-        let labels = action_labels(chat, turns, &self.ui);
+        let labels = action_labels(chat, turns);
         match menu {
             _ if labels.is_empty() => *menu = None,
             Some(menu) if menu.pending.is_none() => {
@@ -710,9 +709,15 @@ impl App {
         let Some(Session { chat, menu, .. }) = &mut self.shown else {
             return;
         };
-        let labels = action_labels(chat, &turns, &self.ui);
+        let labels = action_labels(chat, &turns);
         if !labels.is_empty() {
             *menu = Some(MessageMenu { turns, popup: Popup::menu(labels), pending: None });
+        }
+    }
+
+    fn toggle_reasoning(&mut self) {
+        if let Some(Session { chat, .. }) = &mut self.shown {
+            chat.toggle_reasoning(&self.ui);
         }
     }
 
@@ -764,7 +769,7 @@ impl App {
             (Outcome::None | Outcome::Gave(_), pending) => menu.pending = pending,
             (Outcome::Back, Some((_, Some(back)))) => {
                 let turns = menu.turns.clone();
-                let labels = action_labels(chat, &turns, &self.ui);
+                let labels = action_labels(chat, &turns);
                 let cursor = back.min(labels.len().saturating_sub(1));
                 let popup = Popup { cursor, ..Popup::menu(labels) };
                 *open = (!popup.items.is_empty()).then_some(MessageMenu { turns, popup, pending: None });
@@ -780,7 +785,7 @@ impl App {
             (Outcome::Back, _) | (Outcome::Chose(_), Some(_)) => *open = None,
             (Outcome::Chose(index), None) => {
                 let turns = menu.turns.clone();
-                match chat.actions(&turns, &self.ui).get(index) {
+                match chat.actions(&turns).get(index) {
                     Some(&action) => self.run_action(turns, action, index),
                     None => *open = None,
                 }

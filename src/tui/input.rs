@@ -158,13 +158,6 @@ impl App {
         if key.code == KeyCode::Char('h') && key.modifiers == KeyModifiers::ALT {
             return self.open_history_dock();
         }
-        if control(&key, 'o') {
-            let display = self.ui.reasoning_display;
-            if let Some(chat) = self.chat_mut() {
-                chat.toggle_reasoning(display);
-            }
-            return;
-        }
         let chord = key.modifiers == KeyModifiers::CONTROL;
         match key.code {
             KeyCode::Up if chord => return self.step_focus(-1),

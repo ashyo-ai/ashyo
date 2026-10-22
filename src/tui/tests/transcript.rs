@@ -1,3 +1,5 @@
+use ashyo::config::ReasoningDisplay;
+
 use super::*;
 
 #[test]
@@ -1011,8 +1013,8 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     set_live(&mut app, Generate::Send(String::new()));
     app.refresh();
     let items = popup(&app).map(|popup| popup.items.clone()).unwrap_or_default();
-    let streaming = ["Copy", "Unfold reasoning", "Copy reasoning", "Itemization"];
-    assert_eq!(items, streaming, "while a reply streams, copies, folding and Itemization, never Remove reasoning");
+    let streaming = ["Copy", "Copy reasoning", "Itemization"];
+    assert_eq!(items, streaming, "while a reply streams, copies and Itemization, never Remove reasoning");
     press(&mut app, &[KeyCode::Esc]);
     shown_chat_mut(&mut app).live = None;
     press(&mut app, &[KeyCode::Tab]);
@@ -1045,8 +1047,7 @@ fn the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
     app.ui.render_markdown = false;
     draw(&mut app, 80, 40);
     mark(&mut app, 1);
-    let offers =
-        ["Disable", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Unfold reasoning", "Copy reasoning"];
+    let offers = ["Disable", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Copy reasoning"];
     assert_eq!(offered(&mut app), [&offers[..], &["Remove reasoning", "Copy code", "Itemization"]].concat());
     act(&mut app, "Copy");
     assert_eq!((app.output.pop(), app.menu().is_none()), (Some(clipboard::copy(said)), true));
@@ -1189,7 +1190,7 @@ fn a_message_and_its_reasoning_are_edited_in_the_card() {
     replace(&mut app, "Thought it through.");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(failure(&mut app), None);
-    ctrl(&mut app, 'o');
+    space(&mut app);
     assert_shows(&mut app, "    Thought it through.");
 }
 
@@ -1849,7 +1850,7 @@ fn the_message_commands_add_a_message_under_their_role() {
 fn a_cards_text_starts_at_its_roles_column() {
     let (mut app, events) = start();
     app.ui.show_message_timestamps = false;
-    app.ui.reasoning_display = ashyo::config::ReasoningDisplay::AlwaysExpanded;
+    app.ui.reasoning_display = ReasoningDisplay::AlwaysExpanded;
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
     let id = app.runtime.create_chat(false);
     for n in 1..=8 {
@@ -1910,108 +1911,152 @@ fn a_cards_text_starts_at_its_roles_column() {
     assert_eq!(card(&mut app, "Tell me"), ("┃ User".to_owned(), "┃ Tell me a story.".to_owned()), "indices hidden");
 }
 
-#[test]
-fn ctrl_o_toggles_the_reasoning_blocks_until_the_display_changes() {
-    let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
-    for n in 1..=3 {
-        add_model_turn(&app, &id, &format!("Answer {n}."), &format!("Thought {n}."));
-    }
-    add_user_turn(&app, &id, "No reasoning here.");
-    open_chat(&mut app, &id);
-    let open = |app: &App| -> Vec<usize> {
-        let rows = card_rows(app);
-        (1..=3).filter(|n| rows.contains(&format!("     Thought {n}."))).collect()
-    };
-    assert_eq!(open(&app), [0usize; 0], "always collapsed by default");
-    assert_shows(&mut app, "  ▶ Thinking...");
-    ctrl(&mut app, 'o');
-    assert_eq!(app.focus, Focus::Composer, "from any pane");
-    assert_shows(&mut app, "  ▼ Thinking...");
-    assert_eq!(open(&app), [1, 2, 3], "Ctrl-O opens every block");
-    to_transcript(&mut app);
-    ctrl(&mut app, 'o');
-    assert_eq!(open(&app), [0usize; 0], "and folds every one");
-    for (label, toggles, expected, why) in [
-        ("Always expanded", 0, vec![1, 2, 3], "the display opens them"),
-        ("Always expanded", 1, vec![], "Ctrl-O folds them"),
-        (
-            "Only last expanded",
-            0,
-            vec![3],
-            "a new display re-syncs what Ctrl-O did: the last turn with reasoning, past the turn without",
-        ),
-        ("Always collapsed", 1, vec![1, 2, 3], "Ctrl-O opens every block"),
-    ] {
-        open_settings(&mut app, Category::Appearance);
-        pick(&mut app, "Reasoning display", 0, label);
-        press(&mut app, &[KeyCode::Esc]);
-        for _ in 0..toggles {
-            ctrl(&mut app, 'o');
-        }
-        assert_eq!(open(&app), expected, "{why}");
-    }
+fn thought_chat(app: &mut App, tail: Option<&str>) -> String {
+    app.ui.reasoning_display = ReasoningDisplay::LastExpanded;
+    let mut said =
+        vec![Model("Answer 1.", "Thought 1."), Model("Answer 2.", "Thought 2."), Model("Answer 3.", "Thought 3.")];
+    said.extend(tail.map(User));
+    chat_of(app, &said)
+}
+
+fn thoughts_open(app: &App) -> Vec<usize> {
+    let rows = card_rows(app);
+    (1..=3).filter(|n| rows.contains(&format!("     Thought {n}."))).collect()
+}
+
+fn space(app: &mut App) {
+    press(app, &[KeyCode::Char(' ')]);
 }
 
 #[test]
-fn the_menu_folds_one_messages_reasoning_until_ctrl_o_or_the_display_changes() {
+fn space_folds_or_unfolds_the_marked_messages_reasoning_alone() {
+    let (mut app, _events) = start();
+    thought_chat(&mut app, None);
+    assert_eq!(thoughts_open(&app), [3], "the display opens the last block");
+    mark(&mut app, 0);
+    space(&mut app);
+    assert_eq!(thoughts_open(&app), [1, 3], "that block alone");
+    space(&mut app);
+    assert_eq!(thoughts_open(&app), [3], "and back");
+    mark(&mut app, 2);
+    space(&mut app);
+    assert_eq!(thoughts_open(&app), [0usize; 0], "the last block, open by the display");
+}
+
+#[test]
+fn space_does_nothing_on_a_message_without_reasoning() {
+    let (mut app, _events) = start();
+    thought_chat(&mut app, Some("No reasoning here."));
+    mark(&mut app, 3);
+    let revised = shown_chat(&app).revised();
+    space(&mut app);
+    assert_eq!((shown_chat(&app).revised(), thoughts_open(&app)), (revised, vec![3]), "nothing changes");
+    assert_eq!(failure(&mut app), None, "and nothing is said");
+}
+
+#[test]
+fn space_does_nothing_on_a_range_and_acts_once_it_narrows_to_one_message() {
+    let (mut app, _events) = start();
+    thought_chat(&mut app, None);
+    draw(&mut app, 80, 24);
+    mark(&mut app, 1);
+    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
+    space(&mut app);
+    assert_eq!((thoughts_open(&app), failure(&mut app)), (vec![3], None), "a range of two, silently");
+    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    space(&mut app);
+    assert_eq!(thoughts_open(&app), [2, 3], "a range back on one message is that message, as in the menu");
+}
+
+#[test]
+fn ctrl_o_no_longer_folds_reasoning() {
+    let (mut app, _events) = start();
+    thought_chat(&mut app, None);
+    ctrl(&mut app, 'o');
+    to_transcript(&mut app);
+    ctrl(&mut app, 'o');
+    assert_eq!(thoughts_open(&app), [3], "from either pane");
+}
+
+#[test]
+fn space_skips_the_swipe_being_generated_and_reaches_it_once_finished() {
     let (mut app, events) = start();
-    app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
-    let id = app.runtime.create_chat(false);
-    for n in 1..=3 {
-        add_model_turn(&app, &id, &format!("Answer {n}."), &format!("Thought {n}."));
-    }
-    open_chat(&mut app, &id);
-    let open = |app: &App| -> Vec<usize> {
-        let rows = card_rows(app);
-        (1..=3).filter(|n| rows.contains(&format!("     Thought {n}."))).collect()
-    };
+    let id = thought_chat(&mut app, None);
     let swiped = shown_chat(&app).turns[2].id;
     set_live(&mut app, Generate::Swipe(swiped));
     mark(&mut app, 1);
-    press(&mut app, &[KeyCode::Tab]);
-    let fold = |app: &App| popup(app).map(|popup| popup.items[1].clone());
-    assert_eq!(fold(&app).as_deref(), Some("Fold reasoning"), "the last block while the swipe has no reasoning");
+    space(&mut app);
+    assert_eq!(thoughts_open(&app), [0usize; 0], "the last block while the swipe has no reasoning folds");
     let mut thought = delta(&id, swiped, "");
     if let StreamEvent::Delta { reasoning, .. } = &mut thought {
         *reasoning = "Live thought.".to_owned();
     }
     events.send(thought).unwrap();
     app.drain_events();
-    assert_eq!(fold(&app).as_deref(), Some("Unfold reasoning"), "relisted once the swipe reasons");
-    press(&mut app, &[KeyCode::Esc]);
-    shown_chat_mut(&mut app).live = None;
-    act(&mut app, "Unfold reasoning");
-    assert_eq!((open(&app), app.menu().is_none()), (vec![2, 3], true), "that block alone");
-    act(&mut app, "Fold reasoning");
-    assert_eq!(open(&app), [3], "and back");
     mark(&mut app, 2);
-    act(&mut app, "Fold reasoning");
-    assert_eq!(open(&app), [0usize; 0], "the last block, open by the display");
-    ctrl(&mut app, 'o');
-    mark(&mut app, 1);
-    act(&mut app, "Fold reasoning");
-    assert_eq!(open(&app), [1, 3], "over what Ctrl-O did");
-    ctrl(&mut app, 'o');
-    ctrl(&mut app, 'o');
-    assert_eq!(open(&app), [1, 2, 3], "Ctrl-O clears the choice");
-    act(&mut app, "Fold reasoning");
+    let revised = shown_chat(&app).revised();
+    space(&mut app);
+    assert_eq!(shown_chat(&app).revised(), revised, "Space skips the swipe");
+    assert!(card_rows(&app).contains(&"     Live thought.".to_owned()), "which follows the display");
+    mark(&mut app, 0);
+    space(&mut app);
+    assert_eq!(thoughts_open(&app), [1], "the other messages answer while it streams");
+    shown_chat_mut(&mut app).live = None;
+    mark(&mut app, 2);
+    space(&mut app);
+    assert_eq!(thoughts_open(&app), [1], "finished, Space reaches it");
+}
+
+#[test]
+fn a_fold_holds_through_a_continue_that_space_skips() {
+    let (mut app, _events) = start();
+    let id = thought_chat(&mut app, None);
+    mark(&mut app, 2);
+    space(&mut app);
+    let continued = shown_chat(&app).turns[2].clone();
+    set_live(&mut app, Generate::Continue(continued.id));
+    app.handle_event(turn_event!(Start, &id, continued.clone()));
+    app.handle_event(delta(&id, continued.id, " More."));
+    space(&mut app);
+    assert_eq!(thoughts_open(&app), [0usize; 0], "folded while the continuation streams, Space skipping it");
+    let mut finished = continued;
+    reword(&mut finished, "Answer 3. More.");
+    app.handle_event(turn_event!(Finished, &id, finished));
+    assert_eq!(thoughts_open(&app), [0usize; 0], "and after it finishes");
+    space(&mut app);
+    assert_eq!(thoughts_open(&app), [3], "where Space reaches it");
+}
+
+#[test]
+fn a_display_change_drops_every_reasoning_choice() {
+    let (mut app, _events) = start();
+    thought_chat(&mut app, None);
+    mark(&mut app, 0);
+    space(&mut app);
     open_settings(&mut app, Category::Appearance);
     pick(&mut app, "Reasoning display", 0, "Always expanded");
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(open(&app), [1, 2, 3], "and so does a new display");
+    assert_eq!(thoughts_open(&app), [1, 2, 3], "the display opens every block, the choice dropped");
+    mark(&mut app, 0);
+    space(&mut app);
+    assert_eq!(thoughts_open(&app), [2, 3], "a new choice over the display");
+}
+
+#[test]
+fn a_reasoning_choice_follows_the_copy_a_move_or_a_change_makes() {
+    let (mut app, _events) = start();
+    thought_chat(&mut app, None);
     mark(&mut app, 1);
-    act(&mut app, "Fold reasoning");
-    assert_eq!(open(&app), [1, 3], "over the display");
+    space(&mut app);
     let moved = shown_chat(&app).turns[1].id;
     app.perform(Action::MoveTurns(vec![moved], 0));
     settle(&mut app);
-    assert_eq!((open(&app), shown_chat(&app).place(moved)), (vec![1, 3], None), "kept on the copy a move makes");
+    assert_eq!((thoughts_open(&app), shown_chat(&app).place(moved)), (vec![2, 3], None), "kept on a move's copy");
     let shared = shown_chat(&app).turns[2].id;
     mark(&mut app, 2);
-    act(&mut app, "Fold reasoning");
+    space(&mut app);
     act(&mut app, "Disable");
-    assert_eq!((open(&app), shown_chat(&app).place(shared)), (vec![1], None), "and on the copy a change makes");
+    assert_eq!((thoughts_open(&app), shown_chat(&app).place(shared)), (vec![2], None), "and on a change's copy");
 }
 
 #[test]
@@ -2097,7 +2142,8 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
         assert!(drawn(&app).contains(query) && found(&mut app, query) == 0, "{query:?} is drawn, not content");
     }
     for open in [true, false] {
-        ctrl(&mut app, 'o');
+        app.ui.reasoning_display =
+            if open { ReasoningDisplay::AlwaysExpanded } else { ReasoningDisplay::AlwaysCollapsed };
         for query in ["Pondering", "Thinks 5"] {
             assert!(drawn(&app).contains(query) == open && found(&mut app, query) == 0, "{query:?} is reasoning");
         }
@@ -2433,7 +2479,7 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
             add_user_turn(&app, &id, &said);
         }
     }
-    app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
+    app.ui.reasoning_display = ReasoningDisplay::LastExpanded;
     open_chat(&mut app, &id);
     let partial = |app: &mut App, above: usize| {
         let mut view = app.runtime.chat_view(&id).unwrap();
@@ -2610,8 +2656,8 @@ fn display_rules_change_what_the_transcript_shows_and_finds_within_their_depths_
     let rule = json!({"global": true, "pattern": "/HP \\d+/g", "replacement": "HP ?", "mode": "display_only",
                       "min_depth": 1, "applies_to": ["your_messages", "replies", "reasoning"]});
     app.runtime.save_library_object(Kind::RegexScript, None, "Status", rule.as_object().unwrap()).unwrap();
+    app.ui.reasoning_display = ReasoningDisplay::AlwaysExpanded;
     chat_of(&mut app, &[User("Ready, HP 10."), Model("Hit, HP 7.", "Aim, HP 7.")]);
-    ctrl(&mut app, 'o');
     assert_shows(&mut app, "Ready, HP ?.");
     assert_shows(&mut app, "Hit, HP 7.");
     assert_shows(&mut app, "Aim, HP 7.");
@@ -2714,12 +2760,11 @@ fn every_change_leaves_the_layout_a_whole_layout_would() {
     step(&mut app, "a switch back to the first branch", &|app| app.perform(Action::SwitchLeaf(leaf)));
     let middle = spot(&app, "Turn 20 ");
     step(&mut app, "a switch into the middle", &|app| app.perform(Action::SwitchLeaf(Some(middle))));
-    step(&mut app, "Ctrl+O", &|app| ctrl(app, 'o'));
-    let fold = |app: &mut App| {
+    let unfold = |app: &mut App| {
         mark(app, shown_chat(app).place(turn_id(app, "Turn 17 ")).unwrap());
-        act(app, "Fold reasoning");
+        space(app);
     };
-    step(&mut app, "one block's fold", &fold);
+    step(&mut app, "one block's unfold", &unfold);
     step(&mut app, "a switch back to the leaf", &|app| app.perform(Action::SwitchLeaf(leaf)));
     let newest = shown_chat(&app).turns.back().unwrap().id;
     step(&mut app, "deleting the newest", &|app| app.perform(Action::DeleteTurns(vec![newest])));
@@ -2786,7 +2831,7 @@ fn a_delta_wraps_into_the_rows_a_full_wrap_gives_without_markdown() {
 #[test]
 fn a_send_that_streamed_reasoning_and_then_failed_expands_the_last_reasoning_kept() {
     let (mut app, _events) = start();
-    app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
+    app.ui.reasoning_display = ReasoningDisplay::LastExpanded;
     let id = chat_of(&mut app, &[User("First."), Model("Answered.", "Kept thought."), User("Second.")]);
     let elsewhere = app.runtime.create_chat(false);
     let reply = add_model_turn(&app, &elsewhere, "", "");
@@ -2817,9 +2862,6 @@ fn the_window_holds_its_rows_through_height_changes_above_it() {
         (row_of(&buffer, "Assistant"), row(&buffer, row_of(&buffer, "opens")).contains("Turn 100 opens"))
     };
     assert_eq!(top(&mut app, 80), (0, true), "the card's first row at the top");
-    ctrl(&mut app, 'o');
-    assert_eq!(top(&mut app, 80), (0, true), "every block above opened");
-    ctrl(&mut app, 'o');
     app.ui.render_markdown = false;
     assert_eq!(top(&mut app, 80), (0, true), "a flag changed");
     app.ui.render_markdown = true;
