@@ -1489,6 +1489,21 @@ fn a_settings_failure_in_a_parked_chat_is_only_logged_until_the_chat_is_shown() 
 }
 
 #[test]
+fn a_refresh_failure_reported_again_after_an_undrawn_replacement_is_logged_once() {
+    let (mut app, _events) = start();
+    on_openrouter_defaults(&app);
+    app.perform(Action::OpenSettings);
+    chmod_auth(0o644);
+    let mark = logfile::mark();
+    app.refresh();
+    app.perform(Action::Fail(Failure::refusal("Not now.")));
+    app.refresh();
+    let shown = matches!(&app.notice, Some(Report::Failure(text)) if text.contains("permissions 0644"));
+    assert!(shown, "reported again once replaced before a draw: {:?}", app.notice);
+    assert_eq!(logfile::errors_since(mark, "permissions 0644").len(), 1, "but logged once");
+}
+
+#[test]
 fn a_settings_failure_is_reported_once_in_each_chat_until_its_message_changes_or_a_read_succeeds() {
     let mode = |report: &Report| match report {
         Report::Failure(text) => text.split("permissions ").nth(1).map_or(text.clone(), |rest| rest[..4].to_owned()),

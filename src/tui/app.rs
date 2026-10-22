@@ -272,6 +272,7 @@ pub struct App {
     pub recall: Option<(usize, String)>,
     history_failed: Option<String>,
     refresh_failed: Option<String>,
+    refresh_logged: Option<String>,
     pub drag: Option<Drag>,
     pub quit_prompt: bool,
     pub search: Option<Search>,
@@ -389,6 +390,7 @@ impl App {
             recall: None,
             history_failed: None,
             refresh_failed: None,
+            refresh_logged: None,
             drag: None,
             quit_prompt: false,
             search: None,
@@ -569,13 +571,7 @@ impl App {
 
     pub fn refresh(&mut self) {
         let runtime = Arc::clone(&self.runtime);
-        let mut failure = self.chat_mut().and_then(|chat| {
-            let failed = chat.refresh(&runtime).err();
-            if failed.is_none() {
-                chat.refresh_logged = None;
-            }
-            failed
-        });
+        let mut failure = self.chat_mut().and_then(|chat| chat.refresh(&runtime).err());
         let entries =
             self.boxes.iter().any(|surface| matches!(surface, Surface::Picker(_))).then(|| self.picker_entries());
         let chat = self.shown.as_ref().map(|session| &session.chat);
@@ -585,8 +581,9 @@ impl App {
             }
         }
         self.relist_menu();
-        if let Some(failure) = unseen(self.refresh_seen(), failure.map(Failure::from)) {
-            let logged = self.chat_mut().and_then(|chat| chat.refresh_logged.replace(failure.text.clone()));
+        let failure = failure.map(Failure::from);
+        let logged = std::mem::replace(self.refresh_logged(), failure.as_ref().map(|failure| failure.text.clone()));
+        if let Some(failure) = unseen(self.refresh_seen(), failure) {
             if logged.as_ref() == Some(&failure.text) {
                 self.report(Report::Failure(failure.text));
             } else {
@@ -600,6 +597,13 @@ impl App {
         match &mut self.shown {
             Some(session) => &mut session.chat.refresh_failed,
             None => &mut self.refresh_failed,
+        }
+    }
+
+    fn refresh_logged(&mut self) -> &mut Option<String> {
+        match &mut self.shown {
+            Some(session) => &mut session.chat.refresh_logged,
+            None => &mut self.refresh_logged,
         }
     }
 
