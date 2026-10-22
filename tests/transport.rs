@@ -59,10 +59,7 @@ fn gates_say_why_they_fail_fast_on_refusal_stop_a_cancelled_send_and_pass_an_end
     let _requests = routes.route("accepting.test", |_, _| (400, REJECTION.to_owned()));
     let runtime = stepping(scratch::paths("gates"), &routes);
     let error = runtime.http_get(&url("refused.test"), &[], "Failed.", &Stop::never()).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "refused.test:80 is not accepting connections (connection refused). Is the server running?"
-    );
+    assert_eq!(error.to_string(), "Connection refused.");
     assert_eq!(probed(&runtime, "refused.test"), (Status::Refused, 1));
     let result = runtime.http_get(&url("refused.test"), &[], "Failed.", &Stop::never());
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
@@ -91,6 +88,18 @@ fn gates_say_why_they_fail_fast_on_refusal_stop_a_cancelled_send_and_pass_an_end
     let labels: Vec<String> = runtime.transport_status().endpoints.into_iter().map(|report| report.label).collect();
     assert_eq!(labels, ["accepting.test:80", "refused.test:80", "waited.test:80"]);
     assert_eq!(status_of(&runtime, "refused.test").cause_message.as_deref(), Some("connection refused"));
+}
+
+#[test]
+fn a_refused_connection_to_a_server_that_just_answered_is_a_refused_endpoint_probed_again() {
+    let routes = Routes::default();
+    let _requests = routes.route("flaky.test", |_, _| (200, "{}".to_owned()));
+    let runtime = stepping(scratch::paths("flaky"), &routes);
+    runtime.http_get(&url("flaky.test"), &[], "Failed.", &Stop::never()).unwrap();
+    routes.unroute("flaky.test");
+    let error = runtime.http_get(&url("flaky.test"), &[], "Failed.", &Stop::never()).unwrap_err();
+    assert!(matches!(error, Error::EndpointRefused { .. }), "past the fresh gate, the connect itself is refused");
+    assert_eq!(probed(&runtime, "flaky.test").1, 2, "and the endpoint is probed again");
 }
 
 #[test]

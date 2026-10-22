@@ -191,7 +191,7 @@ impl Endpoint {
     }
 
     fn refused(&self) -> Error {
-        Error::EndpointRefused { label: self.label.clone(), message: self.cause_message.clone() }
+        Error::EndpointRefused { message: self.cause_message.clone() }
     }
 
     fn unavailable(&self, seconds: u64) -> Error {

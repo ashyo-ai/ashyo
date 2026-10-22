@@ -9,7 +9,7 @@ pub(crate) enum Reply<T> {
     Ok(T),
     Rejected { status: u16, body: String },
     TimedOut,
-    Failed(String),
+    Failed(Error),
     Broken(Error),
 }
 
@@ -32,7 +32,7 @@ impl ContentType {
 fn classify<T>(error: Error) -> Reply<T> {
     match error {
         Error::Stalled => Reply::TimedOut,
-        Error::Transport(message) => Reply::Failed(message),
+        error @ (Error::Transport(_) | Error::EndpointRefused { .. }) => Reply::Failed(error),
         error => Reply::Broken(error),
     }
 }

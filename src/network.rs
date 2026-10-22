@@ -143,6 +143,9 @@ fn classify(error: ureq::Error) -> Error {
         ureq::Error::Timeout(Timeout::Connect) => Error::Transport(error.to_string()),
         ureq::Error::Timeout(_) => Error::Stalled,
         ureq::Error::Io(ref inner) if inner.kind() == io::ErrorKind::TimedOut => Error::Stalled,
+        ureq::Error::Io(ref inner) if inner.kind() == io::ErrorKind::ConnectionRefused => {
+            Error::EndpointRefused { message: None }
+        }
         ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => {
             Error::Transport(error.to_string())
         }
@@ -315,5 +318,11 @@ mod tests {
         let connect = classify(ureq::Error::Timeout(Timeout::Connect));
         assert!(matches!(connect, Error::Transport(ref message) if message == "timeout: connect"));
         assert!(matches!(classify(ureq::Error::Timeout(Timeout::RecvResponse)), Error::Stalled));
+    }
+
+    #[test]
+    fn a_refused_connect_reads_as_the_refused_endpoint() {
+        let refused = classify(ureq::Error::Io(io::ErrorKind::ConnectionRefused.into()));
+        assert!(matches!(refused, Error::EndpointRefused { message: None }), "{refused:?}");
     }
 }

@@ -54,6 +54,10 @@ pub fn reports_since(mark: u64, id: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn infos_since(mark: u64, text: &str) -> Vec<String> {
+    lines_since(mark).into_iter().filter(|line| line.starts_with("INFO ") && line.contains(text)).collect()
+}
+
 pub fn errors_since(mark: u64, text: &str) -> Vec<String> {
     lines_since(mark).into_iter().filter(|line| line.starts_with("ERROR ") && line.contains(text)).collect()
 }

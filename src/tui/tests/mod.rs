@@ -440,10 +440,7 @@ fn settle(app: &mut App) {
 
 fn take_report(app: &mut App) -> Option<Report> {
     settle(app);
-    if let Some(report) = app.notice.take() {
-        return Some(report);
-    }
-    app.chat_mut().and_then(|chat| chat.notes.pop()).map(|note| note.report)
+    app.notice.take()
 }
 
 fn failure(app: &mut App) -> Option<String> {
@@ -459,11 +456,18 @@ fn assert_refused(app: &mut App, why: &str) {
 }
 
 fn refused(app: &mut App) -> Option<String> {
+    if app.boxes.is_empty() {
+        settle(app);
+        return match &app.notice {
+            Some(Report::Failure(text)) => Some(text.clone()),
+            Some(Report::Notice(text)) => panic!("a notice, {text:?}, where a refusal was"),
+            None => None,
+        };
+    }
     assert_eq!(take_report(app), None, "a refusal next to its input is no notice");
     let board = match app.boxes.last() {
         Some(Surface::Board(board)) => board.refusal.clone(),
-        Some(_) => None,
-        None => app.refusal.clone(),
+        _ => None,
     };
     board.or_else(|| popup(app)?.error.clone())
 }

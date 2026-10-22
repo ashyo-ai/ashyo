@@ -4,9 +4,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use ratatui::layout::{Position, Rect};
 use serde_json::Value;
 
-use super::app::{
-    Action, App, Awaiting, Capture, Command, Drag, End, Failure, Focus, Generate, Input, Listing, Selection,
-};
+use super::app::{Action, App, Awaiting, Capture, Command, Drag, End, Failure, Focus, Generate, Listing, Selection};
 use super::board::Board;
 use super::chat::{Chat, Rows};
 use super::clipboard;
@@ -108,10 +106,7 @@ impl App {
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => self.handle_key(key),
             Event::Mouse(mouse) => self.handle_mouse(mouse),
-            Event::Paste(text) if !self.too_small() => {
-                self.set_notice(None);
-                self.paste(&text);
-            }
+            Event::Paste(text) if !self.too_small() => self.paste(&text),
             _ => {}
         }
         self.shown.iter_mut().for_each(|session| session.kept = None);
@@ -122,7 +117,12 @@ impl App {
         if self.capture_key(&key) || self.too_small() {
             return;
         }
-        self.set_notice(None);
+        if plain(&key, KeyCode::Esc) && self.notice.is_some() {
+            self.set_notice(None);
+            if self.boxes.is_empty() {
+                return;
+            }
+        }
         if self.quit_prompt {
             return self.quit_prompt_key(key);
         }
@@ -137,9 +137,6 @@ impl App {
                 return self.paste_key();
             }
             return self.box_key(key);
-        }
-        if self.focus == Focus::Composer && plain(&key, KeyCode::Esc) && self.refusal.take().is_some() {
-            return;
         }
         if self.focus == Focus::Composer && self.dock.is_some() && self.dock_key(&key) {
             return;
@@ -654,10 +651,10 @@ impl App {
 
     fn submit(&mut self) {
         self.dock = None;
-        self.refusal = None;
+        self.set_notice(None);
         let text = self.composer.text().trim().to_owned();
         if self.chat().is_none() && !self.opening.is_empty() && needs_chat(&text) {
-            return self.refuse_command(Failure::refusal(OPENING));
+            return self.fail(Failure::refusal(OPENING));
         }
         if self.held(&text) {
             return;
@@ -676,8 +673,8 @@ impl App {
             };
             let bare = lookup(COMMANDS, name).is_some_and(|command| !command.takes_argument());
             return match name {
-                _ if !open && needs_chat(&text) => self.refuse_command(Failure::refusal(NO_CHAT)),
-                _ if bare && !argument.is_empty() => self.refuse_command(usage(name)),
+                _ if !open && needs_chat(&text) => self.fail(Failure::refusal(NO_CHAT)),
+                _ if bare && !argument.is_empty() => self.fail(usage(name)),
                 TREE => self.open_tree(),
                 QUIT if !self.streaming() && !self.editing() => self.leave(),
                 QUIT => {
@@ -690,12 +687,12 @@ impl App {
                 LOG => self.command(Action::OpenLogs),
                 CHAT if argument.is_empty() => self.open_picker(),
                 CHAT if argument == TEMP => self.command(Action::CreateTemporaryChat),
-                CHAT => self.refuse_command(usage("/chat [temp]")),
+                CHAT => self.fail(usage("/chat [temp]")),
                 NEW => self.command(Action::CreateChat),
                 CLOSE => self.command(Action::CloseChat),
                 MODEL if argument.is_empty() => self.open_model_picker(),
                 MODEL if argument.split_whitespace().nth(1).is_some() => {
-                    self.refuse_command(usage("/model <id>"));
+                    self.fail(usage("/model <id>"));
                 }
                 MODEL => {
                     let model = Value::String(argument.to_owned());
@@ -709,7 +706,7 @@ impl App {
                     }
                 }
                 RENAME if !temporary => self.command(Action::RenameChat(argument.to_owned())),
-                SEND | SENDAS | SYS | SYSGEN if argument.is_empty() => self.refuse_command(usage_hinted(name)),
+                SEND | SENDAS | SYS | SYSGEN if argument.is_empty() => self.fail(usage_hinted(name)),
                 SEND => self.command(Action::AddMessage(Role::User, argument.to_owned())),
                 SENDAS => self.command(Action::AddMessage(Role::Assistant, argument.to_owned())),
                 SYS => self.command(Action::AddMessage(Role::System, argument.to_owned())),
@@ -719,7 +716,7 @@ impl App {
                         self.command(action);
                     }
                 }
-                _ => self.refuse_command(Failure::refusal(format!("unknown command {name}"))),
+                _ => self.fail(Failure::refusal(format!("unknown command {name}"))),
             };
         }
         let enter = KeyEvent::from(KeyCode::Enter);
@@ -727,7 +724,7 @@ impl App {
             Some(command) => self.run(command),
             None if !text.is_empty() => {
                 self.composer.take();
-                self.refuse_command(Failure::refusal(NO_CHAT));
+                self.fail(Failure::refusal(NO_CHAT));
             }
             None => {}
         }
@@ -746,7 +743,7 @@ impl App {
     }
 
     fn unnumbered(&mut self, name: &str, unnumbered: Unnumbered, count: usize) {
-        self.refuse_command(match unnumbered {
+        self.fail(match unnumbered {
             Unnumbered::Malformed => usage_hinted(name),
             Unnumbered::Missing(number) => {
                 let count = format::count(count, "message");
@@ -780,10 +777,6 @@ impl App {
         }
     }
 
-    fn refuse_command(&mut self, failure: Failure) {
-        self.refuse(failure, Some(Input::Command));
-    }
-
     fn handle_mouse(&mut self, mouse: MouseEvent) {
         if self.too_small() {
             return;
@@ -794,10 +787,7 @@ impl App {
             _ if self.menu().is_some() => {}
             MouseEventKind::ScrollUp => self.wheel(x, y, -WHEEL_STEP),
             MouseEventKind::ScrollDown => self.wheel(x, y, WHEEL_STEP),
-            MouseEventKind::Down(MouseButton::Left) => {
-                self.set_notice(None);
-                self.click(x, y);
-            }
+            MouseEventKind::Down(MouseButton::Left) => self.click(x, y),
             MouseEventKind::Drag(MouseButton::Left) => self.drag_to(x, y),
             _ => {}
         }

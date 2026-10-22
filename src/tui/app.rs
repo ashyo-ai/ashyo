@@ -15,7 +15,7 @@ pub use ashyo::runtime::Generate;
 use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::{ChatView, TurnView};
-use log::error;
+use log::{error, info};
 use serde_json::{Map, Value};
 use tui_logger::TuiWidgetState;
 use uuid::Uuid;
@@ -61,7 +61,9 @@ impl Failure {
     }
 
     fn shown(self) -> Report {
-        if !self.refusal {
+        if self.refusal {
+            info!("{}", self.text);
+        } else {
             error!("{}", self.text);
         }
         Report::Failure(self.text)
@@ -72,12 +74,6 @@ impl From<runtime::Error> for Failure {
     fn from(error: runtime::Error) -> Failure {
         Failure { text: error.to_string(), refusal: error.is_refusal() }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Input {
-    Box,
-    Command,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,7 +275,6 @@ pub struct App {
     pub notice: Option<Report>,
     pub notice_drawn: bool,
     flash: Option<(String, Instant)>,
-    pub refusal: Option<String>,
     pub quit: bool,
     flushed: bool,
     pub saving: Vec<(String, String)>,
@@ -397,7 +392,6 @@ impl App {
             notice: None,
             notice_drawn: false,
             flash: None,
-            refusal: None,
             quit: false,
             flushed: false,
             saving: Vec::new(),
@@ -571,7 +565,13 @@ impl App {
 
     pub fn refresh(&mut self) {
         let runtime = Arc::clone(&self.runtime);
-        let mut failure = self.chat_mut().and_then(|chat| chat.refresh(&runtime).err());
+        let mut failure = self.chat_mut().and_then(|chat| {
+            let failed = chat.refresh(&runtime).err();
+            if failed.is_none() {
+                chat.refresh_logged = None;
+            }
+            failed
+        });
         let entries =
             self.boxes.iter().any(|surface| matches!(surface, Surface::Picker(_))).then(|| self.picker_entries());
         let chat = self.shown.as_ref().map(|session| &session.chat);
@@ -582,7 +582,12 @@ impl App {
         }
         self.relist_menu();
         if let Some(failure) = unseen(self.refresh_seen(), failure.map(Failure::from)) {
-            self.fail(failure);
+            let logged = self.chat_mut().and_then(|chat| chat.refresh_logged.replace(failure.text.clone()));
+            if logged.as_ref() == Some(&failure.text) {
+                self.report(Report::Failure(failure.text));
+            } else {
+                self.fail(failure);
+            }
         }
         self.start_searches();
     }
@@ -599,10 +604,7 @@ impl App {
     }
 
     pub fn report(&mut self, report: Report) {
-        match &mut self.shown {
-            Some(session) if self.boxes.is_empty() => session.chat.note(report),
-            _ => self.set_notice(Some(report)),
-        }
+        self.set_notice(Some(report));
     }
 
     pub fn copy_out(&mut self, text: &str) {
@@ -695,33 +697,26 @@ impl App {
     }
 
     pub fn perform(&mut self, action: Action) {
-        let input = self.boxes.last().is_some_and(|surface| surface.takes_input()).then_some(Input::Box);
-        self.perform_from(action, input);
+        let boxed = self.boxes.last().is_some_and(|surface| surface.takes_input());
+        self.perform_from(action, boxed);
     }
 
     pub fn command(&mut self, action: Action) {
-        self.perform_from(action, Some(Input::Command));
+        self.perform_from(action, false);
     }
 
-    fn perform_from(&mut self, action: Action, input: Option<Input>) {
+    fn perform_from(&mut self, action: Action, boxed: bool) {
         let outcome = self.act(action);
         self.refresh();
         if let Err(failure) = outcome {
-            self.refuse(failure, input);
+            self.refuse(failure, boxed);
         }
     }
 
-    pub fn refuse(&mut self, failure: Failure, input: Option<Input>) {
-        let shown = failure.refusal
-            && match input {
-                Some(Input::Command) => {
-                    self.refusal = Some(failure.text.clone());
-                    true
-                }
-                Some(Input::Box) => self.boxes.last_mut().is_some_and(|surface| surface.refuse(&failure.text)),
-                None => false,
-            };
-        if !shown {
+    fn refuse(&mut self, failure: Failure, boxed: bool) {
+        let held =
+            boxed && failure.refusal && self.boxes.last_mut().is_some_and(|surface| surface.refuse(&failure.text));
+        if !held {
             self.fail(failure);
         }
     }
@@ -1134,7 +1129,7 @@ impl App {
         let Err(error) = self.runtime.default_settings() else {
             return true;
         };
-        self.set_notice(Some(Failure::from(error).shown()));
+        self.fail(Failure::from(error));
         false
     }
 
@@ -1278,8 +1273,8 @@ impl App {
     }
 
     fn load_failed(&mut self, chat_id: &str, failure: Failure) {
+        self.report_on(chat_id, failure.shown());
         self.close(chat_id);
-        self.fail(failure);
         self.refresh();
     }
 
@@ -1310,7 +1305,7 @@ impl App {
     fn close_unloaded(&mut self, chat_id: &str, failure: Failure) {
         self.keep_draft();
         if let Err(e) = self.runtime.close_chat(chat_id) {
-            return self.fail(e.into());
+            return self.report_on(chat_id, Failure::from(e).shown());
         }
         self.load_failed(chat_id, failure);
     }
@@ -1325,8 +1320,10 @@ impl App {
     fn present(&mut self, mut session: Session) {
         session.chat.reset_mark(self.focus == Focus::Transcript);
         let draft = self.runtime.with_chat(&session.chat.id, |chat| chat.draft.clone()).unwrap_or_default();
+        if self.notice_drawn {
+            self.set_notice(None);
+        }
         self.shown = Some(session);
-        self.refusal = None;
         if !draft.is_empty() {
             self.composer.replace(draft);
             self.dock = None;
@@ -1660,8 +1657,8 @@ impl App {
                 let reason = error.to_string();
                 self.alert(&chat_id, Ending::Failed(&reason));
                 let turn = self.continued(&chat_id);
-                self.finish(&chat_id, turn);
                 self.report_on(&chat_id, Report::Failure(reason));
+                self.finish(&chat_id, turn);
             }
             StreamEvent::Answered { request, answer } => self.answer(request, Ok(answer)),
             StreamEvent::Notice { request, text } => {
@@ -1678,7 +1675,10 @@ impl App {
                     self.refresh();
                 } else if let Some(chat) = self.open_chat_mut(&chat_id) {
                     let failure = chat.refresh(&runtime).err().map(Failure::from);
-                    if let Some(failure) = unseen(&mut chat.refresh_failed, failure) {
+                    if failure.as_ref().map(|failure| &failure.text) != chat.refresh_failed.as_ref() {
+                        chat.refresh_failed = None;
+                    }
+                    if let Some(failure) = unseen(&mut chat.refresh_logged, failure) {
                         self.report_on(&chat_id, failure.shown());
                     }
                 }
@@ -1713,10 +1713,7 @@ impl App {
     fn report_on(&mut self, chat_id: &str, report: Report) {
         let (shown, now) = (self.chat().is_some_and(|chat| chat.id == chat_id), self.now());
         match self.open_session_mut(chat_id) {
-            Some(session) if !shown => {
-                session.chat.note(report);
-                session.idle_since = Some(now);
-            }
+            Some(session) if !shown => session.idle_since = Some(now),
             _ => self.report(report),
         }
     }
@@ -1852,7 +1849,6 @@ impl App {
         let now = self.now();
         if let Some(session) = self.open_session_mut(chat_id) {
             session.chat.live = None;
-            session.chat.bound_notes();
             session.idle_since = Some(now);
         }
         self.refresh();

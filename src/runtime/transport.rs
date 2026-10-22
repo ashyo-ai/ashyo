@@ -347,9 +347,9 @@ impl Runtime {
                 Err(Error::RequestFailed { message: error_message(status, &body), status, body })
             }
             Reply::TimedOut => Err(self.stall(claim, read_timeout)),
-            Reply::Failed(message) => {
+            Reply::Failed(error) => {
                 self.note_failure(claim);
-                Err(Error::Transport(message))
+                Err(error)
             }
             Reply::Broken(error) => Err(error),
         }

@@ -17,7 +17,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
-use super::app::{Action, Command, Failure, Generate, Live, Report};
+use super::app::{Action, Command, Failure, Generate, Live};
 use super::editor::Editor;
 use super::format::{self, fitting, wrap_ranges};
 use super::markdown::{self, Changed, Code, Fenced, Flags, Rendering};
@@ -414,7 +414,6 @@ fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Key {
-    Note(usize),
     Turn(Uuid),
     Live,
     Empty,
@@ -1059,12 +1058,6 @@ fn field_height(edit: &Edit, width: usize, column: usize) -> usize {
     edit.editor.layout(width.saturating_sub(edit.indent(column)).max(1)).len() + 1
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Note {
-    pub after: usize,
-    pub report: Report,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
     pub provider: Option<String>,
@@ -1146,8 +1139,8 @@ pub struct Chat {
     pub edit: Option<Edit>,
     marker: Option<Uuid>,
     pub pending: Option<(u64, Branching)>,
-    pub notes: Vec<Note>,
     pub refresh_failed: Option<String>,
+    pub refresh_logged: Option<String>,
     pub status: Status,
     pub live: Option<Live>,
     pub failed: Option<(String, Failure)>,
@@ -1374,9 +1367,6 @@ impl Chat {
         }
         self.mark = self.mark.map(|mark| mark + count);
         self.anchor = self.anchor.map(|anchor| anchor + count);
-        for note in &mut self.notes {
-            note.after += count;
-        }
         for (_, change) in &mut self.changes {
             match change {
                 Change::Turn(at) | Change::Tail(at) => *at += count,
@@ -1450,7 +1440,6 @@ impl Chat {
             self.above = above;
             self.reshape();
         }
-        self.bound_notes();
         self.reclass();
         Ok(())
     }
@@ -1515,36 +1504,6 @@ impl Chat {
 
     pub fn turn_at(&self, block: &Block) -> usize {
         (block.at - self.base) as usize
-    }
-
-    pub fn note(&mut self, report: Report) {
-        let turns = &self.turns;
-        let after = match self.live.as_ref().map(|live| &live.generate) {
-            Some(Generate::Send(_) | Generate::Sysgen(_)) => turns.len() + 1,
-            Some(Generate::Swipe(id) | Generate::Continue(id)) => self.place(*id).map_or(turns.len(), |at| at + 1),
-            None => turns.len(),
-        };
-        self.note_at(after, report);
-    }
-
-    pub(super) fn note_at(&mut self, after: usize, report: Report) {
-        self.notes.push(Note { after, report });
-        self.change(Change::Tail(after));
-    }
-
-    pub fn bound_notes(&mut self) {
-        let bound = self.bound();
-        let mut moved = false;
-        for note in self.notes.iter_mut().filter(|note| note.after > bound) {
-            (note.after, moved) = (bound, true);
-        }
-        if moved {
-            self.change(Change::Tail(bound));
-        }
-    }
-
-    fn bound(&self) -> usize {
-        self.turns.len() + usize::from(self.sending())
     }
 
     pub fn sending(&self) -> bool {
@@ -2184,7 +2143,7 @@ impl Chat {
         match key {
             Key::Live => true,
             Key::Turn(id) => self.streams(*id) || self.edit.as_ref().is_some_and(|edit| edit.turn == *id),
-            Key::Note(_) | Key::Empty => false,
+            Key::Empty => false,
         }
     }
 
@@ -2341,13 +2300,10 @@ impl Chat {
             self.lay(blocks, place, block, look, column);
         }
         if tail.is_some() {
-            let bound = self.bound();
-            let after = |i: usize| self.notes.get(i).map_or(0, |note| note.after.min(bound));
             let mut kept = blocks.len();
             while kept > 0
                 && match &blocks.list[kept - 1] {
                     Block { key: Key::Turn(_), at, .. } => *at >= self.base + row(from),
-                    Block { key: Key::Note(i), .. } => after(*i) >= from,
                     _ => true,
                 }
             {
@@ -2378,11 +2334,7 @@ impl Chat {
     }
 
     fn shifts(&self, blocks: &Blocks, splice: Splice) -> Option<usize> {
-        let (len, bound) = (self.turns.len(), self.bound());
-        if self.notes.iter().any(|note| (splice.from..len).contains(&note.after.min(bound))) {
-            return None;
-        }
-        let before = len - splice.laid + splice.gone;
+        let before = self.turns.len() - splice.laid + splice.gone;
         let start = match splice.from.checked_sub(1) {
             Some(above) => self.block_at(blocks, above)? + 1,
             None => 0,
@@ -2452,22 +2404,9 @@ impl Chat {
     fn fill(&self, blocks: &mut Blocks, from: usize, mut number: usize, look: &Look, mut reused: Reused) {
         let turns = &self.turns;
         let last = blocks.last;
-        let bound = self.bound();
-        let mut notes: Vec<(usize, usize)> = (self.notes.iter().enumerate())
-            .map(|(i, note)| (note.after.min(bound), i))
-            .filter(|&(after, _)| after >= from)
-            .collect();
-        notes.sort_unstable();
-        let mut notes = notes.into_iter().peekable();
         let column = self.column(look.ui);
         let add = |blocks: &mut Blocks, block: Block| self.lay(blocks, blocks.len(), block, look, column);
-        for at in from..=turns.len() {
-            while let Some((_, i)) = notes.next_if(|&(after, _)| after == at) {
-                add(blocks, Block { key: Key::Note(i), at: row(i), number: 0, last: false });
-            }
-            let Some(turn) = turns.get(at) else {
-                break;
-            };
+        for (at, turn) in turns.iter().enumerate().skip(from) {
             number += usize::from(turn.active().is_some());
             let last = last == Some(at);
             while reused.pop_front_if(|(was, ..)| *was < at).is_some() {}
@@ -2486,9 +2425,6 @@ impl Chat {
         if self.sending() {
             let at = turns.len();
             add(blocks, Block { key: Key::Live, at: self.base + row(at), number: number + 1, last: last == Some(at) });
-            for (_, i) in notes {
-                add(blocks, Block { key: Key::Note(i), at: row(i), number: 0, last: false });
-            }
         }
         if turns.is_empty() && self.live.is_none() {
             add(blocks, Block { key: Key::Empty, at: 0, number: 0, last: false });
@@ -2551,19 +2487,10 @@ impl Chat {
     fn built(&self, block: &Block, look: &Look, mut rows: Rows) -> Rows {
         let column = self.column(look.ui);
         match &block.key {
-            Key::Note(i) => {
-                if let Some(note) = self.notes.get(*i) {
-                    note_rows(&mut rows, &note.report, look.page.map_or(look.width, |page| page.measure));
-                    rows.push(Line::default());
-                }
-            }
             Key::Empty => rows.push(Line::styled("No messages yet.", fg(P.muted))),
             Key::Live => {
                 if let Some(live) = &self.live {
                     self.live_card(&mut rows, live, block, look, column);
-                    if self.notes.iter().any(|note| note.after >= self.bound()) {
-                        rows.push(Line::default());
-                    }
                 }
             }
             Key::Turn(_) => {
@@ -2587,7 +2514,7 @@ impl Chat {
                 rows.push(Line::default());
             }
         }
-        if matches!(block.key, Key::Note(_) | Key::Empty) {
+        if block.key == Key::Empty {
             for row in &mut rows.drawn {
                 row.x = look.page.map(|page| page.x);
             }
@@ -2898,13 +2825,4 @@ fn divide(rows: &mut Rows, width: usize) {
     let rule = |count: usize| "─".repeat(count);
     rows.push(Line::styled(format!("{}{label}{}", rule(room / 2), rule(room - room / 2)), fg(P.dim)));
     rows.push(Line::default());
-}
-
-fn note_rows(rows: &mut Rows, report: &Report, width: usize) {
-    match report {
-        Report::Failure(message) => {
-            rows.text(format!("error: {message}"), 0, width, fg(P.error));
-        }
-        Report::Notice(_) => {}
-    }
 }

@@ -294,7 +294,7 @@ fn the_status_line_names_a_range_a_search_and_for_three_seconds_a_copy_or_deleti
 }
 
 #[test]
-fn failures_show_in_the_transcript_or_else_above_the_composer() {
+fn every_failure_shows_above_the_composer_and_none_in_the_transcript() {
     let (mut app, _events) = start();
     draw(&mut app, 80, 24);
     ctrl(&mut app, 'p');
@@ -302,35 +302,74 @@ fn failures_show_in_the_transcript_or_else_above_the_composer() {
     assert_eq!(
         (row(&buffer, 19), fg_at(&buffer, 2, 19), row(&buffer, 23)),
         (format!("  {NO_CHAT}"), P.error, String::new()),
-        "a refusal above the composer, as every refusal is shown, and nothing on the status row"
+        "a refusal above the composer, and nothing on the status row"
     );
-    press(&mut app, &[KeyCode::End]);
-    assert!(!rows(&draw(&mut app, 80, 24)).contains(&format!("  {NO_CHAT}")), "until the next action");
     new_chat(&mut app);
-    assert_shows(&mut app, "No messages yet.");
     type_text(&mut app, "Hello there");
-    assert_shows(&mut app, "❯ Hello there");
     press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
     let buffer = draw(&mut app, 80, 24);
-    let at = (0..24)
-        .find(|&y| row(&buffer, y).starts_with("  error: "))
-        .unwrap_or_else(|| panic!("no failure row:\n{}", rows(&buffer).join("\n")));
-    assert_eq!(fg_at(&buffer, 2, at), P.error);
-    assert_eq!((row(&buffer, 19), row(&buffer, 23)), (String::new(), shown_chat(&app).name.clone()), "no notice");
+    let refusal = "Choose a connection provider first.";
+    assert_eq!((row_of(&buffer, refusal), fg_at(&buffer, 2, 19)), (19, P.error), "a refused send too, only there");
     assert_eq!(composer(&app), "Hello there", "a refused send keeps its text");
     open_settings(&mut app, Category::Connection);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
     open_row(&mut app, "Port");
-    let refused = ashyo::transport::Error::EndpointRefused { label: "KoboldCPP".to_owned(), message: None };
-    let text = refused.to_string();
+    let refused = ashyo::transport::Error::EndpointRefused { message: None };
     app.handle_event(StreamEvent::Failed { chat_id: shown_chat(&app).id.clone(), error: Error::Transport(refused) });
     assert_eq!(note_row(&mut app), "min 1 · max 65535 · step 1", "a network failure is no refusal by the editor");
-    let buffer = draw(&mut app, 200, 24);
+    let buffer = draw(&mut app, 80, 24);
+    let text = "Connection refused.";
     assert_eq!((row(&buffer, 19), fg_at(&buffer, 2, 19)), (format!("  {text}"), P.error), "above the composer");
-    assert!(!row(&buffer, 23).contains(&text), "not on the status row");
-    assert_eq!(failure(&mut app), Some(text), "with a box up, as a notice");
+    assert!(!row(&buffer, 23).contains(text), "not on the status row");
+    assert_eq!(failure(&mut app).as_deref(), Some(text), "with a box up too");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    assert!(app.boxes.is_empty() && !screen(&mut app).contains(text), "and never in the transcript");
+}
+
+#[test]
+fn a_report_stays_until_esc_a_newer_report_a_submission_or_another_chat_is_shown() {
+    let (mut app, _events) = start();
+    let first = new_chat(&mut app);
+    new_chat(&mut app);
+    draw(&mut app, 80, 24);
+    let failed = |text: &str| Some(Report::Failure(text.to_owned()));
+    command(&mut app, "/nope");
+    type_text(&mut app, "abc");
+    app.handle_input(Event::Paste("def".to_owned()));
+    clear(&mut app);
+    click(&mut app, 5, 2);
+    let kept = (app.notice.clone(), app.focus);
+    assert_eq!(kept, (failed("unknown command /nope"), Focus::Transcript), "typing, pasting and clicking keep it");
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(shown_chat(&app).notes.len(), 1, "and not in the transcript");
+    assert!(app.notice.is_none() && app.boxes.is_empty(), "Esc in the transcript dismisses it and does nothing else");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))), "the next Esc opens the tree");
+    esc_closes(&mut app);
+    command(&mut app, "/nope");
+    app.perform(Action::Fail(Failure::refusal("Not now.")));
+    assert_eq!(app.notice, failed("Not now."), "a newer report replaces it");
+    ctrl(&mut app, 's');
+    assert_eq!(app.notice, failed("Not now."), "opening a box keeps it");
+    esc_closes(&mut app);
+    assert_eq!(app.notice, None, "Esc over a box closes the box and dismisses it");
+    app.perform(Action::Fail(Failure::refusal("Not now.")));
+    command(&mut app, "/inspector");
+    assert_eq!(app.notice, None, "a submission dismisses it");
+    app.perform(Action::Fail(Failure::refusal("Not now.")));
+    draw(&mut app, 80, 24);
+    open_chat(&mut app, &first);
+    assert_eq!(app.notice, None, "and so does showing another chat");
+}
+
+#[test]
+fn a_long_report_keeps_one_row_cut_with_an_ellipsis() {
+    let (mut app, _events) = start();
+    let text = format!("first line\n{}", "word ".repeat(40));
+    app.report(Report::Failure(text.clone()));
+    let buffer = draw(&mut app, 40, 24);
+    let shown = format!("  {}…", &text.replace('\n', " ")[..35]);
+    assert_eq!((row(&buffer, app.layout.refusal_top()), app.layout.refusal), (shown, 1), "its lines joined");
 }
 
 #[test]
@@ -431,17 +470,13 @@ fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
     events.send(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired }).unwrap();
     app.drain_events();
     assert!(app.live().is_none());
-    assert_eq!(failure(&mut app).as_deref(), Some("API key is required."), "the failure is reported");
+    assert_eq!(failure(&mut app).as_deref(), Some("API key is required."), "the failure replaces the older report");
     assert_hides(&mut app, "Once upon a time");
     assert_hides(&mut app, "Generating");
     set_live(&mut app, Generate::Send(String::new()));
     app.handle_event(turn_event!(Discarded, &id, None, stopped: false));
     assert!(app.live().is_none());
     assert_shows(&mut app, "No messages yet.");
-    set_live(&mut app, Generate::Send("Again.".to_owned()));
-    app.handle_event(turn_event!(Append, &id, add_user_turn(&app, &id, "Again.")));
-    let buffer = draw(&mut app, 80, 24);
-    assert!(row_of(&buffer, "  error: Busy.") < row_of(&buffer, "  Again."), "a failed reply's note stays put");
 }
 
 #[test]
@@ -466,21 +501,16 @@ fn a_sent_reply_is_patched_in_from_its_events_alone() {
     assert_shows(&mut app, "#2 Assistant");
     assert_shows(&mut app, "  Once upon a time.");
     assert_eq!(transcript(&app), ["Hi."]);
-    app.report(Report::Failure("Busy.".to_owned()));
     let under = |app: &mut App| {
         let buffer = draw(app, 80, 24);
-        let reply = row_of(&buffer, "  Once upon a time.");
-        let error = row_of(&buffer, "  error: Busy.");
-        assert!(row_of(&buffer, "  Hi.") < reply && reply < error);
-        rows(&buffer)[error as usize - 1..][..2].to_vec()
+        row_of(&buffer, "  Hi.") < row_of(&buffer, "  Once upon a time.")
     };
-    let streaming = under(&mut app);
-    assert_eq!(streaming, ["", "  error: Busy."], "a failure while a reply streams is drawn after it");
+    assert!(under(&mut app), "the streaming reply is drawn after the message");
     reword(&mut reply, "Once upon a time.");
     app.handle_event(turn_event!(Finished, &id, reply.clone()));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Hi.", "Once upon a time."]);
-    assert_eq!(under(&mut app), streaming, "and stays after the reply kept");
+    assert!(under(&mut app), "and stays after the reply kept");
     assert_eq!(shown_chat(&app).place(reply.id), Some(1));
     assert_hides(&mut app, "Unseen.");
 }
@@ -533,12 +563,17 @@ fn a_generation_s_end_notifies_the_desktop_by_the_setting_and_the_terminal_s_foc
     assert_eq!(end(&mut app, finished()), [format!("Assistant replied {chat}")], "unfocused until reported");
     let empty = vec![turn_event!(Start, &id, reply.clone()), turn_event!(Discarded, &id, None, stopped: false)];
     assert_eq!(end(&mut app, empty), [format!("Assistant sent an empty reply {chat}")]);
-    let failed = StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired };
-    assert_eq!(end(&mut app, vec![failed]), [format!("Generation failed {chat}: API key is required.")]);
+    let failed = || StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired };
+    let failure = format!("Generation failed {chat}: API key is required.");
+    assert_eq!(end(&mut app, vec![failed()]), std::slice::from_ref(&failure));
     for event in [turn_event!(Stopped, &id, reply.clone()), turn_event!(Discarded, &id, None, stopped: true)] {
         assert_eq!(end(&mut app, vec![event]), none, "a generation the user stopped raises none");
     }
     command(&mut app, "/chat temp");
+    app.handle_event(failed());
+    settle(&mut app);
+    let alerted = std::mem::take(&mut *sent.lock().unwrap());
+    assert_eq!((alerted, &app.notice), (vec![failure], &None), "a parked chat's failure alerts and is only logged");
     let temporary = shown_chat(&app).id.clone();
     let replied = turn_event!(Finished, &temporary, add_model_turn(&app, &temporary, "Hi.", ""));
     let named = format!("Assistant replied in {} (temp)", shown_chat(&app).name);
@@ -797,16 +832,15 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
     use super::chat::Key;
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
-    for (after, words) in [(0, 1), (10, 1), (10, 1), (31, 400)] {
-        shown_chat_mut(&mut app).note_at(after, Report::Failure("boom ".repeat(words)));
-    }
     set_live(&mut app, Generate::Send(String::new()));
+    if let Some(live) = &mut shown_chat_mut(&mut app).live {
+        (live.content, live.received) = ("word ".repeat(400), true);
+    }
     to_transcript(&mut app);
     draw(&mut app, 80, 24);
     let blocks = &shown_transcript(&app).blocks;
     let turn = |k| blocks.start(shown_chat(&app).block_at(blocks, k).unwrap());
-    let block = |key| blocks.start(blocks.position(&key).unwrap());
-    let live = block(Key::Live);
+    let live = blocks.start(blocks.position(&Key::Live).unwrap());
     let cases = [
         (0, turn(20) + 1, -1, 20),
         (0, turn(20) + 1, 1, 21),
@@ -815,10 +849,6 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
         (5, turn(6) - 1, -1, 5),
         (29, turn(5) + 1, -1, 5),
         (29, turn(5), 1, 6),
-        (0, block(Key::Note(1)) + 1, -1, 9),
-        (0, block(Key::Note(2)), 1, 10),
-        (29, block(Key::Note(0)), -1, 0),
-        (29, block(Key::Note(0)), 1, 1),
         (0, live, -1, 29),
         (0, live + 1, 1, 29),
     ];
@@ -1193,21 +1223,13 @@ fn the_number_commands_delete_disable_and_enable_messages_by_number() {
     let (mut app, _events) = start();
     command(&mut app, "hello");
     assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty());
-    let id = chat_with_turns(&mut app, 5);
-    assert_eq!(refused(&mut app), None, "a chat shown takes the no-chat refusal away");
-    command(&mut app, "/delete");
-    let other = saved_chat(&app, "Other");
-    open_chat(&mut app, &other);
-    assert_eq!(refused(&mut app), None, "another chat shown takes the refusal away");
-    open_chat(&mut app, &id);
+    chat_with_turns(&mut app, 5);
     command(&mut app, "/delete");
     assert_eq!(refused(&mut app).as_deref(), Some("usage: /delete <n,n-m>"));
     let buffer = draw(&mut app, 80, 24);
     let above = app.layout.composer_top() - 1;
     assert_eq!((row(&buffer, above), fg_at(&buffer, 2, above)), ("  usage: /delete <n,n-m>".to_owned(), P.error));
     assert_eq!((row(&buffer, above + 1), app.layout.transcript), ("─".repeat(80), 19), "a row from the transcript");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(refused(&mut app).is_none() && app.boxes.is_empty(), "esc clears it and does nothing else");
     let enabled = |app: &App| shown_chat(app).turns.iter().map(|turn| turn.enabled).collect::<Vec<_>>();
     command(&mut app, "/disable 4, 2 - 3,3");
     assert_eq!(enabled(&app), [true, false, false, false, true]);
@@ -1346,6 +1368,7 @@ fn a_selection_leaves_with_its_chat_while_another_opens() {
     app.handle_event(StreamEvent::OpenFailed { chat_id: other, error: Error::ChatNotLoaded });
     let selection = &shown_session(&app).selection;
     assert!(shown_chat(&app).id == left && selection.anchor.is_none(), "back without it as Other fails to open");
+    assert_eq!(app.notice, Some(Report::Failure("Chat not loaded.".to_owned())), "the failure outlives the switch");
 }
 
 #[test]
@@ -1412,43 +1435,66 @@ fn a_history_failure_is_reported_once_until_a_write_succeeds() {
     let file = paths().chats_dir.with_file_name("history.jsonl");
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
-    let reports = |app: &App| shown_chat(app).notes.iter().map(|note| note.report.clone()).collect::<Vec<_>>();
     command(&mut app, "/inspector");
-    let [Report::Failure(text)] = &reports(&app)[..] else { panic!("the failure is shown: {:?}", reports(&app)) };
-    let text = text.clone();
+    let Some(Report::Failure(text)) = app.notice.clone() else { panic!("the failure is shown: {:?}", app.notice) };
     assert!(text.starts_with("input history: "), "{text}");
     assert_eq!(logfile::errors_since(mark, &text).len(), 1, "and logged");
     command(&mut app, "/inspector");
-    assert_eq!((reports(&app).len(), logfile::errors_since(mark, &text).len()), (1, 1), "a repeat is dropped");
+    assert_eq!((app.notice.is_some(), logfile::errors_since(mark, &text).len()), (false, 1), "a repeat is dropped");
     fs::remove_dir(&file).unwrap();
     command(&mut app, "/inspector");
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
     command(&mut app, "/inspector");
-    assert_eq!((reports(&app).len(), logfile::errors_since(mark, &text).len()), (2, 2), "a successful write clears it");
+    let shown = (app.notice.is_some(), logfile::errors_since(mark, &text).len());
+    assert_eq!(shown, (true, 2), "a successful write clears it");
 }
 
 #[test]
-fn a_settings_failure_in_a_parked_chat_is_noted_in_its_own_transcript() {
+fn a_settings_failure_in_a_parked_chat_is_only_logged_until_the_chat_is_shown() {
     let (mut app, _events) = start();
     let parked = new_chat(&mut app);
     on_openrouter(&mut app, "m");
-    new_chat(&mut app);
+    let other = new_chat(&mut app);
     chmod_auth(0o644);
-    app.handle_event(StreamEvent::Refreshed { chat_id: parked.clone() });
-    assert!(shown_chat(&app).notes.is_empty() && app.notice.is_none(), "not in the shown chat");
-    let Session { chat, .. } = app.parked.iter().find(|session| session.chat.id == parked).unwrap();
-    let [note] = &chat.notes[..] else { panic!("one note: {:?}", chat.notes.len()) };
-    assert!(matches!(&note.report, Report::Failure(text) if text.contains("permissions 0644")), "{:?}", note.report);
+    let mark = logfile::mark();
+    let refreshed = |app: &mut App| app.handle_event(StreamEvent::Refreshed { chat_id: parked.clone() });
+    refreshed(&mut app);
+    refreshed(&mut app);
+    assert!(app.notice.is_none(), "not on the shown chat's notice row");
+    assert_eq!(logfile::errors_since(mark, "permissions 0644").len(), 1, "but in the log, once until it changes");
+    open_chat(&mut app, &parked);
+    let shown = matches!(&app.notice, Some(Report::Failure(text)) if text.contains("permissions 0644"));
+    assert!(shown, "reported once the chat is shown: {:?}", app.notice);
+    assert_eq!(logfile::errors_since(mark, "permissions 0644").len(), 1, "without logging it again");
+    open_chat(&mut app, &other);
+    let mark = logfile::mark();
+    refreshed(&mut app);
+    assert_eq!(logfile::errors_since(mark, "permissions 0644").len(), 0, "nor again, parked once more, unchanged");
+    chmod_auth(0o640);
+    refreshed(&mut app);
+    chmod_auth(0o644);
+    refreshed(&mut app);
+    app.set_notice(None);
+    open_chat(&mut app, &parked);
+    let again = matches!(&app.notice, Some(Report::Failure(text)) if text.contains("permissions 0644"));
+    assert!(again, "but again once it changed and came back while parked: {:?}", app.notice);
+    chmod_auth(0o600);
+    app.refresh();
+    open_chat(&mut app, &other);
+    chmod_auth(0o644);
+    let mark = logfile::mark();
+    refreshed(&mut app);
+    assert_eq!(logfile::errors_since(mark, "permissions 0644").len(), 1, "logged again after a read succeeded shown");
 }
 
 #[test]
-fn a_settings_failure_is_noted_once_in_each_chat_until_its_message_changes_or_a_read_succeeds() {
+fn a_settings_failure_is_reported_once_in_each_chat_until_its_message_changes_or_a_read_succeeds() {
     let mode = |report: &Report| match report {
         Report::Failure(text) => text.split("permissions ").nth(1).map_or(text.clone(), |rest| rest[..4].to_owned()),
         Report::Notice(text) => panic!("a notice, {text:?}"),
     };
-    let modes = |chat: &chat::Chat| chat.notes.iter().map(|note| mode(&note.report)).collect::<Vec<_>>();
+    let taken = |app: &mut App| app.notice.take().as_ref().map(mode);
     let rename = |app: &mut App| app.perform(Action::RenameChat("Renamed".to_owned()));
     let (mut app, _events) = start();
     let first = new_chat(&mut app);
@@ -1457,28 +1503,30 @@ fn a_settings_failure_is_noted_once_in_each_chat_until_its_message_changes_or_a_
     on_openrouter(&mut app, "m");
     chmod_auth(0o644);
     rename(&mut app);
+    assert_eq!(taken(&mut app).as_deref(), Some("0644"));
     rename(&mut app);
-    assert_eq!(modes(shown_chat(&app)), ["0644"], "a repeat is dropped");
+    assert_eq!(taken(&mut app), None, "a repeat is dropped");
     open_chat(&mut app, &first);
+    assert_eq!(taken(&mut app).as_deref(), Some("0644"), "each chat reports it once");
     open_chat(&mut app, &second);
     open_chat(&mut app, &first);
-    assert_eq!(modes(shown_chat(&app)), ["0644"], "each chat notes it once, however often it is shown");
+    assert_eq!(taken(&mut app), None, "however often it is shown");
     chmod_auth(0o640);
     rename(&mut app);
+    assert_eq!(taken(&mut app).as_deref(), Some("0640"), "a new message");
     chmod_auth(0o600);
     rename(&mut app);
     chmod_auth(0o640);
     rename(&mut app);
-    assert_eq!(modes(shown_chat(&app)), ["0644", "0640", "0640"], "a new message, or a read that succeeded between");
+    assert_eq!(taken(&mut app).as_deref(), Some("0640"), "or a read that succeeded between");
     let notice = |app: &App| app.notice.as_ref().map(mode);
     app.perform(Action::OpenLibrary);
     chmod_auth(0o604);
     rename(&mut app);
-    assert_eq!(notice(&app).as_deref(), Some("0604"), "over a box, on the notice line");
+    assert_eq!(notice(&app).as_deref(), Some("0604"), "over a box too");
     draw(&mut app, 80, 24);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty() && app.notice.is_none());
-    assert_eq!(modes(shown_chat(&app)).len(), 3, "once drawn, it is not noted again when the box closes");
+    assert!(app.boxes.is_empty() && app.notice.is_none(), "once drawn, it is not reported again when the box closes");
     app.perform(Action::OpenLibrary);
     chmod_auth(0o606);
     app.perform(Action::Fail(Failure::refusal("Not now.")));
@@ -1486,8 +1534,6 @@ fn a_settings_failure_is_noted_once_in_each_chat_until_its_message_changes_or_a_
     draw(&mut app, 80, 24);
     app.refresh();
     assert_eq!(notice(&app).as_deref(), Some("0606"), "so the next refresh shows it");
-    let Session { chat: parked, .. } = app.parked.iter().find(|session| session.chat.id == second).unwrap();
-    assert_eq!(modes(parked), ["0644"]);
 
     let (mut app, _events) = start();
     on_openrouter_defaults(&app);
@@ -2018,7 +2064,6 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     add_user_turn(&app, &id, "The last word.");
     open_chat(&mut app, &id);
     app.perform(Action::SetTurnsEnabled(vec![figured.id], false));
-    shown_chat_mut(&mut app).note_at(50, Report::Failure("boom".to_owned()));
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
@@ -2032,7 +2077,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
         find(app, query);
         shown_transcript(app).matches.len()
     };
-    for query in card.into_iter().chain(["Thinking", "error:"]) {
+    for query in card.into_iter().chain(["Thinking"]) {
         assert!(drawn(&app).contains(query) && found(&mut app, query) == 0, "{query:?} is drawn, not content");
     }
     for open in [true, false] {
@@ -2329,8 +2374,6 @@ fn a_click_reads_the_kept_window_as_a_built_one() {
         (reply_chat(&mut app, &format!("Some prose.\n\n{wide}")), "Some prose."),
         (String::new(), "let wide"),
     ]);
-    shown_chat_mut(&mut app).note(Report::Failure("boom".to_owned()));
-    cases.push((String::new(), "error: boom"));
     draw(&mut app, 100, 40);
     to_transcript(&mut app);
     let mut placed = Vec::new();
@@ -2350,7 +2393,7 @@ fn a_click_reads_the_kept_window_as_a_built_one() {
         }
         assert!(cells.iter().all(|cell| *cell == cells[0]), "{text}: kept and built agree");
     }
-    assert_eq!(placed, [true, false, true, true], "a figure's rows carry an x as a note's and the empty block's do");
+    assert_eq!(placed, [true, false, true], "a figure's rows carry an x as the empty block's do");
     set_live(&mut app, Generate::Send(String::new()));
     advance(12_000);
     let y = row_of(&draw(&mut app, 100, 40), "Still waiting");
@@ -2473,9 +2516,11 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
     assert_eq!(failure(&mut app), None, "a load event the closed chat left queued shows nothing");
     let error = Error::NotLoaded { chat: "Hello".to_owned(), source: Box::new(Error::ChatNotLoaded) };
+    let mark = logfile::mark();
     app.handle_event(StreamEvent::LoadFailed { chat_id: id.clone(), error });
     assert_eq!(open_chats_named(&app, &id), 0, "a failed load closes the chat");
-    assert_eq!(failure(&mut app).as_deref(), Some("Could not load Hello: Chat not loaded."));
+    let logged = logfile::errors_since(mark, "Could not load Hello: Chat not loaded.").len();
+    assert_eq!((failure(&mut app), logged), (None, 1), "parked, its failure is only logged");
 }
 
 #[test]
@@ -2523,8 +2568,22 @@ fn a_chat_whose_other_branches_fail_closes_once_its_reply_and_edit_end() {
     assert!(open_chats_named(&app, &parked) == 1 && !screen(&mut app).contains("Could not"), "parked, it waits unseen");
     app.handle_event(turn_event!(Discarded, &parked, None, stopped: false));
     assert_eq!(open_chats_named(&app, &parked), 0, "closed once its reply ends");
-    let named = format!("Could not load the other branches of {parked}: Chat not loaded.");
-    assert_eq!((shown_chat(&app).id.clone(), failure(&mut app)), (shown.clone(), Some(named)), "noted where shown");
+    assert_eq!((shown_chat(&app).id.clone(), failure(&mut app)), (shown.clone(), None), "and only logged");
+    let failed_reply = |app: &mut App, id: &str| {
+        app.handle_event(StreamEvent::Failed { chat_id: id.to_owned(), error: Error::ApiKeyRequired });
+    };
+    let parked = open(&mut app, "Juice");
+    set_live(&mut app, Generate::Send(String::new()));
+    open(&mut app, "Water");
+    failed(&mut app, &parked);
+    failed_reply(&mut app, &parked);
+    assert_eq!((open_chats_named(&app, &parked), failure(&mut app)), (0, None), "a failed reply closes it too, unseen");
+    let doomed = open(&mut app, "Soda");
+    set_live(&mut app, Generate::Send(String::new()));
+    failed(&mut app, &doomed);
+    failed_reply(&mut app, &doomed);
+    let closed = format!("Could not load the other branches of {doomed}: Chat not loaded.");
+    assert_eq!(failure(&mut app), Some(closed), "shown, the row says why it closed after its reply failed");
     failed(&mut app, &shown);
     assert_eq!(open_chats_named(&app, &shown), 0, "nothing in progress, closed straight away");
 }

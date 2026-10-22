@@ -60,6 +60,8 @@ fn a_first_start_opens_the_connection_settings_over_the_picker() {
     app.report(Report::Notice("Imported 1 message.".to_owned()));
     assert_hides(&mut app, FIRST_RUN);
     press(&mut app, &[KeyCode::Right]);
+    assert_hides(&mut app, FIRST_RUN);
+    app.set_notice(None);
     assert_shows(&mut app, FIRST_RUN);
     press(&mut app, &[KeyCode::Esc]);
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]), "esc closes Settings onto the picker");
@@ -883,10 +885,9 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
     }
     open_row(&mut app, "Connection");
     settle(&mut app);
-    let refused = ashyo::transport::Error::EndpointRefused { label, message: Some("connection refused".to_owned()) };
     assert_eq!(
         (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
-        (format!("Disconnected — {refused}"), Some(P.error)),
+        ("Disconnected — Connection refused.".to_owned(), Some(P.error)),
         "the failed test's verdict"
     );
 }

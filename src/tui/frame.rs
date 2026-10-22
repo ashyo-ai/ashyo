@@ -227,12 +227,11 @@ impl App {
 
     pub fn aside(&self) -> Option<Line<'static>> {
         let resting = self.boxes.iter().find_map(|surface| surface.board()?.notice);
-        let (text, color) = match (&self.refusal, &self.notice, resting) {
-            (Some(refusal), ..) => (refusal.clone(), P.error),
-            (None, Some(Report::Failure(message)), _) => (message.clone(), P.error),
-            (None, Some(Report::Notice(message)), _) => (message.clone(), P.muted),
-            (None, None, Some(notice)) => (notice.to_owned(), P.muted),
-            (None, None, None) => {
+        let (text, color) = match (&self.notice, resting) {
+            (Some(Report::Failure(message)), _) => (message.clone(), P.error),
+            (Some(Report::Notice(message)), _) => (message.clone(), P.muted),
+            (None, Some(notice)) => (notice.to_owned(), P.muted),
+            (None, None) => {
                 let chat = self.chat()?;
                 let count = |turns: usize| status::count(turns as i64);
                 match (chat.failure_notice(), chat.loading) {
@@ -245,7 +244,8 @@ impl App {
                 }
             }
         };
-        Some(Line::styled(truncate(&text, self.text_width()), fg(color)))
+        let row = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
+        Some(Line::styled(truncate(&row, self.text_width()), fg(color)))
     }
 
     pub fn transcript_rows(&self) -> usize {
@@ -494,7 +494,7 @@ impl App {
         if let Some(line) = self.aside() {
             buffer.set_line(COMPOSER_GUTTER, self.layout.refusal_top(), &line, text as u16);
         }
-        self.notice_drawn |= self.refusal.is_none();
+        self.notice_drawn = true;
         self.rule(buffer, top);
         self.rule(buffer, top + 1 + self.layout.body);
         let focused = self.focus == Focus::Composer;

@@ -441,7 +441,7 @@ mod tests {
     fn a_refused_unavailable_or_cancelled_endpoint_anywhere_in_the_causes_is_down_or_stopped_and_nothing_else() {
         let label = || "127.0.0.1:5001".to_owned();
         let down = [
-            transport::Error::EndpointRefused { label: label(), message: None },
+            transport::Error::EndpointRefused { message: None },
             transport::Error::EndpointUnavailable { label: label(), message: None, seconds: 3 },
             transport::Error::Cancelled,
         ];

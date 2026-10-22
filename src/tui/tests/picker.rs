@@ -194,7 +194,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     for text in ["hello", "/close", "/tree"] {
         replace(&mut app, text);
         press(&mut app, &[KeyCode::Enter]);
-        assert_eq!(app.refusal.as_deref(), Some(OPENING), "{text}");
+        assert_eq!(app.notice, Some(Report::Failure(OPENING.to_owned())), "{text}");
         assert_eq!(composer(&app), text, "{text}: the typed text stays");
     }
     app.runtime.flush();

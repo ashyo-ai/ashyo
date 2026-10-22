@@ -4,8 +4,8 @@ use std::io;
 pub enum Error {
     #[error("Invalid URL {0:?}.")]
     InvalidUrl(String),
-    #[error("{label} is not accepting connections ({}). Is the server running?", .message.as_deref().unwrap_or("connection refused"))]
-    EndpointRefused { label: String, message: Option<String> },
+    #[error("{}", sentence(.message.as_deref().unwrap_or("connection refused")))]
+    EndpointRefused { message: Option<String> },
     #[error("{label} did not accept a connection within {seconds} second{}{}.", plural(*.seconds), parenthesized(.message.as_deref()))]
     EndpointUnavailable { label: String, message: Option<String>, seconds: u64 },
     #[error("{message}")]
@@ -28,6 +28,11 @@ pub enum Error {
     Decode(serde_json::Error),
 }
 
+fn sentence(message: &str) -> String {
+    let mut chars = message.chars();
+    chars.next().map_or_else(String::new, |first| format!("{}{}.", first.to_uppercase(), chars.as_str()))
+}
+
 fn plural(seconds: u64) -> &'static str {
     if seconds == 1 { "" } else { "s" }
 }
@@ -37,3 +42,17 @@ fn parenthesized(message: Option<&str>) -> String {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_endpoint_reads_as_its_cause_in_one_short_sentence() {
+        let refused =
+            |message: Option<&str>| Error::EndpointRefused { message: message.map(str::to_owned) }.to_string();
+        assert_eq!(refused(None), "Connection refused.");
+        assert_eq!(refused(Some("connection refused")), "Connection refused.");
+        assert_eq!(refused(Some("cannot resolve host example.test")), "Cannot resolve host example.test.");
+    }
+}

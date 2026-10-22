@@ -582,20 +582,13 @@ fn a_figure_wider_than_the_measure_is_centered_across_the_screen() {
 }
 
 #[test]
-fn notes_the_empty_line_and_the_spinner_start_at_the_measure() {
+fn the_empty_line_and_the_spinner_start_at_the_measure() {
     let (mut app, _events) = start();
     app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
     new_chat(&mut app);
     let buffer = draw(&mut app, 100, 30);
     assert_eq!(row(&buffer, row_of(&buffer, "No messages")), format!("{}No messages yet.", " ".repeat(27)));
-    let failure = "the provider refused the request, so nothing was sent and no reply was received";
-    shown_chat_mut(&mut app).note(Report::Failure(failure.to_owned()));
     set_live(&mut app, Generate::Send(String::new()));
     let buffer = draw(&mut app, 100, 30);
-    let note = row_of(&buffer, "error:");
-    let expected: Vec<String> = (wrap(&format!("error: {failure}"), 45).iter())
-        .map(|line| format!("{}{line}", " ".repeat(27)).trim_end().to_owned())
-        .collect();
-    assert_eq!((note..note + expected.len() as u16).map(|y| row(&buffer, y)).collect::<Vec<_>>(), expected);
     assert_eq!(row(&buffer, app.layout.transcript + 1), format!("{}⠋ Generating… 0s", " ".repeat(27)));
 }

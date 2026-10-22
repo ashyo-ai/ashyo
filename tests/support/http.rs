@@ -284,6 +284,10 @@ impl Routes {
         Requests { host: host.to_owned(), requests }
     }
 
+    pub fn unroute(&self, host: &str) {
+        locked(&self.0.routes).remove(host);
+    }
+
     pub fn hold_probes(&self, host: &str, gate: &Gate) {
         locked(&self.0.holds).insert(host.to_owned(), gate.clone());
     }
@@ -302,7 +306,7 @@ impl Routes {
         let (host, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
         let path = if path.starts_with('/') { path.to_owned() } else { format!("/{path}") };
         let Some(route) = self.found(host) else {
-            return Err(Error::Transport(io::Error::from(io::ErrorKind::ConnectionRefused).to_string()));
+            return Err(Error::EndpointRefused { message: None });
         };
         let (pieces, answer) = mpsc::channel();
         let asked = Request { path, body: request.prompt.clone(), headers: request.headers.clone() };

@@ -673,18 +673,11 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     command(&mut app, "/quit");
     assert!(!app.quit && app.quit_prompt, "a generation in any chat asks");
     press(&mut app, &[KeyCode::Char('n')]);
-    app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
     open_chat(&mut app, &long);
     let chat = shown_chat(&app);
     assert!(chat.id == long && chat.inspector, "its state kept");
     assert!(shown_transcript(&app).top == offset && !shown_transcript(&app).pinned, "its window kept");
     assert_shows(&mut app, "  Once upon");
-    let parked = app.parked.iter().find(|session| session.chat.id == id).unwrap();
-    assert_eq!(
-        parked.chat.notes.last().map(|note| &note.report),
-        Some(&Report::Failure("API key is required.".to_owned())),
-        "a failure in a parked chat is its transcript's row"
-    );
     let mut kept = reply;
     reword(&mut kept, "Once upon a time.");
     app.handle_event(turn_event!(Finished, &long, kept));
@@ -748,7 +741,7 @@ fn a_parked_chat_closes_silently_once_idle_for_the_set_hours_unless_busy_or_edit
     app.tick();
     assert_eq!(open(&app), [shown.as_str(), &replying, &editing], "a reply or an edit holds a chat open");
     assert!(app.runtime.with_chat(&idle, |_| ()).is_err(), "closed in the runtime too");
-    assert!(app.notice.is_none() && shown_chat(&app).notes.is_empty(), "silently");
+    assert!(app.notice.is_none(), "silently");
     app.handle_event(StreamEvent::Discarded { chat_id: replying.clone(), turn: None, stopped: true });
     advance(4 * hour - 1);
     app.tick();
@@ -777,7 +770,7 @@ fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
         assert_eq!(app.chat().map(|chat| &chat.id), Some(&shown), "{text} leaves the shown chat");
         let notice = app.notice.take();
         assert!(matches!(&notice, Some(Report::Failure(text)) if text.contains("permissions 0644")), "{notice:?}");
-        assert!(shown_chat(&app).notes.is_empty() && app.parked.is_empty());
+        assert!(app.parked.is_empty());
     }
     assert!(matches!(app.runtime.discard_temporary_chat(""), Err(Error::ChatNotFound)), "no temporary chat is held");
     app.runtime.flush();
@@ -786,7 +779,7 @@ fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
 }
 
 #[test]
-fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
+fn a_refusal_is_logged_as_info_and_a_failure_as_one_error() {
     let (mut app, _events) = start();
     let mark = logfile::mark();
     ctrl(&mut app, 'p');
@@ -800,17 +793,18 @@ fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
         command(app, "/inspector");
         command(app, "Hi");
         settle(app);
-        command(app, "/inspector");
     };
     let refused = |app: &mut App, path: &str, refusal: &str| {
         assert_eq!(failure(app).as_deref(), Some(refusal), "{path}");
-        assert_eq!(logfile::errors_since(mark, refusal).len(), 0, "{path}: a refusal is not logged");
+        let (infos, errors) = (logfile::infos_since(mark, refusal), logfile::errors_since(mark, refusal));
+        assert!(!infos.is_empty() && errors.is_empty(), "{path}: logged at info, never as an error");
     };
     let no_provider = "Choose a connection provider first.";
     send(&mut app);
     refused(&mut app, "a send", no_provider);
     inspect(&mut app);
     refused(&mut app, "an inspection", no_provider);
+    command(&mut app, "/inspector");
     command(&mut app, "/model");
     refused(&mut app, "/model", no_provider);
     let local = settings_patch!(connection_preset: Patch::Set("Local".to_owned()));
