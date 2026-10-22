@@ -782,7 +782,7 @@ fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
 fn a_refusal_is_logged_as_info_and_a_failure_as_one_error() {
     let (mut app, _events) = start();
     let mark = logfile::mark();
-    ctrl(&mut app, 'p');
+    alt(&mut app, 'm');
     assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
     let id = new_chat(&mut app);
     let send = |app: &mut App| {

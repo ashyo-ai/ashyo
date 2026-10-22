@@ -98,7 +98,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     app.list_models = held_listing(&held);
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
-    ctrl(&mut app, 'p');
+    alt(&mut app, 'm');
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
     assert_eq!((row(&buffer, top), fg_at(&buffer, 2, top)), ("  Loading models...".to_owned(), P.muted), "loading row");
@@ -299,7 +299,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     app.list_models = held_listing(&held);
     let id = new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
-    ctrl(&mut app, 'p');
+    alt(&mut app, 'm');
     let Some(Source::Loading(request)) = app.dock.as_ref().map(|dock| dock.source.clone()) else {
         panic!("the picker is loading")
     };
@@ -311,7 +311,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     assert!(app.dock.is_none() && take_report(&mut app).is_none(), "an answer for a closed dock is dropped");
     held.open();
     app.list_models = Arc::new(|_, _| panic!("a listing panicked on purpose"));
-    ctrl(&mut app, 'p');
+    alt(&mut app, 'm');
     assert_eq!(failure(&mut app).as_deref(), Some("The model listing panicked."), "a worker panic is a failed listing");
     assert!(app.dock.is_none());
     assert_hides(&mut app, "Loading models...");
@@ -667,7 +667,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     app.list_models = listing(models());
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
-    ctrl(&mut app, 'p');
+    alt(&mut app, 'm');
     assert_eq!(
         dock_rows(&mut app),
         [
@@ -699,16 +699,18 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
     assert!(app.dock.is_none() && shown_chat(&app).status.model.as_deref() == Some("test/model-3"), "esc closes it");
     app.list_models = listing(Vec::new());
-    ctrl(&mut app, 'p');
+    alt(&mut app, 'm');
     assert_eq!(dock_rows(&mut app), ["  No models."], "nothing typed and no models");
     press(&mut app, &[KeyCode::Esc]);
     app.list_models = listing(models());
     type_text(&mut app, "draft");
-    ctrl(&mut app, 'p');
-    assert!(app.dock.is_none(), "ctrl+p only from an empty composer");
+    alt(&mut app, 'm');
+    assert!(app.dock.is_none(), "alt+m only from an empty composer");
     app.composer.take();
-    to_transcript(&mut app);
     ctrl(&mut app, 'p');
+    assert!(app.dock.is_none(), "ctrl+p no longer opens it");
+    to_transcript(&mut app);
+    alt(&mut app, 'm');
     assert!(app.dock.is_none(), "and with the composer focused");
     command(&mut app, "/model");
     settle(&mut app);

@@ -297,7 +297,7 @@ fn the_status_line_names_a_range_a_search_and_for_three_seconds_a_copy_or_deleti
 fn every_failure_shows_above_the_composer_and_none_in_the_transcript() {
     let (mut app, _events) = start();
     draw(&mut app, 80, 24);
-    ctrl(&mut app, 'p');
+    alt(&mut app, 'm');
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
         (row(&buffer, 19), fg_at(&buffer, 2, 19), row(&buffer, 23)),

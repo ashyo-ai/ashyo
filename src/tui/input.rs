@@ -153,7 +153,7 @@ impl App {
         if control(&key, 's') {
             return self.open_picker();
         }
-        if control(&key, 'p') {
+        if key.code == KeyCode::Char('m') && key.modifiers == KeyModifiers::ALT {
             return self.request_model_picker();
         }
         if key.code == KeyCode::Char('h') && key.modifiers == KeyModifiers::ALT {

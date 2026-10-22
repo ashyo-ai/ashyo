@@ -702,7 +702,7 @@ fn a_loaded_model_row_heads_both_model_lists_and_empties_the_model() {
     );
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
-    ctrl(&mut app, 'p');
+    alt(&mut app, 'm');
     let rows: Vec<String> = dock_rows(&mut app).iter().map(|row| row.trim_end().to_owned()).collect();
     assert_eq!(rows, ["❯ Loaded model", "  first.gguf •"]);
     press(&mut app, &[KeyCode::Enter]);
