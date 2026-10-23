@@ -62,6 +62,12 @@ pub fn inserted(key: &KeyEvent) -> Option<char> {
     }
 }
 
+pub fn copying(key: &KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Char('c' | 'C'))
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::ALT)
+}
+
 impl Editor {
     pub fn new(text: impl Into<String>) -> Editor {
         let text = text.into();

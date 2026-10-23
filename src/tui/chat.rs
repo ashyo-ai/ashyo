@@ -18,7 +18,7 @@ use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
 use super::app::{Action, Command, Generate, Live};
-use super::editor::Editor;
+use super::editor::{Editor, copying};
 use super::format::{self, fitting, wrap_ranges};
 use super::markdown::{self, Changed, Code, Fenced, Flags, Rendering};
 use super::theme::{P, bold, fg};
@@ -1069,7 +1069,6 @@ pub enum MessageAction {
     Delete,
     MoveUp,
     MoveDown,
-    Copy,
     Edit,
     EditReasoning,
     CopyReasoning,
@@ -1088,7 +1087,6 @@ impl MessageAction {
             MessageAction::Delete => "Delete",
             MessageAction::MoveUp => "Move up",
             MessageAction::MoveDown => "Move down",
-            MessageAction::Copy => "Copy",
             MessageAction::Edit => "Edit",
             MessageAction::EditReasoning => "Edit reasoning",
             MessageAction::CopyReasoning => "Copy reasoning",
@@ -1850,11 +1848,8 @@ impl Chat {
         let itemized = itemized && !self.loading();
         if self.busy() {
             let mut actions = Vec::new();
-            if !found.iter().any(|(_, turn)| self.streams(turn.id)) {
-                actions.push(MessageAction::Copy);
-                if let Some(message) = single {
-                    actions.extend(Self::message_actions(message, false));
-                }
+            if let Some(message) = single.filter(|_| !self.streams(turn.id)) {
+                actions.extend(Self::message_actions(message, false));
             }
             actions.extend(itemized.then_some(MessageAction::Itemization));
             return actions;
@@ -1867,7 +1862,6 @@ impl Chat {
         if last + 1 < self.turns.len() {
             actions.push(MessageAction::MoveDown);
         }
-        actions.push(MessageAction::Copy);
         let Some(message) = single else {
             return actions;
         };
@@ -1898,7 +1892,6 @@ impl Chat {
         let id = turn.id;
         let message = turn.active().map(|message| message.id);
         let ids: Vec<Uuid> = found.iter().map(|(_, turn)| turn.id).collect();
-        let shown = || turn.active().filter(|_| found.len() == 1);
         match action {
             MessageAction::Toggle(hidden) => Command::Do(Action::SetTurnsHidden(ids, !hidden)),
             MessageAction::MoveUp => Command::Do(Action::MoveTurns(ids, index.saturating_sub(1))),
@@ -1915,20 +1908,30 @@ impl Chat {
                 Some(message) => Command::Do(Action::Itemization(message)),
                 None => Command::None,
             },
-            MessageAction::Copy => Command::Do(Action::Copy(match shown() {
-                Some(message) => message.content.to_string(),
-                None => transcript::plain_messages(found.iter().filter_map(|(_, turn)| turn.active())),
-            })),
-            MessageAction::CopyReasoning => match shown().and_then(|message| message.reply.as_deref()) {
-                Some(model) => Command::Do(Action::Copy(model.reasoning.to_string())),
-                None => Command::None,
-            },
+            MessageAction::CopyReasoning => {
+                match turn.active().filter(|_| found.len() == 1).and_then(|message| message.reply.as_deref()) {
+                    Some(model) => Command::Do(Action::Copy(model.reasoning.to_string())),
+                    None => Command::None,
+                }
+            }
             MessageAction::Continue => self.generate(Generate::Continue(id)),
             MessageAction::Delete
             | MessageAction::DeleteSwipe
             | MessageAction::RemoveReasoning
             | MessageAction::CopyCode => Command::None,
         }
+    }
+
+    pub fn copied(&self) -> Option<String> {
+        let (first, last) = self.selection()?;
+        let turns = self.turns.range(first..=last);
+        if turns.clone().any(|turn| self.streams(turn.id)) {
+            return None;
+        }
+        Some(match self.turns[first].active().filter(|_| first == last) {
+            Some(message) => message.content.to_string(),
+            None => transcript::plain_messages(turns.filter_map(|turn| turn.active())),
+        })
     }
 
     pub fn code(&self, turns: &[Uuid]) -> Vec<Code> {
@@ -1983,6 +1986,7 @@ impl Chat {
                 Some(Command::None)
             }
             KeyCode::Tab | KeyCode::BackTab => Some(Command::None),
+            _ if copying(&key) => Some(Command::None),
             _ => edit.editor.handle_key(key).map(|_| Command::None),
         }
     }

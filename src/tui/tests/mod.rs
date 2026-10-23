@@ -833,7 +833,9 @@ fn offered(app: &mut App) -> Vec<String> {
     app.set_focus(Focus::Transcript);
     press(app, &[KeyCode::Tab]);
     let items = popup(app).map(|popup| popup.items.clone()).unwrap_or_default();
-    press(app, &[KeyCode::Esc]);
+    if app.menu().is_some() {
+        press(app, &[KeyCode::Esc]);
+    }
     items
 }
 

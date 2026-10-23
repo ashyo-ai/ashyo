@@ -140,9 +140,6 @@ fn a_drag_copies_unwrapped_on_its_release_and_a_click_copies_nothing() {
     hold(&mut app, (9, first), (31, first + 2));
     let buffer = draw(&mut app, 40, 20);
     assert!(buffer[(9, first)].bg == P.selection && buffer[(8, first)].bg != P.selection, "band starts at the drag");
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'C');
-    assert!(app.output.is_empty(), "ctrl+c and ctrl+shift+c copy nothing from the transcript");
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 31, first + 2);
     let copied = (app.output.pop(), app.notice.is_none());
     assert_eq!(copied, (Some(clipboard::copy(&said["The ".len()..])), true), "the release copies it unwrapped");
@@ -193,6 +190,8 @@ fn ctrl_c_copies_the_composers_selection_only_while_the_composer_has_focus() {
     type_text(&mut app, "draft");
     chord(&mut app, KeyCode::Left, KeyModifiers::SHIFT);
     to_transcript(&mut app);
+    ctrl(&mut app, 'c');
+    assert_eq!(app.output.pop(), Some(clipboard::copy("the message")), "the marked message in the transcript");
     act(&mut app, "Edit");
     ctrl(&mut app, 'c');
     assert!(app.output.is_empty(), "nothing while a message is edited in place");
@@ -286,7 +285,7 @@ fn the_status_line_names_a_range_a_search_and_for_three_seconds_a_copy_or_deleti
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     assert_eq!(status(&mut app), format!("{base} · 1 selected · 2/5"), "a range of one");
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
-    act(&mut app, "Copy");
+    ctrl(&mut app, 'c');
     let buffer = draw(&mut app, 120, 24);
     let line = row(&buffer, 23);
     assert_eq!(line, format!("{base} · 2 selected · 2/5 · copied"));
@@ -812,7 +811,7 @@ fn tab_and_delete_on_a_range_act_on_all_its_messages() {
     draw(&mut app, 80, 24);
     mark(&mut app, 1);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up", "Move down", "Copy"]);
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up", "Move down"]);
     let hidden = |app: &App| shown_chat(app).turns.iter().map(|turn| turn.hidden).collect::<Vec<_>>();
     act(&mut app, "Hide");
     press(&mut app, &[KeyCode::Down]);
@@ -824,9 +823,9 @@ fn tab_and_delete_on_a_range_act_on_all_its_messages() {
     settle(&mut app);
     let moved = ["message 0", "message 4", "message 1", "message 2", "message 3"];
     assert_eq!((transcript(&app), shown_chat(&app).selection()), (moved.map(String::from).to_vec(), Some((2, 4))));
-    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up", "Copy"], "kept selected, at the last");
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up"], "kept selected, at the last");
     press(&mut app, &[KeyCode::Home]);
-    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move down", "Copy"], "from the first");
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move down"], "from the first");
     act(&mut app, "Delete");
     asks_delete(&mut app, "Delete 3 messages?", None);
     press(&mut app, &[KeyCode::Enter, KeyCode::Delete]);
@@ -842,7 +841,7 @@ fn tab_and_delete_on_a_range_act_on_all_its_messages() {
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     set_live(&mut app, Generate::Send(String::new()));
-    assert_eq!(offered(&mut app), ["Copy"], "Copy alone while a reply generates, not even the reply's Itemization");
+    assert!(offered(&mut app).is_empty(), "nothing while a reply generates, not even the reply's Itemization");
 }
 
 #[test]
@@ -976,9 +975,9 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.menu().is_none() && app.focus == Focus::Transcript, "esc closes it");
     mark(&mut app, 0);
-    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move down", "Copy", "Edit"]);
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move down", "Edit"]);
     mark(&mut app, 1);
-    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up", "Move down", "Copy", "Edit"]);
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up", "Move down", "Edit"]);
     connect(&mut app);
     mark(&mut app, 2);
     assert_eq!(offered(&mut app).last().map(String::as_str), Some("Continue"), "a connection that continues a message");
@@ -995,8 +994,8 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     act(&mut app, "Move down");
     assert_eq!(
         (offered(&mut app), transcript(&app)[0].as_str()),
-        (vec!["Copy".to_owned()], "first"),
-        "busy until the move's answer lands, Copy alone"
+        (Vec::new(), "first"),
+        "busy until the move's answer lands, nothing offered"
     );
     settle(&mut app);
     assert_eq!(
@@ -1031,8 +1030,8 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     set_live(&mut app, Generate::Send(String::new()));
     app.refresh();
     let items = popup(&app).map(|popup| popup.items.clone()).unwrap_or_default();
-    let streaming = ["Copy", "Copy reasoning", "Itemization"];
-    assert_eq!(items, streaming, "while a reply streams, copies and Itemization, never Remove reasoning");
+    let streaming = ["Copy reasoning", "Itemization"];
+    assert_eq!(items, streaming, "while a reply streams, Copy reasoning and Itemization, never Remove reasoning");
     press(&mut app, &[KeyCode::Esc]);
     shown_chat_mut(&mut app).live = None;
     press(&mut app, &[KeyCode::Tab]);
@@ -1041,13 +1040,13 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
 
     let (mut app, _events) = start();
     chat_with_greetings(&mut app);
-    assert_eq!(offered(&mut app), ["Hide", "Delete", "Copy", "Edit", "Itemization", "Delete swipe"]);
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Edit", "Itemization", "Delete swipe"]);
     assert_shows(&mut app, "‹ 1/2 ›");
     act(&mut app, "Delete swipe");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Tab]);
-    assert_eq!(popup(&app).unwrap().items, ["Copy", "Itemization"], "busy until the answer lands");
+    assert_eq!(popup(&app).unwrap().items, ["Itemization"], "busy until the answer lands");
     settle(&mut app);
-    assert_eq!(popup(&app).unwrap().items, ["Hide", "Delete", "Copy", "Edit", "Itemization"], "relisted for copy");
+    assert_eq!(popup(&app).unwrap().items, ["Hide", "Delete", "Edit", "Itemization"], "relisted for copy");
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!((transcript(&app), app.flashed()), (vec!["Hello.".to_owned()], None), "a swipe is no message");
     assert_hides(&mut app, "‹ 1/2 ›");
@@ -1055,7 +1054,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
 }
 
 #[test]
-fn the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
+fn ctrl_c_and_the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
     add_user_turn(&app, &id, "Run:\r\n~~~sh\nls\n~~~");
@@ -1065,10 +1064,10 @@ fn the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
     app.ui.render_markdown = false;
     draw(&mut app, 80, 40);
     mark(&mut app, 1);
-    let offers = ["Hide", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Copy reasoning"];
+    let offers = ["Hide", "Delete", "Move up", "Edit", "Edit reasoning", "Copy reasoning"];
     assert_eq!(offered(&mut app), [&offers[..], &["Remove reasoning", "Copy code", "Itemization"]].concat());
-    act(&mut app, "Copy");
-    assert_eq!((app.output.pop(), app.menu().is_none()), (Some(clipboard::copy(said)), true));
+    ctrl(&mut app, 'c');
+    assert_eq!(app.output.pop(), Some(clipboard::copy(said)));
     act(&mut app, "Copy reasoning");
     assert_eq!(app.output.pop(), Some(clipboard::copy("Think.")));
     act(&mut app, "Copy code");
@@ -1078,21 +1077,27 @@ fn the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_eq!((app.output.pop(), app.menu().is_none()), (Some(clipboard::copy("\necho hi\n")), true), "unfenced");
     mark(&mut app, 0);
-    act(&mut app, "Copy");
+    chord(&mut app, KeyCode::Char('C'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
     assert_eq!(app.output.pop(), Some(clipboard::copy("Run:\r\n~~~sh\nls\n~~~")), "as stored, line ends too");
     act(&mut app, "Copy code");
     assert_eq!(app.output.pop(), Some(clipboard::copy("ls\n")), "a single block at once");
     act(&mut app, "Hide");
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    act(&mut app, "Copy");
+    ctrl(&mut app, 'c');
     let range = format!("User: Run:\n~~~sh\nls\n~~~\n\nAssistant: {said}");
     assert_eq!(app.output.pop(), Some(clipboard::copy(&range)), "a range as plain text, the hidden message too");
-    press(&mut app, &[KeyCode::Esc]);
     set_live(&mut app, Generate::Swipe(reply.id));
+    ctrl(&mut app, 'c');
+    assert!(app.output.is_empty(), "no copy of a range holding the message being written");
+    press(&mut app, &[KeyCode::Esc]);
     mark(&mut app, 1);
     assert_eq!(offered(&mut app), ["Itemization"], "no copies of the message being written");
+    ctrl(&mut app, 'c');
+    assert!(app.output.is_empty(), "nor ctrl+c");
     mark(&mut app, 0);
-    assert_eq!(offered(&mut app), ["Copy", "Copy code"], "every other message keeps them");
+    assert_eq!(offered(&mut app), ["Copy code"], "every other message keeps them");
+    ctrl(&mut app, 'c');
+    assert_eq!(app.output.pop(), Some(clipboard::copy("Run:\r\n~~~sh\nls\n~~~")), "and ctrl+c");
 }
 
 #[test]
@@ -1134,7 +1139,7 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     let buffer = draw(&mut app, 80, 24);
     let header = row_of(&buffer, "#30 User");
     assert_eq!(
-        (cells(&buffer, header - 7, 2, 3), cells(&buffer, header - 1, 2, 3), row(&buffer, header)),
+        (cells(&buffer, header - 6, 2, 3), cells(&buffer, header - 1, 2, 3), row(&buffer, header)),
         ("╭".to_owned(), "╰".to_owned(), row(&closed, header)),
         "flipped above near the bottom"
     );
@@ -1854,7 +1859,7 @@ fn the_message_commands_add_a_message_under_their_role() {
     });
     shown_chat_mut(&mut app).put(reply);
     mark(&mut app, 3);
-    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Itemization"]);
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up", "Edit", "Edit reasoning", "Itemization"]);
     set_live(&mut app, Generate::Sysgen(String::new()));
     let buffer = draw(&mut app, 80, 30);
     let y = row_of(&buffer, "#5 System");
@@ -2096,7 +2101,7 @@ fn remove_reasoning_asks_then_empties_it_keeping_the_thinking_time() {
     let model = shown_chat(&app).turns[0].active().and_then(|message| message.reply.as_deref()).cloned().unwrap();
     assert_eq!((model.reasoning.as_str(), model.timing.reasoning_duration), ("", 3.0));
     assert_hides(&mut app, "Thought for");
-    assert_eq!(offered(&mut app), ["Hide", "Delete", "Copy", "Edit", "Edit reasoning", "Itemization"]);
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Edit", "Edit reasoning", "Itemization"]);
 }
 
 #[test]
@@ -2561,7 +2566,7 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Char('/')]);
     assert!(app.boxes.is_empty() && app.search.is_none(), "no tree and no search");
-    assert_eq!(offered(&mut app), ["Copy"], "Copy alone, no Itemization");
+    assert!(offered(&mut app).is_empty(), "nothing, not even Itemization");
     ctrl(&mut app, 's');
     assert_eq!(picker(&mut app).chosen().map(|entry| entry.id.clone()), Some(id.clone()));
     app.perform(Action::StartExport);

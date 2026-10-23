@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::app::{Action, App, Asked, End, Focus, MessageMenu, Selection};
 use super::chat::{Blocks, Chat, Content, Key, Look, Match, MessageAction, Page, Row, Rows};
+use super::editor::copying;
 use super::format::{self, width};
 use super::markdown::Code;
 use super::popup::{self, Outcome, Popup};
@@ -603,6 +604,12 @@ impl App {
         let Some(chat) = self.chat_mut() else {
             return;
         };
+        if copying(&key) {
+            if let Some(text) = chat.copied() {
+                self.copy_out(&text);
+            }
+            return;
+        }
         if !plain(&key) {
             return;
         }

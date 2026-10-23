@@ -12,7 +12,7 @@ use super::commands::{
     TEMP, TREE, UNHIDE, Unnumbered, lookup, message_number, message_numbers, sent_from,
 };
 use super::completion::{Dock, Source};
-use super::editor::{EditKind, line_breaks};
+use super::editor::{EditKind, copying, line_breaks};
 use super::field::Target;
 use super::format::{self, clusters};
 use super::markdown::Fenced;
@@ -303,7 +303,7 @@ impl App {
         if self.selected_text().is_none() {
             return false;
         }
-        if (control(key, 'c') || control(key, 'C')) && (!self.boxes.is_empty() || self.focus == Focus::Composer) {
+        if copying(key) && (!self.boxes.is_empty() || self.focus == Focus::Composer) {
             self.copy();
             return true;
         }
