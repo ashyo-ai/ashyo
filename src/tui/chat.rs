@@ -1066,7 +1066,6 @@ pub struct Status {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageAction {
     Toggle(bool),
-    Delete,
     MoveUp,
     MoveDown,
     Edit,
@@ -1084,7 +1083,6 @@ impl MessageAction {
         match self {
             MessageAction::Toggle(false) => "Hide",
             MessageAction::Toggle(true) => "Unhide",
-            MessageAction::Delete => "Delete",
             MessageAction::MoveUp => "Move up",
             MessageAction::MoveDown => "Move down",
             MessageAction::Edit => "Edit",
@@ -1855,7 +1853,7 @@ impl Chat {
             return actions;
         }
         let hidden = found.iter().any(|(_, turn)| turn.hidden);
-        let mut actions = vec![MessageAction::Toggle(hidden), MessageAction::Delete];
+        let mut actions = vec![MessageAction::Toggle(hidden)];
         if first > 0 {
             actions.push(MessageAction::MoveUp);
         }
@@ -1915,10 +1913,7 @@ impl Chat {
                 }
             }
             MessageAction::Continue => self.generate(Generate::Continue(id)),
-            MessageAction::Delete
-            | MessageAction::DeleteSwipe
-            | MessageAction::RemoveReasoning
-            | MessageAction::CopyCode => Command::None,
+            MessageAction::DeleteSwipe | MessageAction::RemoveReasoning | MessageAction::CopyCode => Command::None,
         }
     }
 
@@ -1948,9 +1943,6 @@ impl Chat {
             }
             ([(_, turn)], MessageAction::RemoveReasoning) => {
                 turn.active().map(|message| Action::EditReasoning(turn.id, message.id, String::new()))
-            }
-            (found @ [_, ..], MessageAction::Delete) => {
-                Some(Action::DeleteTurns(found.iter().map(|(_, turn)| turn.id).collect()))
             }
             _ => None,
         }

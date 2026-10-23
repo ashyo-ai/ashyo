@@ -729,7 +729,17 @@ impl App {
     }
 
     fn delete_marked(&mut self) {
-        self.confirm(self.selected(), MessageAction::Delete, None);
+        let turns = self.selected();
+        let Some(Session { menu, .. }) = &mut self.shown else {
+            return;
+        };
+        let popup = match turns.len() {
+            0 => return,
+            1 => Popup::confirm("Delete?", None),
+            count => Popup::confirm(format!("Delete {}?", format::count(count, "message")), None),
+        };
+        let asked = Asked::Confirm(Action::DeleteTurns(turns.clone()));
+        *menu = Some(MessageMenu { turns, popup, pending: Some((asked, None)) });
     }
 
     fn confirm(&mut self, turns: Vec<Uuid>, action: MessageAction, back: Option<usize>) {
@@ -737,12 +747,11 @@ impl App {
             return;
         };
         if let Some(confirmed) = chat.confirmed(&turns, action) {
-            let popup = match (action, turns.len()) {
-                (MessageAction::RemoveReasoning, _) => {
+            let popup = match action {
+                MessageAction::RemoveReasoning => {
                     Popup::choice("Remove reasoning?", None, vec!["Keep".to_owned(), "Remove".to_owned()])
                 }
-                (_, 1) => Popup::confirm("Delete?", None),
-                (_, count) => Popup::confirm(format!("Delete {}?", format::count(count, "message")), None),
+                _ => Popup::confirm("Delete?", None),
             };
             *menu = Some(MessageMenu { turns, popup, pending: Some((Asked::Confirm(confirmed), back)) });
         }
@@ -801,7 +810,7 @@ impl App {
     }
 
     fn run_action(&mut self, turns: Vec<Uuid>, action: MessageAction, index: usize) {
-        if matches!(action, MessageAction::Delete | MessageAction::DeleteSwipe | MessageAction::RemoveReasoning) {
+        if matches!(action, MessageAction::DeleteSwipe | MessageAction::RemoveReasoning) {
             return self.confirm(turns, action, Some(index));
         }
         if action == MessageAction::CopyCode {
