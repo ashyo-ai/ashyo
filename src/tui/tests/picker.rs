@@ -43,7 +43,7 @@ fn a_box_has_gos_border_padding_and_title() {
 #[test]
 fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     let (mut app, _events) = start();
-    chat_with_turns(&mut app, 30);
+    chat_of(&mut app, &[User("first"), Model("```\ncode\n```", "Hmm."), User("second"), User("third")]);
     draw(&mut app, 80, 12);
     to_transcript(&mut app);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
@@ -52,15 +52,16 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     press(&mut app, &[KeyCode::Tab]);
     let menu = |app: &mut App| -> Vec<String> {
         let buffer = draw(app, 80, 12);
-        (4..8).map(|y| cells(&buffer, y, 2, 19)).collect()
+        (4..8).map(|y| cells(&buffer, y, 2, 24)).collect()
     };
     assert_eq!(
         menu(&mut app),
-        ["╭───────────────╮", "│ ❯ Hide      █ │", "│   Move up   │ │", "╰───────────────╯"],
+        ["╭────────────────────╮", "│ ❯ Hide           █ │", "│   Copy reasoning │ │", "╰────────────────────╯"],
         "capped in height to the room below, the bar widening it"
     );
     press(&mut app, &[KeyCode::Up]);
-    assert_eq!(menu(&mut app)[1..3], ["│   Move up   │ │", "│ ❯ Move down █ │"], "scrolls to keep highlight in view");
+    let scrolled = ["│   Copy reasoning │ │", "│ ❯ Copy code      █ │"];
+    assert_eq!(menu(&mut app)[1..3], scrolled, "scrolls to keep highlight in view");
     let area = Rect::new(0, 0, 40, 10);
     let detail = Some("Gone for good, every one of them.".to_owned());
     let mut question = Popup::confirm("Delete everything?", detail);

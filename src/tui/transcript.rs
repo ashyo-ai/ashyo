@@ -638,6 +638,8 @@ impl App {
             KeyCode::Char(' ') => return self.toggle_reasoning(),
             KeyCode::Char('e') if !live => return self.edit_marked(),
             KeyCode::Char('i') => chat.itemize_selected(),
+            KeyCode::Char('-') if !live => chat.move_selected(true),
+            KeyCode::Char('+') if !live => chat.move_selected(false),
             KeyCode::Delete if !live => return self.delete_marked(),
             _ => return,
         };

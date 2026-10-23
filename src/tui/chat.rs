@@ -1062,8 +1062,6 @@ pub struct Status {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageAction {
     Toggle(bool),
-    MoveUp,
-    MoveDown,
     CopyReasoning,
     CopyCode,
     DeleteSwipe,
@@ -1075,8 +1073,6 @@ impl MessageAction {
         match self {
             MessageAction::Toggle(false) => "Hide",
             MessageAction::Toggle(true) => "Unhide",
-            MessageAction::MoveUp => "Move up",
-            MessageAction::MoveDown => "Move down",
             MessageAction::CopyReasoning => "Copy reasoning",
             MessageAction::CopyCode => "Copy code",
             MessageAction::DeleteSwipe => "Delete swipe",
@@ -1801,8 +1797,8 @@ impl Chat {
         }
     }
 
-    fn find_all(&self, turns: &[Uuid]) -> Vec<(usize, &TurnView)> {
-        turns.iter().filter_map(|&id| self.place(id).map(|at| (at, &self.turns[at]))).collect()
+    fn find_all(&self, turns: &[Uuid]) -> Vec<&TurnView> {
+        turns.iter().filter_map(|&id| self.find(id)).collect()
     }
 
     fn message_actions(message: &Message) -> impl Iterator<Item = MessageAction> {
@@ -1815,7 +1811,7 @@ impl Chat {
 
     pub fn actions(&self, turns: &[Uuid]) -> Vec<MessageAction> {
         let found = self.find_all(turns);
-        let (Some(&(first, turn)), Some(&(last, _))) = (found.first(), found.last()) else {
+        let Some(&turn) = found.first() else {
             return Vec::new();
         };
         let single = turn.active().filter(|_| found.len() == 1);
@@ -1823,14 +1819,8 @@ impl Chat {
             let copyable = single.filter(|_| !self.streams(turn.id));
             return copyable.map_or_else(Vec::new, |message| Self::message_actions(message).collect());
         }
-        let hidden = found.iter().any(|(_, turn)| turn.hidden);
+        let hidden = found.iter().any(|turn| turn.hidden);
         let mut actions = vec![MessageAction::Toggle(hidden)];
-        if first > 0 {
-            actions.push(MessageAction::MoveUp);
-        }
-        if last + 1 < self.turns.len() {
-            actions.push(MessageAction::MoveDown);
-        }
         let Some(message) = single else {
             return actions;
         };
@@ -1848,15 +1838,14 @@ impl Chat {
 
     pub fn act(&self, turns: &[Uuid], action: MessageAction) -> Command {
         let found = self.find_all(turns);
-        let Some(&(index, turn)) = found.first() else {
+        let Some(&turn) = found.first() else {
             return Command::None;
         };
         let id = turn.id;
-        let ids: Vec<Uuid> = found.iter().map(|(_, turn)| turn.id).collect();
         match action {
-            MessageAction::Toggle(hidden) => Command::Do(Action::SetTurnsHidden(ids, !hidden)),
-            MessageAction::MoveUp => Command::Do(Action::MoveTurns(ids, index.saturating_sub(1))),
-            MessageAction::MoveDown => Command::Do(Action::MoveTurns(ids, index + 1)),
+            MessageAction::Toggle(hidden) => {
+                Command::Do(Action::SetTurnsHidden(found.iter().map(|turn| turn.id).collect(), !hidden))
+            }
             MessageAction::CopyReasoning => {
                 match turn.active().filter(|_| found.len() == 1).and_then(|message| message.reply.as_deref()) {
                     Some(model) => Command::Do(Action::Copy(model.reasoning.to_string())),
@@ -1882,16 +1871,24 @@ impl Chat {
 
     pub fn code(&self, turns: &[Uuid]) -> Vec<Code> {
         match &self.find_all(turns)[..] {
-            [(_, turn)] => turn.active().map_or_else(Vec::new, |message| markdown::code_blocks(&message.content)),
+            [turn] => turn.active().map_or_else(Vec::new, |message| markdown::code_blocks(&message.content)),
             _ => Vec::new(),
         }
     }
 
     pub fn confirmed(&self, turns: &[Uuid]) -> Option<Action> {
         match &self.find_all(turns)[..] {
-            [(_, turn)] => turn.active().map(|message| Action::DeleteMessage(turn.id, message.id)),
+            [turn] => turn.active().map(|message| Action::DeleteMessage(turn.id, message.id)),
             _ => None,
         }
+    }
+
+    pub fn move_selected(&self, up: bool) -> Command {
+        let Some((first, last)) = self.selection() else {
+            return Command::None;
+        };
+        let to = if up { first.checked_sub(1) } else { (last + 1 < self.turns.len()).then_some(first + 1) };
+        to.map_or(Command::None, |to| Command::Do(Action::MoveTurns(self.selected(), to)))
     }
 
     pub fn itemize_selected(&self) -> Command {

@@ -810,31 +810,25 @@ fn tab_and_delete_on_a_range_act_on_all_its_messages() {
     draw(&mut app, 80, 24);
     mark(&mut app, 1);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    assert_eq!(offered(&mut app), ["Hide", "Move up", "Move down"]);
+    assert_eq!(offered(&mut app), ["Hide"]);
     let hidden = |app: &App| shown_chat(app).turns.iter().map(|turn| turn.hidden).collect::<Vec<_>>();
     act(&mut app, "Hide");
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(hidden(&app), [false, true, true, false, false]);
-    assert_eq!(offered(&mut app)[0], "Unhide", "while any is hidden");
+    assert_eq!(offered(&mut app), ["Unhide"], "while any is hidden");
     act(&mut app, "Unhide");
     assert_eq!(hidden(&app), [false; 5]);
-    act(&mut app, "Move down");
-    settle(&mut app);
-    let moved = ["message 0", "message 4", "message 1", "message 2", "message 3"];
-    assert_eq!((transcript(&app), shown_chat(&app).selection()), (moved.map(String::from).to_vec(), Some((2, 4))));
-    assert_eq!(offered(&mut app), ["Hide", "Move up"], "kept selected, at the last");
     press(&mut app, &[KeyCode::Home]);
-    assert_eq!(offered(&mut app), ["Hide", "Move down"], "from the first");
     press(&mut app, &[KeyCode::Delete]);
-    asks_delete(&mut app, "Delete 3 messages?", None);
+    asks_delete(&mut app, "Delete 2 messages?", None);
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.menu().is_none() && transcript(&app).len() == 5, "keep closes it");
     press(&mut app, &[KeyCode::Delete, KeyCode::Tab, KeyCode::Enter]);
     settle(&mut app);
-    let chat = shown_chat(&app);
+    let (chat, kept) = (shown_chat(&app), ["message 2", "message 3", "message 4"].map(String::from));
     assert_eq!(
         (transcript(&app), chat.anchor, chat.marked(), app.focus),
-        (vec!["message 2".to_owned(), "message 3".to_owned()], None, Some(0), Focus::Transcript)
+        (kept.to_vec(), None, Some(0), Focus::Transcript)
     );
     app.handle_event(turn_event!(Append, &id, add_model_turn(&app, &id, "Answer.", "")));
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
@@ -951,12 +945,12 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
         (None, None, Some("Hide"))
     );
     for (keys, label, why) in [
-        (&[KeyCode::Tab][..], "Move up", "tab moves the highlight"),
-        (&[KeyCode::Down], "Copy reasoning", "down moves it too"),
-        (&[KeyCode::Up, KeyCode::Up], "Hide", "and up"),
-        (&[KeyCode::Up], "Copy reasoning", "wrapping"),
-        (&[KeyCode::Tab], "Hide", "both ways"),
-        (&[KeyCode::Char('j'), KeyCode::Right, KeyCode::BackTab], "Hide", "every other key does nothing"),
+        (&[KeyCode::Tab][..], "Copy reasoning", "tab moves the highlight"),
+        (&[KeyCode::Up], "Hide", "up moves it back"),
+        (&[KeyCode::Down], "Copy reasoning", "and down"),
+        (&[KeyCode::Tab], "Hide", "wrapping"),
+        (&[KeyCode::Up], "Copy reasoning", "both ways"),
+        (&[KeyCode::Char('j'), KeyCode::Right, KeyCode::BackTab], "Copy reasoning", "every other key does nothing"),
     ] {
         press(&mut app, keys);
         assert_eq!(highlighted(&app).as_deref(), Some(label), "{why}");
@@ -973,10 +967,6 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     assert_eq!((draw(&mut app, 80, 30), app.layout.prompt).1, 0, "nothing docks");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.menu().is_none() && app.focus == Focus::Transcript, "esc closes it");
-    mark(&mut app, 0);
-    assert_eq!(offered(&mut app), ["Hide", "Move down"]);
-    mark(&mut app, 1);
-    assert_eq!(offered(&mut app), ["Hide", "Move up", "Move down"]);
     connect(&mut app);
     mark(&mut app, 2);
     assert_eq!(offered(&mut app).last().map(String::as_str), Some("Continue"), "a connection that continues a message");
@@ -989,21 +979,6 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     assert!(shown_chat(&app).turns[0].hidden, "the transcript patched from the action's return");
     act(&mut app, "Unhide");
     assert_hides(&mut app, "· Hidden");
-    let originals: Vec<Uuid> = shown_chat(&app).turns.iter().map(|turn| turn.id).collect();
-    act(&mut app, "Move down");
-    assert_eq!(
-        (offered(&mut app), transcript(&app)[0].as_str()),
-        (Vec::new(), "first"),
-        "busy until the move's answer lands, nothing offered"
-    );
-    settle(&mut app);
-    assert_eq!(
-        (transcript(&app), shown_chat(&app).marked()),
-        (vec!["second".to_owned(), "first".to_owned(), "Answer.".to_owned()], Some(1)),
-        "the mark goes along"
-    );
-    let shown: Vec<bool> = shown_chat(&app).turns.iter().map(|turn| originals.contains(&turn.id)).collect();
-    assert_eq!(shown, [false, false, true], "the moved pair copied, the rest shared");
     mark(&mut app, 2);
     press(&mut app, &[KeyCode::Tab]);
     set_live(&mut app, Generate::Send(String::new()));
@@ -1012,7 +987,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     assert_eq!(items(&app), ["Copy reasoning"], "while a reply streams, Copy reasoning alone");
     shown_chat_mut(&mut app).live = None;
     app.refresh();
-    assert_eq!(items(&app), ["Hide", "Move up", "Copy reasoning", "Continue"], "relisted once it ends");
+    assert_eq!(items(&app), ["Hide", "Copy reasoning", "Continue"], "relisted once it ends");
     app.perform(Action::CreateChat);
     assert!(app.menu().is_none(), "another chat closes it");
 
@@ -1041,7 +1016,7 @@ fn ctrl_c_and_the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
     app.ui.render_markdown = false;
     draw(&mut app, 80, 40);
     mark(&mut app, 1);
-    assert_eq!(offered(&mut app), ["Hide", "Move up", "Copy reasoning", "Copy code"]);
+    assert_eq!(offered(&mut app), ["Hide", "Copy reasoning", "Copy code"]);
     ctrl(&mut app, 'c');
     assert_eq!(app.output.pop(), Some(clipboard::copy(said)));
     act(&mut app, "Copy reasoning");
@@ -1096,6 +1071,37 @@ fn the_delete_key_asks_to_delete_the_marked_turn_whole() {
 }
 
 #[test]
+fn minus_and_plus_move_the_marked_message_or_range_one_place() {
+    let (mut app, _events) = start();
+    chat_with_turns(&mut app, 4);
+    let originals: Vec<Uuid> = shown_chat(&app).turns.iter().map(|turn| turn.id).collect();
+    let order = |app: &App| transcript(app).iter().map(|said| said.replace("message ", "")).collect::<String>();
+    mark(&mut app, 0);
+    press(&mut app, &[KeyCode::Char('-')]);
+    assert!(!awaiting(&app), "nothing above the first");
+    press(&mut app, &[KeyCode::Char('+')]);
+    assert_eq!((order(&app), offered(&mut app)), ("0123".to_owned(), Vec::new()), "busy until the answer lands");
+    press(&mut app, &[KeyCode::Char('+')]);
+    settle(&mut app);
+    assert_eq!((order(&app), shown_chat(&app).marked()), ("1023".to_owned(), Some(1)), "the mark goes along");
+    let shared: Vec<bool> = shown_chat(&app).turns.iter().map(|turn| originals.contains(&turn.id)).collect();
+    assert_eq!(shared, [false, false, true, true], "the moved pair copied, the rest shared");
+    draw(&mut app, 80, 24);
+    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    press(&mut app, &[KeyCode::Char('+')]);
+    settle(&mut app);
+    assert_eq!((order(&app), shown_chat(&app).selection()), ("1302".to_owned(), Some((2, 3))), "a range, kept");
+    press(&mut app, &[KeyCode::Char('+')]);
+    assert!(!awaiting(&app), "nothing below the last");
+    press(&mut app, &[KeyCode::Char('-')]);
+    settle(&mut app);
+    assert_eq!((order(&app), shown_chat(&app).selection()), ("1023".to_owned(), Some((1, 2))), "and back up");
+    set_live(&mut app, Generate::Send(String::new()));
+    press(&mut app, &[KeyCode::Char('-')]);
+    assert!(!awaiting(&app), "nothing while a reply generates");
+}
+
+#[test]
 fn i_opens_the_itemization_of_one_generated_message_even_while_a_reply_generates() {
     let (mut app, _events) = start();
     chat_of(&mut app, &[User("first"), Model("Answer.", "")]);
@@ -1133,15 +1139,15 @@ fn e_does_nothing_on_a_range_of_two_or_while_a_reply_generates() {
 #[test]
 fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     let (mut app, _events) = start();
-    chat_with_turns(&mut app, 2);
+    chat_of(&mut app, &[Model("Answer.", "Hmm.")]);
     to_transcript(&mut app);
     mark(&mut app, 0);
     press(&mut app, &[KeyCode::Tab]);
     let buffer = draw(&mut app, 80, 24);
-    let header = row_of(&buffer, "#1 User");
+    let header = row_of(&buffer, "#1 ");
     assert_eq!((fg_at(&buffer, 2, header + 1), buffer[(4, header + 2)].bg), (P.border_accent, P.selected_bg));
     let narrow = draw(&mut app, 24, 12);
-    assert_eq!(cells(&narrow, header + 3, 2, 14), "│   Move … │", "capped at half the screen width, longer labels cut");
+    assert_eq!(cells(&narrow, header + 3, 2, 14), "│   Copy … │", "capped at half the screen width, longer labels cut");
 
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
@@ -1151,7 +1157,7 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     let buffer = draw(&mut app, 80, 24);
     let header = row_of(&buffer, "#30 User");
     assert_eq!(
-        (cells(&buffer, header - 4, 2, 3), cells(&buffer, header - 1, 2, 3), row(&buffer, header)),
+        (cells(&buffer, header - 3, 2, 3), cells(&buffer, header - 1, 2, 3), row(&buffer, header)),
         ("╭".to_owned(), "╰".to_owned(), row(&closed, header)),
         "flipped above near the bottom"
     );
