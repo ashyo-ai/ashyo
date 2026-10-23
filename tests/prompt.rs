@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ashyo::chat::{self, Chat, Patch};
 use ashyo::config::{Config, InstructTemplate, Kind, PromptPostProcessing};
 use ashyo::context::{Collector, RequestType};
@@ -17,8 +19,8 @@ use estimate::{candidates, full_snapshot, placed};
 use json::map;
 use staging::golden;
 use transcript::{
-    SYSTEM_PROMPT, add_model_turn, add_system_turn, add_user_turn, populate_greeting_first_transcript,
-    populate_past_participant_transcript, populate_standard_transcript,
+    SYSTEM_PROMPT, add_model_turn, add_system_turn, add_turn, add_user_turn, model_message,
+    populate_greeting_first_transcript, populate_past_participant_transcript, populate_standard_transcript,
 };
 use uuid::Uuid;
 
@@ -558,4 +560,30 @@ fn editing_a_message_applies_the_context_formatting() {
     chat.edit_message(&config, turn, id, "  spaced\n\n\n\nout reply  ").unwrap();
     assert_eq!(chat.find_message(id).unwrap().content.as_str(), "spaced\n\n\n\nout reply");
     assert!(matches!(chat.edit_message(&config, turn, Uuid::nil(), "x"), Err(chat::Error::MessageNotFound)));
+}
+
+#[test]
+fn a_reply_s_reasoning_reaches_neither_protocol_s_prompt() {
+    let mut config = config();
+    let converse = |chat: &mut Chat| {
+        add_user_turn(chat, "Hello.");
+        add_turn(chat, |chat| {
+            let mut message = model_message(chat, "Welcome, traveler.");
+            message.reply_mut().reasoning = Arc::new("Greet them warmly.".into());
+            message
+        });
+    };
+    let mut text = chat(&mut config, koboldcpp::KEY, None);
+    set_instruct_value(&text, &mut config, "reasoning_prefix", json!("<think>"));
+    set_instruct_value(&text, &mut config, "reasoning_suffix", json!("</think>"));
+    converse(&mut text);
+    for continuing in [false, true] {
+        let prompt = render(&text, &config, continuing);
+        assert!(prompt.contains("Welcome, traveler.") && !prompt.contains("Greet them"), "{prompt}");
+    }
+    let mut messages = chat(&mut config, openrouter::KEY, None);
+    converse(&mut messages);
+    let sent = build_messages(&messages, &config);
+    assert_eq!(sent.last().map(|message| message.content.as_str()), Some("Welcome, traveler."));
+    assert!(sent.iter().all(|message| !message.content.contains("Greet them")), "{sent:?}");
 }
