@@ -60,7 +60,7 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
         "capped in height to the room below, the bar widening it"
     );
     press(&mut app, &[KeyCode::Up]);
-    assert_eq!(menu(&mut app)[1..3], ["│   Move down │ │", "│ ❯ Edit      █ │"], "scrolls to keep highlight in view");
+    assert_eq!(menu(&mut app)[1..3], ["│   Move up   │ │", "│ ❯ Move down █ │"], "scrolls to keep highlight in view");
     let area = Rect::new(0, 0, 40, 10);
     let detail = Some("Gone for good, every one of them.".to_owned());
     let mut question = Popup::confirm("Delete everything?", detail);

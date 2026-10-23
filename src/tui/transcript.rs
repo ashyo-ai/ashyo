@@ -636,6 +636,7 @@ impl App {
             KeyCode::Right if !live => chat.swipe(Direction::Right),
             KeyCode::Tab | KeyCode::BackTab => return self.open_actions(),
             KeyCode::Char(' ') => return self.toggle_reasoning(),
+            KeyCode::Char('e') if !live => return self.edit_marked(),
             KeyCode::Delete if !live => return self.delete_marked(),
             _ => return,
         };
@@ -728,6 +729,14 @@ impl App {
         }
     }
 
+    fn edit_marked(&mut self) {
+        if let Some(Session { chat, transcript, .. }) = &mut self.shown
+            && chat.edit_selected()
+        {
+            transcript.follow = true;
+        }
+    }
+
     fn delete_marked(&mut self) {
         let turns = self.selected();
         let Some(Session { menu, .. }) = &mut self.shown else {
@@ -811,15 +820,11 @@ impl App {
         if action == MessageAction::CopyCode {
             return self.copy_code(turns, index);
         }
-        let Some(Session { chat, transcript, menu, .. }) = &mut self.shown else {
+        let Some(Session { chat, menu, .. }) = &mut self.shown else {
             return;
         };
         let command = chat.act(&turns, action);
         *menu = None;
-        if action == MessageAction::Edit {
-            transcript.follow = true;
-            self.set_focus(Focus::Transcript);
-        }
         self.run(command);
     }
 

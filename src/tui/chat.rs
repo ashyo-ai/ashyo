@@ -1064,7 +1064,6 @@ pub enum MessageAction {
     Toggle(bool),
     MoveUp,
     MoveDown,
-    Edit,
     CopyReasoning,
     CopyCode,
     Itemization,
@@ -1079,7 +1078,6 @@ impl MessageAction {
             MessageAction::Toggle(true) => "Unhide",
             MessageAction::MoveUp => "Move up",
             MessageAction::MoveDown => "Move down",
-            MessageAction::Edit => "Edit",
             MessageAction::CopyReasoning => "Copy reasoning",
             MessageAction::CopyCode => "Copy code",
             MessageAction::Itemization => "Itemization",
@@ -1844,7 +1842,6 @@ impl Chat {
         let Some(message) = single else {
             return actions;
         };
-        actions.push(MessageAction::Edit);
         actions.extend(Self::message_actions(message));
         if itemized {
             actions.push(MessageAction::Itemization);
@@ -1860,7 +1857,7 @@ impl Chat {
         actions
     }
 
-    pub fn act(&mut self, turns: &[Uuid], action: MessageAction) -> Command {
+    pub fn act(&self, turns: &[Uuid], action: MessageAction) -> Command {
         let found = self.find_all(turns);
         let Some(&(index, turn)) = found.first() else {
             return Command::None;
@@ -1872,10 +1869,6 @@ impl Chat {
             MessageAction::Toggle(hidden) => Command::Do(Action::SetTurnsHidden(ids, !hidden)),
             MessageAction::MoveUp => Command::Do(Action::MoveTurns(ids, index.saturating_sub(1))),
             MessageAction::MoveDown => Command::Do(Action::MoveTurns(ids, index + 1)),
-            MessageAction::Edit => {
-                self.start_edit(id);
-                Command::None
-            }
             MessageAction::Itemization => match message {
                 Some(message) => Command::Do(Action::Itemization(message)),
                 None => Command::None,
@@ -1917,12 +1910,16 @@ impl Chat {
         }
     }
 
-    fn start_edit(&mut self, turn_id: Uuid) {
+    pub fn edit_selected(&mut self) -> bool {
+        let [turn_id] = self.selected()[..] else {
+            return false;
+        };
         let Some(message) = self.find(turn_id).and_then(|turn| turn.active()) else {
-            return;
+            return false;
         };
         let editor = Editor::new(message.content.to_string());
         self.edit = Some(Edit { turn: turn_id, message: message.id, editor });
+        true
     }
 
     pub fn edit_key(&mut self, key: KeyEvent) -> Option<Command> {

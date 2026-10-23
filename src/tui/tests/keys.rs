@@ -464,7 +464,7 @@ fn only_the_quit_command_quits_asking_first_while_streaming_or_editing() {
     let (mut app, _events) = start();
     reply_chat(&mut app, "Answer.");
     mark(&mut app, 0);
-    act(&mut app, "Edit");
+    press(&mut app, &[KeyCode::Char('e')]);
     command(&mut app, "/quit");
     let question = |app: &mut App| row(&draw(app, 80, 24), app.layout.prompt_top() + 1);
     assert_eq!(question(&mut app), EDIT_QUIT_QUESTION, "an open message edit asks");
@@ -738,7 +738,7 @@ fn a_parked_chat_closes_silently_once_idle_for_the_set_hours_unless_busy_or_edit
     let hour = 3_600_000;
     let editing = reply_chat(&mut app, "Answer.");
     mark(&mut app, 0);
-    act(&mut app, "Edit");
+    press(&mut app, &[KeyCode::Char('e')]);
     let replying = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
     let idle = new_chat(&mut app);
