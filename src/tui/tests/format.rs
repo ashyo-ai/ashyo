@@ -511,10 +511,10 @@ fn the_prose_centers_at_the_reading_format_s_measure() {
     let first = row_of(&buffer, "Reading");
     assert_eq!(drag_copy(&mut app, (47 + 8, first), (47 + 14, first)), "formats", "a drag selects centered text");
     mark(&mut app, 0);
-    press(&mut app, &[KeyCode::Tab]);
+    press(&mut app, &[KeyCode::Delete]);
     let buffer = draw(&mut app, 160, 40);
     let header = row_of(&buffer, "#1 User");
-    assert_eq!(cells(&buffer, header + 1, 44, 46), "╭─", "the menu at the header's first cell");
+    assert_eq!(cells(&buffer, header + 1, 44, 46), "╭─", "the question at the header's first cell");
 }
 
 #[test]

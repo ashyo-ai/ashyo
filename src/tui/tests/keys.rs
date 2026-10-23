@@ -298,8 +298,8 @@ fn focus_moves_by_chord_and_by_click() {
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(fg_at(&buffer, 0, top + 1), P.muted, "the prompt off focus");
     assert_eq!((0..top).filter(|&y| buffer[(0, y)].symbol() == "┃").count(), 2, "the selected message's rows marked");
-    press(&mut app, &[KeyCode::Tab]);
-    assert_eq!((app.focus, app.menu().is_some()), (Focus::Transcript, true), "tab opens the menu, taking no focus");
+    press(&mut app, &[KeyCode::Delete]);
+    assert_eq!((app.focus, app.menu().is_some()), (Focus::Transcript, true), "delete asks, taking no focus");
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!((app.focus, app.menu().is_some()), (Focus::Transcript, false), "ctrl+down never lands on it");

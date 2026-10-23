@@ -1061,7 +1061,6 @@ pub struct Status {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageAction {
-    Toggle(bool),
     CopyReasoning,
     CopyCode,
     DeleteSwipe,
@@ -1071,8 +1070,6 @@ pub enum MessageAction {
 impl MessageAction {
     pub fn label(self) -> &'static str {
         match self {
-            MessageAction::Toggle(false) => "Hide",
-            MessageAction::Toggle(true) => "Unhide",
             MessageAction::CopyReasoning => "Copy reasoning",
             MessageAction::CopyCode => "Copy code",
             MessageAction::DeleteSwipe => "Delete swipe",
@@ -1810,22 +1807,14 @@ impl Chat {
     }
 
     pub fn actions(&self, turns: &[Uuid]) -> Vec<MessageAction> {
-        let found = self.find_all(turns);
-        let Some(&turn) = found.first() else {
+        let [turn] = self.find_all(turns)[..] else {
             return Vec::new();
         };
-        let single = turn.active().filter(|_| found.len() == 1);
-        if self.busy() {
-            let copyable = single.filter(|_| !self.streams(turn.id));
-            return copyable.map_or_else(Vec::new, |message| Self::message_actions(message).collect());
-        }
-        let hidden = found.iter().any(|turn| turn.hidden);
-        let mut actions = vec![MessageAction::Toggle(hidden)];
-        let Some(message) = single else {
-            return actions;
+        let Some(message) = turn.active().filter(|_| !self.streams(turn.id)) else {
+            return Vec::new();
         };
-        actions.extend(Self::message_actions(message));
-        if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
+        let mut actions: Vec<MessageAction> = Self::message_actions(message).collect();
+        if !self.busy() && self.swipeable().is_some_and(|tail| tail.id == turn.id) {
             if turn.message_count() > 1 {
                 actions.push(MessageAction::DeleteSwipe);
             }
@@ -1836,23 +1825,20 @@ impl Chat {
         actions
     }
 
+    pub fn actionable(&self, turns: &[Uuid]) -> bool {
+        !self.busy() && turns.iter().any(|&id| self.place(id).is_some())
+    }
+
     pub fn act(&self, turns: &[Uuid], action: MessageAction) -> Command {
-        let found = self.find_all(turns);
-        let Some(&turn) = found.first() else {
+        let [turn] = self.find_all(turns)[..] else {
             return Command::None;
         };
-        let id = turn.id;
         match action {
-            MessageAction::Toggle(hidden) => {
-                Command::Do(Action::SetTurnsHidden(found.iter().map(|turn| turn.id).collect(), !hidden))
-            }
-            MessageAction::CopyReasoning => {
-                match turn.active().filter(|_| found.len() == 1).and_then(|message| message.reply.as_deref()) {
-                    Some(model) => Command::Do(Action::Copy(model.reasoning.to_string())),
-                    None => Command::None,
-                }
-            }
-            MessageAction::Continue => self.generate(Generate::Continue(id)),
+            MessageAction::CopyReasoning => match turn.active().and_then(|message| message.reply.as_deref()) {
+                Some(model) => Command::Do(Action::Copy(model.reasoning.to_string())),
+                None => Command::None,
+            },
+            MessageAction::Continue => self.generate(Generate::Continue(turn.id)),
             MessageAction::DeleteSwipe | MessageAction::CopyCode => Command::None,
         }
     }
@@ -1881,6 +1867,15 @@ impl Chat {
             [turn] => turn.active().map(|message| Action::DeleteMessage(turn.id, message.id)),
             _ => None,
         }
+    }
+
+    pub fn toggle_hidden(&self) -> Command {
+        let Some((first, last)) = self.selection() else {
+            return Command::None;
+        };
+        let turns = self.turns.range(first..=last);
+        let hide = !turns.clone().any(|turn| turn.hidden);
+        Command::Do(Action::SetTurnsHidden(turns.map(|turn| turn.id).collect(), hide))
     }
 
     pub fn move_selected(&self, up: bool) -> Command {

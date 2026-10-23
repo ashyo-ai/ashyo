@@ -638,6 +638,7 @@ impl App {
             KeyCode::Char(' ') => return self.toggle_reasoning(),
             KeyCode::Char('e') if !live => return self.edit_marked(),
             KeyCode::Char('i') => chat.itemize_selected(),
+            KeyCode::Char('h') if !live => chat.toggle_hidden(),
             KeyCode::Char('-') if !live => chat.move_selected(true),
             KeyCode::Char('+') if !live => chat.move_selected(false),
             KeyCode::Delete if !live => return self.delete_marked(),
@@ -701,8 +702,9 @@ impl App {
             return;
         };
         let labels = action_labels(chat, turns);
+        let asked = menu.as_ref().is_some_and(|menu| menu.pending.is_some()) && chat.actionable(turns);
         match menu {
-            _ if labels.is_empty() => *menu = None,
+            _ if labels.is_empty() && !asked => *menu = None,
             Some(menu) if menu.pending.is_none() => {
                 menu.popup.cursor = menu.popup.cursor.min(labels.len() - 1);
                 menu.popup.items = labels;
