@@ -85,7 +85,8 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
 fn the_itemization_cycles_its_three_views_by_tab() {
     let (mut app, _events) = start();
     reply_chat(&mut app, "Answer.");
-    act(&mut app, "Itemization");
+    mark(&mut app, 0);
+    press(&mut app, &[KeyCode::Char('i')]);
     assert_eq!(box_title(&mut app), "Prompt itemization");
     assert_eq!(footer(&mut app), "esc: close");
     assert_shows(&mut app, "Not recorded");

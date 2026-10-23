@@ -1066,7 +1066,6 @@ pub enum MessageAction {
     MoveDown,
     CopyReasoning,
     CopyCode,
-    Itemization,
     DeleteSwipe,
     Continue,
 }
@@ -1080,7 +1079,6 @@ impl MessageAction {
             MessageAction::MoveDown => "Move down",
             MessageAction::CopyReasoning => "Copy reasoning",
             MessageAction::CopyCode => "Copy code",
-            MessageAction::Itemization => "Itemization",
             MessageAction::DeleteSwipe => "Delete swipe",
             MessageAction::Continue => "Continue",
         }
@@ -1821,15 +1819,9 @@ impl Chat {
             return Vec::new();
         };
         let single = turn.active().filter(|_| found.len() == 1);
-        let itemized = single.is_some_and(|message| message.role == Role::Assistant || message.reply.is_some());
-        let itemized = itemized && !self.loading();
         if self.busy() {
-            let mut actions = Vec::new();
-            if let Some(message) = single.filter(|_| !self.streams(turn.id)) {
-                actions.extend(Self::message_actions(message));
-            }
-            actions.extend(itemized.then_some(MessageAction::Itemization));
-            return actions;
+            let copyable = single.filter(|_| !self.streams(turn.id));
+            return copyable.map_or_else(Vec::new, |message| Self::message_actions(message).collect());
         }
         let hidden = found.iter().any(|(_, turn)| turn.hidden);
         let mut actions = vec![MessageAction::Toggle(hidden)];
@@ -1843,9 +1835,6 @@ impl Chat {
             return actions;
         };
         actions.extend(Self::message_actions(message));
-        if itemized {
-            actions.push(MessageAction::Itemization);
-        }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
             if turn.message_count() > 1 {
                 actions.push(MessageAction::DeleteSwipe);
@@ -1863,16 +1852,11 @@ impl Chat {
             return Command::None;
         };
         let id = turn.id;
-        let message = turn.active().map(|message| message.id);
         let ids: Vec<Uuid> = found.iter().map(|(_, turn)| turn.id).collect();
         match action {
             MessageAction::Toggle(hidden) => Command::Do(Action::SetTurnsHidden(ids, !hidden)),
             MessageAction::MoveUp => Command::Do(Action::MoveTurns(ids, index.saturating_sub(1))),
             MessageAction::MoveDown => Command::Do(Action::MoveTurns(ids, index + 1)),
-            MessageAction::Itemization => match message {
-                Some(message) => Command::Do(Action::Itemization(message)),
-                None => Command::None,
-            },
             MessageAction::CopyReasoning => {
                 match turn.active().filter(|_| found.len() == 1).and_then(|message| message.reply.as_deref()) {
                     Some(model) => Command::Do(Action::Copy(model.reasoning.to_string())),
@@ -1907,6 +1891,18 @@ impl Chat {
         match &self.find_all(turns)[..] {
             [(_, turn)] => turn.active().map(|message| Action::DeleteMessage(turn.id, message.id)),
             _ => None,
+        }
+    }
+
+    pub fn itemize_selected(&self) -> Command {
+        let Some((at, _)) = self.selection().filter(|&(first, last)| first == last && !self.loading()) else {
+            return Command::None;
+        };
+        match self.turns[at].active() {
+            Some(message) if message.role == Role::Assistant || message.reply.is_some() => {
+                Command::Do(Action::Itemization(message.id))
+            }
+            _ => Command::None,
         }
     }
 

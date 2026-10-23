@@ -637,6 +637,7 @@ impl App {
             KeyCode::Tab | KeyCode::BackTab => return self.open_actions(),
             KeyCode::Char(' ') => return self.toggle_reasoning(),
             KeyCode::Char('e') if !live => return self.edit_marked(),
+            KeyCode::Char('i') => chat.itemize_selected(),
             KeyCode::Delete if !live => return self.delete_marked(),
             _ => return,
         };
