@@ -333,17 +333,14 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
 }
 
 #[test]
-fn edits_to_a_message_s_content_and_reasoning_show_in_the_transcript() {
+fn an_edit_to_a_message_shows_in_the_transcript() {
     let (mut app, _events) = start();
-    app.ui.reasoning_display = ashyo::config::ReasoningDisplay::AlwaysExpanded;
-    chat_of(&mut app, &[Model("One.\n\nTwo.", "*Thinks.*")]);
-    assert_shows(&mut app, "    Thinks.");
+    chat_of(&mut app, &[Model("One.\n\nTwo.", "")]);
+    assert_shows(&mut app, "Two.");
     let turn = shown_chat(&app).turns[0].clone();
     let message = turn.active().unwrap().id;
     app.perform(Action::EditMessage(turn.id, message, "One.\n\nThree.".to_owned()));
     assert_shows(&mut app, "Three.");
-    app.perform(Action::EditReasoning(turn.id, message, "Thinks more.".to_owned()));
-    assert_shows(&mut app, "    Thinks more.");
 }
 
 #[test]

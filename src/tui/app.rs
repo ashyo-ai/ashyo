@@ -128,7 +128,6 @@ pub enum Action {
     Inspect(Generate),
     Stop,
     EditMessage(Uuid, Uuid, String),
-    EditReasoning(Uuid, Uuid, String),
     SetTurnsHidden(Vec<Uuid>, bool),
     DeleteMessage(Uuid, Uuid),
     DeleteTurns(Vec<Uuid>),
@@ -814,11 +813,7 @@ impl App {
             }
             Action::Stop => runtime.stop_streaming(&self.chat_id()?)?,
             Action::EditMessage(turn, message, content) => {
-                let turn = runtime.edit_message(&self.chat_id()?, turn, message, false, &content)?;
-                self.put_edited(turn);
-            }
-            Action::EditReasoning(turn, message, reasoning) => {
-                let turn = runtime.edit_message(&self.chat_id()?, turn, message, true, &reasoning)?;
+                let turn = runtime.edit_message(&self.chat_id()?, turn, message, &content)?;
                 self.put_edited(turn);
             }
             Action::SetTurnsHidden(turns, hidden) => {

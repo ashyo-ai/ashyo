@@ -151,25 +151,8 @@ fn editing_marks_the_message_turn_and_chat() {
     assert!(message.reply.is_none(), "a human message");
     assert_eq!(*message.content, "  as given\n");
     assert!(message.time_modified.is_some() && chat.turns[0].time_modified.is_some() && chat.time_modified.is_some());
-}
-
-#[test]
-fn editing_reasoning_marks_the_model_message_turn_and_chat() {
-    let mut message = generated("g", 0.0, 0.0);
-    message.edit_reasoning("alone".to_owned(), Timestamp::now());
-    assert_eq!(message.reply.as_ref().unwrap().reasoning.as_str(), "alone");
-    assert!(message.time_modified.is_some());
-
-    let mut chat = chat(vec![turn("t", vec![generated("g", 0.0, 0.0)], 0)]);
-    chat.change_message(id("t"), id("g"), |message, now| message.edit_reasoning("because".to_owned(), now)).unwrap();
-    let message = &chat.turns[0].alternates[0];
-    let Some(model) = &message.reply else {
-        panic!("a model message");
-    };
-    assert_eq!(model.reasoning.as_str(), "because");
-    assert!(message.time_modified.is_some() && chat.turns[0].time_modified.is_some() && chat.time_modified.is_some());
     assert!(matches!(chat.change_message(id("t"), id("zz"), |_, _| ()), Err(Error::MessageNotFound)));
-    assert!(matches!(chat.change_message(id("zz"), id("g"), |_, _| ()), Err(Error::TurnNotFound)));
+    assert!(matches!(chat.change_message(id("zz"), id("u"), |_, _| ()), Err(Error::TurnNotFound)));
 }
 
 #[test]

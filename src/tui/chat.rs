@@ -25,7 +25,7 @@ use super::theme::{P, bold, fg};
 use super::transcript::{fold_into, folded};
 use super::tree::Kept;
 
-pub const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
+const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
 
 const CONTEXT_MARKER: &str = "last prompt starts here";
 
@@ -461,7 +461,7 @@ type Height = (usize, Option<Size>);
 
 type Streamed = Option<(Generate, bool, bool)>;
 
-type Edited = Option<(Uuid, bool)>;
+type Edited = Option<Uuid>;
 
 pub type Match = (Uuid, Uuid, usize);
 
@@ -848,7 +848,6 @@ fn card_size(
     if look.ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured(timing).is_some() {
         rows += 5 + usize::from(generation_tokens(message.generated_tokens()).is_some());
     }
-    let editing_reasoning = edit.filter(|edit| edit.reasoning);
     let id = Some(message.id);
     let mut height = 0;
     let mut bodies = Vec::new();
@@ -859,14 +858,11 @@ fn card_size(
     };
     if !reasoning.is_empty() {
         rows += 1;
-        if open && editing_reasoning.is_none() {
+        if open {
             add((id, true), reasoning, column + 2);
         }
     }
-    if let Some(edit) = editing_reasoning {
-        rows += field_height(edit, width, column);
-    }
-    match edit.filter(|edit| !edit.reasoning) {
+    match edit {
         Some(edit) => rows += field_height(edit, width, column),
         None if !blank(content) => add((id, false), content, column),
         None => {}
@@ -1053,7 +1049,7 @@ struct Rewrite {
 }
 
 fn field_height(edit: &Edit, width: usize, column: usize) -> usize {
-    edit.editor.layout(width.saturating_sub(edit.indent(column)).max(1)).len() + 1
+    edit.editor.layout(width.saturating_sub(column).max(1)).len() + 1
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1069,9 +1065,7 @@ pub enum MessageAction {
     MoveUp,
     MoveDown,
     Edit,
-    EditReasoning,
     CopyReasoning,
-    RemoveReasoning,
     CopyCode,
     Itemization,
     DeleteSwipe,
@@ -1086,9 +1080,7 @@ impl MessageAction {
             MessageAction::MoveUp => "Move up",
             MessageAction::MoveDown => "Move down",
             MessageAction::Edit => "Edit",
-            MessageAction::EditReasoning => "Edit reasoning",
             MessageAction::CopyReasoning => "Copy reasoning",
-            MessageAction::RemoveReasoning => "Remove reasoning",
             MessageAction::CopyCode => "Copy code",
             MessageAction::Itemization => "Itemization",
             MessageAction::DeleteSwipe => "Delete swipe",
@@ -1101,14 +1093,7 @@ impl MessageAction {
 pub struct Edit {
     pub turn: Uuid,
     pub message: Uuid,
-    pub reasoning: bool,
     pub editor: Editor,
-}
-
-impl Edit {
-    pub fn indent(&self, column: usize) -> usize {
-        column + if self.reasoning { 2 } else { 0 }
-    }
 }
 
 #[derive(Default)]
@@ -1824,16 +1809,12 @@ impl Chat {
         turns.iter().filter_map(|&id| self.place(id).map(|at| (at, &self.turns[at]))).collect()
     }
 
-    fn message_actions(message: &Message, editable: bool) -> impl Iterator<Item = MessageAction> {
+    fn message_actions(message: &Message) -> impl Iterator<Item = MessageAction> {
         let reasoned = message.reply.as_deref().is_some_and(|model| !model.reasoning.is_empty());
         let coded = !markdown::code_blocks(&message.content).is_empty();
-        [
-            reasoned.then_some(MessageAction::CopyReasoning),
-            (reasoned && editable).then_some(MessageAction::RemoveReasoning),
-            coded.then_some(MessageAction::CopyCode),
-        ]
-        .into_iter()
-        .flatten()
+        [reasoned.then_some(MessageAction::CopyReasoning), coded.then_some(MessageAction::CopyCode)]
+            .into_iter()
+            .flatten()
     }
 
     pub fn actions(&self, turns: &[Uuid]) -> Vec<MessageAction> {
@@ -1847,7 +1828,7 @@ impl Chat {
         if self.busy() {
             let mut actions = Vec::new();
             if let Some(message) = single.filter(|_| !self.streams(turn.id)) {
-                actions.extend(Self::message_actions(message, false));
+                actions.extend(Self::message_actions(message));
             }
             actions.extend(itemized.then_some(MessageAction::Itemization));
             return actions;
@@ -1864,10 +1845,7 @@ impl Chat {
             return actions;
         };
         actions.push(MessageAction::Edit);
-        if message.reply.is_some() {
-            actions.push(MessageAction::EditReasoning);
-        }
-        actions.extend(Self::message_actions(message, true));
+        actions.extend(Self::message_actions(message));
         if itemized {
             actions.push(MessageAction::Itemization);
         }
@@ -1895,11 +1873,7 @@ impl Chat {
             MessageAction::MoveUp => Command::Do(Action::MoveTurns(ids, index.saturating_sub(1))),
             MessageAction::MoveDown => Command::Do(Action::MoveTurns(ids, index + 1)),
             MessageAction::Edit => {
-                self.start_edit(id, false);
-                Command::None
-            }
-            MessageAction::EditReasoning => {
-                self.start_edit(id, true);
+                self.start_edit(id);
                 Command::None
             }
             MessageAction::Itemization => match message {
@@ -1913,7 +1887,7 @@ impl Chat {
                 }
             }
             MessageAction::Continue => self.generate(Generate::Continue(id)),
-            MessageAction::DeleteSwipe | MessageAction::RemoveReasoning | MessageAction::CopyCode => Command::None,
+            MessageAction::DeleteSwipe | MessageAction::CopyCode => Command::None,
         }
     }
 
@@ -1936,28 +1910,19 @@ impl Chat {
         }
     }
 
-    pub fn confirmed(&self, turns: &[Uuid], action: MessageAction) -> Option<Action> {
-        match (&self.find_all(turns)[..], action) {
-            ([(_, turn)], MessageAction::DeleteSwipe) => {
-                turn.active().map(|message| Action::DeleteMessage(turn.id, message.id))
-            }
-            ([(_, turn)], MessageAction::RemoveReasoning) => {
-                turn.active().map(|message| Action::EditReasoning(turn.id, message.id, String::new()))
-            }
+    pub fn confirmed(&self, turns: &[Uuid]) -> Option<Action> {
+        match &self.find_all(turns)[..] {
+            [(_, turn)] => turn.active().map(|message| Action::DeleteMessage(turn.id, message.id)),
             _ => None,
         }
     }
 
-    fn start_edit(&mut self, turn_id: Uuid, reasoning: bool) {
+    fn start_edit(&mut self, turn_id: Uuid) {
         let Some(message) = self.find(turn_id).and_then(|turn| turn.active()) else {
             return;
         };
-        let text = if reasoning {
-            message.reply.as_deref().map_or_else(String::new, |model| model.reasoning.to_string())
-        } else {
-            message.content.to_string()
-        };
-        self.edit = Some(Edit { turn: turn_id, message: message.id, reasoning, editor: Editor::new(text) });
+        let editor = Editor::new(message.content.to_string());
+        self.edit = Some(Edit { turn: turn_id, message: message.id, editor });
     }
 
     pub fn edit_key(&mut self, key: KeyEvent) -> Option<Command> {
@@ -1966,12 +1931,7 @@ impl Chat {
         match key.code {
             KeyCode::Enter if plain => {
                 let text = edit.editor.text().to_owned();
-                let (turn, message) = (edit.turn, edit.message);
-                Some(Command::Do(if edit.reasoning {
-                    Action::EditReasoning(turn, message, text)
-                } else {
-                    Action::EditMessage(turn, message, text)
-                }))
+                Some(Command::Do(Action::EditMessage(edit.turn, edit.message, text)))
             }
             KeyCode::Esc if plain => {
                 self.edit = None;
@@ -2078,7 +2038,7 @@ impl Chat {
             let Some(message) = turn.active() else {
                 continue;
             };
-            let edited = self.edit.as_ref().is_some_and(|edit| edit.turn == turn.id && !edit.reasoning);
+            let edited = self.edit.as_ref().is_some_and(|edit| edit.turn == turn.id);
             let text = self.shown_text(turn.id, message, false);
             if edited || self.swiping(turn.id).is_some() || blank(&text) {
                 continue;
@@ -2117,7 +2077,7 @@ impl Chat {
     }
 
     fn edited(&self) -> Edited {
-        self.edit.as_ref().map(|edit| (edit.turn, edit.reasoning))
+        self.edit.as_ref().map(|edit| edit.turn)
     }
 
     fn remeasured(&self, key: &Key) -> bool {
@@ -2231,7 +2191,7 @@ impl Chat {
             }
         }
         if blocks.edit != edit {
-            for &(id, _) in [&blocks.edit, &edit].into_iter().flatten() {
+            for &id in [&blocks.edit, &edit].into_iter().flatten() {
                 touched.extend(self.place(id));
             }
         }
@@ -2521,9 +2481,8 @@ impl Chat {
     }
 
     fn card_shape(&self, turn: &TurnView, last: bool, look: &Look, column: usize) -> (Shape, bool) {
-        let editing_reasoning = self.edit.as_ref().is_some_and(|edit| edit.turn == turn.id && edit.reasoning);
         let open = turn.active().is_some_and(|message| self.reasoning_open(message, last, look.ui));
-        (self.shape(turn.id, look, column), open || editing_reasoning)
+        (self.shape(turn.id, look, column), open)
     }
 
     fn with_body<R>(&self, (id, reasoning): Which, f: impl FnOnce(&mut Option<Body>) -> R) -> R {
@@ -2679,7 +2638,6 @@ impl Chat {
             None => self.live.as_ref().is_some_and(|live| live.generate == continued),
         };
         let id = swiping.is_none().then_some(message.id);
-        let editing_reasoning = edit.filter(|edit| edit.reasoning);
         let (shape, open) = self.card_shape(turn, last, look, column);
         if !reasoning.is_empty() {
             let summary = if swiping.is_some() && blank(&content) {
@@ -2695,7 +2653,7 @@ impl Chat {
             let toggle = if open { "▼" } else { "▶" };
             let toggle = format!("{}{toggle} {summary}", " ".repeat(column));
             rows.push(Line::styled(toggle, fg(P.muted).add_modifier(Modifier::ITALIC)));
-            if open && editing_reasoning.is_none() {
+            if open {
                 let said = Said {
                     which: (id, true),
                     text: &reasoning,
@@ -2705,11 +2663,8 @@ impl Chat {
                 self.render(rows, said, shape, column + 2, flags);
             }
         }
-        if let Some(edit) = editing_reasoning {
-            rows.field(edit, edit.indent(column), width, focused);
-        }
-        if let Some(edit) = edit.filter(|edit| !edit.reasoning) {
-            rows.field(edit, edit.indent(column), width, focused);
+        if let Some(edit) = edit {
+            rows.field(edit, column, width, focused);
         } else {
             let said = Said { which: (id, false), text: &content, streaming, base: Style::new() };
             self.body(rows, said, shape, flags);

@@ -1561,9 +1561,13 @@ mod tests {
         saved(&mut chat, "a token stamp", (false, NOTHING));
         let turn = |chat: &Chat, message: Uuid| chat.message_turn(message).unwrap().id;
         let (answered, added) = (turn(&chat, answer), turn(&chat, more));
-        chat.edit_reasoning(&config, answered, answer, "Hmm.").unwrap();
+        let think = |chat: &mut Chat, text: &str| {
+            let thought = |message: &mut Message, _| message.reply_mut().reasoning = Arc::new(text.into());
+            chat.change_message(answered, answer, thought).unwrap();
+        };
+        think(&mut chat, "Hmm.");
         saved(&mut chat, "reasoning where there was none", (false, NOTHING));
-        chat.edit_reasoning(&config, answered, answer, "Aha.").unwrap();
+        think(&mut chat, "Aha.");
         saved(&mut chat, "reasoning replaced", (true, ONE_TEXT));
         chat.edit_message(&config, added, more, "Less.").unwrap();
         saved(&mut chat, "a saved message edited", (true, ONE_TEXT));

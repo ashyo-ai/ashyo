@@ -77,8 +77,6 @@ pub enum Error {
     ContinueNotModel,
     #[error("There is nothing to continue.")]
     NothingToContinue,
-    #[error("Only a model message has reasoning.")]
-    ReasoningNotModel,
     #[error("This turn holds the most swipes it can.")]
     SwipesFull,
 }

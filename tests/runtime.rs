@@ -414,16 +414,13 @@ fn editing_a_message_formats_it() {
     let id = runtime.create_chat(false);
     let [a, a1] = ["a", "a1"].map(uuid);
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("a", &["a1"]))).unwrap();
-    let turn = runtime.edit_message(&id, a, a1, false, "  Hello.\n").unwrap();
+    let turn = runtime.edit_message(&id, a, a1, "  Hello.\n").unwrap();
     assert_eq!(turn, runtime.turn_view(&id, a).unwrap());
     assert_eq!(turn.active().unwrap().content.as_str(), "Hello.");
     let content = runtime.with_chat(&id, |chat| chat.find_message(a1).unwrap().content.to_string()).unwrap();
     assert_eq!(content, "Hello.");
-    assert!(matches!(
-        runtime.edit_message(&id, a, Uuid::nil(), false, "x"),
-        Err(Error::Chat(chat::Error::MessageNotFound))
-    ));
-    assert!(matches!(runtime.edit_message("zz", a, a1, false, "x"), Err(Error::ChatNotLoaded)));
+    assert!(matches!(runtime.edit_message(&id, a, Uuid::nil(), "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
+    assert!(matches!(runtime.edit_message("zz", a, a1, "x"), Err(Error::ChatNotLoaded)));
 }
 
 #[test]
@@ -472,8 +469,8 @@ fn rewrite_rules_change_a_message_by_its_role_when_added_seeded_or_edited_on_edi
     assert_eq!(said, ["Hi.", "wow, Nyx!", "Yes.", "Um, no!"]);
     let chat = runtime.open_chat(&id).unwrap();
     let (mine, theirs) = (&chat.turns[1], &chat.turns[2]);
-    let mine = runtime.edit_message(&id, mine.id, mine.alternates[0].id, false, "Um, again!").unwrap();
-    let theirs = runtime.edit_message(&id, theirs.id, theirs.alternates[0].id, false, "No!").unwrap();
+    let mine = runtime.edit_message(&id, mine.id, mine.alternates[0].id, "Um, again!").unwrap();
+    let theirs = runtime.edit_message(&id, theirs.id, theirs.alternates[0].id, "No!").unwrap();
     let edited = [mine, theirs].map(|turn| turn.active().unwrap().content.to_string());
     assert_eq!(edited, ["Um, again!", "No."], "only a rule that runs on edit");
 }
@@ -481,15 +478,12 @@ fn rewrite_rules_change_a_message_by_its_role_when_added_seeded_or_edited_on_edi
 #[test]
 fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     let runtime = scratch::runtime("turn-operations");
-    let [a, a1, b1] = ["a", "a1", "b1"].map(uuid);
+    let [a, a1] = ["a", "a1"].map(uuid);
     let id = runtime.create_chat(false);
     runtime
         .with_chat(&id, |chat| {
             chat.register_turn(user_turn("a", &["a1", "a2", "a3"]));
-            let mut model = Message::model(chat, &Config::default());
-            model.id = b1;
-            model.reply_mut().reasoning = Arc::new("Hmm.".into());
-            chat.register_turn(Turn::new(model));
+            chat.register_turn(Turn::new(Message::model(chat, &Config::default())));
         })
         .unwrap();
     runtime.rename_chat(&id, "Tea").unwrap();
@@ -518,27 +512,13 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     assert!(twice.len() == 1 && runtime.turn_view(&id, a).unwrap().hidden, "a turn listed twice set once");
     runtime.set_turns_hidden(&id, std::slice::from_ref(&a), false).unwrap();
 
-    let b = runtime.open_chat(&id).unwrap().turns[1].id;
-    let edited = runtime.edit_message(&id, b, b1, true, "Thought it through.").unwrap();
-    assert_eq!(edited.id, b);
-    assert_eq!(edited, runtime.turn_view(&id, edited.id).unwrap());
-    let model = edited.active().unwrap().reply.as_deref().unwrap();
-    assert_eq!(model.reasoning.as_str(), "Thought it through.");
-
     assert_eq!(Store::new(&path).open().unwrap(), saved_before);
     let chat = runtime.open_chat(&id).unwrap();
     assert!(chat.time_modified > chat.time_saved, "left for the writer");
 
     let error = runtime.swipe_turn(&id, Uuid::nil(), Direction::Left).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
-    assert!(matches!(
-        runtime.edit_message(&id, b, Uuid::nil(), true, "x"),
-        Err(Error::Chat(chat::Error::MessageNotFound))
-    ));
     assert!(matches!(runtime.swipe_turn("zz", a, Direction::Right), Err(Error::ChatNotLoaded)));
-    let error = runtime.edit_message(&id, a, a1, true, "Why.").unwrap_err();
-    assert!(matches!(error, Error::Chat(chat::Error::ReasoningNotModel)));
-    assert_eq!(error.to_string(), "Only a model message has reasoning.");
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
     let before = contents(&runtime.open_chat(&id).unwrap());
     let error = runtime.swipe_turn(&id, a, Direction::Right).unwrap_err();
@@ -659,7 +639,7 @@ fn the_context_marker_keeps_to_its_message_through_an_edit_and_a_move_hides_it()
     runtime.branch(&id, &Branching::Delete(vec![turns[0]])).unwrap();
     assert_eq!(runtime.context_marker(&id), Some(turns[2]), "shared into the branch the delete made");
     let said = runtime.with_chat(&id, |chat| chat.find_turn(turns[2]).unwrap().alternates[0].id).unwrap();
-    let edited = runtime.edit_message(&id, turns[2], said, false, "Edited.").unwrap().id;
+    let edited = runtime.edit_message(&id, turns[2], said, "Edited.").unwrap().id;
     assert_ne!(edited, turns[2], "the edit copied the shared turn");
     assert_eq!(runtime.context_marker(&id), Some(edited), "on the copy the edit made");
     let reply = runtime.with_chat(&id, |chat| chat.tail_turn().unwrap().id).unwrap();
@@ -752,7 +732,7 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
     let reply = record_reply(&runtime, &id, "Nothing persists.");
     runtime.rename_chat(&id, "Other").unwrap();
     let turn = runtime.open_chat(&id).unwrap().tail_turn().unwrap().id;
-    runtime.edit_message(&id, turn, reply, false, "Still nothing.").unwrap();
+    runtime.edit_message(&id, turn, reply, "Still nothing.").unwrap();
     let first = runtime.open_chat(&id).unwrap().turns[0].id;
     let moved = runtime.branch(&id, &Branching::Move(vec![first], 1)).unwrap();
     runtime.branch(&id, &Branching::Delete(vec![moved.copies[1].1.id])).unwrap();

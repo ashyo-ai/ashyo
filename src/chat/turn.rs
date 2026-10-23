@@ -97,13 +97,6 @@ impl Message {
         self.content = Arc::new(Text::new(content));
         self.mark_modified(now);
     }
-
-    pub fn edit_reasoning(&mut self, reasoning: String, now: Timestamp) {
-        if let Some(model) = &mut self.reply {
-            model.reasoning = Arc::new(Text::new(reasoning));
-            self.mark_modified(now);
-        }
-    }
 }
 
 impl Turn {

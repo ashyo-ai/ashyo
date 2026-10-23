@@ -1272,7 +1272,7 @@ fn nothing_is_written_while_a_reply_streams_and_all_of_it_after_with_the_changes
                 runtime.set_turns_hidden(&chat.id, std::slice::from_ref(&held.id), true).unwrap();
                 runtime.label_turn(&chat.id, &Spot::owned(held.id), "held").unwrap();
                 runtime.label_turn(&chat.id, &Spot::owned(first.id), "first").unwrap();
-                runtime.edit_message(&chat.id, first.id, first.alternates[0].id, false, "Hello again.").unwrap();
+                runtime.edit_message(&chat.id, first.id, first.alternates[0].id, "Hello again.").unwrap();
             }),
         );
     }));

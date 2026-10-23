@@ -1013,7 +1013,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     app.refresh();
     let items = popup(&app).map(|popup| popup.items.clone()).unwrap_or_default();
     let streaming = ["Copy reasoning", "Itemization"];
-    assert_eq!(items, streaming, "while a reply streams, Copy reasoning and Itemization, never Remove reasoning");
+    assert_eq!(items, streaming, "while a reply streams, Copy reasoning and Itemization");
     press(&mut app, &[KeyCode::Esc]);
     shown_chat_mut(&mut app).live = None;
     press(&mut app, &[KeyCode::Tab]);
@@ -1048,8 +1048,7 @@ fn ctrl_c_and_the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
     app.ui.render_markdown = false;
     draw(&mut app, 80, 40);
     mark(&mut app, 1);
-    let offers = ["Hide", "Move up", "Edit", "Edit reasoning", "Copy reasoning"];
-    assert_eq!(offered(&mut app), [&offers[..], &["Remove reasoning", "Copy code", "Itemization"]].concat());
+    assert_eq!(offered(&mut app), ["Hide", "Move up", "Edit", "Copy reasoning", "Copy code", "Itemization"]);
     ctrl(&mut app, 'c');
     assert_eq!(app.output.pop(), Some(clipboard::copy(said)));
     act(&mut app, "Copy reasoning");
@@ -1155,9 +1154,9 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
 }
 
 #[test]
-fn a_message_and_its_reasoning_are_edited_in_the_card() {
+fn a_message_is_edited_in_the_card() {
     let (mut app, _events) = start();
-    chat_of(&mut app, &[User("first"), Model("Answer.", "Hmm.")]);
+    chat_of(&mut app, &[User("first"), Model("Answer.", "")]);
     mark(&mut app, 0);
     act(&mut app, "Edit");
     assert!(app.focus == Focus::Transcript && app.menu().is_none());
@@ -1190,16 +1189,6 @@ fn a_message_and_its_reasoning_are_edited_in_the_card() {
     assert!(shown_chat(&app).edit.is_none());
     assert_hides(&mut app, "lazy dog");
     assert_eq!(transcript(&app)[0], "first edited\nline", "esc puts the text back");
-    mark(&mut app, 1);
-    act(&mut app, "Edit reasoning");
-    let rows = card_rows(&app);
-    let field = rows.iter().position(|row| row == "   ▼ Thinking...").map(|at| &rows[at + 1..at + 3]);
-    assert_eq!(field, Some(&["     Hmm. ".to_owned(), format!("     {EDIT_HINT}")][..]), "2 in from the card column");
-    replace(&mut app, "Thought it through.");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(failure(&mut app), None);
-    space(&mut app);
-    assert_shows(&mut app, "    Thought it through.");
 }
 
 #[test]
@@ -1844,7 +1833,7 @@ fn the_message_commands_add_a_message_under_their_role() {
     });
     shown_chat_mut(&mut app).put(reply);
     mark(&mut app, 3);
-    assert_eq!(offered(&mut app), ["Hide", "Move up", "Edit", "Edit reasoning", "Itemization"]);
+    assert_eq!(offered(&mut app), ["Hide", "Move up", "Edit", "Itemization"]);
     set_live(&mut app, Generate::Sysgen(String::new()));
     let buffer = draw(&mut app, 80, 30);
     let y = row_of(&buffer, "#5 System");
@@ -2065,28 +2054,6 @@ fn a_reasoning_choice_follows_the_copy_a_move_or_a_change_makes() {
     space(&mut app);
     act(&mut app, "Hide");
     assert_eq!((thoughts_open(&app), shown_chat(&app).place(shared)), (vec![2], None), "and on a change's copy");
-}
-
-#[test]
-fn remove_reasoning_asks_then_empties_it_keeping_the_thinking_time() {
-    let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
-    add_turn(&app, &id, |chat| {
-        let mut message = model_message(chat, "Answer.");
-        message.reply_mut().reasoning = Arc::new("Pondering.".into());
-        message.reply_mut().timing.reasoning_duration = 3.0;
-        message
-    });
-    open_chat(&mut app, &id);
-    mark(&mut app, 0);
-    act(&mut app, "Remove reasoning");
-    let question = (Some("Remove reasoning?".to_owned()), None, vec!["Keep".to_owned(), "Remove".to_owned()]);
-    assert_eq!((asked(&app), highlighted(&app).as_deref()), (question, Some("Keep")));
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    let model = shown_chat(&app).turns[0].active().and_then(|message| message.reply.as_deref()).cloned().unwrap();
-    assert_eq!((model.reasoning.as_str(), model.timing.reasoning_duration), ("", 3.0));
-    assert_hides(&mut app, "Thought for");
-    assert_eq!(offered(&mut app), ["Hide", "Edit", "Edit reasoning", "Itemization"]);
 }
 
 #[test]
@@ -2350,7 +2317,7 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     find(&mut app, "needle");
     let other = app.runtime.create_chat(false);
     open_chat(&mut app, &other);
-    let copy = app.runtime.edit_message(&id, said_turn, said, false, "needle there").unwrap();
+    let copy = app.runtime.edit_message(&id, said_turn, said, "needle there").unwrap();
     assert!(copy.was.is_some());
     app.handle_event(StreamEvent::Finished { chat_id: id.clone(), turn: copy.clone() });
     let Session { transcript, .. } = app.parked.iter().find(|session| session.chat.id == id).unwrap();

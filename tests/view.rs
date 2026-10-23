@@ -744,12 +744,12 @@ fn the_frontend_view_hides_stale_counts_and_keeps_the_generation_s_own() {
     };
     runtime.with_chat(&c1, stamp).unwrap();
     assert_eq!(tokens(), (Some(7), Some(3)));
-    runtime.edit_message(&c1, t2, m2, false, "An edited reply.").unwrap();
+    runtime.edit_message(&c1, t2, m2, "An edited reply.").unwrap();
     assert_eq!(tokens(), (None, Some(3)));
-    let edit_reasoning = |chat: &mut ashyo::chat::Chat| {
-        chat.change_message(t2, m2, |message, now| message.edit_reasoning("Edited thinking.".to_owned(), now))
+    let rethink = |chat: &mut ashyo::chat::Chat| {
+        chat.change_message(t2, m2, |message, _| message.reply_mut().reasoning = Arc::new("Rethought.".into()))
     };
-    runtime.with_chat(&c1, edit_reasoning).unwrap().unwrap();
+    runtime.with_chat(&c1, rethink).unwrap().unwrap();
     assert_eq!(tokens(), (None, None));
     let content = runtime.turn_view(&c1, t2).unwrap().active().unwrap().current_tokens();
     assert_eq!(content.content, None);

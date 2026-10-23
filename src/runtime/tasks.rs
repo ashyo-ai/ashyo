@@ -138,10 +138,8 @@ mod tests {
         check("a hidden turn");
         runtime.set_turns_hidden(&chat_id, &[uuid("a")], false).unwrap();
         check("an unhidden turn");
-        runtime.edit_message(&chat_id, uuid("a"), uuid("a1"), false, "Edited.").unwrap();
+        runtime.edit_message(&chat_id, uuid("a"), uuid("a1"), "Edited.").unwrap();
         check("an edit");
-        runtime.edit_message(&chat_id, uuid("b"), uuid("b1"), true, "Hmm.").unwrap();
-        check("an edited reasoning");
         let alternate = |chat: &mut Chat| chat.append_message(uuid("b"), generated("b2", 0.0, 0.0)).unwrap();
         runtime.with_chat(&chat_id, alternate).unwrap();
         check("a new alternate");

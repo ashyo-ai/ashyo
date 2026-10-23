@@ -36,7 +36,7 @@ use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Act, Board, CANCEL_LOGIN, Content, DELETE_ENTRY, LOG_IN_BROWSER, LOG_IN_DEVICE,
     LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
 };
-use super::chat::{self, EDIT_HINT};
+use super::chat;
 use super::clipboard;
 use super::commands::{
     COMMANDS, Command as SlashCommand, Kind as ArgumentKind, Unnumbered, argument_hint, message_numbers, sent_from,

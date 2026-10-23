@@ -742,17 +742,12 @@ impl App {
         *menu = Some(MessageMenu { turns, popup, pending: Some((asked, None)) });
     }
 
-    fn confirm(&mut self, turns: Vec<Uuid>, action: MessageAction, back: Option<usize>) {
+    fn confirm(&mut self, turns: Vec<Uuid>, back: Option<usize>) {
         let Some(Session { chat, menu, .. }) = &mut self.shown else {
             return;
         };
-        if let Some(confirmed) = chat.confirmed(&turns, action) {
-            let popup = match action {
-                MessageAction::RemoveReasoning => {
-                    Popup::choice("Remove reasoning?", None, vec!["Keep".to_owned(), "Remove".to_owned()])
-                }
-                _ => Popup::confirm("Delete?", None),
-            };
+        if let Some(confirmed) = chat.confirmed(&turns) {
+            let popup = Popup::confirm("Delete?", None);
             *menu = Some(MessageMenu { turns, popup, pending: Some((Asked::Confirm(confirmed), back)) });
         }
     }
@@ -810,8 +805,8 @@ impl App {
     }
 
     fn run_action(&mut self, turns: Vec<Uuid>, action: MessageAction, index: usize) {
-        if matches!(action, MessageAction::DeleteSwipe | MessageAction::RemoveReasoning) {
-            return self.confirm(turns, action, Some(index));
+        if action == MessageAction::DeleteSwipe {
+            return self.confirm(turns, Some(index));
         }
         if action == MessageAction::CopyCode {
             return self.copy_code(turns, index);
@@ -821,7 +816,7 @@ impl App {
         };
         let command = chat.act(&turns, action);
         *menu = None;
-        if matches!(action, MessageAction::Edit | MessageAction::EditReasoning) {
+        if action == MessageAction::Edit {
             transcript.follow = true;
             self.set_focus(Focus::Transcript);
         }
@@ -837,8 +832,7 @@ impl App {
         let Some(edit) = &mut chat.edit else {
             return false;
         };
-        let indent = edit.indent(column);
-        edit.editor.set_width(width.saturating_sub(indent).max(1));
+        edit.editor.set_width(width.saturating_sub(column).max(1));
         match chat.edit_key(*key) {
             Some(command) => {
                 transcript.follow = true;

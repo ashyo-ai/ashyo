@@ -849,12 +849,11 @@ impl Runtime {
         Ok(view_turn(chat, turn_id)?)
     }
 
-    pub fn edit_message(&self, chat_id: &str, turn: Uuid, id: Uuid, reasoning: bool, text: &str) -> Result<TurnView> {
+    pub fn edit_message(&self, chat_id: &str, turn: Uuid, id: Uuid, text: &str) -> Result<TurnView> {
         let mut shared = self.lock();
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        let edit = if reasoning { Chat::edit_reasoning } else { Chat::edit_message };
-        Ok(changed(chat, turn, |chat| edit(chat, &config, turn, id, text))?.1)
+        Ok(changed(chat, turn, |chat| chat.edit_message(&config, turn, id, text))?.1)
     }
 
     pub fn set_turns_hidden(&self, chat_id: &str, turn_ids: &[Uuid], hidden: bool) -> Result<Vec<TurnView>> {

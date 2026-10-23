@@ -12,7 +12,7 @@ use super::walk::{self, Join, Walker};
 use super::{
     Direction, Error, Hash, Message, Result, Source, Spot, State, Stretch, Timestamp, TreeViewKind, Turn, Unsaved,
 };
-use crate::config::{Config, Protocol, RegexTarget};
+use crate::config::{Config, Protocol};
 use crate::context::{ContextMarker, Snapshot};
 use crate::prompt::apply_context_formatting;
 use crate::rules::{self, Rules, chat_macros};
@@ -1123,32 +1123,16 @@ impl Chat {
         Ok(result)
     }
 
-    fn edited<'t>(&self, config: &Config, text: &'t str, target: Option<RegexTarget>) -> Result<Cow<'t, str>> {
-        let rules = Rules::of(&self.state, config)?;
-        if rules.is_empty() {
-            return Ok(Cow::Borrowed(text));
-        }
-        Ok(rules.stored(text, target, true, &chat_macros(self, config)))
-    }
-
     pub fn edit_message(&mut self, config: &Config, turn: Uuid, id: Uuid, content: &str) -> Result<()> {
         let target = rules::target(self.turn_message(turn, id)?.role);
-        let content = apply_context_formatting(
-            self.state.context_template(config)?,
-            &self.edited(config, content, target)?,
-            false,
-        );
+        let rules = Rules::of(&self.state, config)?;
+        let content = if rules.is_empty() {
+            Cow::Borrowed(content)
+        } else {
+            rules.stored(content, target, true, &chat_macros(self, config))
+        };
+        let content = apply_context_formatting(self.state.context_template(config)?, &content, false);
         self.change_message(turn, id, |message, now| message.edit(content, now))
-    }
-
-    pub fn edit_reasoning(&mut self, config: &Config, turn: Uuid, id: Uuid, reasoning: &str) -> Result<()> {
-        let message = self.turn_message(turn, id)?;
-        if message.reply.is_none() {
-            return Err(Error::ReasoningNotModel);
-        }
-        let target = rules::target(message.role).map(|_| RegexTarget::Reasoning);
-        let reasoning = self.edited(config, reasoning, target)?.into_owned();
-        self.change_message(turn, id, |message, now| message.edit_reasoning(reasoning, now))
     }
 
     pub fn rename(&mut self, name: &str) -> Result<()> {
