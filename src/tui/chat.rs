@@ -2487,7 +2487,11 @@ impl Chat {
             header.push(Span::styled(piece, fg(P.muted)));
         }
         if turn.hidden {
-            header.push(Span::styled(format!("{}Hidden", apart(&header)), fg(P.warning)));
+            let separator = apart(&header);
+            if !separator.is_empty() {
+                header.push(Span::styled(separator, fg(P.muted)));
+            }
+            header.push(Span::styled("hidden", fg(P.warning)));
         }
         if message.time_modified.is_some() {
             header.push(Span::styled(format!("{}edited", apart(&header)), fg(P.muted)));

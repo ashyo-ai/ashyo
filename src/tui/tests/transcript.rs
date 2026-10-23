@@ -1012,13 +1012,15 @@ fn h_hides_or_unhides_the_marked_message_or_range() {
     mark(&mut app, 0);
     press(&mut app, &[KeyCode::Char('h')]);
     let buffer = draw(&mut app, 80, 24);
-    let y = row_of(&buffer, "· Hidden");
-    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), "Hidden"), y), P.warning, "the tag in the warning colour");
+    let y = row_of(&buffer, "· hidden");
+    let line = row(&buffer, y);
+    assert_eq!(fg_at(&buffer, column_of(&line, "hidden"), y), P.warning, "the tag in the warning colour");
+    assert_eq!(fg_at(&buffer, column_of(&line, "· hidden"), y), P.muted, "its separator muted");
     assert_eq!(hidden(&app), [true, false, false], "the transcript patched from the hide's return");
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     press(&mut app, &[KeyCode::Char('h')]);
     assert_eq!(hidden(&app), [false; 3], "a range unhides whole while any of it is hidden");
-    assert_hides(&mut app, "· Hidden");
+    assert_hides(&mut app, "· hidden");
     press(&mut app, &[KeyCode::Char('h')]);
     assert_eq!(hidden(&app), [true, true, false], "and hides whole while none is");
     set_live(&mut app, Generate::Send(String::new()));
@@ -2000,7 +2002,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     let time = super::format::time(queued());
-    let card = ["Assistant", &time, "koboldcpp", "modelname", "Hidden", "#12 ", "Generation queued", "Thought for"];
+    let card = ["Assistant", &time, "koboldcpp", "modelname", "hidden", "#12 ", "Generation queued", "Thought for"];
     let drawn = |app: &App| {
         let rows = all_rows(app);
         rows.iter().map(|row| super::format::spans_text(&row.line.spans)).collect::<Vec<_>>().join("\n")
