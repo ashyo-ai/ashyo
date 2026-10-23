@@ -140,8 +140,8 @@ impl App {
         if self.focus == Focus::Composer && self.dock.is_some() && self.dock_key(&key) {
             return;
         }
-        if self.menu().is_some() {
-            return self.menu_key(key);
+        if self.confirmation().is_some() {
+            return self.confirmation_key(key);
         }
         if self.focus == Focus::Transcript && self.edit_key(&key) {
             return;
@@ -530,7 +530,7 @@ impl App {
             }
             return;
         }
-        if self.quit_prompt || self.menu().is_some() {
+        if self.quit_prompt || self.confirmation().is_some() {
             return;
         }
         let text = line_breaks(text);
@@ -777,7 +777,7 @@ impl App {
         let (x, y) = (mouse.column, mouse.row);
         match mouse.kind {
             MouseEventKind::Up(MouseButton::Left) => self.release(),
-            _ if self.menu().is_some() => {}
+            _ if self.confirmation().is_some() => {}
             MouseEventKind::ScrollUp => self.wheel(x, y, -WHEEL_STEP),
             MouseEventKind::ScrollDown => self.wheel(x, y, WHEEL_STEP),
             MouseEventKind::Down(MouseButton::Left) => self.click(x, y),

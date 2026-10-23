@@ -15,8 +15,6 @@ pub enum RequestType {
     Completion,
     #[strum(serialize = "Swipe")]
     CompletionSwipe,
-    #[strum(serialize = "Completion Continue")]
-    CompletionContinue,
     #[strum(serialize = "/sysgen")]
     Sysgen,
 }
@@ -26,16 +24,14 @@ impl RequestType {
         match self {
             RequestType::Completion => GenerationType::Send,
             RequestType::CompletionSwipe => GenerationType::Swipe,
-            RequestType::CompletionContinue => GenerationType::Continue,
             RequestType::Sysgen => GenerationType::Sysgen,
         }
     }
 
-    pub fn speaker(self) -> Option<Role> {
+    pub fn speaker(self) -> Role {
         match self {
-            RequestType::Completion | RequestType::CompletionSwipe => Some(Role::Assistant),
-            RequestType::Sysgen => Some(Role::System),
-            RequestType::CompletionContinue => None,
+            RequestType::Completion | RequestType::CompletionSwipe => Role::Assistant,
+            RequestType::Sysgen => Role::System,
         }
     }
 }

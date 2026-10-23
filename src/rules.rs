@@ -122,12 +122,7 @@ fn replacement(script: &RegexScript, captures: &Captures, (macros, trims): (&Mac
     macros.expand(&out)
 }
 
-fn rewrite<'t>(
-    script: &RegexScript,
-    (regex, global): (&Regex, bool),
-    (text, from): (&'t str, usize),
-    macros: &Macros,
-) -> Cow<'t, str> {
+fn rewrite<'t>(script: &RegexScript, (regex, global): (&Regex, bool), text: &'t str, macros: &Macros) -> Cow<'t, str> {
     let trims: Vec<String> =
         script.trim_strings.iter().map(|trim| macros.expand(trim)).filter(|trim| !trim.is_empty()).collect();
     let mut out = String::new();
@@ -147,11 +142,9 @@ fn rewrite<'t>(
             Some(next) => found.end() + next.len_utf8(),
             None => text.len() + 1,
         };
-        if found.start() >= from {
-            out.push_str(&text[last.unwrap_or(0)..found.start()]);
-            out.push_str(&replacement(script, &captures, (macros, &trims)));
-            last = Some(found.end());
-        }
+        out.push_str(&text[last.unwrap_or(0)..found.start()]);
+        out.push_str(&replacement(script, &captures, (macros, &trims)));
+        last = Some(found.end());
         if !global {
             break;
         }
@@ -214,17 +207,7 @@ impl Rules {
         depth: Option<i64>,
         macros: &Macros,
     ) -> Cow<'t, str> {
-        self.run((text, 0), (target, stage), depth, macros)
-    }
-
-    fn run<'t>(
-        &self,
-        (text, from): (&'t str, usize),
-        (target, stage): (RegexTarget, Stage),
-        depth: Option<i64>,
-        macros: &Macros,
-    ) -> Cow<'t, str> {
-        if text.len() == from {
+        if text.is_empty() {
             return Cow::Borrowed(text);
         }
         let mut text = Cow::Borrowed(text);
@@ -239,7 +222,7 @@ impl Rules {
             let Some((regex, global)) = regex else {
                 continue;
             };
-            if let Cow::Owned(changed) = rewrite(script, (regex, *global), (&text, from), macros) {
+            if let Cow::Owned(changed) = rewrite(script, (regex, *global), &text, macros) {
                 text = Cow::Owned(changed);
             }
         }
@@ -257,10 +240,6 @@ impl Rules {
             Some(target) => self.apply(text, (target, Stage::Stored { edited }), None, macros),
             None => Cow::Borrowed(text),
         }
-    }
-
-    pub(crate) fn added<'t>(&self, text: &'t str, from: usize, target: RegexTarget, macros: &Macros) -> Cow<'t, str> {
-        self.run((text, from), (target, Stage::Stored { edited: false }), None, macros)
     }
 }
 
@@ -372,19 +351,6 @@ mod tests {
         let trimmed = json!([{"name": "R", "global": true, "pattern": "/(.+)/", "replacement": "[$1]",
                               "trim_strings": ["{{char}}", "!"], "applies_to": ["replies"]}]);
         assert_eq!(reply(&rules(&trimmed, &[]), "Nyx says hi!"), "[ says hi]");
-    }
-
-    #[test]
-    fn a_continue_rewrites_only_matches_starting_in_the_added_text_as_found_over_the_whole_message() {
-        for (pattern, (text, from), rewritten) in [
-            ("/aa/g", ("aaaaa", 1), "aaXa"),
-            ("/a/gy", ("baa", 1), "baa"),
-            (r"/\*/", ("waves* hi *smiles*", 9), "waves* hi *smiles*"),
-        ] {
-            let script = json!([{"name": "R", "global": true, "pattern": pattern, "replacement": "X", "applies_to": ["replies"]}]);
-            let added = rules(&script, &[]).added(text, from, RegexTarget::Replies, &macros("Ada")).into_owned();
-            assert_eq!(added, rewritten, "{pattern}");
-        }
     }
 
     #[test]

@@ -12,11 +12,11 @@ use super::walk::{self, Join, Walker};
 use super::{
     Direction, Error, Hash, Message, Result, Source, Spot, State, Stretch, Timestamp, TreeViewKind, Turn, Unsaved,
 };
-use crate::config::{Config, Protocol};
+use crate::config::Config;
 use crate::context::{ContextMarker, Snapshot};
 use crate::prompt::apply_context_formatting;
 use crate::rules::{self, Rules, chat_macros};
-use crate::text::{WHITESPACE, trim_whitespace, width};
+use crate::text::{WHITESPACE, width};
 use crate::transport::Request;
 
 #[derive(Debug, Clone)]
@@ -161,22 +161,6 @@ impl Chat {
 
     pub fn above(&self) -> usize {
         self.unloaded.as_ref().map_or(0, |unloaded| unloaded.above)
-    }
-
-    pub fn check_continuable(&self, config: &Config, turn: &Turn, message: &Message) -> Result<()> {
-        if !self.state.protocol(config).is_some_and(Protocol::continues_message) {
-            return Err(Error::ContinueNeedsTextCompletions);
-        }
-        if self.tail_turn().is_none_or(|tail| tail.id != turn.id) {
-            return Err(Error::ContinueNotNewest);
-        }
-        if message.reply.is_none() {
-            return Err(Error::ContinueNotModel);
-        }
-        if trim_whitespace(&message.content).is_empty() {
-            return Err(Error::NothingToContinue);
-        }
-        Ok(())
     }
 
     pub fn leaf(&self) -> Option<Uuid> {
@@ -437,20 +421,6 @@ impl Chat {
     pub fn turn_message(&self, turn: Uuid, id: Uuid) -> Result<&Message> {
         let (index, message) = self.message_at(turn, id)?;
         Ok(&self.turns[index].alternates[message])
-    }
-
-    pub fn find_message_mut(&mut self, turn: Uuid, id: Uuid) -> Result<(Uuid, &mut Message)> {
-        let (_, message) = self.message_at(turn, id)?;
-        let index = self.own_turn(turn)?;
-        self.unsaved.change(self.turns[index].id);
-        let owned = self.turn_mut(index);
-        Ok((owned.id, &mut owned.alternates[message]))
-    }
-
-    pub(crate) fn put_message(&mut self, turn: Uuid, message: Message) -> Result<()> {
-        let (index, at) = self.message_at(turn, message.id)?;
-        self.turn_mut(index).alternates[at] = message;
-        Ok(())
     }
 
     pub fn stamp_message(&mut self, id: Uuid, tokens: u32, hash: Hash) -> bool {
@@ -900,22 +870,6 @@ impl Chat {
         self.branch_off(from, items)
     }
 
-    pub fn delete_message(&mut self, turn: Uuid, id: Uuid) -> Result<Branched> {
-        let (index, message) = self.message_at(turn, id)?;
-        let from = self.position(turn).ok_or(Error::TurnNotFound)?;
-        if self.turns[index].item_count() == 1 {
-            return self.delete_turns(&[turn]);
-        }
-        let mut copy = Turn::clone(&self.turns[index]);
-        copy.delete_item(message, self.source.now());
-        let mut items = vec![Item::Copy(Box::new(copy))];
-        let end = self.item_count();
-        if from + 1 < end {
-            items.push(Item::Share(from + 1, end - 1));
-        }
-        self.branch_off(from, items)
-    }
-
     pub fn move_turns(&mut self, ids: &[Uuid], index: usize) -> Result<Branched> {
         let run = self.positions(ids);
         let (Some(&first), Some(&last)) = (run.first(), run.last()) else {
@@ -1254,7 +1208,7 @@ mod tests {
     }
 
     #[test]
-    fn a_delete_a_move_or_a_swipe_delete_inside_nested_stretches_carries_the_walked_placement_to_its_result() {
+    fn a_delete_or_a_move_inside_nested_stretches_carries_the_walked_placement_to_its_result() {
         let shared = sharing_one_tail();
         let path: Vec<Uuid> = shared.path().iter().map(|turn| turn.id).collect();
         let fork = |what: &str, act: &dyn Fn(&mut Chat) -> Result<Branched>| {
@@ -1270,8 +1224,6 @@ mod tests {
             fork(&format!("delete {at}"), &|chat| chat.delete_turns(&[id]));
             let to = if at + 1 < path.len() { at + 1 } else { 0 };
             fork(&format!("move {at} to {to}"), &|chat| chat.move_turns(&[id], to));
-            let swipe = shared.find_turn(id).unwrap().alternates[0].id;
-            fork(&format!("delete a swipe of {at}"), &|chat| chat.delete_message(id, swipe));
         }
     }
 
@@ -1414,7 +1366,7 @@ mod tests {
         let (rows, revision) = (read.turns.len(), read.revision());
         let edited = read.edit_message(&Config::default(), turn, message, "Edited.");
         assert!(matches!(edited, Err(Error::StillLoading)), "{edited:?}");
-        assert!(matches!(read.check_owning(turn), Err(Error::StillLoading)), "a continue refused up front too");
+        assert!(matches!(read.check_owning(turn), Err(Error::StillLoading)), "a swipe refused up front too");
         assert_eq!((read.turns.len(), read.revision()), (rows, revision), "refused before anything changed");
         let (mut early, _reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
         let leaf = early.path().last().map(|turn| (turn.id, turn.alternates[0].id)).unwrap();

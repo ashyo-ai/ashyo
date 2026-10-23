@@ -161,7 +161,7 @@ impl InstructTemplate {
         out
     }
 
-    fn message_parts(&self, inputs: &Inputs, item: Speech, open: bool) -> (String, String) {
+    fn message_parts(&self, inputs: &Inputs, item: Speech) -> (String, String) {
         let name = inputs.speaker_name(item.role, item.participant);
         let prefix_sequence = self.prefix(item.role);
         let suffix_sequence = self.suffix(item.role);
@@ -174,41 +174,36 @@ impl InstructTemplate {
             prefix.push_str(name);
             prefix.push_str(": ");
         }
-        let suffix = if open {
-            ""
-        } else if suffix_sequence.is_empty() && self.wrap_sequences_with_newlines {
-            "\n"
-        } else {
-            suffix_sequence
-        };
+        let suffix =
+            if suffix_sequence.is_empty() && self.wrap_sequences_with_newlines { "\n" } else { suffix_sequence };
         (prefix, suffix.to_owned())
     }
 
-    fn message(&self, inputs: &Inputs, item: Speech, open: bool) -> String {
-        let (mut out, suffix) = self.message_parts(inputs, item, open);
+    fn message(&self, inputs: &Inputs, item: Speech) -> String {
+        let (mut out, suffix) = self.message_parts(inputs, item);
         out.push_str(if item.role == Role::Assistant { trim_whitespace(item.content) } else { item.content });
         out.push_str(&suffix);
         out
     }
 
     pub fn render_message_parts(&self, inputs: &Inputs, item: &Candidate) -> (String, String) {
-        self.message_parts(inputs, item.into(), false)
+        self.message_parts(inputs, item.into())
     }
 
     pub fn render_message(&self, inputs: &Inputs, item: &Candidate) -> String {
-        self.message(inputs, item.into(), false)
+        self.message(inputs, item.into())
     }
 
     pub fn render_filler_message(&self, inputs: &Inputs) -> String {
         if self.user_filler_message.is_empty() {
             return String::new();
         }
-        self.message(inputs, Speech { role: Role::User, participant: None, content: &self.user_filler_message }, false)
+        self.message(inputs, Speech { role: Role::User, participant: None, content: &self.user_filler_message })
     }
 
-    pub fn render_messages(&self, inputs: &Inputs, items: &[&Candidate], open_tail: bool) -> String {
+    pub fn render_messages(&self, inputs: &Inputs, items: &[&Candidate]) -> String {
         let mut out = String::new();
-        let order = arrange_items(items, open_tail);
+        let order = arrange_items(items);
         let turns: Vec<&[usize]> = order
             .chunk_by(|&a, &b| {
                 let (a, b) = (items[a], items[b]);
@@ -217,7 +212,7 @@ impl InstructTemplate {
             .collect();
         let mut history_seen = false;
         let mut previous_example_parent: Option<&str> = None;
-        for (index, turn) in turns.iter().enumerate() {
+        for turn in turns {
             let item = items[turn[0]];
             if item.kind == CandidateKind::SysgenPrompt && !history_seen {
                 history_seen = true;
@@ -240,12 +235,11 @@ impl InstructTemplate {
                     out.push_str(&self.render_filler_message(inputs));
                 }
             }
-            let open = open_tail && index + 1 == turns.len();
             let content = match turn {
                 [_] => Cow::Borrowed(item.content.as_str()),
                 _ => Cow::Owned(turn.iter().map(|&at| items[at].content.as_str()).collect::<Vec<_>>().join("\n")),
             };
-            out.push_str(&self.message(inputs, Speech { content: &content, ..Speech::from(item) }, open));
+            out.push_str(&self.message(inputs, Speech { content: &content, ..Speech::from(item) }));
         }
         if !history_seen {
             out.push_str(&self.render_filler_message(inputs));
@@ -285,11 +279,8 @@ impl Inputs {
         let instruct = self.instruct.as_ref()?;
         let items: Vec<&Candidate> = selected.iter().filter(|item| !item.is_context_row()).collect();
         let mut out = instruct.render_story_string(self, selected);
-        let speaker = request_type.speaker();
-        out.push_str(&instruct.render_messages(self, &items, speaker.is_none()));
-        if let Some(speaker) = speaker {
-            out.push_str(&instruct.render_generation_prefix(self, speaker));
-        }
+        out.push_str(&instruct.render_messages(self, &items));
+        out.push_str(&instruct.render_generation_prefix(self, request_type.speaker()));
         Some(out)
     }
 }

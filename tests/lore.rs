@@ -125,7 +125,6 @@ fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
     Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).hidden = false;
     add_model_turn(&mut chat, "The dragon roars.");
     let tail = tail_turn_id(&chat);
-    assert_eq!(fired(&chat, &config, RequestType::CompletionContinue, None), ["Dragons.", "Always."]);
     let swipe = RequestType::CompletionSwipe;
     assert_eq!(fired(&chat, &config, swipe, Some(tail)), ["Always."], "the message swiped is not scanned");
     let draft =
@@ -308,7 +307,6 @@ fn an_entry_fires_only_for_its_characters_and_generation_types() {
         filtered(&["Bram"], true, "Not someone else's."),
         filtered(&[], true, "Every character."),
         {"constant": true, "triggers": ["swipe", "sysgen"], "content": "Swipes and /sysgen."},
-        {"constant": true, "triggers": ["continue"], "content": "Continues."},
         {"constant": true, "triggers": ["send"], "content": "Sends."}
     ]);
     let (config, chat) = book_chat(&entries, &["Hello."]);
@@ -316,7 +314,6 @@ fn an_entry_fires_only_for_its_characters_and_generation_types() {
     let kinds = [
         (RequestType::Completion, "Sends."),
         (RequestType::CompletionSwipe, "Swipes and /sysgen."),
-        (RequestType::CompletionContinue, "Continues."),
         (RequestType::Sysgen, "Swipes and /sysgen."),
     ];
     for (request_type, own) in kinds {
@@ -396,7 +393,7 @@ fn rolled(chat: &Chat, config: &Config, budget: Option<Budget>, rolls: LoreRolls
     let transcript = Transcript::new(chat, None, None);
     let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
     let rules = Rules::of(&chat.state, config).unwrap();
-    let transcript = transcript.with_rules(&rules, &macros, false);
+    let transcript = transcript.with_rules(&rules, &macros);
     let framed = (chat, &transcript, &macros);
     Snapshot::frame(framed, config, inputs, budget, (RequestType::Completion, None), rolls, None).unwrap().0
 }
@@ -1002,8 +999,6 @@ fn prompt_rules_rewrite_the_messages_in_their_depths_the_scan_and_every_activate
     assert_eq!(fired, ["A hidden.", "Seen.", "Deep."]);
     let budgeted = framed(&chat, &config, Some(Budget::new(8192, 512, 0))).lore.budget.unwrap();
     assert_eq!(budgeted.used, fired.iter().map(|content| tokens(content)).sum::<i64>(), "budget counts what is sent");
-    let continued = plan((&chat, None, None), &config, (RequestType::CompletionContinue, None));
-    assert_eq!(said(&continued), ["One.", "Two [mood].", "Three [mood]."], "the message continued is depth -1");
 }
 
 #[test]
@@ -1025,11 +1020,6 @@ fn a_build_reads_the_state_recorded_by_the_nearest_reply_up_its_path() {
     let swiped = plan((&chat, None, None), &config, (RequestType::CompletionSwipe, Some(rung)));
     let fresh = [activated("Dragon.", "Sticky, 2 more messages"), activated("Bell.", "Matched “bell”")];
     assert_eq!(lore(&swiped), fresh, "a swipe drops what the swiped reply started");
-    let continuing = (RequestType::CompletionContinue, None);
-    let continued = plan((&chat, None, None), &config, continuing);
-    let sticky = [activated("Dragon.", "Sticky, 1 more message")];
-    assert_eq!(lore(&continued), sticky, "a continue reads the reply it continues, and counts it");
-    assert_eq!(skips(&continued), [("Bell".to_owned(), SkipReason::OnCooldown { remaining: 8 })]);
 }
 
 #[test]

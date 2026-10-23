@@ -129,12 +129,10 @@ pub enum Action {
     Stop,
     EditMessage(Uuid, Uuid, String),
     SetTurnsHidden(Vec<Uuid>, bool),
-    DeleteMessage(Uuid, Uuid),
     DeleteTurns(Vec<Uuid>),
     MoveTurns(Vec<Uuid>, usize),
     CycleTurn(Uuid, Direction),
     Itemization(Uuid),
-    Copy(String),
     SwitchLeaf(Option<Spot>),
     RestartChat,
     LabelTurn(Spot, String),
@@ -199,16 +197,9 @@ pub struct Transcript {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Asked {
-    Confirm(Action),
-    Code(Vec<String>),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct MessageMenu {
+pub struct Confirmation {
     pub turns: Vec<Uuid>,
     pub popup: Popup,
-    pub pending: Option<(Asked, Option<usize>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -467,8 +458,8 @@ impl App {
         self.shown.as_mut().map(|session| &mut session.transcript)
     }
 
-    pub fn menu(&self) -> Option<&MessageMenu> {
-        self.shown.as_ref()?.menu.as_ref()
+    pub fn confirmation(&self) -> Option<&Confirmation> {
+        self.shown.as_ref()?.confirmation.as_ref()
     }
 
     pub fn live(&self) -> Option<&Live> {
@@ -579,7 +570,7 @@ impl App {
                 failure.get_or_insert(e);
             }
         }
-        self.relist_menu();
+        self.recheck_confirmation();
         let failure = failure.map(Failure::from);
         let logged = std::mem::replace(self.refresh_logged(), failure.as_ref().map(|failure| failure.text.clone()));
         if let Some(failure) = unseen(self.refresh_seen(), failure) {
@@ -736,8 +727,7 @@ impl App {
             Action::Fail(failure) => return Err(failure),
             Action::SwitchLeaf(_) | Action::RestartChat | Action::LabelTurn(..) | Action::ClearLabel(_)
                 if self.chat().is_some_and(|chat| chat.busy() || chat.loading()) => {}
-            Action::DeleteMessage(..) | Action::DeleteTurns(_) | Action::MoveTurns(..)
-                if self.chat().is_some_and(Chat::busy) => {}
+            Action::DeleteTurns(_) | Action::MoveTurns(..) if self.chat().is_some_and(Chat::busy) => {}
             Action::OpenChat(id) => {
                 if self.chat().is_some_and(|chat| chat.id == id) {
                     self.close_picker();
@@ -821,7 +811,6 @@ impl App {
                     self.put(turn);
                 }
             }
-            Action::DeleteMessage(turn, message) => self.branch(Branching::DeleteSwipe(turn, message))?,
             Action::DeleteTurns(turns) => self.branch(Branching::Delete(turns))?,
             Action::MoveTurns(turns, index) => self.branch(Branching::Move(turns, index))?,
             Action::CycleTurn(turn, direction) => {
@@ -832,7 +821,6 @@ impl App {
                 let itemization = runtime.read_message_itemization(&self.chat_id()?, message)?;
                 self.open_box(Surface::Itemization(Box::new(Itemization::new(itemization))));
             }
-            Action::Copy(text) => self.copy_out(&text),
             Action::SwitchLeaf(_) | Action::RestartChat => {
                 self.close_tree();
                 let id = self.chat_id()?;
@@ -1125,7 +1113,7 @@ impl App {
             Branching::Delete(turns) if shown => {
                 self.flash(format!("deleted {}", format::count(turns.len(), "message")));
             }
-            _ => {}
+            Branching::Delete(_) => {}
         }
         self.refresh();
     }
@@ -1252,7 +1240,7 @@ impl App {
         chat.refresh_marker(&runtime);
         self.estimate(batch);
         self.lay_parked(chat_id);
-        self.relist_menu();
+        self.recheck_confirmation();
     }
 
     fn estimate(&mut self, batch: Option<Batch>) {
@@ -1273,7 +1261,7 @@ impl App {
         let id = batch.chat.clone();
         if self.open_chat_mut(&id).is_some_and(|chat| chat.merge(batch)) {
             self.lay_parked(&id);
-            self.relist_menu();
+            self.recheck_confirmation();
         }
     }
 
@@ -1353,7 +1341,7 @@ impl App {
         session.idle_since = Some(self.now());
         session.kept = None;
         session.selection = Selection::default();
-        session.menu = None;
+        session.confirmation = None;
         self.parked.insert(0, session);
     }
 
@@ -1566,7 +1554,7 @@ impl App {
             handled = true;
         }
         if handled {
-            self.relist_menu();
+            self.recheck_confirmation();
         }
         self.lay_down();
         self.merge_estimates();
@@ -1617,10 +1605,7 @@ impl App {
                 let Some(live) = self.open_chat_mut(&chat_id).and_then(|chat| chat.live.as_mut()) else {
                     return;
                 };
-                live.turn = Some(turn.clone());
-                if matches!(live.generate, Generate::Continue(_)) {
-                    self.outcome(&chat_id, Some(turn));
-                }
+                live.turn = Some(turn);
             }
             StreamEvent::Append { chat_id, turn } => {
                 if let Some(chat) = self.open_chat_mut(&chat_id) {
@@ -1632,7 +1617,7 @@ impl App {
                     chat.replace(turn);
                 }
             }
-            StreamEvent::Delta { chat_id, turn_id, content, reasoning, timing } => {
+            StreamEvent::Delta { chat_id, content, reasoning, timing } => {
                 let Some(chat) = self.open_chat_mut(&chat_id) else {
                     return;
                 };
@@ -1643,9 +1628,6 @@ impl App {
                 live.reasoning.push_str(&reasoning);
                 live.timing = timing;
                 live.received = true;
-                if matches!(live.generate, Generate::Continue(_)) {
-                    chat.append_delta(turn_id, (content.as_str(), reasoning.as_str()), timing);
-                }
             }
             StreamEvent::Finished { chat_id, turn } => {
                 self.alert(&chat_id, Ending::Replied(&turn));
@@ -1661,9 +1643,8 @@ impl App {
             StreamEvent::Failed { chat_id, error } => {
                 let reason = error.to_string();
                 self.alert(&chat_id, Ending::Failed(&reason));
-                let turn = self.continued(&chat_id);
                 self.report_on(&chat_id, Report::Failure(reason));
-                self.finish(&chat_id, turn);
+                self.finish(&chat_id, None);
             }
             StreamEvent::Answered { request, answer } => self.answer(request, Ok(answer)),
             StreamEvent::Notice { request, text } => {
@@ -1831,28 +1812,13 @@ impl App {
         self.report(Report::Notice(notice));
     }
 
-    fn continued(&self, chat_id: &str) -> Option<TurnView> {
-        let live = self.open_chats().find(|chat| chat.id == chat_id)?.live.as_ref()?;
-        let Generate::Continue(turn) = &live.generate else {
-            return None;
-        };
-        self.runtime.turn_view(chat_id, *turn).ok()
-    }
-
-    fn outcome(&mut self, chat_id: &str, turn: Option<TurnView>) {
-        let Some(turn) = turn else {
-            return;
-        };
-        if let Some(session) = self.open_session_mut(chat_id) {
-            let renamed = session.chat.put(turn);
-            session.rename(&renamed);
-        }
-    }
-
     fn finish(&mut self, chat_id: &str, turn: Option<TurnView>) {
-        self.outcome(chat_id, turn);
         let now = self.now();
         if let Some(session) = self.open_session_mut(chat_id) {
+            if let Some(turn) = turn {
+                let renamed = session.chat.put(turn);
+                session.rename(&renamed);
+            }
             session.chat.live = None;
             session.idle_since = Some(now);
         }

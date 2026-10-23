@@ -30,7 +30,7 @@ use bundle::{sorted, user_turn, uuid, uuids};
 use estimate::{NoCounts, estimated, full_snapshot};
 use http::{Gate, Routes};
 use json::map;
-use staging::{add_model_turn, add_user_turn, stage_stub_account, wait_refreshed};
+use staging::{add_model_turn, add_user_turn, stage_stub_account, turn_view, wait_refreshed};
 
 fn contents(chat: &Chat) -> (Meta, chat::State, Vec<Arc<Turn>>, String) {
     (chat.meta(), chat.state.clone(), chat.turns.to_vec(), chat.draft.clone())
@@ -296,14 +296,7 @@ fn opening_normalizes_the_chat_and_writes_its_state_unless_temporary() {
 #[test]
 fn operations_that_save_write_the_chat() {
     let runtime = scratch::runtime("saving-operations");
-    let id = runtime.create_chat(false);
-    runtime
-        .with_chat(&id, |chat| {
-            for (turn_id, messages) in [("a", &["a1", "a2"][..]), ("b", &["b1"]), ("c", &["c1"])] {
-                chat.register_turn(user_turn(turn_id, messages));
-            }
-        })
-        .unwrap();
+    let id = chat_of_three(&runtime);
     let [a, b, c] = ["a", "b", "c"].map(uuid);
 
     assert_eq!(runtime.rename_chat(&id, " Tea  time ").unwrap(), "Tea time");
@@ -320,11 +313,7 @@ fn operations_that_save_write_the_chat() {
     let originals: Vec<Uuid> = moved.copies.iter().map(|(original, _)| *original).collect();
     assert_eq!((moved.from, originals), (0, vec![b, c, a]));
     let copy = moved.copies[2].1.clone();
-    assert_eq!((copy.index, &copy), (2, &runtime.turn_view(&id, copy.id).unwrap()));
-
-    let tail = runtime.open_chat(&id).unwrap().tail_turn().unwrap().clone();
-    let swiped = runtime.branch(&id, &Branching::DeleteSwipe(tail.id, tail.alternates[1].id)).unwrap();
-    assert_eq!((swiped.from, swiped.copies[0].1.message_count()), (2, 1));
+    assert_eq!((copy.index, &copy), (2, &turn_view(&runtime, &id, copy.id)));
 
     assert_eq!(runtime.flush(), Vec::<String>::new());
     let before = scratch::listed(&runtime, &id).unwrap();
@@ -415,7 +404,7 @@ fn editing_a_message_formats_it() {
     let [a, a1] = ["a", "a1"].map(uuid);
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("a", &["a1"]))).unwrap();
     let turn = runtime.edit_message(&id, a, a1, "  Hello.\n").unwrap();
-    assert_eq!(turn, runtime.turn_view(&id, a).unwrap());
+    assert_eq!(turn, turn_view(&runtime, &id, a));
     assert_eq!(turn.active().unwrap().content.as_str(), "Hello.");
     let content = runtime.with_chat(&id, |chat| chat.find_message(a1).unwrap().content.to_string()).unwrap();
     assert_eq!(content, "Hello.");
@@ -436,7 +425,7 @@ fn an_added_message_takes_its_role_and_the_formatting() {
     ];
     for (role, text, participant, content) in cases {
         let turn = runtime.add_message(&id, role, text).unwrap();
-        assert_eq!(turn, runtime.turn_view(&id, turn.id).unwrap());
+        assert_eq!(turn, turn_view(&runtime, &id, turn.id));
         let message = turn.active().unwrap();
         assert_eq!(
             (message.role, message.participant.to_string(), message.content.to_string()),
@@ -492,24 +481,24 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     let active = |runtime: &Runtime| runtime.open_chat(&id).unwrap().turns[0].active_message;
 
     let left = runtime.swipe_turn(&id, a, Direction::Left).unwrap();
-    assert_eq!(left, runtime.turn_view(&id, a).unwrap());
+    assert_eq!(left, turn_view(&runtime, &id, a));
     assert_eq!((left.active_message, active(&runtime)), (Some(2), Some(2)));
     let right = runtime.swipe_turn(&id, a, Direction::Right).unwrap();
-    assert_eq!(right, runtime.turn_view(&id, a).unwrap());
+    assert_eq!(right, turn_view(&runtime, &id, a));
     assert_eq!(right.active().unwrap().id, a1);
 
     runtime.set_turns_hidden(&id, std::slice::from_ref(&a), true).unwrap();
     let b = runtime.open_chat(&id).unwrap().turns[1].id;
     let before = runtime.open_chat(&id).unwrap().turns[0].clone();
     let hidden = runtime.set_turns_hidden(&id, &[a, b], true).unwrap();
-    assert_eq!(hidden, [runtime.turn_view(&id, b).unwrap()], "the turn already hidden left alone");
+    assert_eq!(hidden, [turn_view(&runtime, &id, b)], "the turn already hidden left alone");
     assert!(hidden[0].hidden && runtime.open_chat(&id).unwrap().turns[0] == before);
     let error = runtime.set_turns_hidden(&id, &[a, Uuid::nil()], false).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
     assert!(runtime.open_chat(&id).unwrap().turns[0].hidden, "an unknown turn changes none");
     assert_eq!(runtime.set_turns_hidden(&id, &[a, b], false).unwrap().len(), 2);
     let twice = runtime.set_turns_hidden(&id, &[a, a], true).unwrap();
-    assert!(twice.len() == 1 && runtime.turn_view(&id, a).unwrap().hidden, "a turn listed twice set once");
+    assert!(twice.len() == 1 && turn_view(&runtime, &id, a).hidden, "a turn listed twice set once");
     runtime.set_turns_hidden(&id, std::slice::from_ref(&a), false).unwrap();
 
     assert_eq!(Store::new(&path).open().unwrap(), saved_before);
@@ -544,7 +533,7 @@ fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
     assert_eq!(seeded.removed, None);
     let seeded = seeded.seeded.unwrap();
     let turn_id = runtime.open_chat(&id).unwrap().turns[0].id;
-    assert_eq!(seeded, runtime.turn_view(&id, turn_id).unwrap());
+    assert_eq!(seeded, turn_view(&runtime, &id, turn_id));
     assert_eq!((seeded.index, seeded.message_count()), (0, 2));
     assert_eq!(seeded.active().unwrap().content.as_str(), "Hi.");
     assert_eq!(runtime.update_chat_settings(&id, &character("Nyx")).unwrap(), unchanged);
@@ -698,10 +687,10 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let reply = record_reply(&runtime, &id, "Very well.");
     scratch::saved(&runtime, &id);
     let chat = runtime.open_chat(&id).unwrap();
-    let continued = full_snapshot(&chat, &runtime.config(), RequestType::CompletionContinue, None);
-    runtime.with_chat(&id, |chat| chat.keep_snapshot(reply, continued)).unwrap();
+    let again = full_snapshot(&chat, &runtime.config(), RequestType::CompletionSwipe, None);
+    runtime.with_chat(&id, |chat| chat.keep_snapshot(reply, again)).unwrap();
     let path = scratch::saved(&runtime, &id);
-    assert_eq!(count_records(&path), 2, "a reply recorded again, as a continue records it, leaves its old record");
+    assert_eq!(count_records(&path), 2, "a reply recorded again leaves its old record");
     runtime.run_tasks(Instant::now());
     assert_eq!(count_records(&path), 1, "one pass sweeps the old record");
 }
@@ -961,8 +950,8 @@ fn a_chat_s_status_reuses_a_passed_settings_check_until_they_or_the_auth_file_s_
     let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: connection);
     runtime.update_chat_settings(&id, &patch).unwrap();
     let status = runtime.chat_status(&id).unwrap();
-    let named = (status.character.as_str(), status.model.as_deref(), status.can_continue);
-    assert_eq!(named, ("Assistant", Some("m"), false));
+    let named = (status.character.as_str(), status.model.as_deref());
+    assert_eq!(named, ("Assistant", Some("m")));
     let file = &paths.credentials_file;
     let (text, modified) = (fs::read_to_string(file).unwrap(), fs::metadata(file).unwrap().modified().unwrap());
     let rewrite = |contents: &str, at: std::time::SystemTime| {

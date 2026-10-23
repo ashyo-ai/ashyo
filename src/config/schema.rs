@@ -31,10 +31,6 @@ impl Protocol {
             Protocol::TextCompletions => true,
         }
     }
-
-    pub fn continues_message(self) -> bool {
-        self.serializes_prompt()
-    }
 }
 
 crate::labels!(Protocol);
@@ -749,7 +745,6 @@ pub enum SelectiveLogic {
 pub enum GenerationType {
     Send,
     Swipe,
-    Continue,
     #[strum(serialize = "/sysgen")]
     Sysgen,
 }

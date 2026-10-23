@@ -156,7 +156,7 @@ fn a_drag_copies_unwrapped_on_its_release_and_a_click_copies_nothing() {
     hold(&mut app, (9, first), (14, first));
     press(&mut app, &[KeyCode::Delete]);
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 14, first);
-    let copied = (app.menu().is_some(), app.output.pop());
+    let copied = (app.confirmation().is_some(), app.output.pop());
     assert_eq!(copied, (true, Some(clipboard::copy("quick "))), "a question opened mid-drag still lets it copy");
     press(&mut app, &[KeyCode::Esc]);
     draw(&mut app, 40, 20);
@@ -269,7 +269,7 @@ fn the_status_line_reads_the_chat_model_and_context() {
 fn the_status_line_names_a_range_a_search_and_for_three_seconds_a_copy_or_deletion() {
     let (mut app, _events) = start();
     let status = |app: &mut App| row(&draw(app, 120, 24), 23);
-    app.perform(Action::Copy("x".to_owned()));
+    app.copy_out("x");
     assert_eq!(status(&mut app), "copied", "alone with no chat shown");
     advance(3000);
     assert_eq!(status(&mut app), "", "for three seconds");
@@ -472,7 +472,7 @@ fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
     let reply = add_model_turn(&app, &id, "", "");
     events.send(turn_event!(Start, &id, reply.clone())).unwrap();
     for content in ["Once upon", " a time"] {
-        events.send(delta(&id, reply.id, content)).unwrap();
+        events.send(delta(&id, content)).unwrap();
     }
     app.drain_events();
     assert_hides(&mut app, "Provider is taking");
@@ -512,7 +512,7 @@ fn a_sent_reply_is_patched_in_from_its_events_alone() {
     start.index = 1;
     app.handle_event(turn_event!(Start, &id, start));
     for content in ["Once upon", " a time."] {
-        app.handle_event(delta(&id, reply.id, content));
+        app.handle_event(delta(&id, content));
     }
     assert_shows(&mut app, "#2 Assistant");
     assert_shows(&mut app, "  Once upon a time.");
@@ -540,7 +540,7 @@ fn a_finished_reply_keeps_a_window_scrolled_into_its_card() {
     let mut reply = add_model_turn(&app, &id, "", "");
     app.handle_event(turn_event!(Start, &id, reply.clone()));
     let content = (1..=40).map(|n| format!("Line {n}.")).collect::<Vec<_>>().join("\n\n");
-    app.handle_event(delta(&id, reply.id, &content));
+    app.handle_event(delta(&id, &content));
     draw(&mut app, 80, 24);
     let (session, look, visible) = app.session().expect("a chat is shown");
     session.scroll(-10, &look, visible);
@@ -621,7 +621,7 @@ fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     set_live(&mut app, Generate::Swipe(greetings.id));
     assert_shows(&mut app, "‹ 3/3 ›");
     app.handle_event(turn_event!(Start, &id, preview.clone()));
-    app.handle_event(delta(&id, greetings.id, "Howdy."));
+    app.handle_event(delta(&id, "Howdy."));
     assert_shows(&mut app, "  Howdy.");
     assert_shows(&mut app, "‹ 3/3 ›");
     assert_eq!(transcript(&app), ["Hi."]);
@@ -631,33 +631,13 @@ fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     assert_hides(&mut app, "Howdy.");
     set_live(&mut app, Generate::Swipe(greetings.id));
     app.handle_event(turn_event!(Start, &id, preview.clone()));
-    app.handle_event(delta(&id, greetings.id, "Howdy."));
+    app.handle_event(delta(&id, "Howdy."));
     let mut kept = preview;
     reword(&mut kept, "Howdy.");
     app.handle_event(turn_event!(Stopped, &id, kept));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Howdy."]);
     assert_shows(&mut app, "‹ 3/3 ›");
-}
-
-#[test]
-fn a_continue_appends_its_deltas_to_the_shown_message() {
-    let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
-    add_user_turn(&app, &id, "Go on.");
-    let continued = add_model_turn(&app, &id, "  It was late.  ", "Hmm.");
-    open_chat(&mut app, &id);
-    set_live(&mut app, Generate::Continue(continued.id));
-    let mut start = continued.clone();
-    reword(&mut start, "It was late.");
-    app.handle_event(turn_event!(Start, &id, start));
-    for content in [" The dawn", " lingered."] {
-        app.handle_event(delta(&id, continued.id, content));
-    }
-    assert_eq!(transcript(&app), ["Go on.", "It was late. The dawn lingered."]);
-    let model = shown_chat(&app).turns[1].active().and_then(|message| message.reply.as_deref()).unwrap();
-    assert_eq!(model.timing.content_duration, 0.5);
-    assert_shows(&mut app, "  It was late. The dawn lingered.");
 }
 
 #[test]
@@ -797,8 +777,8 @@ fn shift_selects_a_range_that_every_movement_key_extends() {
     to_transcript(&mut app);
     app.handle_event(turn_event!(Append, &id, add_user_turn(&app, &id, "Hello.")));
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
-    press(&mut app, &[KeyCode::Tab, KeyCode::Delete]);
-    assert!(app.menu().is_none() && shown_chat(&app).marked().is_none(), "empty on entry, no mark for tab or delete");
+    press(&mut app, &[KeyCode::Delete]);
+    assert!(app.confirmation().is_none() && shown_chat(&app).marked().is_none(), "empty on entry, no mark for delete");
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(shown_chat(&app).marked(), Some(0), "until down sets one");
 }
@@ -810,14 +790,13 @@ fn delete_on_a_range_asks_once_for_all_its_messages() {
     draw(&mut app, 80, 24);
     mark(&mut app, 1);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    assert!(offered(&mut app).is_empty(), "a range opens no menu");
     press(&mut app, &[KeyCode::Home]);
     press(&mut app, &[KeyCode::Delete]);
     asks_delete(&mut app, "Delete 2 messages?", None);
     app.refresh();
-    assert!(app.menu().is_some(), "a refresh keeps the question");
+    assert!(app.confirmation().is_some(), "a refresh keeps the question");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.menu().is_none() && transcript(&app).len() == 5, "keep closes it");
+    assert!(app.confirmation().is_none() && transcript(&app).len() == 5, "keep closes it");
     press(&mut app, &[KeyCode::Delete, KeyCode::Tab, KeyCode::Enter]);
     settle(&mut app);
     let (chat, kept) = (shown_chat(&app), ["message 2", "message 3", "message 4"].map(String::from));
@@ -829,7 +808,7 @@ fn delete_on_a_range_asks_once_for_all_its_messages() {
     press(&mut app, &[KeyCode::Delete]);
     set_live(&mut app, Generate::Send(String::new()));
     app.refresh();
-    assert!(app.menu().is_none(), "a reply starting closes the question");
+    assert!(app.confirmation().is_none(), "a reply starting closes the question");
 }
 
 #[test]
@@ -929,97 +908,20 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
 }
 
 #[test]
-fn the_marked_messages_actions_open_in_a_menu_and_run() {
-    let (mut app, _events) = start();
-    chat_of(&mut app, &[User("first"), User("second"), Model("```\ncode\n```", "Hmm.")]);
-    to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Tab]);
-    let menu = popup(&app).expect("tab opens the menu");
-    assert_eq!(
-        (menu.title.as_deref(), menu.detail.as_deref(), highlighted(&app).as_deref()),
-        (None, None, Some("Copy reasoning"))
-    );
-    for (keys, label, why) in [
-        (&[KeyCode::Tab][..], "Copy code", "tab moves the highlight"),
-        (&[KeyCode::Up], "Copy reasoning", "up moves it back"),
-        (&[KeyCode::Down], "Copy code", "and down"),
-        (&[KeyCode::Tab], "Copy reasoning", "wrapping"),
-        (&[KeyCode::Up], "Copy code", "both ways"),
-        (&[KeyCode::Char('j'), KeyCode::Right, KeyCode::BackTab], "Copy code", "every other key does nothing"),
-    ] {
-        press(&mut app, keys);
-        assert_eq!(highlighted(&app).as_deref(), Some(label), "{why}");
-    }
-    draw(&mut app, 80, 30);
-    let (top, composer_y) = (shown_transcript(&app).top, app.layout.composer_top() + 1);
-    app.handle_input(Event::Paste("pasted".to_owned()));
-    click(&mut app, 10, composer_y);
-    assert_eq!(
-        (composer(&app), shown_transcript(&app).top, app.focus),
-        ("", top, Focus::Transcript),
-        "paste and click do nothing"
-    );
-    assert_eq!((draw(&mut app, 80, 30), app.layout.prompt).1, 0, "nothing docks");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.menu().is_none() && app.focus == Focus::Transcript, "esc closes it");
-    connect(&mut app);
-    mark(&mut app, 2);
-    assert_eq!(offered(&mut app).last().map(String::as_str), Some("Continue"), "a connection that continues a message");
-    act(&mut app, "Copy reasoning");
-    let ran = (app.menu().is_none(), app.focus, app.output.pop());
-    assert_eq!(ran, (true, Focus::Transcript, Some(clipboard::copy("Hmm."))), "enter runs it and closes the menu");
-    press(&mut app, &[KeyCode::Tab]);
-    set_live(&mut app, Generate::Send(String::new()));
-    app.refresh();
-    let items = |app: &App| popup(app).map(|popup| popup.items.clone()).unwrap_or_default();
-    assert_eq!(items(&app), ["Copy reasoning", "Copy code"], "while a reply streams, the copy items alone");
-    shown_chat_mut(&mut app).live = None;
-    app.refresh();
-    assert_eq!(items(&app), ["Copy reasoning", "Copy code", "Continue"], "relisted once it ends");
-    app.perform(Action::CreateChat);
-    assert!(app.menu().is_none(), "another chat closes it");
-
-    let (mut app, _events) = start();
-    chat_with_greetings(&mut app);
-    assert_eq!(offered(&mut app), ["Delete swipe"]);
-    assert_shows(&mut app, "‹ 1/2 ›");
-    act(&mut app, "Delete swipe");
-    asks_delete(&mut app, "Delete?", None);
-    backs_to_menu(&mut app, "Delete swipe");
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    settle(&mut app);
-    assert_eq!((transcript(&app), app.flashed()), (vec!["Hello.".to_owned()], None), "a swipe is no message");
-    assert_hides(&mut app, "‹ 1/2 ›");
-    assert!(offered(&mut app).is_empty(), "no Delete swipe with one swipe left");
-}
-
-#[test]
-fn ctrl_c_and_the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
+fn ctrl_c_puts_a_messages_stored_text_on_the_clipboard() {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
     add_user_turn(&app, &id, "Run:\r\n~~~sh\nls\n~~~");
-    let said = "    indented\n\n```rust\nfn main() {\n}\n```\n\n- step\n\n  ```\n\n  echo hi\n  ```\n\n```\n```";
+    let said = "Done.";
     let reply = add_model_turn(&app, &id, said, "Think.");
     open_chat(&mut app, &id);
-    app.ui.render_markdown = false;
-    draw(&mut app, 80, 40);
+    draw(&mut app, 80, 24);
     mark(&mut app, 1);
-    assert_eq!(offered(&mut app), ["Copy reasoning", "Copy code"]);
     ctrl(&mut app, 'c');
-    assert_eq!(app.output.pop(), Some(clipboard::copy(said)));
-    act(&mut app, "Copy reasoning");
-    assert_eq!(app.output.pop(), Some(clipboard::copy("Think.")));
-    act(&mut app, "Copy code");
-    let rows = vec!["rust · fn main() {".to_owned(), "code · echo hi".to_owned(), "code · ".to_owned()];
-    assert_eq!(asked(&app), (Some("Copy code".to_owned()), None, rows), "fenced blocks, though markdown is off");
-    backs_to_menu(&mut app, "Copy code");
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert_eq!((app.output.pop(), app.menu().is_none()), (Some(clipboard::copy("\necho hi\n")), true), "unfenced");
+    assert_eq!(app.output.pop(), Some(clipboard::copy(said)), "the reply without its reasoning");
     mark(&mut app, 0);
     chord(&mut app, KeyCode::Char('C'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
     assert_eq!(app.output.pop(), Some(clipboard::copy("Run:\r\n~~~sh\nls\n~~~")), "as stored, line ends too");
-    act(&mut app, "Copy code");
-    assert_eq!(app.output.pop(), Some(clipboard::copy("ls\n")), "a single block at once");
     press(&mut app, &[KeyCode::Char('h')]);
     assert!(shown_chat(&app).turns[0].hidden);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
@@ -1031,13 +933,11 @@ fn ctrl_c_and_the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
     assert!(app.output.is_empty(), "no copy of a range holding the message being written");
     press(&mut app, &[KeyCode::Esc]);
     mark(&mut app, 1);
-    assert!(offered(&mut app).is_empty(), "no copies of the message being written");
     ctrl(&mut app, 'c');
-    assert!(app.output.is_empty(), "nor ctrl+c");
+    assert!(app.output.is_empty(), "nor of the message being written alone");
     mark(&mut app, 0);
-    assert_eq!(offered(&mut app), ["Copy code"], "every other message keeps them");
     ctrl(&mut app, 'c');
-    assert_eq!(app.output.pop(), Some(clipboard::copy("Run:\r\n~~~sh\nls\n~~~")), "and ctrl+c");
+    assert_eq!(app.output.pop(), Some(clipboard::copy("Run:\r\n~~~sh\nls\n~~~")), "every other message copies");
 }
 
 #[test]
@@ -1047,16 +947,30 @@ fn the_delete_key_asks_to_delete_the_marked_turn_whole() {
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Delete]);
     asks_delete(&mut app, "Delete?", None);
+    draw(&mut app, 80, 30);
+    let (top, composer_y) = (shown_transcript(&app).top, app.layout.composer_top() + 1);
+    app.handle_input(Event::Paste("pasted".to_owned()));
+    click(&mut app, 10, composer_y);
+    assert_eq!(
+        (composer(&app), shown_transcript(&app).top, app.focus),
+        ("", top, Focus::Transcript),
+        "paste and click do nothing"
+    );
     assert_eq!((draw(&mut app, 80, 30), app.layout.prompt).1, 0, "the question docks nothing");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.menu().is_none(), "esc closes it, with no menu to go back to");
+    assert!(app.confirmation().is_none() && app.focus == Focus::Transcript, "esc closes it");
     set_live(&mut app, Generate::Send(String::new()));
     press(&mut app, &[KeyCode::Delete]);
-    assert!(app.menu().is_none(), "nothing while a reply generates");
+    assert!(app.confirmation().is_none(), "nothing while a reply generates");
     shown_chat_mut(&mut app).live = None;
     press(&mut app, &[KeyCode::Delete, KeyCode::Tab, KeyCode::Enter]);
     settle(&mut app);
-    assert!(app.menu().is_none() && transcript(&app).is_empty(), "the turn goes with both its swipes");
+    assert!(app.confirmation().is_none() && transcript(&app).is_empty(), "the turn goes with both its swipes");
+    chat_with_turns(&mut app, 1);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Delete]);
+    app.perform(Action::CreateChat);
+    assert!(app.confirmation().is_none(), "another chat closes it");
 }
 
 #[test]
@@ -1069,7 +983,7 @@ fn minus_and_plus_move_the_marked_message_or_range_one_place() {
     press(&mut app, &[KeyCode::Char('-')]);
     assert!(!awaiting(&app), "nothing above the first");
     press(&mut app, &[KeyCode::Char('+')]);
-    assert_eq!((order(&app), offered(&mut app)), ("0123".to_owned(), Vec::new()), "busy until the answer lands");
+    assert_eq!(order(&app), "0123", "busy until the answer lands");
     press(&mut app, &[KeyCode::Char('+')]);
     settle(&mut app);
     assert_eq!((order(&app), shown_chat(&app).marked()), ("1023".to_owned(), Some(1)), "the mark goes along");
@@ -1150,15 +1064,13 @@ fn e_does_nothing_on_a_range_of_two_or_while_a_reply_generates() {
 #[test]
 fn a_message_popup_opens_at_the_header_inside_the_transcript() {
     let (mut app, _events) = start();
-    chat_of(&mut app, &[Model("```\ncode\n```", "Hmm.")]);
+    chat_of(&mut app, &[Model("Answer.", "")]);
     to_transcript(&mut app);
     mark(&mut app, 0);
-    press(&mut app, &[KeyCode::Tab]);
+    press(&mut app, &[KeyCode::Delete]);
     let buffer = draw(&mut app, 80, 24);
     let header = row_of(&buffer, "#1 ");
     assert_eq!((fg_at(&buffer, 2, header + 1), buffer[(4, header + 2)].bg), (P.border_accent, P.selected_bg));
-    let narrow = draw(&mut app, 24, 12);
-    assert_eq!(cells(&narrow, header + 3, 2, 14), "│   Copy … │", "capped at half the screen width, longer labels cut");
 
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
@@ -1207,7 +1119,7 @@ fn a_message_is_edited_in_the_card() {
     assert_shows(&mut app, "  editing (enter: save, esc: cancel)");
     type_text(&mut app, " edited");
     press(&mut app, &[KeyCode::Tab, KeyCode::Delete]);
-    assert!(app.menu().is_none(), "tab and delete are swallowed");
+    assert!(app.confirmation().is_none(), "tab and delete are swallowed");
     chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     type_text(&mut app, "line");
     assert_shows(&mut app, "  first edited");
@@ -1782,7 +1694,6 @@ fn the_timing_lines_are_drawn_under_the_header() {
     set_live(&mut app, Generate::Swipe(turn));
     app.handle_event(StreamEvent::Delta {
         chat_id: id,
-        turn_id: turn,
         content: "Again.".to_owned(),
         reasoning: String::new(),
         timing: Timing { content_duration: 3.0, reasoning_duration: 0.5, reply_received_time: Some(later) },
@@ -1792,47 +1703,6 @@ fn the_timing_lines_are_drawn_under_the_header() {
     assert_eq!(rows[4..6], ["   Generation time: 3.00s", "   Thinking time: 0.50s"], "a swipe shows its live timing");
     let figured = rows.iter().filter(|row| row.contains("Token rate") || row.ends_with(" · 15t")).count();
     assert_eq!(figured, 0, "and no token figure of the alternate it replaces: {rows:#?}");
-}
-
-#[test]
-fn a_continue_shows_the_reply_s_counts_from_before_it_until_it_finishes() {
-    let (mut app, _events) = start();
-    let figures = Figures {
-        content_tokens: Some(12),
-        completion_tokens: 20,
-        reasoning_tokens: 3,
-        content_duration: 1.5,
-        reasoning_duration: 0.25,
-        received: None,
-    };
-    let id = figured_chat(&mut app, figures);
-    let stamp = |chat: &mut ashyo::chat::Chat| {
-        let turn = Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[0]);
-        turn.alternates[0].content_hash = Some(ashyo::chat::hash("Answer."));
-        turn.id
-    };
-    let started = app.runtime.turn_view(&id, app.runtime.with_chat(&id, stamp).unwrap()).unwrap();
-    (app.ui.show_message_token_count, app.ui.show_message_indices, app.ui.show_message_timestamps) =
-        (true, false, false);
-    app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
-    set_live(&mut app, Generate::Continue(started.id));
-    app.handle_event(turn_event!(Start, &id, started.clone()));
-    app.handle_event(StreamEvent::Delta {
-        chat_id: id.clone(),
-        turn_id: started.id,
-        content: " More.".to_owned(),
-        reasoning: String::new(),
-        timing: Timing { content_duration: 2.0, reasoning_duration: 0.25, reply_received_time: None },
-    });
-    let rows = card_rows(&app);
-    assert_eq!(rows[0].strip_suffix(" · koboldcpp · m · 15t").map(|_| rows[6].as_str()), Some("Token rate: 10.2 t/s"));
-    assert_eq!(rows[7], "Answer. More.", "the counts from before the continue, its time and text as it streams");
-    let mut finished = started;
-    reword(&mut finished, "Answer. More.");
-    app.handle_event(turn_event!(Finished, &id, finished));
-    let rows = card_rows(&app);
-    assert!(rows[0].ends_with(" · koboldcpp · m"), "a stale count hides from the header once it ends");
-    assert_eq!(rows[6..8], ["Token rate: 13.1 t/s", "Answer. More."], "the timing lines keep the generation's own");
 }
 
 #[test]
@@ -2008,7 +1878,7 @@ fn space_does_nothing_on_a_range_and_acts_once_it_narrows_to_one_message() {
     assert_eq!((thoughts_open(&app), failure(&mut app)), (vec![3], None), "a range of two, silently");
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     space(&mut app);
-    assert_eq!(thoughts_open(&app), [2, 3], "a range back on one message is that message, as in the menu");
+    assert_eq!(thoughts_open(&app), [2, 3], "a range back on one message is that message");
 }
 
 #[test]
@@ -2030,7 +1900,7 @@ fn space_skips_the_swipe_being_generated_and_reaches_it_once_finished() {
     mark(&mut app, 1);
     space(&mut app);
     assert_eq!(thoughts_open(&app), [0usize; 0], "the last block while the swipe has no reasoning folds");
-    let mut thought = delta(&id, swiped, "");
+    let mut thought = delta(&id, "");
     if let StreamEvent::Delta { reasoning, .. } = &mut thought {
         *reasoning = "Live thought.".to_owned();
     }
@@ -2048,26 +1918,6 @@ fn space_skips_the_swipe_being_generated_and_reaches_it_once_finished() {
     mark(&mut app, 2);
     space(&mut app);
     assert_eq!(thoughts_open(&app), [1], "finished, Space reaches it");
-}
-
-#[test]
-fn a_fold_holds_through_a_continue_that_space_skips() {
-    let (mut app, _events) = start();
-    let id = thought_chat(&mut app, None);
-    mark(&mut app, 2);
-    space(&mut app);
-    let continued = shown_chat(&app).turns[2].clone();
-    set_live(&mut app, Generate::Continue(continued.id));
-    app.handle_event(turn_event!(Start, &id, continued.clone()));
-    app.handle_event(delta(&id, continued.id, " More."));
-    space(&mut app);
-    assert_eq!(thoughts_open(&app), [0usize; 0], "folded while the continuation streams, Space skipping it");
-    let mut finished = continued;
-    reword(&mut finished, "Answer 3. More.");
-    app.handle_event(turn_event!(Finished, &id, finished));
-    assert_eq!(thoughts_open(&app), [0usize; 0], "and after it finishes");
-    space(&mut app);
-    assert_eq!(thoughts_open(&app), [3], "where Space reaches it");
 }
 
 #[test]
@@ -2236,23 +2086,6 @@ fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
 }
 
 #[test]
-fn a_continued_message_is_searched_as_it_streams_and_as_it_ends() {
-    let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
-    add_user_turn(&app, &id, "first");
-    let reply = add_model_turn(&app, &id, "The tail", "");
-    open_chat(&mut app, &id);
-    let found = |app: &App, query: &str| shown_chat(app).found(query, &app.ui).len();
-    assert_eq!(found(&app, "tail"), 1);
-    set_live(&mut app, Generate::Continue(reply.id));
-    let timing = Timing { content_duration: 1.0, ..Timing::default() };
-    shown_chat_mut(&mut app).append_delta(reply.id, (" holds a needle", ""), timing);
-    assert_eq!(found(&app, "needle"), 1, "as it streams");
-    shown_chat_mut(&mut app).live = None;
-    assert_eq!(found(&app, "needle"), 1, "once it ends with no change to its turn");
-}
-
-#[test]
 fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
@@ -2368,22 +2201,6 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     app.handle_event(StreamEvent::Finished { chat_id: id.clone(), turn: copy.clone() });
     let Session { transcript, .. } = app.parked.iter().find(|session| session.chat.id == id).unwrap();
     assert!(!transcript.matches.is_empty() && transcript.matches.iter().all(|(turn, _, _)| *turn == copy.id));
-}
-
-#[test]
-fn a_continue_that_fails_shows_its_message_as_the_chat_keeps_it() {
-    let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
-    add_user_turn(&app, &id, "first");
-    let reply = add_model_turn(&app, &id, "It was late.  \n", "");
-    open_chat(&mut app, &id);
-    set_live(&mut app, Generate::Continue(reply.id));
-    let mut trimmed = reply.clone();
-    reword(&mut trimmed, "It was late.");
-    app.handle_event(turn_event!(Start, &id, trimmed));
-    app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
-    let shown = shown_chat(&app).turns.iter().find(|turn| turn.id == reply.id).cloned();
-    assert_eq!(shown.unwrap().active().unwrap().content.as_str(), "It was late.  \n");
 }
 
 #[test]
@@ -2828,13 +2645,12 @@ fn assert_each_delta_wraps_as_a_full_wrap(markdown: bool) {
         pieces.extend([format!("\n\n{}", "x".repeat(length)), " &amp".to_owned(), ";".to_owned()]);
     }
     pieces.extend(["\n\n```".to_owned(), "\nshort".to_owned(), format!("\n{}", "c".repeat(measure + 1))]);
-    let id = app.runtime.create_chat(false);
-    let turn = add_model_turn(&app, &id, "It began.", "");
-    open_chat(&mut app, &id);
-    set_live(&mut app, Generate::Continue(turn.id));
-    app.handle_event(turn_event!(Start, &id, turn.clone()));
+    let id = new_chat(&mut app);
+    set_live(&mut app, Generate::Send(String::new()));
+    app.handle_event(turn_event!(Start, &id, add_model_turn(&app, &id, "", "")));
+    app.handle_event(delta(&id, "It began."));
     for piece in &pieces {
-        app.handle_event(delta(&id, turn.id, piece));
+        app.handle_event(delta(&id, piece));
         draw(&mut app, 60, 30);
         let streamed = all_rows(&app);
         draw(&mut app, 61, 30);
@@ -2862,7 +2678,7 @@ fn a_send_that_streamed_reasoning_and_then_failed_expands_the_last_reasoning_kep
     let reply = add_model_turn(&app, &elsewhere, "", "");
     set_live(&mut app, Generate::Send(String::new()));
     app.handle_event(turn_event!(Start, &id, reply.clone()));
-    let mut thought = delta(&id, reply.id, "");
+    let mut thought = delta(&id, "");
     if let StreamEvent::Delta { reasoning, .. } = &mut thought {
         *reasoning = "Live thought.".to_owned();
     }

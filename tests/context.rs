@@ -9,9 +9,9 @@ use ashyo::context::{
     Budget, Category, Collector, ESTIMATOR_MARGIN, Estimate, EvictionRun, EvictionStrategy, Item, Method, Numbers,
     Origin, Overhead, PromptEstimate, ProviderCounts, RejectionKind, Replan, RequestType, Snapshot,
     build_prompt_budget, build_prompt_estimate, build_prompt_overview, collect_context_item_groups,
-    effective_context_size, ensure_chat_context_size, estimate_overhead, estimate_token_weight,
-    fetch_chat_connection_context_size, freeze_context_budget, front_slack, measure_context_row_item_weight,
-    measure_token_weight, share_prompt_total, update_chat_connection_context_size,
+    effective_context_size, ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size,
+    freeze_context_budget, front_slack, measure_context_row_item_weight, measure_token_weight, share_prompt_total,
+    update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Placement, Role};
 use ashyo::provider::koboldcpp;
@@ -409,15 +409,6 @@ fn baseline_config() -> Config {
 }
 
 #[test]
-fn continuing_drops_the_generation_prefix() {
-    let (config, chat) = standard_chat();
-    let (snapshot, drift, nodes) = reconcile(&chat, &config, RequestType::CompletionContinue);
-    assert!(drift <= nodes, "drift {drift} over {nodes} entries");
-    let overhead: Vec<Overhead> = estimate_overhead(&snapshot).iter().map(|&(name, _)| name).collect();
-    assert_eq!(overhead, [Overhead::StoryString, Overhead::FillerMessage]);
-}
-
-#[test]
 fn a_row_item_is_priced_as_its_row_renders_it_and_costs_nothing_without_a_row() {
     let mut config = config(&json!([
         {"section": "system_prompt"},
@@ -788,18 +779,6 @@ fn an_evicted_run_totals_each_message_s_saved_count_or_else_its_server_s_complet
     both.reply_mut().completion_tokens = 20;
     let snapshot = plan(&chat, &config, &NoCounts);
     assert_eq!(snapshot.plan.rejected, [budget_run(12, 5 + 9 + 4, EvictionStrategy::OldestFirst)]);
-}
-
-#[test]
-fn eviction_pins_the_continued_message() {
-    let (config, mut chat) = long_chat(baseline_config(), 6, Some(1030));
-    add_model_turn(&mut chat, "The road runs on beyond the village.");
-    let snapshot = plan_snapshot(&chat, &config, &NoCounts, RequestType::CompletionContinue, None).unwrap();
-    assert_eq!(
-        selected_kinds(&snapshot),
-        [CandidateKind::SystemPrompt, CandidateKind::ChatMessage, CandidateKind::ChatMessage]
-    );
-    assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, LAST_QUESTION, "The road runs on beyond the village."]);
 }
 
 #[test]

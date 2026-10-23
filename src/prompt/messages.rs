@@ -117,7 +117,7 @@ impl Inputs {
 
     pub fn build_chat_completions_messages(&self, selected: &[Candidate]) -> Vec<ChatMessage> {
         let units = self.row_units(selected);
-        let messages = arrange_items(selected, false).into_iter().map(|index| {
+        let messages = arrange_items(selected).into_iter().map(|index| {
             let item = &selected[index];
             let mut content = self.render_speaker_label(item).unwrap_or_default();
             content.push_str(&chat_completions_content(&units, selected, index));

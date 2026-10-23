@@ -299,10 +299,10 @@ fn focus_moves_by_chord_and_by_click() {
     assert_eq!(fg_at(&buffer, 0, top + 1), P.muted, "the prompt off focus");
     assert_eq!((0..top).filter(|&y| buffer[(0, y)].symbol() == "┃").count(), 2, "the selected message's rows marked");
     press(&mut app, &[KeyCode::Delete]);
-    assert_eq!((app.focus, app.menu().is_some()), (Focus::Transcript, true), "delete asks, taking no focus");
+    assert_eq!((app.focus, app.confirmation().is_some()), (Focus::Transcript, true), "delete asks, taking no focus");
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!((app.focus, app.menu().is_some()), (Focus::Transcript, false), "ctrl+down never lands on it");
+    assert_eq!((app.focus, app.confirmation().is_some()), (Focus::Transcript, false), "ctrl+down never lands on it");
     for (x, y, focus, why) in [
         (10, top + 1, Focus::Composer, "the composer"),
         (10, 2, Focus::Transcript, "the transcript"),
@@ -677,7 +677,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     assert_eq!(app.layout.activity, 0, "the activity row is the shown chat's");
     let reply = add_model_turn(&app, &long, "", "");
     app.handle_event(turn_event!(Start, &long, reply.clone()));
-    app.handle_event(delta(&long, reply.id, "Once upon"));
+    app.handle_event(delta(&long, "Once upon"));
     let parked = app.parked.iter().find(|session| session.chat.id == long).unwrap();
     assert_eq!(parked.chat.live.as_ref().unwrap().content, "Once upon", "it goes on");
     command(&mut app, "/quit");

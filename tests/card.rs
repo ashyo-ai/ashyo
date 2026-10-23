@@ -227,8 +227,9 @@ fn a_card_reports_what_its_book_dropped_after_the_character() {
     ]}});
     let imported = Config::default().import_character_card(body.to_string().as_bytes(), false).unwrap();
     let notice = "Imported character Nyx. Dropped vectorized matching on 1 entry, Character's Note matching on 1 \
-                  entry, creator's notes matching on 1 entry and impersonate triggers on 2 entries. Disabled 1 entry \
-                  that fired only on impersonate.";
+                  entry, creator's notes matching on 1 entry, impersonate triggers on 2 entries and continue \
+                  triggers on 1 entry. Disabled 1 entry that fired only on impersonate and 1 entry that fired only \
+                  on impersonate and continue.";
     assert_eq!(imported.notice.as_deref(), Some(notice));
 }
 

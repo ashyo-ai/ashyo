@@ -5,13 +5,11 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::chat::{self, Branched, Chat, Role, Text, Timestamp, TreeViewKind, Turn};
-use crate::config::{Config, Protocol};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatView {
     pub name: String,
     pub temporary: bool,
-    pub can_continue: bool,
     pub turns: VecDeque<TurnView>,
     pub above: usize,
     pub loading: Option<Loading>,
@@ -121,13 +119,12 @@ fn loading(chat: &Chat) -> Option<Loading> {
 }
 
 impl ChatView {
-    pub(crate) fn new(chat: &Chat, config: &Config, temporary: bool) -> ChatView {
+    pub(crate) fn new(chat: &Chat, temporary: bool) -> ChatView {
         let above = chat.above();
         let path = chat.path().into_iter().enumerate();
         ChatView {
             name: chat.name.clone().unwrap_or_else(|| chat::default_name(chat.time_created, &chat.id)),
             temporary,
-            can_continue: chat.state.protocol(config).is_some_and(Protocol::continues_message),
             turns: path.map(|(index, turn)| TurnView::new(turn, above + index)).collect(),
             above,
             loading: loading(chat),

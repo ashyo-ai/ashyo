@@ -6,11 +6,10 @@ use ashyo::runtime::Direction;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use uuid::Uuid;
 
-use super::app::{Action, App, Asked, End, Focus, MessageMenu, Selection};
-use super::chat::{Blocks, Chat, Content, Key, Look, Match, MessageAction, Page, Row, Rows};
+use super::app::{Action, App, Confirmation, End, Focus, Selection};
+use super::chat::{Blocks, Chat, Content, Key, Look, Match, Page, Row, Rows};
 use super::editor::copying;
 use super::format::{self, width};
-use super::markdown::Code;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::follow_row;
 use super::search::Search;
@@ -139,10 +138,6 @@ fn lit(content: &Content, said: &str, found: &[Range<usize>], here: bool) -> Vec
 fn turn_above(blocks: &Blocks, block: usize) -> Option<usize> {
     let list = blocks.list();
     (0..=block).rev().find(|&at| matches!(list[at].key, Key::Turn(_)))
-}
-
-fn action_labels(chat: &Chat, turns: &[Uuid]) -> Vec<String> {
-    chat.actions(turns).iter().map(|action| action.label().to_owned()).collect()
 }
 
 fn marked_end(rows: &Rows) -> usize {
@@ -453,7 +448,7 @@ impl App {
             session.lay_out(&look, visible);
         }
         let Session { chat, transcript: view, .. } = session;
-        view.found = chat.stamp(look.ui);
+        view.found = Some(chat.stamp(look.ui));
         view.matches = if query.is_empty() { Vec::new() } else { chat.found(query, look.ui) };
     }
 
@@ -634,7 +629,6 @@ impl App {
             KeyCode::Char('c') => return self.goto_context_marker(),
             KeyCode::Left if !live => chat.swipe(Direction::Left),
             KeyCode::Right if !live => chat.swipe(Direction::Right),
-            KeyCode::Tab | KeyCode::BackTab => return self.open_actions(),
             KeyCode::Char(' ') => return self.toggle_reasoning(),
             KeyCode::Char('e') if !live => return self.edit_marked(),
             KeyCode::Char('i') => chat.itemize_selected(),
@@ -678,7 +672,7 @@ impl App {
         let Some(view) = self.transcript().filter(|view| !view.query.is_empty()) else {
             return;
         };
-        let stamp = self.chat().and_then(|chat| chat.stamp(&self.ui));
+        let stamp = self.chat().map(|chat| chat.stamp(&self.ui));
         if stamp.is_none() || stamp != view.found {
             let query = view.query.clone();
             self.find(&query);
@@ -694,38 +688,16 @@ impl App {
         session.place_match(&look, visible);
     }
 
-    pub fn relist_menu(&mut self) {
-        let Some(Session { chat, menu, .. }) = &mut self.shown else {
-            return;
-        };
-        let Some(turns) = menu.as_ref().map(|menu| &menu.turns) else {
-            return;
-        };
-        let labels = action_labels(chat, turns);
-        let asked = menu.as_ref().is_some_and(|menu| menu.pending.is_some()) && chat.actionable(turns);
-        match menu {
-            _ if labels.is_empty() && !asked => *menu = None,
-            Some(menu) if menu.pending.is_none() => {
-                menu.popup.cursor = menu.popup.cursor.min(labels.len() - 1);
-                menu.popup.items = labels;
-            }
-            _ => {}
+    pub fn recheck_confirmation(&mut self) {
+        if let Some(Session { chat, confirmation, .. }) = &mut self.shown
+            && confirmation.as_ref().is_some_and(|asked| !chat.actionable(&asked.turns))
+        {
+            *confirmation = None;
         }
     }
 
     fn selected(&self) -> Vec<Uuid> {
         self.chat().map_or_else(Vec::new, Chat::selected)
-    }
-
-    fn open_actions(&mut self) {
-        let turns = self.selected();
-        let Some(Session { chat, menu, .. }) = &mut self.shown else {
-            return;
-        };
-        let labels = action_labels(chat, &turns);
-        if !labels.is_empty() {
-            *menu = Some(MessageMenu { turns, popup: Popup::menu(labels), pending: None });
-        }
     }
 
     fn toggle_reasoning(&mut self) {
@@ -744,7 +716,7 @@ impl App {
 
     fn delete_marked(&mut self) {
         let turns = self.selected();
-        let Some(Session { menu, .. }) = &mut self.shown else {
+        let Some(Session { confirmation, .. }) = &mut self.shown else {
             return;
         };
         let popup = match turns.len() {
@@ -752,85 +724,25 @@ impl App {
             1 => Popup::confirm("Delete?", None),
             count => Popup::confirm(format!("Delete {}?", format::count(count, "message")), None),
         };
-        let asked = Asked::Confirm(Action::DeleteTurns(turns.clone()));
-        *menu = Some(MessageMenu { turns, popup, pending: Some((asked, None)) });
+        *confirmation = Some(Confirmation { turns, popup });
     }
 
-    fn confirm(&mut self, turns: Vec<Uuid>, back: Option<usize>) {
-        let Some(Session { chat, menu, .. }) = &mut self.shown else {
+    pub fn confirmation_key(&mut self, key: KeyEvent) {
+        let Some(Session { confirmation: open, .. }) = &mut self.shown else {
             return;
         };
-        if let Some(confirmed) = chat.confirmed(&turns) {
-            let popup = Popup::confirm("Delete?", None);
-            *menu = Some(MessageMenu { turns, popup, pending: Some((Asked::Confirm(confirmed), back)) });
-        }
-    }
-
-    fn copy_code(&mut self, turns: Vec<Uuid>, back: usize) {
-        let Some(Session { chat, menu, .. }) = &mut self.shown else {
+        let Some(asked) = open else {
             return;
         };
-        let mut codes = chat.code(&turns);
-        if codes.len() < 2 {
-            *menu = None;
-            if let Some(code) = codes.pop() {
-                self.perform(Action::Copy(code.text));
-            }
-            return;
-        }
-        let popup = Popup::choice("Copy code", None, codes.iter().map(Code::row).collect());
-        let texts = codes.into_iter().map(|code| code.text).collect();
-        *menu = Some(MessageMenu { turns, popup, pending: Some((Asked::Code(texts), Some(back))) });
-    }
-
-    pub fn menu_key(&mut self, key: KeyEvent) {
-        let Some(Session { chat, menu: open, .. }) = &mut self.shown else {
-            return;
-        };
-        let Some(menu) = open else {
-            return;
-        };
-        match (menu.popup.handle_key(key), menu.pending.take()) {
-            (Outcome::None | Outcome::Gave(_), pending) => menu.pending = pending,
-            (Outcome::Back, Some((_, Some(back)))) => {
-                let turns = menu.turns.clone();
-                let labels = action_labels(chat, &turns);
-                let cursor = back.min(labels.len().saturating_sub(1));
-                let popup = Popup { cursor, ..Popup::menu(labels) };
-                *open = (!popup.items.is_empty()).then_some(MessageMenu { turns, popup, pending: None });
-            }
-            (Outcome::Chose(popup::DELETE), Some((Asked::Confirm(action), _))) => {
-                *open = None;
-                self.perform(action);
-            }
-            (Outcome::Chose(index), Some((Asked::Code(mut texts), _))) if index < texts.len() => {
-                *open = None;
-                self.perform(Action::Copy(texts.swap_remove(index)));
-            }
-            (Outcome::Back, _) | (Outcome::Chose(_), Some(_)) => *open = None,
-            (Outcome::Chose(index), None) => {
-                let turns = menu.turns.clone();
-                match chat.actions(&turns).get(index) {
-                    Some(&action) => self.run_action(turns, action, index),
-                    None => *open = None,
+        match asked.popup.handle_key(key) {
+            Outcome::None | Outcome::Gave(_) => {}
+            Outcome::Chose(popup::DELETE) => {
+                if let Some(asked) = open.take() {
+                    self.perform(Action::DeleteTurns(asked.turns));
                 }
             }
+            Outcome::Back | Outcome::Chose(_) => *open = None,
         }
-    }
-
-    fn run_action(&mut self, turns: Vec<Uuid>, action: MessageAction, index: usize) {
-        if action == MessageAction::DeleteSwipe {
-            return self.confirm(turns, Some(index));
-        }
-        if action == MessageAction::CopyCode {
-            return self.copy_code(turns, index);
-        }
-        let Some(Session { chat, menu, .. }) = &mut self.shown else {
-            return;
-        };
-        let command = chat.act(&turns, action);
-        *menu = None;
-        self.run(command);
     }
 
     pub fn edit_key(&mut self, key: &KeyEvent) -> bool {

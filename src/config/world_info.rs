@@ -69,9 +69,11 @@ const CARD_EXTENSIONS: [(&str, &str); 28] = [
     ("matchCreatorNotes", "match_creator_notes"),
 ];
 
-const GENERATION_TYPES: [&str; 4] = ["send", "swipe", "continue", "sysgen"];
+const GENERATION_TYPES: [&str; 3] = ["send", "swipe", "sysgen"];
 
 const IMPERSONATE: &str = "impersonate";
+
+const CONTINUE: &str = "continue";
 
 const UNNAMED: &str = "Lore book";
 
@@ -87,7 +89,10 @@ pub(super) struct Dropped {
     character_note: usize,
     creator_notes: usize,
     impersonate: usize,
+    continuing: usize,
     impersonate_only: usize,
+    continue_only: usize,
+    both_only: usize,
     tags_only: usize,
 }
 
@@ -108,11 +113,17 @@ impl Dropped {
                 (self.character_note, "Character's Note matching"),
                 (self.creator_notes, "creator's notes matching"),
                 (self.impersonate, "impersonate triggers"),
+                (self.continuing, "continue triggers"),
             ],
             |entries, what| format!("{what} on {entries}"),
         );
         let disabled = counted(
-            &[(self.impersonate_only, "on impersonate"), (self.tags_only, "for tagged characters")],
+            &[
+                (self.impersonate_only, "on impersonate"),
+                (self.continue_only, "on continue"),
+                (self.both_only, "on impersonate and continue"),
+                (self.tags_only, "for tagged characters"),
+            ],
             |entries, only| format!("{entries} that fired only {only}"),
         );
         [("Dropped", dropped), ("Disabled", disabled)]
@@ -156,7 +167,6 @@ fn generation_type(trigger: &str) -> Option<&'static str> {
     match trigger {
         "normal" => Some("send"),
         "swipe" | "regenerate" => Some("swipe"),
-        "continue" => Some("continue"),
         "quiet" => Some("sysgen"),
         _ => None,
     }
@@ -204,16 +214,22 @@ fn lore_entry(entry: &Map<String, Value>, priority: Option<i64>, dropped: &mut D
     let listed = entry.get("triggers").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     let kinds: Vec<&str> = listed.iter().filter_map(Value::as_str).filter_map(generation_type).collect();
     let triggers: Vec<&str> = GENERATION_TYPES.into_iter().filter(|kind| kinds.contains(kind)).collect();
-    let impersonates = listed.iter().any(|trigger| trigger.as_str() == Some(IMPERSONATE));
+    let lists = |kind: &str| listed.iter().any(|trigger| trigger.as_str() == Some(kind));
+    let (impersonates, continues) = (lists(IMPERSONATE), lists(CONTINUE));
     dropped.vectorized += usize::from(flag(entry, "vectorized", false));
     dropped.tag_filters += usize::from(tagged);
     dropped.character_note += usize::from(flag(entry, "matchCharacterDepthPrompt", false));
     dropped.creator_notes += usize::from(flag(entry, "matchCreatorNotes", false));
     dropped.impersonate += usize::from(impersonates);
+    dropped.continuing += usize::from(continues);
     let mut enabled = !flag(entry, "disable", false);
-    if enabled && impersonates && triggers.is_empty() {
+    if enabled && (impersonates || continues) && triggers.is_empty() {
         enabled = false;
-        dropped.impersonate_only += 1;
+        match (impersonates, continues) {
+            (true, false) => dropped.impersonate_only += 1,
+            (false, true) => dropped.continue_only += 1,
+            _ => dropped.both_only += 1,
+        }
     } else if enabled && tagged && !exclude && names.is_empty() {
         enabled = false;
         dropped.tags_only += 1;

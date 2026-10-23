@@ -89,13 +89,9 @@ impl Message {
         self.reply.as_ref().map_or(0.0, |model| model.timing.content_duration + model.timing.reasoning_duration)
     }
 
-    pub fn mark_modified(&mut self, now: Timestamp) {
-        self.time_modified = Some(now);
-    }
-
     pub fn edit(&mut self, content: String, now: Timestamp) {
         self.content = Arc::new(Text::new(content));
-        self.mark_modified(now);
+        self.time_modified = Some(now);
     }
 }
 
@@ -166,12 +162,6 @@ impl Turn {
 
     pub fn mark_modified(&mut self, now: Timestamp) {
         self.time_modified = Some(now);
-    }
-
-    pub fn delete_item(&mut self, index: usize, now: Timestamp) -> Message {
-        let message = container::delete(&mut self.alternates, &mut self.active_message, index);
-        self.mark_modified(now);
-        message
     }
 
     pub fn append_item(&mut self, message: Message, now: Timestamp) {

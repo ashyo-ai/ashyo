@@ -46,10 +46,9 @@ fn set_examples(chat: &mut Chat, config: &Config, blocks: &[&str]) {
     chat.set_setting(config, Kind::Character, "example_messages", &json!(blocks)).unwrap();
 }
 
-fn render(chat: &Chat, config: &Config, continuing: bool) -> String {
+fn render(chat: &Chat, config: &Config) -> String {
     let snapshot = full_snapshot(chat, config, RequestType::Completion, None);
-    let request_type = if continuing { RequestType::CompletionContinue } else { RequestType::Completion };
-    snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates, request_type).unwrap()
+    snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates, RequestType::Completion).unwrap()
 }
 
 const TEMPLATES: &[(&str, &str)] = &[
@@ -73,28 +72,27 @@ const TEMPLATES: &[(&str, &str)] = &[
 #[test]
 fn every_template_renders_the_baseline_chat_and_each_other_chat_under_the_templates_it_branches_as_its_golden() {
     type Setup = fn(&mut Chat, &mut Config);
-    type Case<'a> = (&'a str, &'a [&'a str], Option<&'a str>, bool, Setup);
+    type Case<'a> = (&'a str, &'a [&'a str], Option<&'a str>, Setup);
     let standard: Setup = |chat, _| populate_standard_transcript(chat);
     let every: Vec<&str> = TEMPLATES.iter().map(|&(stem, _)| stem).collect();
-    let cases: [Case; 7] = [
-        ("baseline", &every, Some(SYSTEM_PROMPT), false, standard),
-        ("continue", &["alpaca", "chatml"], Some(SYSTEM_PROMPT), true, standard),
-        ("empty-chat", &["mistral-v2-v3", "raw-role-labels"], Some(SYSTEM_PROMPT), false, |_, _| {}),
-        ("empty-system", &["alpaca", "chatml"], None, false, standard),
-        ("greeting-first", &["mistral-v2-v3", "raw-role-labels"], Some(SYSTEM_PROMPT), false, |chat, _| {
+    let cases: [Case; 6] = [
+        ("baseline", &every, Some(SYSTEM_PROMPT), standard),
+        ("empty-chat", &["mistral-v2-v3", "raw-role-labels"], Some(SYSTEM_PROMPT), |_, _| {}),
+        ("empty-system", &["alpaca", "chatml"], None, standard),
+        ("greeting-first", &["mistral-v2-v3", "raw-role-labels"], Some(SYSTEM_PROMPT), |chat, _| {
             populate_greeting_first_transcript(chat);
         }),
-        ("names-always", &["alpaca", "llama-2-chat", "mistral-v2-v3"], Some(SYSTEM_PROMPT), false, |chat, config| {
+        ("names-always", &["alpaca", "llama-2-chat", "mistral-v2-v3"], Some(SYSTEM_PROMPT), |chat, config| {
             set_instruct_value(chat, config, "include_names", json!("always"));
             populate_standard_transcript(chat);
         }),
-        ("past-participants", &["raw-role-labels"], Some(SYSTEM_PROMPT), false, |chat, config| {
+        ("past-participants", &["raw-role-labels"], Some(SYSTEM_PROMPT), |chat, config| {
             set_instruct_value(chat, config, "include_names", json!("past_participants"));
             populate_past_participant_transcript(chat);
         }),
     ];
     let mut mismatches = Vec::new();
-    for (case, stems, system_prompt, continuing, setup) in cases {
+    for (case, stems, system_prompt, setup) in cases {
         for &stem in stems {
             let name = TEMPLATES.iter().find(|&&(known, _)| known == stem).unwrap().1;
             let mut config = config();
@@ -102,7 +100,7 @@ fn every_template_renders_the_baseline_chat_and_each_other_chat_under_the_templa
             select_instruct_template(&mut chat, &mut config, name);
             setup(&mut chat, &mut config);
             let golden_name = format!("instruct/{stem}.{case}");
-            if render(&chat, &config, continuing) != golden(&golden_name) {
+            if render(&chat, &config) != golden(&golden_name) {
                 mismatches.push(golden_name);
             }
         }
@@ -117,7 +115,7 @@ fn a_system_message_takes_the_system_sequences_without_a_name() {
     set_instruct_value(&chat, &mut config, "include_names", json!("always"));
     add_user_turn(&mut chat, "Hello.");
     add_system_turn(&mut chat, "The storm passes.");
-    let prompt = render(&chat, &config, false);
+    let prompt = render(&chat, &config);
     assert!(prompt.contains("User:\nUser: Hello.\n\nSystem:\nThe storm passes.\n\n"), "{prompt}");
 }
 
@@ -147,7 +145,7 @@ fn the_history_is_built_from_the_path_after_a_switch() {
     let mut config = config();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     populate_standard_transcript(&mut chat);
-    let story = render(&chat, &config, false);
+    let story = render(&chat, &config);
     let (first_reply, tail) = (chat.path()[1].id, chat.path()[3].id);
     chat.switch_leaf(Some(first_reply)).unwrap();
     add_user_turn(&mut chat, "Tell me about the moon instead.");
@@ -156,12 +154,12 @@ fn the_history_is_built_from_the_path_after_a_switch() {
     add_user_turn(&mut branch, "Hello there. How are you today?");
     add_model_turn(&mut branch, "I'm doing well, thank you! How can I help?  \n");
     add_user_turn(&mut branch, "Tell me about the moon instead.");
-    let rendered = render(&chat, &config, false);
-    assert_eq!(rendered, render(&branch, &config, false));
+    let rendered = render(&chat, &config);
+    assert_eq!(rendered, render(&branch, &config));
     assert!(!rendered.contains("café"), "{rendered}");
 
     chat.switch_leaf(Some(tail)).unwrap();
-    assert_eq!(render(&chat, &config, false), story, "the old branch is kept");
+    assert_eq!(render(&chat, &config), story, "the old branch is kept");
 }
 
 fn render_placed(chat: &Chat, config: &Config, placed: &[Candidate], request_type: RequestType) -> String {
@@ -199,7 +197,7 @@ fn inserted_items_land_by_depth_from_the_newest_message_and_join_by_role() {
 }
 
 #[test]
-fn the_continued_message_and_the_sysgen_prompt_stay_below_inserted_items() {
+fn the_sysgen_prompt_stays_below_inserted_items() {
     let mut config = config();
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
     add_user_turn(&mut chat, "Hello.");
@@ -211,11 +209,6 @@ fn the_continued_message_and_the_sysgen_prompt_stay_below_inserted_items() {
     let rendered = render_placed(&chat, &config, &items, RequestType::Sysgen);
     let expected = "System:\nAbove one.\n\nUser:\nHello.\n\nSystem:\nNewest.\n\nSystem:\nLast.\n\n\
                     System:\nSet the scene.\n\nAssistant:\n";
-    assert_eq!(rendered, expected);
-    add_model_turn(&mut chat, "The road runs on");
-    let rendered = render_placed(&chat, &config, &items, RequestType::CompletionContinue);
-    let expected = "User:\nHello.\n\nSystem:\nAbove one.\n\nSystem:\nNewest.\n\nSystem:\nLast.\n\n\
-                    Assistant:\nThe road runs on";
     assert_eq!(rendered, expected);
 }
 
@@ -257,7 +250,7 @@ fn rows_render_in_row_order_with_prefixes_and_expanded_tokens() {
     }
     add_user_turn(&mut chat, "Hello.");
     set_examples(&mut chat, &config, &["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]);
-    assert_eq!(render(&chat, &config, false), golden("instruct/rows.injection-order-and-newlines"));
+    assert_eq!(render(&chat, &config), golden("instruct/rows.injection-order-and-newlines"));
 }
 
 #[test]
@@ -271,7 +264,7 @@ fn disabled_and_empty_rows_render_nothing() {
     ]);
     let mut chat = rows_chat(&mut config, &rows);
     add_user_turn(&mut chat, "Hello.");
-    assert_eq!(render(&chat, &config, false), golden("instruct/rows.disabled-and-empty-rows-emit-nothing"));
+    assert_eq!(render(&chat, &config), golden("instruct/rows.disabled-and-empty-rows-emit-nothing"));
 }
 
 #[test]
@@ -291,7 +284,7 @@ fn separators_precede_each_example_block_and_the_chat() {
     let expected = "The assistant gives helpful, detailed, and polite answers to the human's \
                     questions.***\nUser:\nOne?\n\nAssistant:\nTwo.\n\n***\nSystem:\nNarration.\
                     \n\n---\nUser:\nHello.\n\nAssistant:\n";
-    assert_eq!(render(&chat, &config, false), expected);
+    assert_eq!(render(&chat, &config), expected);
 }
 
 fn instruct_template(config: &Config, name: &str) -> InstructTemplate {
@@ -345,7 +338,7 @@ fn a_participant_s_display_name_speaks_for_it_wherever_its_name_did() {
     assert_eq!((inputs.persona.as_str(), inputs.character.as_str()), ("Ada", "Nyx"));
     assert_eq!(chat.text_completions_stop_sequences(&config).unwrap(), ["User:", "Assistant:", "System:", "\nAda:"]);
     let expected = "About Ada: Calm.Assistant:\nNyx waves at Ada.\n\nUser:\nHi.\n\nUser:\nBea: Hello.\n\nAssistant:\n";
-    assert_eq!(render(&chat, &config, false), expected, "the same display name is one speaker for past participants");
+    assert_eq!(render(&chat, &config), expected, "the same display name is one speaker for past participants");
 }
 
 #[test]
@@ -577,10 +570,8 @@ fn a_reply_s_reasoning_reaches_neither_protocol_s_prompt() {
     set_instruct_value(&text, &mut config, "reasoning_prefix", json!("<think>"));
     set_instruct_value(&text, &mut config, "reasoning_suffix", json!("</think>"));
     converse(&mut text);
-    for continuing in [false, true] {
-        let prompt = render(&text, &config, continuing);
-        assert!(prompt.contains("Welcome, traveler.") && !prompt.contains("Greet them"), "{prompt}");
-    }
+    let prompt = render(&text, &config);
+    assert!(prompt.contains("Welcome, traveler.") && !prompt.contains("Greet them"), "{prompt}");
     let mut messages = chat(&mut config, openrouter::KEY, None);
     converse(&mut messages);
     let sent = build_messages(&messages, &config);

@@ -51,17 +51,12 @@ impl Runtime {
     pub fn chat_view(&self, id: &str) -> Result<ChatView> {
         let mut shared = self.lock();
         let temporary = shared.is_temporary(id);
-        let config = shared.config.clone();
         let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
-        Ok(ChatView::new(chat, &config, temporary))
+        Ok(ChatView::new(chat, temporary))
     }
 
     pub fn load_view(&self, chat_id: &str, top: Option<Uuid>) -> Option<LoadView> {
         self.lock().open_chat(chat_id).map(|chat| LoadView::new(chat, top))
-    }
-
-    pub fn turn_view(&self, chat_id: &str, turn_id: Uuid) -> Result<TurnView> {
-        Ok(self.with_chat(chat_id, |chat| view_turn(chat, turn_id))??)
     }
 
     pub fn tree_view(&self, id: &str) -> Result<TreeView> {

@@ -495,7 +495,7 @@ fn an_entry_s_matching_rows_pick_check_and_list_its_options() {
     choose(&mut app, "Aria");
     open_row(&mut app, "Exclude listed characters");
     select_row(&mut app, "Generation types", 0);
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
     let matching = LoreEntry {
         keys: vec!["mill".to_owned()],
         selective: true,

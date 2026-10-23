@@ -173,7 +173,7 @@ fn a_streamed_reply_keeps_its_committed_blocks_as_the_pending_one_grows() {
         (all_rows(app).iter().skip(1)).map(|row| super::format::spans_text(&row.line.spans)).collect()
     };
     let send = |app: &mut App, text: &str| {
-        events.send(delta(&chat_id, Uuid::nil(), text)).unwrap();
+        events.send(delta(&chat_id, text)).unwrap();
         app.drain_events();
     };
     send(&mut app, "# Head\n\nFirst paragraph.\n\n```rust\nfn main");
@@ -454,7 +454,7 @@ fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
     let chat_id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
     for text in ["Ünï **cödé** one\r", "\ntwo é\r", "\r", "\nthree"] {
-        events.send(delta(&chat_id, Uuid::nil(), text)).unwrap();
+        events.send(delta(&chat_id, text)).unwrap();
         app.drain_events();
         all_rows(&app);
     }

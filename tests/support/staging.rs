@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,7 @@ use ashyo::context::{LoreRolls, Snapshot};
 use ashyo::provider::{codex, koboldcpp, llamacpp, openai_compatible, openrouter};
 use ashyo::runtime::{Runtime, StreamEvent};
 use ashyo::settings_patch;
+use ashyo::view::TurnView;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -182,6 +184,14 @@ pub fn add_user_turn(runtime: &Runtime, id: &str, content: &str) -> Uuid {
 
 pub fn add_model_turn(runtime: &Runtime, id: &str, content: &str) -> Uuid {
     runtime.with_chat(id, |chat| transcript::add_model_turn(chat, content)).unwrap()
+}
+
+pub fn turn_view(runtime: &Runtime, id: &str, turn: Uuid) -> TurnView {
+    let view = |chat: &mut Chat| {
+        let index = u32::try_from(chat.turn_position(turn).unwrap()).unwrap();
+        TurnView { turn: Arc::clone(chat.find_turn(turn).unwrap()), index, was: None }
+    };
+    runtime.with_chat(id, view).unwrap()
 }
 
 pub fn populate(runtime: &Runtime, id: &str, populate: impl FnOnce(&mut Chat)) {

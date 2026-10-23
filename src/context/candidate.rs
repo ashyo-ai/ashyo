@@ -471,7 +471,6 @@ fn fill_row_prefixes(inputs: &mut Inputs, candidates: &[Candidate], filling: &mu
 pub struct Transcript<'a> {
     entries: Vec<(&'a Turn, &'a Message)>,
     rules: Option<(&'a Rules, &'a Macros)>,
-    continued: bool,
     rewritten: RefCell<HashMap<usize, Option<String>>>,
 }
 
@@ -481,12 +480,12 @@ impl<'a> Transcript<'a> {
             .filter(|turn| !turn.hidden && skipped_turn != Some(turn.id))
             .filter_map(|turn| Some((turn, turn.active()?)))
             .collect();
-        Transcript { entries, rules: None, continued: false, rewritten: RefCell::default() }
+        Transcript { entries, rules: None, rewritten: RefCell::default() }
     }
 
     #[must_use]
-    pub fn with_rules(self, rules: &'a Rules, macros: &'a Macros, continued: bool) -> Transcript<'a> {
-        Transcript { rules: (!rules.is_empty()).then_some((rules, macros)), continued, ..self }
+    pub fn with_rules(self, rules: &'a Rules, macros: &'a Macros) -> Transcript<'a> {
+        Transcript { rules: (!rules.is_empty()).then_some((rules, macros)), ..self }
     }
 
     pub(crate) fn rules(&self) -> Option<(&'a Rules, &'a Macros)> {
@@ -501,8 +500,7 @@ impl<'a> Transcript<'a> {
         if let Some(kept) = self.rewritten.borrow().get(&index) {
             return kept.clone().map_or(Cow::Borrowed(message.content.as_str()), Cow::Owned);
         }
-        let after = i64::try_from(self.entries.len() - 1 - index).unwrap_or(i64::MAX);
-        let depth = after - i64::from(self.continued);
+        let depth = i64::try_from(self.entries.len() - 1 - index).unwrap_or(i64::MAX);
         let content = rules.apply(message.content.as_str(), (target, Stage::Sent), Some(depth), macros);
         let kept = match &content {
             Cow::Owned(text) => Some(text.clone()),

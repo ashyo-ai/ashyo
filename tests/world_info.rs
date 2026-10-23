@@ -30,7 +30,7 @@ fn a_world_info_file_imports_as_a_lore_book_named_after_its_file() {
         "matchCharacterDescription": true, "matchCharacterPersonality": true, "matchScenario": true,
         "vectorized": false, "matchCharacterDepthPrompt": false, "matchCreatorNotes": false, "displayIndex": 0,
         "characterFilter": {"isExclude": true, "names": ["Mara"], "tags": []},
-        "triggers": ["normal", "continue", "quiet"], "extensions": {"weight": 1}
+        "triggers": ["normal", "regenerate", "quiet"], "extensions": {"weight": 1}
     });
     let file = json!({"entries": {"12": harbor}, "originalData": {"name": "Card"}});
     let mut config = Config::default();
@@ -46,7 +46,7 @@ fn a_world_info_file_imports_as_a_lore_book_named_after_its_file() {
         "outlet_name": "sea", "scan_depth": 3, "case_sensitive": true, "match_whole_words": false,
         "match_character_description": true, "match_character_personality": true, "match_scenario": true,
         "match_persona_description": true, "character_filter": {"names": ["Mara"], "exclude": true},
-        "triggers": ["send", "continue", "sysgen"], "automation_id": "fog", "content": "Fog rolls in.\nAlways."
+        "triggers": ["send", "swipe", "sysgen"], "automation_id": "fog", "content": "Fog rolls in.\nAlways."
     });
     let entries: Vec<Value> = config.lore_book("Eldoria").unwrap().entries.iter().map(changed).collect();
     assert_eq!(entries, [harbor], "its order is its priority too");
@@ -123,21 +123,22 @@ fn the_notice_counts_what_was_dropped_and_names_each_unknown_key_once() {
         "1": {"vectorized": true, "characterFilter": {"isExclude": false, "names": [], "tags": ["t1"], "mode": 1},
               "colour": 2, "weight": 3},
         "2": {"vectorized": true, "characterFilter": {"names": ["Mara"], "tags": ["t1"]},
-              "triggers": ["impersonate", "swipe", "regenerate"]},
-        "3": {"characterFilter": {"isExclude": true, "tags": ["t2"]}, "triggers": ["impersonate"], "disable": true}
+              "triggers": ["impersonate", "continue", "swipe", "regenerate"]},
+        "3": {"characterFilter": {"isExclude": true, "tags": ["t2"]}, "triggers": ["impersonate"], "disable": true},
+        "4": {"triggers": ["continue"]}
     }, "originalData": {}});
     let (entries, notice) = read(&file);
     let expected = "Imported lore book Book. Dropped vectorized matching on 3 entries, tag filters on 3 entries, \
-                    Character's Note matching on 1 entry, creator's notes matching on 1 entry and impersonate \
-                    triggers on 3 entries. Disabled 1 entry that fired only on impersonate and 1 entry that fired \
-                    only for tagged characters. Ignored unknown keys \"name\", \"colour\", \"characterFilter.mode\" \
-                    and \"weight\".";
+                    Character's Note matching on 1 entry, creator's notes matching on 1 entry, impersonate \
+                    triggers on 3 entries and continue triggers on 2 entries. Disabled 1 entry that fired only on \
+                    impersonate, 1 entry that fired only on continue and 1 entry that fired only for tagged \
+                    characters. Ignored unknown keys \"name\", \"colour\", \"characterFilter.mode\" and \"weight\".";
     assert_eq!(notice.as_deref(), Some(expected));
     let kept: Vec<_> = entries.iter().map(|entry| (entry.enabled, entry.triggers.clone())).collect();
     let rule = "an entry left firing on no kind or for every character by the drop is disabled, unless it already was";
     assert_eq!(
         kept,
-        [(false, vec![]), (false, vec![]), (true, vec![GenerationType::Swipe]), (false, vec![])],
+        [(false, vec![]), (false, vec![]), (true, vec![GenerationType::Swipe]), (false, vec![]), (false, vec![])],
         "{rule}"
     );
     let (entries, notice) = read(&json!({"entries": {}, "extra": 1}));

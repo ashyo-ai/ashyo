@@ -4,7 +4,7 @@ use std::time::Instant;
 use ashyo::runtime::{self, Runtime};
 use uuid::Uuid;
 
-use super::app::{MessageMenu, Selection, Transcript};
+use super::app::{Confirmation, Selection, Transcript};
 use super::chat::{self, Blocks, Chat};
 use super::transcript::Kept;
 
@@ -13,14 +13,14 @@ pub struct Session {
     pub transcript: Transcript,
     pub kept: Option<Kept>,
     pub selection: Selection,
-    pub menu: Option<MessageMenu>,
+    pub confirmation: Option<Confirmation>,
     pub idle_since: Option<Instant>,
 }
 
 impl Session {
     pub fn new(chat: Chat, blocks: Blocks) -> Session {
         let transcript = Transcript { blocks, pinned: true, ..Transcript::default() };
-        Session { chat, transcript, kept: None, selection: Selection::default(), menu: None, idle_since: None }
+        Session { chat, transcript, kept: None, selection: Selection::default(), confirmation: None, idle_since: None }
     }
 
     pub fn reproject(&mut self, runtime: &Runtime, focused: bool) -> runtime::Result<()> {
@@ -31,7 +31,7 @@ impl Session {
         transcript.anchor = None;
         transcript.top = 0;
         transcript.pinned = true;
-        self.menu = None;
+        self.confirmation = None;
         self.selection = Selection::default();
         Ok(())
     }
@@ -52,7 +52,7 @@ impl Session {
         for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
             chat::rename(&mut end.key, renamed);
         }
-        for turn in self.menu.iter_mut().flat_map(|menu| &mut menu.turns) {
+        for turn in self.confirmation.iter_mut().flat_map(|asked| &mut asked.turns) {
             if let Some(&copy) = renamed.get(turn) {
                 *turn = copy;
             }

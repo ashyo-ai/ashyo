@@ -43,7 +43,7 @@ fn role_order(role: Role) -> u8 {
     }
 }
 
-pub(super) fn arrange_items<C: Borrow<Candidate>>(items: &[C], continuing: bool) -> Vec<usize> {
+pub(super) fn arrange_items<C: Borrow<Candidate>>(items: &[C]) -> Vec<usize> {
     let item = |index: usize| items[index].borrow();
     let (placed, kept): (Vec<usize>, Vec<usize>) = (0..items.len()).partition(|&index| !item(index).placement.is_top());
     if placed.is_empty() {
@@ -52,7 +52,6 @@ pub(super) fn arrange_items<C: Borrow<Candidate>>(items: &[C], continuing: bool)
     let messages: Vec<usize> =
         (0..kept.len()).filter(|&at| item(kept[at]).kind == CandidateKind::ChatMessage).collect();
     let end = match messages.last() {
-        Some(&last) if continuing => last,
         Some(&last) => last + 1,
         None => (kept.iter()).position(|&index| item(index).kind == CandidateKind::SysgenPrompt).unwrap_or(kept.len()),
     };

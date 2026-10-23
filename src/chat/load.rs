@@ -184,7 +184,7 @@ impl Tallied {
             self.ids.remove(&id_hash(id));
         }
         for id in chat.unsaved.touched() {
-            if chat.standing(id).is_ok() {
+            if chat.find_turn(id).is_ok() {
                 self.ids.insert(id_hash(id));
             }
         }
@@ -252,13 +252,12 @@ impl Chat {
     }
 
     fn path_seconds(&self) -> f64 {
-        let held = self.unsaved.held();
-        self.path().into_iter().map(|turn| duration(held.filter(|held| held.id == turn.id).unwrap_or(turn))).sum()
+        self.path().into_iter().map(|turn| duration(turn)).sum()
     }
 
-    fn standing_excerpt(&self) -> String {
-        let tail = self.tail_turn().and_then(|turn| self.standing(turn.id).ok());
-        tail.and_then(Turn::active).map(|message| collapse_extra_whitespace(&message.content)).unwrap_or_default()
+    fn excerpt(&self) -> String {
+        let tail = self.tail_turn().and_then(|turn| turn.active());
+        tail.map(|message| collapse_extra_whitespace(&message.content)).unwrap_or_default()
     }
 
     pub fn meta(&self) -> Meta {
@@ -280,7 +279,7 @@ impl Chat {
             time_saved: self.time_saved,
             duration: seconds.round_ties_even() as u64,
             turn_count: self.item_count() as u64,
-            last_message_excerpt: self.standing_excerpt(),
+            last_message_excerpt: self.excerpt(),
             persona: self.state.selection(Kind::Persona).unwrap_or_default().to_owned(),
             personas,
             character: self.state.selection(Kind::Character).unwrap_or_default().to_owned(),

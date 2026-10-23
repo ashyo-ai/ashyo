@@ -160,18 +160,12 @@ impl Adapter for OpenaiCompatible {
             .collect()
     }
 
-    fn finalize(
-        &self,
-        _connection: &Connection,
-        message: &mut Message,
-        reasoning_tokens_base: u32,
-        snapshot: &Snapshot,
-    ) -> Result<()> {
+    fn finalize(&self, _connection: &Connection, message: &mut Message, snapshot: &Snapshot) -> Result<()> {
         let model = message.reply_mut();
-        if snapshot.streamed_reasoning && model.reasoning_tokens <= reasoning_tokens_base {
+        if snapshot.streamed_reasoning && model.reasoning_tokens == 0 {
             model.reasoning_tokens = reply_tokens(&model.reasoning);
         }
-        finalize_from_usage(model, reasoning_tokens_base);
+        finalize_from_usage(model);
         if snapshot.measured_count.is_none() {
             message.reply_mut().completion_tokens = reply_tokens(&message.content);
         }

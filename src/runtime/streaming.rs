@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::chat::{self, Chat, Message, Role, Text, Timing, Turn};
 use crate::config::{Kind, RegexTarget};
 use crate::context::{Replan, RequestType, Snapshot, effective_context_size, ensure_chat_context_size};
-use crate::prompt::{apply_context_formatting, trim_whitespace};
+use crate::prompt::apply_context_formatting;
 use crate::report::Chain;
 use crate::rules::{self, Rules, chat_macros};
 use crate::transport::{self, Request, Stop};
@@ -29,7 +29,7 @@ pub enum StreamEvent {
     Start { chat_id: String, turn: TurnView },
     Append { chat_id: String, turn: TurnView },
     Update { chat_id: String, turn: TurnView },
-    Delta { chat_id: String, turn_id: Uuid, content: String, reasoning: String, timing: Timing },
+    Delta { chat_id: String, content: String, reasoning: String, timing: Timing },
     Finished { chat_id: String, turn: TurnView },
     Stopped { chat_id: String, turn: TurnView },
     Discarded { chat_id: String, turn: Option<TurnView>, stopped: bool },
@@ -96,45 +96,23 @@ impl Shared {
     }
 }
 
-fn stream_into(
-    chat: &mut Chat,
-    turn: Uuid,
-    message: &mut Message,
-    chunk: &(String, String),
-) -> Result<Option<TurnView>> {
-    let (copy, live) = chat.find_message_mut(turn, message.id)?;
-    if live.id == message.id {
-        *live = message.clone();
-        return Ok(None);
-    }
-    message.id = live.id;
-    chat.hold(copy)?;
-    let mut before = message.clone();
-    if let Some(kept) = before.content.strip_suffix(chunk.0.as_str()) {
-        before.content = Arc::new(Text::from(kept));
-    }
-    if let Some(kept) = before.reply_mut().reasoning.strip_suffix(chunk.1.as_str()) {
-        before.reply_mut().reasoning = Arc::new(Text::from(kept));
-    }
-    let shown = start_view(chat, &Target::Continue(copy), &before)?;
-    *chat.find_message_mut(copy, message.id)?.1 = message.clone();
-    Ok(Some(TurnView { was: Some(turn), ..shown }))
-}
-
 fn start_view(chat: &Chat, target: &Target, message: &Message) -> Result<TurnView> {
     let generated = message.clone();
-    let (mut turn, index) = match target {
-        Target::New(turn) => (Turn::clone(turn), chat.index_under(turn.parent)),
-        Target::Swipe(id) | Target::Continue(id) => (Turn::clone(chat.find_turn(*id)?), chat.turn_position(*id)?),
-    };
-    match target {
-        Target::Swipe(_) => turn.append_item(generated, chat.source.now()),
-        Target::New(_) | Target::Continue(_) => {
+    let (turn, index) = match target {
+        Target::New(turn) => {
+            let mut turn = Turn::clone(turn);
             if let Some(live) = (turn.alternates.iter_mut()).find(|m| m.id == message.id) {
                 *live = generated;
             }
+            let index = chat.index_under(turn.parent);
+            (turn, index)
         }
-    }
+        Target::Swipe(id) => {
+            let mut turn = Turn::clone(chat.find_turn(*id)?);
+            turn.append_item(generated, chat.source.now());
+            (turn, chat.turn_position(*id)?)
+        }
+    };
     Ok(TurnView::new(&Arc::new(turn), index))
 }
 
@@ -151,7 +129,6 @@ enum Intent {
     Send { sent: Option<Uuid> },
     Sysgen { prompt: Prompt },
     Swipe { turn_id: Uuid, message_id: Uuid },
-    Continue { turn_id: Uuid, message_id: Uuid },
 }
 
 #[derive(Debug)]
@@ -164,14 +141,13 @@ pub struct Generation {
 enum Target {
     New(Box<Turn>),
     Swipe(Uuid),
-    Continue(Uuid),
 }
 
 impl Target {
     fn turn_id(&self) -> Uuid {
         match self {
             Target::New(turn) => turn.id,
-            Target::Swipe(id) | Target::Continue(id) => *id,
+            Target::Swipe(id) => *id,
         }
     }
 }
@@ -182,16 +158,6 @@ struct Prepared<'a> {
     snapshot: Snapshot,
     state: GenerationState,
     replan: (Option<Uuid>, Option<String>),
-}
-
-pub(super) fn continuation(chat: &Chat, turn_id: Uuid, message_id: Uuid) -> Result<Message> {
-    match chat.turn_message(turn_id, message_id)? {
-        message if message.reply.is_some() => {
-            let content = Arc::new(Text::from(trim_whitespace(&message.content)));
-            Ok(Message { content, ..message.clone() })
-        }
-        _ => Err(chat::Error::MessageNotFound.into()),
-    }
 }
 
 impl Runtime {
@@ -248,14 +214,6 @@ impl Runtime {
                 chat.check_swipe_room(turn.id)?;
                 Intent::Swipe { turn_id: turn.id, message_id: message.id }
             }
-            Generate::Continue(turn_id) => {
-                let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
-                chat.check_continuable(&config, turn, message)?;
-                chat.check_owning(turn.id)?;
-                let (turn_id, message_id) = (turn.id, message.id);
-                shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.hold(turn_id)?;
-                Intent::Continue { turn_id, message_id }
-            }
         };
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.streaming = true;
@@ -268,7 +226,6 @@ impl Runtime {
         if let Some(chat) = shared.open_chat(chat_id) {
             chat.streaming = false;
             chat.active_request = None;
-            chat.release();
         }
     }
 
@@ -346,19 +303,9 @@ impl Runtime {
         Ok(())
     }
 
-    fn publish_delta(&self, chat_id: &str, target: &mut Target, message: &mut Message, chunk: (String, String)) {
-        let mut shared = self.lock();
-        if let Target::Continue(turn) = target {
-            let copied =
-                (shared.open_chat(chat_id)).and_then(|chat| stream_into(chat, *turn, message, &chunk).ok().flatten());
-            if let Some(copy) = copied {
-                *turn = copy.id;
-                shared.publish_turn(TurnEvent::Start, chat_id, copy);
-            }
-        }
-        shared.publish(StreamEvent::Delta {
+    fn publish_delta(&self, chat_id: &str, message: &mut Message, chunk: (String, String)) {
+        self.lock().publish(StreamEvent::Delta {
             chat_id: chat_id.to_owned(),
-            turn_id: target.turn_id(),
             content: chunk.0,
             reasoning: chunk.1,
             timing: message.reply_mut().timing,
@@ -374,16 +321,10 @@ impl Runtime {
         snapshot: &Snapshot,
     ) -> Result<StreamEvent> {
         let (chat_id, turn_id) = (chat_id.to_owned(), target.turn_id());
-        let nothing = match target {
-            Target::Continue(_) => shared.open_chat(&chat_id).is_some_and(|chat| chat.untouched(turn_id, message.id)),
-            Target::New(_) | Target::Swipe(_) => message.content.is_empty() && message.reply_mut().reasoning.is_empty(),
-        };
-        if nothing {
+        if message.content.is_empty() && message.reply_mut().reasoning.is_empty() {
             let turn = match target {
                 Target::New(_) => None,
-                Target::Swipe(_) | Target::Continue(_) => {
-                    shared.open_chat(&chat_id).and_then(|chat| view_turn(chat, turn_id).ok())
-                }
+                Target::Swipe(_) => shared.open_chat(&chat_id).and_then(|chat| view_turn(chat, turn_id).ok()),
             };
             return Ok(StreamEvent::Discarded { chat_id, turn, stopped });
         }
@@ -401,14 +342,6 @@ impl Runtime {
             Target::Swipe(_) => {
                 let append = |chat: &mut Chat| chat.append_message(turn_id, message);
                 Some(changed(chat, turn_id, append)?.1)
-            }
-            Target::Continue(_) => {
-                chat.change_message(turn_id, message_id, |live, now| {
-                    message.mark_modified(now);
-                    message.moved = false;
-                    *live = message;
-                })?;
-                None
             }
         };
         let chat = shared.open_chat(&chat_id).ok_or(Error::ChatNotLoaded)?;
@@ -460,17 +393,9 @@ impl<'a> Connection<'a> {
                     return Ok(());
                 }
                 let planned = (RequestType::CompletionSwipe, Some(turn_id), None);
-                let prepared = self.prepare_stream_message(chat_id, planned, None, frozen)?;
+                let prepared = self.prepare_stream_message(chat_id, planned, frozen)?;
                 let message = Message::model_as(&prepared.connection.chat, &prepared.connection.config, role);
                 self.stream_message(chat_id, prepared, message, Target::Swipe(turn_id));
-            }
-            Intent::Continue { turn_id, message_id } => {
-                let mut message = self.runtime.with_chat(chat_id, |chat| continuation(chat, turn_id, message_id))??;
-                let planned = (RequestType::CompletionContinue, None, None);
-                let continued = Some((turn_id, &message));
-                let mut prepared = self.prepare_stream_message(chat_id, planned, continued, frozen)?;
-                prepared.state.seed(message.reply_mut());
-                self.stream_message(chat_id, prepared, message, Target::Continue(turn_id));
             }
         }
         Ok(())
@@ -483,7 +408,7 @@ impl<'a> Connection<'a> {
         role: Role,
         frozen: Option<Box<Snapshot>>,
     ) -> Result<()> {
-        let prepared = self.prepare_stream_message(chat_id, (request_type, None, prompt), None, frozen)?;
+        let prepared = self.prepare_stream_message(chat_id, (request_type, None, prompt), frozen)?;
         let message = Message::model_as(&prepared.connection.chat, &prepared.connection.config, role);
         let mut turn = Turn::with_source(message.clone(), &prepared.connection.chat.source);
         turn.parent = prepared.connection.chat.leaf();
@@ -561,16 +486,12 @@ impl<'a> Connection<'a> {
         &self,
         chat_id: &str,
         (request_type, source_turn, prompt): (RequestType, Option<Uuid>, Option<&str>),
-        continued: Option<(Uuid, &Message)>,
         frozen: Option<Box<Snapshot>>,
     ) -> Result<Prepared<'a>> {
         self.adapter().headers(self)?;
         self.request_url()?;
         self.ensure_context_size(chat_id)?;
-        let (mut chat, connection) = self.refreshed(chat_id)?;
-        if let Some((turn, message)) = continued {
-            chat.put_message(turn, message.clone())?;
-        }
+        let (chat, connection) = self.refreshed(chat_id)?;
         let built = match frozen {
             Some(snapshot) if snapshot.budget.is_some() => connection.encode_snapshot(*snapshot),
             frozen => {
@@ -594,11 +515,11 @@ impl<'a> Connection<'a> {
         Ok(Prepared { connection, request, snapshot, state, replan })
     }
 
-    fn stream_message(&self, chat_id: &str, prepared: Prepared<'a>, mut message: Message, mut target: Target) {
+    fn stream_message(&self, chat_id: &str, prepared: Prepared<'a>, mut message: Message, target: Target) {
         let Prepared { connection, mut request, mut snapshot, mut state, replan } = prepared;
         let generated = connection.generate(
             chat_id,
-            &mut target,
+            &target,
             (replan.0, replan.1.as_deref()),
             (&mut request, &mut snapshot, &mut state),
             &mut message,
@@ -661,15 +582,11 @@ impl<'a> Connection<'a> {
     fn generate(
         mut self,
         chat_id: &str,
-        target: &mut Target,
+        target: &Target,
         replan: (Option<Uuid>, Option<&str>),
         (request, snapshot, state): (&mut Arc<Request>, &mut Snapshot, &mut GenerationState),
         message: &mut Message,
     ) -> Result<()> {
-        let kept = match target {
-            Target::Continue(_) => (message.content.len(), message.reply_mut().reasoning.len()),
-            Target::New(_) | Target::Swipe(_) => (0, 0),
-        };
         message.reply_mut().provider = Some(self.key.label().into());
         if let Some(model) = self.adapter().provider_model(&self)? {
             message.reply_mut().model = Some(model.into());
@@ -682,16 +599,13 @@ impl<'a> Connection<'a> {
             shared.publish_turn(TurnEvent::Start, chat_id, turn);
             shared.publish_restamped(chat_id, target.turn_id(), &self.stamped());
         }
-        let mut streamed = self.stream_phase(chat_id, target, request, snapshot, state, message);
+        let mut streamed = self.stream_phase(chat_id, request, snapshot, state, message);
         while let Err(error) = streamed {
             if request.stop_requested() {
                 debug!("The stopped stream of chat {chat_id} ended in an error: {}", Chain(&error));
                 break;
             }
-            let (mut chat, connection) = self.refreshed(chat_id)?;
-            if let Target::Continue(turn) = target {
-                chat.put_message(*turn, message.clone())?;
-            }
+            let (chat, connection) = self.refreshed(chat_id)?;
             let recovered = connection.recover(&chat, &error, snapshot, replan);
             drop(chat);
             connection.stamp_counted();
@@ -712,9 +626,6 @@ impl<'a> Connection<'a> {
                 );
             }
             *state = GenerationState::new(&connection.chat, &connection.config)?;
-            if let Target::Continue(_) = target {
-                state.seed(message.reply_mut());
-            }
             *request = Arc::new(Request { stop: request.stop.clone(), ..retry });
             *snapshot = retry_snapshot;
             let mut shared = self.runtime.lock();
@@ -723,10 +634,10 @@ impl<'a> Connection<'a> {
             }
             shared.publish_restamped(chat_id, target.turn_id(), &connection.stamped());
             drop(shared);
-            streamed = self.stream_phase(chat_id, target, request, snapshot, state, message);
+            streamed = self.stream_phase(chat_id, request, snapshot, state, message);
         }
         state.finish(message.reply_mut(), self.runtime.source.now());
-        let finalized = (self.adapter()).finalize(&self, message, state.reasoning_tokens_base, snapshot);
+        let finalized = (self.adapter()).finalize(&self, message, snapshot);
         if request.stop_requested() {
             counted(finalized, "Counting the stopped reply");
         } else {
@@ -738,10 +649,10 @@ impl<'a> Connection<'a> {
             Some(said) => {
                 let macros = chat_macros(&self.chat, &self.config);
                 let reasoning = &message.reply_mut().reasoning;
-                if let Cow::Owned(reasoning) = rules.added(reasoning, kept.1, RegexTarget::Reasoning, &macros) {
+                if let Cow::Owned(reasoning) = rules.stored(reasoning, Some(RegexTarget::Reasoning), false, &macros) {
                     message.reply_mut().reasoning = Arc::new(Text::new(reasoning));
                 }
-                rules.added(&message.content, kept.0, said, &macros)
+                rules.stored(&message.content, Some(said), false, &macros)
             }
             None => Cow::Borrowed(message.content.as_str()),
         };
@@ -761,7 +672,6 @@ impl<'a> Connection<'a> {
     fn stream_phase(
         &self,
         chat_id: &str,
-        target: &mut Target,
         request: &Request,
         snapshot: &mut Snapshot,
         state: &mut GenerationState,
@@ -770,7 +680,7 @@ impl<'a> Connection<'a> {
         let runtime = self.runtime;
         runtime.run_request_stream(request, |delta| {
             if let Some(text) = state.apply_delta(message, snapshot, delta, runtime.source.now()) {
-                runtime.publish_delta(chat_id, target, message, text);
+                runtime.publish_delta(chat_id, message, text);
             }
             if state.ended() && !request.stop_requested() {
                 info!("Generation in chat {chat_id} reached a line where the persona speaks; the reply ends there");
@@ -779,7 +689,7 @@ impl<'a> Connection<'a> {
             }
         })?;
         if let Some(text) = state.flush(message, snapshot) {
-            runtime.publish_delta(chat_id, target, message, text);
+            runtime.publish_delta(chat_id, message, text);
         }
         Ok(())
     }

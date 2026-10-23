@@ -15,7 +15,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
     assert_eq!(refused(&mut app).as_deref(), Some("unknown command /inspector"));
     assert!(shown_chat(&app).inspector, "the old name leaves the inspector as it was");
 
-    for path in ["send", "sysgen", "swipe", "continue"] {
+    for path in ["send", "sysgen", "swipe"] {
         let (mut app, _events) = start();
         let id = app.runtime.create_chat(false);
         add_user_turn(&app, &id, "Go on.");
@@ -29,8 +29,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
         let generate = match path {
             "send" => Generate::Send("Hi".to_owned()),
             "sysgen" => Generate::Sysgen("Set the scene.".to_owned()),
-            "swipe" => Generate::Swipe(tail.id),
-            _ => Generate::Continue(tail.id),
+            _ => Generate::Swipe(tail.id),
         };
         let open = |app: &mut App| match path {
             "send" => {
@@ -41,11 +40,10 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
                 press(app, &[KeyCode::Enter]);
             }
             "sysgen" => command(app, "/sysgen Set the scene."),
-            "swipe" => {
+            _ => {
                 app.focus = Focus::Transcript;
                 press(app, &[KeyCode::Right]);
             }
-            _ => act(app, "Continue"),
         };
         open(&mut app);
         assert_eq!(failure(&mut app), None, "{path}");

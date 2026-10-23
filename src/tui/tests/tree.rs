@@ -351,7 +351,7 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     let shown = |from: u16, to: u16| -> Vec<String> {
         (from..to).map(|y| cells(&buffer, y, below.x, below.right()).trim_end().to_owned()).collect()
     };
-    let created = app.runtime.turn_view(&id, turns[6]).unwrap().active().unwrap().time_created;
+    let created = staging::turn_view(&app.runtime, &id, turns[6]).active().unwrap().time_created;
     assert_eq!(
         shown(below.y, below.bottom()),
         [

@@ -101,11 +101,6 @@ impl ReplyCleanup {
         }
     }
 
-    fn continuing(&mut self) {
-        self.strip = Strip::Done;
-        self.line_start = false;
-    }
-
     fn end(&mut self, text: &str) -> String {
         let mut buffer = std::mem::take(&mut self.held) + text;
         let Some(name) = &self.persona else {
@@ -186,10 +181,6 @@ fn seconds_between(later: Timestamp, earlier: Timestamp) -> f64 {
 
 #[derive(Debug)]
 pub(super) struct GenerationState {
-    content_duration_base: f64,
-    reasoning_duration_base: f64,
-    completion_tokens_base: u32,
-    pub(super) reasoning_tokens_base: u32,
     generation_start: Option<Timestamp>,
     reasoning_end: Option<Timestamp>,
     seen_reasoning: bool,
@@ -200,10 +191,6 @@ pub(super) struct GenerationState {
 impl GenerationState {
     pub(super) fn new(chat: &Chat, config: &Config) -> Result<GenerationState> {
         Ok(GenerationState {
-            content_duration_base: 0.0,
-            reasoning_duration_base: 0.0,
-            completion_tokens_base: 0,
-            reasoning_tokens_base: 0,
             generation_start: None,
             reasoning_end: None,
             seen_reasoning: false,
@@ -212,32 +199,17 @@ impl GenerationState {
         })
     }
 
-    pub(super) fn seed(&mut self, model: &ModelReply) {
-        self.content_duration_base = model.timing.content_duration;
-        self.reasoning_duration_base = model.timing.reasoning_duration;
-        self.completion_tokens_base = model.completion_tokens;
-        self.reasoning_tokens_base = model.reasoning_tokens;
-        self.cleanup.continuing();
-    }
-
     pub(super) fn ended(&self) -> bool {
         self.cleanup.ended
     }
 
     fn update_durations(&self, model: &mut ModelReply, now: Timestamp) {
-        let mut content = self.content_duration_base;
-        let mut reasoning = self.reasoning_duration_base;
-        match (self.generation_start, self.reasoning_end) {
-            (None, _) => {}
-            (Some(start), Some(end)) => {
-                content += seconds_between(now, end);
-                reasoning += seconds_between(end, start);
-            }
-            (Some(start), None) if self.seen_reasoning => {
-                reasoning += seconds_between(now, start);
-            }
-            (Some(start), None) => content += seconds_between(now, start),
-        }
+        let (content, reasoning) = match (self.generation_start, self.reasoning_end) {
+            (None, _) => (0.0, 0.0),
+            (Some(start), Some(end)) => (seconds_between(now, end), seconds_between(end, start)),
+            (Some(start), None) if self.seen_reasoning => (0.0, seconds_between(now, start)),
+            (Some(start), None) => (seconds_between(now, start), 0.0),
+        };
         model.timing.content_duration = content;
         model.timing.reasoning_duration = reasoning;
     }
@@ -273,12 +245,10 @@ impl GenerationState {
             model.finish_reason = Some(reason.clone());
         }
         if delta.completion_tokens > 0 {
-            model.completion_tokens =
-                token_count(u64::from(self.completion_tokens_base).saturating_add(delta.completion_tokens));
+            model.completion_tokens = token_count(delta.completion_tokens);
         }
         if delta.reasoning_tokens > 0 {
-            model.reasoning_tokens =
-                token_count(u64::from(self.reasoning_tokens_base).saturating_add(delta.reasoning_tokens));
+            model.reasoning_tokens = token_count(delta.reasoning_tokens);
         }
         if delta.prompt_tokens > 0 {
             let count = i64::try_from(delta.prompt_tokens).ok();
@@ -483,13 +453,5 @@ mod tests {
             assert_eq!(streamed(&mut ending, chunks), shown, "{chunks:?}");
             assert_eq!(ending.ended, ended, "{chunks:?}");
         }
-    }
-
-    #[test]
-    fn a_continuation_keeps_its_start_and_still_ends_at_the_persona() {
-        let mut continuing = cleanup(Some("Seraphina"), Some("Ada"));
-        continuing.continuing();
-        assert_eq!(streamed(&mut continuing, &["Seraphina: Ada: Hi.", "\nAda: Bye."]), ["Seraphina: Ada: Hi.", "", ""]);
-        assert!(continuing.ended);
     }
 }

@@ -4,7 +4,7 @@ use std::{iter, mem};
 
 use uuid::Uuid;
 
-use super::{Chat, Meta, Result, State, Store, Timestamp, Turn};
+use super::{Chat, Meta, State, Store, Timestamp, Turn};
 use crate::context::Snapshot;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -18,7 +18,6 @@ pub struct Unsaved {
     state: bool,
     draft: bool,
     fresh: bool,
-    held: Option<Arc<Turn>>,
     landing: Vec<Uuid>,
     landing_copies: HashMap<Uuid, Uuid>,
 }
@@ -61,10 +60,6 @@ impl Unsaved {
 
     pub(super) fn is_appended(&self, id: Uuid) -> bool {
         self.appended.contains(&id)
-    }
-
-    pub(super) fn held(&self) -> Option<&Turn> {
-        self.held.as_deref()
     }
 
     pub(super) fn copies(&self) -> &HashMap<Uuid, Uuid> {
@@ -113,9 +108,7 @@ impl Unsaved {
     }
 
     fn take(&mut self) -> Unsaved {
-        let held = self.held.take();
         let taken = mem::take(self);
-        self.held = held;
         self.landing.clone_from(&taken.records);
         self.landing_copies.clone_from(&taken.copies);
         taken
@@ -173,32 +166,6 @@ impl Chat {
         if self.draft != draft {
             draft.clone_into(&mut self.draft);
             self.unsaved.draft = true;
-        }
-    }
-
-    pub(crate) fn hold(&mut self, id: Uuid) -> Result<()> {
-        let index = self.turn_index(id)?;
-        self.unsaved.held = Some(Arc::clone(&self.turns[index]));
-        Ok(())
-    }
-
-    pub(crate) fn untouched(&self, turn: Uuid, message_id: Uuid) -> bool {
-        let held = self.unsaved.held.as_ref().and_then(|before| before.alternates.iter().find(|m| m.id == message_id));
-        held.is_some_and(|before| self.turn_message(turn, message_id).is_ok_and(|now| now == before))
-    }
-
-    pub(crate) fn release(&mut self) {
-        if let Some(before) = self.unsaved.held.take()
-            && self.find_turn(before.id).is_ok_and(|turn| **turn != *before)
-        {
-            self.unsaved.change(before.id);
-        }
-    }
-
-    pub(super) fn standing(&self, id: Uuid) -> Result<&Turn> {
-        match &self.unsaved.held {
-            Some(before) if before.id == id => Ok(before),
-            _ => self.find_turn(id).map(Arc::as_ref),
         }
     }
 

@@ -42,28 +42,21 @@ fn a_box_has_gos_border_padding_and_title() {
 
 #[test]
 fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
-    let (mut app, _events) = start();
-    chat_of(&mut app, &[User("first"), Model("```\ncode\n```", "Hmm.")]);
-    connect(&mut app);
-    draw(&mut app, 80, 12);
-    to_transcript(&mut app);
-    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    press(&mut app, &[KeyCode::Down]);
-    mouse(&mut app, MouseEventKind::ScrollUp, 10, 0);
-    press(&mut app, &[KeyCode::Tab]);
-    let menu = |app: &mut App| -> Vec<String> {
-        let buffer = draw(app, 80, 12);
-        (4..8).map(|y| cells(&buffer, y, 2, 24)).collect()
+    let area = Rect::new(0, 0, 40, 10);
+    let mut menu = Popup::menu(["Details", "Rename", "Export"].map(str::to_owned).to_vec());
+    let drawn = |menu: &mut Popup| -> Vec<String> {
+        let room = Rect { height: 8, ..area };
+        let mut buffer = Buffer::empty(room);
+        menu.draw(&mut buffer, room, (2, 3));
+        rows(&buffer)[4..8].to_vec()
     };
     assert_eq!(
-        menu(&mut app),
-        ["╭────────────────────╮", "│ ❯ Copy reasoning █ │", "│   Copy code      │ │", "╰────────────────────╯"],
+        drawn(&mut menu),
+        ["  ╭─────────────╮", "  │ ❯ Details █ │", "  │   Rename  │ │", "  ╰─────────────╯"],
         "capped in height to the room below, the bar widening it"
     );
-    press(&mut app, &[KeyCode::Up]);
-    let scrolled = ["│   Copy code      │ │", "│ ❯ Continue       █ │"];
-    assert_eq!(menu(&mut app)[1..3], scrolled, "scrolls to keep highlight in view");
-    let area = Rect::new(0, 0, 40, 10);
+    menu.handle_key(KeyEvent::from(KeyCode::Up));
+    assert_eq!(drawn(&mut menu)[1..3], ["  │   Rename  │ │", "  │ ❯ Export  █ │"], "scrolls to keep highlight in view");
     let detail = Some("Gone for good, every one of them.".to_owned());
     let mut question = Popup::confirm("Delete everything?", detail);
     let mut buffer = Buffer::empty(area);

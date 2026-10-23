@@ -20,7 +20,7 @@ use uuid::Uuid;
 use super::app::{Action, Command, Generate, Live};
 use super::editor::{Editor, copying};
 use super::format::{self, fitting, wrap_ranges};
-use super::markdown::{self, Changed, Code, Fenced, Flags, Rendering};
+use super::markdown::{self, Changed, Fenced, Flags, Rendering};
 use super::theme::{P, bold, fg};
 use super::transcript::{fold_into, folded};
 use super::tree::Kept;
@@ -1059,25 +1059,6 @@ pub struct Status {
     pub usage: Option<ContextUsage>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MessageAction {
-    CopyReasoning,
-    CopyCode,
-    DeleteSwipe,
-    Continue,
-}
-
-impl MessageAction {
-    pub fn label(self) -> &'static str {
-        match self {
-            MessageAction::CopyReasoning => "Copy reasoning",
-            MessageAction::CopyCode => "Copy code",
-            MessageAction::DeleteSwipe => "Delete swipe",
-            MessageAction::Continue => "Continue",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
     pub turn: Uuid,
@@ -1086,12 +1067,10 @@ pub struct Edit {
 }
 
 #[derive(Default)]
-#[expect(clippy::struct_excessive_bools)]
 pub struct Chat {
     pub id: String,
     pub name: String,
     pub temporary: bool,
-    can_continue: bool,
     pub turns: VecDeque<TurnView>,
     above: usize,
     pub loading: Option<Loading>,
@@ -1150,9 +1129,8 @@ impl Chat {
     }
 
     pub fn viewed(runtime: &Runtime, id: String, view: ChatView) -> runtime::Result<Chat> {
-        let ChatView { name, temporary, can_continue, turns, above, loading } = view;
-        let mut chat =
-            Chat { id, name, temporary, can_continue, turns, above, loading, base: ORIGIN, ..Chat::default() };
+        let ChatView { name, temporary, turns, above, loading } = view;
+        let mut chat = Chat { id, name, temporary, turns, above, loading, base: ORIGIN, ..Chat::default() };
         chat.reindex();
         chat.refresh(runtime)?;
         Ok(chat)
@@ -1167,7 +1145,6 @@ impl Chat {
             usage: runtime.context_usage(&self.id).ok(),
         };
         self.character = status.character;
-        self.can_continue = status.can_continue;
         let shown = Some(runtime.shown_rules(&self.id)?).filter(|shown| !shown.is_empty());
         if self.shown != shown {
             self.shown = shown;
@@ -1372,8 +1349,7 @@ impl Chat {
     }
 
     pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
-        let ChatView { name, temporary, can_continue, turns: mut fresh, above, loading } =
-            runtime.chat_view(&self.id)?;
+        let ChatView { name, temporary, turns: mut fresh, above, loading } = runtime.chat_view(&self.id)?;
         let old = &self.turns;
         let prefix = old.iter().zip(&fresh).take_while(|(old, new)| old.id == new.id).count();
         let pairs = old.range(prefix..).rev().zip(fresh.range(prefix..).rev());
@@ -1399,7 +1375,7 @@ impl Chat {
                 self.put_over(turn, same);
             }
         }
-        (self.name, self.temporary, self.can_continue, self.loading) = (name, temporary, can_continue, loading);
+        (self.name, self.temporary, self.loading) = (name, temporary, loading);
         if self.above != above {
             self.above = above;
             self.reshape();
@@ -1511,7 +1487,7 @@ impl Chat {
             }
         }
         if let Some(live) = &mut self.live
-            && let Generate::Swipe(turn) | Generate::Continue(turn) = &mut live.generate
+            && let Generate::Swipe(turn) = &mut live.generate
             && *turn == was
         {
             *turn = id;
@@ -1732,21 +1708,6 @@ impl Chat {
         self.turns.range(first..=last).map(|turn| turn.id).collect()
     }
 
-    pub fn append_delta(&mut self, turn_id: Uuid, (content, reasoning): (&str, &str), timing: Timing) {
-        let Some(shown) = self.place(turn_id).map(|at| &mut self.turns[at]) else {
-            return;
-        };
-        let Some(active) = shown.active_message else {
-            return;
-        };
-        let message = &mut Arc::make_mut(&mut shown.turn).alternates[usize::from(active)];
-        Arc::make_mut(&mut message.content).push_str(content);
-        if let Some(model) = &mut message.reply {
-            Arc::make_mut(&mut model.reasoning).push_str(reasoning);
-            model.timing = timing;
-        }
-    }
-
     pub fn toggle_reasoning(&mut self, ui: &Ui) {
         let Some((at, _)) = self.selection().filter(|&(first, last)| first == last) else {
             return;
@@ -1772,12 +1733,6 @@ impl Chat {
         self.turns.back().filter(|turn| turn.active().is_some_and(|message| message.role == Role::Assistant))
     }
 
-    fn continuable(&self, turn: &TurnView) -> bool {
-        self.can_continue
-            && self.turns.back().is_some_and(|last| last.id == turn.id)
-            && turn.active().is_some_and(|message| message.reply.is_some() && !blank(&message.content))
-    }
-
     pub fn generate(&self, generate: Generate) -> Command {
         Command::Do(if self.inspector { Action::Inspect(generate) } else { Action::Generate(generate) })
     }
@@ -1794,53 +1749,8 @@ impl Chat {
         }
     }
 
-    fn find_all(&self, turns: &[Uuid]) -> Vec<&TurnView> {
-        turns.iter().filter_map(|&id| self.find(id)).collect()
-    }
-
-    fn message_actions(message: &Message) -> impl Iterator<Item = MessageAction> {
-        let reasoned = message.reply.as_deref().is_some_and(|model| !model.reasoning.is_empty());
-        let coded = !markdown::code_blocks(&message.content).is_empty();
-        [reasoned.then_some(MessageAction::CopyReasoning), coded.then_some(MessageAction::CopyCode)]
-            .into_iter()
-            .flatten()
-    }
-
-    pub fn actions(&self, turns: &[Uuid]) -> Vec<MessageAction> {
-        let [turn] = self.find_all(turns)[..] else {
-            return Vec::new();
-        };
-        let Some(message) = turn.active().filter(|_| !self.streams(turn.id)) else {
-            return Vec::new();
-        };
-        let mut actions: Vec<MessageAction> = Self::message_actions(message).collect();
-        if !self.busy() && self.swipeable().is_some_and(|tail| tail.id == turn.id) {
-            if turn.message_count() > 1 {
-                actions.push(MessageAction::DeleteSwipe);
-            }
-            if self.continuable(turn) {
-                actions.push(MessageAction::Continue);
-            }
-        }
-        actions
-    }
-
     pub fn actionable(&self, turns: &[Uuid]) -> bool {
         !self.busy() && turns.iter().any(|&id| self.place(id).is_some())
-    }
-
-    pub fn act(&self, turns: &[Uuid], action: MessageAction) -> Command {
-        let [turn] = self.find_all(turns)[..] else {
-            return Command::None;
-        };
-        match action {
-            MessageAction::CopyReasoning => match turn.active().and_then(|message| message.reply.as_deref()) {
-                Some(model) => Command::Do(Action::Copy(model.reasoning.to_string())),
-                None => Command::None,
-            },
-            MessageAction::Continue => self.generate(Generate::Continue(turn.id)),
-            MessageAction::DeleteSwipe | MessageAction::CopyCode => Command::None,
-        }
     }
 
     pub fn copied(&self) -> Option<String> {
@@ -1853,20 +1763,6 @@ impl Chat {
             Some(message) => message.content.to_string(),
             None => transcript::plain_messages(turns.filter_map(|turn| turn.active())),
         })
-    }
-
-    pub fn code(&self, turns: &[Uuid]) -> Vec<Code> {
-        match &self.find_all(turns)[..] {
-            [turn] => turn.active().map_or_else(Vec::new, |message| markdown::code_blocks(&message.content)),
-            _ => Vec::new(),
-        }
-    }
-
-    pub fn confirmed(&self, turns: &[Uuid]) -> Option<Action> {
-        match &self.find_all(turns)[..] {
-            [turn] => turn.active().map(|message| Action::DeleteMessage(turn.id, message.id)),
-            _ => None,
-        }
     }
 
     pub fn toggle_hidden(&self) -> Command {
@@ -1946,16 +1842,8 @@ impl Chat {
         self.live.as_ref().filter(|live| matches!(live.generate, Generate::Swipe(id) if id == turn))
     }
 
-    fn counted(&self, turn: Uuid) -> Option<&Message> {
-        let live = self.live.as_ref().filter(|live| live.generate == Generate::Continue(turn))?;
-        live.turn.as_ref()?.active()
-    }
-
     fn streams(&self, turn: Uuid) -> bool {
-        self.live.as_ref().is_some_and(|live| match live.generate {
-            Generate::Swipe(id) | Generate::Continue(id) => id == turn,
-            Generate::Send(_) | Generate::Sysgen(_) => false,
-        })
+        self.swiping(turn).is_some()
     }
 
     fn sent_reasoning(&self) -> Option<usize> {
@@ -2002,12 +1890,9 @@ impl Chat {
         }
     }
 
-    pub fn stamp(&self, ui: &Ui) -> Option<Stamp> {
-        if self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Continue(_))) {
-            return None;
-        }
+    pub fn stamp(&self, ui: &Ui) -> Stamp {
         let (chat, flags) = (self.id.clone(), Flags::new(ui));
-        Some(Stamp { chat, revised: self.revised, flags, live: self.streamed(), edit: self.edited() })
+        Stamp { chat, revised: self.revised, flags, live: self.streamed(), edit: self.edited() }
     }
 
     pub fn found(&self, query: &str, ui: &Ui) -> Vec<Match> {
@@ -2028,8 +1913,7 @@ impl Chat {
             if edited || self.swiping(turn.id).is_some() || blank(&text) {
                 continue;
             }
-            let streaming = self.streams(turn.id);
-            let said = Said { which: (Some(message.id), false), text: &text, streaming, base: Style::new() };
+            let said = Said { which: (Some(message.id), false), text: &text, streaming: false, base: Style::new() };
             let revision = self.revisions.get(&turn.id).copied().unwrap_or(0);
             let version = (revision, said.text.len(), flags.markdown, flags.dialogue);
             let held = bodies.entry(message.id).or_default();
@@ -2055,7 +1939,7 @@ impl Chat {
             let generate = match &live.generate {
                 Generate::Send(_) => Generate::Send(String::new()),
                 Generate::Sysgen(_) => Generate::Sysgen(String::new()),
-                streamed => streamed.clone(),
+                Generate::Swipe(turn) => Generate::Swipe(*turn),
             };
             (generate, live.turn.is_some(), live.reasoning.is_empty())
         })
@@ -2168,7 +2052,7 @@ impl Chat {
             for (generate, _, _) in [&blocks.live, &live].into_iter().flatten() {
                 cut(match generate {
                     Generate::Send(_) | Generate::Sysgen(_) => len,
-                    Generate::Swipe(id) | Generate::Continue(id) => self.place(*id).unwrap_or(len),
+                    Generate::Swipe(id) => self.place(*id).unwrap_or(len),
                 });
             }
             if live.is_none() {
@@ -2585,10 +2469,7 @@ impl Chat {
         let measured = measured(timing);
         let (tokens, generated) = match swiping {
             Some(_) => (Tokens::default(), None),
-            None => (
-                self.counted(turn.id).unwrap_or(message).current_tokens(),
-                generation_tokens(message.generated_tokens()),
-            ),
+            None => (message.current_tokens(), generation_tokens(message.generated_tokens())),
         };
         let mut figures = Vec::new();
         if ui.show_message_token_count
@@ -2617,11 +2498,7 @@ impl Chat {
                 rows.push(Line::styled(format!("{}{line}", " ".repeat(column)), fg(P.dim)));
             }
         }
-        let continued = Generate::Continue(turn.id);
-        let streaming = match swiping {
-            Some(live) => live.received,
-            None => self.live.as_ref().is_some_and(|live| live.generate == continued),
-        };
+        let streaming = swiping.is_some_and(|live| live.received);
         let id = swiping.is_none().then_some(message.id);
         let (shape, open) = self.card_shape(turn, last, look, column);
         if !reasoning.is_empty() {
@@ -2639,12 +2516,8 @@ impl Chat {
             let toggle = format!("{}{toggle} {summary}", " ".repeat(column));
             rows.push(Line::styled(toggle, fg(P.muted).add_modifier(Modifier::ITALIC)));
             if open {
-                let said = Said {
-                    which: (id, true),
-                    text: &reasoning,
-                    streaming: swiping.is_some() || streaming,
-                    base: fg(P.muted),
-                };
+                let said =
+                    Said { which: (id, true), text: &reasoning, streaming: swiping.is_some(), base: fg(P.muted) };
                 self.render(rows, said, shape, column + 2, flags);
             }
         }

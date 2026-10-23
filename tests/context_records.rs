@@ -718,9 +718,9 @@ fn held(chat: &Chat) -> Vec<Uuid> {
 fn a_held_snapshot_follows_its_message_onto_a_copy() {
     let mut config = config();
     let (mut chat, turn, [first, second]) = chat_holding_snapshots(&mut config);
-    chat.delete_message(turn, first).unwrap();
-    let copy = chat.tail_turn().unwrap().alternates[0].id;
-    assert_eq!(held(&chat), sorted(vec![first, second, copy]), "the original keeps both");
+    chat.move_turns(&[turn], 0).unwrap();
+    let copies = chat.path()[0].alternates.iter().map(|message| message.id);
+    assert_eq!(held(&chat), sorted([first, second].into_iter().chain(copies).collect()), "the originals keep theirs");
 }
 
 #[test]
@@ -930,8 +930,8 @@ fn a_reply_kept_twice_before_its_write_writes_one_record() {
     let snapshot = freeze(&chat, &config, RequestType::Completion, None);
     let id = add_model_turn(&mut chat, "Well met");
     chat.keep_snapshot(id, snapshot);
-    chat.keep_snapshot(id, freeze(&chat, &config, RequestType::CompletionContinue, None));
+    chat.keep_snapshot(id, freeze(&chat, &config, RequestType::CompletionSwipe, None));
     save(&runtime, &mut chat);
     assert_eq!(count_rows(&store, "record"), 1);
-    assert_eq!(read_record(&store, id)["request_type"], "completion_continue");
+    assert_eq!(read_record(&store, id)["request_type"], "completion_swipe");
 }

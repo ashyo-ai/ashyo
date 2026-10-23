@@ -70,7 +70,6 @@ fn typed(chat: &Chat, config: &Config, content: &str, role: Role) -> chat::Resul
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Branching {
     Delete(Vec<Uuid>),
-    DeleteSwipe(Uuid, Uuid),
     Move(Vec<Uuid>, usize),
 }
 
@@ -633,7 +632,7 @@ impl Runtime {
         };
         chat.source = self.source.clone();
         chat.prompt_total = inspection::recorded_prompt_total(&chat, &store)?;
-        let view = viewed.then(|| ChatView::new(&chat, &config, false));
+        let view = viewed.then(|| ChatView::new(&chat, false));
         let opening;
         {
             let mut guard = self.lock();
@@ -772,7 +771,6 @@ impl Runtime {
             chat.check_streamable()?;
             let branched = match branching {
                 Branching::Delete(turns) => chat.delete_turns(turns)?,
-                Branching::DeleteSwipe(turn, message) => chat.delete_message(*turn, *message)?,
                 Branching::Move(turns, index) => chat.move_turns(turns, *index)?,
             };
             BranchView::new(chat, branched)

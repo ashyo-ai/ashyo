@@ -391,7 +391,7 @@ impl App {
             session.follow(&look, visible);
         }
         let mut shown = session.window(&look, visible, scheme);
-        if session.menu.is_some() && !shown.iter().any(|(_, row, _)| row.marked) {
+        if session.confirmation.is_some() && !shown.iter().any(|(_, row, _)| row.marked) {
             session.show_marked(&look, visible);
             shown = session.window(&look, visible, scheme);
         }
@@ -435,8 +435,9 @@ impl App {
         }
         scrollbar(buffer, Rect { height: self.layout.transcript, ..region }, top, total);
         let anchor = shown.iter().position(|(_, row, _)| row.marked);
-        if let (Some(menu), Some(y)) = (self.shown.as_mut().and_then(|session| session.menu.as_mut()), anchor) {
-            menu.popup.draw(buffer, region, (left, y as u16));
+        let asked = self.shown.as_mut().and_then(|session| session.confirmation.as_mut());
+        if let (Some(asked), Some(y)) = (asked, anchor) {
+            asked.popup.draw(buffer, region, (left, y as u16));
         }
     }
 

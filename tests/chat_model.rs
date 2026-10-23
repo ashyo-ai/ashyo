@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, Store, Timestamp, TreeViewKind,
-    Turn, Unsaved,
+    Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, Store, TreeViewKind, Turn,
+    Unsaved,
 };
 use ashyo::config::{Config, Kind};
 use serde_json::{Value, json};
@@ -47,25 +47,6 @@ fn chat_of(ids: &[&str]) -> Chat {
 
 fn turn_ids(chat: &Chat) -> Vec<String> {
     chat.turns.iter().map(|t| name(t.id)).collect()
-}
-
-#[test]
-fn deleting_an_alternate_keeps_the_active_one_or_its_neighbor() {
-    type Case<'a> = (&'a [&'a str], usize, usize, &'a [&'a str], Option<u16>);
-    let cases: [Case; 5] = [
-        (&["a", "b", "c"], 1, 0, &["b", "c"], Some(0)),
-        (&["a", "b", "c"], 1, 1, &["a", "c"], Some(1)),
-        (&["a", "b", "c"], 2, 2, &["a", "b"], Some(1)),
-        (&["a", "b", "c"], 1, 2, &["a", "b"], Some(1)),
-        (&["a"], 0, 0, &[], None),
-    ];
-    for (ids, active, index, ids_after, active_after) in cases {
-        let mut turn = alternates(ids, active);
-        assert_eq!(name(turn.delete_item(index, Timestamp::now()).id), ids[index]);
-        assert_eq!(alternate_ids(&turn), ids_after, "{ids:?} with {active} active, deleting {index}");
-        assert_eq!(turn.active_message, active_after, "{ids:?} with {active} active, deleting {index}");
-        assert!(turn.time_modified.is_some());
-    }
 }
 
 #[test]
@@ -374,33 +355,30 @@ fn a_delete_with_gaps_costs_a_link_for_each_run_between_them_and_a_split_whereve
 #[test]
 fn a_change_copies_its_turn_into_only_the_links_that_borrow_it() {
     let config = Config::default();
-    let swiped = turn("m3", vec![user("m3-m"), user("m3-x")], 0);
-    let rest = ["m4", "m5", "m6"].map(|id| child(id, None));
-    let mut chat = chat([vec![child("m1", None), child("m2", None), swiped], rest.to_vec()].concat());
+    let mut chat = chat(["m1", "m2", "m3", "m4", "m5", "m6", "m7"].map(|id| child(id, None)).to_vec());
     chat.delete_turns(&[id("m1")]).unwrap();
     let a = Spot { turn: id("m4"), via: chat.leaf() };
-    chat.switch_leaf(Some(id("m6"))).unwrap();
-    chat.delete_message(id("m3"), id("m3-x")).unwrap();
+    chat.switch_leaf(Some(id("m7"))).unwrap();
+    chat.move_turns(&[id("m4")], 2).unwrap();
     let rows = chat.turns.len();
     let (turn, own) = (chat.path()[2].id, chat.path()[2].alternates[0].id);
-    chat.edit_message(&config, turn, own, "b3").unwrap();
+    chat.edit_message(&config, turn, own, "b4").unwrap();
     assert_eq!(
         (said(&chat), chat.turns.len()),
-        (vec!["m1-m", "m2-m", "b3", "m4-m", "m5-m", "m6-m"], rows),
+        (vec!["m1-m", "m2-m", "b4", "m3-m", "m5-m", "m6-m", "m7-m"], rows),
         "nothing borrows it"
     );
     chat.edit_message(&config, id("m2"), id("m2-m"), "b2").unwrap();
     assert_eq!(chat.turns.len(), rows + 1, "the one link borrowing it gets a copy as it was");
-    chat.edit_message(&config, id("m5"), id("m5-m"), "b5").unwrap();
-    assert_eq!(said(&chat), ["m1-m", "b2", "b3", "m4-m", "b5", "m6-m"]);
+    chat.edit_message(&config, id("m6"), id("m6-m"), "b6").unwrap();
+    assert_eq!(said(&chat), ["m1-m", "b2", "b4", "m3-m", "m5-m", "b6", "m7-m"]);
     assert_eq!(chat.turns.len(), rows + 3, "a copy carrying the change and a link split around it");
-    chat.switch_leaf(Some(id("m6"))).unwrap();
+    chat.switch_leaf(Some(id("m7"))).unwrap();
     assert_eq!(
         said(&chat),
-        ["m1-m", "b2", "m3-m", "m4-m", "m5-m", "m6-m"],
+        ["m1-m", "b2", "m3-m", "m4-m", "m5-m", "m6-m", "m7-m"],
         "the turn it owned through parents changed in place"
     );
-    assert_eq!(chat.path()[2].item_count(), 2);
     let rows = chat.turns.len();
     chat.switch_to(Some(&a)).unwrap();
     let found = (said(&chat), chat.turns.len());
@@ -416,20 +394,6 @@ fn deleting_the_path_s_end_copies_nothing_and_moves_the_leaf_up() {
     assert_eq!(turn_ids(&chat), ["a", "b", "c"]);
     chat.delete_turns(&[id("a")]).unwrap();
     assert!(chat.path().is_empty() && chat.turns.len() == 3);
-}
-
-#[test]
-fn a_swipe_s_deletion_copies_its_turn_without_it() {
-    let mut chat = chat(vec![alternates(&["a", "b"], 1), turn("u", vec![user("c")], 0)]);
-    chat.delete_message(id("t"), id("b")).unwrap();
-    assert_eq!(said(&chat), ["a", "c"]);
-    let copy = chat.path()[0].clone();
-    assert_eq!((copy.item_count(), copy.active_message), (1, Some(0)));
-    assert_eq!(alternate_ids(chat.find_turn(id("t")).unwrap()), ["a", "b"], "the original keeps every swipe");
-    chat.delete_message(copy.id, copy.alternates[0].id).unwrap();
-    assert_eq!(said(&chat), ["c"], "its only swipe deletes the turn");
-    assert!(matches!(chat.delete_message(id("u"), id("zz")), Err(Error::MessageNotFound)));
-    assert!(matches!(chat.delete_message(id("t"), id("b")), Err(Error::TurnNotFound)), "a swipe off the path");
 }
 
 #[test]

@@ -1572,7 +1572,7 @@ mod tests {
         chat.edit_message(&config, added, more, "Less.").unwrap();
         saved(&mut chat, "a saved message edited", (true, ONE_TEXT));
         let other = Message::human(&chat, &config, "Other.".to_owned());
-        *chat.find_message_mut(added, more).unwrap().1 = other;
+        chat.change_message(added, more, |message, _| *message = other).unwrap();
         saved(&mut chat, "a saved message replaced", (true, ONE_TEXT));
         chat.keep_snapshot(answer, prompt(&chat));
         saved(&mut chat, "a reply recorded again", (true, "1 records, 0 items, 0 texts and 0 dictionaries"));

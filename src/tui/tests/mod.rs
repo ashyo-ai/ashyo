@@ -707,7 +707,7 @@ fn acts(app: &mut App) -> Vec<String> {
 
 fn tail_view(app: &App, id: &str) -> TurnView {
     let turn = app.runtime.with_chat(id, |chat| tail_turn_id(chat)).unwrap();
-    app.runtime.turn_view(id, turn).unwrap()
+    staging::turn_view(&app.runtime, id, turn)
 }
 
 fn add_turn(app: &App, id: &str, message: impl FnOnce(&ashyo::chat::Chat) -> Message) -> TurnView {
@@ -743,10 +743,9 @@ macro_rules! turn_event {
     };
 }
 
-fn delta(chat_id: &str, turn_id: Uuid, content: &str) -> StreamEvent {
+fn delta(chat_id: &str, content: &str) -> StreamEvent {
     StreamEvent::Delta {
         chat_id: chat_id.to_owned(),
-        turn_id,
         content: content.to_owned(),
         reasoning: String::new(),
         timing: Timing { content_duration: 0.5, ..Timing::default() },
@@ -821,35 +820,12 @@ fn popup(app: &App) -> Option<&Popup> {
         Some(Surface::Tree(tree)) => tree.popup(),
         Some(Surface::Files(files)) => files.asking.as_ref().map(super::files::Asking::popup),
         Some(_) => None,
-        None => app.menu().map(|menu| &menu.popup),
+        None => app.confirmation().map(|asked| &asked.popup),
     }
 }
 
 fn highlighted(app: &App) -> Option<String> {
     popup(app).and_then(|popup| popup.items.get(popup.cursor).cloned())
-}
-
-fn offered(app: &mut App) -> Vec<String> {
-    app.set_focus(Focus::Transcript);
-    press(app, &[KeyCode::Tab]);
-    let items = popup(app).map(|popup| popup.items.clone()).unwrap_or_default();
-    if app.menu().is_some() {
-        press(app, &[KeyCode::Esc]);
-    }
-    items
-}
-
-fn act(app: &mut App, label: &str) {
-    app.set_focus(Focus::Transcript);
-    press(app, &[KeyCode::Tab]);
-    for _ in 0..12 {
-        if highlighted(app).as_deref() == Some(label) {
-            break;
-        }
-        press(app, &[KeyCode::Tab]);
-    }
-    assert_eq!(highlighted(app).as_deref(), Some(label), "{label} is offered");
-    press(app, &[KeyCode::Enter]);
 }
 
 const KOBOLDCPP: &str = "127.0.0.1:5001";

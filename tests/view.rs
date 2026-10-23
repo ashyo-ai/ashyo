@@ -21,7 +21,7 @@ use crate::staging;
 use bundle::{ts, uuid};
 use json::map;
 use scratch::seeded;
-use staging::stage_account;
+use staging::{stage_account, turn_view};
 
 fn config_value() -> Value {
     json!({
@@ -354,7 +354,7 @@ fn an_entry_s_matching_options_read_as_their_board_rows() {
     assert_eq!(kinds.value.display, "Send, /sysgen", "in the options' order");
     let boxes: Vec<(&str, &str)> =
         kinds.value.entries.iter().map(|row| (row.checkbox.as_str(), row.text.as_str())).collect();
-    assert_eq!(boxes, [("[x]", "Send"), ("[ ]", "Swipe"), ("[ ]", "Continue"), ("[x]", "/sysgen")]);
+    assert_eq!(boxes, [("[x]", "Send"), ("[ ]", "Swipe"), ("[x]", "/sysgen")]);
 }
 
 #[test]
@@ -521,14 +521,12 @@ fn chat_settings_list_the_choices() {
 }
 
 #[test]
-fn a_text_completions_chat_serializes_its_prompt_and_continues() {
+fn a_text_completions_chat_serializes_its_prompt() {
     let (_, runtime) = seeded("text-settings", &config_value());
     let id = chat(&runtime, "Local");
     let settings = runtime.chat_settings(&id).unwrap();
     assert!(settings.prompt_serialized);
-    assert!(runtime.chat_status(&id).unwrap().can_continue);
     assert_eq!(settings.connection_protocol, Some(Protocol::TextCompletions));
-    assert!(runtime.chat_view(&id).unwrap().can_continue);
 }
 
 fn human(id: Uuid, content: &str) -> Message {
@@ -571,16 +569,13 @@ fn a_chat_view_lists_its_path_s_turns_and_their_active_message() {
     let c1 = closed(&runtime, turns);
     runtime.open_chat(&c1).unwrap();
     let view = runtime.chat_view(&c1).unwrap();
-    assert_eq!((view.name.as_str(), view.temporary, view.can_continue), ("Tea", false, false));
+    assert_eq!((view.name.as_str(), view.temporary), ("Tea", false));
     let [first, second] = &Vec::from(view.turns)[..] else { panic!("two turns on the path") };
     assert_eq!(
         (first.id, first.index, first.hidden, first.active_message, first.message_count()),
         (t1, 0, false, Some(0), 1)
     );
     assert_eq!((second.id, second.index, second.active_message, second.message_count()), (t2, 1, Some(1), 2));
-    let turn = runtime.turn_view(&c1, t1).unwrap();
-    assert_eq!(turn.index, 0);
-    assert!(matches!(runtime.turn_view(&c1, Uuid::nil()), Err(Error::Chat(ashyo::chat::Error::TurnNotFound))));
 }
 
 #[test]
@@ -731,7 +726,7 @@ fn the_frontend_view_hides_stale_counts_and_keeps_the_generation_s_own() {
     let c1 = closed(&runtime, turns);
     runtime.open_chat(&c1).unwrap();
     let tokens = || {
-        let tokens = runtime.turn_view(&c1, t2).unwrap().active().unwrap().current_tokens();
+        let tokens = turn_view(&runtime, &c1, t2).active().unwrap().current_tokens();
         (tokens.completion, tokens.reasoning)
     };
     assert_eq!(tokens(), (Some(7), Some(3)));
@@ -751,9 +746,9 @@ fn the_frontend_view_hides_stale_counts_and_keeps_the_generation_s_own() {
     };
     runtime.with_chat(&c1, rethink).unwrap().unwrap();
     assert_eq!(tokens(), (None, None));
-    let content = runtime.turn_view(&c1, t2).unwrap().active().unwrap().current_tokens();
+    let content = turn_view(&runtime, &c1, t2).active().unwrap().current_tokens();
     assert_eq!(content.content, None);
-    let generated = runtime.turn_view(&c1, t2).unwrap().active().unwrap().generated_tokens();
+    let generated = turn_view(&runtime, &c1, t2).active().unwrap().generated_tokens();
     assert_eq!((generated.completion, generated.reasoning), (Some(7), Some(3)), "the generation's own, through edits");
 }
 

@@ -35,7 +35,6 @@ use staging::{
     stage_account, stage_stub_account, staged, test_model_chat,
 };
 use transcript::{SYSTEM_PROMPT, populate_standard_transcript};
-use uuid::Uuid;
 
 #[track_caller]
 fn routed(name: &str, routes: &Routes) -> Runtime {
@@ -71,11 +70,6 @@ fn freeze(runtime: &Runtime, id: &str) -> Snapshot {
 
 fn encode(runtime: &Runtime, id: &str) -> String {
     encode_request(&freeze(runtime, id))
-}
-
-fn tail_turn_id(runtime: &Runtime, id: &str) -> Uuid {
-    let chat = runtime.open_chat(id).unwrap();
-    chat.turns.last().unwrap().id
 }
 
 fn encode_connection_test(runtime: &Runtime, id: &str) -> String {
@@ -124,9 +118,9 @@ fn counts(message: &Message) -> (u32, u32) {
     (model.completion_tokens, model.reasoning_tokens)
 }
 
-fn finalize(connection: &Connection, message: &mut Message, base: u32, snapshot: &Snapshot) {
+fn finalize(connection: &Connection, message: &mut Message, snapshot: &Snapshot) {
     let adapter = connection.adapter();
-    adapter.finalize(connection, message, base, snapshot).unwrap();
+    adapter.finalize(connection, message, snapshot).unwrap();
 }
 
 #[test]
@@ -508,16 +502,6 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
 }
 
 #[test]
-fn inspecting_a_continue_leaves_the_message_open() {
-    let runtime = staged("inspect-continue");
-    let id = koboldcpp_chat(&runtime, Some(SYSTEM_PROMPT));
-    populate(&runtime, &id, populate_standard_transcript);
-    let tail = tail_turn_id(&runtime, &id);
-    let inspection = runtime.inspect(&id, &Generate::Continue(tail)).unwrap().prompt;
-    assert!(inspection.artifact.ends_with("Its first customer was the sunrise itself."));
-}
-
-#[test]
 fn the_registry_lists_each_provider_once_with_what_it_needs() {
     let keys: Vec<ProviderKey> = ProviderKey::all().collect();
     let unique: HashSet<ProviderKey> = keys.iter().copied().collect();
@@ -797,23 +781,15 @@ fn openai_compatible_counts_a_reply_without_usage_by_its_byte_classes() {
         let measured_count = reported.map(|count| Estimate::measured(count, Method::TokenCount));
         Snapshot { measured_count, streamed_reasoning, ..freeze(&runtime, &id) }
     };
-    finalize(&adapter, &mut message, 0, &streamed(None, true));
+    finalize(&adapter, &mut message, &streamed(None, true));
     let counted = (count("Hello there, traveler."), count("A greeting."));
-    assert_eq!(counts(&message), counted, "a continued reply recounted");
+    assert_eq!(counts(&message), counted, "a reply without usage counted");
     (message.reply_mut().completion_tokens, message.reply_mut().reasoning_tokens) = (40, 0);
-    finalize(&adapter, &mut message, 0, &streamed(Some(100), true));
+    finalize(&adapter, &mut message, &streamed(Some(100), true));
     assert_eq!(message.reply_mut().completion_tokens, 40 - counted.1, "the counted reasoning taken from the usage");
     (message.reply_mut().reasoning, message.reply_mut().reasoning_tokens) = (Arc::new("".into()), 500);
-    finalize(&adapter, &mut message, 500, &streamed(None, false));
+    finalize(&adapter, &mut message, &streamed(None, false));
     assert_eq!(message.reply_mut().reasoning_tokens, 500, "unseen reasoning keeps its reported count");
-    (message.reply_mut().reasoning, message.reply_mut().completion_tokens) = (Arc::new("A greeting.".into()), 40);
-    finalize(&adapter, &mut message, 500, &streamed(Some(100), false));
-    let kept = counts(&message);
-    assert_eq!(kept, (40, 500), "a continuation adding no reasoning keeps its reported count");
-    (message.reply_mut().completion_tokens, message.reply_mut().reasoning_tokens) = (50, 1);
-    finalize(&adapter, &mut message, 1, &streamed(Some(100), true));
-    let recounted = counts(&message);
-    assert_eq!(recounted, (50 - (counted.1 - 1), counted.1), "a continuation reasoning again counted out of the usage");
 }
 
 #[test]

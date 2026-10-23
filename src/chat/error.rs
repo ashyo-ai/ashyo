@@ -69,14 +69,6 @@ pub enum Error {
     StreamingInProgress,
     #[error("The chat is still loading.")]
     StillLoading,
-    #[error("Continuing a message requires a text-completions connection.")]
-    ContinueNeedsTextCompletions,
-    #[error("Only the newest message can be continued.")]
-    ContinueNotNewest,
-    #[error("Only a model message can be continued.")]
-    ContinueNotModel,
-    #[error("There is nothing to continue.")]
-    NothingToContinue,
     #[error("This turn holds the most swipes it can.")]
     SwipesFull,
 }

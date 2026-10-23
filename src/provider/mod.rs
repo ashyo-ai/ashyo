@@ -214,17 +214,11 @@ pub trait Adapter: Sync {
 
     fn abort_generation(&self, _connection: &Connection) {}
 
-    fn finalize(
-        &self,
-        connection: &Connection,
-        message: &mut Message,
-        reasoning_tokens_base: u32,
-        _snapshot: &Snapshot,
-    ) -> runtime::Result<()> {
+    fn finalize(&self, connection: &Connection, message: &mut Message, _snapshot: &Snapshot) -> runtime::Result<()> {
         if let Some(tokens) = self.server_tokens() {
             count_reply(message, |text| tokens(connection, text, false))
         } else {
-            finalize_from_usage(message.reply_mut(), reasoning_tokens_base);
+            finalize_from_usage(message.reply_mut());
             Ok(())
         }
     }
@@ -384,9 +378,8 @@ fn count_reply(message: &mut Message, count: impl Fn(&str) -> runtime::Result<Op
     Ok(())
 }
 
-pub(crate) fn finalize_from_usage(model: &mut ModelReply, reasoning_tokens_base: u32) {
-    let reasoning = model.reasoning_tokens.saturating_sub(reasoning_tokens_base);
-    model.completion_tokens = model.completion_tokens.saturating_sub(reasoning);
+pub(crate) fn finalize_from_usage(model: &mut ModelReply) {
+    model.completion_tokens = model.completion_tokens.saturating_sub(model.reasoning_tokens);
 }
 
 #[cfg(test)]
@@ -406,12 +399,9 @@ mod tests {
     }
 
     #[test]
-    fn usage_reasoning_past_its_base_is_taken_out_of_the_completion_count() {
+    fn usage_reasoning_is_taken_out_of_the_completion_count() {
         let mut model = ModelReply { completion_tokens: 142, reasoning_tokens: 30, ..ModelReply::default() };
-        finalize_from_usage(&mut model, 0);
+        finalize_from_usage(&mut model);
         assert_eq!((model.completion_tokens, model.reasoning_tokens), (112, 30));
-        model.completion_tokens = 142;
-        finalize_from_usage(&mut model, 30);
-        assert_eq!(model.completion_tokens, 142);
     }
 }

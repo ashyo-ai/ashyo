@@ -586,14 +586,7 @@ fn a_persona_switch_reseeds_an_untouched_greeting_keeping_its_swipe_label_and_sw
     assert_eq!(turn.active().unwrap().content.as_str(), "Nyx waits for Ada by the gate.");
     assert_eq!((turn.active_message, turn.label.as_deref(), turn.hidden), (Some(2), Some("Gate"), true));
 
-    chat.delete_message(turn.id, turn.alternates[2].id).unwrap();
     update(&mut chat, &mut config, &persona(builtin::DEFAULT_PERSONA)).unwrap();
-    let turn = chat.tail_turn().unwrap();
-    assert_eq!(
-        (turn.item_count(), turn.active().unwrap().content.as_str()),
-        (3, "Back again?"),
-        "a deleted swipe untouched"
-    );
 
     config.update_item(Kind::Character, "Nyx", &map(json!({"greetings": ["Hi, {{user}}."]}))).unwrap();
     update(&mut chat, &mut config, &persona("Ada")).unwrap();

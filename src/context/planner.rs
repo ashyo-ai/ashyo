@@ -22,7 +22,7 @@ const FIRST_REVEAL: usize = 64;
 struct Window {
     fixed: usize,
     first: usize,
-    pinned: [Option<usize>; 2],
+    pinned: Option<usize>,
 }
 
 impl Window {
@@ -42,7 +42,7 @@ impl Window {
     }
 
     fn pins(&self, index: usize) -> bool {
-        self.pinned.contains(&Some(index))
+        self.pinned == Some(index)
     }
 }
 
@@ -55,13 +55,8 @@ fn find_last_chat_message(candidates: &[Candidate], role: Role) -> Option<usize>
 fn collect_droppable_context_items(snapshot: &Snapshot) -> Vec<usize> {
     let candidates = &snapshot.plan.candidates;
     let pinned = find_last_chat_message(candidates, Role::User);
-    let continued = match snapshot.request_type {
-        RequestType::CompletionContinue => find_last_chat_message(candidates, Role::Assistant),
-        RequestType::Completion | RequestType::CompletionSwipe | RequestType::Sysgen => None,
-    };
-    let mut droppable: Vec<usize> = (0..candidates.len())
-        .filter(|&index| candidates[index].kind.is_evictable() && Some(index) != pinned && Some(index) != continued)
-        .collect();
+    let mut droppable: Vec<usize> =
+        (0..candidates.len()).filter(|&index| candidates[index].kind.is_evictable() && Some(index) != pinned).collect();
     droppable.sort_by_key(|&index| drop_order(&candidates[index]));
     droppable
 }
@@ -222,17 +217,13 @@ impl Estimator<'_> {
         let fixed = snapshot.plan.candidates.len();
         self.estimate_positions(snapshot, 0..fixed);
         let count = transcript.len();
-        let continued = match snapshot.request_type {
-            RequestType::CompletionContinue => transcript.last_with_role(crate::chat::Role::Assistant),
-            RequestType::Completion | RequestType::CompletionSwipe | RequestType::Sysgen => None,
-        };
-        let pinned = [transcript.last_with_role(crate::chat::Role::User), continued];
+        let pinned = transcript.last_with_role(crate::chat::Role::User);
         let mut window = Window { fixed, first: count.max(1), pinned };
         if count > 0 {
             snapshot.plan.candidates.push(transcript.candidate(0));
             self.estimate_positions(snapshot, fixed..fixed + 1);
         }
-        let newest = pinned.into_iter().flatten().chain([count.saturating_sub(1)]).min().unwrap_or(0);
+        let newest = pinned.unwrap_or(count.saturating_sub(1));
         self.reveal_transcript(snapshot, transcript, &mut window, if snapshot.budget.is_some() { newest } else { 1 });
         if let Some(prompt) = prompt {
             let at = snapshot.plan.candidates.len();
@@ -252,7 +243,7 @@ impl Estimator<'_> {
     ) -> Option<usize> {
         let mut kept = 0;
         let pinned = window.pinned;
-        for index in (0..transcript.len()).rev().filter(|index| !pinned.contains(&Some(*index))) {
+        for index in (0..transcript.len()).rev().filter(|&index| pinned != Some(index)) {
             if window.position(index).is_none() {
                 let span = (transcript.len() - window.first).max(FIRST_REVEAL);
                 self.reveal_transcript(snapshot, transcript, window, (index + 1).saturating_sub(span));
@@ -455,14 +446,14 @@ impl Estimator<'_> {
     ) -> Result<Snapshot> {
         let skipped_turn = match request_type {
             RequestType::CompletionSwipe => source_turn,
-            RequestType::Completion | RequestType::CompletionContinue | RequestType::Sysgen => None,
+            RequestType::Completion | RequestType::Sysgen => None,
         };
         let inputs = Inputs::freeze(chat, config)?;
         let budget = freeze_context_budget(chat, config, &inputs)?;
         let transcript = Transcript::new(chat, skipped_turn, draft);
         let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
         let rules = Rules::of(&chat.state, config)?;
-        let transcript = transcript.with_rules(&rules, &macros, request_type == RequestType::CompletionContinue);
+        let transcript = transcript.with_rules(&rules, &macros);
         let framed = (chat, &transcript, &macros);
         let (rolls, overflow_retry) = match replan {
             Some(Replan::Overflowed(refused)) => (refused.lore.rolls.clone(), true),

@@ -257,20 +257,20 @@ mod tests {
     fn a_reply_shows_its_held_prompt_until_its_record_is_written() {
         let (store, config, mut chat, id) = replied("record-landing", &["Hello there."]);
         committed(&mut chat, &store);
-        let continued = snapshot(&chat, &config, RequestType::CompletionContinue);
-        chat.keep_snapshot(id, continued);
+        let swiped = snapshot(&chat, &config, RequestType::CompletionSwipe);
+        chat.keep_snapshot(id, swiped);
         let itemize = |chat: &Chat| {
             let records = store.records().unwrap();
             let itemization = read_message_itemization(records.as_ref(), chat, id).unwrap();
             (itemization.status, itemization.prompt.unwrap().snapshot.request_type)
         };
-        let held = (ItemizationStatus::InMemory, RequestType::CompletionContinue);
+        let held = (ItemizationStatus::InMemory, RequestType::CompletionSwipe);
         assert_eq!(itemize(&chat), held, "the file holds the earlier prompt's record");
         let commit = chat.take_commit(&store);
         assert_eq!(itemize(&chat), held, "while its write is under way");
         store.commit(&commit).unwrap();
         chat.land_commit(&commit);
-        assert_eq!(itemize(&chat), (ItemizationStatus::Recorded, RequestType::CompletionContinue));
+        assert_eq!(itemize(&chat), (ItemizationStatus::Recorded, RequestType::CompletionSwipe));
     }
 
     #[test]

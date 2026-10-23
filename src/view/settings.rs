@@ -76,7 +76,6 @@ pub struct ChatStatus {
     pub character: String,
     pub provider: Option<ProviderKey>,
     pub model: Option<String>,
-    pub can_continue: bool,
 }
 
 impl ChatStatus {
@@ -91,7 +90,6 @@ impl ChatStatus {
             character: state.character(config)?.name.clone(),
             provider,
             model: model.filter(|model| !model.is_empty()),
-            can_continue: state.protocol(config).is_some_and(Protocol::continues_message),
         })
     }
 }

@@ -135,24 +135,20 @@ pub fn estimate_overhead(snapshot: &Snapshot) -> Vec<(Overhead, Estimate)> {
         let tokens = messages.len() as i64 * CHAT_MESSAGE_OVERHEAD_TOKENS;
         return vec![(Overhead::MessageEnvelope, Estimate::measured(tokens, Method::FixedOverhead))];
     };
-    let speaker = snapshot.request_type.speaker();
     let items: Vec<&Candidate> = selected.iter().filter(|item| !item.is_context_row()).collect();
     let story_string = instruct.render_story_string(inputs, &selected);
-    let messages = instruct.render_messages(inputs, &items, speaker.is_none());
+    let messages = instruct.render_messages(inputs, &items);
     let item_weight: i64 = items.iter().map(|item| measure_token_weight(&instruct.render_message(inputs, item))).sum();
     let row_weight: i64 = (0..selected.len())
         .filter(|&index| selected[index].is_context_row())
         .map(|index| measure_context_row_item_weight(inputs, &selected, index))
         .sum();
-    let mut overhead = vec![
+    let prefix = instruct.render_generation_prefix(inputs, snapshot.request_type.speaker());
+    vec![
         (Overhead::StoryString, estimate_token_weight(measure_token_weight(&story_string) - row_weight)),
         (Overhead::FillerMessage, estimate_token_weight(measure_token_weight(&messages) - item_weight)),
-    ];
-    if let Some(speaker) = speaker {
-        let prefix = instruct.render_generation_prefix(inputs, speaker);
-        overhead.push((Overhead::GenerationPrefix, estimate_token_weight(measure_token_weight(&prefix))));
-    }
-    overhead
+        (Overhead::GenerationPrefix, estimate_token_weight(measure_token_weight(&prefix))),
+    ]
 }
 
 pub fn build_prompt_estimate(snapshot: &Snapshot) -> PromptEstimate {

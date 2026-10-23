@@ -12,7 +12,6 @@ use crate::context::{
 use crate::report::Chain;
 use crate::view::ContextUsage;
 
-use super::streaming::continuation;
 use super::{Connection, Error, Result, Runtime, StreamEvent, typed};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +19,6 @@ pub enum Generate {
     Send(String),
     Sysgen(String),
     Swipe(Uuid),
-    Continue(Uuid),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,14 +73,6 @@ impl Runtime {
             Generate::Swipe(turn_id) => {
                 let (chat, _, _) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
                 (chat.clone(), None, None, (RequestType::CompletionSwipe, Some(turn_id)))
-            }
-            Generate::Continue(turn_id) => {
-                let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
-                chat.check_continuable(&config, turn, message)?;
-                let continued = continuation(chat, turn.id, message.id)?;
-                let mut chat = chat.clone();
-                chat.put_message(turn_id, continued)?;
-                (chat, None, None, (RequestType::CompletionContinue, None))
             }
         };
         drop(shared);

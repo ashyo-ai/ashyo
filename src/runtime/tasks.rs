@@ -52,7 +52,7 @@ mod tests {
     use crate::chat::{Bundle, Chat, Store, TreeViewKind, Turn};
     use crate::config::Kind;
     use crate::runtime::writer::WRITE_INTERVAL;
-    use crate::runtime::{Branching, Direction, StreamEvent};
+    use crate::runtime::{Direction, StreamEvent};
     use crate::settings_patch;
     use crate::support::bundle::{generated, turn, uuid};
     use crate::support::logs;
@@ -118,12 +118,6 @@ mod tests {
         check("a new turn");
         add_turn(&runtime, &chat_id, "b", &["b1"], None);
         check("a new reply");
-        let grow = |chat: &mut Chat| {
-            let now = chat.source.now();
-            chat.find_message_mut(uuid("b"), uuid("b1")).unwrap().1.edit("Once upon".to_owned(), now);
-        };
-        runtime.with_chat(&chat_id, grow).unwrap();
-        check("a streamed reply growing");
         let path = runtime.catalog_entry(&chat_id).unwrap().path;
         let label = |label: Option<&str>| {
             sql(&path, "UPDATE turn SET label = ?1 WHERE id = ?2", params![label, &uuid("b").as_bytes()[..]]);
@@ -145,8 +139,6 @@ mod tests {
         check("a new alternate");
         runtime.swipe_turn(&chat_id, uuid("b"), Direction::Left).unwrap();
         check("a swipe");
-        runtime.branch(&chat_id, &Branching::DeleteSwipe(uuid("b"), uuid("b2"))).unwrap();
-        check("a deleted alternate");
         let modified = runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap();
         assert!(runtime.stamp_content_tokens(&chat_id, uuid("a1"), 3, crate::chat::hash("Edited.")));
         assert_eq!(runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap(), modified, "stamp modifies nothing");
