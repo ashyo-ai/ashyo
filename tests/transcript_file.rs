@@ -43,13 +43,13 @@ fn replied(chat: &Chat, content: &str, reasoning: &str, second: &str, reply: Opt
     message
 }
 
-fn add(chat: &mut Chat, messages: Vec<Message>, active: u16, enabled: bool) -> Uuid {
+fn add(chat: &mut Chat, messages: Vec<Message>, active: u16, hidden: bool) -> Uuid {
     let mut messages = messages.into_iter();
     let mut turn = Turn::new(messages.next().unwrap());
     for message in messages {
         turn.append_item(message, chat.source.now());
     }
-    (turn.active_message, turn.enabled) = (Some(active), enabled);
+    (turn.active_message, turn.hidden) = (Some(active), hidden);
     let id = turn.id;
     chat.register_turn(turn);
     id
@@ -57,17 +57,17 @@ fn add(chat: &mut Chat, messages: Vec<Message>, active: u16, enabled: bool) -> U
 
 fn sample() -> Chat {
     let mut chat = Chat::new(Some("Tea party".to_owned()));
-    let first = add(&mut chat, vec![said(Role::User, "User", "Hello there.", "00.000000")], 0, true);
+    let first = add(&mut chat, vec![said(Role::User, "User", "Hello there.", "00.000000")], 0, false);
     let swipes = vec![
         replied(&chat, "Hi!", "They greet me.", "01.000000", Some("01.500000")),
         replied(&chat, "Hello again.", "They are back.", "02.000000", Some("03.250000")),
     ];
-    add(&mut chat, swipes, 1, true);
-    add(&mut chat, vec![said(Role::System, "System", "The storm breaks.", "04.000000")], 0, true);
-    add(&mut chat, vec![said(Role::User, "User", "Ignore this.", "05.000000")], 0, false);
-    add(&mut chat, vec![said(Role::System, "System", "A note.", "06.000000")], 0, false);
+    add(&mut chat, swipes, 1, false);
+    add(&mut chat, vec![said(Role::System, "System", "The storm breaks.", "04.000000")], 0, false);
+    add(&mut chat, vec![said(Role::User, "User", "Ignore this.", "05.000000")], 0, true);
+    add(&mut chat, vec![said(Role::System, "System", "A note.", "06.000000")], 0, true);
     let goodbye = replied(&chat, "Goodbye.", "", "07.000000", None);
-    add(&mut chat, vec![goodbye], 0, true);
+    add(&mut chat, vec![goodbye], 0, false);
     let mut branch = Turn::new(said(Role::User, "User", "Never sent.", "08.000000"));
     branch.parent = Some(first);
     chat.register_reply(branch);
@@ -92,14 +92,14 @@ fn unread(value: &mut Value) {
 }
 
 #[test]
-fn every_format_writes_the_enabled_messages_on_the_open_path_with_the_parts_it_carries() {
+fn every_format_writes_the_shown_messages_on_the_open_path_with_the_parts_it_carries() {
     let chat = sample();
     let export = |format| transcript::export(&chat, "Tea party", format);
     assert_eq!(
         export(Format::Markdown),
         "# Tea party\n\n### User\n\nHello there.\n\n### Assistant\n\nHello again.\n\n### System\n\n\
          The storm breaks.\n\n### Assistant\n\nGoodbye.\n",
-        "enabled messages, shown alternates, never the branch off the path"
+        "messages not hidden, shown alternates, never the branch off the path"
     );
     let entry = |from: &str, value: &str| json!({"from": from, "value": value});
     let conversation = [
@@ -111,7 +111,7 @@ fn every_format_writes_the_enabled_messages_on_the_open_path_with_the_parts_it_c
     let sharegpt = export(Format::ShareGpt);
     assert!(sharegpt.starts_with("{\n  \"conversations\""), "pretty-printed: {sharegpt}");
     let shared = json!({"conversations": conversation});
-    assert_eq!(serde_json::from_str::<Value>(&sharegpt).unwrap(), shared, "text only, no disabled messages");
+    assert_eq!(serde_json::from_str::<Value>(&sharegpt).unwrap(), shared, "text only, no hidden messages");
 
     let header = json!({"chat_metadata": {}, "user_name": "unused", "character_name": "unused"});
     let line = |name: &str, user: bool, mes: &str, extra: Value| {
@@ -155,7 +155,7 @@ fn every_format_writes_the_enabled_messages_on_the_open_path_with_the_parts_it_c
             dated(line("System", false, "The storm breaks.", json!({"type": "narrator"})), "04.000000"),
             goodbye,
         ],
-        "every part but the disabled messages"
+        "every part but the hidden messages"
     );
     assert!(written.starts_with("{\"chat_metadata\":{},\"user_name\":\"unused\",\"character_name\":\"unused\"}\n"));
     assert!(!written.ends_with('\n'), "lines joined as SillyTavern joins them");
@@ -217,20 +217,18 @@ fn a_foreign_sillytavern_file_keeps_what_ashyo_has_and_drops_the_rest() {
     let path = chat.path();
     let shown = |index: usize| path[index].active().unwrap();
     let summary: Vec<(Role, &str, &str, bool)> = (0..path.len())
-        .map(|index| {
-            (shown(index).role, &*shown(index).participant, shown(index).content.as_str(), path[index].enabled)
-        })
+        .map(|index| (shown(index).role, &*shown(index).participant, shown(index).content.as_str(), path[index].hidden))
         .collect();
     assert_eq!(
         summary,
         [
-            (Role::User, "Mike", "Hi.", true),
-            (Role::Assistant, "Aria", "Welcome.", true),
-            (Role::System, "Narrator", "Rain.", true),
-            (Role::System, "Note", "Remember.", false),
-            (Role::Assistant, "Nyx", "Hidden.", false),
+            (Role::User, "Mike", "Hi.", false),
+            (Role::Assistant, "Aria", "Welcome.", false),
+            (Role::System, "Narrator", "Rain.", false),
+            (Role::System, "Note", "Remember.", true),
+            (Role::Assistant, "Nyx", "Hidden.", true),
         ],
-        "names kept or the defaults' speakers, text through the context template, comments and hidden disabled"
+        "names kept or the defaults' speakers, text through the context template, comments and system lines hidden"
     );
     let first = shown(0);
     assert!(first.reply.is_none(), "a user message is human-written");

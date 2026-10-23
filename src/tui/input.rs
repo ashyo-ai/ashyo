@@ -8,8 +8,8 @@ use super::board::Board;
 use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
-    CHAT, CLOSE, COMMANDS, DELETE, DISABLE, ENABLE, GOTO, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND,
-    SETTINGS, SYSGEN, TEMP, TREE, Unnumbered, lookup, message_number, message_numbers, sent_from,
+    CHAT, CLOSE, COMMANDS, DELETE, GOTO, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, SYSGEN,
+    TEMP, TREE, UNHIDE, Unnumbered, lookup, message_number, message_numbers, sent_from,
 };
 use super::completion::{Dock, Source};
 use super::editor::{EditKind, line_breaks};
@@ -690,7 +690,7 @@ impl App {
                     let model = Value::String(argument.to_owned());
                     self.command(Action::Set(Target::Connection("model"), model));
                 }
-                DELETE | DISABLE | ENABLE => self.by_number(name, argument),
+                DELETE | HIDE | UNHIDE => self.by_number(name, argument),
                 GOTO => self.goto(argument),
                 INSPECT => {
                     if let Some(chat) = self.chat_mut() {
@@ -757,7 +757,7 @@ impl App {
         let turns = numbers.into_iter().map(|number| chat.turns[messages[number - 1]].id).collect();
         self.command(match name {
             DELETE => Action::DeleteTurns(turns),
-            _ => Action::SetTurnsEnabled(turns, name == ENABLE),
+            _ => Action::SetTurnsHidden(turns, name == HIDE),
         });
     }
 

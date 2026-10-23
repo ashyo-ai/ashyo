@@ -435,7 +435,7 @@ fn selecting_a_character_seeds_an_empty_chat_with_its_greetings() {
     let turn = chat.tail_turn().unwrap();
     assert_eq!(turn.parent, None, "the first turn");
     assert_eq!(chat.leaf(), Some(turn.id), "and the leaf");
-    assert!(turn.enabled);
+    assert!(!turn.hidden);
     assert_eq!(turn.active_message, Some(0));
     assert_eq!(contents(turn), ["You made it after all.", "Back again?", "Nyx waits for Ada by the gate."]);
     for message in &turn.alternates {
@@ -584,7 +584,7 @@ fn a_persona_switch_reseeds_an_untouched_greeting_keeping_its_swipe_label_and_sw
     assert_eq!((chat.turns.len(), chat.leaf()), (1, Some(turn.id)), "the old greeting dropped");
     assert_ne!(turn.id, first);
     assert_eq!(turn.active().unwrap().content.as_str(), "Nyx waits for Ada by the gate.");
-    assert_eq!((turn.active_message, turn.label.as_deref(), turn.enabled), (Some(2), Some("Gate"), false));
+    assert_eq!((turn.active_message, turn.label.as_deref(), turn.hidden), (Some(2), Some("Gate"), true));
 
     chat.delete_message(turn.id, turn.alternates[2].id).unwrap();
     update(&mut chat, &mut config, &persona(builtin::DEFAULT_PERSONA)).unwrap();
@@ -603,7 +603,7 @@ fn a_persona_switch_reseeds_an_untouched_greeting_keeping_its_swipe_label_and_sw
     let both = SettingsPatch { persona: Some(builtin::DEFAULT_PERSONA.to_owned()), ..select("Hoot") };
     update(&mut chat, &mut config, &both).unwrap();
     let turn = chat.tail_turn().unwrap();
-    assert_eq!((contents(turn), turn.label.as_deref(), turn.enabled), (vec!["Hoo."], None, true), "the character wins");
+    assert_eq!((contents(turn), turn.label.as_deref(), turn.hidden), (vec!["Hoo."], None, false), "the character wins");
 }
 
 type Touch = fn(&mut Chat, &mut Config);

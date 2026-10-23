@@ -716,7 +716,7 @@ impl Chat {
         let count = seeded.item_count();
         seeded.active_message = turn.active_message.filter(|&at| usize::from(at) < count).or(Some(0));
         seeded.label.clone_from(&turn.label);
-        seeded.enabled = turn.enabled;
+        seeded.hidden = turn.hidden;
         self.drop_leaf();
         self.drop_greeting(greeting)?;
         self.register_turn(seeded);

@@ -50,8 +50,8 @@ pub const TREE: &str = "/tree";
 pub const CHAT: &str = "/chat";
 pub const CLOSE: &str = "/close";
 pub const DELETE: &str = "/delete";
-pub const DISABLE: &str = "/disable";
-pub const ENABLE: &str = "/enable";
+pub const HIDE: &str = "/hide";
+pub const UNHIDE: &str = "/unhide";
 pub const GOTO: &str = "/goto";
 pub const INSPECT: &str = "/inspect";
 pub const SETTINGS: &str = "/settings";
@@ -77,8 +77,8 @@ pub const COMMANDS: &[Command] = &[
     },
     Command::bare(CLOSE, "Close this chat").in_chat(),
     Command::text(DELETE, NUMBERS, "Delete messages by number or range").held(Chat::busy),
-    Command::text(DISABLE, NUMBERS, "Disable messages by number or range").held(Chat::busy),
-    Command::text(ENABLE, NUMBERS, "Enable messages by number or range").held(Chat::busy),
+    Command::text(HIDE, NUMBERS, "Hide messages by number or range").held(Chat::busy),
+    Command::text(UNHIDE, NUMBERS, "Unhide messages by number or range").held(Chat::busy),
     Command::text(GOTO, "<n>", "Jump to a message by number").held(Chat::partial),
     Command::text(
         SEND,

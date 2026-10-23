@@ -96,7 +96,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let coffee_path = paths.chats_dir.join("coffee.db");
     fs::rename(written_coffee, &coffee_path).unwrap();
     let newer = paths.chats_dir.join("newer.db");
-    rusqlite::Connection::open(&newer).unwrap().pragma_update(None, "user_version", 5).unwrap();
+    rusqlite::Connection::open(&newer).unwrap().pragma_update(None, "user_version", 6).unwrap();
     fs::write(paths.chats_dir.join("broken.db"), "not a database, though long enough to have a header").unwrap();
     let capitals = "UPDATE chat SET state = json_set(state, '$.leaf', ?1)";
     let leaf = uuid("leaf").to_string().to_uppercase();
@@ -106,7 +106,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let mark = logs::mark();
     let runtime = scratch::prepare(paths.clone());
     let skipped =
-        format!("Skipped chat newer.db: chat {} has format version 5, not the 4 this app reads", newer.display());
+        format!("Skipped chat newer.db: chat {} has format version 6, not the 5 this app reads", newer.display());
     assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     assert_eq!(logs::reports_since(mark, "Skipped chat broken.db: chat database").len(), 1);
     let damaged_file = damaged_path.file_name().unwrap().display();
@@ -133,8 +133,8 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
     runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
     runtime.close_chat(&id).unwrap();
     let path = scratch::saved(&runtime, &id);
-    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 3).unwrap();
-    let refused = format!("chat {} has format version 3, not the 4 this app reads", path.display());
+    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 4).unwrap();
+    let refused = format!("chat {} has format version 4, not the 5 this app reads", path.display());
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     assert!(matches!(&opened, Err(error) if error.to_string() == refused), "{opened:?}");
     let export = paths.data_dir().join("Tea.md");
@@ -368,17 +368,17 @@ fn switching_to_an_unknown_turn_or_in_an_unloaded_chat_is_refused() {
 }
 
 #[test]
-fn a_turn_a_copy_replaced_is_enabled_and_disabled_through_its_copy() {
-    let runtime = scratch::runtime("enable-replaced");
+fn a_turn_a_copy_replaced_is_hidden_and_unhidden_through_its_copy() {
+    let runtime = scratch::runtime("hide-replaced");
     let id = chat_of_three(&runtime);
     let (a, c) = (uuid("a"), uuid("c"));
     runtime.branch(&id, &Branching::Delete(vec![a])).unwrap();
-    let disabled = runtime.set_turns_enabled(&id, std::slice::from_ref(&c), false).unwrap();
-    assert_eq!(disabled[0].was, Some(c), "a copy in the shared turn's place");
-    let again = runtime.set_turns_enabled(&id, std::slice::from_ref(&c), false).unwrap();
-    assert!(again.is_empty(), "the copy already disabled");
-    let enabled = runtime.set_turns_enabled(&id, std::slice::from_ref(&c), true).unwrap();
-    assert!(enabled[0].enabled && enabled[0].id == disabled[0].id && enabled[0].was == Some(c));
+    let hidden = runtime.set_turns_hidden(&id, std::slice::from_ref(&c), true).unwrap();
+    assert_eq!(hidden[0].was, Some(c), "a copy in the shared turn's place");
+    let again = runtime.set_turns_hidden(&id, std::slice::from_ref(&c), true).unwrap();
+    assert!(again.is_empty(), "the copy already hidden");
+    let unhidden = runtime.set_turns_hidden(&id, std::slice::from_ref(&c), false).unwrap();
+    assert!(!unhidden[0].hidden && unhidden[0].id == hidden[0].id && unhidden[0].was == Some(c));
 }
 
 #[test]
@@ -504,19 +504,19 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     assert_eq!(right, runtime.turn_view(&id, a).unwrap());
     assert_eq!(right.active().unwrap().id, a1);
 
-    runtime.set_turns_enabled(&id, std::slice::from_ref(&a), false).unwrap();
+    runtime.set_turns_hidden(&id, std::slice::from_ref(&a), true).unwrap();
     let b = runtime.open_chat(&id).unwrap().turns[1].id;
     let before = runtime.open_chat(&id).unwrap().turns[0].clone();
-    let disabled = runtime.set_turns_enabled(&id, &[a, b], false).unwrap();
-    assert_eq!(disabled, [runtime.turn_view(&id, b).unwrap()], "the turn already disabled left alone");
-    assert!(!disabled[0].enabled && runtime.open_chat(&id).unwrap().turns[0] == before);
-    let error = runtime.set_turns_enabled(&id, &[a, Uuid::nil()], true).unwrap_err();
+    let hidden = runtime.set_turns_hidden(&id, &[a, b], true).unwrap();
+    assert_eq!(hidden, [runtime.turn_view(&id, b).unwrap()], "the turn already hidden left alone");
+    assert!(hidden[0].hidden && runtime.open_chat(&id).unwrap().turns[0] == before);
+    let error = runtime.set_turns_hidden(&id, &[a, Uuid::nil()], false).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
-    assert!(!runtime.open_chat(&id).unwrap().turns[0].enabled, "an unknown turn changes none");
-    assert_eq!(runtime.set_turns_enabled(&id, &[a, b], true).unwrap().len(), 2);
-    let twice = runtime.set_turns_enabled(&id, &[a, a], false).unwrap();
-    assert!(twice.len() == 1 && !runtime.turn_view(&id, a).unwrap().enabled, "a turn listed twice set once");
-    runtime.set_turns_enabled(&id, std::slice::from_ref(&a), true).unwrap();
+    assert!(runtime.open_chat(&id).unwrap().turns[0].hidden, "an unknown turn changes none");
+    assert_eq!(runtime.set_turns_hidden(&id, &[a, b], false).unwrap().len(), 2);
+    let twice = runtime.set_turns_hidden(&id, &[a, a], true).unwrap();
+    assert!(twice.len() == 1 && runtime.turn_view(&id, a).unwrap().hidden, "a turn listed twice set once");
+    runtime.set_turns_hidden(&id, std::slice::from_ref(&a), false).unwrap();
 
     let b = runtime.open_chat(&id).unwrap().turns[1].id;
     let edited = runtime.edit_message(&id, b, b1, true, "Thought it through.").unwrap();

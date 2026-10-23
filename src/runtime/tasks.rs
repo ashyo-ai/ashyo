@@ -129,15 +129,15 @@ mod tests {
             sql(&path, "UPDATE turn SET label = ?1 WHERE id = ?2", params![label, &uuid("b").as_bytes()[..]]);
         };
         label(Some("untouched"));
-        runtime.set_turns_enabled(&chat_id, &[uuid("a")], false).unwrap();
+        runtime.set_turns_hidden(&chat_id, &[uuid("a")], true).unwrap();
         runtime.flush();
         let turns = saved(&runtime, &chat_id).turns;
         let turn = |name: &str| turns.iter().find(|turn| turn.id == uuid(name)).unwrap();
-        assert!(!turn("a").enabled && turn("b").label.as_deref() == Some("untouched"), "the toggled turn alone");
+        assert!(turn("a").hidden && turn("b").label.as_deref() == Some("untouched"), "the toggled turn alone");
         label(None);
-        check("a disabled turn");
-        runtime.set_turns_enabled(&chat_id, &[uuid("a")], true).unwrap();
-        check("an enabled turn");
+        check("a hidden turn");
+        runtime.set_turns_hidden(&chat_id, &[uuid("a")], false).unwrap();
+        check("an unhidden turn");
         runtime.edit_message(&chat_id, uuid("a"), uuid("a1"), false, "Edited.").unwrap();
         check("an edit");
         runtime.edit_message(&chat_id, uuid("b"), uuid("b1"), true, "Hmm.").unwrap();
@@ -203,7 +203,7 @@ mod tests {
         let chat_id = runtime.create_chat(false);
         add_turn(&runtime, &chat_id, "a", &["a1"], None);
         runtime.flush();
-        runtime.set_turns_enabled(&chat_id, &[uuid("a")], false).unwrap();
+        runtime.set_turns_hidden(&chat_id, &[uuid("a")], true).unwrap();
         assert!(runtime.close_chat(&chat_id).unwrap(), "a close leaves the toggle to the writer");
         assert_eq!(runtime.saving(), std::slice::from_ref(&chat_id));
         runtime.start_open_chat(&chat_id, 24);
@@ -211,6 +211,6 @@ mod tests {
         runtime.flush();
         assert!(runtime.saving().is_empty());
         awaited(&events, |event| matches!(event, StreamEvent::Opened { chat_id: opened, .. } if *opened == chat_id));
-        assert!(!runtime.with_chat(&chat_id, |chat| chat.turns[0].enabled).unwrap(), "the pending toggle");
+        assert!(runtime.with_chat(&chat_id, |chat| chat.turns[0].hidden).unwrap(), "the pending toggle");
     }
 }

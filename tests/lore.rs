@@ -120,9 +120,9 @@ fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
     set_lore(&mut chat, &mut config, json!({"lore_scan_depth": 0}));
     assert_eq!(fired(&chat, &config, completion, None), ["Always."], "a depth of 0 fires only constants");
     set_lore(&mut chat, &mut config, json!({"lore_scan_depth": 2}));
-    Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).enabled = false;
-    assert_eq!(fired(&chat, &config, completion, None), ["Dragons.", "Always."], "a disabled turn is skipped");
-    Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).enabled = true;
+    Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).hidden = true;
+    assert_eq!(fired(&chat, &config, completion, None), ["Dragons.", "Always."], "a hidden turn is skipped");
+    Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).hidden = false;
     add_model_turn(&mut chat, "The dragon roars.");
     let tail = tail_turn_id(&chat);
     assert_eq!(fired(&chat, &config, RequestType::CompletionContinue, None), ["Dragons.", "Always."]);

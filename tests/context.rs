@@ -254,7 +254,7 @@ fn candidates_are_collected_in_prompt_order_with_their_contents_and_each_message
 }
 
 #[test]
-fn empty_disabled_and_skipped_items_are_left_out() {
+fn empty_disabled_hidden_and_skipped_items_are_left_out() {
     let mut config = config(&json!([
         {"section": "system_prompt"},
         {"section": "persona", "enabled": false},

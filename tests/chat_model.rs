@@ -104,11 +104,11 @@ fn constructors_stamp_the_selected_persona_and_character_or_the_fixed_system_nam
 fn toggling_marks_the_turn_and_chat() {
     let mut chat = chat_of(&["a"]);
     chat.toggle_turn(id("a")).unwrap();
-    assert!(!chat.turns[0].enabled);
+    assert!(chat.turns[0].hidden);
     assert!(chat.turns[0].time_modified.is_some());
     assert!(chat.time_modified.is_some());
     chat.toggle_turn(id("a")).unwrap();
-    assert!(chat.turns[0].enabled);
+    assert!(!chat.turns[0].hidden);
 }
 
 #[test]
@@ -475,7 +475,7 @@ fn a_move_makes_one_branch_marking_what_changed_place_as_moved() {
 fn operations_act_on_a_turn_where_it_stands() {
     let mut chat = forked("c");
     chat.toggle_turn(id("y")).unwrap();
-    assert!(!chat.find_turn(id("y")).unwrap().enabled);
+    assert!(chat.find_turn(id("y")).unwrap().hidden);
     chat.edit_message(&Config::default(), id("x"), id("x-m"), "Edited.").unwrap();
     assert_eq!(chat.find_message(id("x-m")).unwrap().content.as_str(), "Edited.");
     chat.append_message(id("y"), user("y2")).unwrap();

@@ -796,21 +796,21 @@ fn tab_and_delete_on_a_range_act_on_all_its_messages() {
     draw(&mut app, 80, 24);
     mark(&mut app, 1);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    assert_eq!(offered(&mut app), ["Disable", "Delete", "Move up", "Move down", "Copy"]);
-    let enabled = |app: &App| shown_chat(app).turns.iter().map(|turn| turn.enabled).collect::<Vec<_>>();
-    act(&mut app, "Disable");
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up", "Move down", "Copy"]);
+    let hidden = |app: &App| shown_chat(app).turns.iter().map(|turn| turn.hidden).collect::<Vec<_>>();
+    act(&mut app, "Hide");
     press(&mut app, &[KeyCode::Down]);
-    assert_eq!(enabled(&app), [true, false, false, true, true]);
-    assert_eq!(offered(&mut app)[0], "Enable", "while any is disabled");
-    act(&mut app, "Enable");
-    assert_eq!(enabled(&app), [true; 5]);
+    assert_eq!(hidden(&app), [false, true, true, false, false]);
+    assert_eq!(offered(&mut app)[0], "Unhide", "while any is hidden");
+    act(&mut app, "Unhide");
+    assert_eq!(hidden(&app), [false; 5]);
     act(&mut app, "Move down");
     settle(&mut app);
     let moved = ["message 0", "message 4", "message 1", "message 2", "message 3"];
     assert_eq!((transcript(&app), shown_chat(&app).selection()), (moved.map(String::from).to_vec(), Some((2, 4))));
-    assert_eq!(offered(&mut app), ["Disable", "Delete", "Move up", "Copy"], "kept selected, at the last");
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up", "Copy"], "kept selected, at the last");
     press(&mut app, &[KeyCode::Home]);
-    assert_eq!(offered(&mut app), ["Disable", "Delete", "Move down", "Copy"], "from the first");
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move down", "Copy"], "from the first");
     act(&mut app, "Delete");
     asks_delete(&mut app, "Delete 3 messages?", None);
     press(&mut app, &[KeyCode::Enter, KeyCode::Delete]);
@@ -934,15 +934,15 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     let menu = popup(&app).expect("tab opens the menu");
     assert_eq!(
         (menu.title.as_deref(), menu.detail.as_deref(), highlighted(&app).as_deref()),
-        (None, None, Some("Disable"))
+        (None, None, Some("Hide"))
     );
     for (keys, label, why) in [
         (&[KeyCode::Tab][..], "Delete", "tab moves the highlight"),
         (&[KeyCode::Down], "Move up", "down moves it too"),
-        (&[KeyCode::Up, KeyCode::Up], "Disable", "and up"),
+        (&[KeyCode::Up, KeyCode::Up], "Hide", "and up"),
         (&[KeyCode::Up], "Itemization", "wrapping"),
-        (&[KeyCode::Tab], "Disable", "both ways"),
-        (&[KeyCode::Char('j'), KeyCode::Right, KeyCode::BackTab], "Disable", "every other key does nothing"),
+        (&[KeyCode::Tab], "Hide", "both ways"),
+        (&[KeyCode::Char('j'), KeyCode::Right, KeyCode::BackTab], "Hide", "every other key does nothing"),
     ] {
         press(&mut app, keys);
         assert_eq!(highlighted(&app).as_deref(), Some(label), "{why}");
@@ -960,19 +960,21 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.menu().is_none() && app.focus == Focus::Transcript, "esc closes it");
     mark(&mut app, 0);
-    assert_eq!(offered(&mut app), ["Disable", "Delete", "Move down", "Copy", "Edit"]);
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move down", "Copy", "Edit"]);
     mark(&mut app, 1);
-    assert_eq!(offered(&mut app), ["Disable", "Delete", "Move up", "Move down", "Copy", "Edit"]);
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up", "Move down", "Copy", "Edit"]);
     connect(&mut app);
     mark(&mut app, 2);
     assert_eq!(offered(&mut app).last().map(String::as_str), Some("Continue"), "a connection that continues a message");
     mark(&mut app, 0);
-    act(&mut app, "Disable");
+    act(&mut app, "Hide");
     assert!(app.menu().is_none() && app.focus == Focus::Transcript, "enter runs it and closes the menu");
-    assert_shows(&mut app, "· Disabled");
-    assert!(!shown_chat(&app).turns[0].enabled, "the transcript patched from the action's return");
-    act(&mut app, "Enable");
-    assert_hides(&mut app, "· Disabled");
+    let buffer = draw(&mut app, 80, 30);
+    let y = row_of(&buffer, "· Hidden");
+    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), "Hidden"), y), P.warning, "the tag in the warning colour");
+    assert!(shown_chat(&app).turns[0].hidden, "the transcript patched from the action's return");
+    act(&mut app, "Unhide");
+    assert_hides(&mut app, "· Hidden");
     let originals: Vec<Uuid> = shown_chat(&app).turns.iter().map(|turn| turn.id).collect();
     act(&mut app, "Move down");
     assert_eq!(
@@ -1023,13 +1025,13 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
 
     let (mut app, _events) = start();
     chat_with_greetings(&mut app);
-    assert_eq!(offered(&mut app), ["Disable", "Delete", "Copy", "Edit", "Itemization", "Delete swipe"]);
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Copy", "Edit", "Itemization", "Delete swipe"]);
     assert_shows(&mut app, "‹ 1/2 ›");
     act(&mut app, "Delete swipe");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Tab]);
     assert_eq!(popup(&app).unwrap().items, ["Copy", "Itemization"], "busy until the answer lands");
     settle(&mut app);
-    assert_eq!(popup(&app).unwrap().items, ["Disable", "Delete", "Copy", "Edit", "Itemization"], "relisted for copy");
+    assert_eq!(popup(&app).unwrap().items, ["Hide", "Delete", "Copy", "Edit", "Itemization"], "relisted for copy");
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!((transcript(&app), app.flashed()), (vec!["Hello.".to_owned()], None), "a swipe is no message");
     assert_hides(&mut app, "‹ 1/2 ›");
@@ -1047,7 +1049,7 @@ fn the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
     app.ui.render_markdown = false;
     draw(&mut app, 80, 40);
     mark(&mut app, 1);
-    let offers = ["Disable", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Copy reasoning"];
+    let offers = ["Hide", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Copy reasoning"];
     assert_eq!(offered(&mut app), [&offers[..], &["Remove reasoning", "Copy code", "Itemization"]].concat());
     act(&mut app, "Copy");
     assert_eq!((app.output.pop(), app.menu().is_none()), (Some(clipboard::copy(said)), true));
@@ -1064,11 +1066,11 @@ fn the_copy_actions_put_a_messages_stored_text_on_the_clipboard() {
     assert_eq!(app.output.pop(), Some(clipboard::copy("Run:\r\n~~~sh\nls\n~~~")), "as stored, line ends too");
     act(&mut app, "Copy code");
     assert_eq!(app.output.pop(), Some(clipboard::copy("ls\n")), "a single block at once");
-    act(&mut app, "Disable");
+    act(&mut app, "Hide");
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     act(&mut app, "Copy");
     let range = format!("User: Run:\n~~~sh\nls\n~~~\n\nAssistant: {said}");
-    assert_eq!(app.output.pop(), Some(clipboard::copy(&range)), "a range as plain text, the disabled message too");
+    assert_eq!(app.output.pop(), Some(clipboard::copy(&range)), "a range as plain text, the hidden message too");
     press(&mut app, &[KeyCode::Esc]);
     set_live(&mut app, Generate::Swipe(reply.id));
     mark(&mut app, 1);
@@ -1106,7 +1108,7 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     let header = row_of(&buffer, "#1 User");
     assert_eq!((fg_at(&buffer, 2, header + 1), buffer[(4, header + 2)].bg), (P.border_accent, P.selected_bg));
     let narrow = draw(&mut app, 24, 12);
-    assert_eq!(cells(&narrow, header + 2, 2, 14), "│ ❯ Disab… │", "capped at half the screen width, longer labels cut");
+    assert_eq!(cells(&narrow, header + 4, 2, 14), "│   Move … │", "capped at half the screen width, longer labels cut");
 
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
@@ -1220,7 +1222,7 @@ fn the_arrows_swipe_the_tail_turn_with_no_text_typed() {
 }
 
 #[test]
-fn the_number_commands_delete_disable_and_enable_messages_by_number() {
+fn the_number_commands_delete_hide_and_unhide_messages_by_number() {
     let (mut app, _events) = start();
     command(&mut app, "hello");
     assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty());
@@ -1231,23 +1233,23 @@ fn the_number_commands_delete_disable_and_enable_messages_by_number() {
     let above = app.layout.composer_top() - 1;
     assert_eq!((row(&buffer, above), fg_at(&buffer, 2, above)), ("  usage: /delete <n,n-m>".to_owned(), P.error));
     assert_eq!((row(&buffer, above + 1), app.layout.transcript), ("─".repeat(80), 19), "a row from the transcript");
-    let enabled = |app: &App| shown_chat(app).turns.iter().map(|turn| turn.enabled).collect::<Vec<_>>();
-    command(&mut app, "/disable 4, 2 - 3,3");
-    assert_eq!(enabled(&app), [true, false, false, false, true]);
-    command(&mut app, "/enable 5-3");
-    assert_eq!(enabled(&app), [true, false, true, true, true]);
-    command(&mut app, "/disable x");
-    assert_eq!(refused(&mut app).as_deref(), Some("usage: /disable <n,n-m>"));
+    let hidden = |app: &App| shown_chat(app).turns.iter().map(|turn| turn.hidden).collect::<Vec<_>>();
+    command(&mut app, "/hide 4, 2 - 3,3");
+    assert_eq!(hidden(&app), [false, true, true, true, false]);
+    command(&mut app, "/unhide 5-3");
+    assert_eq!(hidden(&app), [false, true, false, false, false]);
+    command(&mut app, "/hide x");
+    assert_eq!(refused(&mut app).as_deref(), Some("usage: /hide <n,n-m>"));
     command(&mut app, "/delete 2,6-4");
     assert_eq!(refused(&mut app).as_deref(), Some("no message #6; the chat has 5 messages"));
     set_live(&mut app, Generate::Send(String::new()));
-    for text in ["/delete 1", "/disable 1", "/enable 2"] {
+    for text in ["/delete 1", "/hide 1", "/unhide 2"] {
         command(&mut app, text);
         assert_eq!(composer(&app), text, "{text}: nothing while a reply generates, the text kept");
         assert_eq!(refused(&mut app), None);
     }
     shown_chat_mut(&mut app).live = None;
-    assert_eq!(enabled(&app), [true, false, true, true, true]);
+    assert_eq!(hidden(&app), [false, true, false, false, false]);
     command(&mut app, "/delete 4-3,1");
     settle(&mut app);
     assert_eq!(transcript(&app), ["message 1", "message 4"]);
@@ -1836,7 +1838,7 @@ fn the_message_commands_add_a_message_under_their_role() {
     });
     shown_chat_mut(&mut app).put(reply);
     mark(&mut app, 3);
-    assert_eq!(offered(&mut app), ["Disable", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Itemization"]);
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Move up", "Copy", "Edit", "Edit reasoning", "Itemization"]);
     set_live(&mut app, Generate::Sysgen(String::new()));
     let buffer = draw(&mut app, 80, 30);
     let y = row_of(&buffer, "#5 System");
@@ -2055,7 +2057,7 @@ fn a_reasoning_choice_follows_the_copy_a_move_or_a_change_makes() {
     let shared = shown_chat(&app).turns[2].id;
     mark(&mut app, 2);
     space(&mut app);
-    act(&mut app, "Disable");
+    act(&mut app, "Hide");
     assert_eq!((thoughts_open(&app), shown_chat(&app).place(shared)), (vec![2], None), "and on a change's copy");
 }
 
@@ -2078,7 +2080,7 @@ fn remove_reasoning_asks_then_empties_it_keeping_the_thinking_time() {
     let model = shown_chat(&app).turns[0].active().and_then(|message| message.reply.as_deref()).cloned().unwrap();
     assert_eq!((model.reasoning.as_str(), model.timing.reasoning_duration), ("", 3.0));
     assert_hides(&mut app, "Thought for");
-    assert_eq!(offered(&mut app), ["Disable", "Delete", "Copy", "Edit", "Edit reasoning", "Itemization"]);
+    assert_eq!(offered(&mut app), ["Hide", "Delete", "Copy", "Edit", "Edit reasoning", "Itemization"]);
 }
 
 #[test]
@@ -2124,12 +2126,12 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     });
     add_user_turn(&app, &id, "The last word.");
     open_chat(&mut app, &id);
-    app.perform(Action::SetTurnsEnabled(vec![figured.id], false));
+    app.perform(Action::SetTurnsHidden(vec![figured.id], true));
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     let time = super::format::time(queued());
-    let card = ["Assistant", &time, "koboldcpp", "modelname", "Disabled", "#12 ", "Generation queued", "Thought for"];
+    let card = ["Assistant", &time, "koboldcpp", "modelname", "Hidden", "#12 ", "Generation queued", "Thought for"];
     let drawn = |app: &App| {
         let rows = all_rows(app);
         rows.iter().map(|row| super::format::spans_text(&row.line.spans)).collect::<Vec<_>>().join("\n")

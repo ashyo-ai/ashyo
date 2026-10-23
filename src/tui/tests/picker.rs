@@ -56,7 +56,7 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     };
     assert_eq!(
         menu(&mut app),
-        ["╭───────────────╮", "│ ❯ Disable   █ │", "│   Delete    │ │", "╰───────────────╯"],
+        ["╭───────────────╮", "│ ❯ Hide      █ │", "│   Delete    │ │", "╰───────────────╯"],
         "capped in height to the room below, the bar widening it"
     );
     press(&mut app, &[KeyCode::Up]);

@@ -72,7 +72,7 @@ pub fn turn(id: &str, alternates: Vec<Message>, active: u16) -> Turn {
         id: uuid(id),
         parent: None,
         label: None,
-        enabled: true,
+        hidden: false,
         time_created: ts("2026-08-02T10:00:00.000000Z"),
         time_modified: None,
         active_message: (!alternates.is_empty()).then_some(active),

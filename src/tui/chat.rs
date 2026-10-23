@@ -1041,7 +1041,7 @@ fn same(old: &TurnView, new: &TurnView) -> bool {
 }
 
 fn alike(old: &TurnView, copy: &TurnView) -> bool {
-    let swipes = |turn: &TurnView| (turn.enabled, turn.active_message, turn.message_count());
+    let swipes = |turn: &TurnView| (turn.hidden, turn.active_message, turn.message_count());
     Arc::ptr_eq(&old.turn, &copy.turn)
         || swipes(old) == swipes(copy) && old.active().map(shown) == copy.active().map(shown)
 }
@@ -1083,8 +1083,8 @@ pub enum MessageAction {
 impl MessageAction {
     pub fn label(self) -> &'static str {
         match self {
-            MessageAction::Toggle(true) => "Disable",
-            MessageAction::Toggle(false) => "Enable",
+            MessageAction::Toggle(false) => "Hide",
+            MessageAction::Toggle(true) => "Unhide",
             MessageAction::Delete => "Delete",
             MessageAction::MoveUp => "Move up",
             MessageAction::MoveDown => "Move down",
@@ -1162,7 +1162,7 @@ fn blank(text: &str) -> bool {
 }
 
 fn counts(turn: &TurnView) -> bool {
-    turn.enabled && turn.active().is_some()
+    !turn.hidden && turn.active().is_some()
 }
 
 fn counted<'a>(turns: impl IntoIterator<Item = &'a TurnView>) -> usize {
@@ -1859,8 +1859,8 @@ impl Chat {
             actions.extend(itemized.then_some(MessageAction::Itemization));
             return actions;
         }
-        let enabled = found.iter().all(|(_, turn)| turn.enabled);
-        let mut actions = vec![MessageAction::Toggle(enabled), MessageAction::Delete];
+        let hidden = found.iter().any(|(_, turn)| turn.hidden);
+        let mut actions = vec![MessageAction::Toggle(hidden), MessageAction::Delete];
         if first > 0 {
             actions.push(MessageAction::MoveUp);
         }
@@ -1900,7 +1900,7 @@ impl Chat {
         let ids: Vec<Uuid> = found.iter().map(|(_, turn)| turn.id).collect();
         let shown = || turn.active().filter(|_| found.len() == 1);
         match action {
-            MessageAction::Toggle(enabled) => Command::Do(Action::SetTurnsEnabled(ids, !enabled)),
+            MessageAction::Toggle(hidden) => Command::Do(Action::SetTurnsHidden(ids, !hidden)),
             MessageAction::MoveUp => Command::Do(Action::MoveTurns(ids, index.saturating_sub(1))),
             MessageAction::MoveDown => Command::Do(Action::MoveTurns(ids, index + 1)),
             MessageAction::Edit => {
@@ -2665,8 +2665,8 @@ impl Chat {
             let piece = format!("{}{}", apart(&header), figures.join(" · "));
             header.push(Span::styled(piece, fg(P.muted)));
         }
-        if !turn.enabled {
-            header.push(Span::styled(format!("{}Disabled", apart(&header)), fg(P.warning)));
+        if turn.hidden {
+            header.push(Span::styled(format!("{}Hidden", apart(&header)), fg(P.warning)));
         }
         if message.time_modified.is_some() {
             header.push(Span::styled(format!("{}edited", apart(&header)), fg(P.muted)));

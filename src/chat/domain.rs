@@ -1228,7 +1228,7 @@ mod tests {
         let shared: Vec<bool> =
             chat.turns.iter().zip(held.turns.iter()).map(|(now, was)| Arc::ptr_eq(now, was)).collect();
         assert_eq!(shared, [true, true, false, true]);
-        assert!(held.turns[2].enabled && !chat.turns[2].enabled, "the clone keeps the turn as it was");
+        assert!(!held.turns[2].hidden && chat.turns[2].hidden, "the clone keeps the turn as it was");
     }
 
     fn sharing_one_tail() -> Chat {

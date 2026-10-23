@@ -129,7 +129,7 @@ pub enum Action {
     Stop,
     EditMessage(Uuid, Uuid, String),
     EditReasoning(Uuid, Uuid, String),
-    SetTurnsEnabled(Vec<Uuid>, bool),
+    SetTurnsHidden(Vec<Uuid>, bool),
     DeleteMessage(Uuid, Uuid),
     DeleteTurns(Vec<Uuid>),
     MoveTurns(Vec<Uuid>, usize),
@@ -821,8 +821,8 @@ impl App {
                 let turn = runtime.edit_message(&self.chat_id()?, turn, message, true, &reasoning)?;
                 self.put_edited(turn);
             }
-            Action::SetTurnsEnabled(turns, enabled) => {
-                for turn in runtime.set_turns_enabled(&self.chat_id()?, &turns, enabled)? {
+            Action::SetTurnsHidden(turns, hidden) => {
+                for turn in runtime.set_turns_hidden(&self.chat_id()?, &turns, hidden)? {
                     self.put(turn);
                 }
             }

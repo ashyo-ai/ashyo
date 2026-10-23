@@ -120,12 +120,12 @@ fn generated(content: &str) -> Message {
     Message { reply: Some(Box::new(model)), ..human(Role::Assistant, "Assistant", content) }
 }
 
-fn turn(enabled: bool, active_message: Option<u16>, alternates: Vec<Message>) -> Turn {
+fn turn(hidden: bool, active_message: Option<u16>, alternates: Vec<Message>) -> Turn {
     Turn {
         id: source().id(),
         parent: None,
         label: None,
-        enabled,
+        hidden,
         time_created: ts("2026-08-02T10:04:15.291899Z"),
         time_modified: Some(ts("2026-08-02T10:04:15.292679Z")),
         active_message,
@@ -140,10 +140,10 @@ fn full_bundle() -> Bundle {
         meta: meta(),
         state: state(),
         turns: shared(vec![
-            turn(true, Some(0), vec![human(Role::Assistant, "Assistant", "The scene opens.")]),
-            turn(true, Some(0), vec![human(Role::User, "User", "Hello.")]),
-            turn(true, Some(1), vec![generated("Hi."), generated("Hey there."), generated("Greetings.")]),
-            turn(false, Some(0), vec![human(Role::User, "Ünïcödé", "日本語のテキスト — ✓ 🍵")]),
+            turn(false, Some(0), vec![human(Role::Assistant, "Assistant", "The scene opens.")]),
+            turn(false, Some(0), vec![human(Role::User, "User", "Hello.")]),
+            turn(false, Some(1), vec![generated("Hi."), generated("Hey there."), generated("Greetings.")]),
+            turn(true, Some(0), vec![human(Role::User, "Ünïcödé", "日本語のテキスト — ✓ 🍵")]),
         ]),
         draft: "Half a thought — ✓\n🍵".to_owned(),
     }
@@ -173,8 +173,8 @@ fn null_bundle() -> Bundle {
         },
         state,
         turns: shared(vec![
-            Turn { time_modified: None, ..turn(true, None, Vec::new()) },
-            Turn { time_modified: None, ..turn(true, Some(0), vec![null_model, null_human]) },
+            Turn { time_modified: None, ..turn(false, None, Vec::new()) },
+            Turn { time_modified: None, ..turn(false, Some(0), vec![null_model, null_human]) },
         ]),
         draft: String::new(),
     }
@@ -189,10 +189,15 @@ fn round_trip(name: &str, bundle: &Bundle) {
     let fitted = saved.turns.iter().all(|turn| turn.alternates.capacity() == turn.alternates.len());
     assert!(fitted, "each turn's messages are held in a list sized to them");
     assert_eq!((saved.meta, saved.state, saved.draft), (chat.meta(), chat.state, bundle.draft.clone()));
-    let draft: Option<String> = (rusqlite::Connection::open(store.path()).unwrap())
-        .query_row("SELECT draft FROM chat", [], |row| row.get(0))
-        .unwrap();
+    let connection = rusqlite::Connection::open(store.path()).unwrap();
+    let draft: Option<String> = connection.query_row("SELECT draft FROM chat", [], |row| row.get(0)).unwrap();
     assert_eq!(draft, Some(bundle.draft.clone()).filter(|draft| !draft.is_empty()), "an empty draft is stored as NULL");
+    let hidden: Vec<i64> = (connection.prepare("SELECT hidden FROM turn ORDER BY seq").unwrap())
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(hidden, bundle.turns.iter().map(|turn| i64::from(turn.hidden)).collect::<Vec<_>>(), "hidden as 1");
 }
 
 #[test]
@@ -216,12 +221,12 @@ fn nulls_round_trip() {
 }
 
 fn small_turns() -> Vec<Turn> {
-    vec![turn(true, Some(0), vec![human(Role::User, "User", "Hello.")]), turn(false, Some(0), vec![generated("Hi.")])]
+    vec![turn(false, Some(0), vec![human(Role::User, "User", "Hello.")]), turn(true, Some(0), vec![generated("Hi.")])]
 }
 
 #[test]
 fn a_system_message_is_written_and_read_under_the_system_role() {
-    let turns = vec![turn(true, Some(0), vec![human(Role::System, "System", "The storm passes.")])];
+    let turns = vec![turn(false, Some(0), vec![human(Role::System, "System", "The storm passes.")])];
     round_trip("system", &Bundle { turns: shared(turns), ..full_bundle() });
 }
 

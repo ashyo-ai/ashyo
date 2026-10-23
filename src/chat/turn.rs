@@ -126,7 +126,7 @@ impl Turn {
             id: source.id(),
             parent,
             label: None,
-            enabled: true,
+            hidden: false,
             time_created: source.now(),
             time_modified: None,
             active_message: None,
@@ -187,7 +187,7 @@ impl Turn {
     }
 
     pub fn toggle(&mut self, now: Timestamp) {
-        self.enabled = !self.enabled;
+        self.hidden = !self.hidden;
         self.mark_modified(now);
     }
 

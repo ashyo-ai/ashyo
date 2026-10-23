@@ -99,14 +99,14 @@ impl Said {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Entry {
-    enabled: bool,
+    hidden: bool,
     shown: usize,
     said: Vec<Said>,
 }
 
 impl Entry {
     fn one(said: Said) -> Entry {
-        Entry { enabled: true, shown: 0, said: vec![said] }
+        Entry { hidden: false, shown: 0, said: vec![said] }
     }
 
     fn shown(&self) -> &Said {
@@ -115,7 +115,7 @@ impl Entry {
 }
 
 fn entries(chat: &Chat, format: Format) -> Vec<Entry> {
-    (chat.path().into_iter().filter(|turn| turn.enabled))
+    (chat.path().into_iter().filter(|turn| !turn.hidden))
         .filter_map(|turn| {
             let active = usize::from(turn.active_message?);
             let (shown, said) = if format == Format::SillyTavern {
@@ -123,7 +123,7 @@ fn entries(chat: &Chat, format: Format) -> Vec<Entry> {
             } else {
                 (0, vec![Said::text(&turn.alternates[active])])
             };
-            Some(Entry { enabled: true, shown, said })
+            Some(Entry { hidden: false, shown, said })
         })
         .collect()
 }
@@ -210,7 +210,7 @@ pub fn chat(
             id: chat.source.id(),
             parent: None,
             label: None,
-            enabled: entry.enabled,
+            hidden: entry.hidden,
             time_created,
             time_modified: None,
             active_message: Some(u16::try_from(entry.shown).expect("a read entry holds at most SWIPE_LIMIT swipes")),

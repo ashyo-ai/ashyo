@@ -58,7 +58,7 @@ CREATE TABLE turn (
     id BLOB NOT NULL UNIQUE,
     parent BLOB,
     label TEXT,
-    enabled INTEGER NOT NULL,
+    hidden INTEGER NOT NULL,
     time_created INTEGER NOT NULL,
     time_modified INTEGER,
     active INTEGER,
@@ -106,7 +106,7 @@ const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant,
                                completion_tokens, reasoning_tokens, reasoning_hash, content_duration, \
                                reasoning_duration, reply_received_time, finish_reason";
 
-pub(crate) const VERSION: i64 = 4;
+pub(crate) const VERSION: i64 = 5;
 
 const LEVEL: i32 = 3;
 pub(crate) const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
@@ -496,7 +496,7 @@ static INSERT_TURN: LazyLock<String> = LazyLock::new(|| {
     format!("INSERT OR REPLACE INTO turn ({TURN_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)")
 });
 
-const UPDATE_TURN: &str = "UPDATE turn SET parent = ?2, label = ?3, enabled = ?4, time_created = ?5, time_modified = ?6, \
+const UPDATE_TURN: &str = "UPDATE turn SET parent = ?2, label = ?3, hidden = ?4, time_created = ?5, time_modified = ?6, \
      active = ?7, first_turn = ?8, last_turn = ?9, copy_of = ?10 WHERE id = ?1";
 
 static UPSERT_MESSAGE: LazyLock<String> = LazyLock::new(|| {
@@ -515,7 +515,7 @@ fn turn_values(turn: &Turn) -> Vec<Column> {
         id_column(Some(turn.id)),
         id_column(turn.parent),
         turn.label.clone().map_or(Column::Null, Column::Text),
-        Column::Integer(i64::from(turn.enabled)),
+        Column::Integer(i64::from(turn.hidden)),
         Column::Integer(turn.time_created.as_microsecond()),
         turn.time_modified.map_or(Column::Null, |time| Column::Integer(time.as_microsecond())),
         turn.active_message.map_or(Column::Null, |active| Column::Integer(i64::from(active))),
@@ -883,7 +883,7 @@ impl Store {
 }
 
 const TURN_COLUMNS: &str =
-    "seq, id, parent, label, enabled, time_created, time_modified, active, first_turn, last_turn, copy_of";
+    "seq, id, parent, label, hidden, time_created, time_modified, active, first_turn, last_turn, copy_of";
 
 fn read_turn(row: &Row) -> Done<(i64, Turn)> {
     let active: Option<i64> = row.get(7)?;
@@ -897,7 +897,7 @@ fn read_turn(row: &Row) -> Done<(i64, Turn)> {
         id: required_id(row, 1, "an id")?,
         parent: optional_id(row, 2)?,
         label: row.get(3)?,
-        enabled: row.get(4)?,
+        hidden: row.get(4)?,
         time_created: time(row.get(5)?)?,
         time_modified: row.get::<_, Option<i64>>(6)?.map(time).transpose()?,
         active_message: active.transpose()?,

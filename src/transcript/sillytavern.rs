@@ -103,7 +103,7 @@ fn entry(value: &Value, now: Timestamp) -> Option<Entry> {
         Some(NARRATOR | COMMENT) => Role::System,
         _ => Role::Assistant,
     };
-    let enabled = !flag("is_system") && kind != Some(COMMENT);
+    let hidden = flag("is_system") || kind == Some(COMMENT);
     let name = text(object, "name");
     let content = match object.get("mes") {
         None | Some(Value::Null) => String::new(),
@@ -111,7 +111,7 @@ fn entry(value: &Value, now: Timestamp) -> Option<Entry> {
     };
     let top = said(role, name.clone(), content, object, now);
     let Some(swipes) = object.get("swipes").and_then(Value::as_array).filter(|swipes| !swipes.is_empty()) else {
-        return Some(Entry { enabled, shown: 0, said: vec![top] });
+        return Some(Entry { hidden, shown: 0, said: vec![top] });
     };
     if swipes.len() > SWIPE_LIMIT {
         return None;
@@ -131,7 +131,7 @@ fn entry(value: &Value, now: Timestamp) -> Option<Entry> {
             Some(said(role, name.clone(), content, info, now))
         })
         .collect::<Option<Vec<Said>>>()?;
-    Some(Entry { enabled, shown, said })
+    Some(Entry { hidden, shown, said })
 }
 
 pub(super) fn read(messages: &[Value], now: Timestamp) -> Option<Conversation> {
