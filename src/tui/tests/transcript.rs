@@ -186,6 +186,22 @@ fn a_drag_copies_unwrapped_on_its_release_and_a_click_copies_nothing() {
 }
 
 #[test]
+fn ctrl_c_copies_the_composers_selection_only_while_the_composer_has_focus() {
+    let (mut app, _events) = start();
+    chat_of(&mut app, &[User("the message")]);
+    app.focus = Focus::Composer;
+    type_text(&mut app, "draft");
+    chord(&mut app, KeyCode::Left, KeyModifiers::SHIFT);
+    to_transcript(&mut app);
+    act(&mut app, "Edit");
+    ctrl(&mut app, 'c');
+    assert!(app.output.is_empty(), "nothing while a message is edited in place");
+    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
+    ctrl(&mut app, 'c');
+    assert_eq!(app.output.pop(), Some(clipboard::copy("t")), "the composer's once it has focus again");
+}
+
+#[test]
 fn a_drag_beside_a_cluster_lands_on_its_edges_and_copies_it_whole() {
     let (mut app, _events) = start();
     let heart = "\u{2665}\u{FE0F}";

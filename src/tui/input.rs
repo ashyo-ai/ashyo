@@ -303,7 +303,7 @@ impl App {
         if self.selected_text().is_none() {
             return false;
         }
-        if control(key, 'c') || control(key, 'C') {
+        if (control(key, 'c') || control(key, 'C')) && (!self.boxes.is_empty() || self.focus == Focus::Composer) {
             self.copy();
             return true;
         }
