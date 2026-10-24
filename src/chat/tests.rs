@@ -98,6 +98,7 @@ fn human(role: Role, participant: &str, content: &str) -> Message {
         content_tokens: Some(4),
         content_hash: Some([0xab; 16]),
         moved: false,
+        greeting: false,
         reply: None,
     }
 }
@@ -228,6 +229,13 @@ fn small_turns() -> Vec<Turn> {
 fn a_system_message_is_written_and_read_under_the_system_role() {
     let turns = vec![turn(false, Some(0), vec![human(Role::System, "System", "The storm passes.")])];
     round_trip("system", &Bundle { turns: shared(turns), ..full_bundle() });
+}
+
+#[test]
+fn a_greeting_is_written_and_read_as_a_greeting() {
+    let greeting = Message { greeting: true, ..human(Role::Assistant, "Assistant", "The scene opens.") };
+    let turns = vec![turn(false, Some(0), vec![greeting, human(Role::Assistant, "Assistant", "Welcome back.")])];
+    round_trip("greeting", &Bundle { turns: shared(turns), ..full_bundle() });
 }
 
 fn tree_bundle() -> Bundle {

@@ -41,7 +41,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
             }
             "sysgen" => command(app, "/sysgen Set the scene."),
             _ => {
-                app.focus = Focus::Transcript;
+                mark(app, 1);
                 press(app, &[KeyCode::Right]);
             }
         };

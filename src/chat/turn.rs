@@ -41,6 +41,7 @@ impl Message {
             content_tokens: None,
             content_hash: None,
             moved: false,
+            greeting: false,
             reply: None,
         }
     }

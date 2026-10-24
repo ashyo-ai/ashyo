@@ -173,6 +173,7 @@ pub struct Message {
     pub content_tokens: Option<u32>,
     pub content_hash: Option<Hash>,
     pub moved: bool,
+    pub greeting: bool,
     pub reply: Option<Box<ModelReply>>,
 }
 

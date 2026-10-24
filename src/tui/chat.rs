@@ -1165,6 +1165,10 @@ fn numbered<'a>(turns: impl IntoIterator<Item = &'a TurnView>) -> usize {
     turns.into_iter().filter(|turn| turn.active().is_some()).count()
 }
 
+fn swipes(message: &Message) -> bool {
+    message.role == Role::Assistant && (message.reply.is_some() || message.greeting)
+}
+
 impl Chat {
     pub fn open(runtime: &Runtime, id: String) -> runtime::Result<Chat> {
         let view = runtime.chat_view(&id)?;
@@ -1773,14 +1777,19 @@ impl Chat {
     }
 
     fn swipeable(&self) -> Option<&TurnView> {
-        self.turns.back().filter(|turn| turn.active().is_some_and(|message| message.role == Role::Assistant))
+        self.turns.back().filter(|turn| turn.active().is_some_and(swipes))
     }
 
     pub fn generate(&self, generate: Generate) -> Command {
         Command::Do(if self.inspector { Action::Inspect(generate) } else { Action::Generate(generate) })
     }
 
-    pub fn swipe(&self, direction: Direction) -> Command {
+    pub fn swipe_marked(&self, direction: Direction) -> Command {
+        let tail = self.selection().is_some_and(|(first, last)| first == last && last + 1 == self.turns.len());
+        if tail { self.swipe(direction) } else { Command::None }
+    }
+
+    fn swipe(&self, direction: Direction) -> Command {
         let Some(turn) = self.swipeable() else {
             return Command::None;
         };

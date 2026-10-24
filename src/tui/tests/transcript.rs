@@ -1177,6 +1177,47 @@ fn the_arrows_swipe_the_tail_turn_with_no_text_typed() {
 }
 
 #[test]
+fn the_transcript_arrows_swipe_only_with_the_last_message_alone_marked() {
+    let (mut app, _events) = start();
+    chat_of(&mut app, &[User("Hi."), Model("Hello.", "")]);
+    mark(&mut app, 0);
+    assert_shows(&mut app, "‹ 1/1 ›");
+    press(&mut app, &[KeyCode::Right]);
+    assert_eq!(failure(&mut app), None, "an earlier message marked");
+    let chat = shown_chat_mut(&mut app);
+    (chat.anchor, chat.mark) = (Some(0), Some(1));
+    press(&mut app, &[KeyCode::Right]);
+    assert_eq!(failure(&mut app), None, "a range that ends at the last message");
+    shown_chat_mut(&mut app).anchor = Some(1);
+    press(&mut app, &[KeyCode::Right]);
+    assert_refused(&mut app, "a range of the last message alone generates past its last swipe");
+}
+
+#[test]
+fn the_arrows_and_the_counter_leave_a_message_sent_as_the_model_and_a_sysgen_reply() {
+    let (mut app, _events) = start();
+    let id = chat_of(&mut app, &[User("Hi.")]);
+    command(&mut app, "/send from=model Hello.");
+    assert_eq!(transcript(&app), ["Hi.", "Hello."]);
+    assert_hides(&mut app, "‹");
+    press(&mut app, &[KeyCode::Right]);
+    assert_eq!(failure(&mut app), None, "the composer's arrows");
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Right]);
+    assert_eq!(failure(&mut app), None, "the transcript's arrows");
+    let reply = add_turn(&app, &id, |chat| {
+        let mut message = Message::model_as(chat, &Config::default(), Role::System);
+        message.content = Arc::new("The storm passes.".into());
+        message
+    });
+    shown_chat_mut(&mut app).put(reply);
+    mark(&mut app, 2);
+    assert_hides(&mut app, "‹");
+    press(&mut app, &[KeyCode::Right]);
+    assert_eq!(failure(&mut app), None, "a sysgen reply");
+}
+
+#[test]
 fn the_number_commands_delete_hide_and_unhide_messages_by_number() {
     let (mut app, _events) = start();
     command(&mut app, "hello");

@@ -439,7 +439,7 @@ fn selecting_a_character_seeds_an_empty_chat_with_its_greetings() {
     assert_eq!(turn.active_message, Some(0));
     assert_eq!(contents(turn), ["You made it after all.", "Back again?", "Nyx waits for Ada by the gate."]);
     for message in &turn.alternates {
-        assert!(message.reply.is_none(), "a greeting is not a human message: {message:?}");
+        assert!(message.reply.is_none() && message.greeting, "a greeting, not a reply: {message:?}");
         assert_eq!(message.role, chat::Role::Assistant);
         assert_eq!(&*message.participant, "Nyx");
     }

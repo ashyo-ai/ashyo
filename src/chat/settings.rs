@@ -773,7 +773,10 @@ impl Chat {
         let mut messages = seeded.map(|greeting| {
             let text = rules.stored(&greeting.text, Some(RegexTarget::Replies), false, &macros);
             let content = apply_context_formatting(template, &macros.expand(&text), false);
-            Message::with_participant(Role::Assistant, speaker.clone(), content, &self.source)
+            Message {
+                greeting: true,
+                ..Message::with_participant(Role::Assistant, speaker.clone(), content, &self.source)
+            }
         });
         let Some(first) = messages.next() else {
             return Ok(None);
