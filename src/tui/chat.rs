@@ -27,7 +27,7 @@ use super::tree::Kept;
 
 const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
 
-const CONTEXT_MARKER: &str = "last prompt starts here";
+const CONTEXT_RULE: &str = "‐";
 
 const DIVIDER_ROWS: usize = 2;
 
@@ -2699,9 +2699,6 @@ fn live_text(live: &Live, now: Instant) -> Cow<'_, str> {
 }
 
 fn divide(rows: &mut Rows, width: usize) {
-    let label = format::truncate(&format!(" {CONTEXT_MARKER} "), width);
-    let room = width.saturating_sub(format::width(&label));
-    let rule = |count: usize| "─".repeat(count);
-    rows.push(Line::styled(format!("{}{label}{}", rule(room / 2), rule(room - room / 2)), fg(P.dim)));
+    rows.push(Line::styled(CONTEXT_RULE.repeat(width), fg(P.warning)));
     rows.push(Line::default());
 }

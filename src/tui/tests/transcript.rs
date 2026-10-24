@@ -1314,9 +1314,9 @@ fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
     press(&mut app, &[KeyCode::Char('c')]);
     assert_eq!(shown_chat(&app).marked(), Some(3), "c marks the message under the rule");
     let buffer = draw(&mut app, 80, 24);
-    let y = row_of(&buffer, "last prompt starts here");
-    let rule = format!("  {} last prompt starts here {}", "─".repeat(25), "─".repeat(26));
-    assert_eq!((y, text_row(&buffer, y), fg_at(&buffer, 2, y)), (5, rule, P.dim), "a quarter down the window");
+    let y = row_of(&buffer, "‐");
+    let rule = format!("  {}", "‐".repeat(76));
+    assert_eq!((y, text_row(&buffer, y), fg_at(&buffer, 2, y)), (5, rule, P.warning), "a quarter down the window");
     assert_eq!(text_row(&buffer, y + 2), "┃  #4 User", "the marked message under it");
     assert_eq!((buffer[(0, y)].symbol(), buffer[(0, y + 2)].symbol()), (" ", "┃"), "the rule never marked");
     assert_eq!(drag_copy(&mut app, (2, y), (20, y + 3)), "message 3", "nor copied");
@@ -1324,7 +1324,7 @@ fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
     mark(&mut app, 10);
     press(&mut app, &[KeyCode::Char('c')]);
     assert_eq!(shown_chat(&app).marked(), Some(10), "off, c does nothing");
-    assert_hides(&mut app, "last prompt starts here");
+    assert_hides(&mut app, "‐");
 }
 
 #[test]
