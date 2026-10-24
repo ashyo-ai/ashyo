@@ -20,10 +20,6 @@ pub(crate) trait Node: Serialize + DeserializeOwned + Default + Clone + PartialE
     fn write_field(_key: &str, value: Value) -> Value {
         value
     }
-
-    fn check(&self, _path: &str) -> Result<()> {
-        Ok(())
-    }
 }
 
 macro_rules! nodes {
@@ -115,7 +111,7 @@ pub(crate) fn load_fields<T: Node>(object: &Map<String, Value>, base: Option<&T>
     if let Ok(node) = serde_json::from_value::<T>(Value::Object(merged.clone())) {
         match base.is_none().then(|| T::REQUIRED.iter().find(|key| !object.contains_key(**key))).flatten() {
             Some(key) => Err(Error::MissingKey { path: field_path(path, key) }),
-            None => node.check(path).map(|()| node),
+            None => Ok(node),
         }
     } else {
         for key in known.iter().filter(|key| object.contains_key(*key)) {
@@ -238,7 +234,6 @@ item!(
     super::schema::Persona: display_name,
     super::schema::Character: display_name,
     super::schema::LoreBook,
-    super::schema::RegexScript,
 );
 
 pub(crate) trait Shipped: Item {

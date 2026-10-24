@@ -3,11 +3,11 @@ use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use fancy_regex::Regex;
+use fancy_regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{
-    ContextSection, ContextTemplate, GenerationType, LoreBook, LoreEntry, LorePosition, LoreSettings, RegexTarget,
+    ContextSection, ContextTemplate, GenerationType, LoreBook, LoreEntry, LorePosition, LoreSettings, REGEX_FLAGS,
     SelectiveLogic,
 };
 use crate::prompt::{
@@ -20,7 +20,6 @@ use super::{
     Budget, Collector, FoundIn, GroupWin, Provenance, Roll, ScanSource, TimedEffects, Transcript, Trigger,
     estimate_token_weight, measure_token_weight,
 };
-use crate::rules::{Stage, build, valid_flags};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LoreBudget {
@@ -245,10 +244,20 @@ fn parse_regex(key: &str) -> Option<Regex> {
     let rest = key.strip_prefix('/')?;
     let close = rest.rfind('/')?;
     let (pattern, flags) = (&rest[..close], &rest[close + 1..]);
-    if pattern.is_empty() || !valid_flags(flags) || has_unescaped_slash(pattern) {
+    let repeated = flags.char_indices().any(|(at, flag)| flags[..at].contains(flag));
+    let known = flags.chars().all(|flag| REGEX_FLAGS.contains(flag));
+    if pattern.is_empty() || !known || repeated || has_unescaped_slash(pattern) {
         return None;
     }
-    build(&pattern.replace("\\/", "/"), flags).ok()
+    let pattern = pattern.replace("\\/", "/");
+    let pattern = if flags.contains('y') { format!("\\G(?:{pattern})") } else { pattern };
+    RegexBuilder::new(&pattern)
+        .case_insensitive(flags.contains('i'))
+        .multi_line(flags.contains('m'))
+        .dot_matches_new_line(flags.contains('s'))
+        .oniguruma_mode(true)
+        .build()
+        .ok()
 }
 
 fn is_word(char: char) -> bool {
@@ -291,12 +300,11 @@ impl Window {
     fn reach(&mut self, transcript: &Transcript, depth: usize, names: bool) {
         let count = transcript.len();
         while self.ends.len() < depth.min(count) {
-            let index = count - 1 - self.ends.len();
-            let content = transcript.content(index);
+            let message = transcript.message(count - 1 - self.ends.len());
             let line = if names {
-                format!("{}: {content}", transcript.message(index).participant)
+                format!("{}: {}", message.participant, message.content.as_str())
             } else {
-                content.into_owned()
+                message.content.as_str().to_owned()
             };
             let lines = &mut self.lines;
             if !self.ends.is_empty() {
@@ -786,15 +794,7 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
         regexes: Regexes::default(),
     };
     matching.window.reach(scene.transcript, depth(deepest), settings.lore_include_names);
-    let render = |content: &str| {
-        let rendered = apply_context_formatting(scene.template, &scene.macros.expand(content), false);
-        match scene.transcript.rules() {
-            Some((rules, macros)) => {
-                rules.apply(&rendered, (RegexTarget::LoreContent, Stage::Sent), None, macros).into_owned()
-            }
-            None => rendered,
-        }
-    };
+    let render = |content: &str| apply_context_formatting(scene.template, &scene.macros.expand(content), false);
     let listed = list_entries(sources);
     let count = i64::try_from(scene.transcript.len()).unwrap_or(i64::MAX);
     let entries: HashMap<(&str, i64), &LoreEntry> =
@@ -1016,7 +1016,15 @@ impl Outlets {
 
 #[cfg(test)]
 mod tests {
-    use super::weighted;
+    use super::{parse_regex, weighted};
+
+    #[test]
+    fn a_regex_key_anchors_with_y_reads_escaped_angle_brackets_literally_and_refuses_repeated_flags() {
+        let matches = |key: &str, text: &str| parse_regex(key).is_some_and(|regex| regex.is_match(text).unwrap());
+        assert_eq!([matches("/b/y", "ab"), matches("/b/y", "ba")], [false, true]);
+        assert_eq!([matches(r"/\<b\>/", "<b>"), matches(r"/\<b\>/", "b")], [true, false]);
+        assert!(parse_regex("/a/gg").is_none());
+    }
 
     #[test]
     fn a_weighted_pick_gives_each_member_its_weight_s_share_of_the_draws() {

@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
@@ -11,11 +10,10 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::chat::{self, Chat, Message, Role, Text, Timing, Turn};
-use crate::config::{Kind, RegexTarget};
+use crate::config::Kind;
 use crate::context::{Replan, RequestType, Snapshot, effective_context_size, ensure_chat_context_size};
 use crate::prompt::apply_context_formatting;
 use crate::report::Chain;
-use crate::rules::{self, Rules, chat_macros};
 use crate::transport::{self, Request, Stop};
 use crate::view::{ChatView, TurnView};
 
@@ -188,7 +186,7 @@ impl Runtime {
                 let draft = if let Some(draft) = drafted {
                     draft
                 } else {
-                    let content = typed(chat, &config, content, Role::User)?;
+                    let content = typed(chat, &config, content)?;
                     (!content.is_empty())
                         .then(|| Turn::with_source(Message::human(chat, &config, content), &chat.source))
                 };
@@ -644,20 +642,7 @@ impl<'a> Connection<'a> {
             finalized?;
         }
         let template = self.chat.state.context_template(&self.config)?;
-        let rules = Rules::of(&self.chat.state, &self.config)?;
-        let content = match rules::target(message.role).filter(|_| !rules.is_empty()) {
-            Some(said) => {
-                let macros = chat_macros(&self.chat, &self.config);
-                let reasoning = &message.reply_mut().reasoning;
-                if let Cow::Owned(reasoning) = rules.stored(reasoning, Some(RegexTarget::Reasoning), false, &macros) {
-                    message.reply_mut().reasoning = Arc::new(Text::new(reasoning));
-                }
-                rules.stored(&message.content, Some(said), false, &macros)
-            }
-            None => Cow::Borrowed(message.content.as_str()),
-        };
-        let content = apply_context_formatting(template, &content, true);
-        message.content = Arc::new(Text::new(content));
+        message.content = Arc::new(Text::new(apply_context_formatting(template, &message.content, true)));
         message.content_tokens = (self.adapter()).count_content_tokens(&self, &message.content).map(stored_count);
         if message.content_tokens.is_some() || message.reply_mut().completion_tokens > 0 {
             message.content_hash = Some(message.content.hash());

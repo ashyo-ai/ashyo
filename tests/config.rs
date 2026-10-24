@@ -580,33 +580,6 @@ fn a_chat_cannot_override_its_character_s_or_persona_s_books() {
 }
 
 #[test]
-fn a_regex_script_starts_inert_and_a_character_lists_scripts_that_exist_following_their_renames() {
-    let mut config = Config::default();
-    config.create_item(Kind::RegexScript, None, "Hide", &Map::new()).unwrap();
-    let hide = config.regex_script("Hide").unwrap();
-    assert!(hide.applies_to.is_empty());
-    let error = config.create_item(Kind::RegexScript, None, "Bad", &map(json!({"pattern": "/[/g"}))).unwrap_err();
-    assert!(error.is_refusal() && error.to_string().starts_with("Not a valid pattern: "), "{error}");
-    assert!(!error.to_string().ends_with(".."), "{error}");
-    let (_, path) = error_path(&json!({"regex_scripts": [{"name": "Bad", "pattern": "["}]}));
-    assert_eq!(path, "config.regex_scripts[0].pattern");
-    config.create_item(Kind::RegexScript, None, "Trim", &Map::new()).unwrap();
-    let error =
-        config.update_item(Kind::Character, "Assistant", &map(json!({"regex_scripts": ["Other"]}))).unwrap_err();
-    assert_eq!(error.to_string(), "No regex script is named \"Other\".");
-    config.update_item(Kind::Character, "Assistant", &map(json!({"regex_scripts": ["Trim", "Hide"]}))).unwrap();
-    let value = config.to_value();
-    assert_eq!(value["characters"][0]["regex_scripts"], json!(["Trim", "Hide"]));
-    assert_eq!(load(&value).unwrap(), config, "the scripts and the list load back");
-    let (_, path) = error_path(&json!({"characters": [{"name": "Nyx", "description": "", "regex_scripts": ["Hide"]}]}));
-    assert_eq!(path, "config.characters[0].regex_scripts[0]", "a list naming a missing script is refused");
-    config.rename_item(Kind::RegexScript, "Hide", "Veil").unwrap();
-    assert_eq!(config.characters[0].regex_scripts, ["Trim", "Veil"], "in place");
-    config.delete_item(Kind::RegexScript, "Trim").unwrap();
-    assert_eq!(config.characters[0].regex_scripts, ["Veil"]);
-}
-
-#[test]
 fn an_entry_edit_changes_that_entry_and_refuses_a_bad_value_by_its_label() {
     let mut config = Config::default();
     let entries = json!([{"content": "One."}, {"content": "Two."}]);

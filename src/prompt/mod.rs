@@ -164,8 +164,4 @@ impl Candidate {
     pub fn is_context_row(&self) -> bool {
         self.kind.is_context_row() && self.placement.is_top()
     }
-
-    pub fn rewritten(&self) -> bool {
-        self.source_message.as_ref().is_some_and(|message| message.content.as_str() != self.content)
-    }
 }

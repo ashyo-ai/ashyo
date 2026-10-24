@@ -1,7 +1,3 @@
-use std::borrow::Cow;
-use std::cell::RefCell;
-use std::collections::HashMap;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use strum::IntoStaticStr;
@@ -18,7 +14,6 @@ use crate::prompt::{
     Candidate, CandidateKind, Inputs, Macros, OutletFeed, Placement, Role, apply_context_formatting, fill_outlets,
     trim_whitespace,
 };
-use crate::rules::{self, Rules, Stage};
 use crate::text::example_blocks;
 
 const SYSTEM_PROMPT_PRIORITY: i32 = 1000;
@@ -470,8 +465,6 @@ fn fill_row_prefixes(inputs: &mut Inputs, candidates: &[Candidate], filling: &mu
 
 pub struct Transcript<'a> {
     entries: Vec<(&'a Turn, &'a Message)>,
-    rules: Option<(&'a Rules, &'a Macros)>,
-    rewritten: RefCell<HashMap<usize, Option<String>>>,
 }
 
 impl<'a> Transcript<'a> {
@@ -480,34 +473,7 @@ impl<'a> Transcript<'a> {
             .filter(|turn| !turn.hidden && skipped_turn != Some(turn.id))
             .filter_map(|turn| Some((turn, turn.active()?)))
             .collect();
-        Transcript { entries, rules: None, rewritten: RefCell::default() }
-    }
-
-    #[must_use]
-    pub fn with_rules(self, rules: &'a Rules, macros: &'a Macros) -> Transcript<'a> {
-        Transcript { rules: (!rules.is_empty()).then_some((rules, macros)), ..self }
-    }
-
-    pub(crate) fn rules(&self) -> Option<(&'a Rules, &'a Macros)> {
-        self.rules
-    }
-
-    pub fn content(&self, index: usize) -> Cow<'a, str> {
-        let message = self.entries[index].1;
-        let (Some((rules, macros)), Some(target)) = (self.rules, rules::target(message.role)) else {
-            return Cow::Borrowed(message.content.as_str());
-        };
-        if let Some(kept) = self.rewritten.borrow().get(&index) {
-            return kept.clone().map_or(Cow::Borrowed(message.content.as_str()), Cow::Owned);
-        }
-        let depth = i64::try_from(self.entries.len() - 1 - index).unwrap_or(i64::MAX);
-        let content = rules.apply(message.content.as_str(), (target, Stage::Sent), Some(depth), macros);
-        let kept = match &content {
-            Cow::Owned(text) => Some(text.clone()),
-            Cow::Borrowed(_) => None,
-        };
-        self.rewritten.borrow_mut().insert(index, kept);
-        content
+        Transcript { entries }
     }
 
     pub fn len(&self) -> usize {
@@ -540,7 +506,7 @@ impl<'a> Transcript<'a> {
             ..Candidate::new(
                 CandidateKind::ChatMessage,
                 message.role,
-                self.content(index).into_owned(),
+                message.content.as_str().to_owned(),
                 CHAT_MESSAGE_PRIORITY,
                 Collector::Transcript,
             )

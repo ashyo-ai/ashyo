@@ -21,7 +21,6 @@ mod json;
 pub mod prompt;
 pub mod provider;
 pub mod report;
-pub mod rules;
 pub mod runtime;
 pub mod text;
 pub mod transcript;

@@ -83,7 +83,6 @@ struct Frame {
     separators: Vec<usize>,
 }
 
-#[derive(Clone)]
 pub struct Macros {
     persona: String,
     character: String,
@@ -221,28 +220,18 @@ impl Macros {
     }
 
     pub fn expand(&self, text: &str) -> String {
-        self.expand_with(text, false, None, None)
+        self.expand_with(text, false, None)
     }
 
     pub(crate) fn expand_deferring_outlets(&self, text: &str) -> String {
-        self.expand_with(text, true, None, None)
+        self.expand_with(text, true, None)
     }
 
     pub(crate) fn expand_with_original(&self, text: &str, original: &str) -> String {
-        self.expand_with(text, true, Some(original), None)
+        self.expand_with(text, true, Some(original))
     }
 
-    pub(crate) fn expand_escaping(&self, text: &str, escape: fn(&str) -> String) -> String {
-        self.expand_with(text, false, None, Some(escape))
-    }
-
-    fn expand_with(
-        &self,
-        text: &str,
-        outlets: bool,
-        mut original: Option<&str>,
-        escape: Option<fn(&str) -> String>,
-    ) -> String {
+    fn expand_with(&self, text: &str, outlets: bool, mut original: Option<&str>) -> String {
         if !text.contains("{{") {
             return text.to_owned();
         }
@@ -258,11 +247,7 @@ impl Macros {
                 && let Some(frame) = frames.pop()
             {
                 let value = self.call(&frame, hash, outlets, &mut original);
-                match (frames.last_mut(), escape) {
-                    (Some(parent), _) => parent.text.push_str(&value),
-                    (None, Some(escape)) if value != TRIM => out.push_str(&escape(&value)),
-                    (None, _) => out.push_str(&value),
-                }
+                frames.last_mut().map_or(&mut out, |parent| &mut parent.text).push_str(&value);
                 2
             } else if rest.starts_with("::")
                 && let Some(frame) = frames.last_mut()
@@ -324,9 +309,7 @@ impl Macros {
                 Some(format!("{OUTLET_OPEN}{}{OUTLET_CLOSE}", name.replace(',', &OUTLET_COMMA.to_string())))
             }
             ("outlet", [_]) => Some(String::new()),
-            (ORIGINAL, []) => {
-                Some(original.take().map(|raw| self.expand_with(raw, outlets, None, None)).unwrap_or_default())
-            }
+            (ORIGINAL, []) => Some(original.take().map(|raw| self.expand_with(raw, outlets, None)).unwrap_or_default()),
             (_, []) if legacy.and_then(utc_offset).is_some() => Some(self.time(legacy)),
             _ => None,
         };

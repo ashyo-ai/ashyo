@@ -678,7 +678,6 @@ fields! {
             greetings: Vec<Greeting> => CheckboxList,
             example_messages: Vec<String> => TextList,
             lore_books: Vec<String> => LoreBooks "Lore books",
-            regex_scripts: Vec<String> => RegexScripts "Regex scripts",
         }
     }
 }
@@ -866,69 +865,6 @@ impl Node for LoreBook {
 
     fn write_field(key: &str, value: Value) -> Value {
         if key == "entries" { sparse_elements::<LoreEntry>(value) } else { value }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
-#[serde(rename_all = "snake_case")]
-pub enum RegexTarget {
-    #[strum(serialize = "Your messages")]
-    YourMessages,
-    Replies,
-    #[strum(serialize = "Lore content")]
-    LoreContent,
-    Reasoning,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
-#[serde(rename_all = "snake_case")]
-pub enum RegexMode {
-    Rewrite,
-    #[strum(serialize = "Display only")]
-    DisplayOnly,
-    #[strum(serialize = "Prompt only")]
-    PromptOnly,
-    #[strum(serialize = "Display and prompt")]
-    DisplayAndPrompt,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
-#[serde(rename_all = "snake_case")]
-pub enum PatternMacros {
-    None,
-    Raw,
-    Escaped,
-}
-
-fields! {
-    #[derive(Debug, Clone, PartialEq, Serialize)]
-    pub struct RegexScript {
-        _ {
-            name: String => Text,
-        }
-        "Regex script" {
-            enabled: bool = true => Boolean,
-            global: bool => Boolean "Global" "Run in every chat, not only those of a character that lists it.",
-            pattern: String => Text "Pattern" "Written /pattern/flags with flags from gimsuy, or bare.",
-            replacement: String => TextArea "Replacement"
-                "$0 or {{match}} for the match, $1 and up for groups, $<name> for named groups.",
-            trim_strings: Vec<String> => TextList "Trim strings" "Removed from each captured group.",
-            applies_to: Vec<RegexTarget> => Checkboxes "Applies to",
-            mode: RegexMode = RegexMode::Rewrite => Enum,
-            min_depth: Option<i64> => Number(0..) "Min depth" "Counted in messages from the newest, which is 0.",
-            max_depth: Option<i64> => Number(0..) "Max depth" "Counted in messages from the newest, which is 0.",
-            run_on_edit: bool => Boolean "Run on edit" "A rewrite also runs on a message saved from the editor.",
-            macros_in_pattern: PatternMacros = PatternMacros::None => Enum "Macros in pattern",
-        }
-    }
-}
-
-impl Node for RegexScript {
-    const REQUIRED: &'static [&'static str] = &["name"];
-
-    fn check(&self, path: &str) -> super::Result<()> {
-        crate::rules::check_pattern(self)
-            .map_err(|reason| super::Error::InvalidPattern { path: field_path(path, "pattern"), reason })
     }
 }
 

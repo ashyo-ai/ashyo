@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 
 use crate::codex_support;
 use crate::http;
-use crate::json;
 use crate::logs;
 use crate::runtime::record_reply;
 use crate::scratch;
@@ -26,12 +25,10 @@ use crate::staging;
 use crate::transcript;
 
 use http::{Answer, Gate, Routes, events, received};
-use json::map;
 use staging::{
     STUB_ACCOUNT, STUB_KEY, add_model_turn, add_user_turn, brief_koboldcpp_chat, fixture, koboldcpp_chat, live_chat,
     logged_in_codex_chat, open_chat, populate, rain_trigger, roll_rain, set_connection, stage_book, stage_context,
-    stage_instruct, stage_rain_book, stage_rows, stage_stub_account, staged, test_model_chat, turn_view, wait_for,
-    wait_refreshed,
+    stage_rain_book, stage_rows, stage_stub_account, staged, test_model_chat, turn_view, wait_for, wait_refreshed,
 };
 use transcript::populate_standard_transcript;
 use uuid::Uuid;
@@ -434,28 +431,16 @@ fn the_context_usage_measures_the_last_recorded_prompt_against_the_window() {
 }
 
 #[test]
-fn the_sent_content_and_the_finished_reply_are_formatted_and_the_reply_rewritten_once_while_the_stream_stays_raw() {
-    let (runtime, routes) = routed("regex-reply");
+fn the_sent_content_and_the_finished_reply_are_formatted_while_the_stream_stays_raw() {
+    let (runtime, routes) = routed("send-formatting");
     let formatting = json!({"normalize_whitespace": true, "trim_spaces": true, "trim_incomplete_sentences": true});
     stage_context(&runtime, formatting);
-    stage_instruct(&runtime, json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}));
-    for (name, rule) in [
-        ("Mood", json!({"pattern": "/ \\[mood\\]/g", "applies_to": ["replies"]})),
-        ("Shout", json!({"pattern": "/^Answer/", "replacement": "Answer!", "applies_to": ["replies"]})),
-        ("Plan", json!({"pattern": "/^Plan/", "replacement": "Plan!", "applies_to": ["reasoning"]})),
-    ] {
-        let mut values = map(rule);
-        values.insert("global".to_owned(), json!(true));
-        runtime.save_library_object(Kind::RegexScript, None, name, &values).unwrap();
-    }
-    koboldcpp_tokens(&routes, &["<think>Plan it.</think>Answer [mood]. And th"]);
+    koboldcpp_tokens(&routes, &["Answer. And th"]);
     let id = brief_koboldcpp_chat(&runtime);
-    let events = send(&runtime, &id, "  Hello [mood]\n\n\n\nthere.  ");
-    assert_eq!(live_chat(&runtime, &id).turns[0].alternates[0].content.as_str(), "Hello [mood]\n\nthere.");
-    assert_eq!(deltas(&events), [("Answer [mood]. And th", "Plan it.")], "streamed raw");
-    let message = tail_model_message(&runtime, &id);
-    let model = message.reply.as_deref().unwrap();
-    assert_eq!((message.content.as_str(), model.reasoning.as_str()), ("Answer!.", "Plan! it."));
+    let events = send(&runtime, &id, "  Hello\n\n\n\nthere.  ");
+    assert_eq!(live_chat(&runtime, &id).turns[0].alternates[0].content.as_str(), "Hello\n\nthere.");
+    assert_eq!(deltas(&events), [("Answer. And th", "")], "streamed raw");
+    assert_eq!(tail_model_message(&runtime, &id).content.as_str(), "Answer.");
 }
 
 #[test]

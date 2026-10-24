@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cell::Ref;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -15,7 +14,6 @@ use super::{
 use crate::config::Config;
 use crate::context::{ContextMarker, Snapshot};
 use crate::prompt::apply_context_formatting;
-use crate::rules::{self, Rules, chat_macros};
 use crate::text::{WHITESPACE, width};
 use crate::transport::Request;
 
@@ -1078,14 +1076,7 @@ impl Chat {
     }
 
     pub fn edit_message(&mut self, config: &Config, turn: Uuid, id: Uuid, content: &str) -> Result<()> {
-        let target = rules::target(self.turn_message(turn, id)?.role);
-        let rules = Rules::of(&self.state, config)?;
-        let content = if rules.is_empty() {
-            Cow::Borrowed(content)
-        } else {
-            rules.stored(content, target, true, &chat_macros(self, config))
-        };
-        let content = apply_context_formatting(self.state.context_template(config)?, &content, false);
+        let content = apply_context_formatting(self.state.context_template(config)?, content, false);
         self.change_message(turn, id, |message, now| message.edit(content, now))
     }
 

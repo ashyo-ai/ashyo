@@ -11,9 +11,9 @@ use super::refusal::Number;
 use super::schema::{
     Character, CharacterFilter, ChatCompletionsSamplers, ChatSortBy, ColorScheme, ConnectionPreset, ContextRow,
     ContextTemplate, GenerationType, Greeting, IncludeNames, InstructTemplate, LogLevel, LoreBook, LoreEntry,
-    LoreEntrySortBy, LoreInsertionStrategy, LorePosition, LoreRole, LoreSettings, PatternMacros, Persona,
-    PromptPostProcessing, Protocol, ReadingFormat, ReasoningDisplay, ReasoningEffort, RegexMode, RegexScript,
-    RegexTarget, ReplyAlert, SelectiveLogic, StopSequence, SystemPrompt, TextCompletionsSamplers, Ui, Verbosity,
+    LoreEntrySortBy, LoreInsertionStrategy, LorePosition, LoreRole, LoreSettings, Persona, PromptPostProcessing,
+    Protocol, ReadingFormat, ReasoningDisplay, ReasoningEffort, ReplyAlert, SelectiveLogic, StopSequence, SystemPrompt,
+    TextCompletionsSamplers, Ui, Verbosity,
 };
 use super::value::{encode, out_of_range};
 use crate::json::plain;
@@ -37,7 +37,6 @@ pub enum Control {
     MultiSelect,
     Number,
     Orderable,
-    RegexScripts,
     Secret,
     Text,
     TextArea,
@@ -100,7 +99,6 @@ impl Kind {
             Kind::Persona => Persona::FIELDS,
             Kind::Character => Character::FIELDS,
             Kind::LoreBook => LoreBook::FIELDS,
-            Kind::RegexScript => RegexScript::FIELDS,
         }
     }
 }
@@ -219,9 +217,6 @@ choices! {
     LoreInsertionStrategy,
     SelectiveLogic,
     GenerationType,
-    RegexTarget,
-    RegexMode,
-    PatternMacros,
 }
 
 pub(crate) const fn bound(integer: bool, value: f64) -> Number {

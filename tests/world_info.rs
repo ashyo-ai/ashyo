@@ -8,7 +8,7 @@ use crate::logs;
 use crate::scratch;
 
 pub(crate) fn import(config: &mut Config, stem: &str, file: &Value) -> ImportedItem {
-    config.import_item(stem, file.to_string().as_bytes(), false).unwrap()
+    config.import_item(stem, file.to_string().as_bytes()).unwrap()
 }
 
 fn read(file: &Value) -> (Vec<LoreEntry>, Option<String>) {
@@ -148,8 +148,7 @@ fn the_notice_counts_what_was_dropped_and_names_each_unknown_key_once() {
 
 #[test]
 fn only_an_entries_object_makes_a_file_without_a_kind_world_info() {
-    let error =
-        Config::default().import_item("Book", json!({"entries": []}).to_string().as_bytes(), false).unwrap_err();
+    let error = Config::default().import_item("Book", json!({"entries": []}).to_string().as_bytes()).unwrap_err();
     assert!(matches!(error, Error::CardWithoutName), "the card importer's refusal: {error}");
 }
 
@@ -158,7 +157,7 @@ fn the_runtime_saves_an_import_and_logs_its_notice_in_full() {
     let (paths, runtime) = scratch::prepared("world-info");
     let mark = logs::mark();
     let file = json!({"entries": {"0": {"colour": 1}}});
-    runtime.import_item("Eldoria", file.to_string().as_bytes(), false).unwrap();
+    runtime.import_item("Eldoria", file.to_string().as_bytes()).unwrap();
     let logged = "INFO ashyo::runtime Imported library item LoreBook \"Eldoria\": Imported lore book Eldoria. \
                   Ignored unknown key \"colour\".";
     assert!(logs::lines_since(mark).iter().any(|line| line == logged), "{logged}");

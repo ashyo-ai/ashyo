@@ -32,10 +32,10 @@ use serde_json::{Map, Value};
 use crate::auth;
 use crate::chat::{self, Chat, Message, Records, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
 use crate::config::{self, Config, ImportedItem, Kind};
+use crate::context::Transcript;
 use crate::files::{io_error, write_atomic_unique};
-use crate::prompt::apply_context_formatting;
+use crate::prompt::{Macros, apply_context_formatting};
 use crate::report::Chain;
-use crate::rules::{self, Rules, chat_macros};
 use crate::transport::{Network, Stop};
 use crate::view::{BranchView, ChatView, GreetingChange, TurnView};
 
@@ -61,10 +61,11 @@ const PASS_INTERVAL: Duration = Duration::from_millis(100);
 const SAVING_POLL: Duration = Duration::from_millis(5);
 const BATCH: (usize, usize) = (256, 8192);
 
-fn typed(chat: &Chat, config: &Config, content: &str, role: Role) -> chat::Result<String> {
-    let macros = chat_macros(chat, config);
-    let content = Rules::of(&chat.state, config)?.stored(content, rules::target(role), false, &macros);
-    Ok(apply_context_formatting(chat.state.context_template(config)?, &macros.expand(&content), false))
+fn typed(chat: &Chat, config: &Config, content: &str) -> chat::Result<String> {
+    let transcript = Transcript::new(chat, None, None);
+    let speaker = |kind| chat.state.speaker(config, kind);
+    let macros = Macros::new(&speaker(Kind::Persona), &speaker(Kind::Character), &chat.id, transcript.messages());
+    Ok(apply_context_formatting(chat.state.context_template(config)?, &macros.expand(content), false))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -839,7 +840,7 @@ impl Runtime {
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.check_streamable()?;
-        let content = typed(chat, &config, content, role)?;
+        let content = typed(chat, &config, content)?;
         let message = Message::with_participant(role, chat::participant(chat, &config, role), content, &chat.source);
         let turn = Turn::with_source(message, &chat.source);
         let turn_id = turn.id;
@@ -980,8 +981,8 @@ impl Runtime {
         Ok(label)
     }
 
-    pub fn import_item(&self, stem: &str, body: &[u8], keep_scripts: bool) -> Result<ImportedItem> {
-        let imported = self.change_config(|config| config.import_item(stem, body, keep_scripts))?;
+    pub fn import_item(&self, stem: &str, body: &[u8]) -> Result<ImportedItem> {
+        let imported = self.change_config(|config| config.import_item(stem, body))?;
         let ImportedItem { kind, name, notice } = &imported;
         match notice {
             Some(notice) => info!("Imported library item {kind:?} {name:?}: {notice}"),

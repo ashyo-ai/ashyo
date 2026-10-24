@@ -138,7 +138,7 @@ pub(super) const DEFAULT: &str = "Default";
 
 const ALL_CHARACTERS: &str = "All characters";
 
-pub(super) const ALL_GENERATION_TYPES: &str = "All";
+const ALL_GENERATION_TYPES: &str = "All";
 
 pub fn tristate_options() -> [(Value, &'static str); 3] {
     [(Value::Null, DEFAULT), (Value::Bool(true), "Yes"), (Value::Bool(false), "No")]
@@ -164,7 +164,6 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
             .map_or_else(|| plain(value), |option| option.label.to_owned()),
         (Control::TextList, _) => counted(value, "None", "entry", "entries"),
         (Control::LoreBooks, _) => counted(value, "None", "book", "books"),
-        (Control::RegexScripts, _) => counted(value, "None", "script", "scripts"),
         (Control::Tristate, _) => (tristate_options().into_iter())
             .find(|(option, _)| option == value)
             .map_or_else(|| plain(value), |(_, label)| label.to_owned()),
@@ -174,7 +173,7 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
             let checked =
                 options.iter().filter(|option| listed.iter().any(|item| item.as_str() == Some(&option.value)));
             match checked.map(|option| option.label).collect::<Vec<_>>() {
-                labels if labels.is_empty() => "None".to_owned(),
+                labels if labels.is_empty() => ALL_GENERATION_TYPES.to_owned(),
                 labels => labels.join(", "),
             }
         }

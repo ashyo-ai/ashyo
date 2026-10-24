@@ -433,7 +433,7 @@ impl Settings {
             Kind::InstructTemplate => Some(s.instruct_template.clone()),
             Kind::Persona => Some(s.persona.clone()),
             Kind::Character => Some(s.character.clone()),
-            Kind::LoreBook | Kind::RegexScript => None,
+            Kind::LoreBook => None,
         }
     }
 
@@ -449,7 +449,7 @@ impl Settings {
                 ungrouped(&s.samplers).filter(|field| field.value.overridden).count()
             }
             Kind::SystemPrompt => usize::from(s.system_prompt.is_some()),
-            Kind::ContextTemplate | Kind::InstructTemplate | Kind::LoreBook | Kind::RegexScript => 0,
+            Kind::ContextTemplate | Kind::InstructTemplate | Kind::LoreBook => 0,
             Kind::Persona | Kind::Character => (PARTICIPANT_FIELDS.iter().zip(&self.participants))
                 .filter(|((owner, _), value)| *owner == kind && value.overridden)
                 .count(),

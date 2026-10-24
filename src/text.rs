@@ -40,7 +40,7 @@ pub(crate) fn example_blocks(text: &str) -> Vec<&str> {
     }
 }
 
-pub fn series(parts: &[String]) -> String {
+pub(crate) fn series(parts: &[String]) -> String {
     match parts {
         [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
         _ => parts.concat(),

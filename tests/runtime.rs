@@ -442,29 +442,6 @@ fn an_added_message_takes_its_role_and_the_formatting() {
 }
 
 #[test]
-fn rewrite_rules_change_a_message_by_its_role_when_added_seeded_or_edited_on_edit_only_when_asked() {
-    let runtime = scratch::runtime("regex-rewrite");
-    let save = |kind, name, values: Value| runtime.save_library_object(kind, None, name, &map(values)).unwrap();
-    save(Kind::RegexScript, "Mine", json!({"global": true, "pattern": "/um, /gi", "applies_to": ["your_messages"]}));
-    let theirs = json!({"pattern": "/(\\w+)!/g", "replacement": "$1.", "applies_to": ["replies"], "run_on_edit": true});
-    save(Kind::RegexScript, "Theirs", theirs);
-    save(Kind::Character, "Nyx", json!({"description": "", "greetings": ["Hi!"], "regex_scripts": ["Theirs"]}));
-    let id = runtime.create_chat(false);
-    runtime.update_chat_settings(&id, &settings_patch!(character: Some("Nyx".to_owned()))).unwrap();
-    let mut said = vec![runtime.open_chat(&id).unwrap().turns[0].alternates[0].content.to_string()];
-    for (role, text) in [(Role::User, "Um, wow, {{char}}!"), (Role::Assistant, "Yes!"), (Role::System, "Um, no!")] {
-        said.push(runtime.add_message(&id, role, text).unwrap().active().unwrap().content.to_string());
-    }
-    assert_eq!(said, ["Hi.", "wow, Nyx!", "Yes.", "Um, no!"]);
-    let chat = runtime.open_chat(&id).unwrap();
-    let (mine, theirs) = (&chat.turns[1], &chat.turns[2]);
-    let mine = runtime.edit_message(&id, mine.id, mine.alternates[0].id, "Um, again!").unwrap();
-    let theirs = runtime.edit_message(&id, theirs.id, theirs.alternates[0].id, "No!").unwrap();
-    let edited = [mine, theirs].map(|turn| turn.active().unwrap().content.to_string());
-    assert_eq!(edited, ["Um, again!", "No."], "only a rule that runs on edit");
-}
-
-#[test]
 fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     let runtime = scratch::runtime("turn-operations");
     let [a, a1] = ["a", "a1"].map(uuid);

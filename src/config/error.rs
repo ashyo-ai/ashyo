@@ -63,8 +63,6 @@ pub enum Error {
     MissingItemKey { kind: Kind, key: String },
     #[error("This lore book has no entry {}.", .index + 1)]
     UnknownLoreEntry { index: usize },
-    #[error("Not a valid pattern: {reason}.")]
-    InvalidPattern { path: String, reason: String },
     #[error("SillyTavern context templates can't be imported: Ashyo's context template is a list of rows.")]
     SillyTavernContextTemplate,
     #[error(
@@ -111,8 +109,7 @@ impl Error {
             | Error::MissingKey { path }
             | Error::DuplicateName { path, .. }
             | Error::DuplicateUid { path, .. }
-            | Error::UnknownKey { path }
-            | Error::InvalidPattern { path, .. } => Some(path),
+            | Error::UnknownKey { path } => Some(path),
             _ => None,
         }
     }

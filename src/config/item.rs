@@ -3,7 +3,6 @@ use strum::{EnumProperty, IntoEnumIterator};
 
 use super::lore::LORE_BOOKS;
 use super::node::{self, DISPLAY_NAME, Item, Node, default_fields, fields, sort_by_name};
-use super::regex::REGEX_SCRIPTS;
 use super::registry::Lookup;
 use super::{Config, Error, Field, Protocol, ProviderKey, Result, builtin};
 use crate::text::trim_whitespace;
@@ -34,8 +33,6 @@ pub enum Kind {
     Character,
     #[strum(serialize = "lore book", props(path = "config.lore_books", file = "lore_book"))]
     LoreBook,
-    #[strum(serialize = "regex script", props(path = "config.regex_scripts", file = "regex_script"))]
-    RegexScript,
 }
 
 impl Kind {
@@ -48,9 +45,7 @@ impl Kind {
 
     pub fn default_name(self) -> Option<&'static str> {
         match self {
-            Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions | Kind::LoreBook | Kind::RegexScript => {
-                None
-            }
+            Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions | Kind::LoreBook => None,
             Kind::SystemPrompt => Some(builtin::DEFAULT_SYSTEM_PROMPT),
             Kind::ContextTemplate => Some(builtin::DEFAULT_CONTEXT_TEMPLATE),
             Kind::InstructTemplate => Some(builtin::DEFAULT_INSTRUCT_TEMPLATE),
@@ -71,12 +66,8 @@ impl Kind {
         Kind::iter().find(|kind| kind.file_kind() == name)
     }
 
-    pub(crate) fn lists(self) -> &'static [(&'static str, Kind)] {
-        match self {
-            Kind::Persona => &[(LORE_BOOKS, Kind::LoreBook)],
-            Kind::Character => &[(LORE_BOOKS, Kind::LoreBook), (REGEX_SCRIPTS, Kind::RegexScript)],
-            _ => &[],
-        }
+    pub(crate) fn holds_lore_books(self) -> bool {
+        matches!(self, Kind::Persona | Kind::Character)
     }
 }
 
@@ -97,8 +88,7 @@ macro_rules! with_items {
             InstructTemplate => instruct_templates,
             Persona => personas,
             Character => characters,
-            LoreBook => lore_books,
-            RegexScript => regex_scripts)
+            LoreBook => lore_books)
     };
     (@@ $config:expr, $kind:expr, $items:ident, $mut:tt, $body:expr; $($variant:ident => $($path:ident).+),*) => {
         match $kind {
@@ -165,7 +155,7 @@ fn check_field<T: Node>(_: &[T], key: &str, path: &str) -> Result<()> {
 }
 
 fn check_overridable(kind: Kind, key: &str) -> Result<()> {
-    if kind.lists().iter().any(|&(list, _)| list == key) {
+    if kind.holds_lore_books() && key == LORE_BOOKS {
         return Err(Error::NotOverridable { key: key.to_owned() });
     }
     Ok(())
@@ -302,7 +292,7 @@ impl Config {
         name: &str,
         values: &Map<String, Value>,
     ) -> Result<String> {
-        self.check_listed(kind, values)?;
+        self.check_lore_books(kind, values)?;
         let values = &self.number_lore_entries(kind, source, values);
         let mut fields = self.current_fields(kind, source)?;
         if source.is_none() || fields.get(DISPLAY_NAME) == fields.get("name") {
@@ -341,7 +331,6 @@ impl Config {
         let renamed = with_items!(self, kind, &mut items => rename(items, kind, name, new_name))?;
         match kind {
             Kind::LoreBook => self.repoint_lore_book(name, Some(&renamed)),
-            Kind::RegexScript => self.repoint_regex_script(name, Some(&renamed)),
             Kind::Character => self.repoint_character_filters(name, &renamed),
             _ => {}
         }
@@ -349,7 +338,7 @@ impl Config {
     }
 
     pub fn update_item(&mut self, kind: Kind, name: &str, values: &Map<String, Value>) -> Result<()> {
-        self.check_listed(kind, values)?;
+        self.check_lore_books(kind, values)?;
         let values = &self.number_lore_entries(kind, Some(name), values);
         let provider = self.preset_provider(kind, Some(name));
         with_items!(self, kind, &mut items => update(items, kind, name, values, kind.path()))?;
@@ -357,22 +346,22 @@ impl Config {
         Ok(())
     }
 
-    pub(super) fn check_listed(&self, kind: Kind, values: &Map<String, Value>) -> Result<()> {
-        for &(list, listed) in kind.lists() {
-            let mut names = values.get(list).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-            if let Some(name) = names.find(|name| !self.item_exists(listed, name)) {
-                return Err(Error::unknown_item(listed, name));
-            }
+    fn check_lore_books(&self, kind: Kind, values: &Map<String, Value>) -> Result<()> {
+        if !kind.holds_lore_books() {
+            return Ok(());
         }
-        Ok(())
+        let mut names =
+            values.get(LORE_BOOKS).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        match names.find(|name| self.lore_book(name).is_none()) {
+            Some(name) => Err(Error::unknown_item(Kind::LoreBook, name)),
+            None => Ok(()),
+        }
     }
 
     pub fn delete_item(&mut self, kind: Kind, name: &str) -> Result<()> {
         with_items!(self, kind, &mut items => delete(items, kind, name))?;
-        match kind {
-            Kind::LoreBook => self.repoint_lore_book(name, None),
-            Kind::RegexScript => self.repoint_regex_script(name, None),
-            _ => {}
+        if kind == Kind::LoreBook {
+            self.repoint_lore_book(name, None);
         }
         Ok(())
     }

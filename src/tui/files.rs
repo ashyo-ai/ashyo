@@ -3,9 +3,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ashyo::config::{Kind, carried_scripts};
+use ashyo::config::Kind;
 use ashyo::runtime::{self, Answer, DialogState, Runtime, Saved};
-use ashyo::text::series;
 use ashyo::transcript::Format;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -36,8 +35,6 @@ pub const NO_DOTS: &str = "A file name cannot be \".\" or \"..\".";
 const PARENT: &str = "../";
 
 const REPLACE: usize = 1;
-
-const KEEP_SCRIPTS: usize = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatExport {
@@ -101,27 +98,20 @@ fn lists(extensions: &[&str], file: &File) -> bool {
 pub enum Asking {
     Name(Popup),
     Replace(Popup, PathBuf),
-    Scripts(Popup, String, Vec<u8>),
 }
 
 impl Asking {
     pub fn popup(&self) -> &Popup {
         match self {
-            Asking::Name(popup) | Asking::Replace(popup, _) | Asking::Scripts(popup, ..) => popup,
+            Asking::Name(popup) | Asking::Replace(popup, _) => popup,
         }
     }
 
     fn popup_mut(&mut self) -> &mut Popup {
         match self {
-            Asking::Name(popup) | Asking::Replace(popup, _) | Asking::Scripts(popup, ..) => popup,
+            Asking::Name(popup) | Asking::Replace(popup, _) => popup,
         }
     }
-}
-
-fn asking_scripts(names: &[String]) -> Popup {
-    let noun = if names.len() == 1 { "script" } else { "scripts" };
-    let detail = format!("This card carries {} regex {noun}: {}.", names.len(), series(names));
-    Popup::choice("Regex scripts", Some(detail), vec!["Leave out".to_owned(), "Keep".to_owned()])
 }
 
 fn file_name(path: &Path) -> String {
@@ -238,13 +228,6 @@ pub struct Files {
 impl Files {
     pub fn new(pick: Pick, state: DialogState, request: u64) -> Files {
         Files { pick, state, loading: Some(request), ..Files::default() }
-    }
-
-    pub fn import(&mut self, runtime: &Runtime, stem: &str, body: &[u8], keep_scripts: bool) -> Answered {
-        match runtime.import_item(stem, body, keep_scripts) {
-            Ok(imported) => Answered::Imported(imported),
-            Err(e) => self.refused(e),
-        }
     }
 
     fn set_note(&mut self, text: String, refusal: bool) {
@@ -373,14 +356,6 @@ impl Files {
                 }
                 Outcome::None | Outcome::Gave(_) => {
                     self.asking = Some(Asking::Replace(popup, path));
-                    Command::None
-                }
-            },
-            Asking::Scripts(mut popup, stem, body) => match popup.handle_key(key) {
-                Outcome::Chose(choice) => Command::Do(Action::ImportCard(stem, body, choice == KEEP_SCRIPTS)),
-                Outcome::Back => Command::None,
-                Outcome::None | Outcome::Gave(_) => {
-                    self.asking = Some(Asking::Scripts(popup, stem, body));
                     Command::None
                 }
             },
@@ -528,14 +503,8 @@ impl Pane for Files {
             }
             Ok(Answer::Saved(saved)) => self.saved(saved).map_or(Answered::Kept, Answered::Exported),
             Ok(Answer::Transcribed(imported)) => imported.map_or_else(|e| self.refused(e), Answered::Transcribed),
-            Ok(Answer::Read(stem, body)) => match body {
-                Ok(body) => match carried_scripts(&body) {
-                    names if names.is_empty() => self.import(runtime, &stem, &body, false),
-                    names => {
-                        self.asking = Some(Asking::Scripts(asking_scripts(&names), stem, body));
-                        Answered::Kept
-                    }
-                },
+            Ok(Answer::Read(stem, body)) => match body.and_then(|body| runtime.import_item(&stem, &body)) {
+                Ok(imported) => Answered::Imported(imported),
                 Err(e) => self.refused(e),
             },
             Ok(_) => Answered::Kept,

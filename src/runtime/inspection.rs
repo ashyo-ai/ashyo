@@ -4,7 +4,7 @@ use log::error;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, Message, Role, Store, Timestamp, Turn};
+use crate::chat::{self, Chat, Message, Store, Timestamp, Turn};
 use crate::context::{
     self, ContextMarker, Estimator, Itemization, ItemizedPrompt, RequestType, Snapshot, build_prompt_estimate,
     decode_context_record, effective_context_size,
@@ -59,7 +59,7 @@ impl Runtime {
         let (chat, draft, prompt, generation) = match *generate {
             Generate::Send(ref content) => {
                 let chat = Runtime::streamable_chat(&mut shared, chat_id)?.clone();
-                let content = typed(&chat, &config, content, Role::User)?;
+                let content = typed(&chat, &config, content)?;
                 let draft = (!content.is_empty()).then(|| Turn {
                     parent: chat.leaf(),
                     ..Turn::with_source(Message::human(&chat, &config, content), &chat.source)

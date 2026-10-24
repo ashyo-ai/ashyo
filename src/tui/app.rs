@@ -170,7 +170,6 @@ pub enum Action {
     Browse(PathBuf, bool),
     Pick(PathBuf),
     Save(PathBuf, bool),
-    ImportCard(String, Vec<u8>, bool),
     AddEntry(Target, Value),
     SendLoreEntry { book: String, index: usize, to: String, moving: bool },
     ImportTranscript,
@@ -1042,13 +1041,6 @@ impl App {
                     remembered?;
                 }
             }
-            Action::ImportCard(stem, body, keep_scripts) => {
-                let at = self.boxes.len().saturating_sub(1);
-                if let Some(Surface::Files(files)) = self.boxes.last_mut() {
-                    let answered = files.import(&runtime, &stem, &body, keep_scripts);
-                    self.box_answered(at, answered);
-                }
-            }
             Action::ImportTranscript => {
                 self.refuse_streaming()?;
                 return self.act(Action::OpenFiles(Pick::ImportTranscript));
@@ -1847,7 +1839,6 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
             settings_patch!(character: Some(name.ok_or(Failure::refusal("A character is always selected."))?))
         }
         Kind::LoreBook => return Err(Failure::refusal("A chat's lore books are listed in its Lore settings.")),
-        Kind::RegexScript => return Err(Failure::refusal("A chat runs the global regex scripts and its character's.")),
     })
 }
 

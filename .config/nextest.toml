@@ -22,7 +22,7 @@ default-filter = 'test(/^runtime::/) | test(/^streaming::/) | test(/^view::/)'
 default-filter = 'test(/^provider::/) | test(/^transport::/) | test(/^auth::/) | test(/^network::/)'
 
 [profile.prompt]
-default-filter = 'test(/^prompt::/) | test(/^context::/) | test(/^context_records::/) | test(/^lore::/) | test(/^rules::/)'
+default-filter = 'test(/^prompt::/) | test(/^context::/) | test(/^context_records::/) | test(/^lore::/)'
 
 [profile.config]
 default-filter = 'test(/^config::/) | test(/^settings::/) | test(/^card::/) | test(/^item_file::/) | test(/^sillytavern::/) | test(/^world_info::/)'

@@ -533,7 +533,7 @@ fn lists(control: Control) -> bool {
 }
 
 fn adds_names(control: Control) -> bool {
-    matches!(control, Control::LoreBooks | Control::RegexScripts | Control::Characters)
+    matches!(control, Control::LoreBooks | Control::Characters)
 }
 
 fn toggle(field: &Field, index: usize) -> Option<Action> {

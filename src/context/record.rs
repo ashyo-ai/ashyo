@@ -18,8 +18,6 @@ struct ItemEntry {
     content_hash: String,
     #[serde(flatten)]
     item: Candidate,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    rewritten: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -104,9 +102,8 @@ impl Snapshot {
         let items = (self.plan.selected_items().into_iter())
             .map(|item| {
                 let key = hash(&item.content);
-                let rewritten = item.rewritten();
-                let held = item.kind != CandidateKind::ChatMessage || rewritten;
-                let entry = ItemEntry { content_hash: hex(&key), item, rewritten };
+                let held = item.kind != CandidateKind::ChatMessage;
+                let entry = ItemEntry { content_hash: hex(&key), item };
                 ItemRow {
                     entry: serde_json::to_string(&entry).expect("an item entry encodes as JSON"),
                     held,

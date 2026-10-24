@@ -9,10 +9,9 @@ use crate::config::node::{self, DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
     self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, LoreSettings, Persona, Protocol,
-    Provider, ProviderEndpoint, ProviderKey, Refusal, RegexTarget, StopSequence,
+    Provider, ProviderEndpoint, ProviderKey, Refusal, StopSequence,
 };
 use crate::prompt::{Macros, apply_context_formatting};
-use crate::rules::Rules;
 use crate::text::is_blank;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -764,14 +763,12 @@ impl Chat {
         let speaker = self.state.speaker(config, Kind::Character);
         let template = self.state.context_template(config)?;
         let macros = Macros::new(&persona, &speaker, &self.id, std::iter::empty());
-        let rules = Rules::new(config, character);
         let seeded = character.greetings.iter().filter(|greeting| greeting.enabled && !is_blank(&greeting.text));
         if seeded.clone().count() > SWIPE_LIMIT {
             return Err(Error::SwipesFull);
         }
         let mut messages = seeded.map(|greeting| {
-            let text = rules.stored(&greeting.text, Some(RegexTarget::Replies), false, &macros);
-            let content = apply_context_formatting(template, &macros.expand(&text), false);
+            let content = apply_context_formatting(template, &macros.expand(&greeting.text), false);
             Message {
                 greeting: true,
                 ..Message::with_participant(Role::Assistant, speaker.clone(), content, &self.source)

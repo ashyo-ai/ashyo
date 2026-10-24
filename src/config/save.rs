@@ -67,7 +67,6 @@ impl Config {
         insert_shipped(&mut out, &self.personas);
         insert_shipped(&mut out, &self.characters);
         insert_array(&mut out, "lore_books", items(&self.lore_books, &[]));
-        insert_array(&mut out, "regex_scripts", items(&self.regex_scripts, &[]));
         insert_object(&mut out, "defaults", defaults::save(&self.defaults));
         Value::Object(out)
     }

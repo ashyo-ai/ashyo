@@ -348,11 +348,7 @@ fn count_instruct_item(connection: &Connection, inputs: &Inputs, items: &[Candid
     let instruct = inputs.instruct.as_ref()?;
     let item = &items[index];
     if item.kind == CandidateKind::ChatMessage {
-        let content = if item.rewritten() {
-            count_fragment_tokens(connection, &item.content)?
-        } else {
-            connection.resolve_content_tokens(item)?
-        };
+        let content = connection.resolve_content_tokens(item)?;
         Some(content + count_instruct_envelope(connection, inputs, item)?)
     } else if item.is_context_row() {
         count_fragment_tokens(connection, &inputs.render_context_row_item(items, index)?)

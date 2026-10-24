@@ -130,7 +130,7 @@ fn every_control_displays_a_value_as_its_one_text() {
     let names = [LabeledOption { value: "always".to_owned(), label: "Always" }];
     let order = ["Top K", "Top A", "Temperature"];
     let rows = json!([{"section": "persona", "enabled": true}, {"section": "character", "enabled": false}]);
-    let cases: [(Control, Value, &str); 24] = [
+    let cases: [(Control, Value, &str); 21] = [
         (Enum, json!("always"), "Always"),
         (Enum, json!("never"), "never"),
         (Boolean, json!(false), "[ ]"),
@@ -152,9 +152,6 @@ fn every_control_displays_a_value_as_its_one_text() {
         (Tristate, json!(false), "No"),
         (Characters, json!(["Aria"]), "1 character"),
         (Characters, json!(["Aria", "Bram"]), "2 characters"),
-        (RegexScripts, json!(["Hide"]), "1 script"),
-        (RegexScripts, json!([]), "None"),
-        (Checkboxes, json!([]), "None"),
     ];
     for (control, value, shown) in cases {
         assert_eq!(display(&value, control, &names, &order), shown, "{control:?} {value}");

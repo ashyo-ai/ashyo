@@ -8,7 +8,6 @@ use ashyo::context::{
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, OutletFeed, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
-use ashyo::rules::Rules;
 use serde_json::{Value, json};
 
 use crate::chats;
@@ -392,8 +391,6 @@ fn rolled(chat: &Chat, config: &Config, budget: Option<Budget>, rolls: LoreRolls
     let inputs = Inputs::freeze(chat, config).unwrap();
     let transcript = Transcript::new(chat, None, None);
     let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
-    let rules = Rules::of(&chat.state, config).unwrap();
-    let transcript = transcript.with_rules(&rules, &macros);
     let framed = (chat, &transcript, &macros);
     Snapshot::frame(framed, config, inputs, budget, (RequestType::Completion, None), rolls, None).unwrap().0
 }
@@ -965,40 +962,6 @@ fn plan(
     generation: (RequestType, Option<Uuid>),
 ) -> Snapshot {
     estimator(&NoCounts).freeze_prompt_snapshot(prompt, config, generation, None, None).unwrap()
-}
-
-#[test]
-fn prompt_rules_rewrite_the_messages_in_their_depths_the_scan_and_every_activated_entry_whatever_its_depth() {
-    let entries = json!([
-        {"constant": true, "content": "A secret [mood]."},
-        {"constant": true, "position": "at_depth", "depth": 0, "content": "Deep [mood]."},
-        keyed("Unseen.", &["two [mood]"]),
-        keyed("Seen.", &["three [mood]"])
-    ]);
-    let mut config = book_config(&entries);
-    let everywhere = json!(["your_messages", "replies", "lore_content"]);
-    for (name, rule) in [
-        ("Old", json!({"pattern": "/ \\[mood\\]/g", "mode": "prompt_only", "min_depth": 1, "applies_to": everywhere})),
-        ("Lore", json!({"pattern": "secret", "replacement": "hidden", "applies_to": ["lore_content"]})),
-    ] {
-        let mut values = map(rule);
-        values.insert("global".to_owned(), json!(true));
-        config.create_item(Kind::RegexScript, None, name, &values).unwrap();
-    }
-    let mut chat = chat(&mut config, koboldcpp::KEY, None);
-    add_user_turn(&mut chat, "One [mood].");
-    add_model_turn(&mut chat, "Two [mood].");
-    add_user_turn(&mut chat, "Three [mood].");
-    let snapshot = plan((&chat, None, None), &config, (RequestType::Completion, None));
-    let said = |snapshot: &Snapshot| -> Vec<String> {
-        let messages = snapshot.plan.candidates.iter().filter(|item| item.kind == CandidateKind::ChatMessage);
-        messages.map(|item| item.content.clone()).collect()
-    };
-    assert_eq!(said(&snapshot), ["One.", "Two.", "Three [mood]."]);
-    let fired: Vec<String> = lore(&snapshot).into_iter().map(|(content, _)| content).collect();
-    assert_eq!(fired, ["A hidden.", "Seen.", "Deep."]);
-    let budgeted = framed(&chat, &config, Some(Budget::new(8192, 512, 0))).lore.budget.unwrap();
-    assert_eq!(budgeted.used, fired.iter().map(|content| tokens(content)).sum::<i64>(), "budget counts what is sent");
 }
 
 #[test]
