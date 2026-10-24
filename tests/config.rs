@@ -4,8 +4,8 @@ use std::path::Path;
 use ashyo::chat::Chat;
 use ashyo::config::{
     ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind, LogLevel, LoreEntry,
-    LoreEntrySortBy, LorePosition, MessageTimingDisplay, Number, Persona, Protocol, ReadingFormat, ReasoningDisplay,
-    Refusal, ReplyAlert, StopSequence, builtin, join_keys, split_keys,
+    LoreEntrySortBy, LorePosition, Number, Persona, Protocol, ReadingFormat, ReasoningDisplay, Refusal, ReplyAlert,
+    StopSequence, builtin, join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
 use serde_json::{Map, Value, json};
@@ -108,7 +108,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
         "chat_sort_ascending": true, "chat_sort_by": "file_size", "color_scheme": "violet_mist",
         "highlight_code_syntax": false, "highlight_dialogue": false, "log_level": "debug",
         "lore_entry_sort_ascending": false,
-        "lore_entry_sort_by": "insertion_order", "message_timing_display": "under_header", "reading_format": "classic",
+        "lore_entry_sort_by": "insertion_order", "reading_format": "classic",
         "reasoning_display": "last_expanded", "render_markdown": false, "reply_alert": "always",
         "show_context_marker": false, "show_message_duration": true, "show_message_indices": false,
         "show_message_timestamps": false, "show_message_token_count": true
@@ -118,7 +118,6 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     assert_eq!(config.ui.lore_entry_sort_by, LoreEntrySortBy::InsertionOrder);
     assert_eq!(config.ui.color_scheme, ColorScheme::VioletMist);
     assert_eq!(config.ui.reasoning_display, ReasoningDisplay::LastExpanded);
-    assert_eq!(config.ui.message_timing_display, MessageTimingDisplay::UnderHeader);
     assert_eq!(config.ui.reading_format, ReadingFormat::Classic);
     assert_eq!(config.ui.reply_alert, ReplyAlert::Always);
     assert_eq!(config.ui.log_level, LogLevel::Debug);

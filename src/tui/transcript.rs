@@ -638,6 +638,7 @@ impl App {
             KeyCode::Left if !live => chat.swipe_marked(Direction::Left),
             KeyCode::Right if !live => chat.swipe_marked(Direction::Right),
             KeyCode::Char(' ') => return self.toggle_reasoning(),
+            KeyCode::Char('t') => return chat.toggle_timing(),
             KeyCode::Char('e') if !live => return self.edit_marked(),
             KeyCode::Char('i') => chat.itemize_selected(),
             KeyCode::Char('h') if !live => chat.toggle_hidden(),

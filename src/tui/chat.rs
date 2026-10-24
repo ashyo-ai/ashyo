@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use ashyo::chat::{Hash, Message, Role, SYSTEM_NAME, Timestamp, Timing, Tokens, Turn};
-use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
+use ashyo::config::{ReasoningDisplay, Ui};
 use ashyo::rules::Shown;
 use ashyo::runtime::{self, Branching, Direction, Runtime};
 use ashyo::transcript;
@@ -840,13 +840,19 @@ impl Batch {
                 });
                 let texts =
                     shown.as_ref().map_or(("", ""), |(content, reasoning)| (content.as_ref(), reasoning.as_ref()));
-                let card =
-                    card_size(turn, &look, (shape, open), (None, false), texts, |(_, reasoning), text, indent| {
+                let card = card_size(
+                    turn,
+                    &look,
+                    (shape, open, false),
+                    (None, false),
+                    texts,
+                    |(_, reasoning), text, indent| {
                         let profile = Arc::new(Profile::new(0, text));
                         let height = profile.estimate(shape.width.saturating_sub(indent));
                         bodies.push((said, reasoning, height, Arc::clone(&profile)));
                         (height, profile)
-                    });
+                    },
+                );
                 spaced(card, 1)
             })
             .collect();
@@ -870,7 +876,7 @@ fn spaced((height, size): Height, rows: usize) -> Height {
 fn card_size(
     turn: &TurnView,
     look: &Look,
-    (shape, open): (Shape, bool),
+    (shape, open, timed): (Shape, bool, bool),
     (edit, swipe): (Option<&Edit>, bool),
     (content, reasoning): (&str, &str),
     mut body: impl FnMut(Which, &str, usize) -> (usize, Arc<Profile>),
@@ -882,7 +888,7 @@ fn card_size(
     let model = message.reply.as_deref();
     let timing = model.map_or(Timing::default(), |model| model.timing);
     let mut rows = 1;
-    if look.ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured(timing).is_some() {
+    if timed && measured(timing).is_some() {
         rows += 5 + usize::from(generation_tokens(message.generated_tokens()).is_some());
     }
     let id = Some(message.id);
@@ -1121,7 +1127,7 @@ pub struct Chat {
     pub mark: Option<usize>,
     pub anchor: Option<usize>,
     pub inspector: bool,
-    opens: HashMap<Uuid, bool>,
+    choices: HashMap<Uuid, Choice>,
     pub edit: Option<Edit>,
     marker: Option<Uuid>,
     pub pending: Option<(u64, Branching)>,
@@ -1169,10 +1175,16 @@ fn swipes(message: &Message) -> bool {
     message.role == Role::Assistant && (message.reply.is_some() || message.greeting)
 }
 
-fn carry(opens: &mut HashMap<Uuid, bool>, from: &Turn, to: &Turn) {
+#[derive(Default)]
+struct Choice {
+    open: Option<bool>,
+    timed: bool,
+}
+
+fn carry(choices: &mut HashMap<Uuid, Choice>, from: &Turn, to: &Turn) {
     for (said, copy) in from.alternates.iter().zip(&to.alternates) {
-        if let Some(open) = opens.remove(&said.id) {
-            opens.insert(copy.id, open);
+        if let Some(choice) = choices.remove(&said.id) {
+            choices.insert(copy.id, choice);
         }
     }
 }
@@ -1521,7 +1533,7 @@ impl Chat {
         let id = copy.id;
         let mut renamed = HashMap::from([(was, id)]);
         let shown = &self.turns[at];
-        carry(&mut self.opens, shown, &copy);
+        carry(&mut self.choices, shown, &copy);
         if let (Some(said), Some(message)) = (shown.active(), copy.active())
             && shown.active_message == copy.active_message
         {
@@ -1682,7 +1694,7 @@ impl Chat {
             let body = said.and_then(|said| self.bodies.get_mut().remove(&said));
             let revision = self.revisions.remove(&original);
             if let Some(old) = kept {
-                carry(&mut self.opens, &old, copy);
+                carry(&mut self.choices, &old, copy);
                 if let (Some(said), Some(message)) = (said, copy.active())
                     && said != message.id
                 {
@@ -1758,25 +1770,43 @@ impl Chat {
         self.turns.range(first..=last).map(|turn| turn.id).collect()
     }
 
-    pub fn toggle_reasoning(&mut self, ui: &Ui) {
-        let Some((at, _)) = self.selection().filter(|&(first, last)| first == last) else {
-            return;
-        };
+    fn lone(&self) -> Option<(usize, &Message)> {
+        let (at, _) = self.selection().filter(|&(first, last)| first == last)?;
         let turn = &self.turns[at];
-        let Some(message) = turn.active().filter(|_| !self.streams(turn.id) && self.reasoned(at)) else {
+        Some((at, turn.active().filter(|_| !self.streams(turn.id))?))
+    }
+
+    pub fn toggle_reasoning(&mut self, ui: &Ui) {
+        let Some((at, message)) = self.lone().filter(|&(at, _)| self.reasoned(at)) else {
             return;
         };
         let open = self.reasoning_open(message, self.last_reasoning() == Some(at), ui);
-        self.opens.insert(message.id, !open);
+        self.choices.entry(message.id).or_default().open = Some(!open);
         self.change(Change::Turn(at));
     }
 
     pub fn reset_reasoning(&mut self) {
-        self.opens.clear();
+        for choice in self.choices.values_mut() {
+            choice.open = None;
+        }
     }
 
     fn reasoning_open(&self, message: &Message, last: bool, ui: &Ui) -> bool {
-        opened(self.opens.get(&message.id).copied(), last, ui)
+        opened(self.choices.get(&message.id).and_then(|choice| choice.open), last, ui)
+    }
+
+    pub fn toggle_timing(&mut self) {
+        let measures = |message: &Message| message.reply.as_deref().and_then(|model| measured(model.timing)).is_some();
+        let Some((at, message)) = self.lone().filter(|(_, message)| measures(message)) else {
+            return;
+        };
+        let choice = self.choices.entry(message.id).or_default();
+        choice.timed = !choice.timed;
+        self.change(Change::Turn(at));
+    }
+
+    fn timed(&self, turn: &TurnView) -> bool {
+        turn.active().is_some_and(|message| self.choices.get(&message.id).is_some_and(|choice| choice.timed))
     }
 
     fn swipeable(&self) -> Option<&TurnView> {
@@ -2448,7 +2478,7 @@ impl Chat {
             .active()
             .map(|message| (self.shown_text(turn.id, message, false), self.shown_text(turn.id, message, true)));
         let texts = said.as_ref().map_or(("", ""), |(content, reasoning)| (content.as_ref(), reasoning.as_ref()));
-        card_size(turn, look, (shape, open), (edit, swipe), texts, |which, text, indent| {
+        card_size(turn, look, (shape, open, self.timed(turn)), (edit, swipe), texts, |which, text, indent| {
             self.body_height(which, shape, text, indent)
         })
     }
@@ -2552,7 +2582,7 @@ impl Chat {
             header.push(Span::styled(format!("{}edited", apart(&header)), fg(P.muted)));
         }
         rows.push(Line::from(header));
-        if ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured.is_some() {
+        if swiping.is_none() && self.timed(turn) && measured.is_some() {
             for line in timing_lines(message.time_created, timing, generated) {
                 rows.push(Line::styled(format!("{}{line}", " ".repeat(column)), fg(P.dim)));
             }

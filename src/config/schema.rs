@@ -155,14 +155,6 @@ pub enum ReasoningDisplay {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
-pub enum MessageTimingDisplay {
-    Hidden,
-    #[strum(serialize = "Under header")]
-    UnderHeader,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
-#[serde(rename_all = "snake_case")]
 pub enum ReadingFormat {
     #[strum(serialize = "Full width")]
     FullWidth,
@@ -300,8 +292,6 @@ fields! {
             show_message_token_count: bool => Boolean "Show message token count"
                 "Show generated token counts when available.",
             show_message_duration: bool => Boolean "Show message duration" "Show generation duration when available.",
-            message_timing_display: MessageTimingDisplay = MessageTimingDisplay::Hidden => Enum "Message timing"
-                "Draw the timing lines under each message header when available.",
             show_context_marker: bool = true => Boolean "Show context marker"
                 "Mark where the last prompt's chat history began.",
             render_markdown: bool = true => Boolean "Render markdown"

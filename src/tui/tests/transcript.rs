@@ -1686,8 +1686,17 @@ fn the_card_header_follows_its_switches_and_its_token_figures() {
     }
 }
 
+fn toggle_timing(app: &mut App, at: usize) {
+    mark(app, at);
+    press(app, &[KeyCode::Char('t')]);
+}
+
+fn timing_rows(app: &App) -> usize {
+    card_rows(app).iter().filter(|row| row.contains("Generation time")).count()
+}
+
 #[test]
-fn the_timing_lines_are_drawn_under_the_header() {
+fn t_draws_the_timing_lines_under_the_marked_messages_header() {
     let (mut app, _events) = start();
     let figures = Figures {
         content_tokens: Some(12),
@@ -1697,10 +1706,10 @@ fn the_timing_lines_are_drawn_under_the_header() {
         reasoning_duration: 0.25,
         received: Some(0.75),
     };
-    let id = figured_chat(&mut app, figures);
+    figured_chat(&mut app, figures);
     let queued_at = super::format::timestamp(Some(queued()));
     assert_eq!(card_rows(&app)[1], "   Answer.", "hidden by default");
-    app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
+    toggle_timing(&mut app, 0);
     let model = shown_chat(&app).turns[0].active().and_then(|message| message.reply.as_deref()).unwrap();
     let received_at = super::format::timestamp(model.timing.reply_received_time);
     assert_eq!(
@@ -1716,8 +1725,11 @@ fn the_timing_lines_are_drawn_under_the_header() {
         ],
         "the rate the completion and reasoning tokens over the summed seconds"
     );
+    toggle_timing(&mut app, 0);
+    assert_eq!(card_rows(&app)[1], "   Answer.", "t again hides them");
     let sparse = Figures { content_tokens: Some(12), content_duration: 0.125, ..Figures::default() };
     figured_chat(&mut app, sparse);
+    toggle_timing(&mut app, 0);
     assert_eq!(
         card_rows(&app)[1..7],
         [
@@ -1730,24 +1742,42 @@ fn the_timing_lines_are_drawn_under_the_header() {
         ]
     );
     figured_chat(&mut app, Figures { received: Some(-2.0), ..sparse });
+    toggle_timing(&mut app, 0);
     assert_eq!(card_rows(&app)[3], "   Time to first token: 0s", "a reply before its queueing");
     figured_chat(&mut app, Figures::default());
-    assert_eq!(card_rows(&app)[1], "   Answer.", "no duration, no timing lines");
-    open_chat(&mut app, &id);
+    let revised = shown_chat(&app).revised();
+    toggle_timing(&mut app, 0);
+    assert_eq!((shown_chat(&app).revised(), failure(&mut app)), (revised, None), "no duration, nothing, silently");
+}
+
+#[test]
+fn each_alternate_keeps_its_timing_choice_and_a_new_swipe_streams_and_finishes_with_it_hidden() {
+    use ashyo::runtime::Direction::{Left, Right};
+    let (mut app, _events) = start();
+    let id = figured_chat(&mut app, Figures { completion_tokens: 20, content_duration: 1.5, ..Figures::default() });
+    toggle_timing(&mut app, 0);
     let turn = shown_chat(&app).turns[0].id;
-    let later = ashyo::chat::Timestamp::from_jiff(queued().jiff() + jiff::SignedDuration::from_secs(4)).unwrap();
     set_live(&mut app, Generate::Swipe(turn));
-    app.handle_event(StreamEvent::Delta {
-        chat_id: id,
-        content: "Again.".to_owned(),
-        reasoning: String::new(),
-        timing: Timing { content_duration: 3.0, reasoning_duration: 0.5, reply_received_time: Some(later) },
-    });
+    app.handle_event(delta(&id, "Again."));
     app.ui.show_message_token_count = true;
     let rows = card_rows(&app);
-    assert_eq!(rows[4..6], ["   Generation time: 3.00s", "   Thinking time: 0.50s"], "a swipe shows its live timing");
-    let figured = rows.iter().filter(|row| row.contains("Token rate") || row.ends_with(" · 15t")).count();
-    assert_eq!(figured, 0, "and no token figure of the alternate it replaces: {rows:#?}");
+    let figured = rows.iter().filter(|row| row.contains("Generation") || row.ends_with(" · 20t")).count();
+    assert_eq!(
+        figured, 0,
+        "the swipe streams with no timing and no token figure of the alternate it replaces: {rows:#?}"
+    );
+    let swiped = app.runtime.with_chat(&id, |chat| {
+        let mut message = model_message(chat, "Again.");
+        message.reply_mut().timing.content_duration = 2.0;
+        chat.append_message(turn, message)
+    });
+    swiped.unwrap().unwrap();
+    app.handle_event(turn_event!(Stopped, &id, tail_view(&app, &id)));
+    assert_eq!(timing_rows(&app), 0, "finished, the new alternate hides its timing");
+    cycle(&mut app, 0, Left);
+    assert_eq!(timing_rows(&app), 1, "the earlier alternate shows its timing again");
+    cycle(&mut app, 0, Right);
+    assert_eq!(timing_rows(&app), 0, "and the new one still hides its own");
 }
 
 #[test]
@@ -1809,7 +1839,6 @@ fn a_cards_text_starts_at_its_roles_column() {
     let (mut app, events) = start();
     app.ui.show_message_timestamps = false;
     app.ui.reasoning_display = ReasoningDisplay::AlwaysExpanded;
-    app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
     let id = app.runtime.create_chat(false);
     for n in 1..=8 {
         add_user_turn(&app, &id, &format!("message {n}"));
@@ -1832,6 +1861,7 @@ fn a_cards_text_starts_at_its_roles_column() {
     });
     events.send(turn_event!(Append, &id, reply)).unwrap();
     app.drain_events();
+    toggle_timing(&mut app, 9);
     mark(&mut app, 8);
     assert_eq!(
         card(&mut app, "Tell me"),
@@ -2088,8 +2118,9 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     add_user_turn(&app, &id, "The last word.");
     open_chat(&mut app, &id);
     app.perform(Action::SetTurnsHidden(vec![figured.id], true));
-    app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
     draw(&mut app, 80, 24);
+    let at = shown_chat(&app).place(figured.id).unwrap();
+    toggle_timing(&mut app, at);
     to_transcript(&mut app);
     let time = super::format::time(queued());
     let card = ["Assistant", &time, "koboldcpp", "modelname", "hidden", "#12 ", "Generation queued", "Thought for"];
@@ -2821,7 +2852,10 @@ fn the_window_holds_its_rows_through_height_changes_above_it() {
     app.ui.render_markdown = false;
     assert_eq!(top(&mut app, 80), (0, true), "a flag changed");
     app.ui.render_markdown = true;
-    app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
+    let chat = shown_chat_mut(&mut app);
+    chat.mark = Some(0);
+    chat.toggle_timing();
+    chat.mark = Some(101);
     assert_eq!(top(&mut app, 80), (0, true), "the timing lines under the first header");
     let first = shown_chat(&app).turns[1].clone();
     app.perform(Action::EditMessage(
