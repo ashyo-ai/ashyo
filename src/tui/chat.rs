@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use ashyo::chat::{Hash, Message, Role, SYSTEM_NAME, Timestamp, Timing, Tokens};
+use ashyo::chat::{Hash, Message, Role, SYSTEM_NAME, Timestamp, Timing, Tokens, Turn};
 use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
 use ashyo::rules::Shown;
 use ashyo::runtime::{self, Branching, Direction, Runtime};
@@ -1169,6 +1169,14 @@ fn swipes(message: &Message) -> bool {
     message.role == Role::Assistant && (message.reply.is_some() || message.greeting)
 }
 
+fn carry(opens: &mut HashMap<Uuid, bool>, from: &Turn, to: &Turn) {
+    for (said, copy) in from.alternates.iter().zip(&to.alternates) {
+        if let Some(open) = opens.remove(&said.id) {
+            opens.insert(copy.id, open);
+        }
+    }
+}
+
 impl Chat {
     pub fn open(runtime: &Runtime, id: String) -> runtime::Result<Chat> {
         let view = runtime.chat_view(&id)?;
@@ -1513,15 +1521,13 @@ impl Chat {
         let id = copy.id;
         let mut renamed = HashMap::from([(was, id)]);
         let shown = &self.turns[at];
+        carry(&mut self.opens, shown, &copy);
         if let (Some(said), Some(message)) = (shown.active(), copy.active())
             && shown.active_message == copy.active_message
         {
             renamed.insert(said.id, message.id);
             if let Some(body) = self.bodies.get_mut().remove(&said.id) {
                 self.bodies.get_mut().insert(message.id, body);
-            }
-            if let Some(open) = self.opens.remove(&said.id) {
-                self.opens.insert(message.id, open);
             }
         }
         if let Some(revision) = self.revisions.remove(&was) {
@@ -1660,23 +1666,23 @@ impl Chat {
         let suffix = pairs.take_while(|((original, copy), old)| copy.id == *original && old.id == *original).count();
         let shifted = copies.split_off(copies.len() - suffix);
         let gone = before - suffix - from;
-        let found: Vec<(Option<Uuid>, bool)> = {
+        let found: Vec<(Option<Uuid>, Option<Arc<Turn>>)> = {
             let olds: HashMap<Uuid, &TurnView> =
                 self.turns.range(from..from + gone).map(|turn| (turn.id, turn)).collect();
             (copies.iter())
                 .map(|(original, copy)| {
                     let old = olds.get(original);
                     let said = old.and_then(|old| Some(old.active()?.id));
-                    (said, old.is_some_and(|old| alike(old, copy)))
+                    (said, old.filter(|old| alike(old, copy)).map(|old| Arc::clone(&old.turn)))
                 })
                 .collect()
         };
         let mut renamed = HashMap::new();
-        for (&(original, ref copy), (said, alike)) in copies.iter().zip(found) {
+        for (&(original, ref copy), (said, kept)) in copies.iter().zip(found) {
             let body = said.and_then(|said| self.bodies.get_mut().remove(&said));
-            let open = said.and_then(|said| self.opens.remove(&said));
             let revision = self.revisions.remove(&original);
-            if alike {
+            if let Some(old) = kept {
+                carry(&mut self.opens, &old, copy);
                 if let (Some(said), Some(message)) = (said, copy.active())
                     && said != message.id
                 {
@@ -1684,9 +1690,6 @@ impl Chat {
                 }
                 if let (Some(body), Some(message)) = (body, copy.active()) {
                     self.bodies.get_mut().insert(message.id, body);
-                }
-                if let (Some(open), Some(message)) = (open, copy.active()) {
-                    self.opens.insert(message.id, open);
                 }
                 if let Some(revision) = revision {
                     self.revisions.insert(copy.id, revision);

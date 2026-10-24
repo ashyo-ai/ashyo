@@ -1997,6 +1997,53 @@ fn a_reasoning_choice_follows_the_copy_a_move_or_a_change_makes() {
     assert_eq!((thoughts_open(&app), shown_chat(&app).place(shared)), (vec![2], None), "and on a change's copy");
 }
 
+fn two_thoughts(app: &App, id: &str) -> (Uuid, Uuid) {
+    let first = add_user_turn(app, id, "first").id;
+    let reply = add_model_turn(app, id, "Answer 1.", "Thought 1.").id;
+    let swiped = app.runtime.with_chat(id, |chat| {
+        let mut message = model_message(chat, "Answer 2.");
+        message.reply_mut().reasoning = Arc::new("Thought 2.".into());
+        chat.append_message(reply, message)
+    });
+    swiped.unwrap().unwrap();
+    (first, reply)
+}
+
+fn cycle(app: &mut App, at: usize, direction: ashyo::runtime::Direction) {
+    let turn = shown_chat(app).turns[at].id;
+    app.perform(Action::CycleTurn(turn, direction));
+    settle(app);
+}
+
+#[test]
+fn a_reasoning_choice_stays_on_its_alternate_when_a_swipe_copies_the_turn() {
+    let (mut app, _events) = start();
+    let id = app.runtime.create_chat(false);
+    let (first, _) = two_thoughts(&app, &id);
+    app.runtime.with_chat(&id, |chat| chat.delete_turns(&[first]).map(drop)).unwrap().unwrap();
+    open_chat(&mut app, &id);
+    mark(&mut app, 0);
+    space(&mut app);
+    cycle(&mut app, 0, ashyo::runtime::Direction::Left);
+    cycle(&mut app, 0, ashyo::runtime::Direction::Right);
+    assert_eq!(thoughts_open(&app), [2], "the copy's alternate keeps the choice made on its original");
+}
+
+#[test]
+fn a_reasoning_choice_stays_on_an_unshown_alternate_through_a_moves_copy() {
+    let (mut app, _events) = start();
+    let id = app.runtime.create_chat(false);
+    let (_, reply) = two_thoughts(&app, &id);
+    open_chat(&mut app, &id);
+    mark(&mut app, 1);
+    space(&mut app);
+    cycle(&mut app, 1, ashyo::runtime::Direction::Left);
+    app.perform(Action::MoveTurns(vec![reply], 0));
+    settle(&mut app);
+    cycle(&mut app, 0, ashyo::runtime::Direction::Right);
+    assert_eq!(thoughts_open(&app), [2], "the alternate the copy did not show keeps its choice");
+}
+
 #[test]
 fn a_selection_holds_its_text_as_heights_above_settle() {
     let (mut app, _events) = start();
