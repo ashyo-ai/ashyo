@@ -1,9 +1,11 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::thread;
 use std::time::Instant;
 
 use ashyo::chat::{Hash, Message, Role, SYSTEM_NAME, Timestamp, Timing, Tokens, Turn};
@@ -38,6 +40,8 @@ static JOBS: AtomicU64 = AtomicU64::new(0);
 const CHANGES: usize = 64;
 
 const ORIGIN: u32 = u32::MAX / 2;
+
+const STACK: usize = 8 << 20;
 
 fn row(count: usize) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
@@ -982,45 +986,77 @@ fn lines_holding(text: &str, starts: &[u32], needle: &str) -> Vec<(usize, usize)
     lines
 }
 
-impl Held {
-    fn search(
-        &mut self,
-        said: &Said,
-        version: Version,
-        flags: Flags,
-        (needle, bare): (&str, &str),
-    ) -> Vec<(usize, usize)> {
-        if said.streaming {
-            let (text, starts) = self.fold_lines(said, flags);
-            return lines_holding(&text, &starts, needle);
+fn search_fresh(
+    text: &str,
+    flags: Flags,
+    (needle, bare): (&str, &str),
+    checked: bool,
+) -> (Folded, Vec<(usize, usize)>) {
+    if !checked && unmarked(text) {
+        let source = stripped(&folded(text));
+        if !source.contains(bare) {
+            return (Folded::Source(source.into()), Vec::new());
         }
+    }
+    let flags = Flags { code: false, ..flags };
+    let mut rendering = Rendering::new(flags, Style::new());
+    rendering.update(text, Style::new(), flags, false);
+    let (text, starts) = folded_lines(&rendering);
+    let lines = lines_holding(&text, &starts, needle);
+    (Folded::Lines(text.into(), starts.into()), lines)
+}
+
+pub fn spread<T: Sync, R: Send>(items: &[T], workers: usize, work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let workers = workers.min(items.len());
+    if workers < 2 {
+        return items.iter().map(work).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let (next, work) = (&next, &work);
+    let mut done: Vec<(usize, R)> = thread::scope(|scope| {
+        let spawned: Vec<_> = (0..workers)
+            .map(|_| {
+                let worker = move || {
+                    let mut done = Vec::new();
+                    loop {
+                        let at = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(at) else {
+                            return done;
+                        };
+                        done.push((at, work(item)));
+                    }
+                };
+                thread::Builder::new().stack_size(STACK).spawn_scoped(scope, worker).expect("the OS starts a thread")
+            })
+            .collect();
+        let joined =
+            spawned.into_iter().map(|worker| worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        joined.flatten().collect()
+    });
+    done.sort_unstable_by_key(|&(at, _)| at);
+    done.into_iter().map(|(_, answer)| answer).collect()
+}
+
+enum Lookup {
+    Lines(Vec<(usize, usize)>),
+    Fresh(bool),
+}
+
+impl Held {
+    fn search(&mut self, said: &Said, version: Version, flags: Flags, (needle, bare): (&str, &str)) -> Lookup {
         let kept = self.searched.as_deref().filter(|searched| searched.version == version);
         match kept.map(|searched| &searched.folded) {
-            Some(Folded::Lines(text, starts)) => return lines_holding(text, starts, needle),
-            Some(Folded::Source(source)) if !source.contains(bare) => return Vec::new(),
-            None if unmarked(said.text) => {
-                let source = stripped(&folded(said.text));
-                if !source.contains(bare) {
-                    self.searched = Some(Box::new(Searched { version, folded: Folded::Source(source.into()) }));
-                    return Vec::new();
-                }
-            }
+            Some(Folded::Lines(text, starts)) => return Lookup::Lines(lines_holding(text, starts, needle)),
+            Some(Folded::Source(source)) if !source.contains(bare) => return Lookup::Lines(Vec::new()),
             _ => {}
         }
-        let (text, starts) = self.fold_lines(said, flags);
+        let Some(Body { rendering: rendering @ Some(_), rows, .. }) = &mut self.slots[0] else {
+            return Lookup::Fresh(kept.is_some());
+        };
+        let (text, starts) = folded_lines(rendered(rendering, rows, said, flags));
         let lines = lines_holding(&text, &starts, needle);
         self.searched = Some(Box::new(Searched { version, folded: Folded::Lines(text.into(), starts.into()) }));
-        lines
-    }
-
-    fn fold_lines(&mut self, said: &Said, flags: Flags) -> (String, Vec<u32>) {
-        if let Some(Body { rendering: rendering @ Some(_), rows, .. }) = &mut self.slots[0] {
-            return folded_lines(rendered(rendering, rows, said, flags));
-        }
-        let flags = Flags { code: false, ..flags };
-        let mut rendering = Rendering::new(flags, said.base);
-        rendering.update(said.text, said.base, flags, said.streaming);
-        folded_lines(&rendering)
+        Lookup::Lines(lines)
     }
 }
 
@@ -1989,6 +2025,7 @@ impl Chat {
         let bare = stripped(&needle);
         let flags = Flags::new(ui);
         let mut bodies = self.bodies.borrow_mut();
+        let (mut hits, mut fresh) = (Vec::new(), Vec::new());
         for turn in &self.turns {
             let Some(message) = turn.active() else {
                 continue;
@@ -2001,9 +2038,27 @@ impl Chat {
             let said = Said { which: (Some(message.id), false), text: &text, streaming: false, base: Style::new() };
             let revision = self.revisions.get(&turn.id).copied().unwrap_or(0);
             let version = (revision, said.text.len(), flags.markdown, flags.dialogue);
-            let held = bodies.entry(message.id).or_default();
-            for line in held.search(&said, version, flags, (&needle, &bare)) {
-                found.push(turn.id, message.id, line);
+            match bodies.entry(message.id).or_default().search(&said, version, flags, (&needle, &bare)) {
+                Lookup::Lines(lines) if lines.is_empty() => {}
+                Lookup::Lines(lines) => hits.push((turn.id, message.id, Some(lines))),
+                Lookup::Fresh(checked) => {
+                    hits.push((turn.id, message.id, None));
+                    fresh.push((message.id, version, text, checked));
+                }
+            }
+        }
+        let cores = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+        let searched =
+            spread(&fresh, cores, |(_, _, text, checked)| search_fresh(text, flags, (&needle, &bare), *checked));
+        let mut answers = Vec::with_capacity(fresh.len());
+        for ((message, version, ..), (kept, lines)) in fresh.iter().zip(searched) {
+            bodies.entry(*message).or_default().searched = Some(Box::new(Searched { version: *version, folded: kept }));
+            answers.push(lines);
+        }
+        let mut answers = answers.into_iter();
+        for (turn, message, lines) in hits {
+            for line in lines.or_else(|| answers.next()).unwrap_or_default() {
+                found.push(turn, message, line);
             }
         }
         found

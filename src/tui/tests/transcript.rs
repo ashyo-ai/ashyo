@@ -2154,6 +2154,19 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
 }
 
 #[test]
+fn messages_a_search_renders_run_on_every_worker_at_once_and_answer_in_their_order() {
+    let met = std::sync::Barrier::new(4);
+    let items: Vec<usize> = (0..9).collect();
+    let answers = chat::spread(&items, 4, |&item| {
+        if item < 4 {
+            met.wait();
+        }
+        item * 10
+    });
+    assert_eq!(answers, (0..9).map(|item| item * 10).collect::<Vec<_>>(), "four workers met, each holding one item");
+}
+
+#[test]
 fn a_search_finds_every_match_a_full_rendering_holds_under_each_setting() {
     use super::super::transcript::matches;
     let (mut app, _events) = start();
