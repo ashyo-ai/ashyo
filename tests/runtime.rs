@@ -553,8 +553,11 @@ fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
     assert_eq!(change.seeded, None);
     assert!(runtime.open_chat(&id).unwrap().turns.is_empty());
     let said = runtime.add_message(&id, Role::Assistant, "Hi.").unwrap();
-    let change = runtime.update_chat_settings(&id, &character("Hoot")).unwrap();
-    assert_eq!(change.removed, Some(said.id), "a message sent as the character alone counts as greetings");
+    runtime.save_library_object(Kind::Persona, None, "Bea", &serde_json::Map::new()).unwrap();
+    for patch in [character("Hoot"), settings_patch!(persona: Some("Bea".to_owned()))] {
+        assert_eq!(runtime.update_chat_settings(&id, &patch).unwrap(), unchanged, "{patch:?}");
+    }
+    assert_eq!(runtime.open_chat(&id).unwrap().turns[..], [said.turn], "a message sent as the character alone stays");
 }
 
 const STALE_RECORD: &str = r#"{"version":0,"items":[]}"#;

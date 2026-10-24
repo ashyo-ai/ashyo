@@ -695,9 +695,8 @@ impl Chat {
     }
 
     fn greeting_path(&self) -> Option<Uuid> {
-        let greeting = |message: &Message| message.reply.is_none() && message.role == Role::Assistant;
         match self.path().as_slice() {
-            [turn] if self.path_read() && turn.alternates.iter().all(greeting) => self.state.leaf,
+            [turn] if self.path_read() && turn.alternates.iter().all(|message| message.greeting) => self.state.leaf,
             _ => None,
         }
     }

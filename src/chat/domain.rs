@@ -1411,7 +1411,7 @@ mod tests {
                 "Hi.".to_owned(),
                 &chat.source,
             );
-            chat.register_turn(Turn::new(hello));
+            chat.register_turn(Turn::new(Message { greeting: true, ..hello }));
             let greeting = chat.turns[0].id;
             chat.switch_leaf(hung.then_some(greeting)).unwrap();
             chat.register_turn(said(&chat, None));
