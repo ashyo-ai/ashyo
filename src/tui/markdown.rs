@@ -20,6 +20,8 @@ use super::theme::{self, P, Syntax, fg};
 
 pub const CODE_THEME: &str = "base16-ocean.dark";
 
+const NESTING: usize = 32;
+
 static CODE: LazyLock<(SyntaxSet, Theme)> = LazyLock::new(|| {
     let mut themes = ThemeSet::load_defaults();
     let theme = (themes.themes.remove(CODE_THEME)).expect("the theme is bundled");
@@ -815,6 +817,13 @@ struct Fence {
     at: Vec<At>,
 }
 
+struct Unopened {
+    frame: Frame,
+    start: usize,
+    kept: usize,
+    fixes: bool,
+}
+
 struct Renderer<'a> {
     raw: &'a str,
     offset: usize,
@@ -826,6 +835,9 @@ struct Renderer<'a> {
     containers: Vec<Container>,
     lists: Vec<List>,
     frames: Vec<(Frame, Vec<Inline>)>,
+    unopened: Vec<Unopened>,
+    deep: String,
+    fixed: Option<Style>,
     inlines: Vec<Inline>,
     heading: Option<usize>,
     table: Option<Table>,
@@ -845,6 +857,9 @@ fn render(events: &[Event<'static>], (text, range): (&str, Range<usize>), (flags
         containers: Vec::new(),
         lists: Vec::new(),
         frames: Vec::new(),
+        unopened: Vec::new(),
+        deep: String::new(),
+        fixed: None,
         inlines: Vec::new(),
         heading: None,
         table: None,
@@ -948,6 +963,13 @@ impl Renderer<'_> {
     fn push(&mut self, inline: Inline) {
         if matches!(&inline, Inline::Text(text, _) if text.is_empty()) {
             return;
+        }
+        let inline = match (self.fixed, inline) {
+            (Some(patch), inline @ Inline::Text(..)) => Inline::Fixed(patch, vec![inline]),
+            (_, inline) => inline,
+        };
+        if !self.unopened.is_empty() {
+            self.deep.push_str(&said(std::slice::from_ref(&inline)));
         }
         let target = match self.frames.last_mut() {
             Some((_, children)) => children,
@@ -1088,17 +1110,11 @@ impl Renderer<'_> {
                 self.push(Inline::Fixed(look::code(), vec![Inline::Text(code.to_string(), at)]));
             }
             Event::SoftBreak | Event::HardBreak => self.push(Inline::Break),
-            Event::Start(Tag::Emphasis) => self.frames.push((Frame::Emphasis, Vec::new())),
-            Event::Start(Tag::Strong) => self.frames.push((Frame::Strong, Vec::new())),
-            Event::Start(Tag::Strikethrough) => {
-                self.frames.push((Frame::Strikethrough, Vec::new()));
-            }
-            Event::Start(Tag::Link { dest_url, .. }) => {
-                self.frames.push((Frame::Link(dest_url.to_string()), Vec::new()));
-            }
-            Event::Start(Tag::Image { dest_url, .. }) => {
-                self.frames.push((Frame::Image(dest_url.to_string()), Vec::new()));
-            }
+            Event::Start(Tag::Emphasis) => self.open(Frame::Emphasis),
+            Event::Start(Tag::Strong) => self.open(Frame::Strong),
+            Event::Start(Tag::Strikethrough) => self.open(Frame::Strikethrough),
+            Event::Start(Tag::Link { dest_url, .. }) => self.open(Frame::Link(dest_url.to_string())),
+            Event::Start(Tag::Image { dest_url, .. }) => self.open(Frame::Image(dest_url.to_string())),
             Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link | TagEnd::Image) => {
                 self.end_frame();
             }
@@ -1106,7 +1122,58 @@ impl Renderer<'_> {
         }
     }
 
+    fn open(&mut self, frame: Frame) {
+        if self.frames.len() < NESTING {
+            return self.frames.push((frame, Vec::new()));
+        }
+        let patch = match frame {
+            Frame::Emphasis | Frame::Strong => None,
+            Frame::Strikethrough => Some(look::strikethrough()),
+            Frame::Link(_) | Frame::Image(_) => Some(look::link()),
+        };
+        let fixes = self.fixed.is_none() && patch.is_some();
+        if fixes {
+            self.fixed = patch;
+        }
+        let kept = self.frames.last().map_or(0, |(_, children)| children.len());
+        self.unopened.push(Unopened { frame, start: self.deep.len(), kept, fixes });
+    }
+
+    fn end_unopened(&mut self, Unopened { frame, start, kept, fixes }: Unopened) {
+        if fixes {
+            self.fixed = None;
+        }
+        let image = matches!(frame, Frame::Image(_));
+        if let Frame::Link(url) | Frame::Image(url) = frame {
+            let blank = image && self.deep[start..].trim().is_empty();
+            let differs = !blank && self.deep[start..] != url;
+            if blank {
+                if let Some((_, children)) = self.frames.last_mut() {
+                    children.truncate(kept);
+                }
+                self.deep.truncate(start);
+                let count = url.chars().count();
+                self.push(Inline::Fixed(look::link(), vec![Inline::Text(url.clone(), nowhere(count))]));
+            }
+            if !url.is_empty() && differs {
+                self.address(&url);
+            }
+        }
+        if self.unopened.is_empty() {
+            self.deep.clear();
+        }
+    }
+
+    fn address(&mut self, url: &str) {
+        let address = format!(" ({url})");
+        let count = address.chars().count();
+        self.push(Inline::Fixed(look::mark(), vec![Inline::Text(address, nowhere(count))]));
+    }
+
     fn end_frame(&mut self) {
+        if let Some(unopened) = self.unopened.pop() {
+            return self.end_unopened(unopened);
+        }
         let Some((frame, children)) = self.frames.pop() else {
             return;
         };
@@ -1131,10 +1198,7 @@ impl Renderer<'_> {
         let label = said(&children);
         self.push(Inline::Fixed(look::link(), children));
         if !url.is_empty() && label != url {
-            let address = format!(" ({url})");
-            let count = address.chars().count();
-            let address = vec![Inline::Text(address, nowhere(count))];
-            self.push(Inline::Fixed(look::mark(), address));
+            self.address(&url);
         }
     }
 
