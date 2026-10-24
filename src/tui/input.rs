@@ -566,7 +566,7 @@ impl App {
         if self.live().is_some() {
             return self.perform(Action::Stop);
         }
-        if self.composer.text().is_empty() {
+        if self.focus == Focus::Composer && self.composer.text().is_empty() {
             self.open_tree();
         }
     }

@@ -250,12 +250,11 @@ fn the_footer_notes_the_highlighted_row_s_times_swipes_and_model() {
 fn a_switch_from_the_tree_makes_the_turn_the_leaf() {
     let (mut app, _events) = start();
     let (id, turns) = forked_chat(&mut app);
-    mark(&mut app, 0);
     press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
     assert!(app.boxes.is_empty(), "a switch closes the box");
     assert_eq!(transcript(&app), ["first question", "first answer"], "the path ends at the reply");
-    let place = (shown_chat(&app).marked(), shown_transcript(&app).pinned);
-    assert_eq!(place, (Some(1), true), "with the transcript focused, the mark on the newest");
+    let place = (app.focus, shown_chat(&app).marked(), shown_transcript(&app).pinned);
+    assert_eq!(place, (Focus::Composer, None, true), "the composer still focused, nothing marked, at the bottom");
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home, KeyCode::Down, KeyCode::Enter]);
     assert_eq!(transcript(&app), ["first question"], "a user turn switched on is left last");

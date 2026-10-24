@@ -498,8 +498,12 @@ fn esc_closes_one_thing_a_press_in_order() {
     press(&mut app, &[KeyCode::Esc]);
     assert_refused(&mut app, "then the generation, which the runtime refuses to stop");
     shown_chat_mut(&mut app).live = None;
+    to_transcript(&mut app);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))), "nothing to close or stop, composer empty: turn tree");
+    assert!(app.boxes.is_empty(), "nothing to close or stop, composer empty, transcript focused: nothing");
+    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))), "and with the empty composer focused: turn tree");
     esc_closes(&mut app);
     type_text(&mut app, "draft");
     for _ in 0..2 {

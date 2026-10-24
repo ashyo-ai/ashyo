@@ -827,9 +827,8 @@ impl App {
                     Action::SwitchLeaf(spot) => runtime.switch_leaf(&id, spot.as_ref())?,
                     _ => runtime.restart_chat(&id)?,
                 }
-                let focused = self.focus == Focus::Transcript;
                 if let Some(session) = &mut self.shown {
-                    session.reproject(&runtime, focused)?;
+                    session.reproject(&runtime)?;
                 }
             }
             Action::LabelTurn(spot, label) => self.labelled(runtime.label_turn(&self.chat_id()?, &spot, &label)?),

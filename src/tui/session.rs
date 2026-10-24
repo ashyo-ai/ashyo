@@ -23,10 +23,10 @@ impl Session {
         Session { chat, transcript, kept: None, selection: Selection::default(), confirmation: None, idle_since: None }
     }
 
-    pub fn reproject(&mut self, runtime: &Runtime, focused: bool) -> runtime::Result<()> {
+    pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         let Session { chat, transcript, .. } = self;
         chat.reproject(runtime)?;
-        chat.reset_mark(focused);
+        chat.reset_mark(false);
         chat.edit = None;
         transcript.anchor = None;
         transcript.top = 0;

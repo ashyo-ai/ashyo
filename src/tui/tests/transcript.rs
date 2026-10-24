@@ -357,8 +357,9 @@ fn a_report_stays_until_esc_a_newer_report_a_submission_or_another_chat_is_shown
     click(&mut app, 5, 2);
     let kept = (app.notice.clone(), app.focus);
     assert_eq!(kept, (failed("unknown command /nope"), Focus::Transcript), "typing, pasting and clicking keep it");
+    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.notice.is_none() && app.boxes.is_empty(), "Esc in the transcript dismisses it and does nothing else");
+    assert!(app.notice.is_none() && app.boxes.is_empty(), "Esc on an empty composer dismisses it, nothing else");
     press(&mut app, &[KeyCode::Esc]);
     assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))), "the next Esc opens the tree");
     esc_closes(&mut app);
