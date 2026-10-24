@@ -1,5 +1,6 @@
 use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use log::warn;
 use ratatui::layout::{Position, Rect};
 use serde_json::Value;
 
@@ -509,11 +510,13 @@ impl App {
     }
 
     pub fn paste_key(&mut self) {
-        if let Ok(text) = (self.read_clipboard)() {
-            self.paste(&text);
-        } else {
-            self.output.push(clipboard::QUERY.to_owned());
-            self.capture = Some(Capture::Asked);
+        match (self.read_clipboard)() {
+            Ok(text) => self.paste(&text),
+            Err(error) => {
+                warn!("{}", error.trim_end());
+                self.output.push(clipboard::QUERY.to_owned());
+                self.capture = Some(Capture::Asked);
+            }
         }
     }
 

@@ -402,9 +402,11 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     app.read_clipboard = Box::new(|| Ok("from the tool".to_owned()));
     to_transcript(&mut app);
     ctrl(&mut app, 'v');
-    app.read_clipboard = Box::new(|| Err("none".to_owned()));
+    app.read_clipboard = Box::new(|| Err("no tool works\n".to_owned()));
+    let mark = logfile::mark();
     ctrl(&mut app, 'v');
     assert_eq!(app.output, [clipboard::QUERY]);
+    assert_eq!(logfile::messages_since(mark), ["WARN no tool works"], "the tool's failure is logged as a warning");
     chord(&mut app, KeyCode::Char(']'), KeyModifiers::ALT);
     let reply = clipboard::copy(", and the terminal");
     let reply = reply.trim_start_matches("\x1b]").trim_end_matches('\x07');
