@@ -42,13 +42,7 @@ impl Session {
         if let Some((key, _)) = &mut view.anchor {
             chat::rename(key, renamed);
         }
-        for (turn, message, _) in &mut view.matches {
-            for id in [turn, message] {
-                if let Some(&copy) = renamed.get(id) {
-                    *id = copy;
-                }
-            }
-        }
+        view.matches.rename(renamed);
         for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
             chat::rename(&mut end.key, renamed);
         }

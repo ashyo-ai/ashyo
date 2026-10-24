@@ -873,7 +873,7 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
         blocks.start(blocks.position(&super::chat::Key::Turn(turn.id)).unwrap())
     };
     let found: Vec<usize> =
-        shown_transcript(&app).matches.iter().map(|(_, message, line)| block(message) + 1 + line).collect();
+        listed(&shown_transcript(&app).matches).iter().map(|(_, message, line, _)| block(message) + 1 + line).collect();
     assert_eq!(found.len(), 11, "message 1 and message 10 to 19, whatever the case");
     assert_eq!(shown_transcript(&app).top, found[0]);
     let buffer = draw(&mut app, 80, 24);
@@ -2027,7 +2027,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
 }
 
 #[test]
-fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
+fn a_search_finds_every_match_a_full_rendering_holds_under_each_setting() {
     use super::super::transcript::matches;
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
@@ -2076,12 +2076,12 @@ fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
             let full: Vec<_> = (lines.iter())
                 .flat_map(|(turn, message, lines)| {
                     (lines.iter().enumerate())
-                        .filter(|(_, line)| !matches(line, needle).is_empty())
-                        .map(|(at, _)| (*turn, *message, at))
+                        .flat_map(|(at, line)| (0..matches(line, needle).len()).map(move |nth| (at, nth)))
+                        .map(|(at, nth)| (*turn, *message, at, nth))
                 })
                 .collect();
-            let first = chat::Chat::open(&app.runtime, id.clone()).unwrap().found(needle, &app.ui);
-            let again = shown_chat(&app).found(needle, &app.ui);
+            let first = listed(&chat::Chat::open(&app.runtime, id.clone()).unwrap().found(needle, &app.ui));
+            let again = listed(&shown_chat(&app).found(needle, &app.ui));
             assert_eq!((&first, &again), (&full, &full), "{needle:?}, markdown {markdown}, dialogue {dialogue}");
         }
     }
@@ -2137,23 +2137,42 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     assert_eq!(buffer[(x, y)].bg, P.accent, "the current match stays current on its copy");
     let (edited_turn, edited) = (turn_id(&app, "needle 3"), message(&app, "needle 3"));
     press(&mut app, &[KeyCode::Char('n')]);
-    let found =
-        |app: &App, id: Uuid| shown_transcript(app).matches.iter().filter(|(_, message, _)| *message == id).count();
+    let found = |app: &App, id: Uuid| {
+        listed(&shown_transcript(app).matches).iter().filter(|(_, message, ..)| *message == id).count()
+    };
     assert_eq!((shown_transcript(&app).matches.len(), found(&app, deleted)), (4, 0), "the deleted message's are gone");
     app.perform(Action::EditMessage(edited_turn, edited, "One needle.\n\nNo match.\n\nTwo needles.".to_owned()));
     let copy = shown_chat(&app).turns[2].active().unwrap().id;
     assert_ne!(copy, edited, "the shared message edited on a copy of its own");
     press(&mut app, &[KeyCode::Char('N')]);
     assert_eq!(shown_transcript(&app).matches.len(), 5);
-    assert_eq!(shown_transcript(&app).matches.iter().filter(|(_, message, _)| *message == copy).count(), 2, "re-found");
+    let copied =
+        listed(&shown_transcript(&app).matches).into_iter().filter(|(_, message, ..)| *message == copy).count();
+    assert_eq!(copied, 2, "re-found");
     for _ in 0..5 {
         press(&mut app, &[KeyCode::Char('n')]);
-        let (_, message, line) = shown_transcript(&app).matches[shown_transcript(&app).current];
+        let (_, message, line, _) = shown_transcript(&app).matches.get(shown_transcript(&app).current).unwrap();
         let buffer = draw(&mut app, 80, 24);
         let said = shown_chat(&app).turns.iter().find_map(|turn| turn.active().filter(|m| m.id == message));
         let first = said.unwrap().content.split("\n\n").nth(line / 2).unwrap().to_owned();
         assert!(rows(&buffer).iter().any(|row| row.ends_with(&first)), "{first:?} shown");
     }
+}
+
+#[test]
+fn n_steps_to_each_match_on_one_line_and_brings_its_row_into_view() {
+    let (mut app, _events) = start();
+    reply_chat(&mut app, &format!("A needle opens it, {}and a needle closes it.", "word ".repeat(400)));
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    find(&mut app, "needle");
+    press(&mut app, &[KeyCode::Char('n')]);
+    let buffer = draw(&mut app, 80, 24);
+    assert!(row(&buffer, 23).contains("2/2"), "both matches counted, the second current: {:?}", row(&buffer, 23));
+    let closing = (0..20).find(|&y| row(&buffer, y).contains("needle") && !row(&buffer, y).contains("opens"));
+    let y = closing.unwrap_or_else(|| panic!("the second match's row in the window:\n{}", rows(&buffer).join("\n")));
+    let x = column_of(&row(&buffer, y), "needle");
+    assert_eq!((buffer[(x, y)].bg, buffer[(x, y)].fg), (P.accent, P.on_accent), "the second match is current");
 }
 
 #[test]
@@ -2179,7 +2198,7 @@ fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_
     let shown = shown_chat(&app).turns[0].active().unwrap();
     assert_eq!(shown.content.as_str(), "other words");
     assert!(
-        shown_transcript(&app).matches.iter().all(|(_, message, _)| *message != shown.id),
+        listed(&shown_transcript(&app).matches).iter().all(|(_, message, ..)| *message != shown.id),
         "no match on the shown alternate"
     );
 }
@@ -2202,7 +2221,7 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     assert!(copy.was.is_some());
     app.handle_event(StreamEvent::Finished { chat_id: id.clone(), turn: copy.clone() });
     let Session { transcript, .. } = app.parked.iter().find(|session| session.chat.id == id).unwrap();
-    assert!(!transcript.matches.is_empty() && transcript.matches.iter().all(|(turn, _, _)| *turn == copy.id));
+    assert!(!transcript.matches.is_empty() && listed(&transcript.matches).iter().all(|(turn, ..)| *turn == copy.id));
 }
 
 #[test]
@@ -2217,7 +2236,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
     let message = turn.active().unwrap().id;
     app.perform(Action::EditMessage(turn.id, message, "A needle.".to_owned()));
     press(&mut app, &[KeyCode::Char('n')]);
-    assert_eq!(shown_transcript(&app).matches, [(turn.id, message, 0)], "the edit's match is found");
+    assert_eq!(listed(&shown_transcript(&app).matches), [(turn.id, message, 0, 0)], "the edit's match is found");
     assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "      A needle.", "and stepped to");
 }
 
@@ -2254,7 +2273,7 @@ fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
 }
 
 #[test]
-fn a_match_in_a_cut_line_highlights_its_ellipsis() {
+fn every_match_in_a_cut_line_highlights_its_ellipsis() {
     let (mut app, _events) = start();
     reply_chat(&mut app, "```\nlet said = \"a code line far too wide, its needle cut needle\";\n```");
     draw(&mut app, 40, 30);
@@ -2264,6 +2283,10 @@ fn a_match_in_a_cut_line_highlights_its_ellipsis() {
     let y = row_of(&buffer, "let said");
     assert!(!row(&buffer, y).contains("needle") && buffer[(37, y)].symbol() == "…", "{:?}", row(&buffer, y));
     assert_eq!((buffer[(37, y)].bg, buffer[(36, y)].bg == P.accent), (P.accent, false), "the … stands for the match");
+    press(&mut app, &[KeyCode::Char('n')]);
+    let buffer = draw(&mut app, 40, 30);
+    assert!(row(&buffer, 29).contains("2/2"), "{:?}", row(&buffer, 29));
+    assert_eq!(buffer[(37, y)].bg, P.accent, "the … stands for the second match too");
 }
 
 #[test]

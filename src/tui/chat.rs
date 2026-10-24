@@ -463,7 +463,44 @@ type Streamed = Option<(Generate, bool, bool)>;
 
 type Edited = Option<Uuid>;
 
-pub type Match = (Uuid, Uuid, usize);
+pub type Match = (Uuid, Uuid, usize, usize);
+
+#[derive(Debug, Clone, Default)]
+pub struct Matches {
+    lines: Vec<(Uuid, Uuid, u32, u32)>,
+    total: usize,
+}
+
+impl Matches {
+    fn push(&mut self, turn: Uuid, message: Uuid, (line, count): (usize, usize)) {
+        self.lines.push((turn, message, row(line), row(self.total)));
+        self.total += count;
+    }
+
+    pub fn len(&self) -> usize {
+        self.total
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
+    pub fn get(&self, at: usize) -> Option<Match> {
+        let held = self.lines.partition_point(|&(.., first)| first as usize <= at).checked_sub(1)?;
+        let (turn, message, line, first) = self.lines[held];
+        (at < self.total).then_some((turn, message, line as usize, at - first as usize))
+    }
+
+    pub fn rename(&mut self, renamed: &HashMap<Uuid, Uuid>) {
+        for (turn, message, ..) in &mut self.lines {
+            for id in [turn, message] {
+                if let Some(&copy) = renamed.get(id) {
+                    *id = copy;
+                }
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stamp {
@@ -922,7 +959,7 @@ fn folded_lines(rendering: &Rendering) -> (String, Vec<u32>) {
     (text, starts)
 }
 
-fn lines_holding(text: &str, starts: &[u32], needle: &str) -> Vec<usize> {
+fn lines_holding(text: &str, starts: &[u32], needle: &str) -> Vec<(usize, usize)> {
     let mut lines = Vec::new();
     let mut at = 0;
     while let Some(offset) = text[at..].find(needle) {
@@ -930,7 +967,7 @@ fn lines_holding(text: &str, starts: &[u32], needle: &str) -> Vec<usize> {
         let line = starts.partition_point(|&each| each as usize <= start) - 1;
         let end = starts.get(line + 1).map_or(text.len(), |&next| next as usize - 1);
         if start + needle.len() <= end {
-            lines.push(line);
+            lines.push((line, text[start..end].matches(needle).count()));
             at = (end + 1).min(text.len());
         } else {
             at = start + text[start..].chars().next().map_or(1, char::len_utf8);
@@ -940,7 +977,13 @@ fn lines_holding(text: &str, starts: &[u32], needle: &str) -> Vec<usize> {
 }
 
 impl Held {
-    fn search(&mut self, said: &Said, version: Version, flags: Flags, (needle, bare): (&str, &str)) -> Vec<usize> {
+    fn search(
+        &mut self,
+        said: &Said,
+        version: Version,
+        flags: Flags,
+        (needle, bare): (&str, &str),
+    ) -> Vec<(usize, usize)> {
         if said.streaming {
             let (text, starts) = self.fold_lines(said, flags);
             return lines_holding(&text, &starts, needle);
@@ -1895,15 +1938,15 @@ impl Chat {
         Stamp { chat, revised: self.revised, flags, live: self.streamed(), edit: self.edited() }
     }
 
-    pub fn found(&self, query: &str, ui: &Ui) -> Vec<Match> {
+    pub fn found(&self, query: &str, ui: &Ui) -> Matches {
         let needle = folded(query);
+        let mut found = Matches::default();
         if needle.is_empty() {
-            return Vec::new();
+            return found;
         }
         let bare = stripped(&needle);
         let flags = Flags::new(ui);
         let mut bodies = self.bodies.borrow_mut();
-        let mut found = Vec::new();
         for turn in &self.turns {
             let Some(message) = turn.active() else {
                 continue;
@@ -1918,7 +1961,7 @@ impl Chat {
             let version = (revision, said.text.len(), flags.markdown, flags.dialogue);
             let held = bodies.entry(message.id).or_default();
             for line in held.search(&said, version, flags, (&needle, &bare)) {
-                found.push((turn.id, message.id, line));
+                found.push(turn.id, message.id, line);
             }
         }
         found

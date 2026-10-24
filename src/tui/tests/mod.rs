@@ -1408,6 +1408,10 @@ fn find(app: &mut App, query: &str) {
     submit(app, query);
 }
 
+fn listed(matches: &chat::Matches) -> Vec<chat::Match> {
+    (0..matches.len()).filter_map(|at| matches.get(at)).collect()
+}
+
 mod files;
 #[path = "format.rs"]
 mod formats;

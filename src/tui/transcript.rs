@@ -111,7 +111,7 @@ pub type Drawn = (Spot, Row, Vec<Lit>);
 
 pub type Kept = (Shown, Vec<Drawn>);
 
-fn lit(content: &Content, said: &str, found: &[Range<usize>], here: bool) -> Vec<Lit> {
+fn lit(content: &Content, said: &str, found: &[Range<usize>], here: Option<usize>) -> Vec<Lit> {
     let range = &content.range;
     let column = |at: usize, end: bool| {
         let shown = content.lead + said.get(range.start..at).map_or(0, width);
@@ -127,8 +127,11 @@ fn lit(content: &Content, said: &str, found: &[Range<usize>], here: bool) -> Vec
             continue;
         }
         let ((from, _), (to, cut)) = (column(start, false), column(end, true));
-        lit.push((from..to, n == 0 && here));
+        lit.push((from..to, Some(n) == here));
         if cut {
+            if here.is_some_and(|current| current > n) {
+                lit.push((to - 1..to, true));
+            }
             break;
         }
     }
@@ -246,7 +249,7 @@ impl Session {
             scheme,
             zone: format::zone(),
             query: view.query.clone(),
-            current: view.matches.get(view.current).copied(),
+            current: view.matches.get(view.current),
         })
     }
 
@@ -270,8 +273,9 @@ impl Session {
                     line.insert((at, said, found))
                 }
             };
-            let here =
-                current.is_some_and(|(_, message, line)| *line == at.1 && chat.message_id(block) == Some(*message));
+            let here = current
+                .filter(|&(_, message, line, _)| line == at.1 && chat.message_id(block) == Some(message))
+                .map(|(.., nth)| nth);
             let lit = lit(content, said, found, here);
             drawn.push((spot, row, lit));
         }
@@ -332,19 +336,23 @@ impl Session {
 
     fn place_match(&mut self, look: &Look, visible: usize) {
         let (chat, view) = (&self.chat, &mut self.transcript);
-        let Some(&(turn, _, line)) = view.matches.get(view.current) else {
+        let Some((turn, _, line, nth)) = view.matches.get(view.current) else {
             return;
         };
         let Some(at) = chat.place(turn).and_then(|turn| chat.block_at(&view.blocks, turn)) else {
             return;
         };
-        let rows = built(chat, &mut view.blocks, at, look);
+        let rows = built(chat, &mut view.blocks, at, look).drawn;
         view.blocks.settle();
-        let Some(first) = rows.drawn.iter().position(|row| row.content.as_ref().is_some_and(|said| said.line == line))
-        else {
+        let said = chat.rendered_line(&view.blocks.list()[at], line).unwrap_or_default();
+        let start = matches(&said, &view.query).get(nth).map_or(0, |found| found.start);
+        let on_line =
+            |row: &Row| row.content.as_ref().filter(|shown| shown.line == line).map(|shown| shown.range.start);
+        let Some(first) = rows.iter().position(|row| on_line(row).is_some()) else {
             return;
         };
-        let row = view.blocks.start(at) + first;
+        let before = rows[first..].iter().map_while(on_line).take_while(|&from| from <= start).count();
+        let row = view.blocks.start(at) + first + before.saturating_sub(1);
         self.place_window(row, look, visible);
     }
 
@@ -449,7 +457,7 @@ impl App {
         }
         let Session { chat, transcript: view, .. } = session;
         view.found = Some(chat.stamp(look.ui));
-        view.matches = if query.is_empty() { Vec::new() } else { chat.found(query, look.ui) };
+        view.matches = chat.found(query, look.ui);
     }
 
     fn step_from(&self, delta: isize) -> usize {

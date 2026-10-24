@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use super::alert::{self, Ending, Notifier};
 use super::board::{Board, Choosing, Mode};
-use super::chat::{Batch, Blocks, Chat, Key, Look, Match, Stamp};
+use super::chat::{Batch, Blocks, Chat, Key, Look, Matches, Stamp};
 use super::completion::Dock;
 use super::composer::Composer;
 use super::field::{Field, Target};
@@ -191,7 +191,7 @@ pub struct Transcript {
     pub follow: bool,
     pub blocks: Blocks,
     pub query: String,
-    pub matches: Vec<Match>,
+    pub matches: Matches,
     pub found: Option<Stamp>,
     pub current: usize,
 }
