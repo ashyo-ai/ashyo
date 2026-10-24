@@ -657,7 +657,6 @@ impl App {
         match key.code {
             KeyCode::Esc if key.modifiers.is_empty() => self.search = None,
             KeyCode::Enter if key.modifiers.is_empty() => self.commit_search(),
-            KeyCode::Char('v') if key.modifiers == KeyModifiers::CONTROL => self.paste_key(),
             _ => {
                 search.edit(key);
             }

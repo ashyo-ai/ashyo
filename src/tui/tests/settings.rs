@@ -374,6 +374,9 @@ fn a_number_field_filters_its_keys_and_takes_no_paste() {
     open_row(&mut app, "Address");
     paste(&mut app);
     assert_eq!(edited(&mut app), "127.0.0.17", "a text field takes the paste");
+    app.read_clipboard = Box::new(|| Ok("8".to_owned()));
+    ctrl(&mut app, 'v');
+    assert_eq!(edited(&mut app), "127.0.0.178", "and ctrl+v pastes into it");
     press(&mut app, &[KeyCode::Esc]);
     open_category(&mut app, Category::Samplers);
     open_row(&mut app, "Max length");

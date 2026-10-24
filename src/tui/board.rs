@@ -1533,12 +1533,9 @@ impl Pane for Board {
         command
     }
 
-    fn takes_text(&self) -> bool {
+    fn reads_clipboard(&self) -> bool {
         match &self.mode {
-            Mode::Rows => self.filtering(),
             Mode::Edit(_) => self.field().is_some_and(Field::pastes),
-            Mode::Name { popup, .. } => popup.takes_text(),
-            Mode::List(list) => list.narrows(),
             Mode::Text(text) => text.asking.is_none(),
             _ => false,
         }
@@ -1553,9 +1550,9 @@ impl Pane for Board {
     }
 
     fn paste(&mut self, text: &str) -> bool {
-        let pastes = self.takes_text();
+        let (filtering, pastes) = (self.filtering(), self.reads_clipboard());
         match &mut self.mode {
-            Mode::Rows if pastes => {
+            Mode::Rows if filtering => {
                 if let Some(filter) = self.content.filter_mut() {
                     filter.paste(text);
                     self.refilter();

@@ -422,10 +422,6 @@ impl Pane for Picker {
         }
     }
 
-    fn takes_text(&self) -> bool {
-        matches!(&self.mode, Mode::Popup(popup, _) if popup.takes_text())
-    }
-
     fn takes_input(&self) -> bool {
         matches!(self.mode, Mode::Popup(_, Step::Rename))
     }

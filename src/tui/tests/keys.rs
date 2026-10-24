@@ -93,20 +93,15 @@ fn assert_edits_its_search(app: &mut App, surface: &str, word: &'static str) -> 
     type_text(app, word);
     assert_eq!(unmarked(app), edited, "{surface}: as typing it narrows");
     press(app, &[KeyCode::Esc]);
+    let all = unmarked(app);
+    ctrl(app, 'v');
+    assert_eq!((unmarked(app), app.capture.clone()), (all.clone(), None), "{surface}: ctrl+v reads no clipboard");
     if surface == "picker" {
-        let all = unmarked(app);
-        app.read_clipboard = Box::new(|| Err("none".to_owned()));
-        ctrl(app, 'v');
         app.handle_input(Event::Paste(word.to_owned()));
-        let reached = (unmarked(app), app.output.len());
-        assert_eq!(reached, (all, 0), "picker: no paste reaches the filter, and ctrl+v reads no clipboard");
+        assert_eq!(unmarked(app), all, "picker: no paste reaches the filter");
         type_text(app, &format!("{word} "));
     } else {
-        app.read_clipboard = Box::new(move || Ok(word.to_owned()));
-        ctrl(app, 'v');
-        let pasted = unmarked(app);
-        assert_eq!(pasted, edited, "{surface}: ctrl+v lands the tool's text and narrows as typing would");
-        app.handle_input(Event::Paste("\n".to_owned()));
+        app.handle_input(Event::Paste(format!("{word}\n")));
         let shown = search_row(app, 120);
         assert_eq!(shown, format!("🔍 {word} |"), "{surface}: a terminal paste, a newline a space");
         assert_eq!(unmarked(app), edited, "{surface}: narrowed as typing it would");

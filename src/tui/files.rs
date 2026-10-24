@@ -497,10 +497,6 @@ impl Pane for Files {
         Command::None
     }
 
-    fn takes_text(&self) -> bool {
-        matches!(self.asking, Some(Asking::Name(_)))
-    }
-
     fn paste(&mut self, text: &str) -> bool {
         if let Some(Asking::Name(popup)) = &mut self.asking {
             popup.paste(text);

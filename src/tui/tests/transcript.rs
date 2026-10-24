@@ -422,7 +422,7 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     app.handle_input(Event::Paste("tea".to_owned()));
     app.read_clipboard = Box::new(|| Ok(" pot".to_owned()));
     ctrl(&mut app, 'v');
-    assert_eq!(app.search.as_ref().unwrap().text(), "tea pot", "the search prompt takes the paste");
+    assert_eq!(app.search.as_ref().unwrap().text(), "tea", "the search prompt takes the terminal's paste, not ctrl+v");
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Character);
@@ -430,7 +430,11 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     app.handle_input(Event::Paste("my\ncard".to_owned()));
     app.read_clipboard = Box::new(|| Ok(".png".to_owned()));
     ctrl(&mut app, 'v');
-    assert_eq!(field_text(&app).as_deref(), Some("my card.png"), "the name field takes the paste, a newline a space");
+    assert_eq!(
+        field_text(&app).as_deref(),
+        Some("my card"),
+        "the name field takes the terminal's paste, a newline a space, not ctrl+v"
+    );
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc, KeyCode::Esc]);
     app.boxes.push(itemized(synthetic_prompt(), false));
     app.handle_input(Event::Paste("lost".to_owned()));

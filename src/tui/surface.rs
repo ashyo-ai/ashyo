@@ -50,7 +50,7 @@ pub trait Pane {
 
     fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command;
 
-    fn takes_text(&self) -> bool {
+    fn reads_clipboard(&self) -> bool {
         false
     }
 

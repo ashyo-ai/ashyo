@@ -132,7 +132,7 @@ impl App {
             return self.search_key(key);
         }
         if !self.boxes.is_empty() {
-            if control(&key, 'v') && self.boxes.last().is_some_and(|surface| surface.takes_text()) {
+            if control(&key, 'v') && self.boxes.last().is_some_and(|surface| surface.reads_clipboard()) {
                 return self.paste_key();
             }
             return self.box_key(key);

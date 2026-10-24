@@ -861,10 +861,6 @@ impl Pane for Tree {
         Command::None
     }
 
-    fn takes_text(&self) -> bool {
-        self.popup.as_ref().is_none_or(Popup::takes_text)
-    }
-
     fn takes_input(&self) -> bool {
         self.popup.is_some()
     }

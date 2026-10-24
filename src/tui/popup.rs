@@ -59,10 +59,6 @@ impl Popup {
         Popup { field: Some(field), ..Popup::choice(title, None, Vec::new()) }
     }
 
-    pub fn takes_text(&self) -> bool {
-        self.field.is_some()
-    }
-
     pub fn keys(&self) -> &'static str {
         if self.field.is_some() { "enter: save, esc: back" } else { "↑↓: move, enter: choose, esc: back" }
     }
