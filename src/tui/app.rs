@@ -404,7 +404,7 @@ impl App {
             read_clipboard: Box::new(super::clipboard::read_tool),
             capture: None,
             output: Vec::new(),
-            terminal_focused: false,
+            terminal_focused: true,
             notify: Arc::new(alert::notify_send),
             size: (80, 24),
             layout: super::frame::Layout::default(),

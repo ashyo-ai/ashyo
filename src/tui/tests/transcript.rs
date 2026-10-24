@@ -576,7 +576,9 @@ fn a_generation_s_end_notifies_the_desktop_by_the_setting_and_the_terminal_s_foc
     let finished = || vec![turn_event!(Finished, &id, reply.clone())];
     let none = Vec::<String>::new();
     let chat = "in Tea &amp; &lt;Cake&gt;";
-    assert_eq!(end(&mut app, finished()), [format!("Assistant replied {chat}")], "unfocused until reported");
+    assert_eq!(end(&mut app, finished()), none, "focused from startup until the terminal reports otherwise");
+    app.handle_input(Event::FocusLost);
+    assert_eq!(end(&mut app, finished()), [format!("Assistant replied {chat}")], "unfocused");
     let empty = vec![turn_event!(Start, &id, reply.clone()), turn_event!(Discarded, &id, None, stopped: false)];
     assert_eq!(end(&mut app, empty), [format!("Assistant sent an empty reply {chat}")]);
     let failed = || StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired };
