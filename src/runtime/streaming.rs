@@ -8,7 +8,7 @@ use log::{Level, debug, info, log, trace, warn};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, Message, Role, Text, Timing, Turn};
+use crate::chat::{self, Chat, Message, Text, Timing, Turn};
 use crate::config::Kind;
 use crate::context::{Replan, RequestType, Snapshot, effective_context_size, ensure_chat_context_size};
 use crate::prompt::apply_context_formatting;
@@ -363,8 +363,7 @@ impl<'a> Connection<'a> {
                 self.stream_reply(chat_id, frozen)?;
             }
             Intent::Swipe { turn_id, message_id } => {
-                let (role, swipeable) = self.swiped(chat_id, turn_id, message_id)?;
-                if !swipeable {
+                if !self.swipeable(chat_id, turn_id, message_id)? {
                     info!("Generation in chat {chat_id} finished at once: turn {turn_id} is not the tail");
                     let mut shared = self.runtime.lock();
                     let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
@@ -375,7 +374,7 @@ impl<'a> Connection<'a> {
                 }
                 let planned = (RequestType::CompletionSwipe, Some(turn_id));
                 let prepared = self.prepare_stream_message(chat_id, planned, frozen)?;
-                let message = Message::model_as(&prepared.connection.chat, &prepared.connection.config, role);
+                let message = Message::model(&prepared.connection.chat, &prepared.connection.config);
                 self.stream_message(chat_id, prepared, message, Target::Swipe(turn_id));
             }
         }
@@ -432,12 +431,12 @@ impl<'a> Connection<'a> {
         }
     }
 
-    fn swiped(&self, chat_id: &str, turn_id: Uuid, message_id: Uuid) -> Result<(Role, bool)> {
+    fn swipeable(&self, chat_id: &str, turn_id: Uuid, message_id: Uuid) -> Result<bool> {
         self.runtime.with_chat(chat_id, |chat| {
             let tail = chat.tail_turn().map(|turn| turn.id);
-            let role = chat.turn_message(turn_id, message_id)?.role;
+            chat.turn_message(turn_id, message_id)?;
             let active = chat.find_turn(turn_id)?.active().is_some_and(|m| m.id == message_id);
-            Ok((role, active && tail == Some(turn_id)))
+            Ok(active && tail == Some(turn_id))
         })?
     }
 

@@ -78,7 +78,6 @@ fn constructors_stamp_the_selected_persona_and_character_or_the_fixed_system_nam
     let system = Message::system("The storm passes.".to_owned());
     assert_eq!((system.role, &*system.participant), (Role::System, "System"));
     assert_eq!(*system.content, "The storm passes.");
-    assert_eq!(&*Message::model_as(&chat, &Config::default(), Role::System).participant, "System");
 }
 
 #[test]

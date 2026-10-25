@@ -47,11 +47,8 @@ impl Message {
     }
 
     pub fn model(chat: &Chat, config: &Config) -> Message {
-        Message::model_as(chat, config, Role::Assistant)
-    }
-
-    pub fn model_as(chat: &Chat, config: &Config, role: Role) -> Message {
         let reply = Some(Box::new(ModelReply { reasoning: Text::empty(), ..ModelReply::default() }));
+        let role = Role::Assistant;
         Message {
             reply,
             ..Message::with_participant(role, participant(chat, config, role), String::new(), &chat.source)

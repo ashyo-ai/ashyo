@@ -452,7 +452,7 @@ fn a_failed_write_keeps_the_reply_and_retries() {
 }
 
 #[test]
-fn a_swipe_streams_another_alternate_of_the_tail_turn_from_its_preview_keeping_the_role_it_replaces() {
+fn a_swipe_streams_another_alternate_of_the_tail_turn_from_its_preview_as_the_character() {
     let (runtime, id, requests) = replying_chat("swipe", &["Another", " take."]);
     populate(&runtime, &id, populate_standard_transcript);
     let ids = turn_ids(&runtime, &id);
@@ -478,9 +478,7 @@ fn a_swipe_streams_another_alternate_of_the_tail_turn_from_its_preview_keeping_t
     let turn = tail_turn(&runtime, &id);
     run(&runtime, runtime.prepare_stream(&id, &Generate::Swipe(turn.id), None).unwrap());
     let message = tail_model_message(&runtime, &id);
-    assert_eq!(message.role, Role::User);
-    let chat = live_chat(&runtime, &id);
-    assert_eq!(Some(&*message.participant), chat.state.selection(Kind::Persona));
+    assert_eq!((message.role, &*message.participant), (Role::Assistant, "Assistant"), "whatever role it swipes");
 }
 
 #[test]
