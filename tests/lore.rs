@@ -3,8 +3,8 @@ use std::sync::Arc;
 use ashyo::chat::{Chat, Message, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, RequestType, Roll, SkipReason, SkippedEntry, Snapshot,
-    TimedEffect, TimedEffects, Transcript, Trigger, estimate_token_weight, measure_token_weight,
+    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, RequestType, Roll, SkipReason, Snapshot, TimedEffect,
+    TimedEffects, Transcript, Trigger, estimate_token_weight, measure_token_weight,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, OutletFeed, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
@@ -129,7 +129,7 @@ fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
     let draft =
         Turn { parent: chat.leaf(), ..Turn::new(Message::human(&chat, &config, "Is the dragon gone?".to_owned())) };
     Arc::make_mut(&mut chat.turns).pop();
-    let planned = plan((&chat, Some(&draft), None), &config, (completion, None));
+    let planned = plan((&chat, Some(&draft)), &config, (completion, None));
     assert_eq!(lore(&planned).len(), 2, "the new user message is scanned");
 }
 
@@ -154,7 +154,7 @@ fn entries_render_under_their_row_in_order_with_the_prefix_once() {
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
     add_user_turn(&mut chat, "Hello.");
     let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
-    let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates, RequestType::Completion);
+    let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates);
     let expected = "Lore: First.\nSecond, about Assistant.\nThird.\nLate: Late.User:\nHello.\n\nAssistant:\n";
     assert_eq!(prompt.as_deref(), Some(expected), "the Lore rows render although the template turns them off");
 }
@@ -305,16 +305,12 @@ fn an_entry_fires_only_for_its_characters_and_generation_types() {
         filtered(&["Bram"], false, "Someone else's."),
         filtered(&["Bram"], true, "Not someone else's."),
         filtered(&[], true, "Every character."),
-        {"constant": true, "triggers": ["swipe", "sysgen"], "content": "Swipes and /sysgen."},
+        {"constant": true, "triggers": ["swipe"], "content": "Swipes."},
         {"constant": true, "triggers": ["send"], "content": "Sends."}
     ]);
     let (config, chat) = book_chat(&entries, &["Hello."]);
     let shared = ["Listed.", "Not someone else's.", "Every character."];
-    let kinds = [
-        (RequestType::Completion, "Sends."),
-        (RequestType::CompletionSwipe, "Swipes and /sysgen."),
-        (RequestType::Sysgen, "Swipes and /sysgen."),
-    ];
+    let kinds = [(RequestType::Completion, "Sends."), (RequestType::CompletionSwipe, "Swipes.")];
     for (request_type, own) in kinds {
         assert_eq!(fired(&chat, &config, request_type, None), [&shared[..], &[own]].concat(), "{request_type:?}");
     }
@@ -392,7 +388,7 @@ fn rolled(chat: &Chat, config: &Config, budget: Option<Budget>, rolls: LoreRolls
     let transcript = Transcript::new(chat, None, None);
     let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
     let framed = (chat, &transcript, &macros);
-    Snapshot::frame(framed, config, inputs, budget, (RequestType::Completion, None), rolls, None).unwrap().0
+    Snapshot::frame(framed, config, inputs, budget, (RequestType::Completion, None), rolls).unwrap()
 }
 
 fn framed(chat: &Chat, config: &Config, budget: Option<Budget>) -> Snapshot {
@@ -956,11 +952,7 @@ fn a_period_ends_at_its_count_unless_the_chat_has_not_reached_its_start_or_its_e
     assert_eq!(snapshot.lore.timed, kept, "{why}");
 }
 
-fn plan(
-    prompt: (&Chat, Option<&Turn>, Option<&str>),
-    config: &Config,
-    generation: (RequestType, Option<Uuid>),
-) -> Snapshot {
+fn plan(prompt: (&Chat, Option<&Turn>), config: &Config, generation: (RequestType, Option<Uuid>)) -> Snapshot {
     estimator(&NoCounts).freeze_prompt_snapshot(prompt, config, generation, None, None).unwrap()
 }
 
@@ -973,14 +965,14 @@ fn a_build_reads_the_state_recorded_by_the_nearest_reply_up_its_path() {
     let (config, mut chat) = book_chat(&entries, &[]);
     let reply = |chat: &mut Chat, said: &str| {
         add_user_turn(chat, said);
-        let snapshot = plan((chat, None, None), &config, (RequestType::Completion, None));
+        let snapshot = plan((chat, None), &config, (RequestType::Completion, None));
         let id = add_model_turn(chat, "Go on.");
         chat.keep_snapshot(id, snapshot);
         tail_turn_id(chat)
     };
     reply(&mut chat, "A dragon lands.");
     let rung = reply(&mut chat, "The bell rings.");
-    let swiped = plan((&chat, None, None), &config, (RequestType::CompletionSwipe, Some(rung)));
+    let swiped = plan((&chat, None), &config, (RequestType::CompletionSwipe, Some(rung)));
     let fresh = [activated("Dragon.", "Sticky, 2 more messages"), activated("Bell.", "Matched “bell”")];
     assert_eq!(lore(&swiped), fresh, "a swipe drops what the swiped reply started");
 }
@@ -1047,7 +1039,7 @@ fn entries_beside_the_examples_split_into_blocks_around_the_character_s_own_in_s
         ],
         "before them highest insertion order first, after them lowest first, at the examples' priority"
     );
-    let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates, RequestType::Completion);
+    let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates);
     let blocks = "***\nUser:\nFirst?\n\n***\nSystem:\nNarration only.\n\n***\nUser:\nHi\n\nAssistant:\nHello\n\n\
                   ***\nUser:\nOwn?\n\nAssistant:\nOwn.\n\n***\nAssistant:\nLate.\n\n***\nAssistant:\nLast.\n\n\
                   User:\nHello.";
@@ -1134,9 +1126,4 @@ fn an_outlet_fills_each_prompt_text_naming_it_and_lists_the_entries_that_fed_it(
         skipped,
         [("Lore outlet · Lost".to_owned(), unused), ("Lore outlet · Nameless".to_owned(), SkipReason::NoOutletName)]
     );
-    let sysgen = plan((&chat, None, Some("Describe {{outlet::Nowhere}}")), &config, (RequestType::Sysgen, None));
-    let prompt = sysgen.plan.candidates.iter().find(|item| item.kind == CandidateKind::SysgenPrompt).unwrap();
-    assert_eq!(fed(prompt), ("Describe Lost.".to_owned(), feeds(&["Outlet “Nowhere” · Lost"])));
-    let skipped: Vec<String> = sysgen.lore.skipped.iter().map(SkippedEntry::header).collect();
-    assert_eq!(skipped, ["Lore outlet · Nameless"], "the /sysgen prompt uses the outlet");
 }

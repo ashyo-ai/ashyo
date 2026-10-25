@@ -43,8 +43,6 @@ pub enum Collector {
     Transcript,
     #[strum(serialize = "Connection test")]
     ConnectionTest,
-    #[strum(serialize = "/sysgen prompt")]
-    Sysgen,
     #[strum(serialize = "Lore book")]
     LoreBook,
     #[strum(serialize = "Character card")]
@@ -559,13 +557,12 @@ pub(crate) fn collect_system_prompt_candidate(
 pub(crate) struct Collected {
     pub(crate) candidates: Vec<Candidate>,
     pub(crate) lore: LoreReport,
-    pub(crate) prompt: Option<Candidate>,
 }
 
 pub(crate) fn collect_fixed_candidates(
     (chat, config): (&Chat, &Config),
     inputs: &mut Inputs,
-    (transcript, request_type, prompt): (&Transcript, RequestType, Option<&str>),
+    (transcript, request_type): (&Transcript, RequestType),
     (macros, budget): (&Macros, Option<Budget>),
     rolls: LoreRolls,
 ) -> Result<Collected> {
@@ -593,19 +590,8 @@ pub(crate) fn collect_fixed_candidates(
     push_post_history_instructions(&mut candidates, (chat, config), &mut filling, &inputs.character)?;
     let unplaced = if examples { Vec::new() } else { activated.unplaced_examples() };
     fill_row_prefixes(inputs, &candidates, &mut filling);
-    let prompt = prompt.map(|prompt| {
-        let (content, outlets) = filling.expand(prompt);
-        let candidate = Candidate::new(
-            CandidateKind::SysgenPrompt,
-            Role::System,
-            content,
-            CHAT_MESSAGE_PRIORITY,
-            Collector::Sysgen,
-        );
-        Candidate { outlets, ..candidate }
-    });
     let mut lore = activated.report;
     lore.skipped.extend(unplaced);
     lore.skipped.extend(filling.outlets.unused());
-    Ok(Collected { candidates, lore, prompt })
+    Ok(Collected { candidates, lore })
 }

@@ -59,7 +59,6 @@ pub const LIBRARY: &str = "/library";
 pub const LOG: &str = "/log";
 pub const QUIT: &str = "/quit";
 pub const SEND: &str = "/send";
-pub const SYSGEN: &str = "/sysgen";
 
 pub const TEMP: &str = "temp";
 
@@ -86,7 +85,6 @@ pub const COMMANDS: &[Command] = &[
         "Add a message from the user, the model or the system, without generating",
     )
     .held(Chat::busy),
-    Command::text(SYSGEN, "<prompt>", "Generate a system message from a prompt").held(Chat::busy),
     Command::bare(INSPECT, INSPECTOR_OFF).in_chat(),
     Command::bare(SETTINGS, "Open the settings menu"),
     Command::bare(LIBRARY, "Open the library"),

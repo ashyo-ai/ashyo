@@ -283,29 +283,6 @@ fn a_send_streams_a_new_turn_in_order_restamping_but_not_copying_earlier_turns_a
 }
 
 #[test]
-fn a_sysgen_replies_as_the_system_to_a_prompt_it_does_not_keep() {
-    let (runtime, id, requests) = replying_chat("sysgen", &["The storm ", "passes."]);
-    add_user_turn(&runtime, &id, "Hello.");
-    let sysgen = Generate::Sysgen("Describe the {{char}}.".to_owned());
-    let events = run(&runtime, runtime.prepare_stream(&id, &sysgen, None).unwrap());
-    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
-    let body = requests.try_iter().find(|request| request.path == "/api/extra/generate/stream").unwrap().body;
-    let prompt = serde_json::from_str::<Value>(&body).unwrap()["prompt"].as_str().unwrap().to_owned();
-    assert!(prompt.contains("System:\nDescribe the Assistant.\n\n"), "{prompt}");
-    let chat = live_chat(&runtime, &id);
-    assert_eq!(chat.item_count(), 2, "the prompt is not kept");
-    let message = tail_model_message(&runtime, &id);
-    assert_eq!(
-        (message.role, &*message.participant, message.content.as_str()),
-        (Role::System, "System", "The storm passes.")
-    );
-    assert_eq!(read_record(&runtime, &id, message.id).unwrap()["request_type"], "sysgen");
-    let snapshot = itemize(&runtime, &id, message.id).prompt.unwrap().snapshot;
-    assert_eq!(snapshot.request_type.label(), "/sysgen");
-    assert_eq!(snapshot.plan.candidates.last().unwrap().content, "Describe the Assistant.");
-}
-
-#[test]
 fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_window_keeping_its_lore_rolls() {
     let (runtime, id, requests) = replying_chat("preview-send", &["OK."]);
     let rolled = settings_patch!(system_prompt: Patch::Set("Roll {{roll::1d1000000000}}.".to_owned()));
@@ -356,7 +333,7 @@ fn a_reopened_chat_reads_its_lore_periods_from_the_file_for_previews_and_sends()
     add_user_turn(&runtime, &id, "Hello.");
     let chat = live_chat(&runtime, &id);
     let connection = Connection::new(&runtime, &chat, &runtime.config()).unwrap();
-    let sent = connection.freeze_prompt_snapshot(&chat, RequestType::Completion, None, None, None).unwrap();
+    let sent = connection.freeze_prompt_snapshot(&chat, RequestType::Completion, None, None).unwrap();
     assert_eq!(rain_trigger(&sent), sticky, "the send");
 }
 

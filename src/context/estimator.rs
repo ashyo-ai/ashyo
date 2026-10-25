@@ -143,7 +143,7 @@ pub fn estimate_overhead(snapshot: &Snapshot) -> Vec<(Overhead, Estimate)> {
         .filter(|&index| selected[index].is_context_row())
         .map(|index| measure_context_row_item_weight(inputs, &selected, index))
         .sum();
-    let prefix = instruct.render_generation_prefix(inputs, snapshot.request_type.speaker());
+    let prefix = instruct.render_generation_prefix(inputs);
     vec![
         (Overhead::StoryString, estimate_token_weight(measure_token_weight(&story_string) - row_weight)),
         (Overhead::FillerMessage, estimate_token_weight(measure_token_weight(&messages) - item_weight)),

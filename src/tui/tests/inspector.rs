@@ -15,7 +15,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
     assert_eq!(refused(&mut app).as_deref(), Some("unknown command /inspector"));
     assert!(shown_chat(&app).inspector, "the old name leaves the inspector as it was");
 
-    for path in ["send", "sysgen", "swipe"] {
+    for path in ["send", "swipe"] {
         let (mut app, _events) = start();
         let id = app.runtime.create_chat(false);
         add_user_turn(&app, &id, "Go on.");
@@ -26,21 +26,15 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
         app.runtime.update_chat_settings(&id, &model).unwrap();
         app.refresh();
         command(&mut app, "/inspect");
-        let generate = match path {
-            "send" => Generate::Send("Hi".to_owned()),
-            "sysgen" => Generate::Sysgen("Set the scene.".to_owned()),
-            _ => Generate::Swipe(tail.id),
-        };
-        let open = |app: &mut App| match path {
-            "send" => {
+        let generate = if path == "send" { Generate::Send("Hi".to_owned()) } else { Generate::Swipe(tail.id) };
+        let open = |app: &mut App| {
+            if path == "send" {
                 app.focus = Focus::Composer;
                 if composer(app).is_empty() {
                     type_text(app, "Hi");
                 }
                 press(app, &[KeyCode::Enter]);
-            }
-            "sysgen" => command(app, "/sysgen Set the scene."),
-            _ => {
+            } else {
                 mark(app, 1);
                 press(app, &[KeyCode::Right]);
             }
@@ -54,9 +48,6 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
         let rule = "─".repeat(usize::from(app.box_content().1.width));
         assert_eq!(footer_rows(&mut app), [rule, "enter: send, esc: cancel".to_owned()], "the rule and the keys");
         assert!(window.iter().any(|row| row.contains("Go on.")), "{window:?}");
-        if path == "sysgen" {
-            assert!(window.iter().any(|row| row.contains("Set the scene.")), "{window:?}");
-        }
         press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
         assert!(app.boxes.is_empty() && app.live().is_none(), "esc cancels");
         if path == "send" {

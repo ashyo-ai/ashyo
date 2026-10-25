@@ -340,7 +340,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     );
     assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
     press(&mut app, &[KeyCode::Down; 20]);
-    assert_eq!(app.dock.as_ref().unwrap().cursor, 16, "the highlight stops at the end");
+    assert_eq!(app.dock.as_ref().unwrap().cursor, 15, "the highlight stops at the end");
     type_text(&mut app, "set");
     assert_eq!(names(&app), ["/settings"], "typing narrows");
     press(&mut app, &[KeyCode::Tab]);
@@ -615,7 +615,7 @@ fn a_quit_names_each_chat_until_it_is_saved() {
 #[test]
 fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let (mut app, _events) = start();
-    for text in "/rename /close /model /delete /hide /unhide /goto /inspect /tree /send /sysgen".split(' ') {
+    for text in "/rename /close /model /delete /hide /unhide /goto /inspect /tree /send".split(' ') {
         command(&mut app, text);
         assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
     }

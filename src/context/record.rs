@@ -287,7 +287,7 @@ mod tests {
         let framed = (&chat, &transcript, &macros);
         let completion = RequestType::Completion;
         let mut snapshot =
-            Snapshot::frame(framed, &config, inputs, None, (completion, None), LoreRolls::default(), None).unwrap().0;
+            Snapshot::frame(framed, &config, inputs, None, (completion, None), LoreRolls::default()).unwrap();
         let sticky = TimedEffect { book: "World".to_owned(), uid: 0, start: 1, end: 5, protected: false };
         snapshot.lore.timed = TimedEffects { sticky: vec![sticky], cooldown: Vec::new() };
         let message = Message::model(&chat, &config);

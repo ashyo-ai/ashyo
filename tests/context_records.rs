@@ -73,7 +73,7 @@ fn planned(
 ) -> Snapshot {
     let generation = (request_type, skipped_turn);
     let (mut snapshot, transcript) = estimate::frame(chat, config, budget, generation, LoreRolls::default());
-    estimator(provider).plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();
+    estimator(provider).plan_prompt_snapshot(&mut snapshot, &transcript, false).unwrap();
     snapshot
 }
 

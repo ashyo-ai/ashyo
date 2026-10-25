@@ -179,14 +179,12 @@ impl<'a> Connection<'a> {
         chat: &Chat,
         request_type: RequestType,
         source_turn: Option<Uuid>,
-        prompt: Option<&str>,
         replan: Option<Replan>,
     ) -> Result<Snapshot> {
         let estimator = Estimator { provider: self };
         let records = self.runtime.chat_records(&chat.id)?;
         let generation = (request_type, source_turn);
-        let planned = (chat, None, prompt);
-        Ok(estimator.freeze_prompt_snapshot(planned, &self.config, generation, replan, records.as_ref())?)
+        Ok(estimator.freeze_prompt_snapshot((chat, None), &self.config, generation, replan, records.as_ref())?)
     }
 
     pub fn stamp_counted(&self) {
@@ -204,10 +202,9 @@ impl<'a> Connection<'a> {
         chat: &Chat,
         request_type: RequestType,
         source_turn: Option<Uuid>,
-        prompt: Option<&str>,
         replan: Option<Replan>,
     ) -> Result<(Request, Snapshot)> {
-        let snapshot = self.freeze_prompt_snapshot(chat, request_type, source_turn, prompt, replan)?;
+        let snapshot = self.freeze_prompt_snapshot(chat, request_type, source_turn, replan)?;
         self.encode_snapshot(snapshot)
     }
 
@@ -220,7 +217,7 @@ impl<'a> Connection<'a> {
         chat: &Chat,
         error: &transport::Error,
         snapshot: &Snapshot,
-        (source_turn, prompt): (Option<Uuid>, Option<&str>),
+        source_turn: Option<Uuid>,
     ) -> Result<Option<(Request, Snapshot)>> {
         let replanned = snapshot.overflow_retry.is_some();
         match self.adapter().recover(self, error, snapshot) {
@@ -232,7 +229,7 @@ impl<'a> Connection<'a> {
             Recovery::Replan if !replanned => {
                 let replan = Some(Replan::Overflowed(snapshot));
                 let (request, mut retry) =
-                    self.build_provider_request(chat, snapshot.request_type, source_turn, prompt, replan)?;
+                    self.build_provider_request(chat, snapshot.request_type, source_turn, replan)?;
                 retry.overflow_retry = Some(error.to_string());
                 retry.resent = snapshot.resent;
                 Ok(Some((request, retry)))

@@ -17,7 +17,6 @@ use super::{Connection, Error, Result, Runtime, StreamEvent, typed};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Generate {
     Send(String),
-    Sysgen(String),
     Swipe(Uuid),
 }
 
@@ -56,7 +55,7 @@ impl Runtime {
     pub fn inspect(&self, chat_id: &str, generate: &Generate) -> Result<Preview> {
         let mut shared = self.lock();
         let config = shared.config.clone();
-        let (chat, draft, prompt, generation) = match *generate {
+        let (chat, draft, generation) = match *generate {
             Generate::Send(ref content) => {
                 let chat = Runtime::streamable_chat(&mut shared, chat_id)?.clone();
                 let content = typed(&chat, &config, content)?;
@@ -64,22 +63,18 @@ impl Runtime {
                     parent: chat.leaf(),
                     ..Turn::with_source(Message::human(&chat, &config, content), &chat.source)
                 });
-                (chat, draft, None, (RequestType::Completion, None))
-            }
-            Generate::Sysgen(ref prompt) => {
-                let chat = Runtime::streamable_chat(&mut shared, chat_id)?.clone();
-                (chat, None, Some(prompt.as_str()), (RequestType::Sysgen, None))
+                (chat, draft, (RequestType::Completion, None))
             }
             Generate::Swipe(turn_id) => {
                 let (chat, _, _) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
-                (chat.clone(), None, None, (RequestType::CompletionSwipe, Some(turn_id)))
+                (chat.clone(), None, (RequestType::CompletionSwipe, Some(turn_id)))
             }
         };
         drop(shared);
         let connection = Connection::new(self, &chat, &config)?;
         let estimator = Estimator { provider: &connection };
         let records = self.chat_records(&chat.id)?;
-        let planned = (&chat, draft.as_ref(), prompt);
+        let planned = (&chat, draft.as_ref());
         let snapshot = estimator.freeze_prompt_snapshot(planned, &config, generation, None, records.as_ref());
         let itemized = snapshot.map(|snapshot| ItemizedPrompt::new(&snapshot, &chat, draft.as_ref()));
         drop(chat);

@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::chat::{Chat, Result, Source, Timestamp};
 use crate::config::{Config, GenerationType};
-use crate::prompt::{Candidate, Inputs, Macros, Role};
+use crate::prompt::{Candidate, Inputs, Macros};
 
 use super::{Budget, Collected, Estimate, EvictionRun, LoreReport, LoreRolls, Transcript, collect_fixed_candidates};
 
@@ -15,8 +15,6 @@ pub enum RequestType {
     Completion,
     #[strum(serialize = "Swipe")]
     CompletionSwipe,
-    #[strum(serialize = "/sysgen")]
-    Sysgen,
 }
 
 impl RequestType {
@@ -24,14 +22,6 @@ impl RequestType {
         match self {
             RequestType::Completion => GenerationType::Send,
             RequestType::CompletionSwipe => GenerationType::Swipe,
-            RequestType::Sysgen => GenerationType::Sysgen,
-        }
-    }
-
-    pub fn speaker(self) -> Role {
-        match self {
-            RequestType::Completion | RequestType::CompletionSwipe => Role::Assistant,
-            RequestType::Sysgen => Role::System,
         }
     }
 }
@@ -89,14 +79,12 @@ impl Snapshot {
         budget: Option<Budget>,
         (request_type, skipped_turn): (RequestType, Option<Uuid>),
         rolls: LoreRolls,
-        prompt: Option<&str>,
-    ) -> Result<(Snapshot, Option<Candidate>)> {
-        let scanned = (transcript, request_type, prompt);
-        let Collected { candidates, lore, prompt } =
-            collect_fixed_candidates((chat, config), &mut inputs, scanned, (macros, budget), rolls)?;
+    ) -> Result<Snapshot> {
+        let Collected { candidates, lore } =
+            collect_fixed_candidates((chat, config), &mut inputs, (transcript, request_type), (macros, budget), rolls)?;
         let plan = Plan::new(candidates);
         let snapshot = Snapshot::with_source(plan, inputs, budget, request_type, skipped_turn, &chat.source);
-        Ok((Snapshot { lore, ..snapshot }, prompt))
+        Ok(Snapshot { lore, ..snapshot })
     }
 
     pub fn from_plan(

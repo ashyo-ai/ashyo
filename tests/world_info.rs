@@ -46,7 +46,7 @@ fn a_world_info_file_imports_as_a_lore_book_named_after_its_file() {
         "outlet_name": "sea", "scan_depth": 3, "case_sensitive": true, "match_whole_words": false,
         "match_character_description": true, "match_character_personality": true, "match_scenario": true,
         "match_persona_description": true, "character_filter": {"names": ["Mara"], "exclude": true},
-        "triggers": ["send", "swipe", "sysgen"], "automation_id": "fog", "content": "Fog rolls in.\nAlways."
+        "triggers": ["send", "swipe"], "automation_id": "fog", "content": "Fog rolls in.\nAlways."
     });
     let entries: Vec<Value> = config.lore_book("Eldoria").unwrap().entries.iter().map(changed).collect();
     assert_eq!(entries, [harbor], "its order is its priority too");
@@ -125,20 +125,25 @@ fn the_notice_counts_what_was_dropped_and_names_each_unknown_key_once() {
         "2": {"vectorized": true, "characterFilter": {"names": ["Mara"], "tags": ["t1"]},
               "triggers": ["impersonate", "continue", "swipe", "regenerate"]},
         "3": {"characterFilter": {"isExclude": true, "tags": ["t2"]}, "triggers": ["impersonate"], "disable": true},
-        "4": {"triggers": ["continue"]}
+        "4": {"triggers": ["continue"]},
+        "5": {"triggers": ["quiet"]},
+        "6": {"triggers": ["impersonate", "quiet"]}
     }, "originalData": {}});
     let (entries, notice) = read(&file);
     let expected = "Imported lore book Book. Dropped vectorized matching on 3 entries, tag filters on 3 entries, \
                     Character's Note matching on 1 entry, creator's notes matching on 1 entry, impersonate \
-                    triggers on 3 entries and continue triggers on 2 entries. Disabled 1 entry that fired only on \
+                    triggers on 4 entries and continue triggers on 2 entries. Disabled 1 entry that fired only on \
                     impersonate, 1 entry that fired only on continue and 1 entry that fired only for tagged \
                     characters. Ignored unknown keys \"name\", \"colour\", \"characterFilter.mode\" and \"weight\".";
     assert_eq!(notice.as_deref(), Some(expected));
     let kept: Vec<_> = entries.iter().map(|entry| (entry.enabled, entry.triggers.clone())).collect();
-    let rule = "an entry left firing on no kind or for every character by the drop is disabled, unless it already was";
+    let rule = "an entry left firing on no kind or for every character by the drop is disabled, unless it already was, \
+                and an entry with a quiet trigger is not counted as firing only on impersonate or continue";
+    let disabled = (false, vec![]);
+    let swipe = (true, vec![GenerationType::Swipe]);
     assert_eq!(
         kept,
-        [(false, vec![]), (false, vec![]), (true, vec![GenerationType::Swipe]), (false, vec![]), (false, vec![])],
+        [disabled.clone(), disabled.clone(), swipe, disabled.clone(), disabled.clone(), disabled.clone(), disabled],
         "{rule}"
     );
     let (entries, notice) = read(&json!({"entries": {}, "extra": 1}));

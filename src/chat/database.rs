@@ -1539,8 +1539,8 @@ mod tests {
             let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
             let framed = (chat, &transcript, &macros);
             let rolls = LoreRolls::default();
-            let (mut snapshot, _) =
-                Snapshot::frame(framed, &config, inputs, None, (RequestType::Completion, None), rolls, None).unwrap();
+            let mut snapshot =
+                Snapshot::frame(framed, &config, inputs, None, (RequestType::Completion, None), rolls).unwrap();
             let mut candidates = std::mem::take(&mut snapshot.plan.candidates);
             candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
             snapshot.plan = Plan::new(candidates);

@@ -1201,9 +1201,9 @@ fn the_transcript_arrows_swipe_only_with_the_last_message_alone_marked() {
 }
 
 #[test]
-fn the_arrows_and_the_counter_leave_a_message_sent_as_the_model_and_a_sysgen_reply() {
+fn the_arrows_and_the_counter_leave_a_message_sent_as_the_model() {
     let (mut app, _events) = start();
-    let id = chat_of(&mut app, &[User("Hi.")]);
+    chat_of(&mut app, &[User("Hi.")]);
     command(&mut app, "/send from=model Hello.");
     assert_eq!(transcript(&app), ["Hi.", "Hello."]);
     assert_hides(&mut app, "‹");
@@ -1212,16 +1212,6 @@ fn the_arrows_and_the_counter_leave_a_message_sent_as_the_model_and_a_sysgen_rep
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Right]);
     assert_eq!(failure(&mut app), None, "the transcript's arrows");
-    let reply = add_turn(&app, &id, |chat| {
-        let mut message = Message::model_as(chat, &Config::default(), Role::System);
-        message.content = Arc::new("The storm passes.".into());
-        message
-    });
-    shown_chat_mut(&mut app).put(reply);
-    mark(&mut app, 2);
-    assert_hides(&mut app, "‹");
-    press(&mut app, &[KeyCode::Right]);
-    assert_eq!(failure(&mut app), None, "a sysgen reply");
 }
 
 #[test]
@@ -1804,12 +1794,9 @@ fn a_system_message_shows_its_name_and_tree_role_in_the_text_colour() {
 fn the_message_commands_add_a_message_under_their_role() {
     use ashyo::chat::Role;
     let (mut app, _events) = start();
-    let id = chat_of(&mut app, &[]);
-    let send = "usage: /send [from=user|model|system] <text>";
-    for (text, usage) in [("/send", send), ("/sysgen   ", "usage: /sysgen <prompt>")] {
-        command(&mut app, text);
-        assert_eq!(refused(&mut app).as_deref(), Some(usage), "{text}");
-    }
+    chat_of(&mut app, &[]);
+    command(&mut app, "/send");
+    assert_eq!(refused(&mut app).as_deref(), Some("usage: /send [from=user|model|system] <text>"));
     command(&mut app, "/send   Hello.  ");
     command(&mut app, "/send from=model Hi.");
     app.focus = Focus::Composer;
@@ -1822,23 +1809,10 @@ fn the_message_commands_add_a_message_under_their_role() {
         .collect();
     let expected = [(Role::User, "Hello."), (Role::Assistant, "Hi."), (Role::System, "Night\nfalls.")];
     assert_eq!(added, expected, "the argument spans lines");
-    let reply = add_turn(&app, &id, |chat| {
-        let mut message = Message::model_as(chat, &Config::default(), Role::System);
-        message.content = Arc::new("The storm passes.".into());
-        message
-    });
-    shown_chat_mut(&mut app).put(reply);
-    mark(&mut app, 3);
-    press(&mut app, &[KeyCode::Char('i')]);
-    assert!(matches!(app.boxes.last(), Some(Surface::Itemization(_))), "a system reply has its itemization");
-    esc_closes(&mut app);
-    set_live(&mut app, Generate::Sysgen(String::new()));
-    let buffer = draw(&mut app, 80, 30);
-    let y = row_of(&buffer, "#5 System");
-    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), "System"), y), P.system, "the reply streams as the system");
+    set_live(&mut app, Generate::Send(String::new()));
     command(&mut app, "/send More.");
     assert_eq!(refused(&mut app), None);
-    assert_eq!((composer(&app), shown_chat(&app).turns.len()), ("/send More.", 4), "nothing, the text kept");
+    assert_eq!((composer(&app), shown_chat(&app).turns.len()), ("/send More.", 3), "nothing, the text kept");
 }
 
 #[test]

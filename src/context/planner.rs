@@ -212,7 +212,7 @@ impl Estimator<'_> {
         snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
     }
 
-    fn open_transcript(&self, snapshot: &mut Snapshot, transcript: &Transcript, prompt: Option<Candidate>) -> Window {
+    fn open_transcript(&self, snapshot: &mut Snapshot, transcript: &Transcript) -> Window {
         let fixed = snapshot.plan.candidates.len();
         self.estimate_positions(snapshot, 0..fixed);
         let count = transcript.len();
@@ -224,11 +224,6 @@ impl Estimator<'_> {
         }
         let newest = pinned.unwrap_or(count.saturating_sub(1));
         self.reveal_transcript(snapshot, transcript, &mut window, if snapshot.budget.is_some() { newest } else { 1 });
-        if let Some(prompt) = prompt {
-            let at = snapshot.plan.candidates.len();
-            snapshot.plan.candidates.push(prompt);
-            self.estimate_positions(snapshot, at..at + 1);
-        }
         snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
         window
     }
@@ -399,10 +394,9 @@ impl Estimator<'_> {
         &self,
         snapshot: &mut Snapshot,
         transcript: &Transcript,
-        prompt: Option<Candidate>,
         overflow_retry: bool,
     ) -> Result<()> {
-        let mut window = self.open_transcript(snapshot, transcript, prompt);
+        let mut window = self.open_transcript(snapshot, transcript);
         let Some(budget) = snapshot.budget else {
             self.measure_prompt_snapshot(snapshot);
             debug!(
@@ -437,7 +431,7 @@ impl Estimator<'_> {
 
     pub fn freeze_prompt_snapshot(
         &self,
-        (chat, draft, prompt): (&Chat, Option<&Turn>, Option<&str>),
+        (chat, draft): (&Chat, Option<&Turn>),
         config: &Config,
         (request_type, source_turn): (RequestType, Option<Uuid>),
         replan: Option<Replan>,
@@ -445,7 +439,7 @@ impl Estimator<'_> {
     ) -> Result<Snapshot> {
         let skipped_turn = match request_type {
             RequestType::CompletionSwipe => source_turn,
-            RequestType::Completion | RequestType::Sysgen => None,
+            RequestType::Completion => None,
         };
         let inputs = Inputs::freeze(chat, config)?;
         let budget = freeze_context_budget(chat, config, &inputs)?;
@@ -460,8 +454,8 @@ impl Estimator<'_> {
             }
         };
         let generation = (request_type, skipped_turn);
-        let (mut snapshot, prompt) = Snapshot::frame(framed, config, inputs, budget, generation, rolls, prompt)?;
-        self.plan_prompt_snapshot(&mut snapshot, &transcript, prompt, overflow_retry)?;
+        let mut snapshot = Snapshot::frame(framed, config, inputs, budget, generation, rolls)?;
+        self.plan_prompt_snapshot(&mut snapshot, &transcript, overflow_retry)?;
         Ok(snapshot)
     }
 }

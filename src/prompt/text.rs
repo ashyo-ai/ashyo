@@ -4,7 +4,6 @@ use super::placement::arrange_items;
 use super::{Candidate, CandidateKind, Inputs, OutletFeed, Role};
 use crate::chat::SYSTEM_NAME;
 use crate::config::{ContextSection, IncludeNames, InstructTemplate};
-use crate::context::RequestType;
 use crate::text::{WHITESPACE, trim_whitespace};
 
 pub(super) struct RowUnit<'a> {
@@ -214,10 +213,6 @@ impl InstructTemplate {
         let mut previous_example_parent: Option<&str> = None;
         for turn in turns {
             let item = items[turn[0]];
-            if item.kind == CandidateKind::SysgenPrompt && !history_seen {
-                history_seen = true;
-                out.push_str(&self.render_filler_message(inputs));
-            }
             if item.kind.is_example() {
                 if !inputs.example_separator.is_empty() && item.parent_id.as_deref() != previous_example_parent {
                     out.push_str(&inputs.example_separator);
@@ -247,8 +242,8 @@ impl InstructTemplate {
         out
     }
 
-    pub fn render_generation_prefix(&self, inputs: &Inputs, speaker: Role) -> String {
-        let name = inputs.speaker_name(speaker, None);
+    pub fn render_generation_prefix(&self, inputs: &Inputs) -> String {
+        let name = inputs.character.as_str();
         let sequence = if self.turn_end_assistant_prefix.is_empty() {
             &self.assistant_prefix
         } else {
@@ -275,12 +270,12 @@ impl InstructTemplate {
 }
 
 impl Inputs {
-    pub fn render_text_completions_prompt(&self, selected: &[Candidate], request_type: RequestType) -> Option<String> {
+    pub fn render_text_completions_prompt(&self, selected: &[Candidate]) -> Option<String> {
         let instruct = self.instruct.as_ref()?;
         let items: Vec<&Candidate> = selected.iter().filter(|item| !item.is_context_row()).collect();
         let mut out = instruct.render_story_string(self, selected);
         out.push_str(&instruct.render_messages(self, &items));
-        out.push_str(&instruct.render_generation_prefix(self, request_type.speaker()));
+        out.push_str(&instruct.render_generation_prefix(self));
         Some(out)
     }
 }

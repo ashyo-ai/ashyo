@@ -16,8 +16,7 @@ pub struct DenseCounts(pub i64);
 
 impl ProviderCounts for DenseCounts {
     fn count_prompt(&self, snapshot: &Snapshot) -> Option<i64> {
-        let prompt =
-            snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type)?;
+        let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items())?;
         let characters = prompt.chars().count() as i64;
         Some(-(-characters).div_euclid(self.0))
     }
@@ -38,7 +37,7 @@ pub fn frame<'a>(
     let transcript = Transcript::new(chat, generation.1, None);
     let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
     let framed = (chat, &transcript, &macros);
-    let (snapshot, _) = Snapshot::frame(framed, config, inputs, budget, generation, rolls, None).unwrap();
+    let snapshot = Snapshot::frame(framed, config, inputs, budget, generation, rolls).unwrap();
     (snapshot, transcript)
 }
 

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use ashyo::chat::{self, Chat, Patch};
 use ashyo::config::{Config, InstructTemplate, Kind, PromptPostProcessing};
-use ashyo::context::{Collector, RequestType};
-use ashyo::prompt::{Candidate, CandidateKind, ChatMessage, Inputs, Placement, Role};
+use ashyo::context::RequestType;
+use ashyo::prompt::{Candidate, ChatMessage, Inputs, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
@@ -48,7 +48,7 @@ fn set_examples(chat: &mut Chat, config: &Config, blocks: &[&str]) {
 
 fn render(chat: &Chat, config: &Config) -> String {
     let snapshot = full_snapshot(chat, config, RequestType::Completion, None);
-    snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates, RequestType::Completion).unwrap()
+    snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates).unwrap()
 }
 
 const TEMPLATES: &[(&str, &str)] = &[
@@ -120,27 +120,6 @@ fn a_system_message_takes_the_system_sequences_without_a_name() {
 }
 
 #[test]
-fn a_sysgen_prompt_follows_the_history_and_the_reply_opens_as_the_system() {
-    let mut config = config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    set_instruct_value(&chat, &mut config, "include_names", json!("always"));
-    set_instruct_value(&chat, &mut config, "user_filler_message", json!("Begin."));
-    let prompt =
-        Candidate::new(CandidateKind::SysgenPrompt, Role::System, "Set the scene.".to_owned(), 0, Collector::Sysgen);
-    let render = |chat: &Chat| {
-        let mut items = candidates(chat, &config);
-        items.push(prompt.clone());
-        Inputs::freeze(chat, &config).unwrap().render_text_completions_prompt(&items, RequestType::Sysgen).unwrap()
-    };
-    let tail = "System:\nSet the scene.\n\nAssistant:\nSystem: ";
-    let empty = render(&chat);
-    assert!(empty.ends_with(&format!("User:\nUser: Begin.\n\n{tail}")), "the filler ends the empty history: {empty}");
-    add_user_turn(&mut chat, "Hello.");
-    let after = render(&chat);
-    assert!(after.ends_with(&format!("User:\nUser: Hello.\n\n{tail}")), "{after}");
-}
-
-#[test]
 fn the_history_is_built_from_the_path_after_a_switch() {
     let mut config = config();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
@@ -162,12 +141,9 @@ fn the_history_is_built_from_the_path_after_a_switch() {
     assert_eq!(render(&chat, &config), story, "the old branch is kept");
 }
 
-fn render_placed(chat: &Chat, config: &Config, placed: &[Candidate], request_type: RequestType) -> String {
-    let prompt =
-        Candidate::new(CandidateKind::SysgenPrompt, Role::System, "Set the scene.".into(), 0, Collector::Sysgen);
-    let prompt = (request_type == RequestType::Sysgen).then_some(prompt);
-    let items = [placed, &candidates(chat, config), prompt.as_slice()].concat();
-    Inputs::freeze(chat, config).unwrap().render_text_completions_prompt(&items, request_type).unwrap()
+fn render_placed(chat: &Chat, config: &Config, placed: &[Candidate]) -> String {
+    let items = [placed, &candidates(chat, config)].concat();
+    Inputs::freeze(chat, config).unwrap().render_text_completions_prompt(&items).unwrap()
 }
 
 #[test]
@@ -193,23 +169,7 @@ fn inserted_items_land_by_depth_from_the_newest_message_and_join_by_role() {
                     System:\nThe inn is warm.\n\nAssistant:\nAssistant: Welcome.\n\nUser:\nUser: Tell me more.\n\n\
                     Assistant:\nAssistant: Assistant is wary of User.\n\nUser:\nUser: Ask about the moon.\n\n\
                     System:\nRain falls.\nNight comes.\n\nSystem:\nReply briefly.\n\nAssistant:\nAssistant: ";
-    assert_eq!(render_placed(&chat, &config, &items, RequestType::Completion), expected);
-}
-
-#[test]
-fn the_sysgen_prompt_stays_below_inserted_items() {
-    let mut config = config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, None);
-    add_user_turn(&mut chat, "Hello.");
-    let items = [
-        placed(Role::System, Placement::AfterHistory, "Last."),
-        placed(Role::System, Placement::Depth(0), "Newest."),
-        placed(Role::System, Placement::Depth(1), "Above one."),
-    ];
-    let rendered = render_placed(&chat, &config, &items, RequestType::Sysgen);
-    let expected = "System:\nAbove one.\n\nUser:\nHello.\n\nSystem:\nNewest.\n\nSystem:\nLast.\n\n\
-                    System:\nSet the scene.\n\nAssistant:\n";
-    assert_eq!(rendered, expected);
+    assert_eq!(render_placed(&chat, &config, &items), expected);
 }
 
 #[test]
@@ -224,7 +184,7 @@ fn without_history_inserted_items_form_it_deepest_first() {
         placed(Role::System, Placement::Depth(4), "Deep."),
     ];
     let expected = "---\nUser:\nBegin.\n\nSystem:\nDeep.\n\nUser:\nNear.\n\nSystem:\nLast.\n\nAssistant:\n";
-    assert_eq!(render_placed(&chat, &config, &items, RequestType::Completion), expected);
+    assert_eq!(render_placed(&chat, &config, &items), expected);
 }
 
 fn rows_chat(config: &mut Config, rows: &Value) -> Chat {
@@ -305,7 +265,7 @@ fn freezing_takes_the_instruct_template_on_text_completions_and_the_post_process
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     assert_eq!(inputs.instruct, None);
     assert_eq!(inputs.prompt_post_processing, PromptPostProcessing::Strict);
-    assert_eq!(inputs.render_text_completions_prompt(&[], RequestType::Completion), None);
+    assert_eq!(inputs.render_text_completions_prompt(&[]), None);
 }
 
 #[test]
@@ -468,9 +428,7 @@ fn single_user_collapses_everything_into_one_user_message_labelled_by_speaker() 
     populate_past_participant_transcript(&mut chat);
     add_system_turn(&mut chat, "Night falls.");
     add_model_turn(&mut chat, "Assistant: Rest here.");
-    let sysgen =
-        Candidate::new(CandidateKind::SysgenPrompt, Role::System, "Set the scene.".into(), 0, Collector::Sysgen);
-    let items = [candidates(&chat, &config), vec![sysgen]].concat();
+    let items = candidates(&chat, &config);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     let content = [
         "Be brief.",
@@ -484,7 +442,6 @@ fn single_user_collapses_everything_into_one_user_message_labelled_by_speaker() 
         "Assistant: A stone bridge, then the village.",
         "Night falls.",
         "Assistant: Rest here.",
-        "Set the scene.",
     ]
     .join("\n\n");
     assert_eq!(inputs.build_chat_completions_messages(&items), [ChatMessage { role: Role::User, content }]);

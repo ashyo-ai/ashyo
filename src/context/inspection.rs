@@ -185,7 +185,7 @@ mod tests {
             registered.register_turn(draft.clone());
             let itemize = |chat: &Chat, draft: Option<&Turn>| {
                 let generation = (RequestType::Completion, None);
-                let snapshot = estimator.freeze_prompt_snapshot((chat, draft, None), &config, generation, None, None);
+                let snapshot = estimator.freeze_prompt_snapshot((chat, draft), &config, generation, None, None);
                 ItemizedPrompt::new(&snapshot.unwrap(), chat, draft)
             };
             let expected = itemize(&registered, None);
@@ -203,10 +203,9 @@ mod tests {
         let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
         let framed = (chat, &transcript, &macros);
         let rolls = LoreRolls::default();
-        let (mut snapshot, _) =
-            Snapshot::frame(framed, config, inputs, None, (request_type, None), rolls, None).unwrap();
+        let mut snapshot = Snapshot::frame(framed, config, inputs, None, (request_type, None), rolls).unwrap();
         let estimator = Estimator { provider: &NoCounts };
-        estimator.plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();
+        estimator.plan_prompt_snapshot(&mut snapshot, &transcript, false).unwrap();
         snapshot
     }
 

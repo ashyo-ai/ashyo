@@ -63,7 +63,7 @@ fn update(runtime: &Runtime, id: &str, patch: &SettingsPatch) {
 fn freeze(runtime: &Runtime, id: &str) -> Snapshot {
     let adapter = runtime.connection(id).unwrap();
     let snapshot =
-        adapter.freeze_prompt_snapshot(&live_chat(runtime, id), RequestType::Completion, None, None, None).unwrap();
+        adapter.freeze_prompt_snapshot(&live_chat(runtime, id), RequestType::Completion, None, None).unwrap();
     adapter.stamp_counted();
     snapshot
 }

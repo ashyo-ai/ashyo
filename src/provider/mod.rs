@@ -323,10 +323,7 @@ fn chat_messages(snapshot: &Snapshot) -> Value {
 }
 
 pub(crate) fn render_text_completions_prompt(snapshot: &Snapshot) -> String {
-    snapshot
-        .inputs
-        .render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type)
-        .unwrap_or_default()
+    snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items()).unwrap_or_default()
 }
 
 fn count_fragment_tokens(connection: &Connection, text: &str) -> Option<i64> {

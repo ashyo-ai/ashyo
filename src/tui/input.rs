@@ -4,13 +4,13 @@ use log::warn;
 use ratatui::layout::{Position, Rect};
 use serde_json::Value;
 
-use super::app::{Action, App, Awaiting, Capture, Command, Drag, End, Failure, Focus, Generate, Listing, Selection};
+use super::app::{Action, App, Awaiting, Capture, Command, Drag, End, Failure, Focus, Listing, Selection};
 use super::board::Board;
 use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
-    CHAT, CLOSE, COMMANDS, DELETE, GOTO, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, SYSGEN,
-    TEMP, TREE, UNHIDE, Unnumbered, lookup, message_number, message_numbers, sent_from,
+    CHAT, CLOSE, COMMANDS, DELETE, GOTO, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, TEMP,
+    TREE, UNHIDE, Unnumbered, lookup, message_number, message_numbers, sent_from,
 };
 use super::completion::{Dock, Source};
 use super::editor::{EditKind, copying, line_breaks};
@@ -705,13 +705,6 @@ impl App {
                     Some((role, text)) => self.command(Action::AddMessage(role, text.to_owned())),
                     None => self.fail(usage_hinted(name)),
                 },
-                SYSGEN if argument.is_empty() => self.fail(usage_hinted(name)),
-                SYSGEN => {
-                    let sysgen = Generate::Sysgen(argument.to_owned());
-                    if let Some(Command::Do(action)) = self.chat().map(|chat| chat.generate(sysgen)) {
-                        self.command(action);
-                    }
-                }
                 _ => self.fail(Failure::refusal(format!("unknown command {name}"))),
             };
         }

@@ -49,8 +49,6 @@ pub enum CandidateKind {
     ChatMessage,
     #[strum(serialize = "User Filler Message", props(overview = "User Filler Message"))]
     UserFillerMessage,
-    #[strum(serialize = "/sysgen prompt", props(overview = "/sysgen prompt"))]
-    SysgenPrompt,
     #[strum(serialize = "Post-history instructions", props(overview = "Post-history instructions"))]
     PostHistoryInstructions,
 }

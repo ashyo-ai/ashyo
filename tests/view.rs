@@ -329,7 +329,7 @@ fn an_entry_s_matching_options_read_as_their_board_rows() {
     let value = json!({
         "selective": true, "selective_logic": "not_all", "scan_depth": 4, "case_sensitive": false,
         "match_whole_words": true, "character_filter": {"names": ["Aria"], "exclude": true},
-        "triggers": ["sysgen", "send"]
+        "triggers": ["swipe", "send"]
     });
     let entry = lore_entry_fields(&value, &["Aria".to_owned(), "Bram".to_owned()]);
     let shown = |key: &str| find(&entry, key).value.display.clone();
@@ -348,10 +348,10 @@ fn an_entry_s_matching_options_read_as_their_board_rows() {
     assert_eq!(rows, [(Some(0), "Aria", "Character 1", &[Remove][..]), (None, ADD_CHARACTER, "Character 2", &[])]);
     assert_eq!(shown("character_filter.exclude"), "[x]");
     let kinds = find(&entry, "triggers");
-    assert_eq!(kinds.value.display, "Send, /sysgen", "in the options' order");
+    assert_eq!(kinds.value.display, "Send, Swipe", "in the options' order");
     let boxes: Vec<(&str, &str)> =
         kinds.value.entries.iter().map(|row| (row.checkbox.as_str(), row.text.as_str())).collect();
-    assert_eq!(boxes, [("[x]", "Send"), ("[ ]", "Swipe"), ("[x]", "/sysgen")]);
+    assert_eq!(boxes, [("[x]", "Send"), ("[x]", "Swipe")]);
 }
 
 #[test]

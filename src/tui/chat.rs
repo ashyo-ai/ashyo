@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Instant;
 
-use ashyo::chat::{Message, Role, SYSTEM_NAME, Timestamp, Timing, Tokens, Turn};
+use ashyo::chat::{Message, Role, Timestamp, Timing, Tokens, Turn};
 use ashyo::config::{ReasoningDisplay, Ui};
 use ashyo::runtime::{self, Branching, Direction, Runtime};
 use ashyo::transcript;
@@ -1439,7 +1439,7 @@ impl Chat {
     }
 
     pub fn sending(&self) -> bool {
-        self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Send(_) | Generate::Sysgen(_)))
+        self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Send(_)))
     }
 
     pub fn put(&mut self, turn: TurnView) -> HashMap<Uuid, Uuid> {
@@ -1962,7 +1962,6 @@ impl Chat {
         self.live.as_ref().map(|live| {
             let generate = match &live.generate {
                 Generate::Send(_) => Generate::Send(String::new()),
-                Generate::Sysgen(_) => Generate::Sysgen(String::new()),
                 Generate::Swipe(turn) => Generate::Swipe(*turn),
             };
             (generate, live.turn.is_some(), live.reasoning.is_empty())
@@ -2075,7 +2074,7 @@ impl Chat {
         if blocks.live != live {
             for (generate, _, _) in [&blocks.live, &live].into_iter().flatten() {
                 cut(match generate {
-                    Generate::Send(_) | Generate::Sysgen(_) => len,
+                    Generate::Send(_) => len,
                     Generate::Swipe(id) => self.place(*id).unwrap_or(len),
                 });
             }
@@ -2359,10 +2358,7 @@ impl Chat {
         }
         let mut header = Vec::new();
         header.extend(Self::index(look.ui, block.number, column));
-        header.push(match live.generate {
-            Generate::Sysgen(_) => Span::styled(SYSTEM_NAME, bold(P.system)),
-            _ => Span::styled(self.character.clone(), bold(P.assistant)),
-        });
+        header.push(Span::styled(self.character.clone(), bold(P.assistant)));
         rows.push(Line::from(header));
         let text = live_text(live, look.now);
         let said = Said { which: (None, false), text: &text, streaming: live.received, base: Style::new() };

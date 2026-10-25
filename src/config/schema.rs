@@ -734,8 +734,6 @@ pub enum SelectiveLogic {
 pub enum GenerationType {
     Send,
     Swipe,
-    #[strum(serialize = "/sysgen")]
-    Sysgen,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

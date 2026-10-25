@@ -299,8 +299,7 @@ fn token_weight_prices_each_byte_by_its_class() {
 }
 
 fn measure_drift(snapshot: &Snapshot) -> (i64, i64) {
-    let rendered =
-        snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type).unwrap();
+    let rendered = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items()).unwrap();
     let estimate = build_prompt_estimate(snapshot);
     let drift = (estimate.total - estimate_token_weight(measure_token_weight(&rendered)).value.unwrap()).abs();
     let nodes = (snapshot.plan.selected.len() + estimate.overhead.len()) as i64;
@@ -685,7 +684,7 @@ fn plan_snapshot(
     request_type: RequestType,
     replan: Option<Replan>,
 ) -> ashyo::chat::Result<Snapshot> {
-    estimator(provider).freeze_prompt_snapshot((chat, None, None), config, (request_type, None), replan, None)
+    estimator(provider).freeze_prompt_snapshot((chat, None), config, (request_type, None), replan, None)
 }
 
 fn plan(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Snapshot {
@@ -754,19 +753,13 @@ fn an_absent_budget_plans_nothing() {
 
 #[test]
 fn eviction_pins_the_system_prompt_and_the_last_user_message() {
-    let (mut config, mut chat) = long_chat(baseline_config(), 6, Some(1030));
+    let (config, mut chat) = long_chat(baseline_config(), 6, Some(1030));
     let snapshot = plan(&chat, &config, &NoCounts);
     assert_eq!(selected_kinds(&snapshot), [CandidateKind::SystemPrompt, CandidateKind::ChatMessage]);
     assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, LAST_QUESTION]);
     add_system_turn(&mut chat, "Night falls.");
     let contents = selected_contents(&plan(&chat, &config, &NoCounts));
     assert_eq!(contents, [SYSTEM_PROMPT, LAST_QUESTION], "a system message is evicted, even the newest");
-    stage_context(&mut config, json!({"normalize_whitespace": true, "trim_spaces": true}));
-    let planned = (&chat, None, Some("Describe {{char}}'s night.\n\n\n\nBriefly.  "));
-    let snapshot =
-        estimator(&NoCounts).freeze_prompt_snapshot(planned, &config, (RequestType::Sysgen, None), None, None).unwrap();
-    let sysgen = "Describe Assistant's night.\n\nBriefly.";
-    assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, LAST_QUESTION, sysgen], "the /sysgen prompt, last");
 }
 
 #[test]

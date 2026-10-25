@@ -51,10 +51,7 @@ pub(super) fn arrange_items<C: Borrow<Candidate>>(items: &[C]) -> Vec<usize> {
     }
     let messages: Vec<usize> =
         (0..kept.len()).filter(|&at| item(kept[at]).kind == CandidateKind::ChatMessage).collect();
-    let end = match messages.last() {
-        Some(&last) => last + 1,
-        None => (kept.iter()).position(|&index| item(index).kind == CandidateKind::SysgenPrompt).unwrap_or(kept.len()),
-    };
+    let end = messages.last().map_or(kept.len(), |&last| last + 1);
     let gap = |placement: Placement| match placement.depth() {
         Some(depth) if depth > 0 && !messages.is_empty() => messages[messages.len().saturating_sub(depth)],
         _ => end,
