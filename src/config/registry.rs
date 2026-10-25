@@ -36,7 +36,6 @@ pub enum Control {
     ModelProviderPicker,
     MultiSelect,
     Number,
-    Orderable,
     Secret,
     Text,
     TextArea,

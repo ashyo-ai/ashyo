@@ -47,7 +47,7 @@ impl ListEntry {
     }
 
     pub(super) fn checked(self, enabled: bool) -> ListEntry {
-        ListEntry { checkbox: display(&Value::Bool(enabled), Control::Boolean, &[], &[]), ..self }
+        ListEntry { checkbox: display(&Value::Bool(enabled), Control::Boolean, &[]), ..self }
     }
 }
 
@@ -152,11 +152,7 @@ fn counted(value: &Value, none: &str, one: &str, many: &str) -> String {
     }
 }
 
-pub fn display(value: &Value, control: Control, options: &[LabeledOption], order: &[&str]) -> String {
-    let labels = || -> Vec<&str> {
-        let indices = value.as_array().into_iter().flatten();
-        indices.filter_map(|index| order.get(usize::try_from(index.as_u64()?).ok()?)).copied().collect()
-    };
+pub fn display(value: &Value, control: Control, options: &[LabeledOption]) -> String {
     match (control, value) {
         (Control::Enum, _) if !options.is_empty() => options
             .iter()
@@ -181,7 +177,6 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
             let enabled = entries.iter().filter(|entry| entry["enabled"] == Value::Bool(true)).count();
             format!("{enabled} of {} enabled", entries.len())
         }
-        (Control::Orderable, _) if !labels().is_empty() => labels().join(" > "),
         (Control::ModelProviderPicker, _) if value.as_array().is_none_or(Vec::is_empty) => "Any provider".to_owned(),
         (Control::Text, Value::String(text)) if !text.is_empty() => text.replace('\n', "↵"),
         _ => scalar(value),

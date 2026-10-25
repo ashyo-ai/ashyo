@@ -13,9 +13,6 @@ fn field_values_parse_as_their_control_edits_them() {
     let list = Field::new(Target::GlobalBans, Control::BannedTokens, json!(["a", "b"]));
     assert_eq!(list.text(), "a\nb");
     assert_eq!(list.parse("a\n\n c \n"), Ok(json!(["a", "c"])));
-    let order = Field::new(Target::Sampler("sampler_order"), Control::Orderable, json!([1, 0]));
-    assert_eq!(order.parse("[0, 1]"), Ok(json!([0, 1])));
-    assert!(order.parse("[0,").is_err());
     let bias = Field::new(Target::Sampler("logit_bias"), Control::Json, json!({"1": 5}));
     assert_eq!(bias.parse(" \n"), Ok(json!(null)), "a cleared JSON field is unset");
     let secret = Field::new(Target::Connection("api_key"), Control::Secret, json!(null));

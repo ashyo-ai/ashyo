@@ -119,7 +119,7 @@ fn a_text_completion_preset_is_named_after_its_file_and_maps_its_samplers() {
         "mirostat_tau": 4.0, "mirostat_eta": 0.2, "repetition_penalty": 1.15, "repetition_penalty_range": 2048,
         "repetition_penalty_slope": 0.7, "presence_penalty": 0.3, "smoothing_factor": 0.25, "smoothing_curve": 1.5,
         "adaptive_target": 0.5, "adaptive_decay": 0.8, "dynamic_temperature_exponent": 1.2, "ignore_eos_token": true,
-        "grammar_string": "root ::= \"x\"", "sampler_order": [5, 6, 0, 1, 2, 3, 4]
+        "grammar_string": "root ::= \"x\""
     });
     assert_eq!(changed(samplers(&config, "Universal-Light")), expected);
     let kobold = json!({"temp": 0.9, "rep_pen": 1.1, "top_p": 0.92, "top_k": 0, "typical": 0.7, "mirostat": 2,

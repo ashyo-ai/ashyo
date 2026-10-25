@@ -25,7 +25,7 @@ pub(super) fn connection_fields<V>(
 pub(super) fn chat_value(state: &State, config: &Config, field: &ViewField<()>) -> Result<ChatValue> {
     let setting = state.setting(config, Kind::Connection, field.key)?;
     let overridden = state.overrides(Kind::Connection).and_then(|overrides| overrides.get(field.key));
-    let shown = |value: &Value| display(value, field.control, &[], &[]);
+    let shown = |value: &Value| display(value, field.control, &[]);
     let (display, base_display) = (shown(&setting.value), shown(&setting.base));
     Ok(ChatValue { value: setting.value, display, base_display, overridden: overridden.is_some() })
 }
@@ -41,5 +41,5 @@ pub(super) fn library_value(
     {
         value = provider.field(field.key);
     }
-    ItemValue { display: display(&value, field.control, &[], &[]), value, ..ItemValue::default() }
+    ItemValue { display: display(&value, field.control, &[]), value, ..ItemValue::default() }
 }

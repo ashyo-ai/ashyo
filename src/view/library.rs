@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use super::connection;
 use super::field::{Control, DEFAULT, EntryAction, Group, LabeledOption, ListEntry, NamedOption, ViewField, display};
 use super::listing::folded;
-use super::sampler::{self, SamplerExtra};
+use super::sampler::{self, Related};
 use crate::chat::Result;
 use crate::config::node::{fields, load_vec};
 use crate::config::registry::Field;
@@ -107,7 +107,7 @@ fn item_value(config: &Config, fields: &Map<String, Value>, field: &LibraryField
         }
         _ => (value, Vec::new()),
     };
-    ItemValue { display: display(&value, field.control, &field.options, &[]), value, entries, choices: None }
+    ItemValue { display: display(&value, field.control, &field.options), value, entries, choices: None }
 }
 
 fn moves(index: usize, last: usize) -> impl Iterator<Item = EntryAction> {
@@ -132,7 +132,7 @@ fn names_value(control: Control, names: &[String], choices: Vec<String>) -> Item
         .collect();
     entries.push(ListEntry::new(None, add.to_owned(), title(names.len()), Vec::new()));
     let value = json!(names);
-    let display = display(&value, control, &[], &[]);
+    let display = display(&value, control, &[]);
     ItemValue { value, display, entries, choices: Some(choices) }
 }
 
@@ -150,7 +150,7 @@ fn character_filter_fields(
     let list = names_value(Control::Characters, &names, characters.to_vec());
     let exclude = Value::Bool(filter["exclude"] == Value::Bool(true));
     let switch =
-        ItemValue { display: display(&exclude, Control::Boolean, &[], &[]), value: exclude, ..ItemValue::default() };
+        ItemValue { display: display(&exclude, Control::Boolean, &[]), value: exclude, ..ItemValue::default() };
     let (mut names, mut excluding) = (field.clone(), field);
     (names.field.key, excluding.field.key) = ("character_filter.names", "character_filter.exclude");
     (excluding.field.control, excluding.label) = (Control::Boolean, EXCLUDE_LISTED_CHARACTERS.to_owned());
@@ -181,7 +181,7 @@ pub fn lore_entry_fields(entry: &Value, characters: &[String]) -> Vec<LibraryFie
             (key, control) => {
                 let display = match (key, &value) {
                     ("scan_depth", Value::Null) => DEFAULT.to_owned(),
-                    _ => display(&value, control, &field.options, &[]),
+                    _ => display(&value, control, &field.options),
                 };
                 let entries =
                     if control == Control::Checkboxes { checkbox_entries(&value, &field.options) } else { Vec::new() };
@@ -247,7 +247,7 @@ fn lore_entries(config: &Config, book: &str, value: &Value) -> ItemValue {
         .collect();
     rows.push(ListEntry::new(None, NEW_ENTRY.to_owned(), title(entries.len()), Vec::new()));
     let value = entries.iter().map(|entry| Value::Object(fields(entry))).collect();
-    let display = display(&value, Control::CheckboxList, &[], &[]);
+    let display = display(&value, Control::CheckboxList, &[]);
     ItemValue { value, display, entries: rows, choices: Some(others) }
 }
 
@@ -288,7 +288,7 @@ pub struct LibraryConnection {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibrarySamplers {
-    pub groups: Vec<Group<ItemValue, SamplerExtra>>,
+    pub groups: Vec<Group<ItemValue, Option<Related>>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

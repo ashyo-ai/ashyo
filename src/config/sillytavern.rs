@@ -79,7 +79,6 @@ const SAMPLER_FIELDS: &Fields = &[
     ("ban_eos_token", &["ban_eos_token", "use_default_badwordsids"]),
     ("ignore_eos_token", &["ignore_eos_token"]),
     ("grammar_string", &["grammar_string", "grammar"]),
-    ("sampler_order", &["sampler_order"]),
 ];
 
 const INSTRUCT_LEFT_OUT: &LeftOut = &[

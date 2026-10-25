@@ -571,7 +571,7 @@ impl Settings {
             let mut rows = Vec::new();
             for field in &group.fields {
                 rows.push(sampler_row(kind, field));
-                if let Some(related) = field.extra.related {
+                if let Some(related) = field.extra {
                     let bans = &s.global_banned_tokens;
                     let edit = Field::new(Target::GlobalBans, related.control, bans.value.clone());
                     rows.push(
@@ -664,14 +664,9 @@ impl Settings {
 
 fn sampler_row(kind: Kind, field: &SamplerField<ChatValue>) -> Row {
     let value = &field.value;
-    let order = (!field.extra.order.is_empty()).then(|| {
-        let entries: Vec<String> =
-            (field.extra.order.iter().enumerate()).map(|(index, label)| format!("{index} {label}")).collect();
-        format!("a JSON list of: {}", entries.join(", "))
-    });
     let default = value.overridden.then(|| format!("Default: {}", truncate(&value.base_display)));
     let row = Row::of(Target::Sampler(field.key), field, &value.value, &value.display, field::sampler_options(field));
-    row.kind(kind).overridden(value.overridden).note_if(notes([default, limits(field), order]))
+    row.kind(kind).overridden(value.overridden).note_if(notes([default, limits(field)]))
 }
 
 fn lore_row(field: &ViewField<ItemValue>) -> Row {

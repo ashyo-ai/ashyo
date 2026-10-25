@@ -12,7 +12,7 @@ pub fn ui_values(ui: &Map<String, Value>) -> Vec<ViewField<ItemValue>> {
     (ui_fields().into_iter())
         .map(|field| {
             let value = ui.get(field.key).cloned().unwrap_or(Value::Null);
-            let display = display(&value, field.control, &field.options, &[]);
+            let display = display(&value, field.control, &field.options);
             field.with(ItemValue { display, value, entries: Vec::new(), choices: None })
         })
         .collect()

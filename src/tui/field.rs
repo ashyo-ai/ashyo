@@ -152,9 +152,7 @@ impl Field {
             }
             Control::Keys => Ok(Value::from(split_keys(text))),
             Control::Json if text.trim().is_empty() => Ok(Value::Null),
-            Control::Json | Control::Orderable => {
-                serde_json::from_str(text).map_err(|error| format!("Invalid JSON: {error}."))
-            }
+            Control::Json => serde_json::from_str(text).map_err(|error| format!("Invalid JSON: {error}.")),
             _ => Ok(Value::String(text.to_owned())),
         }
     }

@@ -443,9 +443,6 @@ fields! {
             grammar_string: String => TextArea "Grammar",
             grammar_retain_state: bool => Boolean,
         }
-        "Sampler order" {
-            sampler_order: Vec<i64> = vec![6, 0, 1, 3, 4, 2, 5] => Orderable,
-        }
     }
 }
 

@@ -24,7 +24,7 @@ const TEXT: Wire = Wire {
         ("grammar_string", "grammar"),
         ("ignore_eos_token", "ignore_eos"),
     ],
-    skipped: &["grammar_retain_state", "repetition_penalty_slope", "sampler_order"],
+    skipped: &["grammar_retain_state", "repetition_penalty_slope"],
 };
 
 const TEXT_ALIASES: &[(&str, &str)] = &[

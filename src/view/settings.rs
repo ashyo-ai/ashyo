@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use super::connection;
 use super::field::{ChatValue, Control, Group, NamedOption, ViewField, display, grouped, ungrouped};
 use super::library::{self, ItemValue, LibraryField};
-use super::sampler::{self, SamplerExtra};
+use super::sampler::{self, Related};
 use crate::chat::{Result, Setting, State};
 use crate::config::node::fields;
 use crate::config::registry::Lookup;
@@ -66,7 +66,7 @@ pub struct ChatSettings {
     pub connection_credential: Option<CredentialRow>,
     pub sampler_preset: Option<String>,
     pub sampler_presets: Vec<String>,
-    pub samplers: Vec<Group<ChatValue, SamplerExtra>>,
+    pub samplers: Vec<Group<ChatValue, Option<Related>>>,
     pub lore_books: ItemValue,
     pub lore_settings: Vec<Group<ItemValue>>,
 }
@@ -127,7 +127,7 @@ impl ChatSettings {
             |field| Some(ViewField::new(field, ())),
             |field| {
                 let value = state.lore.lookup(field.key).unwrap_or(Value::Null);
-                let display = display(&value, field.control, &field.options, &[]);
+                let display = display(&value, field.control, &field.options);
                 Ok(ItemValue { value, display, entries: Vec::new(), choices: None })
             },
         )?;
@@ -151,7 +151,7 @@ impl ChatSettings {
             card_system_prompt_inserts_own: (state.preferred_card_text(config, "system_prompt")?)
                 .map(|text| holds_original(&text)),
             global_banned_tokens: ItemValue {
-                display: display(&banned_tokens, Control::BannedTokens, &[], &[]),
+                display: display(&banned_tokens, Control::BannedTokens, &[]),
                 value: banned_tokens,
                 entries: Vec::new(),
                 choices: None,
@@ -195,8 +195,8 @@ impl ChatSettings {
 
 pub fn setting_value(setting: Setting, control: Control) -> ChatValue {
     ChatValue {
-        display: display(&setting.value, control, &[], &[]),
-        base_display: display(&setting.base, control, &[], &[]),
+        display: display(&setting.value, control, &[]),
+        base_display: display(&setting.base, control, &[]),
         overridden: setting.value != setting.base,
         value: setting.value,
     }
