@@ -12,7 +12,6 @@ use ashyo::context::{Itemization, ItemizationStatus, RequestType};
 use ashyo::provider::{koboldcpp, openai_compatible};
 use ashyo::runtime::{Branching, Connection, Error, Generate, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::transport::Status;
 use ashyo::view::{ContextUsage, TurnView};
 use serde_json::{Value, json};
 
@@ -28,7 +27,7 @@ use http::{Answer, Gate, Routes, events, received};
 use staging::{
     STUB_ACCOUNT, STUB_KEY, add_model_turn, add_user_turn, brief_koboldcpp_chat, fixture, koboldcpp_chat, live_chat,
     logged_in_codex_chat, open_chat, populate, rain_trigger, roll_rain, set_connection, stage_book, stage_context,
-    stage_rain_book, stage_rows, stage_stub_account, staged, test_model_chat, turn_view, wait_for, wait_refreshed,
+    stage_rain_book, stage_rows, stage_stub_account, staged, test_model_chat, turn_view, wait_refreshed,
 };
 use transcript::populate_standard_transcript;
 use uuid::Uuid;
@@ -710,15 +709,18 @@ fn stopping_a_swipe_still_preparing_sends_nothing_and_leaves_the_chat_as_it_was(
 fn stopping_a_send_while_it_gathers_or_plans_its_prompt_sends_nothing_and_discards_it_at_once() {
     let (runtime, routes) = routed("stop-gathering");
     let runtime = Arc::new(runtime);
-    let (gathering, held) = ("127.0.0.1:5002", Gate::default());
-    routes.hold_probes(gathering, &held);
+    let ((arrive, arrivals), held) = (mpsc::channel(), Gate::default());
+    let holding = held.clone();
+    routes.route("127.0.0.1:5002", move |_, _| {
+        let _ = arrive.send(());
+        holding.wait();
+        (500, String::new())
+    });
     let id = brief_koboldcpp_chat(&runtime);
     set_connection(&runtime, &id, json!({"port": 5002}));
     let mark = logs::mark();
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
-    let probing =
-        || runtime.transport_status().endpoints.iter().any(|e| e.label == gathering && e.status == Status::Probing);
-    wait_for(probing, "the send never began gathering");
+    arrivals.recv_timeout(WAIT).expect("the send never began gathering");
     runtime.stop_streaming(&id).unwrap();
     worker.join().unwrap();
     held.open();
@@ -730,7 +732,7 @@ fn stopping_a_send_while_it_gathers_or_plans_its_prompt_sends_nothing_and_discar
     assert_idle(&runtime, &id);
     assert_eq!(logs::reports_since(mark, &id), Vec::<String>::new());
     let cut = |line: &String| line.contains("fell back a rung: The request was cancelled.");
-    assert!(logs::lines_since(mark).iter().any(cut), "the stop cut the gathering short, not the gate's deadline");
+    assert!(logs::lines_since(mark).iter().any(cut), "the stop cut the gathering short, not the server");
 
     let planning = Arc::new(Mutex::new(None::<String>));
     let (stopper, stopping) = (Arc::clone(&runtime), Arc::clone(&planning));

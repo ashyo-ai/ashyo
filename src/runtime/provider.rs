@@ -38,13 +38,6 @@ fn protocol_intent(protocol: Protocol) -> EndpointIntent {
     }
 }
 
-pub fn endpoint_label(chat: &Chat, config: &Config) -> Option<String> {
-    let protocol = chat.state.protocol(config)?;
-    let url = chat.endpoint_url(config, protocol_intent(protocol)).ok()??;
-    let (host, port) = transport::address(&url).ok()?;
-    Some(transport::label(&host, port))
-}
-
 fn endpoint_down_or_stopped(error: &(dyn std::error::Error + 'static)) -> bool {
     std::iter::successors(Some(error), |error| error.source()).any(|error| {
         matches!(
@@ -431,10 +424,9 @@ mod tests {
 
     #[test]
     fn a_refused_unavailable_or_cancelled_endpoint_anywhere_in_the_causes_is_down_or_stopped_and_nothing_else() {
-        let label = || "127.0.0.1:5001".to_owned();
         let down = [
             transport::Error::EndpointRefused { message: None },
-            transport::Error::EndpointUnavailable { label: label(), message: None, seconds: 3 },
+            transport::Error::EndpointUnavailable { label: "127.0.0.1:5001".to_owned(), seconds: 3 },
             transport::Error::Cancelled,
         ];
         for error in down {

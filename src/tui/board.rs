@@ -96,10 +96,6 @@ pub trait Content: Any {
         Reread::Cleanly
     }
 
-    fn tick(&mut self, _runtime: &Runtime) -> bool {
-        false
-    }
-
     fn show(&mut self, _kind: Kind, _name: String) -> bool {
         false
     }
@@ -1619,12 +1615,6 @@ impl Pane for Board {
             _ => return false,
         }
         true
-    }
-
-    fn tick(&mut self, runtime: &Runtime) {
-        if self.content.tick(runtime) {
-            self.rebuild();
-        }
     }
 
     fn awaits(&self, request: u64) -> bool {

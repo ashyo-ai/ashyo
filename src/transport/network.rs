@@ -1,5 +1,4 @@
 use std::io::{self, Read};
-use std::time::Duration;
 
 use super::{Request, Result, Stop};
 
@@ -14,8 +13,6 @@ pub trait Network: Send + Sync {
     fn call(&self, request: &Request, stop: &Stop) -> Result<Response>;
 
     fn stream(&self, request: &Request, stop: &Stop) -> Result<Box<dyn Read + Send>>;
-
-    fn probe(&self, address: &str, timeout: Duration) -> io::Result<()>;
 
     fn listen(&self, ports: &[u16]) -> io::Result<Box<dyn Listener>>;
 }

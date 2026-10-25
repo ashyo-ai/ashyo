@@ -1,16 +1,14 @@
 use std::borrow::Cow;
 
-use ashyo::chat::{Chat, Setting};
+use ashyo::chat::Setting;
 use ashyo::config::registry::Field as ConfigField;
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::provider::CredentialState;
 use ashyo::runtime::{self, Runtime};
-use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
     ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, SamplerField, ViewField, setting_value,
     ui_values, ungrouped,
 };
-use ratatui::style::Color;
 use ratatui::text::Line;
 use serde_json::{Value, json};
 use strum::IntoStaticStr;
@@ -112,17 +110,14 @@ pub struct Settings {
     pub chat_id: Option<String>,
     pub view: ChatSettings,
     pub participants: Vec<ChatValue>,
-    pub transport: TransportStatus,
     pub ui: Vec<ViewField<ItemValue>>,
-    pub endpoint: Option<String>,
     pub verdict: Option<Result<(), String>>,
-    pub judged: Option<Status>,
     pub testing: Option<u64>,
     pub login: Option<Login>,
     pub logging_out: Option<u64>,
 }
 
-type Read = (ChatSettings, Vec<ChatValue>, Vec<ViewField<ItemValue>>, Option<String>);
+type Read = (ChatSettings, Vec<ChatValue>, Vec<ViewField<ItemValue>>);
 
 fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
     let config = runtime.config();
@@ -138,14 +133,7 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
         Ok(setting_value(setting, participant_field(kind, key).control))
     };
     let participants = PARTICIPANT_FIELDS.iter().map(participant).collect::<runtime::Result<_>>()?;
-    let endpoint = if let Some(id) = chat_id {
-        runtime.with_chat(id, |chat| runtime::endpoint_label(chat, &config)).ok().flatten()
-    } else {
-        let mut chat = Chat::new(None);
-        chat.state = config.defaults.clone();
-        runtime::endpoint_label(&chat, &config)
-    };
-    Ok((settings, participants, ui_values(&config.ui.values()), endpoint))
+    Ok((settings, participants, ui_values(&config.ui.values())))
 }
 
 fn without_learned(settings: &ChatSettings) -> ChatSettings {
@@ -164,16 +152,13 @@ fn status_line(changes: usize) -> Line<'static> {
 
 impl Board {
     pub fn settings(runtime: &Runtime, chat_id: Option<String>) -> runtime::Result<Self> {
-        let (settings, participants, ui, endpoint) = read(runtime, chat_id.as_deref())?;
+        let (settings, participants, ui) = read(runtime, chat_id.as_deref())?;
         Ok(Board::new(Settings {
             chat_id,
             view: settings,
             participants,
-            transport: runtime.transport_status(),
             ui,
-            endpoint,
             verdict: None,
-            judged: None,
             testing: None,
             login: None,
             logging_out: None,
@@ -294,7 +279,7 @@ impl Content for Settings {
     }
 
     fn refresh(&mut self, runtime: &Runtime) -> Reread {
-        let (settings, participants, ui, endpoint) = match read(runtime, self.chat_id.as_deref()) {
+        let (settings, participants, ui) = match read(runtime, self.chat_id.as_deref()) {
             Ok(read) => read,
             Err(error) => return Reread::Nothing(error),
         };
@@ -307,13 +292,7 @@ impl Content for Settings {
         self.view = settings;
         self.participants = participants;
         self.ui = ui;
-        self.endpoint = endpoint;
-        self.observe(runtime.transport_status());
         Reread::Cleanly
-    }
-
-    fn tick(&mut self, runtime: &Runtime) -> bool {
-        self.observe(runtime.transport_status())
     }
 
     fn dirty(&self, kind: Kind) -> bool {
@@ -347,7 +326,6 @@ impl Content for Settings {
     }
 
     fn judge(&mut self, verdict: Result<(), String>) {
-        self.judged = self.status();
         self.verdict = Some(verdict);
     }
 }
@@ -456,31 +434,6 @@ impl Settings {
         }
     }
 
-    pub fn observe(&mut self, transport: TransportStatus) -> bool {
-        let changed = transport != self.transport;
-        self.transport = transport;
-        let status = self.status();
-        if status == Some(Status::Probing) {
-            return changed;
-        }
-        if self.judged == Some(Status::Probing) {
-            self.judged = status;
-        }
-        if self.verdict.is_some() && status != self.judged {
-            self.verdict = None;
-            return true;
-        }
-        changed
-    }
-
-    fn status(&self) -> Option<Status> {
-        self.report().map(|endpoint| endpoint.status)
-    }
-
-    fn report(&self) -> Option<&EndpointReport> {
-        (self.transport.endpoints.iter()).find(|endpoint| Some(&endpoint.label) == self.endpoint.as_ref())
-    }
-
     fn route_overridden(&self) -> (bool, bool) {
         let s = &self.view;
         let preset = (s.connection_presets.iter()).find(|preset| Some(&preset.name) == s.connection_preset.as_ref());
@@ -564,7 +517,7 @@ impl Settings {
             (_, Some(_)) => ("Connecting".to_owned(), P.warning),
             (Some(Ok(())), None) => ("Connected".to_owned(), P.success),
             (Some(Err(reason)), None) => (format!("Disconnected — {reason}"), P.error),
-            (None, None) => reading(self.report()),
+            (None, None) => ("Not tested".to_owned(), P.muted),
         };
         let runs = self.testing.is_none().then_some(Action::TestConnection);
         sections.push(Section::new("Test", vec![Row::info("Connection", connected).color(color).runs(runs)]));
@@ -706,17 +659,6 @@ impl Settings {
             sections.push(Section::new(title, rows));
         }
         sections
-    }
-}
-
-fn reading(endpoint: Option<&EndpointReport>) -> (String, Color) {
-    let Some(endpoint) = endpoint else {
-        return ("Disconnected — not yet checked".to_owned(), P.error);
-    };
-    match endpoint.status {
-        Status::Connected => ("Connected".to_owned(), P.success),
-        Status::Probing => ("Connecting".to_owned(), P.warning),
-        _ => (format!("Disconnected — {}", endpoint.cause_message.as_deref().unwrap_or("not yet checked")), P.error),
     }
 }
 

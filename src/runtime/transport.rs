@@ -1,8 +1,7 @@
-use std::collections::HashMap;
 use std::io::{self, BufReader, Read};
 use std::panic;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -10,105 +9,17 @@ use log::warn;
 use serde_json::Value;
 
 use crate::auth;
-use crate::chat::Source;
 use crate::transport::{
-    self, ContentType, Delta, Endpoint, Error, Event, GateStep, IMMEDIATE_GATE, Listener, Network, Reply, Request,
-    Result, Stop, TransportStatus, WAIT_INTERVAL,
+    self, CALL_CONNECT_TIMEOUT, ContentType, Delta, Error, Event, Listener, Network, Reply, Request, Result, Stop,
 };
 
-use super::{Runtime, State};
+use super::Runtime;
 
-struct Entry {
-    id: u64,
-    endpoint: Endpoint,
-    orders: Sender<u64>,
-}
-
-impl Entry {
-    fn order(&self, token: Option<u64>) {
-        if let Some(token) = token {
-            let _ = self.orders.send(token);
-        }
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Endpoints {
-    entries: HashMap<(String, u16), Entry>,
-    next_id: u64,
-    closed: bool,
-}
-
-impl Endpoints {
-    fn ensure(
-        &mut self,
-        state: Weak<State>,
-        source: Source,
-        network: Arc<dyn Network>,
-        host: &str,
-        port: u16,
-    ) -> &mut Entry {
-        let id = &mut self.next_id;
-        self.entries.entry((host.to_owned(), port)).or_insert_with(|| {
-            *id += 1;
-            let (orders, received) = mpsc::channel();
-            let endpoint = Endpoint::new(host, port);
-            let key = (host.to_owned(), port, *id);
-            thread::Builder::new()
-                .name(format!("ashyo-endpoint {}", endpoint.label()))
-                .spawn(move || supervise(&state, &source, &*network, key, &received))
-                .expect("the OS starts a thread");
-            Entry { id: *id, endpoint, orders }
-        })
-    }
-
-    fn claimed(&mut self, claim: &Claim) -> Option<&mut Entry> {
-        self.entries.get_mut(&(claim.host.clone(), claim.port)).filter(|entry| entry.id == claim.id)
-    }
-
-    pub(super) fn close(&mut self) {
-        self.closed = true;
-        self.entries.clear();
-    }
-}
-
-fn now_ms(source: &Source) -> u64 {
-    u64::try_from(source.now().as_microsecond() / 1000).unwrap_or(0)
-}
-
-fn supervise(
-    state: &Weak<State>,
-    source: &Source,
-    network: &dyn Network,
-    (host, port, id): (String, u16, u64),
-    orders: &Receiver<u64>,
-) {
-    while let Ok(token) = orders.recv() {
-        let verdict = transport::run_probe(network, &host, port);
-        let Some(state) = state.upgrade() else {
-            return;
-        };
-        let mut shared = state.lock();
-        let entry = shared.endpoints.entries.get_mut(&(host.clone(), port)).filter(|entry| entry.id == id);
-        if let Some(entry) = entry {
-            entry.endpoint.report_probe_result(token, verdict, now_ms(source));
-        }
-        drop(shared);
-        state.endpoint_changed.notify_all();
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Claim {
-    host: String,
-    port: u16,
-    id: u64,
-    label: String,
-}
+const WAIT_INTERVAL: Duration = Duration::from_millis(100);
 
 pub struct Response {
     body: Box<dyn Read + Send>,
-    claim: Claim,
+    label: String,
 }
 
 struct Worker<T> {
@@ -137,51 +48,6 @@ fn error_message(request: &Request, status: u16, body: &str) -> String {
 }
 
 impl Runtime {
-    pub fn claim_endpoint(&self, url: &str, wait: Duration, stop: &Stop) -> Result<Option<Claim>> {
-        self.claim(url, wait, stop, false)
-    }
-
-    fn claim(&self, url: &str, wait: Duration, stop: &Stop, hard_fail_only: bool) -> Result<Option<Claim>> {
-        let (host, port) = transport::address(url)?;
-        let seconds = wait.as_secs();
-        let mut shared = self.lock();
-        if shared.endpoints.closed {
-            return Err(Endpoint::new(&host, port).deadline_error(seconds, hard_fail_only));
-        }
-        let start = now_ms(&self.source);
-        let network = Arc::clone(&self.network);
-        let entry = shared.endpoints.ensure(self.weak_state(), self.source.clone(), network, &host, port);
-        let claim = Claim { host, port, id: entry.id, label: entry.endpoint.label().to_owned() };
-        let mut last = entry.endpoint.clone();
-        loop {
-            let now = now_ms(&self.source);
-            let cancelled = stop.stopped();
-            let Some(entry) = shared.endpoints.claimed(&claim) else {
-                return Err(last.deadline_error(seconds, hard_fail_only));
-            };
-            match entry.endpoint.gate_step(now, start, seconds, hard_fail_only, cancelled) {
-                GateStep::Pass => return Ok(Some(claim)),
-                GateStep::Stopped => return Ok(None),
-                GateStep::Fail(error) => return Err(error),
-                GateStep::Wait(token) => entry.order(token),
-            }
-            last = entry.endpoint.clone();
-            shared = self
-                .state
-                .endpoint_changed
-                .wait_timeout(shared, WAIT_INTERVAL)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
-        }
-    }
-
-    pub fn transport_status(&self) -> TransportStatus {
-        let shared = self.lock();
-        let mut endpoints: Vec<_> = shared.endpoints.entries.values().map(|entry| entry.endpoint.report()).collect();
-        endpoints.sort_by(|a, b| a.label.cmp(&b.label));
-        TransportStatus { endpoints }
-    }
-
     pub fn http_get(
         &self,
         url: &str,
@@ -218,36 +84,40 @@ impl Runtime {
         stop: &Stop,
         work: impl FnOnce(&dyn Network, &Stop) -> Reply<String> + Send + 'static,
     ) -> Result<String> {
-        let Some(claim) = self.claim(url, IMMEDIATE_GATE, stop, true)? else {
+        let label = transport::endpoint(url)?;
+        if stop.stopped() {
             return Err(Error::Cancelled);
-        };
+        }
+        let read_timeout = self.read_timeout();
         let reply = if stop.can_stop() {
             let (network, stopping) = (Arc::clone(&self.network), stop.clone());
             let mut worker = Worker::start("ashyo-call", move |results| {
                 let _ = results.send(work(&*network, &stopping));
             });
-            let waited = self.wait_for_worker(&mut worker, stop, self.read_timeout(), &claim)?;
+            let waited = self.wait_for_worker(&mut worker, stop, CALL_CONNECT_TIMEOUT, read_timeout, &label)?;
             waited.ok_or(Error::Cancelled)?
         } else {
             work(&*self.network, stop)
         };
-        self.settle(&claim, reply, self.read_timeout(), |_, _| error_message.to_owned())
+        settle(&label, reply, read_timeout, |_, _| error_message.to_owned())
     }
 
     pub fn send_request(&self, request: &Request) -> Result<Option<Response>> {
-        let Some(claim) = self.claim_endpoint(&request.url, request.connect_timeout, &request.stop)? else {
+        let label = transport::endpoint(&request.url)?;
+        if request.stop_requested() {
             return Ok(None);
-        };
+        }
         let (network, sent) = (Arc::clone(&self.network), request.clone());
         let mut worker = Worker::start("ashyo-request", move |results| {
             let _ = results.send(transport::post_stream(&*network, &sent));
         });
-        let Some(reply) = self.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim)? else {
+        let (connect_timeout, read_timeout) = (request.connect_timeout, request.read_timeout);
+        let Some(reply) = self.wait_for_worker(&mut worker, &request.stop, connect_timeout, read_timeout, &label)?
+        else {
             return Ok(None);
         };
-        let body =
-            self.settle(&claim, reply, request.read_timeout, |status, body| error_message(request, status, body))?;
-        Ok(Some(Response { body, claim }))
+        let body = settle(&label, reply, read_timeout, |status, body| error_message(request, status, body))?;
+        Ok(Some(Response { body, label }))
     }
 
     pub fn run_request_stream(&self, request: &Request, mut on_delta: impl FnMut(&Delta)) -> Result<()> {
@@ -257,7 +127,7 @@ impl Runtime {
         if request.stop_requested() {
             return Ok(());
         }
-        let Response { body, claim } = response;
+        let Response { body, label } = response;
         let mut worker = Worker::start("ashyo-request-read", move |events| {
             let mut body = BufReader::new(body);
             loop {
@@ -269,17 +139,15 @@ impl Runtime {
             }
         });
         loop {
-            let event = self.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim)?;
+            let event =
+                self.wait_for_worker(&mut worker, &request.stop, Duration::ZERO, request.read_timeout, &label)?;
             let event = match event {
                 None => return Ok(()),
                 Some(Ok(event)) => event,
                 Some(Err(Error::Read(source))) if timed_out(&source) => {
-                    return Err(self.stall(&claim, request.read_timeout));
+                    return Err(stall(&label, request.read_timeout));
                 }
-                Some(Err(error)) => {
-                    self.note_failure(&claim);
-                    return Err(error);
-                }
+                Some(Err(error)) => return Err(error),
             };
             match (request.decode)(event.as_deref())? {
                 Event::Done => return Ok(()),
@@ -297,10 +165,11 @@ impl Runtime {
         &self,
         worker: &mut Worker<T>,
         stop: &Stop,
+        connect_timeout: Duration,
         read_timeout: Duration,
-        claim: &Claim,
+        label: &str,
     ) -> Result<Option<T>> {
-        let deadline = self.source.instant() + read_timeout;
+        let deadline = self.source.instant() + connect_timeout + read_timeout;
         loop {
             if stop.stopped() {
                 return Ok(None);
@@ -317,55 +186,8 @@ impl Runtime {
                 }
             }
             if self.source.instant() >= deadline {
-                return Err(self.stall(claim, read_timeout));
+                return Err(stall(label, read_timeout));
             }
-        }
-    }
-
-    fn stall(&self, claim: &Claim, read_timeout: Duration) -> Error {
-        let seconds = read_timeout.as_secs();
-        warn!("{} stalled: nothing came back within {seconds} s, so the request was abandoned", claim.label);
-        self.with_endpoint(claim, |endpoint| endpoint.note_stalled(seconds, now_ms(&self.source)));
-        Error::Stalled
-    }
-
-    fn settle<T>(
-        &self,
-        claim: &Claim,
-        reply: Reply<T>,
-        read_timeout: Duration,
-        error_message: impl FnOnce(u16, &str) -> String,
-    ) -> Result<T> {
-        let record_success = |endpoint: &mut Endpoint| endpoint.record_success(now_ms(&self.source));
-        match reply {
-            Reply::Ok(value) => {
-                self.with_endpoint(claim, record_success);
-                Ok(value)
-            }
-            Reply::Rejected { status, body } => {
-                self.with_endpoint(claim, record_success);
-                Err(Error::RequestFailed { message: error_message(status, &body), status, body })
-            }
-            Reply::TimedOut => Err(self.stall(claim, read_timeout)),
-            Reply::Failed(error) => {
-                self.note_failure(claim);
-                Err(error)
-            }
-            Reply::Broken(error) => Err(error),
-        }
-    }
-
-    fn with_endpoint(&self, claim: &Claim, f: impl FnOnce(&mut Endpoint)) {
-        if let Some(entry) = self.lock().endpoints.claimed(claim) {
-            f(&mut entry.endpoint);
-        }
-        self.state.endpoint_changed.notify_all();
-    }
-
-    fn note_failure(&self, claim: &Claim) {
-        if let Some(entry) = self.lock().endpoints.claimed(claim) {
-            let token = entry.endpoint.note_failure(now_ms(&self.source));
-            entry.order(token);
         }
     }
 
@@ -374,12 +196,33 @@ impl Runtime {
     }
 }
 
+fn stall(label: &str, read_timeout: Duration) -> Error {
+    let seconds = read_timeout.as_secs();
+    warn!("{label} stalled: nothing came back within {seconds} s, so the request was abandoned");
+    Error::Stalled
+}
+
+fn settle<T>(
+    label: &str,
+    reply: Reply<T>,
+    read_timeout: Duration,
+    error_message: impl FnOnce(u16, &str) -> String,
+) -> Result<T> {
+    match reply {
+        Reply::Ok(value) => Ok(value),
+        Reply::Rejected { status, body } => {
+            Err(Error::RequestFailed { message: error_message(status, &body), status, body })
+        }
+        Reply::Failed(Error::Stalled) => Err(stall(label, read_timeout)),
+        Reply::Failed(error) => Err(error),
+    }
+}
+
 impl auth::Http for Runtime {
     fn post(&self, url: &str, body: (ContentType, &str), timeout: Duration, stop: &Stop) -> Result<(u16, String)> {
-        let claim =
-            self.claim(url, IMMEDIATE_GATE, &Stop::never(), true)?.expect("an immediate gate is never cancelled");
+        let label = transport::endpoint(url)?;
         let reply = transport::post_secret(&*self.network, url, body, timeout, stop);
-        self.settle(&claim, reply, timeout, |_, _| String::new())
+        settle(&label, reply, timeout, |_, _| String::new())
     }
 
     fn listen(&self, ports: &[u16]) -> io::Result<Box<dyn Listener>> {
@@ -398,14 +241,17 @@ mod tests {
     #[test]
     fn a_panicking_worker_resumes_its_panic_in_the_waiter() {
         let runtime = runtime("worker-panics");
-        let url = "http://127.0.0.1:9/x";
-        let request = Request::new(&Backend::default(), "Stub", url, Vec::new(), String::new(), |_| String::new());
-        let claim = Claim { host: "127.0.0.1".to_owned(), port: 9, id: 0, label: "127.0.0.1:9".to_owned() };
         let mut worker = Worker::start("ashyo-test-worker", |_: Sender<()>| {
             panic!("worker exploded");
         });
         let waited = panic::catch_unwind(AssertUnwindSafe(|| {
-            runtime.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim)
+            runtime.wait_for_worker(
+                &mut worker,
+                &Stop::never(),
+                Duration::ZERO,
+                Duration::from_secs(300),
+                "127.0.0.1:9",
+            )
         }));
         let payload = waited.unwrap_err();
         assert_eq!(payload.downcast_ref::<&str>(), Some(&"worker exploded"));

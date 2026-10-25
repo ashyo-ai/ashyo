@@ -6,8 +6,8 @@ pub enum Error {
     InvalidUrl(String),
     #[error("{}", sentence(.message.as_deref().unwrap_or("connection refused")))]
     EndpointRefused { message: Option<String> },
-    #[error("{label} did not accept a connection within {seconds} second{}{}.", plural(*.seconds), parenthesized(.message.as_deref()))]
-    EndpointUnavailable { label: String, message: Option<String>, seconds: u64 },
+    #[error("{label} did not accept a connection within {seconds} second{}.", plural(*.seconds))]
+    EndpointUnavailable { label: String, seconds: u64 },
     #[error("{message}")]
     RequestFailed { message: String, status: u16, body: String },
     #[error("HTTP transport error: {0:?}")]
@@ -37,10 +37,6 @@ fn plural(seconds: u64) -> &'static str {
     if seconds == 1 { "" } else { "s" }
 }
 
-fn parenthesized(message: Option<&str>) -> String {
-    message.map_or_else(String::new, |message| format!(" ({message})"))
-}
-
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[cfg(test)]
@@ -53,6 +49,11 @@ mod tests {
             |message: Option<&str>| Error::EndpointRefused { message: message.map(str::to_owned) }.to_string();
         assert_eq!(refused(None), "Connection refused.");
         assert_eq!(refused(Some("connection refused")), "Connection refused.");
-        assert_eq!(refused(Some("cannot resolve host example.test")), "Cannot resolve host example.test.");
+    }
+
+    #[test]
+    fn an_unavailable_endpoint_says_one_second_in_the_singular() {
+        let unavailable = Error::EndpointUnavailable { label: "127.0.0.1:5001".to_owned(), seconds: 1 };
+        assert_eq!(unavailable.to_string(), "127.0.0.1:5001 did not accept a connection within 1 second.");
     }
 }

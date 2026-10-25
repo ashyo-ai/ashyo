@@ -8,9 +8,7 @@ use super::{Error, Network, Request, Stop};
 pub(crate) enum Reply<T> {
     Ok(T),
     Rejected { status: u16, body: String },
-    TimedOut,
     Failed(Error),
-    Broken(Error),
 }
 
 const SECRET_BODY_LIMIT: u64 = 1 << 20;
@@ -29,14 +27,6 @@ impl ContentType {
     }
 }
 
-fn classify<T>(error: Error) -> Reply<T> {
-    match error {
-        Error::Stalled => Reply::TimedOut,
-        error @ (Error::Transport(_) | Error::EndpointRefused { .. }) => Reply::Failed(error),
-        error => Reply::Broken(error),
-    }
-}
-
 fn send<T>(
     network: &dyn Network,
     request: &Request,
@@ -46,7 +36,7 @@ fn send<T>(
 ) -> Reply<T> {
     let response = match network.call(request, stop) {
         Ok(response) => response,
-        Err(error) => return classify(error),
+        Err(error) => return Reply::Failed(error),
     };
     if rejecting && response.status >= 400 {
         return Reply::Rejected { status: response.status, body: response.body };
@@ -81,7 +71,7 @@ pub(crate) fn post_stream(network: &dyn Network, request: &Request) -> Reply<Box
     match network.stream(request, &request.stop) {
         Ok(body) => Reply::Ok(body),
         Err(Error::RequestFailed { status, body, .. }) => Reply::Rejected { status, body },
-        Err(error) => classify(error),
+        Err(error) => Reply::Failed(error),
     }
 }
 

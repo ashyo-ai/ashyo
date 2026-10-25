@@ -20,7 +20,7 @@ use ashyo::provider::ModelProvider;
 use ashyo::provider::{codex, koboldcpp, llamacpp, openai_compatible, openrouter};
 use ashyo::runtime::{Answer, Error, Paths, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::transport::{EndpointReport, Request, Status, TransportStatus};
+use ashyo::transport::Request;
 use ashyo::view::{ContextUsage, Control, Loading, Number, TurnView};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Terminal;

@@ -2,10 +2,13 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use http::Uri;
 use serde_json::Value;
 
-use super::{ContentType, Event, IMMEDIATE_GATE, Result, Stop, decode};
+use super::{ContentType, Error, Event, Result, Stop, decode};
 use crate::config::Backend;
+
+pub(crate) const CALL_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(crate) type ParseError = Arc<dyn Fn(&Value) -> String + Send + Sync>;
 
@@ -17,7 +20,7 @@ pub struct Request {
     pub method: &'static str,
     pub url: String,
     pub headers: Vec<(String, String)>,
-    pub(crate) connect_timeout: Duration,
+    pub connect_timeout: Duration,
     pub read_timeout: Duration,
     pub prompt: String,
     pub limit: u64,
@@ -77,7 +80,7 @@ impl Request {
             method,
             url: url.to_owned(),
             headers,
-            connect_timeout: IMMEDIATE_GATE,
+            connect_timeout: CALL_CONNECT_TIMEOUT,
             read_timeout,
             prompt: content,
             limit: u64::MAX,
@@ -98,5 +101,42 @@ impl Request {
 
     pub fn stop_requested(&self) -> bool {
         self.stop.stopped()
+    }
+}
+
+pub fn endpoint(url: &str) -> Result<String> {
+    let invalid = || Error::InvalidUrl(url.to_owned());
+    let uri: Uri = url.parse().map_err(|_| invalid())?;
+    let host = uri.host().filter(|host| !host.is_empty()).ok_or_else(invalid)?;
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let port = match (uri.port_u16(), uri.scheme_str()) {
+        (Some(port), _) => port,
+        (None, Some("http")) => 80,
+        (None, Some("https")) => 443,
+        _ => return Err(invalid()),
+    };
+    Ok(format!("{host}:{port}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_generation_connects_within_the_configured_timeout_and_a_call_within_three_seconds() {
+        let backend = Backend { connect_timeout: 12, ..Backend::default() };
+        let generation =
+            Request::new(&backend, "Stub", "http://stub.test/x", Vec::new(), String::new(), |_| String::new());
+        assert_eq!(generation.connect_timeout, Duration::from_secs(12));
+        let call =
+            Request::call("GET", "http://stub.test/x", Vec::new(), (ContentType::Json, String::new()), Duration::MAX);
+        assert_eq!(call.connect_timeout, Duration::from_secs(3));
+    }
+
+    #[test]
+    fn an_endpoint_is_its_host_and_port_with_the_scheme_s_default() {
+        assert_eq!(endpoint("http://127.0.0.1:5001/api").unwrap(), "127.0.0.1:5001");
+        assert_eq!(endpoint("https://stub.test/v1").unwrap(), "stub.test:443");
+        assert_eq!(endpoint("http://[::1]/x").unwrap(), "::1:80");
     }
 }

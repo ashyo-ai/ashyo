@@ -22,7 +22,7 @@ use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -45,7 +45,7 @@ pub use dialog::DialogState;
 pub use error::{Error, Result};
 pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
 pub use inspection::{Generate, Preview};
-pub use provider::{Connection, endpoint_label};
+pub use provider::Connection;
 pub use streaming::{Generation, StreamEvent};
 pub use transcript::Imported;
 pub use worker::{Answer, Fold, Notify, Saved, TreeRow};
@@ -128,7 +128,6 @@ struct Shared {
     stops: HashMap<u64, Stop>,
     generation_stops: HashMap<String, Arc<AtomicBool>>,
     generation_threads: HashMap<String, JoinHandle<()>>,
-    endpoints: transport::Endpoints,
     context_gc_last_run: Option<Instant>,
     providers: provider::ProviderState,
     stream_events: Option<Sender<StreamEvent>>,
@@ -200,7 +199,6 @@ impl Shared {
 
 struct State {
     shared: Mutex<Shared>,
-    endpoint_changed: Condvar,
     workers: Mutex<usize>,
     worker_finished: Condvar,
     writer: Mutex<()>,
@@ -333,14 +331,12 @@ impl Runtime {
                     stops: HashMap::new(),
                     generation_stops: HashMap::new(),
                     generation_threads: HashMap::new(),
-                    endpoints: transport::Endpoints::default(),
                     context_gc_last_run: None,
                     providers: provider::ProviderState::default(),
                     stream_events: None,
                     revision: 0,
                     checked: HashMap::new(),
                 }),
-                endpoint_changed: Condvar::new(),
                 workers: Mutex::new(0),
                 worker_finished: Condvar::new(),
                 writer: Mutex::new(()),
@@ -379,8 +375,6 @@ impl Runtime {
     }
 
     pub fn stop(&self) -> bool {
-        self.lock().endpoints.close();
-        self.state.endpoint_changed.notify_all();
         let was_running = !self.stopped.swap(true, Ordering::SeqCst);
         let streams = std::mem::take(&mut self.lock().generation_threads);
         for stream in streams.into_values() {
@@ -1056,9 +1050,5 @@ impl Runtime {
 
     fn lock(&self) -> MutexGuard<'_, Shared> {
         self.state.lock()
-    }
-
-    fn weak_state(&self) -> Weak<State> {
-        Arc::downgrade(&self.state)
     }
 }

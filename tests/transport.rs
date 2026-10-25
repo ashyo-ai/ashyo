@@ -8,18 +8,15 @@ use ashyo::config::Backend;
 use ashyo::provider::bearer;
 use ashyo::report::Chain;
 use ashyo::runtime::{Paths, Runtime};
-use ashyo::transport::{Delta, Error, Event, Request, Status, Stop};
+use ashyo::transport::{Delta, Error, Event, Request, Stop};
 use serde_json::{Value, json};
 
 use crate::http;
 use crate::logs;
 use crate::scratch;
-use crate::staging;
 
 use http::{Answer, Gate, Routes};
 use scratch::runtime;
-
-const REJECTION: &str = r#"{"error":{"message":"rejected by the stub"}}"#;
 
 fn url(host: &str) -> String {
     format!("http://{host}/x")
@@ -43,65 +40,6 @@ fn stepping(paths: Paths, routes: &Routes) -> Runtime {
     scratch::prepare_on(paths, routes).stepping(start, Duration::from_secs(1))
 }
 
-fn status_of(runtime: &Runtime, host: &str) -> ashyo::transport::EndpointReport {
-    let label = format!("{host}:80");
-    runtime.transport_status().endpoints.into_iter().find(|report| report.label == label).unwrap()
-}
-
-fn probed(runtime: &Runtime, host: &str) -> (Status, u64) {
-    let report = status_of(runtime, host);
-    (report.status, report.probes)
-}
-
-#[test]
-fn gates_say_why_they_fail_fast_on_refusal_stop_a_cancelled_send_and_pass_an_endpoint_a_rejection_keeps_connected() {
-    let routes = Routes::default();
-    let _requests = routes.route("accepting.test", |_, _| (400, REJECTION.to_owned()));
-    let runtime = stepping(scratch::paths("gates"), &routes);
-    let error = runtime.http_get(&url("refused.test"), &[], "Failed.", &Stop::never()).unwrap_err();
-    assert_eq!(error.to_string(), "Connection refused.");
-    assert_eq!(probed(&runtime, "refused.test"), (Status::Refused, 1));
-    let result = runtime.http_get(&url("refused.test"), &[], "Failed.", &Stop::never());
-    assert!(matches!(result, Err(Error::EndpointRefused { .. })));
-    assert_eq!(probed(&runtime, "refused.test"), (Status::Refused, 1), "known refused, no probe");
-    let cancelled = request("refused.test", 300);
-    cancelled.cancel();
-    assert!(runtime.send_request(&cancelled).unwrap().is_none(), "a cancelled send stops before its gate");
-    let stop = Stop::cancellable();
-    let wait = Duration::from_secs(30);
-    let result = runtime.claim_endpoint(&url("waited.test"), wait, &stop);
-    assert!(matches!(result, Err(Error::EndpointRefused { .. })));
-    assert_eq!(probed(&runtime, "waited.test"), (Status::Refused, 1), "a waiting gate does not wait on a refusal");
-
-    assert!(runtime.claim_endpoint(&url("accepting.test"), wait, &stop).unwrap().is_some());
-    assert_eq!(probed(&runtime, "accepting.test"), (Status::Connected, 1));
-    assert!(runtime.claim_endpoint(&url("accepting.test"), wait, &stop).unwrap().is_some());
-    assert_eq!(probed(&runtime, "accepting.test"), (Status::Connected, 1), "fresh, not probed again");
-    let error = runtime.http_get(&url("accepting.test"), &[], "Failed.", &Stop::never()).unwrap_err();
-    assert!(matches!(error, Error::RequestFailed { status: 400, .. }));
-    assert_eq!(status_of(&runtime, "accepting.test").status, Status::Connected);
-    let mark = logs::mark();
-    let error = runtime.run_request_stream(&request("accepting.test", 300), |_| {}).unwrap_err();
-    assert_eq!(error.to_string(), "rejected by the stub");
-    assert_eq!(logs::reports_since(mark, "accepting.test"), Vec::<String>::new(), "not logged where it is raised");
-
-    let labels: Vec<String> = runtime.transport_status().endpoints.into_iter().map(|report| report.label).collect();
-    assert_eq!(labels, ["accepting.test:80", "refused.test:80", "waited.test:80"]);
-    assert_eq!(status_of(&runtime, "refused.test").cause_message.as_deref(), Some("connection refused"));
-}
-
-#[test]
-fn a_refused_connection_to_a_server_that_just_answered_is_a_refused_endpoint_probed_again() {
-    let routes = Routes::default();
-    let _requests = routes.route("flaky.test", |_, _| (200, "{}".to_owned()));
-    let runtime = stepping(scratch::paths("flaky"), &routes);
-    runtime.http_get(&url("flaky.test"), &[], "Failed.", &Stop::never()).unwrap();
-    routes.unroute("flaky.test");
-    let error = runtime.http_get(&url("flaky.test"), &[], "Failed.", &Stop::never()).unwrap_err();
-    assert!(matches!(error, Error::EndpointRefused { .. }), "past the fresh gate, the connect itself is refused");
-    assert_eq!(probed(&runtime, "flaky.test").1, 2, "and the endpoint is probed again");
-}
-
 #[test]
 fn a_call_rejects_an_invalid_url() {
     let runtime = runtime("gate-refusals");
@@ -109,7 +47,7 @@ fn a_call_rejects_an_invalid_url() {
     assert!(matches!(result, Err(Error::InvalidUrl(_))));
 }
 
-fn assert_one_stall(runtime: &Runtime, mark: u64, host: &str) {
+fn assert_one_stall(mark: u64, host: &str) {
     let reports = logs::reports_since(mark, &format!("{host}:80 "));
     assert_eq!(
         reports,
@@ -117,14 +55,10 @@ fn assert_one_stall(runtime: &Runtime, mark: u64, host: &str) {
             "WARN ashyo::runtime::transport {host}:80 stalled: nothing came back within 1 s, so the request was abandoned"
         )]
     );
-    assert_eq!(
-        status_of(runtime, host).cause_message.as_deref(),
-        Some("no data for 1 second; the request was aborted")
-    );
 }
 
 #[test]
-fn a_stalled_stream_or_a_silent_call_is_abandoned_at_the_read_timeout_marking_the_endpoint_and_logging_once() {
+fn a_stalled_stream_or_a_silent_call_is_abandoned_at_the_read_timeout_and_logged_once() {
     let routes = Routes::default();
     let gate = Gate::default();
     let held = gate.clone();
@@ -144,11 +78,11 @@ fn a_stalled_stream_or_a_silent_call_is_abandoned_at_the_read_timeout_marking_th
     assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
     assert_eq!(result.unwrap_err().to_string(), "HTTP request timed out.");
     assert_eq!(contents, ["a"]);
-    assert_one_stall(&runtime, mark, "stalled.test");
+    assert_one_stall(mark, "stalled.test");
     let mark = logs::mark();
     let error = runtime.http_get(&url("silent.test"), &[], "Failed.", &Stop::cancellable()).unwrap_err();
     assert!(matches!(error, Error::Stalled), "{error:?}");
-    assert_one_stall(&runtime, mark, "silent.test");
+    assert_one_stall(mark, "silent.test");
     gate.open();
 }
 
@@ -250,25 +184,16 @@ fn a_cancelled_send_or_call_returns_without_waiting_for_its_answer() {
 }
 
 #[test]
-fn stop_ends_every_gate_without_re_creating_the_endpoint() {
+fn a_send_or_call_cancelled_before_it_starts_sends_nothing() {
     let routes = Routes::default();
-    let gate = Gate::default();
-    routes.hold_probes("held.test", &gate);
-    let runtime = on("stop-waiting-gate", &routes);
-    let url = url("held.test");
+    let _requests = routes.route("stub.test", |_, _| (200, String::new()));
+    let runtime = on("cancelled-before", &routes);
+    let request = request("stub.test", 300);
+    request.cancel();
+    assert!(runtime.send_request(&request).unwrap().is_none());
     let stop = Stop::cancellable();
-    let forever = Duration::from_secs(u64::from(u32::MAX));
-    let result = thread::scope(|scope| {
-        scope.spawn(|| {
-            staging::wait_for(|| !runtime.transport_status().endpoints.is_empty(), "the gate waits on its probe");
-            runtime.stop();
-        });
-        runtime.claim_endpoint(&url, forever, &stop)
-    });
-    assert!(matches!(result, Err(Error::EndpointUnavailable { .. })));
-    assert!(runtime.transport_status().endpoints.is_empty());
-    let result = runtime.http_get(&url, &[], "Failed.", &Stop::never());
-    assert!(matches!(result, Err(Error::EndpointUnavailable { .. })), "a call after the stop");
-    assert!(runtime.transport_status().endpoints.is_empty());
-    gate.open();
+    stop.cancel();
+    let result = runtime.http_get(&url("stub.test"), &[], "Failed.", &stop);
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert_eq!(routes.requests(), 0);
 }

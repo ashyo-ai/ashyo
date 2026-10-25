@@ -1,18 +1,17 @@
 use std::cell::RefCell;
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use ashyo::transport::{self, Arrival, Error, Listener, Network, Request, Response, Stop};
 use log::warn;
-use ureq::http;
-use ureq::unversioned::resolver::DefaultResolver;
+use ureq::config::Config;
+use ureq::http::{self, Uri};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{
     Buffers, ConnectProxyConnector, ConnectionDetails, Connector, NextTimeout, RustlsConnector, TcpConnector, Transport,
 };
 use ureq::{Agent, Body, BodyReader, RequestBuilder, Timeout};
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 const WAIT_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -118,37 +117,60 @@ impl<T: Transport> Transport for BoundedReads<T> {
     }
 }
 
+#[derive(Debug, Default)]
+struct Resolving(DefaultResolver);
+
+impl Resolver for Resolving {
+    fn resolve(&self, uri: &Uri, config: &Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        self.0.resolve(uri, config, timeout).map_err(|error| unresolved(error, uri.host().unwrap_or_default()))
+    }
+}
+
+fn unresolved(error: ureq::Error, host: &str) -> ureq::Error {
+    match error {
+        ureq::Error::Io(_) | ureq::Error::HostNotFound => {
+            ureq::Error::Io(io::Error::new(io::ErrorKind::NotFound, format!("cannot resolve host {host}")))
+        }
+        error => error,
+    }
+}
+
 fn agent() -> Agent {
-    let config =
-        Agent::config_builder().http_status_as_error(false).timeout_connect(Some(CONNECT_TIMEOUT)).proxy(None).build();
+    let config = Agent::config_builder().http_status_as_error(false).proxy(None).build();
     let connector =
         ().chain(ConnectProxyConnector::default())
             .chain(TcpConnector::default())
             .chain(ReadBound)
             .chain(RustlsConnector::default());
-    Agent::with_parts(config, connector, DefaultResolver::default())
+    Agent::with_parts(config, connector, Resolving::default())
 }
 
 fn configure<B>(builder: RequestBuilder<B>, request: &Request, body_timeout: Option<Duration>) -> RequestBuilder<B> {
     let builder = (request.headers.iter()).fold(builder, |builder, (name, value)| builder.header(name, value));
-    let config = builder.config().timeout_recv_response(Some(request.read_timeout));
+    let config = (builder.config().timeout_connect(Some(request.connect_timeout)))
+        .timeout_recv_response(Some(request.read_timeout));
     match body_timeout {
         Some(timeout) => config.timeout_recv_body(Some(timeout)).build(),
         None => config.build(),
     }
 }
 
-fn classify(error: ureq::Error) -> Error {
+fn classify(error: ureq::Error, request: &Request) -> Error {
+    let refused = |message: &str| Error::EndpointRefused { message: Some(message.to_owned()) };
     match error {
-        ureq::Error::Timeout(Timeout::Connect) => Error::Transport(error.to_string()),
+        ureq::Error::Timeout(Timeout::Connect) => Error::EndpointUnavailable {
+            label: transport::endpoint(&request.url).unwrap_or_else(|_| request.url.clone()),
+            seconds: request.connect_timeout.as_secs(),
+        },
         ureq::Error::Timeout(_) => Error::Stalled,
-        ureq::Error::Io(ref inner) if inner.kind() == io::ErrorKind::TimedOut => Error::Stalled,
-        ureq::Error::Io(ref inner) if inner.kind() == io::ErrorKind::ConnectionRefused => {
-            Error::EndpointRefused { message: None }
-        }
-        ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => {
-            Error::Transport(error.to_string())
-        }
+        ureq::Error::Io(ref inner) => match inner.kind() {
+            io::ErrorKind::TimedOut => Error::Stalled,
+            io::ErrorKind::ConnectionRefused => Error::EndpointRefused { message: None },
+            io::ErrorKind::NotFound => refused(&inner.to_string()),
+            io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable => refused("host unreachable"),
+            _ => Error::Transport(error.to_string()),
+        },
+        ureq::Error::ConnectionFailed => Error::Transport(error.to_string()),
         error => Error::Http(Box::new(error)),
     }
 }
@@ -246,7 +268,7 @@ impl Sockets {
             "GET" => configure(self.0.get(&request.url), request, body_timeout).call(),
             _ => configure(self.0.post(&request.url), request, body_timeout).send(request.prompt.as_str()),
         };
-        sent.map_err(classify)
+        sent.map_err(|error| classify(error, request))
     }
 }
 
@@ -259,7 +281,8 @@ impl Network for Sockets {
             .map(|(name, value)| (name.to_string(), String::from_utf8_lossy(value.as_bytes()).into_owned()))
             .collect();
         let body = response.into_body().into_with_config().limit(request.limit).read_to_string();
-        let body = if status >= 400 { body.unwrap_or_default() } else { body.map_err(classify)? };
+        let body =
+            if status >= 400 { body.unwrap_or_default() } else { body.map_err(|error| classify(error, request))? };
         Ok(Response { status, headers, body })
     }
 
@@ -273,18 +296,6 @@ impl Network for Sockets {
             return Err(Error::RequestFailed { message: String::new(), status, body });
         }
         Ok(Box::new(StreamBody { reader: body.into_reader(), stop: stop.clone() }))
-    }
-
-    fn probe(&self, address: &str, timeout: Duration) -> io::Result<()> {
-        let addresses: Vec<SocketAddr> = address.to_socket_addrs().map(Iterator::collect).unwrap_or_default();
-        let mut probed = Err(io::Error::from(io::ErrorKind::NotFound));
-        for address in addresses {
-            probed = TcpStream::connect_timeout(&address, timeout).map(drop);
-            if probed.is_ok() {
-                break;
-            }
-        }
-        probed
     }
 
     fn listen(&self, ports: &[u16]) -> io::Result<Box<dyn Listener>> {
@@ -311,18 +322,38 @@ impl Network for Sockets {
 
 #[cfg(test)]
 mod tests {
+    use ashyo::config::Backend;
+
     use super::*;
 
-    #[test]
-    fn a_connect_timeout_is_a_failure_and_a_receive_timeout_a_stall() {
-        let connect = classify(ureq::Error::Timeout(Timeout::Connect));
-        assert!(matches!(connect, Error::Transport(ref message) if message == "timeout: connect"));
-        assert!(matches!(classify(ureq::Error::Timeout(Timeout::RecvResponse)), Error::Stalled));
+    fn request() -> Request {
+        Request::new(&Backend::default(), "Stub", "http://127.0.0.1:5001/x", Vec::new(), String::new(), |_| {
+            String::new()
+        })
+    }
+
+    fn classified(error: ureq::Error) -> String {
+        classify(error, &request()).to_string()
     }
 
     #[test]
-    fn a_refused_connect_reads_as_the_refused_endpoint() {
-        let refused = classify(ureq::Error::Io(io::ErrorKind::ConnectionRefused.into()));
+    fn a_connect_timeout_names_the_endpoint_and_its_limit_and_a_receive_timeout_is_a_stall() {
+        let connect = classified(ureq::Error::Timeout(Timeout::Connect));
+        assert_eq!(connect, "127.0.0.1:5001 did not accept a connection within 30 seconds.");
+        assert!(matches!(classify(ureq::Error::Timeout(Timeout::RecvResponse), &request()), Error::Stalled));
+    }
+
+    #[test]
+    fn a_connect_that_fails_at_once_reads_as_its_cause() {
+        let io = |kind: io::ErrorKind| ureq::Error::Io(kind.into());
+        let refused = classify(io(io::ErrorKind::ConnectionRefused), &request());
         assert!(matches!(refused, Error::EndpointRefused { message: None }), "{refused:?}");
+        for kind in [io::ErrorKind::HostUnreachable, io::ErrorKind::NetworkUnreachable] {
+            assert_eq!(classified(io(kind)), "Host unreachable.");
+        }
+        for failure in [io(io::ErrorKind::Other), ureq::Error::HostNotFound] {
+            assert_eq!(classified(unresolved(failure, "example.test")), "Cannot resolve host example.test.");
+        }
+        assert!(matches!(unresolved(ureq::Error::Timeout(Timeout::Resolve), "example.test"), ureq::Error::Timeout(_)));
     }
 }

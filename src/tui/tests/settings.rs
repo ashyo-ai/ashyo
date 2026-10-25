@@ -515,12 +515,11 @@ fn the_sampler_preset_row_runs_its_actions_and_the_connection_row_runs_its_test(
     assert_eq!((app.flashed(), &app.notice), (Some("saved preset"), &None));
     assert_eq!(value_of(&mut app, "Temperature", 0), ("1.0".to_owned(), false), "saved into the preset");
     open_category(&mut app, Category::Connection);
-    let live = |app: &mut App| {
-        let (value, color) = (value_of(app, "Connection", 0).0, color_of(app, "Connection"));
-        let refused = value == "Disconnected — connection refused" || value == "Disconnected — not yet checked";
-        (refused && color == Some(P.error)) || (value == "Connecting" && color == Some(P.warning))
-    };
-    assert!(live(&mut app), "the closed endpoint's live status before a test");
+    let rows = &board(&mut app).rows;
+    assert_eq!(rows.last().unwrap().label, "Connection", "the category ends at the Test row");
+    let reading = |app: &mut App| (value_of(app, "Connection", 0).0, color_of(app, "Connection"));
+    let resting = ("Not tested".to_owned(), Some(P.muted));
+    assert_eq!(reading(&mut app), resting, "the resting reading before a test");
     select_row(&mut app, "Connection", 0);
     assert!(acts(&mut app).is_empty());
     press(&mut app, &[KeyCode::Tab]);
@@ -540,7 +539,7 @@ fn the_sampler_preset_row_runs_its_actions_and_the_connection_row_runs_its_test(
         "in the success role"
     );
     app.perform(Action::Set(Target::Connection("model"), json!("test/other")));
-    assert!(live(&mut app), "live again on a change");
+    assert_eq!(reading(&mut app), resting, "back at rest on a change");
     open_row(&mut app, "Connection");
     let stale = settings(&mut app).testing.expect("a test in flight");
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connecting");
@@ -582,7 +581,7 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
     assert!(settings(&mut app).testing.is_some(), "a re-read before the answer keeps the test");
     settle(&mut app);
     assert_eq!(value_of(&mut app, "Connection", 0), ("Connected".to_owned(), false));
-    assert_eq!(settings(&mut app).verdict, Some(Ok(())), "the verdict, not the live status");
+    assert_eq!(settings(&mut app).verdict, Some(Ok(())));
     quiet(&mut app);
     app.tick();
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected", "and keeps it past every later re-read");
@@ -852,77 +851,6 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
     press(&mut app, &[KeyCode::Esc]);
     let buffer = draw(&mut app, 160, 40);
     assert_eq!(column_of(&row(&buffer, row_of(&buffer, "Hello.")), "Hello."), 47, "the transcript re-laid out");
-}
-
-#[test]
-fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
-    let (mut app, _events) = start();
-    let id = new_chat(&mut app);
-    open_settings(&mut app, Category::Connection);
-    assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "no endpoint");
-    connect(&mut app);
-    assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "never contacted");
-    let label = KOBOLDCPP.to_owned();
-    let _ = app.runtime.test_chat_connection(&id);
-    let ticks_to = |app: &mut App, read: &str, why: &str| {
-        wait_for(
-            || {
-                app.tick();
-                value_of(app, "Connection", 0).0 == read
-            },
-            why,
-        );
-    };
-    ticks_to(&mut app, "Disconnected — connection refused", "the refusal never arrived");
-    assert_eq!(color_of(&mut app, "Connection"), Some(P.error));
-    let rows = &board(&mut app).rows;
-    assert_eq!(rows.last().unwrap().label, "Connection", "the category ends at the Test row");
-    for (status, read, color) in
-        [(Status::Probing, "Connecting", P.warning), (Status::Connected, "Connected", P.success)]
-    {
-        settings(&mut app).transport.endpoints =
-            vec![EndpointReport { label: label.clone(), status, cause_message: None, probes: 0 }];
-        board(&mut app).rebuild();
-        assert_eq!(
-            (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
-            (read.to_owned(), Some(color))
-        );
-    }
-    open_row(&mut app, "Connection");
-    settle(&mut app);
-    assert_eq!(
-        (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
-        ("Disconnected — Connection refused.".to_owned(), Some(P.error)),
-        "the failed test's verdict"
-    );
-}
-
-#[test]
-fn the_verdict_waits_out_a_probe_and_yields_only_to_a_settled_change() {
-    let mut board = Board::settings(&prepared(config()), None).unwrap();
-    let settings: &mut Settings = (&mut *board.content as &mut dyn Any).downcast_mut().unwrap();
-    let label = KOBOLDCPP.to_owned();
-    settings.endpoint = Some(label.clone());
-    let report =
-        |label: &str, status| EndpointReport { label: label.to_owned(), status, cause_message: None, probes: 0 };
-    let observe = |settings: &mut Settings, endpoints: Vec<EndpointReport>| {
-        settings.observe(TransportStatus { endpoints });
-        settings.verdict.is_some()
-    };
-    let own = |status| vec![report(&label, status)];
-    observe(settings, own(Status::Refused));
-    settings.judge(Err("connection refused".to_owned()));
-    assert_eq!(settings.judged, Some(Status::Refused), "the status is recorded beside the verdict");
-    assert!(observe(settings, own(Status::Probing)), "a probe leaves the verdict");
-    assert!(observe(settings, own(Status::Refused)), "and so does the refusal it settles back into");
-    let elsewhere = vec![report(&label, Status::Refused), report("127.0.0.1:1", Status::Connected)];
-    assert!(observe(settings, elsewhere), "another endpoint's change leaves it");
-    assert!(!observe(settings, own(Status::Connected)), "a settled change takes it");
-    observe(settings, own(Status::Probing));
-    settings.judge(Err("no answer".to_owned()));
-    assert!(observe(settings, own(Status::Connected)), "a test judged mid-probe stands wherever the probe settles");
-    assert_eq!(settings.judged, Some(Status::Connected), "and is judged against that from then on");
-    assert!(!observe(settings, own(Status::Unverified)), "until it changes");
 }
 
 #[test]

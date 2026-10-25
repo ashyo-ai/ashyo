@@ -255,7 +255,6 @@ impl Drop for Silent {
 #[derive(Default)]
 struct Table {
     routes: Mutex<HashMap<String, Route>>,
-    holds: Mutex<HashMap<String, Gate>>,
     listeners: Mutex<HashMap<u16, Callback>>,
     ephemeral: AtomicU16,
     requests: AtomicU64,
@@ -286,10 +285,6 @@ impl Routes {
 
     pub fn unroute(&self, host: &str) {
         locked(&self.0.routes).remove(host);
-    }
-
-    pub fn hold_probes(&self, host: &str, gate: &Gate) {
-        locked(&self.0.holds).insert(host.to_owned(), gate.clone());
     }
 
     pub fn listening(&self, port: u16) -> Option<Callback> {
@@ -339,20 +334,6 @@ impl transport::Network for Routes {
             return Err(Error::RequestFailed { message: String::new(), status, body });
         }
         Ok(Box::new(tap))
-    }
-
-    fn probe(&self, address: &str, _: Duration) -> io::Result<()> {
-        let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
-        let held = [address, host].into_iter().find_map(|key| locked(&self.0.holds).get(key).cloned());
-        if let Some(gate) = held {
-            gate.wait();
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        if [address, host].into_iter().any(|key| self.found(key).is_some()) {
-            Ok(())
-        } else {
-            Err(io::ErrorKind::ConnectionRefused.into())
-        }
     }
 
     fn listen(&self, ports: &[u16]) -> io::Result<Box<dyn Listener>> {
