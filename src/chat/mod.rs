@@ -72,9 +72,7 @@ pub struct Meta {
     pub turn_count: u64,
     pub last_message_excerpt: String,
     pub persona: String,
-    pub personas: Vec<String>,
     pub character: String,
-    pub characters: Vec<String>,
 }
 
 pub type Overrides = Map<String, Value>;

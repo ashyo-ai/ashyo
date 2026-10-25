@@ -15,7 +15,7 @@ pub(super) const NONE: usize = usize::MAX;
 
 static HASHER: LazyLock<DefaultHashBuilder> = LazyLock::new(DefaultHashBuilder::default);
 
-pub(super) fn id_hash(id: Uuid) -> u64 {
+fn id_hash(id: Uuid) -> u64 {
     HASHER.hash_one(id)
 }
 

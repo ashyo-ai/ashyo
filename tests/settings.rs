@@ -1046,8 +1046,6 @@ fn a_character_selection_saves_its_greetings_to_the_transcript() {
     assert_eq!(bundle.turns.len(), 1, "the greetings' turn");
     assert_eq!(bundle.turns, *live_chat(&runtime, &id).turns);
     assert_eq!(contents(&bundle.turns[0]), ["Hi, User.", "Back?"]);
-    assert_eq!(bundle.meta.characters, ["Nyx"]);
-    assert!(bundle.meta.personas.is_empty());
 }
 
 #[test]

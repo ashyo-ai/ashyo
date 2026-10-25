@@ -38,9 +38,7 @@ CREATE TABLE chat (
     turn_count INTEGER NOT NULL,
     excerpt TEXT NOT NULL,
     persona TEXT NOT NULL,
-    personas TEXT NOT NULL,
     character TEXT NOT NULL,
-    characters TEXT NOT NULL,
     state TEXT NOT NULL,
     text_size INTEGER NOT NULL,
     draft TEXT
@@ -99,15 +97,15 @@ CREATE TABLE item (seq INTEGER PRIMARY KEY, key BLOB NOT NULL, entry TEXT NOT NU
 CREATE INDEX item_key ON item (key);
 ";
 
-const CHAT_COLUMNS: &str = "id, name, time_created, time_modified, time_saved, duration, turn_count, excerpt, \
-                            persona, personas, character, characters, state";
+const CHAT_COLUMNS: &str =
+    "id, name, time_created, time_modified, time_saved, duration, turn_count, excerpt, persona, character, state";
 
 const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant, time_created, time_modified, \
                                content, content_tokens, content_hash, moved, provider, model, reasoning, \
                                completion_tokens, reasoning_tokens, reasoning_hash, content_duration, \
                                reasoning_duration, reply_received_time, finish_reason, greeting";
 
-pub(crate) const VERSION: i64 = 6;
+pub(crate) const VERSION: i64 = 7;
 
 const LEVEL: i32 = 3;
 pub(crate) const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
@@ -425,7 +423,6 @@ impl Texts {
 
 fn chat_values(meta: &Meta, state: &State) -> Done<Vec<Column>> {
     let optional = |time: Option<Timestamp>| time.map_or(Column::Null, |time| Column::Integer(time.as_microsecond()));
-    let names = |names: &[String]| Column::Text(serde_json::to_string(names).expect("names encode as JSON"));
     Ok(vec![
         Column::Blob(uuid(&meta.id)?.to_vec()),
         meta.name.clone().map_or(Column::Null, Column::Text),
@@ -436,9 +433,7 @@ fn chat_values(meta: &Meta, state: &State) -> Done<Vec<Column>> {
         Column::Integer(int(meta.turn_count)?),
         Column::Text(meta.last_message_excerpt.clone()),
         Column::Text(meta.persona.clone()),
-        names(&meta.personas),
         Column::Text(meta.character.clone()),
-        names(&meta.characters),
         Column::Text(state_to_string(state)),
     ])
 }
@@ -450,7 +445,7 @@ fn draft_column(draft: &str) -> Option<&str> {
 fn insert_chat(connection: &Connection, meta: &Meta, state: &State, draft: &str) -> Done<()> {
     let sql = format!(
         "INSERT INTO chat ({CHAT_COLUMNS}, text_size, draft) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0, ?14)"
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12)"
     );
     let mut values = chat_values(meta, state)?;
     values.push(draft_column(draft).map_or(Column::Null, |draft| Column::Text(draft.to_owned())));
@@ -472,7 +467,6 @@ fn update_chat(connection: &Connection, meta: &Meta, state: &State) -> Done<()> 
 }
 
 fn read_chat(connection: &Connection) -> Done<(Meta, State)> {
-    let names = |text: String| serde_json::from_str::<Vec<String>>(&text).map_err(|_| corrupt("a name list"));
     let read = |row: &Row| {
         let meta = Meta {
             id: required_id(row, 0, "an id")?.to_string(),
@@ -484,11 +478,9 @@ fn read_chat(connection: &Connection) -> Done<(Meta, State)> {
             turn_count: count(row.get(6)?)?,
             last_message_excerpt: row.get(7)?,
             persona: row.get(8)?,
-            personas: names(row.get(9)?)?,
-            character: row.get(10)?,
-            characters: names(row.get(11)?)?,
+            character: row.get(9)?,
         };
-        Ok((meta, parse_state(&row.get::<_, String>(12)?)?))
+        Ok((meta, parse_state(&row.get::<_, String>(10)?)?))
     };
     query_one(connection, &format!("SELECT {CHAT_COLUMNS} FROM chat"), [], read)?.ok_or_else(|| corrupt("the chat"))
 }
@@ -654,31 +646,11 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
             orphaning |= tx.execute(&format!("DELETE FROM message WHERE turn = ?1 AND {bare}"), [id.as_bytes()])? > 0;
             tx.execute(&format!("DELETE FROM turn WHERE id = ?1 AND {bare}"), [id.as_bytes()])?;
         }
-        let named = (!unsaved.bare().is_empty()).then(|| participants(tx)).transpose()?;
-        let named = named.map(|[personas, characters]| Meta { personas, characters, ..commit.meta.clone() });
-        update_chat(tx, named.as_ref().unwrap_or(&commit.meta), &commit.state)?;
+        update_chat(tx, &commit.meta, &commit.state)?;
         tx.execute("UPDATE chat SET draft = ?1", [draft_column(&commit.draft)])?;
     }
     texts.finish(tx)?;
     Ok(orphaning || texts.orphaning)
-}
-
-fn participants(connection: &Connection) -> Done<[Vec<String>; 2]> {
-    let sql = "SELECT m.role, m.participant FROM turn t JOIN message m ON m.turn = t.id ORDER BY t.seq, m.position";
-    let mut names: [Vec<String>; 2] = Default::default();
-    each_row(connection, sql, [], |row| {
-        let names = match role(row.get(0)?)? {
-            Role::User => &mut names[0],
-            Role::Assistant => &mut names[1],
-            Role::System => return Ok(()),
-        };
-        let name: String = row.get(1)?;
-        if !names.contains(&name) {
-            names.push(name);
-        }
-        Ok(())
-    })?;
-    Ok(names)
 }
 
 fn free_pages(connection: &Connection) -> Done<()> {

@@ -560,9 +560,7 @@ fn a_chat_s_metadata_is_derived_from_its_turns_and_selections() {
             turn_count: 3,
             last_message_excerpt: "m8 says hi".to_owned(),
             persona: "Ada".to_owned(),
-            personas: vec!["Ada".to_owned(), "User".to_owned()],
             character: "Assistant".to_owned(),
-            characters: vec!["Aria".to_owned(), "Assistant".to_owned(), "Narrator".to_owned(),],
         }
     );
 }
@@ -588,7 +586,6 @@ fn a_bundle_reads_into_a_chat_ignoring_derived_metadata_and_selecting_defaults_f
     assert_ne!(Chat::from_bundle(bundle.clone()).revision(), chat.revision(), "equal content, its own revision");
     let mut stale = bundle.clone();
     stale.meta.duration = 99;
-    stale.meta.personas.clear();
     stale.meta.last_message_excerpt = "stale".to_owned();
     assert_eq!(contents(&Chat::from_bundle(stale)), stored);
     let mut unselected = bundle;

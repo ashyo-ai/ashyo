@@ -54,9 +54,7 @@ fn meta() -> Meta {
         turn_count: 1,
         last_message_excerpt: "Hi.".to_owned(),
         persona: "User".to_owned(),
-        personas: vec!["User".to_owned()],
         character: "Assistant".to_owned(),
-        characters: vec!["Assistant".to_owned()],
     }
 }
 
@@ -164,14 +162,7 @@ fn null_bundle() -> Bundle {
         state.clear_overrides(slot.kind);
     }
     Bundle {
-        meta: Meta {
-            name: None,
-            time_modified: None,
-            time_saved: None,
-            personas: Vec::new(),
-            characters: Vec::new(),
-            ..meta()
-        },
+        meta: Meta { name: None, time_modified: None, time_saved: None, ..meta() },
         state,
         turns: shared(vec![
             Turn { time_modified: None, ..turn(false, None, Vec::new()) },

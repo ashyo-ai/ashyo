@@ -929,9 +929,7 @@ impl Runtime {
             config.save(&self.paths.config_file)?;
             shared.config = config;
         }
-        let open = shared.open_chat(chat_id).expect("the chat is open");
-        chat.tally = std::mem::take(&mut open.tally);
-        *open = chat;
+        *shared.open_chat(chat_id).expect("the chat is open") = chat;
         shared.revise();
         Ok(result)
     }

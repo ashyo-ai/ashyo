@@ -1,15 +1,13 @@
-use std::cell::{Ref, RefCell};
 use std::mem;
 use std::sync::Arc;
 
-use hashbrown::HashSet;
 use uuid::Uuid;
 
 use super::database::{Batch, Read, Reader};
 use super::domain::{Revision, collapse_extra_whitespace};
-use super::place::{Links, id_hash};
+use super::place::Links;
 use super::settings::SLOTS;
-use super::{Bundle, Chat, Message, Meta, Result, Role, State, Store, Turn, Unsaved};
+use super::{Bundle, Chat, Message, Meta, Result, State, Store, Turn, Unsaved};
 use crate::config::{Config, Kind};
 
 impl State {
@@ -52,8 +50,6 @@ pub struct Unloaded {
     nodes: usize,
     seconds: f64,
     stored: u64,
-    personas: Vec<String>,
-    characters: Vec<String>,
     pending: Vec<Uuid>,
 }
 
@@ -63,143 +59,9 @@ impl Unloaded {
     }
 }
 
-fn joined(stored: &[String], loaded: &[String]) -> Vec<String> {
-    let mut names = stored.to_vec();
-    names.extend(loaded.iter().filter(|name| !stored.contains(name)).cloned());
-    names
-}
-
-#[derive(Debug, Default)]
-pub struct Tally(RefCell<Option<Tallied>>);
-
-#[derive(Debug)]
-struct Tallied {
-    ids: HashSet<u64>,
-    personas: Named,
-    characters: Named,
-}
-
-#[derive(Debug)]
-struct Named {
-    role: Role,
-    names: Vec<String>,
-    firsts: Vec<Uuid>,
-}
-
-impl Tally {
-    pub(super) fn of(turns: &[Arc<Turn>]) -> Tally {
-        Tally(RefCell::new(Some(Tallied::new(turns))))
-    }
-}
-
-impl Clone for Tally {
-    fn clone(&self) -> Tally {
-        Tally::default()
-    }
-}
-
-type First = (usize, String, Uuid);
-
-fn firsts<'a>(turns: impl IntoIterator<Item = (usize, &'a Turn)>, role: Role) -> Vec<First> {
-    let mut firsts: Vec<First> = Vec::new();
-    for (at, turn) in turns {
-        for message in &turn.alternates {
-            let name = &*message.participant;
-            if message.role == role && !firsts.iter().any(|(_, known, _)| known == name) {
-                firsts.push((at, name.to_owned(), turn.id));
-            }
-        }
-    }
-    firsts
-}
-
-impl Named {
-    fn new(turns: &[Arc<Turn>], role: Role) -> Named {
-        let mut named = Named { role, names: Vec::new(), firsts: Vec::new() };
-        named.extend(turns);
-        named
-    }
-
-    fn extend(&mut self, turns: &[Arc<Turn>]) {
-        self.add(firsts(turns.iter().map(|turn| &**turn).enumerate(), self.role));
-    }
-
-    fn add(&mut self, firsts: Vec<First>) {
-        for (_, name, id) in firsts {
-            if !self.names.contains(&name) {
-                self.names.push(name);
-                self.firsts.push(id);
-            }
-        }
-    }
-
-    fn placed(role: Role, mut firsts: Vec<First>) -> Named {
-        firsts.sort_by_key(|&(at, ..)| at);
-        let mut named = Named::new(&[], role);
-        named.add(firsts);
-        named
-    }
-
-    fn holds(&self, chat: &Chat, id: Uuid) -> bool {
-        let Ok(at) = chat.turn_index(id) else {
-            return false;
-        };
-        let mut said = chat.turns[at].alternates.iter().filter(|message| message.role == self.role);
-        said.all(|message| {
-            let known = self.names.iter().position(|name| name == &*message.participant);
-            known.and_then(|known| chat.turn_index(self.firsts[known]).ok()).is_some_and(|first| first < at)
-        })
-    }
-
-    fn update(&mut self, chat: &Chat) {
-        let unsaved = &chat.unsaved;
-        let first = |id: &Uuid| self.firsts.contains(id);
-        let kept =
-            !unsaved.removed().iter().any(first) && unsaved.touched().all(|id| !first(&id) && self.holds(chat, id));
-        if !kept {
-            *self = Named::new(&chat.turns, self.role);
-        }
-    }
-}
-
-impl Tallied {
-    fn new(turns: &[Arc<Turn>]) -> Tallied {
-        let mut tallied = Tallied {
-            ids: HashSet::new(),
-            personas: Named::new(&[], Role::User),
-            characters: Named::new(&[], Role::Assistant),
-        };
-        tallied.extend(turns);
-        tallied
-    }
-
-    fn extend(&mut self, turns: &[Arc<Turn>]) {
-        self.ids.extend(turns.iter().map(|turn| id_hash(turn.id)));
-        self.personas.extend(turns);
-        self.characters.extend(turns);
-    }
-
-    fn update(&mut self, chat: &Chat) {
-        for &id in chat.unsaved.removed() {
-            self.ids.remove(&id_hash(id));
-        }
-        for id in chat.unsaved.touched() {
-            if chat.find_turn(id).is_ok() {
-                self.ids.insert(id_hash(id));
-            }
-        }
-        self.personas.update(chat);
-        self.characters.update(chat);
-    }
-}
-
-const ROLES: [Role; 2] = [Role::User, Role::Assistant];
-
 pub(crate) struct Finished {
     read: Read,
     links: Links,
-    ids: HashSet<u64>,
-    firsts: [Vec<First>; 2],
 }
 
 impl Finished {
@@ -207,15 +69,11 @@ impl Finished {
         let read = reader.finish()?;
         let shapes = read.links();
         let mut links = Links::indexed(&shapes);
-        let ids = shapes.iter().map(|(id, ..)| id_hash(*id)).collect();
-        let placed: Vec<usize> =
-            (read.order.iter().enumerate()).filter(|(_, slot)| slot.is_none()).map(|(at, _)| at).collect();
-        for &at in &placed {
+        let placed = (read.order.iter().enumerate()).filter(|(_, slot)| slot.is_none()).map(|(at, _)| at);
+        for at in placed {
             links.link(&shapes, at, &shapes[at]);
         }
-        let branches: Vec<(usize, &Turn)> = placed.into_iter().zip(&read.branches).collect();
-        let firsts = ROLES.map(|role| firsts(branches.iter().copied(), role));
-        Ok(Finished { read, links, ids, firsts })
+        Ok(Finished { read, links })
     }
 }
 
@@ -241,16 +99,6 @@ impl Chat {
         }
     }
 
-    fn tallied(&self) -> Ref<'_, Tallied> {
-        let tallied = self.tally.0.take().map(|mut tallied| {
-            tallied.update(self);
-            tallied
-        });
-        let tallied = tallied.filter(|tallied| tallied.ids.len() == self.turns.len());
-        self.tally.0.replace(Some(tallied.unwrap_or_else(|| Tallied::new(&self.turns))));
-        Ref::map(self.tally.0.borrow(), |tallied| tallied.as_ref().expect("the tally was just made"))
-    }
-
     fn path_seconds(&self) -> f64 {
         self.path().into_iter().map(|turn| duration(turn)).sum()
     }
@@ -261,16 +109,8 @@ impl Chat {
     }
 
     pub fn meta(&self) -> Meta {
-        let tallied = self.tallied();
-        let seconds = self.path_seconds();
-        let (seconds, personas, characters) = match &self.unloaded {
-            None => (seconds, tallied.personas.names.clone(), tallied.characters.names.clone()),
-            Some(unloaded) => (
-                seconds + unloaded.seconds.max(0.0),
-                joined(&unloaded.personas, &tallied.personas.names),
-                joined(&unloaded.characters, &tallied.characters.names),
-            ),
-        };
+        let unread = self.unloaded.as_ref().map_or(0.0, |unloaded| unloaded.seconds.max(0.0));
+        let seconds = self.path_seconds() + unread;
         Meta {
             id: self.id.clone(),
             name: self.name.clone(),
@@ -281,9 +121,7 @@ impl Chat {
             turn_count: self.item_count() as u64,
             last_message_excerpt: self.excerpt(),
             persona: self.state.selection(Kind::Persona).unwrap_or_default().to_owned(),
-            personas,
             character: self.state.selection(Kind::Character).unwrap_or_default().to_owned(),
-            characters,
         }
     }
 
@@ -306,8 +144,6 @@ impl Chat {
             nodes: reader.read(),
             seconds: if reader.path_read() { 0.0 } else { unread },
             stored: bundle.meta.duration,
-            personas: bundle.meta.personas.clone(),
-            characters: bundle.meta.characters.clone(),
             pending: Vec::new(),
         };
         let joins = reader.take_joins().unwrap_or_default();
@@ -322,7 +158,6 @@ impl Chat {
             chat.unsaved.change_state();
         }
         chat.normalize_state(config);
-        drop(chat.tallied());
         Ok((chat, reader))
     }
 
@@ -341,9 +176,6 @@ impl Chat {
         }
         let from = self.turns.len();
         self.turns_mut().extend(batch.turns);
-        if let Some(tallied) = self.tally.0.get_mut() {
-            tallied.extend(&self.turns[from..]);
-        }
         self.place_merged(from);
     }
 
@@ -385,20 +217,6 @@ impl Chat {
         }
         turns.extend(made);
         links.index_from(&turns, count, false);
-        let on_path = (finished.read.order.iter().enumerate()).filter(|(_, slot)| slot.is_some()).map(|(at, _)| at);
-        let mut own: Vec<(usize, &Turn)> = on_path.chain(count..turns.len()).map(|at| (at, &*turns[at])).collect();
-        own.retain(|(_, turn)| !removed.contains(&turn.id));
-        let [personas, characters] = [0, 1].map(|role| {
-            let mut placed = mem::take(&mut finished.firsts[role]);
-            placed.extend(firsts(own.iter().copied(), ROLES[role]));
-            Named::placed(ROLES[role], placed)
-        });
-        let mut ids = mem::take(&mut finished.ids);
-        ids.extend(turns[count..].iter().map(|turn| id_hash(turn.id)));
-        for &id in &removed {
-            ids.remove(&id_hash(id));
-        }
-        self.tally = Tally(RefCell::new(Some(Tallied { ids, personas, characters })));
         self.turns = Arc::new(turns);
         self.land_placement(links, branch);
         for &id in &removed {

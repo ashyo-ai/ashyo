@@ -96,7 +96,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let coffee_path = paths.chats_dir.join("coffee.db");
     fs::rename(written_coffee, &coffee_path).unwrap();
     let newer = paths.chats_dir.join("newer.db");
-    rusqlite::Connection::open(&newer).unwrap().pragma_update(None, "user_version", 7).unwrap();
+    rusqlite::Connection::open(&newer).unwrap().pragma_update(None, "user_version", 8).unwrap();
     fs::write(paths.chats_dir.join("broken.db"), "not a database, though long enough to have a header").unwrap();
     let capitals = "UPDATE chat SET state = json_set(state, '$.leaf', ?1)";
     let leaf = uuid("leaf").to_string().to_uppercase();
@@ -106,7 +106,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let mark = logs::mark();
     let runtime = scratch::prepare(paths.clone());
     let skipped =
-        format!("Skipped chat newer.db: chat {} has format version 7, not the 6 this app reads", newer.display());
+        format!("Skipped chat newer.db: chat {} has format version 8, not the 7 this app reads", newer.display());
     assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     assert_eq!(logs::reports_since(mark, "Skipped chat broken.db: chat database").len(), 1);
     let damaged_file = damaged_path.file_name().unwrap().display();
@@ -133,8 +133,8 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
     runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
     runtime.close_chat(&id).unwrap();
     let path = scratch::saved(&runtime, &id);
-    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 5).unwrap();
-    let refused = format!("chat {} has format version 5, not the 6 this app reads", path.display());
+    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 6).unwrap();
+    let refused = format!("chat {} has format version 6, not the 7 this app reads", path.display());
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     assert!(matches!(&opened, Err(error) if error.to_string() == refused), "{opened:?}");
     let export = paths.data_dir().join("Tea.md");
@@ -226,8 +226,6 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
     assert_eq!(files(&paths), [paths.chats_dir.join(name)], "named for its creation in UTC and its id");
     assert!(bundle.meta.time_saved.is_some());
     assert_eq!(bundle.meta.turn_count, 1);
-    assert_eq!(bundle.meta.personas, ["User"]);
-    assert_eq!(bundle.meta.characters, ["Assistant"]);
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta, bundle.meta);
 
     let stored = (bundle.meta, bundle.state, bundle.turns, bundle.draft);

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use uuid::Uuid;
 
-use super::load::{Tally, Unloaded};
+use super::load::Unloaded;
 use super::place::{Branch, Grown, Joins, Key, Links, Placed, Placement, Remembered};
 use super::walk::{self, Join, Walker};
 use super::{
@@ -35,7 +35,6 @@ pub struct Chat {
     pub opening: u64,
     pub unsaved: Unsaved,
     pub placement: Placement,
-    pub tally: Tally,
     pub revision: Revision,
     pub unloaded: Option<Unloaded>,
     pub joins: Joins,
@@ -120,7 +119,6 @@ impl Chat {
             opening: 0,
             unsaved: Unsaved::fresh(),
             placement: Placement::default(),
-            tally: Tally::default(),
             revision: Revision::default(),
             unloaded: None,
             joins: Joins::default(),
@@ -1005,12 +1003,10 @@ impl Chat {
             })
             .collect();
         let placed = Placed::straight(&turns);
-        let tally = Tally::of(&turns);
         Ok(Chat {
             state: State { leaf: Some(spot.turn), ..self.state.clone() },
             turns: Arc::new(turns),
             placement: Placement(std::cell::RefCell::new(Some(Arc::new(placed)))),
-            tally,
             ..Chat::with_source(self.name.clone(), self.source.clone())
         })
     }
@@ -1237,7 +1233,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fork_carries_its_placement_and_tally_as_a_rebuild_makes_them() {
+    fn a_fork_carries_its_placement_as_a_rebuild_makes_it() {
         let mut chat = Chat::new(None);
         for _ in 0..6 {
             chat.register_turn(said(&chat, None));
@@ -1248,8 +1244,6 @@ mod tests {
         assert!(spot.via.is_some(), "forked from a turn read through a link");
         let fork = chat.fork(&spot).unwrap();
         check(&fork, "the fork's placement, walking nothing");
-        let meta = fork.meta();
-        assert_eq!((meta.personas, meta.characters), (fork.clone().meta().personas, fork.clone().meta().characters));
     }
 
     fn saved(chat: &mut Chat, name: &str) -> Store {
@@ -1263,22 +1257,13 @@ mod tests {
 
     #[test]
     fn a_chat_read_path_first_lands_its_turns_as_a_reopen_reads_them() {
-        let by = |name: &str, parent: Option<Uuid>| {
-            let message = Message::with_participant(
-                crate::chat::Role::User,
-                name.to_owned(),
-                "Hi.".to_owned(),
-                &Source::default(),
-            );
-            Turn { parent, ..Turn::new(message) }
-        };
         let mut chat = Chat::new(None);
         for _ in 0..6 {
             chat.register_turn(said(&chat, None));
         }
         let fork = chat.turns[2].id;
-        chat.register_reply(by("Bea", Some(fork)));
-        chat.register_turn(by("Cid", None));
+        chat.register_reply(said(&chat, Some(fork)));
+        chat.register_turn(said(&chat, None));
         let ids: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
         chat.delete_turns(&[ids[1]]).unwrap();
         chat.switch_leaf(Some(ids[7])).unwrap();
@@ -1303,10 +1288,8 @@ mod tests {
         read.finish_load(reader).unwrap();
         check(&read, "landed with its turns placed");
         assert_eq!(read.turns[..whole.turns.len()], whole.turns[..], "the file's turns in its order, then the new one");
-        let personas = read.meta().personas;
         committed(&mut read, &store);
-        let reopened = reopened(&store, &Config::default());
-        assert_eq!((&reopened.turns, reopened.meta().personas), (&read.turns, personas), "as a reopen reads it");
+        assert_eq!(reopened(&store, &Config::default()).turns, read.turns, "as a reopen reads it");
     }
 
     #[test]
@@ -1432,8 +1415,6 @@ mod tests {
             read.land_commit(&taken);
             let reopened = reopened(&store, &config);
             assert_eq!(reopened.find_turn(greeting).is_ok(), kept, "{what}: as a reopen reads it");
-            let (stored, meta) = (store.listing().unwrap(), reopened.meta());
-            assert_eq!((stored.personas, stored.characters), (meta.personas, meta.characters), "{what}: its names");
             if ending == "landed" {
                 assert_eq!(reopened.turns, read.turns, "{what}: the landed turns as a reopen reads them");
             }
