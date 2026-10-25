@@ -115,7 +115,7 @@ impl Adapter for Openrouter {
         let mut routing = Map::new();
         let providers = setting("model_providers")?;
         if listed(&providers) {
-            routing.insert("only".to_owned(), providers);
+            routing.insert("order".to_owned(), providers);
         }
         if setting("allow_fallback_providers")?.as_bool() != Some(true) {
             routing.insert("allow_fallbacks".to_owned(), Value::Bool(false));

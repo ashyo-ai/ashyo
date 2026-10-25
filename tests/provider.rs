@@ -169,8 +169,8 @@ fn routing_follows_the_api_shape() {
         Value::Object(routing.unwrap())
     };
     let providers = routing(json!({"model_providers": ["chutes", "atlas-cloud"]}));
-    assert_eq!(providers, json!({"only": ["chutes", "atlas-cloud"]}));
-    let full = json!({"allow_fallbacks": false, "only": ["chutes", "atlas-cloud"], "quantizations": ["fp8"]});
+    assert_eq!(providers, json!({"order": ["chutes", "atlas-cloud"]}));
+    let full = json!({"allow_fallbacks": false, "order": ["chutes", "atlas-cloud"], "quantizations": ["fp8"]});
     assert_eq!(routing(json!({"model_quantizations": ["fp8"], "allow_fallback_providers": false})), full);
     let cleared = routing(json!({"model_providers": [], "model_quantizations": []}));
     assert_eq!(cleared, json!({"allow_fallbacks": false}));
