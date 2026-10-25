@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use log::warn;
 use serde_json::{Map, Value, json};
 
@@ -48,13 +46,12 @@ fn token_count(connection: &Connection, text: &str) -> Result<Option<i64>> {
 
 fn count_offset(connection: &Connection, url: &str) -> Result<Option<i64>> {
     let runtime = connection.runtime;
-    let kept = runtime.provider_state(KEY, |offsets: &mut HashMap<String, i64>| offsets.get(url).copied());
-    if let Some(offset) = kept {
+    if let Some(offset) = runtime.providers(|state| state.count_offsets.get(url).copied()) {
         return Ok(Some(offset));
     }
     let probe = token_count(connection, "")?;
     if let Some(offset) = probe {
-        runtime.provider_state(KEY, |offsets: &mut HashMap<String, i64>| offsets.insert(url.to_owned(), offset));
+        runtime.providers(|state| state.count_offsets.insert(url.to_owned(), offset));
     }
     Ok(probe)
 }

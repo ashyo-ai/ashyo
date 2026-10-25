@@ -1,4 +1,3 @@
-use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::iter;
@@ -28,7 +27,7 @@ const LOADED_MODEL: &str = "Loaded model";
 #[derive(Default)]
 pub(crate) struct ProviderState {
     pub(crate) fragment_counts: HashMap<(String, Option<String>, String), i64>,
-    slots: HashMap<ProviderKey, Box<dyn Any + Send>>,
+    pub(crate) count_offsets: HashMap<String, i64>,
 }
 
 fn protocol_intent(protocol: Protocol) -> EndpointIntent {
@@ -323,17 +322,6 @@ impl ProviderCounts for Connection<'_> {
 impl Runtime {
     pub(crate) fn providers<R>(&self, f: impl FnOnce(&mut ProviderState) -> R) -> R {
         f(&mut self.lock().providers)
-    }
-
-    pub(crate) fn provider_state<T: Default + Send + 'static, R>(
-        &self,
-        key: ProviderKey,
-        f: impl FnOnce(&mut T) -> R,
-    ) -> R {
-        self.providers(|state| {
-            let slot = (state.slots).entry(key).or_insert_with(|| Box::new(T::default()));
-            f(slot.downcast_mut().expect("an adapter's slot holds the state it made it with"))
-        })
     }
 
     pub fn connection(&self, chat_id: &str) -> Result<Connection<'_>> {
