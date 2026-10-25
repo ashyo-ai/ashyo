@@ -357,10 +357,6 @@ impl Runtime {
         Connection::new(self, &chat, &config)
     }
 
-    pub(super) fn stamp_content_tokens(&self, chat_id: &str, message_id: Uuid, tokens: u32, hash: chat::Hash) -> bool {
-        self.lock().open_chat(chat_id).is_some_and(|chat| chat.stamp_message(message_id, tokens, hash))
-    }
-
     pub fn list_model_providers(&self, provider: &Provider) -> Result<Vec<ModelProvider>> {
         let unavailable = Error::ModelProvidersUnavailable(provider.key);
         let url = provider.endpoint_url(EndpointIntent::ModelProviderList).ok_or(unavailable)?;

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -407,26 +407,25 @@ impl<'a> Connection<'a> {
     }
 
     fn count_sent_message(&self, chat_id: &str, message_id: Uuid) {
-        let content = self
-            .runtime
-            .with_chat(chat_id, |chat| chat.find_message(message_id).map(|message| Arc::clone(&message.content)).ok());
-        let Ok(Some(content)) = content else {
+        let sent = self.runtime.with_chat(chat_id, |chat| {
+            let turn = chat.message_turn(message_id).ok()?.id;
+            Some((turn, Arc::clone(&chat.find_message(message_id).ok()?.content)))
+        });
+        let Ok(Some((turn_id, content))) = sent else {
             return;
         };
         let Some(count) = self.adapter().count_content_tokens(self, &content) else {
             return;
         };
-        let hash = content.hash();
-        let runtime = self.runtime;
-        if !runtime.stamp_content_tokens(chat_id, message_id, stored_count(count), hash) {
+        let stamp = HashMap::from([((turn_id, message_id), (stored_count(count), content.hash()))]);
+        let mut shared = self.runtime.lock();
+        let Some(chat) = shared.open_chat(chat_id) else {
+            return;
+        };
+        if !chat.stamp_content_tokens(&stamp) {
             return;
         }
-        let mut shared = runtime.lock();
-        let turn = shared.open_chat(chat_id).and_then(|chat| {
-            let turn = chat.message_turn(message_id).ok()?;
-            view_turn(chat, turn.id).ok()
-        });
-        if let Some(turn) = turn {
+        if let Ok(turn) = view_turn(chat, turn_id) {
             shared.publish_turn(TurnEvent::Update, chat_id, turn);
         }
     }

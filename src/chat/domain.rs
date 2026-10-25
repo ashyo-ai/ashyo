@@ -419,19 +419,7 @@ impl Chat {
         Ok(&self.turns[index].alternates[message])
     }
 
-    pub fn stamp_message(&mut self, id: Uuid, tokens: u32, hash: Hash) -> bool {
-        let Ok((turn, message)) = self.message_position(id) else {
-            return false;
-        };
-        if !self.turns[turn].alternates[message].content.matches(&hash) {
-            return false;
-        }
-        self.unsaved.change(self.turns[turn].id);
-        self.turn_mut(turn).alternates[message].stamp_content_tokens(tokens, hash);
-        true
-    }
-
-    pub fn stamp_content_tokens(&mut self, stamps: &HashMap<(Uuid, Uuid), (u32, Hash)>) {
+    pub fn stamp_content_tokens(&mut self, stamps: &HashMap<(Uuid, Uuid), (u32, Hash)>) -> bool {
         let stamped: Vec<(usize, usize, u32, Hash)> = (stamps.iter())
             .filter_map(|(&(turn, id), (tokens, hash))| {
                 let index = self.placed_index(turn)?;
@@ -441,7 +429,7 @@ impl Chat {
             })
             .collect();
         if stamped.is_empty() {
-            return;
+            return false;
         }
         for &(turn, message, tokens, hash) in &stamped {
             self.turn_mut(turn).alternates[message].stamp_content_tokens(tokens, hash);
@@ -449,6 +437,7 @@ impl Chat {
         for (turn, ..) in stamped {
             self.unsaved.change(self.turns[turn].id);
         }
+        true
     }
 
     pub fn message_turn(&self, id: Uuid) -> Result<&Turn> {
@@ -1470,10 +1459,10 @@ mod tests {
         let mut stamps = stale.clone();
         stamps.extend([(id(0, 0), (3, hi)), (id(1, 0), (4, hi))]);
         let (shared, revision) = (chat.clone(), chat.revision());
-        chat.stamp_content_tokens(&stale);
+        assert!(!chat.stamp_content_tokens(&stale));
         assert!(Arc::ptr_eq(&chat.turns, &shared.turns) && chat.revision() == revision, "nothing stamped or moved");
         assert_eq!(chat.unsaved, Unsaved::default());
-        chat.stamp_content_tokens(&stamps);
+        assert!(chat.stamp_content_tokens(&stamps));
         let counts: Vec<Vec<_>> = (chat.turns.iter())
             .map(|turn| turn.alternates.iter().map(|message| message.content_tokens).collect())
             .collect();
@@ -1481,19 +1470,5 @@ mod tests {
         assert_eq!(chat.turns[1].alternates[0].content_hash, Some(hi));
         let touched: std::collections::HashSet<Uuid> = chat.unsaved.touched().collect();
         assert_eq!(touched, [chat.turns[0].id, chat.turns[1].id].into());
-    }
-
-    #[test]
-    fn a_single_stamp_changes_its_turn_only_when_its_hash_matches() {
-        let mut chat = Chat::new(None);
-        chat.register_turn(said(&chat, None));
-        chat.unsaved = Unsaved::default();
-        let (id, revision) = (chat.turns[0].alternates[0].id, chat.revision());
-        assert!(!chat.stamp_message(id, 3, hash("Stale.")));
-        assert!(!chat.stamp_message(Uuid::new_v4(), 3, hash("Hi.")));
-        assert!(chat.unsaved == Unsaved::default() && chat.revision() == revision, "nothing stamped, nothing moved");
-        assert!(chat.stamp_message(id, 3, hash("Hi.")));
-        assert_eq!(chat.turns[0].alternates[0].content_tokens, Some(3));
-        assert_eq!(chat.unsaved.touched().collect::<Vec<_>>(), [chat.turns[0].id]);
     }
 }

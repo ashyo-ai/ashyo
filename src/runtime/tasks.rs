@@ -140,7 +140,8 @@ mod tests {
         runtime.swipe_turn(&chat_id, uuid("b"), Direction::Left).unwrap();
         check("a swipe");
         let modified = runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap();
-        assert!(runtime.stamp_content_tokens(&chat_id, uuid("a1"), 3, crate::chat::hash("Edited.")));
+        let stamp = std::collections::HashMap::from([((uuid("a"), uuid("a1")), (3, crate::chat::hash("Edited.")))]);
+        assert!(runtime.with_chat(&chat_id, |chat| chat.stamp_content_tokens(&stamp)).unwrap());
         assert_eq!(runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap(), modified, "stamp modifies nothing");
         check("a token stamp");
         runtime.with_chat(&chat_id, |chat| chat.set_draft("Half a thought.")).unwrap();

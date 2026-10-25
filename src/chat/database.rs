@@ -1532,9 +1532,10 @@ mod tests {
         saved(&mut chat, "a new chat with a recorded reply", (false, NOTHING));
         let more = say(&mut chat, "More.");
         saved(&mut chat, "an appended turn", (false, NOTHING));
-        assert!(chat.stamp_message(hello, 2, hash("Hello.")));
-        saved(&mut chat, "a token stamp", (false, NOTHING));
         let turn = |chat: &Chat, message: Uuid| chat.message_turn(message).unwrap().id;
+        let stamp = HashMap::from([((turn(&chat, hello), hello), (2, hash("Hello.")))]);
+        assert!(chat.stamp_content_tokens(&stamp));
+        saved(&mut chat, "a token stamp", (false, NOTHING));
         let (answered, added) = (turn(&chat, answer), turn(&chat, more));
         let think = |chat: &mut Chat, text: &str| {
             let thought = |message: &mut Message, _| message.reply_mut().reasoning = Arc::new(text.into());
