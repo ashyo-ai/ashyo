@@ -219,14 +219,13 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
 #[test]
 fn a_card_reports_what_its_book_dropped_after_the_character() {
     let body = json!({"name": "Nyx", "character_book": {"entries": [
-        {"extensions": {"vectorized": true, "match_character_depth_prompt": true, "triggers": ["impersonate"]}},
-        {"extensions": {"match_creator_notes": true, "triggers": ["impersonate", "continue"]}}
+        {"extensions": {"vectorized": true, "match_character_depth_prompt": true, "triggers": ["continue"]}},
+        {"extensions": {"match_creator_notes": true}}
     ]}});
     let imported = Config::default().import_character_card(body.to_string().as_bytes()).unwrap();
     let notice = "Imported character Nyx. Dropped vectorized matching on 1 entry, Character's Note matching on 1 \
-                  entry, creator's notes matching on 1 entry, impersonate triggers on 2 entries and continue \
-                  triggers on 1 entry. Disabled 1 entry that fired only on impersonate and 1 entry that fired only \
-                  on impersonate and continue.";
+                  entry, creator's notes matching on 1 entry and continue triggers on 1 entry. Disabled 1 entry that \
+                  fired only on continue.";
     assert_eq!(imported.notice.as_deref(), Some(notice));
 }
 
