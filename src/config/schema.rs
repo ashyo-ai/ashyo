@@ -801,7 +801,6 @@ fields! {
             match_persona_description: bool => Boolean,
             character_filter: CharacterFilter => Characters "Characters",
             triggers: Vec<GenerationType> => Checkboxes "Generation types",
-            automation_id: String => Text "Automation ID",
             content: String => TextArea,
         }
     }

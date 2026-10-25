@@ -183,7 +183,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
     "entries": [
         {"keys": ["pass", "ridge"], "content": "Snow closes the pass.\r\nAlways.", "extensions": {"ignore_budget": true, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": true, "probability": 30, "useProbability": true, "group": "Passes, Snow", "group_override": true, "group_weight": 300, "use_group_scoring": false, "sticky": 2, "cooldown": 3, "delay": 4,
                         "selectiveLogic": 3, "position": 4, "display_index": 1, "depth": 7, "role": 2, "scan_depth": 5,
-                        "case_sensitive": false, "match_whole_words": true, "automation_id": "pass-snow",
+                        "case_sensitive": false, "match_whole_words": true,
                         "triggers": ["normal", "regenerate"], "outlet_name": "weather",
                         "match_character_description": true, "match_character_personality": true,
                         "match_scenario": true, "match_persona_description": true},
@@ -205,7 +205,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
         "cooldown": 3, "delay": 4, "ignore_budget": true, "position": "at_depth", "depth": 7, "role": "assistant",
         "outlet_name": "weather", "scan_depth": 5, "case_sensitive": false, "match_whole_words": true,
         "match_character_description": true, "match_character_personality": true, "match_scenario": true,
-        "match_persona_description": true, "triggers": ["send", "swipe"], "automation_id": "pass-snow",
+        "match_persona_description": true, "triggers": ["send", "swipe"],
         "content": "Snow closes the pass.\nAlways."
     });
     let gate = LoreEntry { uid: 3, case_sensitive: Some(true), ..entry(&["gate"], 100, LorePosition::AfterChar, "") };

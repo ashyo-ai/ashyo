@@ -46,7 +46,7 @@ fn a_world_info_file_imports_as_a_lore_book_named_after_its_file() {
         "outlet_name": "sea", "scan_depth": 3, "case_sensitive": true, "match_whole_words": false,
         "match_character_description": true, "match_character_personality": true, "match_scenario": true,
         "match_persona_description": true, "character_filter": {"names": ["Mara"], "exclude": true},
-        "triggers": ["send", "swipe"], "automation_id": "fog", "content": "Fog rolls in.\nAlways."
+        "triggers": ["send", "swipe"], "content": "Fog rolls in.\nAlways."
     });
     let entries: Vec<Value> = config.lore_book("Eldoria").unwrap().entries.iter().map(changed).collect();
     assert_eq!(entries, [harbor], "its order is its priority too");

@@ -10,8 +10,9 @@ use crate::text::{series, trim_whitespace};
 
 const FILE_KEYS: [&str; 2] = ["entries", "originalData"];
 
-const EXTRA_ENTRY_KEYS: [&str; 10] = [
+const EXTRA_ENTRY_KEYS: [&str; 11] = [
     "addMemo",
+    "automationId",
     "position",
     "disable",
     "caseSensitive",
@@ -38,7 +39,7 @@ const CARD_FIELDS: [(&str, &str); 8] = [
     ("uid", "id"),
 ];
 
-const CARD_EXTENSIONS: [(&str, &str); 28] = [
+const CARD_EXTENSIONS: [(&str, &str); 27] = [
     ("selectiveLogic", "selectiveLogic"),
     ("depth", "depth"),
     ("role", "role"),
@@ -50,7 +51,6 @@ const CARD_EXTENSIONS: [(&str, &str); 28] = [
     ("scanDepth", "scan_depth"),
     ("matchWholeWords", "match_whole_words"),
     ("useGroupScoring", "use_group_scoring"),
-    ("automationId", "automation_id"),
     ("sticky", "sticky"),
     ("cooldown", "cooldown"),
     ("delay", "delay"),
@@ -251,7 +251,6 @@ fn lore_entry(entry: &Map<String, Value>, priority: Option<i64>, dropped: &mut D
         "match_persona_description": flag(entry, "matchPersonaDescription", false),
         "character_filter": {"names": names, "exclude": exclude},
         "triggers": triggers,
-        "automation_id": field(entry, "automationId"),
         "content": field(entry, "content"),
     })
 }
