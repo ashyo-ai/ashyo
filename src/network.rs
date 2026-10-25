@@ -9,7 +9,7 @@ use ureq::config::Config;
 use ureq::http::{self, Uri};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{
-    Buffers, ConnectProxyConnector, ConnectionDetails, Connector, NextTimeout, RustlsConnector, TcpConnector, Transport,
+    Buffers, ConnectionDetails, Connector, NextTimeout, RustlsConnector, TcpConnector, Transport,
 };
 use ureq::{Agent, Body, BodyReader, RequestBuilder, Timeout};
 
@@ -137,11 +137,7 @@ fn unresolved(error: ureq::Error, host: &str) -> ureq::Error {
 
 fn agent() -> Agent {
     let config = Agent::config_builder().http_status_as_error(false).proxy(None).build();
-    let connector =
-        ().chain(ConnectProxyConnector::default())
-            .chain(TcpConnector::default())
-            .chain(ReadBound)
-            .chain(RustlsConnector::default());
+    let connector = ().chain(TcpConnector::default()).chain(ReadBound).chain(RustlsConnector::default());
     Agent::with_parts(config, connector, Resolving::default())
 }
 

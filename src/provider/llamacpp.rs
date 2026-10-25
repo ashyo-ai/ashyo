@@ -94,7 +94,7 @@ impl Adapter for Llamacpp {
         true
     }
 
-    fn estimator_margin(&self, _protocol: Protocol) -> i64 {
+    fn estimator_margin(&self) -> i64 {
         0
     }
 

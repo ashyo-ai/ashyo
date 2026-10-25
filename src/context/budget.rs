@@ -99,7 +99,7 @@ pub fn freeze_context_budget(chat: &Chat, config: &Config, inputs: &Inputs) -> R
     };
     let reserve =
         chat.state.setting(config, Kind::samplers(inputs.protocol), "max_tokens")?.value.as_i64().unwrap_or_default();
-    let margin = inputs.provider.adapter().estimator_margin(inputs.protocol);
+    let margin = inputs.provider.adapter().estimator_margin();
     Ok(Some(Budget::new(context_size, reserve, margin)))
 }
 

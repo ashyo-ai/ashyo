@@ -160,7 +160,7 @@ pub trait Adapter: Sync {
         false
     }
 
-    fn estimator_margin(&self, _protocol: Protocol) -> i64 {
+    fn estimator_margin(&self) -> i64 {
         ESTIMATOR_MARGIN
     }
 

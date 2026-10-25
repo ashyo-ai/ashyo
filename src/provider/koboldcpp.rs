@@ -6,7 +6,7 @@ use super::{
     render_text_completions_prompt, request_samplers, value,
 };
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
-use crate::context::{ESTIMATOR_MARGIN, Snapshot};
+use crate::context::Snapshot;
 use crate::report::Chain;
 use crate::runtime::{Connection, Result, counted, learned};
 
@@ -98,11 +98,8 @@ impl Adapter for Koboldcpp {
         first_text(json, paths).map_or_else(|| "KoboldCPP returned an error.".to_owned(), str::to_owned)
     }
 
-    fn estimator_margin(&self, protocol: Protocol) -> i64 {
-        match protocol {
-            Protocol::TextCompletions => 0,
-            Protocol::ChatCompletions => ESTIMATOR_MARGIN,
-        }
+    fn estimator_margin(&self) -> i64 {
+        0
     }
 
     fn provider_model(&self, connection: &Connection) -> Result<Option<String>> {
