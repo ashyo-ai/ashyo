@@ -108,7 +108,6 @@ pub fn endpoint(url: &str) -> Result<String> {
     let invalid = || Error::InvalidUrl(url.to_owned());
     let uri: Uri = url.parse().map_err(|_| invalid())?;
     let host = uri.host().filter(|host| !host.is_empty()).ok_or_else(invalid)?;
-    let host = host.trim_start_matches('[').trim_end_matches(']');
     let port = match (uri.port_u16(), uri.scheme_str()) {
         (Some(port), _) => port,
         (None, Some("http")) => 80,
@@ -137,6 +136,6 @@ mod tests {
     fn an_endpoint_is_its_host_and_port_with_the_scheme_s_default() {
         assert_eq!(endpoint("http://127.0.0.1:5001/api").unwrap(), "127.0.0.1:5001");
         assert_eq!(endpoint("https://stub.test/v1").unwrap(), "stub.test:443");
-        assert_eq!(endpoint("http://[::1]/x").unwrap(), "::1:80");
+        assert_eq!(endpoint("http://[::1]/x").unwrap(), "[::1]:80");
     }
 }
