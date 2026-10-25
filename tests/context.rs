@@ -107,7 +107,7 @@ fn groups_partition_items_by_category_and_declaration_order() {
         item(CandidateKind::Persona),
         item(CandidateKind::ChatMessage),
         item(CandidateKind::CharacterDescription),
-        item(CandidateKind::UserFillerMessage),
+        item(CandidateKind::LoreOutlet),
     ];
     let groups = collect_context_item_groups(&items);
     let categories: Vec<Category> = groups.iter().map(|group| group.category).collect();
@@ -122,9 +122,9 @@ fn groups_partition_items_by_category_and_declaration_order() {
             CandidateKind::CharacterDescription,
             CandidateKind::Scenario,
             CandidateKind::Persona,
-            CandidateKind::UserFillerMessage
+            CandidateKind::LoreOutlet
         ],
-        "declared kinds in their order, the undeclared last"
+        "the kinds in their table order, outlets last"
     );
     assert!(groups[0].children.is_empty());
     assert!(groups[2].children.is_empty());

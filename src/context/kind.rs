@@ -110,7 +110,7 @@ impl CandidateKind {
         use CandidateKind::{
             CharacterDescription, CharacterExampleMessages, CharacterPersonality, ChatMessage, LoreAfterExamples,
             LoreAtDepth, LoreBeforeExamples, LoreEarly, LoreLate, LoreOutlet, Persona, PostHistoryInstructions,
-            Scenario, SystemPrompt, UserFillerMessage,
+            Scenario, SystemPrompt,
         };
         use Category::Injections;
         use Origin::{ContextTemplate, LoreBook};
@@ -129,7 +129,7 @@ impl CandidateKind {
             LoreLate => (Injections, 8, true, LORE_HEADER, LoreBook),
             LoreAtDepth => (Injections, 9, true, &[Fact::Label, Fact::Depth, Fact::Entry], LoreBook),
             PostHistoryInstructions => (Injections, 10, false, LABEL_HEADER, ContextTemplate),
-            LoreOutlet | UserFillerMessage => (Injections, 11, false, LABEL_HEADER, ContextTemplate),
+            LoreOutlet => (Injections, 11, false, LABEL_HEADER, ContextTemplate),
             ChatMessage => {
                 (Category::ChatHistory, 0, true, &[Fact::Label, Fact::Ordinal, Fact::Participant], Origin::ChatHistory)
             }
