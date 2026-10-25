@@ -1512,7 +1512,7 @@ impl App {
             Target::SystemPrompt => settings_patch!(system_prompt: Patch::Clear),
             Target::Participant(Kind::Persona, key) => settings_patch!(persona_resets: keys(key)),
             Target::Participant(_, key) => settings_patch!(character_resets: keys(key)),
-            _ => return Err(Failure::refusal("Nothing to reset.")),
+            _ => return Ok(()),
         };
         self.patch(&patch)
     }
