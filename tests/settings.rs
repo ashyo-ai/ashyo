@@ -917,7 +917,6 @@ fn every_refusal_uses_its_field_label_through_every_path() {
         ("logit_bias", json!({"1": 5}), ""),
         ("logit_bias", json!(null), ""),
         ("temperature", json!(5), ""),
-        ("trim_stop", json!("x"), "invalid value for config field at state.text_completions.overrides.trim_stop"),
     ] {
         assert_eq!(write(&runtime, &chat, "chat", (Kind::TextCompletions, ""), key, &value), refusal, "{key}");
     }

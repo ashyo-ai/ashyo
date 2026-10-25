@@ -446,10 +446,6 @@ fields! {
         "Sampler order" {
             sampler_order: Vec<i64> = vec![6, 0, 1, 3, 4, 2, 5] => Orderable,
         }
-        _ {
-            render_special: bool => Boolean,
-            trim_stop: bool = true => Boolean,
-        }
     }
 }
 

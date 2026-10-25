@@ -89,6 +89,8 @@ impl Adapter for Koboldcpp {
 
     fn encode_request(&self, snapshot: &Snapshot) -> String {
         let mut body: Map<String, Value> = request_samplers(&snapshot.inputs);
+        body.insert("render_special".to_owned(), Value::Bool(false));
+        body.insert("trim_stop".to_owned(), Value::Bool(true));
         body.insert("prompt".to_owned(), Value::String(render_text_completions_prompt(snapshot)));
         Value::Object(body).to_string()
     }
