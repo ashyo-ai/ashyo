@@ -4,7 +4,7 @@ use log::debug;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Chat, Error, Message, Overrides, Result, Role, SWIPE_LIMIT, Selection, State, TreeViewKind, Turn};
+use super::{Chat, Error, Message, Overrides, Result, Role, Selection, State, TreeViewKind, Turn};
 use crate::config::node::{self, DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
@@ -764,9 +764,6 @@ impl Chat {
         let template = self.state.context_template(config)?;
         let macros = Macros::new(&persona, &speaker, &self.id, std::iter::empty());
         let seeded = character.greetings.iter().filter(|greeting| greeting.enabled && !is_blank(&greeting.text));
-        if seeded.clone().count() > SWIPE_LIMIT {
-            return Err(Error::SwipesFull);
-        }
         let mut messages = seeded.map(|greeting| {
             let content = apply_context_formatting(template, &macros.expand(&greeting.text), false);
             Message {
