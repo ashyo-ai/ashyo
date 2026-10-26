@@ -13,8 +13,8 @@ use crate::prompt::{
 
 use super::timed::Clock;
 use super::{
-    Budget, Collector, FoundIn, GroupWin, Provenance, Roll, ScanSource, TimedEffects, Transcript, Trigger,
-    estimate_token_weight, measure_token_weight,
+    Budget, FoundIn, GroupWin, Provenance, Roll, ScanSource, TimedEffects, Transcript, Trigger, estimate_token_weight,
+    measure_token_weight,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -37,17 +37,14 @@ pub enum SkipReason {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SkippedEntry {
-    pub book: String,
-    pub entry: usize,
     pub kind: CandidateKind,
     pub label: String,
     pub reason: SkipReason,
 }
 
 impl SkippedEntry {
-    fn of(book: &LoreBook, index: usize, reason: SkipReason) -> SkippedEntry {
-        let entry = &book.entries[index];
-        SkippedEntry { book: book.name.clone(), entry: index, kind: kind(entry.position), label: entry.label(), reason }
+    fn of(entry: &LoreEntry, reason: SkipReason) -> SkippedEntry {
+        SkippedEntry { kind: kind(entry.position), label: entry.label(), reason }
     }
 
     pub fn header(&self) -> String {
@@ -117,7 +114,7 @@ impl<'a> Listed<'a> {
     }
 
     fn skipped(&self, reason: SkipReason) -> SkippedEntry {
-        SkippedEntry::of(self.book, self.index, reason)
+        SkippedEntry::of(self.entry(), reason)
     }
 }
 
@@ -140,14 +137,9 @@ impl Fired<'_> {
         let entry = self.entry();
         Candidate {
             source_id: Some(self.book.name.clone()),
-            lore: Some(Lore { entry: self.index, label: entry.label(), merge_position: self.position }),
-            provenance: Provenance {
-                collector: Collector::LoreBook,
-                trigger: self.trigger.clone(),
-                groups: self.groups.clone(),
-                roll: self.roll,
-            },
-            ..Candidate::new(kind, role, content, Collector::LoreBook)
+            lore: Some(Lore { label: entry.label(), merge_position: self.position }),
+            provenance: Provenance { trigger: self.trigger.clone(), groups: self.groups.clone(), roll: self.roll },
+            ..Candidate::new(kind, role, content)
         }
     }
 }
@@ -168,7 +160,7 @@ impl Activated<'_> {
         let beside = [LorePosition::BeforeExamples, LorePosition::AfterExamples];
         let fired =
             self.placed.iter().map(|&at| &self.merged[at]).filter(|fired| beside.contains(&fired.entry().position));
-        fired.map(|fired| SkippedEntry::of(fired.book, fired.index, SkipReason::ExamplesNotInPrompt)).collect()
+        fired.map(|fired| SkippedEntry::of(fired.entry(), SkipReason::ExamplesNotInPrompt)).collect()
     }
 
     pub(super) fn examples(&self, position: LorePosition) -> Vec<&Fired<'_>> {

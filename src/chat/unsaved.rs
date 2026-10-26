@@ -148,7 +148,7 @@ pub(crate) struct Commit {
     pub(crate) turns: Arc<Vec<Arc<Turn>>>,
     pub(crate) removed: Vec<Uuid>,
     pub(crate) unsaved: Unsaved,
-    pub(crate) records: Vec<(Uuid, Uuid, Uuid, Arc<Snapshot>)>,
+    pub(crate) records: Vec<(Uuid, Uuid, Arc<Snapshot>)>,
     pub(crate) draft: String,
 }
 
@@ -183,9 +183,8 @@ impl Chat {
             .filter_map(|&id| {
                 let snapshot = self.prompt_snapshots.get(&id)?;
                 let made_for =
-                    Some(self.snapshot_origin(id)).filter(|&origin| self.message_turn(origin).is_ok()).unwrap_or(id);
-                let turn = self.message_turn(made_for).ok()?;
-                Some((id, made_for, turn.id, Arc::clone(snapshot)))
+                    [self.snapshot_origin(id), id].into_iter().find(|&made_for| self.message_turn(made_for).is_ok())?;
+                Some((id, made_for, Arc::clone(snapshot)))
             })
             .collect();
         let (turns, removed) = if whole {
@@ -216,7 +215,7 @@ mod tests {
     use crate::chat::tests::committed;
     use crate::chat::{Message, Patch, SettingsPatch};
     use crate::config::{Config, ProviderKey};
-    use crate::context::{Plan, RequestType};
+    use crate::context::Plan;
     use crate::prompt::Inputs;
     use crate::support::scratch;
 
@@ -230,7 +229,7 @@ mod tests {
             chat.register_turn(Turn::new(Message::human(&chat, &config, (*text).to_owned())));
         }
         let inputs = Inputs::freeze(&chat, &config).unwrap();
-        let prompt = Snapshot::from_plan(Plan::new(Vec::new()), inputs, None, RequestType::Completion, None);
+        let prompt = Snapshot::from_plan(Plan::new(Vec::new()), inputs);
         let message = Message::model(&chat, &config);
         let reply = message.id;
         chat.register_turn(Turn::new(message));

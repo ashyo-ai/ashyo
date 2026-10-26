@@ -2,25 +2,13 @@
 
 use ashyo::chat::Chat;
 use ashyo::config::Config;
-use ashyo::context::{
-    Budget, Collector, Estimator, LoreRolls, Plan, ProviderCounts, RequestType, Snapshot, Transcript,
-};
+use ashyo::context::{Budget, Estimator, LoreRolls, Plan, ProviderCounts, RequestType, Snapshot, Transcript};
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, Placement, Role};
 use uuid::Uuid;
 
 pub struct NoCounts;
 
 impl ProviderCounts for NoCounts {}
-
-pub struct DenseCounts(pub i64);
-
-impl ProviderCounts for DenseCounts {
-    fn count_prompt(&self, snapshot: &Snapshot) -> Option<i64> {
-        let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items())?;
-        let characters = prompt.chars().count() as i64;
-        Some(-(-characters).div_euclid(self.0))
-    }
-}
 
 pub fn estimator(provider: &dyn ProviderCounts) -> Estimator<'_> {
     Estimator { provider }
@@ -54,8 +42,7 @@ pub fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
 }
 
 pub fn placed(role: Role, placement: Placement, content: &str) -> Candidate {
-    let item = Candidate::new(CandidateKind::LoreLate, role, content.to_owned(), Collector::LoreBook);
-    Candidate { placement, ..item }
+    Candidate { placement, ..Candidate::new(CandidateKind::LoreLate, role, content.to_owned()) }
 }
 
 pub fn estimate_every_item(estimator: &Estimator, snapshot: &mut Snapshot) {

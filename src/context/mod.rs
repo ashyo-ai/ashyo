@@ -17,7 +17,7 @@ pub use budget::{
     fetch_chat_connection_context_size, freeze_context_budget, update_chat_connection_context_size,
 };
 pub(crate) use candidate::{Collected, collect_fixed_candidates, collect_system_prompt_candidate};
-pub use candidate::{Collector, FoundIn, GroupWin, Provenance, Roll, ScanSource, Transcript, Trigger};
+pub use candidate::{FoundIn, GroupWin, Provenance, Roll, ScanSource, Transcript, Trigger};
 pub use estimate::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Estimate, Method, estimate_token_weight, measure_token_weight, sum_context_estimates,
 };

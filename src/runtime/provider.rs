@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::chat::{self, Chat, Message, Patch, token_count};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
-    Collector, Estimator, Plan, ProviderCounts, Replan, RequestType, Snapshot, collect_system_prompt_candidate,
+    Estimator, Plan, ProviderCounts, Replan, RequestType, Snapshot, collect_system_prompt_candidate,
     fetch_chat_connection_context_size, stamped_content_tokens,
 };
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
@@ -231,12 +231,7 @@ impl<'a> Connection<'a> {
         }
         candidates.push(Candidate {
             source_id: Some(self.chat.id.clone()),
-            ..Candidate::new(
-                CandidateKind::ChatMessage,
-                Role::User,
-                CONNECTION_TEST_MESSAGE.to_owned(),
-                Collector::ConnectionTest,
-            )
+            ..Candidate::new(CandidateKind::ChatMessage, Role::User, CONNECTION_TEST_MESSAGE.to_owned())
         });
         let plan = Plan::new(candidates);
         Ok(Snapshot::with_source(plan, inputs, None, RequestType::Completion, None, &self.chat.source))

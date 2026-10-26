@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{LABEL_LIMIT, Message, Patch, Spot, Store, Timing, TreeViewKind, Turn};
 use ashyo::config::{ChatSortBy, ColorScheme, Config, ContextRow, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
-    self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
-    Overview, OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
+    self, Budget, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin, Overview,
+    OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::ModelProvider;
@@ -856,20 +856,19 @@ fn synthetic_inputs() -> Inputs {
     }
 }
 
+fn synthetic_snapshot(plan: Plan) -> Snapshot {
+    let source = ashyo::chat::Source::default();
+    Snapshot::with_source(plan, synthetic_inputs(), None, RequestType::Completion, None, &source)
+}
+
 fn synthetic_prompt() -> ItemizedPrompt {
     let candidate = |kind, content: &str, tokens| {
-        let mut candidate = Candidate::new(kind, Role::User, content.to_owned(), Collector::Transcript);
+        let mut candidate = Candidate::new(kind, Role::User, content.to_owned());
         candidate.estimate = Estimate::measured(tokens, Method::ByteClasses);
         candidate
     };
-    let presentation = |header: &str, origin, eviction| Presentation {
-        category: context::Category::ChatHistory,
-        origin,
-        eviction,
-        header: header.to_owned(),
-    };
-    let mut snapshot =
-        Snapshot::from_plan(Plan::new(Vec::new()), synthetic_inputs(), None, RequestType::Completion, None);
+    let presentation = |header: &str, origin, eviction| Presentation { origin, eviction, header: header.to_owned() };
+    let mut snapshot = synthetic_snapshot(Plan::new(Vec::new()));
     let dragons = context::EvictedEntry { header: "Lore (early) · Dragons".to_owned(), estimate: 120 };
     let lore = EvictionRun {
         kind: context::RejectionKind::EvictedLore,
@@ -886,13 +885,8 @@ fn synthetic_prompt() -> ItemizedPrompt {
     };
     snapshot.plan.rejected =
         vec![examples, EvictionRun { count: 2, estimate_sum: 1500, ..EvictionRun::default() }, lore];
-    let skipped = |label: &str, reason| context::SkippedEntry {
-        book: "World".to_owned(),
-        entry: 3,
-        kind: CandidateKind::LoreLate,
-        label: label.to_owned(),
-        reason,
-    };
+    let skipped =
+        |label: &str, reason| context::SkippedEntry { kind: CandidateKind::LoreLate, label: label.to_owned(), reason };
     snapshot.lore.skipped = vec![
         skipped("Wyverns", context::SkipReason::OverBudget { budget: 1920 }),
         skipped("Bells", context::SkipReason::DelayedUntilRecursion { level: 1 }),
@@ -909,7 +903,6 @@ fn synthetic_prompt() -> ItemizedPrompt {
     let rain = Candidate {
         source_id: Some("World".to_owned()),
         provenance: context::Provenance {
-            collector: Collector::LoreBook,
             trigger: context::Trigger::Matched { key: "rain".to_owned(), found_in: None },
             groups: Vec::new(),
             roll: Some(context::Roll { roll: 23, probability: 30 }),

@@ -144,7 +144,6 @@ impl CandidateKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Presentation {
-    pub category: Category,
     pub origin: Origin,
     pub eviction: Eviction,
     pub header: String,
@@ -165,7 +164,6 @@ impl Candidate {
     pub fn presentation(&self, numbers: Numbers) -> Presentation {
         let entry = self.kind.entry();
         Presentation {
-            category: entry.category,
             origin: entry.origin,
             eviction: if entry.evictable { Eviction::Overflow } else { Eviction::Never },
             header: self.header(numbers),

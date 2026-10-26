@@ -582,8 +582,8 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
         }
         orphaning |= write_messages(tx, &mut texts, turn, !whole)?;
     }
-    for &(message, made_for, turn, ref snapshot) in &commit.records {
-        let record = write_record(tx, &mut texts, snapshot.record_rows(made_for, turn))?;
+    for &(message, made_for, ref snapshot) in &commit.records {
+        let record = write_record(tx, &mut texts, snapshot.record_rows(made_for))?;
         let id = message.as_bytes();
         let stored: Option<Option<i64>> = records.query_row([id], |row| row.get(0)).optional()?;
         orphaning |= stored != Some(None);

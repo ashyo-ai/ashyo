@@ -97,7 +97,6 @@ fn assert_inspection(inspection: &ItemizedPrompt, name: &str) {
         json!({"over": budget["over"], "used": budget["used"], "rows": values})
     });
     assert_eq!(json!(budget), json!(golden_budget), "{name}");
-    assert_eq!(json!(snapshot.preflight_passes), golden["preflight_passes"], "{name}");
     assert_eq!(snapshot.plan.rejected.len(), golden["rejected"].as_array().unwrap().len(), "{name}");
 }
 

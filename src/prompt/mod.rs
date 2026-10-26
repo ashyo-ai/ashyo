@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use strum::{EnumProperty, IntoStaticStr};
 
 use crate::chat;
-use crate::context::{Collector, Estimate, Provenance};
+use crate::context::{Estimate, Provenance};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, EnumProperty)]
 #[serde(rename_all = "snake_case")]
@@ -81,7 +81,6 @@ impl CandidateKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Lore {
-    pub entry: usize,
     pub label: String,
     #[serde(skip)]
     pub merge_position: usize,
@@ -107,7 +106,7 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    pub fn new(kind: CandidateKind, role: Role, content: String, collector: Collector) -> Candidate {
+    pub fn new(kind: CandidateKind, role: Role, content: String) -> Candidate {
         Candidate {
             kind,
             source_id: None,
@@ -119,7 +118,7 @@ impl Candidate {
             source_message: None,
             lore: None,
             estimate: Estimate::default(),
-            provenance: Provenance::new(collector),
+            provenance: Provenance::default(),
         }
     }
 

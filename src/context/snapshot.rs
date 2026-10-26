@@ -63,7 +63,6 @@ pub struct Snapshot {
     pub served_model: Option<String>,
     pub served_provider: Option<String>,
     pub streamed_reasoning: bool,
-    pub preflight_passes: usize,
     pub overflow_retry: Option<String>,
     pub request_type: RequestType,
     pub skipped_turn_id: Option<Uuid>,
@@ -86,14 +85,9 @@ impl Snapshot {
         Ok(Snapshot { lore, ..snapshot })
     }
 
-    pub fn from_plan(
-        plan: Plan,
-        inputs: Inputs,
-        budget: Option<Budget>,
-        request_type: RequestType,
-        skipped_turn: Option<Uuid>,
-    ) -> Snapshot {
-        Snapshot::with_source(plan, inputs, budget, request_type, skipped_turn, &Source::default())
+    #[cfg(test)]
+    pub(crate) fn from_plan(plan: Plan, inputs: Inputs) -> Snapshot {
+        Snapshot::with_source(plan, inputs, None, RequestType::Completion, None, &Source::default())
     }
 
     pub fn with_source(
@@ -114,7 +108,6 @@ impl Snapshot {
             served_model: None,
             served_provider: None,
             streamed_reasoning: false,
-            preflight_passes: 0,
             overflow_retry: None,
             request_type,
             skipped_turn_id: skipped_turn,

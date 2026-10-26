@@ -6,11 +6,11 @@ use std::sync::Arc;
 use ashyo::chat::{self, Chat, Patch};
 use ashyo::config::{Config, Kind, Protocol, ProviderKey};
 use ashyo::context::{
-    Budget, Category, Collector, ESTIMATOR_MARGIN, Estimate, EvictionRun, EvictionStrategy, Item, Method, Numbers,
-    Origin, Overhead, PromptEstimate, ProviderCounts, RejectionKind, Replan, RequestType, Snapshot,
-    build_prompt_budget, build_prompt_estimate, build_prompt_overview, collect_context_item_groups,
-    effective_context_size, ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size,
-    freeze_context_budget, front_slack, measure_context_row_item_weight, measure_token_weight, share_prompt_total,
+    Budget, Category, ESTIMATOR_MARGIN, Estimate, EvictionRun, EvictionStrategy, Item, Method, Numbers, Origin,
+    Overhead, PromptEstimate, ProviderCounts, RejectionKind, Replan, RequestType, Snapshot, build_prompt_budget,
+    build_prompt_estimate, build_prompt_overview, collect_context_item_groups, effective_context_size,
+    ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget,
+    front_slack, measure_context_row_item_weight, measure_token_weight, share_prompt_total,
     update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Placement, Role};
@@ -26,7 +26,7 @@ use crate::staging;
 use crate::transcript;
 
 use chats::{chat, config, openrouter_chat, stage_context, stage_instruct};
-use estimate::{DenseCounts, NoCounts, candidates, estimate_every_item, estimated, estimator, full_snapshot, placed};
+use estimate::{NoCounts, candidates, estimate_every_item, estimated, estimator, full_snapshot, placed};
 use json::map;
 use staging::{rain_trigger, roll_rain};
 use transcript::{
@@ -42,9 +42,11 @@ fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot
     full_snapshot(chat, config, request_type, None)
 }
 
+#[derive(Default)]
 struct StubCounts {
     item: Option<i64>,
     prompt: Option<i64>,
+    prompts: Cell<usize>,
 }
 
 impl ProviderCounts for StubCounts {
@@ -53,12 +55,27 @@ impl ProviderCounts for StubCounts {
     }
 
     fn count_prompt(&self, _: &Snapshot) -> Option<i64> {
+        self.prompts.set(self.prompts.get() + 1);
         self.prompt
     }
 }
 
+#[derive(Default)]
+struct DenseCounts {
+    prompts: Cell<usize>,
+}
+
+impl ProviderCounts for DenseCounts {
+    fn count_prompt(&self, snapshot: &Snapshot) -> Option<i64> {
+        self.prompts.set(self.prompts.get() + 1);
+        let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items())?;
+        let characters = prompt.chars().count() as i64;
+        Some(-(-characters).div_euclid(3))
+    }
+}
+
 fn item(kind: CandidateKind) -> Candidate {
-    Candidate::new(kind, Role::System, String::new(), Collector::Transcript)
+    Candidate::new(kind, Role::System, String::new())
 }
 
 fn item_with(kind: CandidateKind, participant: Option<&str>, parent: Option<&str>) -> Candidate {
@@ -73,7 +90,7 @@ fn an_item_s_header_names_its_turn_participant_label_or_placement() {
     let turn = tail_turn_id(&chat).to_string();
     let message = item_with(CandidateKind::ChatMessage, Some("Alice"), Some(&turn));
     assert_eq!(message.presentation(Numbers::Live(Some(&chat), None)).header, "Turn 1 · Alice");
-    let lore = |label: &str| Some(Lore { entry: 0, label: label.to_owned(), merge_position: 0 });
+    let lore = |label: &str| Some(Lore { label: label.to_owned(), merge_position: 0 });
     let named = Candidate { lore: lore("Dragons"), ..item(CandidateKind::LoreLate) };
     let cases = [
         (message, "Turn · Alice"),
@@ -155,7 +172,6 @@ fn example_blocks_become_role_messages() {
     assert_eq!(participants, [Some("User"), Some("Assistant"), Some("User")]);
     let parents: Vec<Option<&str>> = items.iter().map(|item| item.parent_id.as_deref()).collect();
     assert_eq!(parents, [Some("example-block-0"), Some("example-block-0"), Some("example-block-1")]);
-    assert!(items.iter().all(|item| item.provenance.collector == Collector::CharacterExampleMessages));
 }
 
 #[test]
@@ -385,7 +401,7 @@ fn a_row_item_is_priced_as_its_row_renders_it_and_costs_nothing_without_a_row() 
 #[test]
 fn the_provider_count_is_the_first_rung() {
     let (config, chat) = standard_chat();
-    let snapshot = estimated(&chat, &config, &StubCounts { item: Some(7), prompt: None });
+    let snapshot = estimated(&chat, &config, &StubCounts { item: Some(7), ..StubCounts::default() });
     assert!(snapshot.plan.candidates.iter().all(|item| item.estimate == Estimate::measured(7, Method::TokenCount)));
 }
 
@@ -478,7 +494,7 @@ fn a_measured_count_keeps_the_estimated_envelope_and_shares_the_rest_among_the_b
     snapshot.measured_count = Some(Estimate::measured(scaffolding + 2 * items, Method::TokenCount));
     let doubled: Vec<i64> = before[1..].iter().map(|total| 2 * total).collect();
     assert_eq!(totals(&snapshot)[1..], doubled, "each category in proportion to its estimate");
-    let mut counted = estimated(&chat, &config, &StubCounts { item: Some(7), prompt: None });
+    let mut counted = estimated(&chat, &config, &StubCounts { item: Some(7), ..StubCounts::default() });
     counted.measured_count = Some(Estimate::measured(1234, Method::TokenCount));
     let (exact, sent) = (totals(&counted), 7 * counted.plan.candidates.len() as i64);
     let split = (exact[0], exact[1..].iter().sum::<i64>());
@@ -655,7 +671,7 @@ fn plan_failure_message(chat: &Chat, config: &Config, provider: &dyn ProviderCou
 }
 
 fn prompt_count(count: i64) -> StubCounts {
-    StubCounts { item: None, prompt: Some(count) }
+    StubCounts { prompt: Some(count), ..StubCounts::default() }
 }
 
 const LAST_QUESTION: &str = "And what lies beyond the village?";
@@ -699,12 +715,12 @@ fn row_item_estimates_current(snapshot: &Snapshot) -> bool {
 #[test]
 fn an_absent_budget_plans_nothing() {
     let (config, chat) = long_chat(baseline_config(), 6, None);
-    let snapshot = plan(&chat, &config, &prompt_count(1234));
+    let counts = prompt_count(1234);
+    let snapshot = plan(&chat, &config, &counts);
     assert_eq!(snapshot.budget, None);
     assert_eq!(selected_kinds(&snapshot).len(), 14);
     assert!(snapshot.plan.rejected.is_empty());
-    assert_eq!(snapshot_count(&snapshot), Some(1234));
-    assert_eq!(snapshot.preflight_passes, 0);
+    assert_eq!((counts.prompts.get(), snapshot_count(&snapshot)), (1, Some(1234)));
 }
 
 #[test]
@@ -799,7 +815,8 @@ fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
     for index in 1..=100 {
         add_model_turn(&mut chat, &format!("Aside {index}: the mill wheel turns."));
     }
-    let snapshot = plan(&chat, &config, &DenseCounts(3));
+    let counts = DenseCounts::default();
+    let snapshot = plan(&chat, &config, &counts);
     let asides = (37..=100).map(|index| format!("Aside {index}: the mill wheel turns."));
     let kept = [SYSTEM_PROMPT, DESCRIPTION, LAST_QUESTION].map(str::to_owned).into_iter().chain(asides);
     assert_eq!(selected_contents(&snapshot), kept.collect::<Vec<_>>());
@@ -809,7 +826,7 @@ fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
         budget_run(36, 0, EvictionStrategy::OldestFirst),
     ];
     assert_eq!(snapshot.plan.rejected, rejected);
-    assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (2, Some(1011)));
+    assert_eq!((counts.prompts.get(), snapshot_count(&snapshot)), (2, Some(1011)));
     assert!(row_item_estimates_current(&snapshot));
 }
 
@@ -952,6 +969,7 @@ struct LongChatCounts {
     items: Cell<usize>,
     widest: Cell<usize>,
     stored: RefCell<HashSet<(String, i64)>>,
+    dense: DenseCounts,
 }
 
 impl LongChatCounts {
@@ -982,7 +1000,7 @@ impl ProviderCounts for LongChatCounts {
 
     fn count_prompt(&self, snapshot: &Snapshot) -> Option<i64> {
         self.widest.set(self.widest.get().max(snapshot.plan.selected.len()));
-        DenseCounts(3).count_prompt(snapshot)
+        self.dense.count_prompt(snapshot)
     }
 }
 
@@ -1020,7 +1038,7 @@ fn planning_a_long_chat_prices_and_renders_only_what_it_may_send_on_either_proto
     let stamps = stored_sum(&text, &text_config, 0..1_968);
     let cases = [
         (&text_config, &text, &[SYSTEM_PROMPT, DESCRIPTION][..], 1_968, stamps, (2, Some(681))),
-        (&config, &chat, &[SYSTEM_PROMPT], 1_768, 70, (0, None)),
+        (&config, &chat, &[SYSTEM_PROMPT], 1_768, 70, (1, None)),
     ];
     for (config, chat, fixed, first_kept, sum, measured) in cases {
         let counts = LongChatCounts::default();
@@ -1029,7 +1047,7 @@ fn planning_a_long_chat_prices_and_renders_only_what_it_may_send_on_either_proto
         let contents: Vec<String> = fixed.iter().copied().map(str::to_owned).chain(kept).collect();
         assert_eq!(selected_contents(&snapshot), contents);
         assert_eq!(snapshot.plan.rejected, [budget_run(first_kept, sum, EvictionStrategy::OldestFirst)]);
-        assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), measured);
+        assert_eq!((counts.dense.prompts.get(), snapshot_count(&snapshot)), measured);
         let (items, widest, sent) = (counts.items.get(), counts.widest.get(), snapshot.plan.selected.len());
         match snapshot.inputs.protocol {
             Protocol::TextCompletions => {

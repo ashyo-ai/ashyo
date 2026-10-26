@@ -297,7 +297,7 @@ mod tests {
     use super::*;
     use crate::chat::Patch;
     use crate::config::{ContextTemplate, InstructTemplate, Provider, builtin};
-    use crate::context::{Plan, RequestType};
+    use crate::context::Plan;
     use crate::prompt::Inputs;
     use crate::settings_patch;
 
@@ -315,7 +315,7 @@ mod tests {
 
     fn generating(chat: &Chat, config: &Config) -> (GenerationState, Message, Snapshot) {
         let inputs = Inputs::freeze(chat, config).unwrap();
-        let snapshot = Snapshot::from_plan(Plan::new(Vec::new()), inputs, None, RequestType::Completion, None);
+        let snapshot = Snapshot::from_plan(Plan::new(Vec::new()), inputs);
         (GenerationState::new(chat, config).unwrap(), Message::model(chat, config), snapshot)
     }
 

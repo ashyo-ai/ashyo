@@ -12,26 +12,7 @@ use crate::chat::{self, Chat, Message, Result, Turn};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LorePosition};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role, apply_context_formatting, trim_whitespace};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
-#[serde(rename_all = "snake_case")]
-pub enum Collector {
-    #[strum(serialize = "System prompt")]
-    SystemPrompt,
-    #[strum(serialize = "Persona")]
-    Persona,
-    #[strum(serialize = "Character description")]
-    CharacterDescription,
-    #[strum(serialize = "Example messages")]
-    CharacterExampleMessages,
-    #[strum(serialize = "Chat history")]
-    Transcript,
-    #[strum(serialize = "Connection test")]
-    ConnectionTest,
-    #[strum(serialize = "Lore book")]
-    LoreBook,
-}
-
-crate::labels!(Collector, ScanSource);
+crate::labels!(ScanSource);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -163,9 +144,8 @@ impl GroupWin {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Provenance {
-    pub collector: Collector,
     pub trigger: Trigger,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<GroupWin>,
@@ -174,10 +154,6 @@ pub struct Provenance {
 }
 
 impl Provenance {
-    pub fn new(collector: Collector) -> Provenance {
-        Provenance { collector, trigger: Trigger::default(), groups: Vec::new(), roll: None }
-    }
-
     pub fn trigger_label(&self) -> String {
         let clauses =
             self.groups.iter().map(GroupWin::label).chain(self.roll.map(|roll| format!("rolled {}", roll.label())));
@@ -190,17 +166,10 @@ fn text_setting(chat: &Chat, config: &Config, kind: Kind, key: &str) -> Result<S
     Ok(value.as_str().unwrap_or_default().to_owned())
 }
 
-fn push_system_candidate(
-    candidates: &mut Vec<Candidate>,
-    (kind, collector): (CandidateKind, Collector),
-    source_id: &str,
-    content: String,
-) {
+fn push_system_candidate(candidates: &mut Vec<Candidate>, kind: CandidateKind, source_id: &str, content: String) {
     if !content.is_empty() {
-        candidates.push(Candidate {
-            source_id: Some(source_id.to_owned()),
-            ..Candidate::new(kind, Role::System, content, collector)
-        });
+        let candidate = Candidate::new(kind, Role::System, content);
+        candidates.push(Candidate { source_id: Some(source_id.to_owned()), ..candidate });
     }
 }
 
@@ -267,12 +236,7 @@ fn collect_example_message_candidates(
                 source_id: Some(character.to_owned()),
                 participant,
                 parent_id: Some(format!("example-block-{index}")),
-                ..Candidate::new(
-                    CandidateKind::CharacterExampleMessages,
-                    role,
-                    content,
-                    Collector::CharacterExampleMessages,
-                )
+                ..Candidate::new(CandidateKind::CharacterExampleMessages, role, content)
             });
         }
     }
@@ -366,20 +330,19 @@ fn collect_context_row_candidates(
             continue;
         }
         seen.push(row.section);
-        let collect = |candidates: &mut Vec<Candidate>, sorts, source| {
+        let collect = |candidates: &mut Vec<Candidate>, kind, source| {
             let source_id = match source {
                 ScanSource::PersonaDescription => &inputs.persona,
                 ScanSource::CharacterDescription => &inputs.character,
             };
-            push_system_candidate(candidates, sorts, source_id, field(source).to_owned());
+            push_system_candidate(candidates, kind, source_id, field(source).to_owned());
         };
         match row.section {
             ContextSection::Persona => {
-                collect(candidates, (CandidateKind::Persona, Collector::Persona), ScanSource::PersonaDescription);
+                collect(candidates, CandidateKind::Persona, ScanSource::PersonaDescription);
             }
             ContextSection::Character => {
-                let description = (CandidateKind::CharacterDescription, Collector::CharacterDescription);
-                collect(candidates, description, ScanSource::CharacterDescription);
+                collect(candidates, CandidateKind::CharacterDescription, ScanSource::CharacterDescription);
                 let blocks = chat.state.setting(config, Kind::Character, "example_messages")?.value;
                 collect_example_lore_candidates(candidates, activated, LorePosition::BeforeExamples, names);
                 collect_example_message_candidates(candidates, formats, &blocks, names.0, names.1);
@@ -431,12 +394,7 @@ impl<'a> Transcript<'a> {
             source_message: Some(message.clone()),
             participant: Some(message.participant.to_string()),
             parent_id: Some(turn.id.to_string()),
-            ..Candidate::new(
-                CandidateKind::ChatMessage,
-                message.role,
-                message.content.as_str().to_owned(),
-                Collector::Transcript,
-            )
+            ..Candidate::new(CandidateKind::ChatMessage, message.role, message.content.as_str().to_owned())
         }
     }
 }
@@ -449,8 +407,7 @@ pub(crate) fn collect_system_prompt_candidate(
 ) -> Result<()> {
     let raw = macros.expand(&text_setting(chat, config, Kind::SystemPrompt, "content")?);
     let content = apply_context_formatting(chat.state.context_template(config)?, &raw, false);
-    let sorts = (CandidateKind::SystemPrompt, Collector::SystemPrompt);
-    push_system_candidate(candidates, sorts, &chat.id, content);
+    push_system_candidate(candidates, CandidateKind::SystemPrompt, &chat.id, content);
     Ok(())
 }
 

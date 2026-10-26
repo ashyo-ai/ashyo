@@ -5,10 +5,10 @@ use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
     Budget, Estimate, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget, LoreRolls, Method, ProviderCounts,
-    RequestType, Snapshot, build_prompt_estimate, estimate_token_weight, freeze_context_budget, hash_context_content,
-    measure_token_weight, read_message_itemization,
+    RequestType, Snapshot, build_prompt_estimate, estimate_token_weight, hash_context_content, measure_token_weight,
+    read_message_itemization,
 };
-use ashyo::prompt::{CandidateKind, Inputs, Placement, Role};
+use ashyo::prompt::{CandidateKind, Placement, Role};
 use ashyo::provider::koboldcpp;
 use ashyo::runtime::Runtime;
 use rusqlite::params;
@@ -25,10 +25,10 @@ use crate::transcript;
 
 use bundle::sorted;
 use chats::{chat, openrouter_chat, stage_context, stage_instruct};
-use estimate::{DenseCounts, NoCounts, estimator, placed};
+use estimate::{NoCounts, estimator, placed};
 use json::map;
 use staging::live_chat;
-use transcript::{add_model_turn, add_user_turn, model_message, populate_long_transcript};
+use transcript::{add_model_turn, add_user_turn, model_message};
 
 fn config() -> Config {
     chats::config(&json!([{"section": "system_prompt"}]))
@@ -152,11 +152,6 @@ fn read_record(store: &Store, message_id: Uuid) -> Value {
 fn write_record(store: &Store, message_id: Uuid, data: &str) {
     let sql = "UPDATE record SET data = ?2 WHERE id = (SELECT record FROM message WHERE id = ?1)";
     assert_eq!(connection(store).execute(sql, params![message_id.as_bytes(), data]).unwrap(), 1);
-}
-
-fn delete_record(store: &Store, message_id: Uuid) {
-    let sql = "DELETE FROM record WHERE id = (SELECT record FROM message WHERE id = ?1)";
-    assert_eq!(connection(store).execute(sql, [message_id.as_bytes()]).unwrap(), 1);
 }
 
 fn record_ranges(record: &Value) -> Vec<(u64, u64)> {
@@ -287,7 +282,6 @@ fn record_swipe_skips_its_own_turn() {
     let record = read_record(&store, message);
     assert_eq!(record["request_type"], "completion_swipe");
     assert_eq!(record["skipped_turn_id"], skipped.id.to_string());
-    assert_eq!(record["turn_id"], skipped.id.to_string());
     assert!(!record_item_field(&store, &record, "source_id").contains(&json!(skipped.alternates[0].id)));
     assert_eq!(count_log_entries(&store), 4);
 }
@@ -446,7 +440,8 @@ fn gc_crash_uninterpretable_record_aborts_blob_gc() {
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6]);
     assert!(text(&store, &orphan).is_some());
     assert_eq!(record_ids(&store), sorted(vec![second, third]));
-    delete_record(&store, third);
+    let sql = "DELETE FROM record WHERE id = (SELECT record FROM message WHERE id = ?1)";
+    assert_eq!(connection(&store).execute(sql, [third.as_bytes()]).unwrap(), 1);
     sweep(&runtime, &store, &mut chat);
     assert_eq!(text(&store, &orphan), None);
     assert_eq!(log_seqs(&store), [1, 2, 3, 4]);
@@ -673,20 +668,6 @@ fn itemization_falls_back_to_memory_for_an_unreadable_record() {
     assert_eq!(itemize(&store, &chat, message).status, ItemizationStatus::Unavailable);
 }
 
-#[test]
-fn an_item_is_recorded_without_a_priority_and_one_recorded_with_it_still_reads_back() {
-    let (runtime, store, config, mut chat) = storyteller("record-item-priority");
-    add_user_turn(&mut chat, "Hello there.");
-    let message = generate(&runtime, &config, &mut chat, "Well met, traveler.");
-    let record = read_record(&store, message);
-    assert_eq!(record_item_field(&store, &record, "priority"), [Value::Null, Value::Null]);
-    connection(&store).execute("UPDATE item SET entry = json_set(entry, '$.priority', -100)", []).unwrap();
-    assert_eq!(record_item_field(&store, &record, "priority"), [json!(-100), json!(-100)]);
-    chat.prompt_snapshots.clear();
-    let prompt = recorded(&store, &chat, message);
-    assert_eq!(contents(&prompt), ["You are a concise storyteller.", "Hello there."]);
-}
-
 fn chat_holding_snapshots(config: &mut Config) -> (Chat, Uuid, [Uuid; 2]) {
     let mut chat = chat(config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
@@ -781,7 +762,6 @@ fn the_measured_count_round_trips_through_the_record() {
     let (message, _) = generate_priced(&runtime, &config, &mut chat, "A reply.", &counts, None);
     let count = recorded(&store, &chat, message).snapshot.measured_count.unwrap();
     assert_eq!(count, Estimate::measured(4321, Method::TokenCount));
-    assert_eq!(count.method.label(), "Backend token count");
 }
 
 #[test]
@@ -830,21 +810,6 @@ fn the_lore_budget_and_the_entries_it_skipped_reach_the_itemization_through_the_
     let prompt = itemized(&store, &chat, message);
     assert_eq!(prompt.snapshot.lore, snapshot.lore);
     assert_eq!(prompt.budget.unwrap().lore, Some(LoreBudget { used, budget: cap }));
-}
-
-#[test]
-fn the_preflight_passes_reach_the_itemization() {
-    let (runtime, store, config, mut chat) = storyteller("record-preflight-passes");
-    populate_long_transcript(&mut chat, 6);
-    chat.set_setting(&config, Kind::Connection, "context_size", &json!(1200)).unwrap();
-    chat.set_setting(&config, Kind::TextCompletions, "max_tokens", &json!(1024)).unwrap();
-    let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let budget = freeze_context_budget(&chat, &config, &inputs).unwrap();
-    let (message, snapshot) = generate_priced(&runtime, &config, &mut chat, "A reply.", &DenseCounts(3), budget);
-    assert!(snapshot.preflight_passes >= 2);
-    let record = read_record(&store, message);
-    assert_eq!(record["preflight_passes"], snapshot.preflight_passes);
-    assert_eq!(recorded(&store, &chat, message).snapshot.preflight_passes, snapshot.preflight_passes);
 }
 
 #[test]

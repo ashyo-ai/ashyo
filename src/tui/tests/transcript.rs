@@ -1261,10 +1261,10 @@ fn a_rule_marks_where_the_last_prompt_s_history_began_and_c_jumps_to_it() {
     }
     let named = app.runtime.with_chat(&id, |chat| chat.path()[3].id).unwrap();
     let reply = add_model_turn(&app, &id, "Reply.", "").active().unwrap().id;
-    let message = Candidate::new(CandidateKind::ChatMessage, Role::User, String::new(), Collector::Transcript);
+    let message = Candidate::new(CandidateKind::ChatMessage, Role::User, String::new());
     let kept = Candidate { parent_id: Some(named.to_string()), ..message };
     let plan = Plan { rejected: vec![EvictionRun::default()], ..Plan::new(vec![kept]) };
-    let snapshot = Snapshot::from_plan(plan, synthetic_inputs(), None, RequestType::Completion, None);
+    let snapshot = synthetic_snapshot(plan);
     staging::populate(&app.runtime, &id, |chat| chat.keep_snapshot(reply, snapshot));
     assert!(app.runtime.flush().is_empty());
     app.runtime.close_chat(&id).unwrap();

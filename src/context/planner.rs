@@ -9,9 +9,9 @@ use crate::config::{Config, PromptPostProcessing};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
 
 use super::{
-    Budget, Collector, Estimator, EvictionRun, EvictionStrategy, LoreRolls, Overhead, Replan, RequestType, Snapshot,
-    Transcript, build_prompt_estimate, estimate_overhead, estimate_token_weight, freeze_context_budget,
-    measure_token_weight, read_timed_effects,
+    Budget, Estimator, EvictionRun, EvictionStrategy, LoreRolls, Overhead, Replan, RequestType, Snapshot, Transcript,
+    build_prompt_estimate, estimate_overhead, estimate_token_weight, freeze_context_budget, measure_token_weight,
+    read_timed_effects,
 };
 
 pub const MAX_PREFLIGHT_PASSES: usize = 8;
@@ -315,7 +315,7 @@ impl Estimator<'_> {
         } else {
             let item = Candidate {
                 participant: Some(participant.to_owned()),
-                ..Candidate::new(CandidateKind::ChatMessage, role, String::new(), Collector::Transcript)
+                ..Candidate::new(CandidateKind::ChatMessage, role, String::new())
             };
             let envelope = self.provider.count_envelope(inputs, &item);
             envelopes.push((role, participant.to_owned(), envelope));
@@ -392,7 +392,6 @@ impl Estimator<'_> {
         let effective = if overflow_retry { budget.effective - budget.margin } else { budget.effective };
         let (droppable, seeded) = self.seed_context_plan(snapshot, transcript, &mut window, effective);
         let (drop_count, passes) = self.verify_context_plan(snapshot, &droppable, seeded, effective);
-        snapshot.preflight_passes = passes;
         self.record_context_evictions(snapshot, transcript, &window, &droppable[..drop_count]);
         if log_enabled!(Level::Debug) {
             let evicted: usize = snapshot.plan.rejected.iter().map(|run| run.count).sum();

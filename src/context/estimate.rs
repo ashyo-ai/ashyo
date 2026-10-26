@@ -1,24 +1,18 @@
 use serde::{Deserialize, Serialize};
-use strum::IntoStaticStr;
 
 pub const CHAT_MESSAGE_OVERHEAD_TOKENS: i64 = 4;
 
 const WEIGHT_DENOMINATOR: i64 = 84;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Method {
     #[default]
     Unknown,
-    #[strum(serialize = "Byte classes")]
     ByteClasses,
-    #[strum(serialize = "Fixed template overhead")]
     FixedOverhead,
-    #[strum(serialize = "Backend token count")]
     TokenCount,
 }
-
-crate::labels!(Method);
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Estimate {

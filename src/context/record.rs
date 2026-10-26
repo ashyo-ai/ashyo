@@ -5,7 +5,6 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::chat::{Chat, ItemRow, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
-use crate::config::{Protocol, ProviderKey};
 use crate::prompt::{Candidate, CandidateKind, Inputs};
 
 use super::{
@@ -25,20 +24,15 @@ struct ContextRecord {
     version: u64,
     snapshot_id: String,
     message_id: String,
-    turn_id: String,
     time_created: Timestamp,
     request_type: RequestType,
     skipped_turn_id: Option<String>,
-    provider: ProviderKey,
-    protocol: Protocol,
-    model: Option<String>,
     inputs_hash: String,
     count: Option<Estimate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     budget: Option<Budget>,
     #[serde(default, skip_serializing_if = "LoreReport::is_empty")]
     lore: LoreReport,
-    preflight_passes: usize,
     overflow_retry: Option<String>,
     served_model: Option<String>,
     served_provider: Option<String>,
@@ -47,24 +41,18 @@ struct ContextRecord {
 }
 
 impl ContextRecord {
-    fn of(message_id: Uuid, turn_id: Uuid, snapshot: &Snapshot, inputs_hash: String) -> Self {
-        let inputs = &snapshot.inputs;
+    fn of(message_id: Uuid, snapshot: &Snapshot, inputs_hash: String) -> Self {
         ContextRecord {
             version: RECORD_VERSION,
             snapshot_id: snapshot.id.clone(),
             message_id: message_id.to_string(),
-            turn_id: turn_id.to_string(),
             time_created: snapshot.time_created,
             request_type: snapshot.request_type,
             skipped_turn_id: snapshot.skipped_turn_id.map(|id| id.to_string()),
-            provider: inputs.provider,
-            protocol: inputs.protocol,
-            model: inputs.model.clone(),
             inputs_hash,
             count: snapshot.measured_count,
             budget: snapshot.budget,
             lore: snapshot.lore.clone(),
-            preflight_passes: snapshot.preflight_passes,
             overflow_retry: snapshot.overflow_retry.clone(),
             served_model: snapshot.served_model.clone(),
             served_provider: snapshot.served_provider.clone(),
@@ -98,7 +86,7 @@ impl Snapshot {
         history_turn(selected.find(|item| item.kind == CandidateKind::ChatMessage)?.parent_id.as_deref())
     }
 
-    pub(crate) fn record_rows(&self, message_id: Uuid, turn_id: Uuid) -> RecordRows {
+    pub(crate) fn record_rows(&self, message_id: Uuid) -> RecordRows {
         let items = (self.plan.selected_items().into_iter())
             .map(|item| {
                 let key = hash(&item.content);
@@ -114,8 +102,7 @@ impl Snapshot {
             .collect();
         let inputs = serde_json::to_string(&self.inputs).expect("inputs encode as JSON");
         let inputs_key = hash(&inputs);
-        let Ok(Value::Object(record)) =
-            serde_json::to_value(ContextRecord::of(message_id, turn_id, self, hex(&inputs_key)))
+        let Ok(Value::Object(record)) = serde_json::to_value(ContextRecord::of(message_id, self, hex(&inputs_key)))
         else {
             unreachable!("a record encodes as an object")
         };
@@ -182,7 +169,6 @@ pub(crate) fn decode_context_record(records: &Records, chat: &Chat, record: &Val
         served_model: record.served_model,
         served_provider: record.served_provider,
         streamed_reasoning: false,
-        preflight_passes: record.preflight_passes,
         overflow_retry: record.overflow_retry,
         request_type: record.request_type,
         skipped_turn_id: record.skipped_turn_id.and_then(|id| Uuid::try_parse(&id).ok()),
@@ -223,13 +209,6 @@ struct LoreRecord {
     lore: LoreReport,
 }
 
-fn recorded_timed_effects(record: &Value) -> TimedEffects {
-    match LoreRecord::deserialize(record) {
-        Ok(LoreRecord { version: RECORD_VERSION, lore }) => lore.timed,
-        _ => TimedEffects::default(),
-    }
-}
-
 pub fn read_timed_effects(records: Option<&Records>, chat: &Chat, skipped_turn: Option<Uuid>) -> Result<TimedEffects> {
     let mut recorded: Option<HashSet<Uuid>> = None;
     for turn in chat.path().into_iter().rev().filter(|turn| Some(turn.id) != skipped_turn) {
@@ -247,7 +226,10 @@ pub fn read_timed_effects(records: Option<&Records>, chat: &Chat, skipped_turn: 
             if recorded.as_ref().is_none_or(|recorded| recorded.contains(&source))
                 && let Some(record) = records.record(source)?
             {
-                return Ok(recorded_timed_effects(&record));
+                return Ok(match LoreRecord::deserialize(&record) {
+                    Ok(LoreRecord { version: RECORD_VERSION, lore }) => lore.timed,
+                    _ => TimedEffects::default(),
+                });
             }
         }
         if recorded.is_none() {
@@ -265,7 +247,7 @@ mod tests {
     use super::*;
     use crate::chat::tests::committed;
     use crate::chat::{Message, Patch, SettingsPatch, Store, Turn};
-    use crate::config::Config;
+    use crate::config::{Config, ProviderKey};
     use crate::context::{LoreRolls, TimedEffect, Transcript};
     use crate::prompt::Macros;
 

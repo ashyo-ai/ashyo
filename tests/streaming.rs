@@ -265,7 +265,6 @@ fn a_send_streams_a_new_turn_in_order_restamping_but_not_copying_earlier_turns_a
     assert_eq!(runtime.context_usage(&id).unwrap(), ContextUsage { used: total, size: Some(8192) });
     let record = read_record(&runtime, &id, message.id).unwrap();
     assert_eq!(record["request_type"], "completion");
-    assert_eq!(record["turn_id"], json!(reply));
     let streamed = paths(&requests);
     assert!(streamed.contains(&"/api/extra/generate/stream".to_owned()));
     assert!(!streamed.contains(&"/api/extra/true_max_context_length".to_owned()));

@@ -376,16 +376,12 @@ fn entries_past_the_lore_budget_are_skipped_in_merge_order_and_only_those_ignori
     assert_eq!(contents, placed, "placed lowest insertion order first, and no recursion pass after the overflow");
     let used = tokens(mill) + tokens(road) + tokens("The Assistant wall.");
     assert_eq!(snapshot.lore.budget, Some(LoreBudget { used, budget: cap }), "counted as rendered");
-    let skipped: Vec<(String, &str, usize, SkipReason)> = (snapshot.lore.skipped.iter())
-        .map(|skipped| (skipped.header(), skipped.book.as_str(), skipped.entry, skipped.reason.clone()))
-        .collect();
+    let skipped: Vec<(String, SkipReason)> =
+        snapshot.lore.skipped.iter().map(|skipped| (skipped.header(), skipped.reason.clone())).collect();
     let over = SkipReason::OverBudget { budget: cap };
     assert_eq!(
         skipped,
-        [
-            ("Lore (early) · Tower".to_owned(), "World", 2, over.clone()),
-            ("Lore (early) · Gate".to_owned(), "World", 1, over)
-        ],
+        [("Lore (early) · Tower".to_owned(), over.clone()), ("Lore (early) · Gate".to_owned(), over)],
         "the entry reaching the budget exactly is skipped, and so is a later one that would fit"
     );
 }
