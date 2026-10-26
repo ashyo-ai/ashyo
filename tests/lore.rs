@@ -386,7 +386,7 @@ fn leading_decorators_activate_or_suppress_an_entry_and_never_render() {
 fn rolled(chat: &Chat, config: &Config, budget: Option<Budget>, rolls: LoreRolls) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
     let transcript = Transcript::new(chat, None, None);
-    let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+    let macros = Macros::new(&inputs.persona, &inputs.character);
     let framed = (chat, &transcript, &macros);
     Snapshot::frame(framed, config, inputs, budget, (RequestType::Completion, None), rolls).unwrap()
 }

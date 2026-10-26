@@ -444,7 +444,7 @@ impl Estimator<'_> {
         let inputs = Inputs::freeze(chat, config)?;
         let budget = freeze_context_budget(chat, config, &inputs)?;
         let transcript = Transcript::new(chat, skipped_turn, draft);
-        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+        let macros = Macros::new(&inputs.persona, &inputs.character);
         let framed = (chat, &transcript, &macros);
         let (rolls, overflow_retry) = match replan {
             Some(Replan::Overflowed(refused)) => (refused.lore.rolls.clone(), true),

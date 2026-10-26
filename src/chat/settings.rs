@@ -767,7 +767,7 @@ impl Chat {
         let persona = self.state.speaker(config, Kind::Persona);
         let speaker = self.state.speaker(config, Kind::Character);
         let template = self.state.context_template(config)?;
-        let macros = Macros::new(&persona, &speaker, &self.id, std::iter::empty());
+        let macros = Macros::new(&persona, &speaker);
         let seeded = character.greetings.iter().filter(|greeting| greeting.enabled && !is_blank(&greeting.text));
         let mut messages = seeded.map(|greeting| {
             let content = apply_context_formatting(template, &macros.expand(&greeting.text), false);

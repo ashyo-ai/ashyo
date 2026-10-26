@@ -32,7 +32,6 @@ use serde_json::{Map, Value};
 use crate::auth;
 use crate::chat::{self, Chat, Message, Records, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
 use crate::config::{self, Config, ImportedItem, Kind};
-use crate::context::Transcript;
 use crate::files::{io_error, write_atomic_unique};
 use crate::prompt::{Macros, apply_context_formatting};
 use crate::report::Chain;
@@ -61,9 +60,8 @@ const SAVING_POLL: Duration = Duration::from_millis(5);
 const BATCH: (usize, usize) = (256, 8192);
 
 fn typed(chat: &Chat, config: &Config, content: &str) -> chat::Result<String> {
-    let transcript = Transcript::new(chat, None, None);
     let speaker = |kind| chat.state.speaker(config, kind);
-    let macros = Macros::new(&speaker(Kind::Persona), &speaker(Kind::Character), &chat.id, transcript.messages());
+    let macros = Macros::new(&speaker(Kind::Persona), &speaker(Kind::Character));
     Ok(apply_context_formatting(chat.state.context_template(config)?, &macros.expand(content), false))
 }
 

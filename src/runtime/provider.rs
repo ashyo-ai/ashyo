@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::iter;
 
 use log::{Level, debug, log, warn};
 use serde_json::{Map, Value, json};
@@ -224,7 +223,7 @@ impl<'a> Connection<'a> {
         let mut chat = self.chat.clone();
         *chat.state.overrides_mut(Kind::samplers(protocol))? = Map::from_iter([("max_tokens".to_owned(), json!(1))]);
         let mut inputs = Inputs::freeze(&chat, &self.config)?;
-        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, iter::empty());
+        let macros = Macros::new(&inputs.persona, &inputs.character);
         inputs.expand_row_prefixes(&macros);
         let mut candidates = Vec::new();
         if protocol == Protocol::TextCompletions {

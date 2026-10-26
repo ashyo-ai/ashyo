@@ -486,10 +486,6 @@ impl<'a> Transcript<'a> {
         self.entries[index].1
     }
 
-    pub fn messages(&self) -> impl DoubleEndedIterator<Item = &'a Message> + '_ {
-        self.entries.iter().map(|&(_, message)| message)
-    }
-
     pub fn last_with_role(&self, role: chat::Role) -> Option<usize> {
         self.entries.iter().rposition(|(_, message)| message.role == role)
     }

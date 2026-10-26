@@ -282,7 +282,7 @@ mod tests {
         chat.register_turn(Turn::new(Message::human(&chat, &config, "One.".to_owned())));
         let inputs = Inputs::freeze(&chat, &config).unwrap();
         let transcript = Transcript::new(&chat, None, None);
-        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+        let macros = Macros::new(&inputs.persona, &inputs.character);
         let framed = (&chat, &transcript, &macros);
         let completion = RequestType::Completion;
         let mut snapshot =

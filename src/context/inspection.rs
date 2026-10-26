@@ -200,7 +200,7 @@ mod tests {
     fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot {
         let inputs = Inputs::freeze(chat, config).unwrap();
         let transcript = Transcript::new(chat, None, None);
-        let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+        let macros = Macros::new(&inputs.persona, &inputs.character);
         let framed = (chat, &transcript, &macros);
         let rolls = LoreRolls::default();
         let mut snapshot = Snapshot::frame(framed, config, inputs, None, (request_type, None), rolls).unwrap();

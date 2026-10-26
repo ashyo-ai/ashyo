@@ -1493,7 +1493,7 @@ mod tests {
         let prompt = |chat: &Chat| {
             let inputs = Inputs::freeze(chat, &config).unwrap();
             let transcript = Transcript::new(chat, None, None);
-            let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+            let macros = Macros::new(&inputs.persona, &inputs.character);
             let framed = (chat, &transcript, &macros);
             let rolls = LoreRolls::default();
             let mut snapshot =

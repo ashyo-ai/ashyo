@@ -35,7 +35,7 @@ pub fn frame<'a>(
 ) -> (Snapshot, Transcript<'a>) {
     let inputs = Inputs::freeze(chat, config).unwrap();
     let transcript = Transcript::new(chat, generation.1, None);
-    let macros = Macros::new(&inputs.persona, &inputs.character, &chat.id, transcript.messages());
+    let macros = Macros::new(&inputs.persona, &inputs.character);
     let framed = (chat, &transcript, &macros);
     let snapshot = Snapshot::frame(framed, config, inputs, budget, generation, rolls).unwrap();
     (snapshot, transcript)
