@@ -5,9 +5,7 @@ use serde_json::{Map, Value};
 use super::item::{decode_values, index_of};
 use super::node::{self, fields};
 use super::{Config, Error, Kind, LoreBook, LoreEntry, Result};
-use crate::text::{WHITESPACE, trim_whitespace};
-
-pub(crate) const REGEX_FLAGS: &str = "gimsuy";
+use crate::text::trim_whitespace;
 
 impl LoreEntry {
     pub fn label(&self) -> String {
@@ -18,44 +16,8 @@ impl LoreEntry {
     }
 }
 
-fn regex_length(text: &str) -> Option<usize> {
-    if !text.starts_with('/') {
-        return None;
-    }
-    let mut escaped = false;
-    for (at, char) in text.char_indices().skip(1) {
-        match char {
-            _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            '/' if at > 1 => {
-                let after = &text[at + 1..];
-                let flags = after.find(|char| !REGEX_FLAGS.contains(char)).unwrap_or(after.len());
-                let tail = after[flags..].trim_start_matches(WHITESPACE);
-                if tail.is_empty() || tail.starts_with(',') {
-                    return Some(at + 1 + flags);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 pub fn split_keys(text: &str) -> Vec<String> {
-    let mut keys = Vec::new();
-    let mut rest = text;
-    loop {
-        rest = rest.trim_start_matches(WHITESPACE);
-        let end = regex_length(rest).unwrap_or_else(|| rest.find(',').unwrap_or(rest.len()));
-        let key = trim_whitespace(&rest[..end]);
-        if !key.is_empty() {
-            keys.push(key.to_owned());
-        }
-        match rest[end..].find(',') {
-            Some(comma) => rest = &rest[end + comma + 1..],
-            None => return keys,
-        }
-    }
+    text.split(',').map(trim_whitespace).filter(|key| !key.is_empty()).map(str::to_owned).collect()
 }
 
 pub(crate) fn repoint(names: &mut [String], name: &str, to: &str) {

@@ -236,7 +236,7 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
 fn a_lore_book_lists_its_entries_and_an_entry_hides_secondary_logic_and_shows_its_default_depth_and_triggers() {
     use EntryAction::{CopyToBook, Delete, Duplicate, Edit, MoveDown, MoveToBook, MoveUp};
     let (_, runtime) = seeded("lore-book", &config_value());
-    let entries = json!([{"comment": "The mill", "keys": ["mill"]}, {"keys": ["road", "/x,y/"], "enabled": false}]);
+    let entries = json!([{"comment": "The mill", "keys": ["mill"]}, {"keys": ["road", "ford"], "enabled": false}]);
     runtime.save_library_object(Kind::LoreBook, None, "Mill", &map(json!({"entries": entries}))).unwrap();
     let book = fields_item(&runtime, Kind::LoreBook, Some("Mill"));
     assert_eq!(keys(&book.fields), ["entries"], "the depth is the chat's");
@@ -249,7 +249,7 @@ fn a_lore_book_lists_its_entries_and_an_entry_hides_secondary_logic_and_shows_it
     let last: &[EntryAction] = &[Edit, Duplicate, MoveUp, MoveToBook, CopyToBook, Delete];
     assert_eq!(
         rows,
-        [(Some(0), "[x]", "The mill", first), (Some(1), "[ ]", "road, /x,y/", last), (None, "", NEW_ENTRY, &[][..])],
+        [(Some(0), "[x]", "The mill", first), (Some(1), "[ ]", "road, ford", last), (None, "", NEW_ENTRY, &[][..])],
         "the comment, or the keys when there is none"
     );
     let others = ["Kingdoms".to_owned(), "World".to_owned()];

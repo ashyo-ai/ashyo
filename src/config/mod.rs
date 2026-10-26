@@ -22,7 +22,7 @@ pub use error::{Error, Field, Result};
 pub use helpers::{request_sampler_value, sampler_active};
 pub use item::Kind;
 pub use item_file::ImportedItem;
-pub(crate) use lore::{REGEX_FLAGS, repoint};
+pub(crate) use lore::repoint;
 pub use lore::{join_keys, split_keys};
 pub use refusal::{Number, Refusal};
 pub(crate) use registry::field_label;

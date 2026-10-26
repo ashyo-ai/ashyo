@@ -81,14 +81,13 @@ fn keys_match_by_the_default_matching_rules() {
         keyed("A word of its own.", &["keeper"]),
         keyed("Several words anywhere.", &["old mill"]),
         {"keys": ["river"], "case_sensitive": true, "content": "Case-sensitive."},
-        keyed("A regular expression.", &["/riv(er)?\\b/i"]),
+        keyed("A pattern read as text.", &["/riv(er)?\\b/i"]),
         keyed("A name and its message.", &["{{user}}: The"]),
         {"keys": ["mill"], "selective": true, "secondary_keys": ["dragon", "river"], "content": "Both keys."},
         {"keys": ["mill"], "selective": true, "secondary_keys": ["dragon"], "content": "No secondary."},
         {"keys": ["mill"], "selective": true, "secondary_keys": [], "content": "Not selective."},
         {"constant": true, "content": "Always."},
-        {"constant": true, "enabled": false, "content": "Disabled."},
-        keyed("A slash left unescaped.", &["/a/b/"])
+        {"constant": true, "enabled": false, "content": "Disabled."}
     ]);
     let (mut config, mut chat) =
         book_chat(&entries, &["The Old Mill stands by the RIVER, where a catalog-keeper waits."]);
@@ -98,12 +97,12 @@ fn keys_match_by_the_default_matching_rules() {
         [
             activated("A word of its own.", "Matched “keeper”"),
             activated("Several words anywhere.", "Matched “old mill”"),
-            activated("A regular expression.", "Matched “/riv(er)?\\b/i”"),
             activated("A name and its message.", "Matched “{{user}}: The”"),
             activated("Both keys.", "Matched “mill” and “river”"),
             activated("Not selective.", "Matched “mill”"),
             activated("Always.", "Constant"),
-        ]
+        ],
+        "a key shaped like a regular expression is text"
     );
     set_lore(&mut chat, &mut config, json!({"lore_include_names": false, "lore_match_whole_words": false}));
     let contents = fired(&chat, &config, RequestType::Completion, None);
@@ -247,21 +246,19 @@ fn an_entry_s_depth_case_and_whole_word_switches_override_the_chat_s() {
         keyed("Chat's case.", &["tower"]),
         {"keys": ["tower"], "case_sensitive": false, "content": "Never case-sensitive."},
         keyed("Chat's words.", &["tow"]),
-        {"keys": ["tow"], "match_whole_words": true, "content": "Always whole words."},
-        {"keys": ["/Tow/"], "match_whole_words": true, "content": "A pattern inside a word."},
-        {"keys": ["/tower/"], "case_sensitive": false, "content": "A pattern's own case."}
+        {"keys": ["tow"], "match_whole_words": true, "content": "Always whole words."}
     ]);
     let (mut config, mut chat) = book_chat(&entries, &["A dragon circles."]);
     add_model_turn(&mut chat, "It lands.");
     add_user_turn(&mut chat, "Then the Tower?");
     let completion = RequestType::Completion;
-    let both = ["Own depth.", "Never case-sensitive.", "A pattern inside a word."];
-    let defaults = ["Own depth.", "Chat's case.", "Never case-sensitive.", "A pattern inside a word."];
+    let both = ["Own depth.", "Never case-sensitive."];
+    let defaults = ["Own depth.", "Chat's case.", "Never case-sensitive."];
     assert_eq!(fired(&chat, &config, completion, None), defaults, "Default reads the chat's settings");
     set_lore(&mut chat, &mut config, json!({"lore_case_sensitive": true}));
     assert_eq!(fired(&chat, &config, completion, None), both);
     set_lore(&mut chat, &mut config, json!({"lore_case_sensitive": false, "lore_match_whole_words": false}));
-    let parts = ["Own depth.", "Chat's case.", "Never case-sensitive.", "Chat's words.", "A pattern inside a word."];
+    let parts = ["Own depth.", "Chat's case.", "Never case-sensitive.", "Chat's words."];
     assert_eq!(fired(&chat, &config, completion, None), parts);
 }
 
@@ -291,8 +288,6 @@ fn an_entry_matches_the_fields_it_names_as_the_prompt_carries_them() {
         {"keys": ["User keeps"], "match_character_description": true, "content": "Description."},
         keyed("Messages only.", &["User keeps"]),
         {"keys": ["keeper"], "match_persona_description": true, "content": "Persona."},
-        {"keys": ["/turns[\\s\\S]*beacon/"], "match_character_description": true, "content": "Across."},
-        {"keys": ["/^User keeps/m"], "match_character_description": true, "content": "Not at a field's start."},
         {"keys": ["tide"], "match_character_description": true, "content": "Both."},
         {"keys": ["tide"], "selective": true, "secondary_keys": ["gull"], "match_persona_description": true,
          "content": "Secondary."},
@@ -309,7 +304,6 @@ fn an_entry_matches_the_fields_it_names_as_the_prompt_carries_them() {
         [
             activated("Description.", "Matched “User keeps” in the character description"),
             activated("Persona.", "Matched “keeper” in the persona description"),
-            activated("Across.", "Matched “/turns[\\s\\S]*beacon/”"),
             activated("Both.", "Matched “tide”"),
             activated("Secondary.", "Matched “tide” and “gull” in the persona description"),
         ],
@@ -425,8 +419,7 @@ fn an_activated_entry_s_content_brings_in_others_until_a_pass_activates_nothing_
         {"comment": "Boats", "keys": ["rivertown"], "prevent_recursion": true, "content": "Boats leave at dawn."},
         keyed("Dawn is cold.", &["dawn"]),
         {"keys": ["harbor"], "exclude_recursion": true, "content": "Docks."},
-        {"keys": ["rivertown"], "scan_depth": 0, "content": "Depth 0."},
-        keyed("Across.", &["/Mara\\?[\\s\\S]*Rivertown sits/"])
+        {"keys": ["rivertown"], "scan_depth": 0, "content": "Depth 0."}
     ]);
     let (mut config, mut chat) = book_chat(&entries, &["Where is Mara?"]);
     let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
@@ -437,7 +430,6 @@ fn an_activated_entry_s_content_brings_in_others_until_a_pass_activates_nothing_
             activated("The harbor freezes.", "Matched “Mara” and “harbor” in “Rivertown”"),
             activated("Rivertown sits on the harbor.", "Matched “rivertown” in “Mara”"),
             activated("Boats leave at dawn.", "Matched “rivertown” in “Mara”"),
-            activated("Across.", "Matched “/Mara\\?[\\s\\S]*Rivertown sits/”"),
         ],
         "keys are looked for in the messages first, the content joined after them; prevented content, a \
          non-recursable entry and depth 0 stay out"
@@ -691,7 +683,7 @@ fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
     let entries = json!([
         {"constant": true, "content": "Always."},
         keyed("Mara.", &["Mara"]),
-        keyed("Bell.", &["/bel+/"]),
+        keyed("Bell.", &["bell"]),
         keyed("Harbor.", &["harbor"]),
         {"keys": ["gulls"], "scan_depth": 2, "content": "Gulls."},
         {"keys": ["beacon"], "match_character_description": true, "content": "Beacon."}
@@ -700,7 +692,7 @@ fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
         book_chat(&entries, &["The harbor sleeps.", "A bell rings.", "Gulls cry.", "Mara waves.", "Hello.", "Hi."]);
     let always = activated("Always.", "Constant");
     let mara = activated("Mara.", "Matched “Mara” at depth 3 (minimum activations)");
-    let bell = activated("Bell.", "Matched “/bel+/” at depth 5 (minimum activations)");
+    let bell = activated("Bell.", "Matched “bell” at depth 5 (minimum activations)");
     let harbor = activated("Harbor.", "Matched “harbor” at depth 6 (minimum activations)");
     let three = vec![always.clone(), mara.clone(), bell.clone()];
     assert_eq!(
@@ -710,7 +702,7 @@ fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
     );
     let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
     let found = snapshot.plan.candidates.iter().find(|item| item.content == "Bell.").unwrap();
-    let stored = json!({"kind": "matched", "key": "/bel+/", "found_in": {"depth": 5}});
+    let stored = json!({"kind": "matched", "key": "bell", "found_in": {"depth": 5}});
     let trigger = &found.provenance.trigger;
     assert_eq!(serde_json::to_value(trigger).unwrap(), stored);
     assert_eq!(&serde_json::from_value::<Trigger>(stored).unwrap(), trigger, "read back from a record");

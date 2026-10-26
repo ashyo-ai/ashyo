@@ -1,14 +1,11 @@
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use fancy_regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{
-    ContextSection, ContextTemplate, GenerationType, LoreBook, LoreEntry, LorePosition, LoreSettings, REGEX_FLAGS,
-    SelectiveLogic,
+    ContextSection, ContextTemplate, GenerationType, LoreBook, LoreEntry, LorePosition, LoreSettings, SelectiveLogic,
 };
 use crate::prompt::{
     Candidate, CandidateKind, Lore, Macros, Placement, Role, apply_context_formatting, trim_whitespace,
@@ -219,30 +216,6 @@ fn parse_decorators(content: &str) -> (Vec<&str>, &str) {
     (decorators, "")
 }
 
-fn has_unescaped_slash(pattern: &str) -> bool {
-    pattern.match_indices('/').any(|(at, _)| !pattern[..at].ends_with('\\'))
-}
-
-fn parse_regex(key: &str) -> Option<Regex> {
-    let rest = key.strip_prefix('/')?;
-    let close = rest.rfind('/')?;
-    let (pattern, flags) = (&rest[..close], &rest[close + 1..]);
-    let repeated = flags.char_indices().any(|(at, flag)| flags[..at].contains(flag));
-    let known = flags.chars().all(|flag| REGEX_FLAGS.contains(flag));
-    if pattern.is_empty() || !known || repeated || has_unescaped_slash(pattern) {
-        return None;
-    }
-    let pattern = pattern.replace("\\/", "/");
-    let pattern = if flags.contains('y') { format!("\\G(?:{pattern})") } else { pattern };
-    RegexBuilder::new(&pattern)
-        .case_insensitive(flags.contains('i'))
-        .multi_line(flags.contains('m'))
-        .dot_matches_new_line(flags.contains('s'))
-        .oniguruma_mode(true)
-        .build()
-        .ok()
-}
-
 fn is_word(char: char) -> bool {
     char.is_ascii_alphanumeric() || char == '_'
 }
@@ -307,25 +280,14 @@ impl Window {
     }
 }
 
-type Regexes = RefCell<HashMap<String, Option<Regex>>>;
-
-fn locate(
-    (key, regex): (&str, Option<&Regex>),
-    (text, folded): (&str, &str),
-    case_sensitive: bool,
-    whole_words: bool,
-) -> Option<(usize, bool)> {
-    if let Some(regex) = regex {
-        return Some((regex.find(text).ok()??.start(), false));
-    }
+fn locate(key: &str, (text, folded): (&str, &str), case_sensitive: bool, whole_words: bool) -> Option<usize> {
     let (haystack, key): (&str, Cow<str>) =
         if case_sensitive { (text, key.into()) } else { (folded, key.to_lowercase().into()) };
-    let at = if whole_words && key.split_whitespace().nth(1).is_none() {
+    if whole_words && key.split_whitespace().nth(1).is_none() {
         standalone(haystack, &key)
     } else {
         haystack.find(key.as_ref())
-    };
-    Some((at?, !case_sensitive))
+    }
 }
 
 const FIELD_JOINER: &str = "\n\u{1}";
@@ -368,30 +330,23 @@ struct Haystack<'a> {
     parts: Vec<(Part<'a>, usize, usize)>,
     ends: &'a [(usize, usize)],
     base: usize,
-    regexes: &'a Regexes,
     macros: &'a Macros,
     case_sensitive: bool,
     whole_words: bool,
 }
 
 impl Haystack<'_> {
-    fn find(&self, key: &str) -> Option<(usize, bool)> {
+    fn find(&self, key: &str) -> Option<usize> {
         let expanded = self.macros.expand(key);
         let expanded = trim_whitespace(&expanded);
         if expanded.is_empty() {
             return None;
         }
-        let mut regexes = self.regexes.borrow_mut();
-        let regex = if expanded.starts_with('/') {
-            regexes.entry(expanded.to_owned()).or_insert_with(|| parse_regex(expanded)).as_ref()
-        } else {
-            None
-        };
-        let haystack = (self.text.as_ref(), self.folded.as_ref());
-        locate((expanded, regex), haystack, self.case_sensitive, self.whole_words)
+        locate(expanded, (self.text.as_ref(), self.folded.as_ref()), self.case_sensitive, self.whole_words)
     }
 
-    fn place(&self, (at, folded): (usize, bool)) -> Option<FoundIn> {
+    fn place(&self, at: usize) -> Option<FoundIn> {
+        let folded = !self.case_sensitive;
         let start = |&(_, text, folded_at): &(Part, usize, usize)| if folded { folded_at } else { text };
         let part = self.parts.iter().rev().find(|part| start(part) <= at).map(|&(part, ..)| part);
         match part {
@@ -413,7 +368,6 @@ struct Matching<'a> {
     widening: bool,
     sources: Vec<(ScanSource, Folded)>,
     recursed: Recursed,
-    regexes: Regexes,
 }
 
 const DEEPEST_SCAN: usize = 1000;
@@ -442,8 +396,8 @@ impl Matching<'_> {
         let message = (&text[before.0 + 1..], &folded[before.1 + 1..]);
         let case_sensitive = entry.case_sensitive.unwrap_or(settings.lore_case_sensitive);
         let whole_words = entry.match_whole_words.unwrap_or(settings.lore_match_whole_words);
-        let opaque = |key: &str| key.starts_with('/') || key.contains("{{") || key.contains('\n');
-        let found = |key: &str| locate((key, None), message, case_sensitive, whole_words).is_some();
+        let opaque = |key: &str| key.contains("{{") || key.contains('\n');
+        let found = |key: &str| locate(key, message, case_sensitive, whole_words).is_some();
         keys(&entry.keys).chain(keys(&entry.secondary_keys)).any(|key| opaque(key) || found(key))
     }
 
@@ -486,7 +440,6 @@ impl Matching<'_> {
             parts,
             ends,
             base,
-            regexes: &self.regexes,
             macros: self.scene.macros,
             case_sensitive: entry.case_sensitive.unwrap_or(settings.lore_case_sensitive),
             whole_words: entry.match_whole_words.unwrap_or(settings.lore_match_whole_words),
@@ -768,7 +721,6 @@ pub(super) fn activate_lore<'a>(books: &[&'a LoreBook], scene: &Scene, mut rolls
             .map(|(source, text)| (*source, Folded::new(text)))
             .collect(),
         recursed: Recursed::default(),
-        regexes: Regexes::default(),
     };
     matching.window.reach(scene.transcript, depth(deepest), settings.lore_include_names);
     let render = |content: &str| apply_context_formatting(scene.template, &scene.macros.expand(content), false);
@@ -933,15 +885,7 @@ pub(super) fn collect_depth_lore_candidates(candidates: &mut Vec<Candidate>, act
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_regex, weighted};
-
-    #[test]
-    fn a_regex_key_anchors_with_y_reads_escaped_angle_brackets_literally_and_refuses_repeated_flags() {
-        let matches = |key: &str, text: &str| parse_regex(key).is_some_and(|regex| regex.is_match(text).unwrap());
-        assert_eq!([matches("/b/y", "ab"), matches("/b/y", "ba")], [false, true]);
-        assert_eq!([matches(r"/\<b\>/", "<b>"), matches(r"/\<b\>/", "b")], [true, false]);
-        assert!(parse_regex("/a/gg").is_none());
-    }
+    use super::weighted;
 
     #[test]
     fn a_weighted_pick_gives_each_member_its_weight_s_share_of_the_draws() {

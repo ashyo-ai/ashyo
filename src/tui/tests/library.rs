@@ -253,7 +253,7 @@ fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
     assert_eq!(board(&mut app).current().unwrap().label, "Comment", "on its first field");
     assert_eq!(footer(&mut app), "enter: change, esc: back");
     set_field(&mut app, "Comment", 0, "Dragons");
-    set_field(&mut app, "Keys", 0, "dragon, /wyrms?/i");
+    set_field(&mut app, "Keys", 0, "dragon, wyrm");
     set_field(&mut app, "Insertion order", 0, "7");
     open_row(&mut app, "Constant");
     pick(&mut app, "Position", 0, "After character");
@@ -261,7 +261,7 @@ fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
     let dragons = LoreEntry {
         uid: 1,
         comment: "Dragons".to_owned(),
-        keys: vec!["dragon".to_owned(), "/wyrms?/i".to_owned()],
+        keys: vec!["dragon".to_owned(), "wyrm".to_owned()],
         constant: true,
         insertion_order: 7,
         position: LorePosition::AfterChar,
