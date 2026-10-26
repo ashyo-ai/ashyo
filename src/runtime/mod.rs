@@ -361,15 +361,6 @@ impl Runtime {
         self.paths.data_dir()
     }
 
-    pub fn set_provider(&self, provider: config::Provider) {
-        let mut shared = self.lock();
-        let shipped = (shared.config.providers.iter_mut())
-            .find(|shipped| shipped.key == provider.key)
-            .expect("every provider key is shipped");
-        *shipped = provider;
-        shared.revise();
-    }
-
     pub fn history(&self) -> History {
         History::new(self.paths.data_dir().join(history::FILE))
     }
