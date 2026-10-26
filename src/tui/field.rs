@@ -1,5 +1,5 @@
 use ashyo::config::{Kind, ProviderKey, join_keys, split_keys};
-use ashyo::view::{Control, LabeledOption, ListEntry, NamedOption, Number, SamplerField, UNSET, ViewField};
+use ashyo::view::{Control, LabeledOption, ListEntry, NamedOption, Number, UNSET, ViewField};
 use ratatui::style::Color;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -295,7 +295,7 @@ pub fn choices<'a, C: Choice + 'a>(options: impl IntoIterator<Item = &'a C>) -> 
     options.into_iter().map(Choice::choice).collect()
 }
 
-pub fn sampler_options<V>(field: &SamplerField<V>) -> Vec<(Value, String)> {
+pub fn sampler_options<V>(field: &ViewField<V>) -> Vec<(Value, String)> {
     let unset = (field.nullable && !field.options.is_empty()).then(|| (Value::Null, UNSET.to_owned()));
     unset.into_iter().chain(choices(&field.options)).collect()
 }

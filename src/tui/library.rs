@@ -81,8 +81,8 @@ impl Library {
                     Ok(item) => {
                         match &item {
                             LibraryItem::Connection(item) => self.provider = item.connection_provider,
-                            LibraryItem::Fields(item) if kind.key == Kind::LoreBook => {
-                                let entries = item.fields.iter().find(|field| field.key == "entries");
+                            LibraryItem::Fields(fields) if kind.key == Kind::LoreBook => {
+                                let entries = fields.iter().find(|field| field.key == "entries");
                                 let entries = entries.and_then(|field| field.value.value.as_array());
                                 self.entries = entries.cloned().unwrap_or_default();
                             }
@@ -338,12 +338,12 @@ fn item_sections(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Section> {
     let target = |key: &str| Target::Item(kind, name.to_owned(), key.to_owned());
     let mut sections = Vec::new();
     match item {
-        LibraryItem::Fields(item) => {
-            let rows = item.fields.iter().flat_map(|field| field_rows(target(field.key), field));
+        LibraryItem::Fields(fields) => {
+            let rows = fields.iter().flat_map(|field| field_rows(target(field.key), field));
             sections.push(Section::top(rows.collect()));
         }
-        LibraryItem::Samplers(item) => {
-            for group in &item.groups {
+        LibraryItem::Samplers(groups) => {
+            for group in groups {
                 let rows = group.fields.iter().map(|field| {
                     let (value, options) = (&field.value, field::sampler_options(field));
                     Row::of(target(field.key), field, &value.value, &value.display, options).note_if(limits(field))

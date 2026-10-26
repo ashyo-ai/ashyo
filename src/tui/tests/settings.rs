@@ -301,6 +301,7 @@ fn each_control_edits_its_value_in_its_row() {
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app));
     open_category(&mut app, Category::Samplers);
+    assert_eq!(value_of(&mut app, "Global bans", 0).0, "None");
     open_row(&mut app, "Banned tokens/strings");
     type_text(&mut app, "one");
     chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);

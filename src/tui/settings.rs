@@ -4,8 +4,8 @@ use ashyo::chat::Setting;
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::runtime::{self, Runtime};
 use ashyo::view::{
-    ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, SamplerField, ViewField, setting_value,
-    ui_values, ungrouped,
+    ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, ViewField, setting_value, ui_values,
+    ungrouped,
 };
 use ratatui::text::Line;
 use serde_json::{Value, json};
@@ -398,7 +398,7 @@ impl Settings {
         let s = &self.view;
         let presets = (s.connection_presets.iter())
             .map(|p| {
-                let label = format!("{} · {} · {}", p.name, p.provider_label, p.protocol_label);
+                let label = format!("{} · {} · {}", p.name, p.provider.label(), p.protocol.label());
                 (p.name.clone(), label)
             })
             .collect();
@@ -416,7 +416,7 @@ impl Settings {
         .kind(Kind::Connection)
         .overridden(provider_overridden);
         if let Some(preset) = preset.filter(|_| provider_overridden) {
-            provider = provider.note(format!("Inherits: {}", preset.provider_label));
+            provider = provider.note(format!("Inherits: {}", preset.provider.label()));
         }
         let mut route = vec![provider];
         if let Some(protocol) = s.connection_protocol {
@@ -425,7 +425,7 @@ impl Settings {
             let mut row =
                 Row::field("Protocol", protocol.label(), edit).kind(Kind::Connection).overridden(protocol_overridden);
             if let Some(preset) = preset.filter(|_| protocol_overridden) {
-                row = row.note(format!("Inherits: {}", preset.protocol_label));
+                row = row.note(format!("Inherits: {}", preset.protocol.label()));
             }
             route.push(row);
         }
@@ -489,11 +489,11 @@ impl Settings {
             let mut rows = Vec::new();
             for field in &group.fields {
                 rows.push(sampler_row(kind, field));
-                if let Some(related) = field.extra {
+                if field.key == "banned_tokens" {
                     let bans = &s.global_banned_tokens;
-                    let edit = Field::new(Target::GlobalBans, related.control, bans.value.clone());
+                    let edit = Field::new(Target::GlobalBans, Control::BannedTokens, bans.value.clone());
                     rows.push(
-                        Row::field(related.label, bans.display.clone(), edit)
+                        Row::field("Global bans", bans.display.clone(), edit)
                             .note("applied under every text-completions sampler preset"),
                     );
                 }
@@ -505,7 +505,7 @@ impl Settings {
 
     fn prompt_sections(&self) -> Vec<Section> {
         let s = &self.view;
-        let prompts = (s.system_prompts.iter()).map(|p| (p.name.clone(), p.name.clone())).collect();
+        let prompts = (s.system_prompts.iter()).map(|name| (name.clone(), name.clone())).collect();
         let selector = self.selector(Kind::SystemPrompt, prompts, Some("None"));
         let content = s.system_prompt.as_deref().unwrap_or(&s.system_prompt_default);
         let preview = if content.is_empty() {
@@ -531,7 +531,7 @@ impl Settings {
             );
         }
         sections.push(Section::new("Context template", rows));
-        if s.prompt_serialized {
+        if s.connection_protocol == Some(Protocol::TextCompletions) {
             let templates = (s.instruct_templates.iter()).map(|name| (name.clone(), name.clone())).collect();
             let mut rows = vec![self.selector(Kind::InstructTemplate, templates, None)];
             for field in &s.instruct_template_fields {
@@ -560,7 +560,7 @@ impl Settings {
         let participants = [(Kind::Persona, "Persona", &s.personas), (Kind::Character, "Character", &s.characters)];
         let mut sections = Vec::new();
         for ((kind, title, options), setting) in participants.into_iter().zip(&self.descriptions) {
-            let names = options.iter().map(|o| (o.name.clone(), o.name.clone())).collect();
+            let names = options.iter().map(|name| (name.clone(), name.clone())).collect();
             let preset = setting.overridden.then(|| format!("Preset: {}", truncate(&setting.base_display)));
             let edit = Field::new(Target::Participant(kind), Control::TextArea, setting.value.clone());
             let row =
@@ -571,7 +571,7 @@ impl Settings {
     }
 }
 
-fn sampler_row(kind: Kind, field: &SamplerField<ChatValue>) -> Row {
+fn sampler_row(kind: Kind, field: &ViewField<ChatValue>) -> Row {
     let value = &field.value;
     let default = value.overridden.then(|| format!("Default: {}", truncate(&value.base_display)));
     let row = Row::of(Target::Sampler(field.key), field, &value.value, &value.display, field::sampler_options(field));

@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use super::connection;
 use super::field::{Control, DEFAULT, EntryAction, Group, LabeledOption, ListEntry, NamedOption, ViewField, display};
 use super::listing::folded;
-use super::sampler::{self, Related};
+use super::sampler;
 use crate::chat::Result;
 use crate::config::node::{fields, load_vec};
 use crate::config::registry::Field;
@@ -43,12 +43,6 @@ pub fn library_kinds() -> Vec<LibraryKind> {
         kind(Kind::Character, "Characters", "Character"),
         kind(Kind::LoreBook, "Lore books", "Lore book"),
     ]
-}
-
-impl ContextSection {
-    pub fn locked(self) -> bool {
-        self.is_lore()
-    }
 }
 
 crate::labels!(ContextSection);
@@ -112,7 +106,7 @@ fn moves(index: usize, last: usize) -> impl Iterator<Item = EntryAction> {
         .filter_map(|(offered, act)| offered.then_some(act))
 }
 
-fn names_value(control: Control, names: &[String], choices: Vec<String>) -> ItemValue {
+pub(super) fn names_value(control: Control, names: &[String], choices: Vec<String>) -> ItemValue {
     let (title, add, ordered) = match control {
         Control::LoreBooks => ("Lore book", ADD_LORE_BOOK, true),
         _ => ("Character", ADD_CHARACTER, false),
@@ -130,10 +124,6 @@ fn names_value(control: Control, names: &[String], choices: Vec<String>) -> Item
     let value = json!(names);
     let display = display(&value, control, &[]);
     ItemValue { value, display, entries, choices: Some(choices) }
-}
-
-pub(super) fn lore_books_value(config: &Config, books: &[String]) -> ItemValue {
-    names_value(Control::LoreBooks, books, config.item_names(Kind::LoreBook))
 }
 
 fn character_filter_fields(
@@ -197,7 +187,7 @@ fn context_row_entries(value: &Value) -> (Value, Vec<ListEntry>) {
             let mut actions: Vec<EntryAction> = moves(index, last).collect();
             actions.push(EntryAction::EditPrefix);
             let entry = ListEntry::new(Some(index), text, format!("{label} prefix"), actions).checked(row.is_on());
-            ListEntry { locked: row.section.locked(), ..entry }
+            ListEntry { locked: row.section.is_lore(), ..entry }
         })
         .collect();
     let value = (rows.iter())
@@ -281,20 +271,10 @@ pub struct LibraryConnection {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct LibrarySamplers {
-    pub groups: Vec<Group<ItemValue, Option<Related>>>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct LibraryFields {
-    pub fields: Vec<LibraryField<ItemValue>>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub enum LibraryItem {
     Connection(LibraryConnection),
-    Samplers(LibrarySamplers),
-    Fields(LibraryFields),
+    Samplers(Vec<Group<ItemValue>>),
+    Fields(Vec<LibraryField<ItemValue>>),
 }
 
 pub(super) fn provider_options(config: &Config) -> Vec<NamedOption<ProviderKey>> {
@@ -334,12 +314,10 @@ pub(crate) fn library_item(config: &Config, kind: Kind, name: Option<&str>) -> R
                 Kind::ChatCompletions => Protocol::ChatCompletions,
                 _ => Protocol::TextCompletions,
             };
-            Ok(LibraryItem::Samplers(LibrarySamplers {
-                groups: sampler::sampler_fields(protocol, |field| {
-                    Ok(sampler::library_value(protocol, &fields, field))
-                })?,
-            }))
+            Ok(LibraryItem::Samplers(sampler::sampler_fields(protocol, |field| {
+                Ok(sampler::library_value(protocol, &fields, field))
+            })?))
         }
-        _ => Ok(LibraryItem::Fields(LibraryFields { fields: item_fields(config, kind, &fields) })),
+        _ => Ok(LibraryItem::Fields(item_fields(config, kind, &fields))),
     }
 }

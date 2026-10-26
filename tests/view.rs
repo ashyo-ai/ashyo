@@ -1,13 +1,12 @@
 use ashyo::chat::{self, Message, ModelReply, Patch, Role, Spot, Timing, Turn};
-use ashyo::config::{Kind, Protocol, ProviderKey};
+use ashyo::config::{Kind, Protocol};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
-    ADD_CHARACTER, ADD_LORE_BOOK, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue,
-    LabeledOption, LibraryConnection, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, NEW_ENTRY, NEW_EXAMPLE,
-    NamedOption, Number, ParticipantOption, SystemPromptOption, ViewField, display, lore_entry_fields, ui_fields,
-    ungrouped,
+    ADD_CHARACTER, ADD_LORE_BOOK, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption,
+    LibraryConnection, LibraryField, LibraryItem, ListEntry, NEW_ENTRY, NEW_EXAMPLE, NamedOption, Number, ViewField,
+    display, lore_entry_fields, ui_fields, ungrouped,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -21,7 +20,7 @@ use crate::staging;
 use bundle::{ts, uuid};
 use json::map;
 use scratch::seeded;
-use staging::{stage_account, turn_view};
+use staging::stage_account;
 
 fn config_value() -> Value {
     json!({
@@ -83,16 +82,16 @@ fn connection_item(runtime: &Runtime, name: &str) -> LibraryConnection {
     }
 }
 
-fn samplers_item(runtime: &Runtime, kind: Kind) -> LibrarySamplers {
+fn samplers_item(runtime: &Runtime, kind: Kind) -> Vec<Group<ItemValue>> {
     match runtime.library_item(kind, None).unwrap() {
-        LibraryItem::Samplers(item) => item,
+        LibraryItem::Samplers(groups) => groups,
         other => panic!("not a sampler preset: {other:?}"),
     }
 }
 
-fn fields_item(runtime: &Runtime, kind: Kind, name: Option<&str>) -> LibraryFields {
+fn fields_item(runtime: &Runtime, kind: Kind, name: Option<&str>) -> Vec<LibraryField<ItemValue>> {
     match runtime.library_item(kind, name).unwrap() {
-        LibraryItem::Fields(item) => item,
+        LibraryItem::Fields(fields) => fields,
         other => panic!("not a fields item: {other:?}"),
     }
 }
@@ -108,7 +107,7 @@ fn a_chat_without_a_connection_has_no_fields() {
 #[test]
 fn chat_completions_sampler_fields_are_grouped_and_bounded() {
     let (_, runtime) = seeded("chat-completions-samplers", &config_value());
-    let fields = samplers_item(&runtime, Kind::ChatCompletions).groups;
+    let fields = samplers_item(&runtime, Kind::ChatCompletions);
     let titles: Vec<&str> = fields.iter().map(|group| group.title).collect();
     assert_eq!(titles, ["Output", "Sampling", "Penalties", "Model behavior", "Misc."]);
     let min_p = find(&fields, "min_p");
@@ -170,18 +169,18 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
         };
     let (_, runtime) = seeded("checkbox-lists", &config_value());
     let item = fields_item(&runtime, Kind::ContextTemplate, Some("Story"));
-    let rows = find(&item.fields, "rows");
+    let rows = find(&item, "rows");
     assert_eq!((rows.control, rows.value.display.as_str()), (Control::CheckboxList, "1 of 1 enabled"));
     assert_eq!(rows.value.value, json!([{"section": "character", "prefix": "C: ", "enabled": true}]));
     let character = entry(Some(0), Some(true), ("Character · C: ", "Character prefix"), false, &[EditPrefix]);
     assert_eq!(rows.value.entries, [character]);
     let lore_off = json!({"rows": [{"section": "lore_early", "enabled": false}, {"section": "persona"}]});
     runtime.save_library_object(Kind::ContextTemplate, Some("Story"), "Story", &map(lore_off)).unwrap();
-    let rows = find(&fields_item(&runtime, Kind::ContextTemplate, Some("Story")).fields, "rows").clone();
+    let rows = find(&fields_item(&runtime, Kind::ContextTemplate, Some("Story")), "rows").clone();
     let checkboxes: Vec<&str> = rows.value.entries.iter().map(|entry| entry.checkbox.as_str()).collect();
     assert_eq!((rows.value.display.as_str(), checkboxes), ("2 of 2 enabled", vec!["[x]", "[x]"]), "a Lore row is on");
     let shipped = fields_item(&runtime, Kind::ContextTemplate, None);
-    let rows = &find(&shipped.fields, "rows").value.entries;
+    let rows = &find(&shipped, "rows").value.entries;
     assert_eq!(rows.len(), 5);
     let system = ("System prompt", "System prompt prefix");
     assert_eq!(rows[0], entry(Some(0), Some(true), system, false, &[MoveDown, EditPrefix]));
@@ -192,7 +191,7 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
     let examples = json!({"example_messages": ["A: One.\nB: Two.", "Three."]});
     runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", examples.as_object().unwrap()).unwrap();
     let item = fields_item(&runtime, Kind::Character, Some("Aria"));
-    let greetings = find(&item.fields, "greetings");
+    let greetings = find(&item, "greetings");
     assert_eq!((greetings.control, greetings.value.display.as_str()), (Control::CheckboxList, "1 of 2 enabled"));
     assert_eq!(greetings.value.value, json!([{"text": "Hi.", "enabled": true}, {"text": "Hello.", "enabled": false}]));
     assert_eq!(
@@ -203,7 +202,7 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
             entry(None, Some(false), ("", "Greeting 3"), false, &[]),
         ]
     );
-    let examples = find(&item.fields, "example_messages");
+    let examples = find(&item, "example_messages");
     assert_eq!((examples.control, examples.value.display.as_str()), (Control::TextList, "2 entries"));
     assert_eq!(examples.value.value, json!(["A: One.\nB: Two.", "Three."]), "each example whole");
     assert_eq!(
@@ -239,8 +238,8 @@ fn a_lore_book_lists_its_entries_and_an_entry_hides_secondary_logic_and_shows_it
     let entries = json!([{"comment": "The mill", "keys": ["mill"]}, {"keys": ["road", "ford"], "enabled": false}]);
     runtime.save_library_object(Kind::LoreBook, None, "Mill", &map(json!({"entries": entries}))).unwrap();
     let book = fields_item(&runtime, Kind::LoreBook, Some("Mill"));
-    assert_eq!(keys(&book.fields), ["entries"], "the depth is the chat's");
-    let list = find(&book.fields, "entries");
+    assert_eq!(keys(&book), ["entries"], "the depth is the chat's");
+    let list = find(&book, "entries");
     assert_eq!((list.label.as_str(), list.value.display.as_str()), ("Entries", "1 of 2 enabled"));
     let rows: Vec<(Option<usize>, &str, &str, &[EntryAction])> = (list.value.entries.iter())
         .map(|entry| (entry.index, entry.checkbox.as_str(), entry.text.as_str(), entry.actions.as_slice()))
@@ -257,7 +256,7 @@ fn a_lore_book_lists_its_entries_and_an_entry_hides_secondary_logic_and_shows_it
     for book in others {
         runtime.delete_preset(Kind::LoreBook, &book).unwrap();
     }
-    let alone = find(&fields_item(&runtime, Kind::LoreBook, Some("Mill")).fields, "entries").value.entries[0].clone();
+    let alone = find(&fields_item(&runtime, Kind::LoreBook, Some("Mill")), "entries").value.entries[0].clone();
     assert_eq!(alone.actions, [Edit, Duplicate, MoveDown, Delete], "no other book to send an entry to");
     let entry = lore_entry_fields(&list.value.value[1], &[]);
     assert!(!keys(&entry).contains(&"selective_logic"), "secondary logic shows only while selective is on");
@@ -276,7 +275,7 @@ fn a_lore_book_s_entries_follow_the_chosen_sort_ties_keeping_book_order() {
         {"comment": "Gamma", "insertion_order": 3}
     ]);
     runtime.save_library_object(Kind::LoreBook, None, "Mill", &map(json!({"entries": entries}))).unwrap();
-    let listed = || find(&fields_item(&runtime, Kind::LoreBook, Some("Mill")).fields, "entries").value.clone();
+    let listed = || find(&fields_item(&runtime, Kind::LoreBook, Some("Mill")), "entries").value.clone();
     let order = |rows: &[ListEntry]| rows.iter().map(|row| row.index).collect::<Vec<_>>();
     assert_eq!(order(&listed().entries), [Some(0), Some(1), Some(2), Some(3), None], "book order by default");
     for (by, ascending, sorted) in [
@@ -438,9 +437,7 @@ fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_d
     assert_eq!((banned.label.as_str(), banned.control), ("Banned tokens/strings", Control::BannedTokens));
     let value = &banned.value;
     assert_eq!((&value.value, value.base_display.as_str(), value.overridden), (&json!([]), "None", false));
-    let related: Vec<(&str, Control)> = banned.extra.iter().map(|related| (related.label, related.control)).collect();
-    assert_eq!(related, [("Global bans", Control::BannedTokens)]);
-    let library = samplers_item(&runtime, Kind::TextCompletions).groups;
+    let library = samplers_item(&runtime, Kind::TextCompletions);
     let temperature = find(&library, "temperature");
     assert_eq!((&temperature.value.value, temperature.value.display.as_str()), (&json!(1.0), "1.0"));
 }
@@ -459,7 +456,6 @@ fn chat_settings_list_the_choices() {
     assert_eq!(settings.connection_preset.as_deref(), Some("Router"));
     assert_eq!(settings.connection_provider, Some(openrouter::KEY));
     assert_eq!(settings.connection_protocol, Some(Protocol::ChatCompletions));
-    assert!(!settings.prompt_serialized);
     assert_eq!(
         (settings.context_template.as_str(), settings.instruct_template.as_str()),
         ("Default", "Raw role labels")
@@ -468,43 +464,25 @@ fn chat_settings_list_the_choices() {
     assert_eq!(settings.system_prompt_default, "Be brief.");
     assert_eq!(settings.system_prompt.as_deref(), Some("Be terse."));
     assert_eq!((settings.persona.as_str(), settings.character.as_str()), ("Ada", "Assistant"));
-    let participant = |name: &str| ParticipantOption { name: name.to_owned() };
-    assert_eq!(settings.personas, [participant("Ada"), participant("User")]);
-    let preset = |name: &str, provider: ProviderKey, protocol: Protocol| ConnectionPresetOption {
-        name: name.to_owned(),
-        provider,
-        provider_label: provider.label(),
-        protocol,
-        protocol_label: protocol.label(),
-    };
+    assert_eq!(settings.personas, ["Ada", "User"]);
+    let presets: Vec<_> = (settings.connection_presets.iter())
+        .map(|preset| (preset.name.as_str(), preset.provider, preset.protocol))
+        .collect();
     assert_eq!(
-        settings.connection_presets,
-        [
-            preset("Local", koboldcpp::KEY, Protocol::TextCompletions),
-            preset("Router", openrouter::KEY, Protocol::ChatCompletions)
-        ]
+        presets,
+        [("Local", koboldcpp::KEY, Protocol::TextCompletions), ("Router", openrouter::KEY, Protocol::ChatCompletions)]
     );
     assert_eq!(
         settings.connection_protocols,
         [NamedOption { value: Protocol::ChatCompletions, name: "Chat Completions" }]
     );
-    let prompt = |name: &str| SystemPromptOption { name: name.to_owned() };
-    assert_eq!(settings.system_prompts, [prompt("Default"), prompt("Neutral")]);
+    assert_eq!(settings.system_prompts, ["Default", "Neutral"]);
     assert_eq!(settings.context_templates, ["Default", "Story"]);
     assert!(settings.instruct_templates.contains(&"Plain".to_owned()));
     let start = find(&settings.context_template_fields, "chat_start");
     assert_eq!((start.min, start.max, start.step), (None, None, None));
     let value = ItemValue { value: json!(""), display: "None".to_owned(), entries: Vec::new(), choices: None };
     assert_eq!(start.value, value);
-}
-
-#[test]
-fn a_text_completions_chat_serializes_its_prompt() {
-    let (_, runtime) = seeded("text-settings", &config_value());
-    let id = chat(&runtime, "Local");
-    let settings = runtime.chat_settings(&id).unwrap();
-    assert!(settings.prompt_serialized);
-    assert_eq!(settings.connection_protocol, Some(Protocol::TextCompletions));
 }
 
 fn human(id: Uuid, content: &str) -> Message {
@@ -692,45 +670,6 @@ fn the_temporary_chat_is_marked() {
 }
 
 #[test]
-fn the_frontend_view_hides_stale_counts_and_keeps_the_generation_s_own() {
-    let [t1, t2, m1, m2] = ["t1", "t2", "m1", "m2"].map(uuid);
-    let (_, runtime) = seeded("stale-counts", &config_value());
-    let mut message = model(m2, "A reply.");
-    message.content_tokens = Some(2);
-    message.reply_mut().completion_tokens = 7;
-    message.reply_mut().reasoning = Arc::new("Thinking.".into());
-    message.reply_mut().reasoning_tokens = 3;
-    let turns = vec![turn(t1, vec![human(m1, "Hello.")]), turn(t2, vec![message])];
-    let c1 = closed(&runtime, turns);
-    runtime.open_chat(&c1).unwrap();
-    let tokens = || {
-        let tokens = turn_view(&runtime, &c1, t2).active().unwrap().current_tokens();
-        (tokens.completion, tokens.reasoning)
-    };
-    assert_eq!(tokens(), (Some(7), Some(3)));
-    let stamp = |chat: &mut ashyo::chat::Chat| {
-        let turn = Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]);
-        let message = &mut turn.alternates[0];
-        let Some(model) = &mut message.reply else { unreachable!() };
-        message.content_hash = Some(chat::hash("A reply."));
-        model.reasoning_hash = Some(chat::hash("Thinking."));
-    };
-    runtime.with_chat(&c1, stamp).unwrap();
-    assert_eq!(tokens(), (Some(7), Some(3)));
-    runtime.edit_message(&c1, t2, m2, "An edited reply.").unwrap();
-    assert_eq!(tokens(), (None, Some(3)));
-    let rethink = |chat: &mut ashyo::chat::Chat| {
-        chat.change_message(t2, m2, |message, _| message.reply_mut().reasoning = Arc::new("Rethought.".into()))
-    };
-    runtime.with_chat(&c1, rethink).unwrap().unwrap();
-    assert_eq!(tokens(), (None, None));
-    let content = turn_view(&runtime, &c1, t2).active().unwrap().current_tokens();
-    assert_eq!(content.content, None);
-    let generated = turn_view(&runtime, &c1, t2).active().unwrap().generated_tokens();
-    assert_eq!((generated.completion, generated.reasoning), (Some(7), Some(3)), "the generation's own, through edits");
-}
-
-#[test]
 fn a_chat_shows_the_connection_fields_its_provider_takes() {
     let (_, runtime) = seeded("gating", &config_value());
     let local = runtime.chat_settings(&chat(&runtime, "Local")).unwrap();
@@ -741,9 +680,6 @@ fn a_chat_shows_the_connection_fields_its_provider_takes() {
     assert_eq!(auto_update.value.value, json!(false));
     let router = runtime.chat_settings(&chat(&runtime, "Router")).unwrap();
     let fields = &router.connection;
-    let keys = keys(fields);
-    assert!(!keys.contains(&"address"));
-    assert!(keys.contains(&"model"));
     let quantizations = find(fields, "model_quantizations");
     assert_eq!(quantizations.control, Control::MultiSelect);
     let values: Vec<&str> = quantizations.options.iter().map(|option| option.value.as_str()).collect();

@@ -24,15 +24,6 @@ pub enum Protocol {
     TextCompletions,
 }
 
-impl Protocol {
-    pub fn serializes_prompt(self) -> bool {
-        match self {
-            Protocol::ChatCompletions => false,
-            Protocol::TextCompletions => true,
-        }
-    }
-}
-
 crate::labels!(Protocol);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]

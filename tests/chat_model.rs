@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ashyo::chat::{
     Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, Store, TreeViewKind, Turn,
-    Unsaved,
+    Unsaved, hash,
 };
 use ashyo::config::{Config, Kind};
 use serde_json::{Value, json};
@@ -122,6 +122,28 @@ fn editing_marks_the_message_turn_and_chat() {
     assert!(message.time_modified.is_some() && chat.turns[0].time_modified.is_some() && chat.time_modified.is_some());
     assert!(matches!(chat.change_message(id("t"), id("zz"), |_, _| ()), Err(Error::MessageNotFound)));
     assert!(matches!(chat.change_message(id("zz"), id("u"), |_, _| ()), Err(Error::TurnNotFound)));
+}
+
+#[test]
+fn an_edit_hides_the_stale_counts_and_keeps_the_generation_s_own() {
+    let mut message =
+        Message { content: Arc::new("A reply.".into()), content_tokens: Some(2), ..generated("m", 0.0, 0.0) };
+    message.content_hash = Some(hash("A reply."));
+    let reply = message.reply_mut();
+    (reply.completion_tokens, reply.reasoning, reply.reasoning_tokens) = (7, Arc::new("Thinking.".into()), 3);
+    reply.reasoning_hash = Some(hash("Thinking."));
+    let mut chat = chat(vec![turn("t", vec![message], 0)]);
+    let current = |chat: &Chat| chat.find_message(id("m")).unwrap().current_tokens();
+    let tokens = |chat: &Chat| (current(chat).completion, current(chat).reasoning);
+    assert_eq!(tokens(&chat), (Some(7), Some(3)));
+    chat.edit_message(&Config::default(), id("t"), id("m"), "An edited reply.").unwrap();
+    assert_eq!(tokens(&chat), (None, Some(3)));
+    chat.change_message(id("t"), id("m"), |message, _| message.reply_mut().reasoning = Arc::new("Rethought.".into()))
+        .unwrap();
+    assert_eq!(tokens(&chat), (None, None));
+    assert_eq!(current(&chat).content, None);
+    let generated = chat.find_message(id("m")).unwrap().generated_tokens();
+    assert_eq!((generated.completion, generated.reasoning), (Some(7), Some(3)), "the generation's own, through edits");
 }
 
 #[test]

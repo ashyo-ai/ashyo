@@ -889,7 +889,7 @@ fn every_refusal_uses_its_field_label_through_every_path() {
         };
         let connection = ungrouped(&connection.groups)
             .map(|field| ((Kind::Connection, preset), field.key, cases(&field.label, field.min, field.max, &[])));
-        let samplers = ungrouped(&sampler.groups)
+        let samplers = ungrouped(&sampler)
             .map(|field| ((samplers, presets), field.key, cases(&field.label, field.min, field.max, &field.options)));
         for (item, key, cases) in connection.chain(samplers) {
             for via in ["chat", "library"] {
@@ -952,7 +952,7 @@ fn every_refusal_uses_its_field_label_through_every_path() {
     for kind in [Kind::ContextTemplate, Kind::InstructTemplate] {
         let name = kind.default_name().unwrap();
         let LibraryItem::Fields(fields) = item(kind, name) else { panic!("a library item") };
-        for field in &fields.fields {
+        for field in &fields {
             for (value, refusal) in cases(&field.label, None, None, &field.options) {
                 assert_eq!(write(&runtime, "", "library", (kind, name), field.key, &value), refusal, "{}", field.key);
                 checked += 1;

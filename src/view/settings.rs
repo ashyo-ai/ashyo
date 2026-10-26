@@ -3,29 +3,17 @@ use serde_json::{Map, Value};
 use super::connection;
 use super::field::{ChatValue, Control, Group, NamedOption, ViewField, display, grouped, ungrouped};
 use super::library::{self, ItemValue, LibraryField};
-use super::sampler::{self, Related};
+use super::sampler;
 use crate::chat::{Result, Setting, State};
 use crate::config::node::fields;
 use crate::config::registry::Lookup;
 use crate::config::{Config, ConnectionPreset, Kind, LoreSettings, Protocol, ProviderKey};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParticipantOption {
-    pub name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionPresetOption {
     pub name: String,
     pub provider: ProviderKey,
-    pub provider_label: &'static str,
     pub protocol: Protocol,
-    pub protocol_label: &'static str,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SystemPromptOption {
-    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +28,6 @@ pub struct ChatSettings {
     pub connection_preset: Option<String>,
     pub connection_provider: Option<ProviderKey>,
     pub connection_protocol: Option<Protocol>,
-    pub prompt_serialized: bool,
     pub context_template: String,
     pub instruct_template: String,
     pub system_prompt_preset: Option<String>,
@@ -49,8 +36,8 @@ pub struct ChatSettings {
     pub global_banned_tokens: ItemValue,
     pub persona: String,
     pub character: String,
-    pub personas: Vec<ParticipantOption>,
-    pub characters: Vec<ParticipantOption>,
+    pub personas: Vec<String>,
+    pub characters: Vec<String>,
     pub connection_presets: Vec<ConnectionPresetOption>,
     pub connection_providers: Vec<NamedOption<ProviderKey>>,
     pub connection_protocols: Vec<NamedOption<Protocol>>,
@@ -58,12 +45,12 @@ pub struct ChatSettings {
     pub context_template_fields: Vec<LibraryField<ItemValue>>,
     pub instruct_templates: Vec<String>,
     pub instruct_template_fields: Vec<LibraryField<ItemValue>>,
-    pub system_prompts: Vec<SystemPromptOption>,
+    pub system_prompts: Vec<String>,
     pub connection: Vec<Group<ChatValue>>,
     pub connection_credential: Option<CredentialRow>,
     pub sampler_preset: Option<String>,
     pub sampler_presets: Vec<String>,
-    pub samplers: Vec<Group<ChatValue, Option<Related>>>,
+    pub samplers: Vec<Group<ChatValue>>,
     pub lore_books: ItemValue,
     pub lore_settings: Vec<Group<ItemValue>>,
 }
@@ -135,7 +122,6 @@ impl ChatSettings {
                 .map(str::to_owned),
             connection_provider: provider_key,
             connection_protocol: protocol,
-            prompt_serialized: protocol.is_some_and(Protocol::serializes_prompt),
             context_template: state.context_template(config)?.name.clone(),
             instruct_template: state.instruct_template(config)?.name.clone(),
             system_prompt_preset: state.selection(Kind::SystemPrompt).map(str::to_owned),
@@ -153,36 +139,28 @@ impl ChatSettings {
             },
             persona: state.persona(config)?.name.clone(),
             character: state.character(config)?.name.clone(),
-            personas: (config.personas.iter())
-                .map(|persona| ParticipantOption { name: persona.name.clone() })
-                .collect(),
-            characters: (config.characters.iter())
-                .map(|character| ParticipantOption { name: character.name.clone() })
-                .collect(),
+            personas: config.item_names(Kind::Persona),
+            characters: config.item_names(Kind::Character),
             connection_presets: (config.connection_presets.iter())
                 .map(|preset| ConnectionPresetOption {
                     name: preset.name.clone(),
                     provider: preset.provider,
-                    provider_label: preset.provider.label(),
                     protocol: preset.protocol,
-                    protocol_label: preset.protocol.label(),
                 })
                 .collect(),
             connection_providers: library::provider_options(config),
             connection_protocols: library::protocol_options(provider),
-            context_templates: config.context_templates.iter().map(|template| template.name.clone()).collect(),
+            context_templates: config.item_names(Kind::ContextTemplate),
             context_template_fields: template_fields(Kind::ContextTemplate, fields(state.context_template(config)?)),
-            instruct_templates: config.instruct_templates.iter().map(|template| template.name.clone()).collect(),
+            instruct_templates: config.item_names(Kind::InstructTemplate),
             instruct_template_fields: template_fields(Kind::InstructTemplate, fields(state.instruct_template(config)?)),
-            system_prompts: (config.system_prompts.iter())
-                .map(|prompt| SystemPromptOption { name: prompt.name.clone() })
-                .collect(),
+            system_prompts: config.item_names(Kind::SystemPrompt),
             connection,
             connection_credential: None,
             sampler_preset,
             sampler_presets,
             samplers,
-            lore_books: library::lore_books_value(config, &state.lore.books),
+            lore_books: library::names_value(Control::LoreBooks, &state.lore.books, config.item_names(Kind::LoreBook)),
             lore_settings,
         })
     }
