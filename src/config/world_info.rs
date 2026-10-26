@@ -75,11 +75,6 @@ const CONTINUE: &str = "continue";
 
 const UNNAMED: &str = "Lore book";
 
-pub(super) struct Source {
-    fields: Map<String, Value>,
-    priority: Option<i64>,
-}
-
 #[derive(Default)]
 pub(super) struct Dropped {
     vectorized: usize,
@@ -160,7 +155,7 @@ fn generation_type(trigger: &str) -> Option<&'static str> {
     }
 }
 
-fn lore_entry(entry: &Map<String, Value>, priority: Option<i64>, dropped: &mut Dropped) -> Value {
+fn lore_entry(entry: &Map<String, Value>, dropped: &mut Dropped) -> Value {
     let insertion_order = number(entry.get("order")).unwrap_or(100);
     let placed = number(entry.get("position"));
     let author_note = matches!(placed, Some(2 | 3));
@@ -225,7 +220,6 @@ fn lore_entry(entry: &Map<String, Value>, priority: Option<i64>, dropped: &mut D
         "constant": flag(entry, "constant", false),
         "enabled": enabled,
         "insertion_order": insertion_order,
-        "priority": priority.unwrap_or(insertion_order),
         "probability": probability,
         "exclude_recursion": flag(entry, "excludeRecursion", false),
         "prevent_recursion": flag(entry, "preventRecursion", false),
@@ -255,13 +249,13 @@ fn lore_entry(entry: &Map<String, Value>, priority: Option<i64>, dropped: &mut D
     })
 }
 
-fn book_order(source: &Source) -> (bool, Option<i64>, bool, Option<i64>) {
-    let uid = number(source.fields.get("uid"));
-    let shown = number(source.fields.get("displayIndex")).or(uid);
+fn book_order(entry: &Map<String, Value>) -> (bool, Option<i64>, bool, Option<i64>) {
+    let uid = number(entry.get("uid"));
+    let shown = number(entry.get("displayIndex")).or(uid);
     (shown.is_none(), shown, uid.is_none(), uid)
 }
 
-pub(super) fn book_entries(mut sources: Vec<Source>, dropped: &mut Dropped) -> Vec<Value> {
+pub(super) fn book_entries(mut sources: Vec<Map<String, Value>>, dropped: &mut Dropped) -> Vec<Value> {
     sources.sort_by_key(book_order);
     let uid = LoreEntry::FIELDS.iter().find(|field| field.key == "uid");
     #[expect(clippy::cast_precision_loss)]
@@ -269,8 +263,8 @@ pub(super) fn book_entries(mut sources: Vec<Source>, dropped: &mut Dropped) -> V
     let mut kept = HashSet::new();
     (sources.iter())
         .map(|source| {
-            let mut read = lore_entry(&source.fields, source.priority, dropped);
-            if let Some(id) = entry_id(source.fields.get("uid"), room).filter(|&id| kept.insert(id)) {
+            let mut read = lore_entry(source, dropped);
+            if let Some(id) = entry_id(source.get("uid"), room).filter(|&id| kept.insert(id)) {
                 read["uid"] = Value::from(id);
             }
             read
@@ -285,7 +279,7 @@ fn card_position(entry: &Map<String, Value>, extensions: &Map<String, Value>) ->
     }
 }
 
-pub(super) fn card_source(entry: &Map<String, Value>, index: usize) -> Source {
+pub(super) fn card_source(entry: &Map<String, Value>, index: usize) -> Map<String, Value> {
     let empty = Map::new();
     let extensions = entry.get("extensions").and_then(Value::as_object).unwrap_or(&empty);
     let mut fields = Map::new();
@@ -310,7 +304,7 @@ pub(super) fn card_source(entry: &Map<String, Value>, index: usize) -> Source {
         _ => entry.get("case_sensitive").cloned().unwrap_or_default(),
     };
     fields.insert("caseSensitive".to_owned(), case_sensitive);
-    Source { fields, priority: number(entry.get("priority")) }
+    fields
 }
 
 fn known_entry_key(key: &str) -> bool {
@@ -359,9 +353,7 @@ pub(super) fn is_world_info(file: &Map<String, Value>) -> bool {
 impl Config {
     pub(super) fn import_world_info(&mut self, stem: &str, file: &Map<String, Value>) -> Result<ImportedItem> {
         let listed = file.get("entries").and_then(Value::as_object).into_iter().flat_map(Map::values);
-        let sources = (listed.filter_map(Value::as_object))
-            .map(|entry| Source { fields: entry.clone(), priority: None })
-            .collect();
+        let sources = listed.filter_map(Value::as_object).cloned().collect();
         let mut dropped = Dropped::default();
         let entries = book_entries(sources, &mut dropped);
         let named = match trim_whitespace(stem) {

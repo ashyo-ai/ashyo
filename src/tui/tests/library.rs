@@ -254,7 +254,7 @@ fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
     assert_eq!(footer(&mut app), "enter: change, esc: back");
     set_field(&mut app, "Comment", 0, "Dragons");
     set_field(&mut app, "Keys", 0, "dragon, /wyrms?/i");
-    set_field(&mut app, "Priority", 0, "7");
+    set_field(&mut app, "Insertion order", 0, "7");
     open_row(&mut app, "Constant");
     pick(&mut app, "Position", 0, "After character");
     write_field(&mut app, "Content", 0, "Dragons nest on the ridge.");
@@ -263,7 +263,7 @@ fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
         comment: "Dragons".to_owned(),
         keys: vec!["dragon".to_owned(), "/wyrms?/i".to_owned()],
         constant: true,
-        priority: Some(7),
+        insertion_order: 7,
         position: LorePosition::AfterChar,
         content: "Dragons nest on the ridge.".to_owned(),
         ..LoreEntry::default()
@@ -312,7 +312,7 @@ fn an_entry_duplicates_below_itself_and_moves_or_copies_to_another_book() {
     let (mut app, _events) = start();
     save_books(
         &app,
-        &json!({"World": [{"comment": "Mill", "keys": ["mill"], "priority": 3}, {"comment": "Road"}],
+        &json!({"World": [{"comment": "Mill", "keys": ["mill"], "insertion_order": 3}, {"comment": "Road"}],
                "Kingdoms": [], "Realm": []}),
     );
     open_book(&mut app, "World");
@@ -427,10 +427,8 @@ fn typing_on_a_book_s_entry_list_filters_it_until_esc_another_book_tab_or_box() 
 #[test]
 fn alt_s_and_alt_angle_brackets_sort_a_book_s_entries_in_view_and_save_the_choice() {
     let (mut app, _events) = start();
-    save_books(
-        &app,
-        &json!({"World": [{"comment": "beta", "priority": 1}, {"comment": "Alpha"}, {"comment": "gamma", "priority": 5}]}),
-    );
+    let entry = |comment: &str, order: i64| json!({"comment": comment, "insertion_order": order});
+    save_books(&app, &json!({"World": [entry("beta", 101), entry("Alpha", 100), entry("gamma", 105)]}));
     command(&mut app, "/library");
     assert_eq!(box_title(&mut app), "Library");
     highlight_kind(&mut app, Kind::LoreBook);
@@ -445,15 +443,14 @@ fn alt_s_and_alt_angle_brackets_sort_a_book_s_entries_in_view_and_save_the_choic
     assert_eq!(box_title(&mut app), "Library — Comment ↑");
     assert_eq!(listed_entries(&mut app), ["Alpha", "beta", "gamma", NEW_ENTRY], "ignoring case");
     assert_eq!(entry_text(&mut app).as_deref(), Some("Alpha"), "the highlight stays on its entry");
-    for sort in ["Insertion order ↑", "Priority ↑"] {
-        alt(&mut app, 's');
-        assert_eq!(box_title(&mut app), format!("Library — {sort}"));
-    }
+    alt(&mut app, 's');
+    assert_eq!(box_title(&mut app), "Library — Insertion order ↑");
     for _ in 0..2 {
         alt(&mut app, '>');
-        assert_eq!(box_title(&mut app), "Library — Priority ↓", "set, not flipped");
+        assert_eq!(box_title(&mut app), "Library — Insertion order ↓", "set, not flipped");
     }
-    assert!(app.ui.lore_entry_sort_by == LoreEntrySortBy::Priority && !app.ui.lore_entry_sort_ascending, "saved");
+    let sort = (app.ui.lore_entry_sort_by, app.ui.lore_entry_sort_ascending);
+    assert_eq!(sort, (LoreEntrySortBy::InsertionOrder, false), "saved");
     let comments = |app: &mut App| entries(app, "World").iter().map(|entry| entry.comment.clone()).collect::<Vec<_>>();
     assert_eq!(comments(&mut app), ["beta", "Alpha", "gamma"], "the book keeps its order");
     press(&mut app, &[KeyCode::Up]);

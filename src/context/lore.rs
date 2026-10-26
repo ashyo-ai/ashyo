@@ -930,9 +930,7 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
     Activated { merged, placed, report }
 }
 
-fn priority(entry: &LoreEntry) -> i32 {
-    entry.priority.unwrap_or(0).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
+const LORE_PRIORITY: i32 = 0;
 
 pub(super) fn collect_lore_candidates(candidates: &mut Vec<Candidate>, activated: &Activated, section: ContextSection) {
     let position = match section {
@@ -941,7 +939,7 @@ pub(super) fn collect_lore_candidates(candidates: &mut Vec<Candidate>, activated
     };
     for fired in activated.placed(position).filter(|fired| !fired.content.is_empty()) {
         let content = fired.content.clone();
-        candidates.push(fired.candidate(kind(position), Role::System, content, priority(fired.entry())));
+        candidates.push(fired.candidate(kind(position), Role::System, content, LORE_PRIORITY));
     }
 }
 
@@ -952,7 +950,7 @@ pub(super) fn collect_depth_lore_candidates(candidates: &mut Vec<Candidate>, act
         let placement = Placement::Depth(usize::try_from(entry.depth).unwrap_or(0));
         candidates.push(Candidate {
             placement,
-            ..fired.candidate(CandidateKind::LoreAtDepth, entry.role, content, priority(entry))
+            ..fired.candidate(CandidateKind::LoreAtDepth, entry.role, content, LORE_PRIORITY)
         });
     }
 }

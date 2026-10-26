@@ -872,17 +872,16 @@ fn shrinking_plans(mut chat: Chat, config: &Config) -> impl Iterator<Item = (i64
 }
 
 #[test]
-fn lore_outlives_the_chat_history_and_drops_lowest_priority_first() {
-    let entry = |comment: &str, priority: Value| {
+fn lore_outlives_the_chat_history() {
+    let entry = |comment: &str| {
         let content = format!("{comment} remembers the old mill and the long road beyond the village.");
-        json!({"comment": comment, "constant": true, "priority": priority, "ignore_budget": true, "content": content})
+        json!({"comment": comment, "constant": true, "ignore_budget": true, "content": content})
     };
-    let mut matched = entry("Tied", Value::Null);
+    let mut matched = entry("Matched");
     matched["constant"] = json!(false);
     matched["keys"] = json!(["quiet village"]);
-    let entries = json!([entry("Highest", json!(5)), matched, entry("Tied too", json!(0)), entry("Lowest", json!(-1))]);
+    let entries = json!([entry("First"), matched, entry("Third"), entry("Last")]);
     let (config, chat) = long_chat(lore_config("lore_early", &entries), 4, None);
-    let order = ["Lowest", "Tied too", "Tied", "Highest"].map(|label| format!("Lore (early) · {label}"));
     let (mut history_evicted_alone, mut history_drained, mut most_dropped) = (false, false, 0);
     for (size, snapshot) in shrinking_plans(chat, &config) {
         let kinds = selected_kinds(&snapshot);
@@ -895,11 +894,9 @@ fn lore_outlives_the_chat_history_and_drops_lowest_priority_first() {
             continue;
         };
         assert!(history_drained, "every message but the pinned one goes before the first entry, at {size}");
-        let headers: Vec<&str> = run.entries.iter().map(|entry| entry.header.as_str()).collect();
-        assert_eq!(headers, order[..headers.len()], "a prefix of the drop order at {size}");
-        assert_eq!((run.count, run.strategy), (headers.len(), EvictionStrategy::Priority));
+        assert_eq!((run.count, run.strategy), (run.entries.len(), EvictionStrategy::LastListedFirst));
         assert_eq!(run.estimate_sum, run.entries.iter().map(|entry| entry.estimate).sum::<i64>());
-        most_dropped = most_dropped.max(headers.len());
+        most_dropped = most_dropped.max(run.entries.len());
     }
     assert!(history_evicted_alone, "the oldest messages go while every entry stays");
     assert_eq!(most_dropped, 4, "constant entries drop like the rest");
@@ -934,7 +931,7 @@ fn lore_beside_the_examples_drops_with_them_before_the_history_and_lore_at_depth
 }
 
 #[test]
-fn lore_ties_drop_in_reverse_merge_order() {
+fn lore_drops_in_reverse_merge_order() {
     let mut config = config(&json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
     let entry = |comment: &str, order: i64| {
         let content = format!("{comment} remembers the old mill and the long road beyond the village.");
@@ -971,13 +968,13 @@ fn lore_ties_drop_in_reverse_merge_order() {
 fn an_entry_too_large_for_the_budget_drops_and_leaves_its_room_to_the_history() {
     let huge = "The old mill turns its wheel through every season of the long valley year. ".repeat(40);
     let entries = json!([
-        {"comment": "Huge", "constant": true, "enabled": false, "ignore_budget": true, "content": huge},
-        {"comment": "Small", "constant": true, "priority": 1, "ignore_budget": true, "content": "The mill burned."}
+        {"comment": "Small", "constant": true, "ignore_budget": true, "content": "The mill burned."},
+        {"comment": "Huge", "constant": true, "enabled": false, "ignore_budget": true, "content": huge}
     ]);
     let (mut config, mut chat) = long_chat(lore_config("lore_early", &entries), 4, None);
     let fitting = estimate_total(&chat, &config);
     set_context_size(&mut chat, &config, fitting + 1024);
-    config.update_lore_entry("World", 0, &map(json!({"enabled": true}))).unwrap();
+    config.update_lore_entry("World", 1, &map(json!({"enabled": true}))).unwrap();
     let snapshot = plan(&chat, &config, &NoCounts);
     let kinds = selected_kinds(&snapshot);
     assert_eq!(kinds.iter().filter(|&&kind| kind == CandidateKind::ChatMessage).count(), 9, "every message kept");

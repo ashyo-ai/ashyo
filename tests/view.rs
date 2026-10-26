@@ -271,10 +271,10 @@ fn a_lore_book_s_entries_follow_the_chosen_sort_ties_keeping_book_order() {
     use EntryAction::{CopyToBook, Delete, Duplicate, Edit, MoveToBook};
     let (_, runtime) = seeded("lore-sort", &config_value());
     let entries = json!([
-        {"comment": "beta", "insertion_order": 5, "priority": 2},
+        {"comment": "beta", "insertion_order": 5},
         {"keys": ["Alpha"], "insertion_order": 1},
-        {"comment": "alpha", "insertion_order": 5, "priority": 0},
-        {"comment": "Gamma", "insertion_order": 3, "priority": -1}
+        {"comment": "alpha", "insertion_order": 5},
+        {"comment": "Gamma", "insertion_order": 3}
     ]);
     runtime.save_library_object(Kind::LoreBook, None, "Mill", &map(json!({"entries": entries}))).unwrap();
     let listed = || find(&fields_item(&runtime, Kind::LoreBook, Some("Mill")).fields, "entries").value.clone();
@@ -286,8 +286,6 @@ fn a_lore_book_s_entries_follow_the_chosen_sort_ties_keeping_book_order() {
         ("comment", false, [3, 0, 1, 2]),
         ("insertion_order", true, [1, 3, 0, 2]),
         ("insertion_order", false, [0, 2, 3, 1]),
-        ("priority", true, [3, 1, 2, 0]),
-        ("priority", false, [0, 1, 2, 3]),
     ] {
         runtime.update_ui(&map(json!({"lore_entry_sort_by": by, "lore_entry_sort_ascending": ascending}))).unwrap();
         let list = listed();

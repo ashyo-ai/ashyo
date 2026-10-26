@@ -238,7 +238,6 @@ pub enum LoreEntrySortBy {
     Comment,
     #[strum(serialize = "Insertion order")]
     InsertionOrder,
-    Priority,
 }
 
 impl LoreEntrySortBy {
@@ -247,8 +246,7 @@ impl LoreEntrySortBy {
         match self {
             LoreEntrySortBy::BookOrder => LoreEntrySortBy::Comment,
             LoreEntrySortBy::Comment => LoreEntrySortBy::InsertionOrder,
-            LoreEntrySortBy::InsertionOrder => LoreEntrySortBy::Priority,
-            LoreEntrySortBy::Priority => LoreEntrySortBy::BookOrder,
+            LoreEntrySortBy::InsertionOrder => LoreEntrySortBy::BookOrder,
         }
     }
 }
@@ -768,7 +766,6 @@ fields! {
             constant: bool => Boolean,
             enabled: bool = true => Boolean,
             insertion_order: i64 = 100 => Number,
-            priority: Option<i64> => Number,
             probability: i64 = 100 => Number(0..=100) "Trigger %",
             exclude_recursion: bool => Boolean "Non-recursable",
             prevent_recursion: bool => Boolean "Prevent further recursion",

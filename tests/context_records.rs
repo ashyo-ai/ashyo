@@ -776,7 +776,7 @@ fn lore_items_and_their_evictions_round_trip_through_the_record() {
     stage_context(&mut config, json!({"rows": [{"section": "system_prompt"}, {"section": "lore_late"}]}));
     let road = "The road beyond the village climbs past the quarry, the shrine and the burned watchtower.";
     let entries = json!([
-        {"comment": "Mill", "keys": ["mill"], "priority": 1, "position": "after_char", "content": "It burned."},
+        {"comment": "Mill", "keys": ["mill"], "position": "after_char", "content": "It burned."},
         {"comment": "Road", "constant": true, "position": "after_char", "ignore_budget": true, "content": road}
     ]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
@@ -844,8 +844,8 @@ fn a_lore_row_prefix_s_outlet_entries_follow_the_prefix_through_eviction_and_are
     stage_context(&mut config, json!({"rows": rows}));
     let long = "The mill by the river burned twice, once in the long war and once in the dry summer after it.";
     let entries = json!([
-        {"comment": "Mill", "constant": true, "priority": -1, "ignore_budget": true, "content": long},
-        {"comment": "Road", "constant": true, "priority": 5, "insertion_order": 200, "ignore_budget": true, "content": "The road is old."},
+        {"comment": "Mill", "constant": true, "ignore_budget": true, "content": long},
+        {"comment": "Road", "constant": true, "insertion_order": 200, "ignore_budget": true, "content": "The road is old."},
         {"comment": "Cup", "constant": true, "position": "outlet", "outlet_name": "Trophies", "ignore_budget": true, "content": "A cup."}
     ]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();

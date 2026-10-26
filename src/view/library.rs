@@ -219,7 +219,6 @@ fn lore_order(entries: &[LoreEntry], ui: &Ui) -> Vec<usize> {
             LoreEntrySortBy::BookOrder => a.cmp(&b),
             LoreEntrySortBy::Comment => folded(&x.label()).cmp(folded(&y.label())),
             LoreEntrySortBy::InsertionOrder => x.insertion_order.cmp(&y.insertion_order),
-            LoreEntrySortBy::Priority => x.priority.unwrap_or(0).cmp(&y.priority.unwrap_or(0)),
         };
         if ui.lore_entry_sort_ascending { order } else { order.reverse() }
     });

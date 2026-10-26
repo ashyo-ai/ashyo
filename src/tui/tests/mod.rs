@@ -887,7 +887,7 @@ fn synthetic_prompt() -> ItemizedPrompt {
         kind: context::RejectionKind::EvictedLore,
         count: 1,
         estimate_sum: 120,
-        strategy: context::EvictionStrategy::Priority,
+        strategy: context::EvictionStrategy::LastListedFirst,
         entries: vec![dragons],
     };
     snapshot.plan.rejected = vec![EvictionRun { count: 2, estimate_sum: 1500, ..EvictionRun::default() }, lore];

@@ -164,15 +164,7 @@ fn a_card_whose_name_is_taken_gets_a_suffix_and_keeps_its_display_name() {
 }
 
 fn entry(keys: &[&str], insertion_order: i64, position: LorePosition, content: &str) -> LoreEntry {
-    let priority = Some(insertion_order);
-    LoreEntry {
-        keys: strings(keys),
-        insertion_order,
-        priority,
-        position,
-        content: content.to_owned(),
-        ..LoreEntry::default()
-    }
+    LoreEntry { keys: strings(keys), insertion_order, position, content: content.to_owned(), ..LoreEntry::default() }
 }
 
 #[test]
@@ -199,7 +191,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
     let book = config.lore_book("Border lore").unwrap();
     let passes = json!({
         "uid": 7, "comment": "Passes", "keys": ["pass", "ridge"], "secondary_keys": ["snow"], "selective": true,
-        "selective_logic": "and_all", "constant": true, "enabled": false, "insertion_order": 10, "priority": 3,
+        "selective_logic": "and_all", "constant": true, "enabled": false, "insertion_order": 10,
         "probability": 30, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": 1,
         "group": "Passes, Snow", "group_override": true, "group_weight": 300, "use_group_scoring": false, "sticky": 2,
         "cooldown": 3, "delay": 4, "ignore_budget": true, "position": "at_depth", "depth": 7, "role": "assistant",
@@ -233,13 +225,13 @@ fn a_card_reports_what_its_book_dropped_after_the_character() {
 fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
     let body = json!({"name": "Zed", "character_book": {"scan_depth": "3", "entries": [
         {"keys": ["a", 5, null, "b"], "content": 7, "comment": [], "enabled": "yes", "insertion_order": "15",
-         "priority": "high", "position": "middle", "selective": "true", "secondary_keys": "c",
+         "position": "middle", "selective": "true", "secondary_keys": "c",
          "extensions": {"ignore_budget": "yes", "delay_until_recursion": -2, "probability": "-20", "group": 5,
                         "group_override": "yes", "group_weight": "0", "use_group_scoring": "yes",
                         "sticky": "2", "cooldown": -3, "delay": 2.6}},
         {},
         "not an entry",
-        {"priority": 2.6, "insertion_order": -4.0, "extensions": {"probability": 150.4, "group_weight": 20000.4}},
+        {"insertion_order": -4.0, "extensions": {"probability": 150.4, "group_weight": 20000.4}},
         {"extensions": {"probability": 2.6}},
         {"extensions": {"probability": 30, "useProbability": false, "sticky": null}}
     ]}});
@@ -253,7 +245,7 @@ fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
         delay: 3,
         ..entry(&["a", "b"], 15, LorePosition::AfterChar, "")
     };
-    let real = LoreEntry { priority: Some(3), group_weight: 10_000, ..entry(&[], -4, LorePosition::AfterChar, "") };
+    let real = LoreEntry { group_weight: 10_000, ..entry(&[], -4, LorePosition::AfterChar, "") };
     let rounded = LoreEntry { probability: 3, ..blank.clone() };
     let probability = "a probability and a group weight clamped and rounded, and 100 with useProbability off";
     let read = [wrong, blank.clone(), real, rounded, blank]
@@ -261,7 +253,7 @@ fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
         .zip(0..)
         .map(|(entry, uid)| LoreEntry { uid, ..entry });
     let read: Vec<LoreEntry> = read.collect();
-    let read_as = "each wrong or missing field at its new-entry value, a missing priority taking the insertion order";
+    let read_as = "each wrong or missing field at its new-entry value";
     assert_eq!(book.entries, read, "{read_as}; {probability}");
 }
 

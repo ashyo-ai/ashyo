@@ -22,6 +22,8 @@ crate::labels!(RejectionKind, EvictionStrategy);
 pub enum EvictionStrategy {
     #[strum(serialize = "Evicted by priority to fit the context budget.")]
     Priority,
+    #[strum(serialize = "Evicted last-listed first to fit the context budget.")]
+    LastListedFirst,
     #[default]
     #[strum(serialize = "Evicted oldest-first to fit the context budget.")]
     OldestFirst,
@@ -62,6 +64,10 @@ impl EvictionRun {
                 estimate: item.estimate.value.unwrap_or(0),
             })
             .collect();
-        EvictionRun { kind: RejectionKind::EvictedLore, entries, ..EvictionRun::new(items, EvictionStrategy::Priority) }
+        EvictionRun {
+            kind: RejectionKind::EvictedLore,
+            entries,
+            ..EvictionRun::new(items, EvictionStrategy::LastListedFirst)
+        }
     }
 }

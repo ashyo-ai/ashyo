@@ -95,7 +95,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         "Evicted messages (2): 1,500 tokens",
         "  Evicted oldest-first to fit the context budget.",
         "Evicted lore entries (1): 120 tokens",
-        "  Evicted by priority to fit the context budget.",
+        "  Evicted last-listed first to fit the context budget.",
     ] {
         assert_shows(&mut app, text);
     }

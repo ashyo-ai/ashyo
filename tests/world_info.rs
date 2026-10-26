@@ -39,7 +39,7 @@ fn a_world_info_file_imports_as_a_lore_book_named_after_its_file() {
     assert_eq!(imported, ImportedItem { kind: Kind::LoreBook, name: "Eldoria".to_owned(), notice });
     let harbor = json!({
         "uid": 12, "comment": "Harbor", "keys": ["harbor", "/dock/i"], "secondary_keys": ["fog"], "selective": true,
-        "selective_logic": "not_any", "constant": true, "enabled": false, "insertion_order": 40, "priority": 40,
+        "selective_logic": "not_any", "constant": true, "enabled": false, "insertion_order": 40,
         "probability": 35, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": 2,
         "group": "Places", "group_override": true, "group_weight": 250, "use_group_scoring": true, "sticky": 2,
         "cooldown": 1, "delay": 5, "ignore_budget": true, "position": "at_depth", "depth": 6, "role": "user",
@@ -49,7 +49,7 @@ fn a_world_info_file_imports_as_a_lore_book_named_after_its_file() {
         "triggers": ["send", "swipe"], "content": "Fog rolls in.\nAlways."
     });
     let entries: Vec<Value> = config.lore_book("Eldoria").unwrap().entries.iter().map(changed).collect();
-    assert_eq!(entries, [harbor], "its order is its priority too");
+    assert_eq!(entries, [harbor]);
     let blank = import(&mut config, " ", &file);
     assert_eq!(blank.name, "Lore book", "a file named only by its extension");
     let again = import(&mut config, "Eldoria", &file);
@@ -111,7 +111,7 @@ fn a_world_info_entry_reads_a_wrong_value_as_its_new_entry_value() {
         "characterFilter": [], "triggers": "normal", "outletName": 3
     }}});
     let (entries, _) = read(&file);
-    let read = LoreEntry { priority: Some(100), depth: 0, scan_depth: Some(1000), ..LoreEntry::default() };
+    let read = LoreEntry { depth: 0, scan_depth: Some(1000), ..LoreEntry::default() };
     assert_eq!(entries, [read], "numbers clamped into range, every other value at its new-entry value");
 }
 

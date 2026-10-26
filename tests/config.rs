@@ -584,15 +584,15 @@ fn an_entry_edit_changes_that_entry_and_refuses_a_bad_value_by_its_label() {
     let mut config = Config::default();
     let entries = json!([{"content": "One."}, {"content": "Two."}]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_lore_entry("World", 1, &map(json!({"keys": ["mill"], "priority": 4}))).unwrap();
+    config.update_lore_entry("World", 1, &map(json!({"keys": ["mill"], "insertion_order": 4}))).unwrap();
     let world = config.lore_book("World").unwrap();
-    assert_eq!((world.entries[1].keys.clone(), world.entries[1].priority), (vec!["mill".to_owned()], Some(4)));
+    assert_eq!((world.entries[1].keys.clone(), world.entries[1].insertion_order), (vec!["mill".to_owned()], 4));
     assert_eq!(world.entries[0].content, "One.");
     let refusal = |config: &mut Config, index: usize, values: Value| {
         let error = config.update_lore_entry("World", index, &map(values)).unwrap_err();
         ashyo::runtime::Error::from(error).to_string()
     };
-    assert_eq!(refusal(&mut config, 0, json!({"priority": "high"})), "Priority must be an integer.");
+    assert_eq!(refusal(&mut config, 0, json!({"insertion_order": "high"})), "Insertion order must be an integer.");
     assert_eq!(
         refusal(&mut config, 0, json!({"position": "middle"})),
         "Position must be one of: before_char, after_char, before_examples, after_examples, at_depth, outlet."
@@ -600,13 +600,13 @@ fn an_entry_edit_changes_that_entry_and_refuses_a_bad_value_by_its_label() {
     assert_eq!(refusal(&mut config, 0, json!({"scan_depth": 1001})), "Scan depth must be between 0 and 1000.");
     assert_eq!(refusal(&mut config, 0, json!({"depth": 10_000})), "Depth must be between 0 and 9999.");
     assert_eq!(refusal(&mut config, 0, json!({"role": "narrator"})), "Role must be one of: system, user, assistant.");
-    assert_eq!(refusal(&mut config, 2, json!({"priority": 1})), "This lore book has no entry 3.");
+    assert_eq!(refusal(&mut config, 2, json!({"insertion_order": 1})), "This lore book has no entry 3.");
 }
 
 #[test]
 fn an_entry_sent_to_another_book_lands_last_there_whole_under_that_book_s_next_uid() {
     let mut config = Config::default();
-    let entries = json!([{"comment": "Mill", "keys": ["mill"], "priority": 3, "position": "after_char"}, {}]);
+    let entries = json!([{"comment": "Mill", "keys": ["mill"], "insertion_order": 3, "position": "after_char"}, {}]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
     let held = json!([{"uid": 4, "content": "Held."}]);
     config.create_item(Kind::LoreBook, None, "Kingdoms", &map(json!({"next_uid": 9, "entries": held}))).unwrap();
@@ -619,7 +619,7 @@ fn an_entry_sent_to_another_book_lands_last_there_whole_under_that_book_s_next_u
     config.send_lore_entry("World", 0, "Kingdoms", true).unwrap();
     let (world, kingdoms) = (book(&config, "World"), book(&config, "Kingdoms"));
     assert_eq!(kingdoms.entries.iter().map(|entry| entry.uid).collect::<Vec<_>>(), [4, 9, 10]);
-    assert_eq!((kingdoms.entries[2].position, kingdoms.entries[2].priority), (LorePosition::AfterChar, Some(3)));
+    assert_eq!((kingdoms.entries[2].position, kingdoms.entries[2].insertion_order), (LorePosition::AfterChar, 3));
     assert_eq!((world.entries.len(), world.entries[0].uid), (1, 1), "a move takes it out of its book");
     let refusal = |config: &mut Config, index: usize, to: &str| {
         let error = config.send_lore_entry("World", index, to, true).unwrap_err();
