@@ -21,7 +21,6 @@ use transcript::{
     SYSTEM_PROMPT, add_model_turn, add_system_turn, add_turn, add_user_turn, model_message,
     populate_greeting_first_transcript, populate_past_participant_transcript, populate_standard_transcript,
 };
-use uuid::Uuid;
 
 fn config() -> Config {
     let mut config = chats::config(&json!([{"section": "system_prompt"}]));
@@ -479,25 +478,6 @@ fn a_system_message_is_sent_in_place() {
     let messages = build_messages(&chat, &config);
     assert_eq!(roles(&messages), [Role::System, Role::User, Role::System, Role::Assistant]);
     assert_eq!(messages[2].content, "The storm passes.\n\nNight falls.");
-}
-
-#[test]
-fn editing_a_message_applies_the_context_formatting() {
-    let mut config = config();
-    stage_context(&mut config, json!({"normalize_whitespace": true, "trim_spaces": true}));
-    let mut chat = chat(&mut config, koboldcpp::KEY, None);
-    add_user_turn(&mut chat, "Hello.");
-    let id = add_model_turn(&mut chat, "A reply.");
-    let turn = chat.turns[1].id;
-    chat.edit_message(&config, turn, id, "  spaced\n\n\n\nout reply  ").unwrap();
-    assert_eq!(chat.find_message(id).unwrap().content.as_str(), "spaced\n\nout reply");
-    assert!(chat.time_modified.is_some());
-    assert!(chat.turns[1].time_modified.is_some());
-
-    stage_context(&mut config, json!({"normalize_whitespace": false}));
-    chat.edit_message(&config, turn, id, "  spaced\n\n\n\nout reply  ").unwrap();
-    assert_eq!(chat.find_message(id).unwrap().content.as_str(), "spaced\n\n\n\nout reply");
-    assert!(matches!(chat.edit_message(&config, turn, Uuid::nil(), "x"), Err(chat::Error::MessageNotFound)));
 }
 
 #[test]

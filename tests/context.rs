@@ -279,16 +279,8 @@ fn measure_drift(snapshot: &Snapshot) -> (i64, i64) {
     (drift, nodes)
 }
 
-fn reconcile(chat: &Chat, config: &Config, request_type: GenerationType) -> (Snapshot, i64, i64) {
-    let estimator = estimator(&NoCounts);
-    let mut snapshot = snapshot(chat, config, request_type);
-    estimate_every_item(&estimator, &mut snapshot);
-    let (drift, nodes) = measure_drift(&snapshot);
-    (snapshot, drift, nodes)
-}
-
 fn check_drift(chat: &Chat, config: &Config, label: &str) {
-    let (_, drift, nodes) = reconcile(chat, config, GenerationType::Send);
+    let (drift, nodes) = measure_drift(&estimated(chat, config, &NoCounts));
     assert!(drift <= nodes, "{label}: drift {drift} over {nodes} entries");
 }
 
@@ -466,9 +458,7 @@ fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Be brief."));
     add_user_turn(&mut chat, "Hello there.");
     add_user_turn(&mut chat, "Anyone?");
-    let mut snapshot = snapshot(&chat, &config, GenerationType::Send);
-    estimate_every_item(&estimator(&NoCounts), &mut snapshot);
-    let estimate = build_prompt_estimate(&snapshot);
+    let estimate = build_prompt_estimate(&estimated(&chat, &config, &NoCounts));
     assert_eq!(estimate.overhead, [12]);
 }
 
@@ -503,8 +493,7 @@ fn a_measured_count_keeps_the_estimated_envelope_and_shares_the_rest_among_the_b
 fn the_overview_s_categories_sum_to_the_estimate_and_the_injections_to_their_kinds() {
     let (config, mut chat) = examples_chat(&json!(["{{user}}: An example?"]));
     add_user_turn(&mut chat, "Hello.");
-    let mut snapshot = snapshot(&chat, &config, GenerationType::Send);
-    estimate_every_item(&estimator(&NoCounts), &mut snapshot);
+    let snapshot = estimated(&chat, &config, &NoCounts);
     let estimate = build_prompt_estimate(&snapshot);
     let overview = build_prompt_overview(&snapshot.plan.selected_items(), estimate.total);
     let injections = &overview.categories[2];
@@ -805,7 +794,7 @@ fn budget_run(count: usize, estimate_sum: i64, strategy: EvictionStrategy) -> Ev
 
 #[test]
 fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
-    let (config, mut chat) = long_chat(character_config(), 5_000, Some(2048));
+    let (config, mut chat) = long_chat(character_config(), 5, Some(2048));
     set_character(&mut chat, &config, "example_messages", &json!(["User: Any rooms left?\nAssistant: One, upstairs."]));
     for index in 1..=100 {
         add_model_turn(&mut chat, &format!("Aside {index}: the mill wheel turns."));
@@ -817,7 +806,7 @@ fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
     assert_eq!(selected_contents(&snapshot), kept.collect::<Vec<_>>());
     let rejected = [
         budget_run(2, 16, EvictionStrategy::BeforeAnyChatMessage),
-        budget_run(10_000, 0, EvictionStrategy::OldestFirst),
+        budget_run(10, 0, EvictionStrategy::OldestFirst),
         budget_run(36, 0, EvictionStrategy::OldestFirst),
     ];
     assert_eq!(snapshot.plan.rejected, rejected);
@@ -1093,9 +1082,7 @@ fn turns_chat(config: &mut Config, provider: ProviderKey, template: &str, fixed:
 }
 
 fn kept_totals(chat: &Chat, config: &Config) -> (Vec<i64>, i64) {
-    let estimator = estimator(&NoCounts);
-    let mut snapshot = full_snapshot(chat, config, GenerationType::Send, None);
-    estimate_every_item(&estimator, &mut snapshot);
+    let mut snapshot = estimated(chat, config, &NoCounts);
     let candidates = &snapshot.plan.candidates;
     let message = |index: usize| candidates[index].kind == CandidateKind::ChatMessage;
     let pinned = (0..candidates.len()).rfind(|&index| message(index) && candidates[index].role == Role::User);

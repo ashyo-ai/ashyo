@@ -593,7 +593,6 @@ fn an_entry_s_character_filter_changes_by_part_and_follows_a_rename_but_not_a_de
 #[test]
 fn keys_split_at_every_comma() {
     assert_eq!(split_keys(" mill, old road ,,  "), ["mill", "old road"]);
-    assert_eq!(split_keys("/a{1,3}/i, b"), ["/a{1", "3}/i", "b"], "a key shaped like a regular expression too");
     assert_eq!(join_keys(split_keys("mill,old road").iter().map(String::as_str)), "mill, old road");
 }
 

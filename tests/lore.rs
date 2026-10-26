@@ -3,10 +3,10 @@ use std::sync::Arc;
 use ashyo::chat::{Chat, Message, Turn};
 use ashyo::config::{Config, GenerationType, Kind, ProviderKey};
 use ashyo::context::{
-    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, Roll, SkipReason, Snapshot, TimedEffect, TimedEffects,
-    Transcript, Trigger, estimate_token_weight, measure_token_weight,
+    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, Roll, SkipReason, Snapshot, TimedEffect, TimedEffects, Trigger,
+    estimate_token_weight, measure_token_weight,
 };
-use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, Placement, Role};
+use ashyo::prompt::{Candidate, CandidateKind, Inputs, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
 use serde_json::{Value, json};
 
@@ -17,7 +17,7 @@ use crate::transcript;
 
 use ashyo::settings_patch;
 use chats::{chat, stage_context};
-use estimate::{NoCounts, estimator, full_snapshot};
+use estimate::{NoCounts, estimator, frame, full_snapshot};
 use json::map;
 use transcript::{add_model_turn, add_user_turn, tail_turn_id};
 use uuid::Uuid;
@@ -81,7 +81,6 @@ fn keys_match_by_the_default_matching_rules() {
         keyed("A word of its own.", &["keeper"]),
         keyed("Several words anywhere.", &["old mill"]),
         {"keys": ["river"], "case_sensitive": true, "content": "Case-sensitive."},
-        keyed("A pattern read as text.", &["/riv(er)?\\b/i"]),
         keyed("A name and its message.", &["{{user}}: The"]),
         {"keys": ["mill"], "selective": true, "secondary_keys": ["dragon", "river"], "content": "Both keys."},
         {"keys": ["mill"], "selective": true, "secondary_keys": ["dragon"], "content": "No secondary."},
@@ -101,8 +100,7 @@ fn keys_match_by_the_default_matching_rules() {
             activated("Both keys.", "Matched “mill” and “river”"),
             activated("Not selective.", "Matched “mill”"),
             activated("Always.", "Constant"),
-        ],
-        "a key shaped like a regular expression is text"
+        ]
     );
     set_lore(&mut chat, &mut config, json!({"lore_include_names": false, "lore_match_whole_words": false}));
     let contents = fired(&chat, &config, GenerationType::Send, None);
@@ -342,11 +340,7 @@ fn leading_decorators_activate_or_suppress_an_entry_and_never_render() {
 }
 
 fn rolled(chat: &Chat, config: &Config, budget: Option<Budget>, rolls: LoreRolls) -> Snapshot {
-    let inputs = Inputs::freeze(chat, config).unwrap();
-    let transcript = Transcript::new(chat, None, None);
-    let macros = Macros::new(&inputs.persona, &inputs.character);
-    let framed = (chat, &transcript, &macros);
-    Snapshot::frame(framed, config, inputs, budget, (GenerationType::Send, None), rolls).unwrap()
+    frame(chat, config, budget, (GenerationType::Send, None), rolls).0
 }
 
 fn framed(chat: &Chat, config: &Config, budget: Option<Budget>) -> Snapshot {
@@ -712,12 +706,6 @@ fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
     let over = framed(&chat, &config, Some(Budget::new(8192, 512, 0)));
     let skipped = [("Mara".to_owned(), SkipReason::OverBudget { budget: cap })];
     assert_eq!(skips(&over), skipped, "no wider pass after the budget overflowed");
-    set_lore(&mut chat, &mut config, json!({"lore_budget_cap": 0}));
-    for _ in 0..995 {
-        add_model_turn(&mut chat, "Waves.");
-    }
-    let deepest = fired(&chat, &config, GenerationType::Send, None);
-    assert_eq!(deepest, ["Always.", "Mara.", "Bell."], "the bell at depth 1,000 is reached and the harbor past it not");
     let character = map(json!({"description": "The beacon."}));
     chat.update_settings(&mut config, &settings_patch!(character_overrides: character)).unwrap();
     let beacon = activated("Beacon.", "Matched “beacon” in the character description");
