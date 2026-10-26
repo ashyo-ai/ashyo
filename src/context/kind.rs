@@ -69,7 +69,7 @@ impl Fact {
             Fact::Placement => item.placement.label(item.role),
             Fact::Depth => match item.placement {
                 Placement::Depth(depth) => Some(format!("{depth} ({})", item.role.label().to_lowercase())),
-                Placement::Top | Placement::AfterHistory => None,
+                Placement::Top => None,
             },
             Fact::Ordinal => {
                 let parent = Uuid::try_parse(item.parent_id.as_deref()?).ok()?;
@@ -109,8 +109,7 @@ impl CandidateKind {
     fn entry(self) -> Entry {
         use CandidateKind::{
             CharacterDescription, CharacterExampleMessages, CharacterPersonality, ChatMessage, LoreAfterExamples,
-            LoreAtDepth, LoreBeforeExamples, LoreEarly, LoreLate, LoreOutlet, Persona, PostHistoryInstructions,
-            Scenario, SystemPrompt,
+            LoreAtDepth, LoreBeforeExamples, LoreEarly, LoreLate, LoreOutlet, Persona, Scenario, SystemPrompt,
         };
         use Category::Injections;
         use Origin::{ContextTemplate, LoreBook};
@@ -128,8 +127,7 @@ impl CandidateKind {
             LoreEarly => (Injections, 7, true, LORE_HEADER, LoreBook),
             LoreLate => (Injections, 8, true, LORE_HEADER, LoreBook),
             LoreAtDepth => (Injections, 9, true, &[Fact::Label, Fact::Depth, Fact::Entry], LoreBook),
-            PostHistoryInstructions => (Injections, 10, false, LABEL_HEADER, ContextTemplate),
-            LoreOutlet => (Injections, 11, false, LABEL_HEADER, ContextTemplate),
+            LoreOutlet => (Injections, 10, false, LABEL_HEADER, ContextTemplate),
             ChatMessage => {
                 (Category::ChatHistory, 0, true, &[Fact::Label, Fact::Ordinal, Fact::Participant], Origin::ChatHistory)
             }

@@ -147,7 +147,7 @@ impl ChatSettings {
                 .and_then(|overrides| overrides.get("content"))
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            card_system_prompt_inserts_own: (state.preferred_card_text(config, "system_prompt")?)
+            card_system_prompt_inserts_own: (state.preferred_card_system_prompt(config)?)
                 .map(|text| holds_original(&text)),
             global_banned_tokens: ItemValue {
                 display: display(&banned_tokens, Control::BannedTokens, &[]),

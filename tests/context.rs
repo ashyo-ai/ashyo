@@ -82,10 +82,6 @@ fn an_item_s_header_names_its_turn_participant_label_or_placement() {
         (named.clone(), "Lore (late) · Dragons"),
         (Candidate { lore: lore(""), ..item(CandidateKind::LoreEarly) }, "Lore (early)"),
         (Candidate { placement: Placement::Depth(4), ..named.clone() }, "Lore (late) · Depth 4 · System · Dragons"),
-        (
-            Candidate { placement: Placement::AfterHistory, role: Role::User, ..item(CandidateKind::LoreLate) },
-            "Lore (late) · After history",
-        ),
     ];
     for (candidate, header) in &cases {
         assert_eq!(candidate.header(Numbers::Live(None, None)), *header);
@@ -131,14 +127,13 @@ fn groups_partition_items_by_category_and_declaration_order() {
 }
 
 #[test]
-fn a_character_preferring_its_card_s_texts_sends_them_for_the_chat_s_system_prompt_and_after_the_history() {
-    use CandidateKind::{PostHistoryInstructions, SystemPrompt};
-    use Placement::{AfterHistory, Top};
+fn a_character_preferring_its_card_s_system_prompt_sends_it_for_the_chat_s() {
+    use CandidateKind::SystemPrompt;
+    use Placement::Top;
     let mut config = config(&json!([{"section": "system_prompt"}]));
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("Be kind."));
     add_user_turn(&mut chat, "Hello.");
     set_character(&mut chat, &config, "system_prompt", &json!("Card. {{original}}"));
-    set_character(&mut chat, &config, "post_history_instructions", &json!("Stay {{char}}.{{original}}"));
     let sent = |chat: &Chat, config: &Config| {
         let items = candidates(chat, config).into_iter().filter(|item| item.kind != CandidateKind::ChatMessage);
         let origin = |item: &Candidate| item.presentation(Numbers::Live(None, None)).origin;
@@ -146,16 +141,11 @@ fn a_character_preferring_its_card_s_texts_sends_them_for_the_chat_s_system_prom
         sent.collect::<Vec<_>>()
     };
     let own = vec![(SystemPrompt, "Be kind.".to_owned(), Top, Role::System, Origin::ContextTemplate)];
-    assert_eq!(sent(&chat, &config), own, "the card's texts wait for the character to prefer them");
+    assert_eq!(sent(&chat, &config), own, "the card's text waits for the character to prefer it");
     set_character(&mut chat, &config, "prefer_system_prompt", &json!(true));
-    set_character(&mut chat, &config, "prefer_post_history_instructions", &json!(true));
-    let card = [
-        (SystemPrompt, "Card. Be kind.".to_owned(), Top, Role::System, Origin::CharacterCard),
-        (PostHistoryInstructions, "Stay Assistant.".to_owned(), AfterHistory, Role::System, Origin::CharacterCard),
-    ];
-    assert_eq!(sent(&chat, &config), card, "the card's texts in its place and after the history");
+    let card = vec![(SystemPrompt, "Card. Be kind.".to_owned(), Top, Role::System, Origin::CharacterCard)];
+    assert_eq!(sent(&chat, &config), card, "the card's text in its place");
     set_character(&mut chat, &config, "system_prompt", &json!(" \n"));
-    set_character(&mut chat, &config, "post_history_instructions", &json!(""));
     assert_eq!(sent(&chat, &config), own, "a blank card text replaces nothing");
 }
 

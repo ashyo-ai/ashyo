@@ -11,7 +11,6 @@ pub enum Placement {
     #[default]
     Top,
     Depth(usize),
-    AfterHistory,
 }
 
 impl Placement {
@@ -23,14 +22,13 @@ impl Placement {
         match self {
             Placement::Top => None,
             Placement::Depth(depth) => Some(format!("Depth {depth} · {}", role.label())),
-            Placement::AfterHistory => Some("After history".to_owned()),
         }
     }
 
     fn depth(self) -> Option<usize> {
         match self {
             Placement::Depth(depth) => Some(depth),
-            Placement::Top | Placement::AfterHistory => None,
+            Placement::Top => None,
         }
     }
 }

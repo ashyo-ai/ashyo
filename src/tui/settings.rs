@@ -42,12 +42,8 @@ pub const CARD_INSERTS_SYSTEM_PROMPT: &str =
 
 pub const CARD_REPLACES_SYSTEM_PROMPT: &str = "The character's card supplies the system prompt; this one is not used.";
 
-const PARTICIPANT_FIELDS: [(Kind, &str); 4] = [
-    (Kind::Persona, "description"),
-    (Kind::Character, "description"),
-    (Kind::Character, "prefer_system_prompt"),
-    (Kind::Character, "prefer_post_history_instructions"),
-];
+const PARTICIPANT_FIELDS: [(Kind, &str); 3] =
+    [(Kind::Persona, "description"), (Kind::Character, "description"), (Kind::Character, "prefer_system_prompt")];
 
 fn participant_field(kind: Kind, key: &str) -> &'static ConfigField {
     kind.fields().iter().find(|field| field.key == key).expect("a participant field is declared")

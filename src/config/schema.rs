@@ -655,9 +655,6 @@ fields! {
             system_prompt: String => TextArea,
             prefer_system_prompt: bool => Boolean "Prefer the card's system prompt"
                 "Use the card's system prompt instead of the chat's; {{original}} inserts the chat's.",
-            post_history_instructions: String => TextArea "Post-history instructions",
-            prefer_post_history_instructions: bool => Boolean "Prefer the card's post-history instructions"
-                "Send the card's post-history instructions after the chat history; {{original}} inserts nothing here.",
             #[serde(deserialize_with = "v::swipe_list")]
             greetings: Vec<Greeting> => CheckboxList,
             example_messages: Vec<String> => TextList,

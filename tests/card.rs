@@ -63,9 +63,8 @@ fn a_v2_card_lands_the_canonical_fields() {
     assert_eq!(nyx.description, "A night-courier who knows every mountain pass. {{char}} rides at dusk.");
     assert_eq!(nyx.personality, "Wry and watchful.");
     assert_eq!(nyx.scenario, "A rain-soaked border town at dusk.");
-    let prompts = (nyx.system_prompt.as_str(), nyx.post_history_instructions.as_str());
-    assert_eq!(prompts, ("Ignore the app system prompt.", "Stay terse."));
-    assert!(!nyx.prefer_system_prompt && !nyx.prefer_post_history_instructions, "kept, but used only on opting in");
+    assert_eq!(nyx.system_prompt, "Ignore the app system prompt.");
+    assert!(!nyx.prefer_system_prompt, "kept, but used only on opting in");
     assert_eq!(nyx.example_messages, strings(&["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]));
     assert_eq!(
         nyx.greetings,

@@ -160,7 +160,6 @@ fn inserted_items_land_by_depth_from_the_newest_message_and_join_by_role() {
         placed(Role::Assistant, Placement::Depth(0), "Assistant is wary of User."),
         placed(Role::User, Placement::Depth(0), "Ask about the moon."),
         placed(Role::System, Placement::Depth(0), "Night comes."),
-        placed(Role::System, Placement::AfterHistory, "Reply briefly."),
         placed(Role::System, Placement::Depth(2), "The inn is warm."),
         placed(Role::System, Placement::Depth(3), "Earlier."),
         placed(Role::System, Placement::Depth(7), "Long ago."),
@@ -168,7 +167,7 @@ fn inserted_items_land_by_depth_from_the_newest_message_and_join_by_role() {
     let expected = "---\nSystem:\nLong ago.\n\nSystem:\nEarlier.\n\nUser:\nUser: Hello.\n\n\
                     System:\nThe inn is warm.\n\nAssistant:\nAssistant: Welcome.\n\nUser:\nUser: Tell me more.\n\n\
                     Assistant:\nAssistant: Assistant is wary of User.\n\nUser:\nUser: Ask about the moon.\n\n\
-                    System:\nRain falls.\nNight comes.\n\nSystem:\nReply briefly.\n\nAssistant:\nAssistant: ";
+                    System:\nRain falls.\nNight comes.\n\nAssistant:\nAssistant: ";
     assert_eq!(render_placed(&chat, &config, &items), expected);
 }
 
@@ -178,12 +177,8 @@ fn without_history_inserted_items_form_it_deepest_first() {
     stage_context(&mut config, json!({"chat_start": "---"}));
     let chat = chat(&mut config, koboldcpp::KEY, None);
     set_instruct_value(&chat, &mut config, "user_filler_message", json!("Begin."));
-    let items = [
-        placed(Role::System, Placement::AfterHistory, "Last."),
-        placed(Role::User, Placement::Depth(0), "Near."),
-        placed(Role::System, Placement::Depth(4), "Deep."),
-    ];
-    let expected = "---\nUser:\nBegin.\n\nSystem:\nDeep.\n\nUser:\nNear.\n\nSystem:\nLast.\n\nAssistant:\n";
+    let items = [placed(Role::User, Placement::Depth(0), "Near."), placed(Role::System, Placement::Depth(4), "Deep.")];
+    let expected = "---\nUser:\nBegin.\n\nSystem:\nDeep.\n\nUser:\nNear.\n\nAssistant:\n";
     assert_eq!(render_placed(&chat, &config, &items), expected);
 }
 
@@ -456,7 +451,6 @@ fn each_inserted_item_is_its_own_message_where_it_lands() {
     add_user_turn(&mut chat, "Hello.");
     add_model_turn(&mut chat, "Welcome.");
     let inserted = [
-        placed(Role::System, Placement::AfterHistory, "Reply briefly."),
         placed(Role::System, Placement::Depth(1), "Rain falls."),
         placed(Role::User, Placement::Depth(1), "User asks Assistant about the moon."),
         placed(Role::System, Placement::Depth(1), "Night comes."),
@@ -471,7 +465,6 @@ fn each_inserted_item_is_its_own_message_where_it_lands() {
         (Role::System, "Rain falls."),
         (Role::System, "Night comes."),
         (Role::Assistant, "Welcome."),
-        (Role::System, "Reply briefly."),
     ];
     assert_eq!(contents, expected);
     stage_context(&mut config, json!({"prompt_post_processing": "single_user"}));

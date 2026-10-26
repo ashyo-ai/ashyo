@@ -125,7 +125,7 @@ fn read_card(body: &[u8]) -> Result<Card> {
         return Err(Error::CardWithoutName);
     }
     let mut values = Map::new();
-    for key in ["description", "personality", "scenario", "system_prompt", "post_history_instructions"] {
+    for key in ["description", "personality", "scenario", "system_prompt"] {
         values.insert(key.to_owned(), Value::String(field(content, key)));
     }
     let examples = example_blocks(&field(content, "mes_example")).into_iter().map(Value::from).collect();

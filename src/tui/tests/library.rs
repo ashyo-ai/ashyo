@@ -210,9 +210,8 @@ fn a_character_s_examples_are_entries_each_edited_whole_in_the_text_editor() {
     let buffer = draw(&mut app, 120, 30);
     let y = row_of(&buffer, NEW_EXAMPLE);
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), NEW_EXAMPLE), y), P.muted, "the add row reads muted");
-    let note = with_row(&mut app, "Prefer the card's post-history instructions", 0, |row| row.note.clone());
-    let described =
-        "Send the card's post-history instructions after the chat history; {{original}} inserts nothing here.";
+    let note = with_row(&mut app, "Prefer the card's system prompt", 0, |row| row.note.clone());
+    let described = "Use the card's system prompt instead of the chat's; {{original}} inserts the chat's.";
     assert_eq!(note.as_deref(), Some(described), "a switch's description is its note");
     let examples = |app: &mut App| {
         let config = app.runtime.config();

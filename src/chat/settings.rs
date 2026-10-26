@@ -556,9 +556,9 @@ impl State {
         self.current(&config.characters, Kind::Character)
     }
 
-    pub(crate) fn preferred_card_text(&self, config: &Config, key: &str) -> Result<Option<String>> {
-        let prefers = self.value(config, Kind::Character, &format!("prefer_{key}"))?;
-        Ok(match (prefers, self.value(config, Kind::Character, key)?) {
+    pub(crate) fn preferred_card_system_prompt(&self, config: &Config) -> Result<Option<String>> {
+        let prefers = self.value(config, Kind::Character, "prefer_system_prompt")?;
+        Ok(match (prefers, self.value(config, Kind::Character, "system_prompt")?) {
             (Value::Bool(true), Value::String(text)) if !is_blank(&text) => Some(text),
             _ => None,
         })

@@ -47,8 +47,6 @@ pub enum CandidateKind {
     LoreOutlet,
     #[strum(serialize = "Turn", props(overview = "Chat Message"))]
     ChatMessage,
-    #[strum(serialize = "Post-history instructions", props(overview = "Post-history instructions"))]
-    PostHistoryInstructions,
 }
 
 impl CandidateKind {
