@@ -111,8 +111,7 @@ impl Paths {
 struct Shared {
     config: Config,
     catalog: Catalog,
-    registered_chats: HashMap<String, Chat>,
-    temporary_chat: Option<Chat>,
+    open_chats: HashMap<String, Chat>,
     closed: HashMap<String, Chat>,
     rewrites: Vec<Rewrite>,
     cleanups: Vec<String>,
@@ -153,10 +152,7 @@ impl Shared {
     }
 
     fn chat(&self, id: &str) -> Option<&Chat> {
-        match &self.temporary_chat {
-            Some(chat) if chat.id == id => Some(chat),
-            _ => self.registered_chats.get(id),
-        }
+        self.open_chats.get(id)
     }
 
     fn revise(&mut self) {
@@ -164,14 +160,7 @@ impl Shared {
     }
 
     fn open_chat(&mut self, id: &str) -> Option<&mut Chat> {
-        match &mut self.temporary_chat {
-            Some(chat) if chat.id == id => Some(chat),
-            _ => self.registered_chats.get_mut(id),
-        }
-    }
-
-    fn is_temporary(&self, id: &str) -> bool {
-        self.temporary_chat.as_ref().is_some_and(|chat| chat.id == id)
+        self.open_chats.get_mut(id)
     }
 
     fn closing(&self, id: &str) -> bool {
@@ -183,7 +172,7 @@ impl Shared {
     }
 
     fn streams(&self) -> bool {
-        self.registered_chats.values().chain(&self.temporary_chat).any(|chat| chat.streaming)
+        self.open_chats.values().any(|chat| chat.streaming)
     }
 
     fn queued_rewrites(&self, id: &str) -> Vec<Rewrite> {
@@ -252,16 +241,6 @@ fn lock_folders(dirs: [&Path; 2]) -> Result<Arc<[File]>> {
     folders.iter().map(|dir| lock_folder(dir)).collect()
 }
 
-fn normalize_open_chat(shared: &mut Shared, id: &str) {
-    let config = &shared.config;
-    if let Some(chat) = shared.temporary_chat.as_mut().filter(|chat| chat.id == id) {
-        chat.state.normalize(config);
-    } else if let Some(chat) = shared.registered_chats.get_mut(id) {
-        chat.normalize_state(config);
-    }
-    shared.revise();
-}
-
 type Opened = (Option<ChatView>, Option<(u64, chat::Reader)>);
 
 fn relabel(
@@ -314,8 +293,7 @@ impl Runtime {
                 shared: Mutex::new(Shared {
                     config,
                     catalog,
-                    registered_chats: HashMap::new(),
-                    temporary_chat: None,
+                    open_chats: HashMap::new(),
                     closed: HashMap::new(),
                     rewrites: Vec::new(),
                     cleanups: Vec::new(),
@@ -435,7 +413,7 @@ impl Runtime {
     pub(super) fn chat_records(&self, id: &str) -> Result<Option<Records>> {
         let path = {
             let shared = self.lock();
-            shared.registered_chats.get(id).map(|chat| self.chat_path(&shared, chat))
+            shared.chat(id).filter(|chat| !chat.temporary).map(|chat| self.chat_path(&shared, chat))
         };
         Ok(path.map(|path| Store::new(path).records()).transpose()?.flatten())
     }
@@ -446,33 +424,13 @@ impl Runtime {
 
     pub fn create_chat(&self, temporary: bool) -> String {
         let mut shared = self.lock();
-        let chat = shared.new_chat(Chat::with_source(None, self.source.clone()));
+        let chat = shared.new_chat(Chat { temporary, ..Chat::with_source(None, self.source.clone()) });
         let id = chat.id.clone();
         let chat = shared.opening(chat);
-        if temporary {
-            shared.temporary_chat = Some(chat);
-        } else {
-            shared.registered_chats.insert(id.clone(), chat);
-        }
+        shared.open_chats.insert(id.clone(), chat);
         drop(shared);
         info!("Created {}chat {id}", if temporary { "temporary " } else { "" });
         id
-    }
-
-    pub fn discard_temporary_chat(&self, id: &str) -> Result<()> {
-        let streaming = (self.lock().temporary_chat.as_ref()).is_some_and(|chat| chat.id == id && chat.streaming);
-        if streaming {
-            self.stop_running(id)?;
-        }
-        let mut shared = self.lock();
-        if shared.temporary_chat.is_none() {
-            return Err(Error::ChatNotFound);
-        }
-        if shared.is_temporary(id) {
-            shared.temporary_chat = None;
-            info!("Discarded temporary chat {id}");
-        }
-        Ok(())
     }
 
     pub fn start_open_chat(&self, id: &str, rows: usize) {
@@ -532,14 +490,14 @@ impl Runtime {
         let loading = |chat: &Chat| chat.opening == opening && chat.unloaded.is_some();
         while let Some(batch) = reader.next(reader.read().clamp(BATCH.0, BATCH.1))? {
             let mut shared = self.lock();
-            let Some(chat) = shared.registered_chats.get_mut(id).filter(|chat| loading(chat)) else {
+            let Some(chat) = shared.open_chats.get_mut(id).filter(|chat| loading(chat)) else {
                 return Ok(());
             };
             chat.merge(batch);
             shared.publish(StreamEvent::Loaded { chat_id: id.to_owned() });
         }
         while reader.branches(reader.read().clamp(BATCH.0, BATCH.1))? {
-            if !self.lock().registered_chats.get(id).is_some_and(loading) {
+            if !self.lock().open_chats.get(id).is_some_and(loading) {
                 return Ok(());
             }
         }
@@ -547,7 +505,7 @@ impl Runtime {
         let finished = chat::Finished::new(reader)?;
         let writer = self.state.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let mut shared = self.lock();
-        let Some(chat) = shared.registered_chats.get_mut(id).filter(|chat| loading(chat)) else {
+        let Some(chat) = shared.open_chats.get_mut(id).filter(|chat| loading(chat)) else {
             return Ok(());
         };
         let rest = chat.land_load(finished);
@@ -560,7 +518,7 @@ impl Runtime {
     fn fail_background_load(&self, id: &str, opening: u64, error: Error) {
         let mut guard = self.lock();
         let shared = &mut *guard;
-        let open = shared.registered_chats.get_mut(id).filter(|chat| chat.opening == opening);
+        let open = shared.open_chats.get_mut(id).filter(|chat| chat.opening == opening);
         let Some(chat) = open.filter(|chat| chat.path_read() && chat.unloaded.is_some()) else {
             drop(guard);
             if let Some(error) = self.fail_load(id, opening, error) {
@@ -584,10 +542,10 @@ impl Runtime {
     fn fail_load(&self, id: &str, opening: u64, error: Error) -> Option<Error> {
         let mut guard = self.lock();
         let shared = &mut *guard;
-        if shared.registered_chats.get(id).is_none_or(|chat| chat.opening != opening) {
+        if shared.open_chats.get(id).is_none_or(|chat| chat.opening != opening) {
             return None;
         }
-        let mut chat = shared.registered_chats.remove(id).expect("the chat is open");
+        let mut chat = shared.open_chats.remove(id).expect("the chat is open");
         if let Some(unloaded) = &mut chat.unloaded {
             unloaded.failed = true;
         }
@@ -627,7 +585,7 @@ impl Runtime {
         };
         chat.source = self.source.clone();
         chat.prompt_total = inspection::recorded_prompt_total(&chat, &store)?;
-        let view = viewed.then(|| ChatView::new(&chat, false));
+        let view = viewed.then(|| ChatView::new(&chat));
         let opening;
         {
             let mut guard = self.lock();
@@ -649,7 +607,7 @@ impl Runtime {
             shared.rewrites.retain(|pending| !rewrites.iter().any(|rewrite| rewrite.same(pending)));
             let chat = shared.opening(chat);
             opening = chat.opening;
-            shared.registered_chats.insert(id.to_owned(), chat);
+            shared.open_chats.insert(id.to_owned(), chat);
             shared.orphaned.insert(id.to_owned());
             info!("Opened chat {id}");
         }
@@ -660,27 +618,30 @@ impl Runtime {
     fn normalize_if_open(&self, id: &str) -> bool {
         let mut shared = self.lock();
         let shared = &mut *shared;
-        if shared.open_chat(id).is_none() {
+        let Some(chat) = shared.open_chats.get_mut(id) else {
             return false;
-        }
-        normalize_open_chat(shared, id);
+        };
+        chat.normalize_state(&shared.config);
+        shared.revise();
         true
     }
 
     pub fn close_chat(&self, id: &str) -> Result<bool> {
+        if self.lock().chat(id).is_some_and(|chat| chat.temporary && chat.streaming) {
+            self.stop_running(id)?;
+        }
         let mut guard = self.lock();
         let shared = &mut *guard;
-        if shared.open_chat(id).is_some_and(|chat| chat.streaming) {
+        if shared.chat(id).is_some_and(|chat| chat.streaming && !chat.temporary) {
             return Err(Error::ClosingWhileStreaming);
         }
-        if shared.is_temporary(id) {
-            shared.temporary_chat = None;
+        let Some(chat) = shared.open_chats.remove(id) else {
+            return Ok(false);
+        };
+        if chat.temporary {
             info!("Discarded temporary chat {id}");
             return Ok(false);
         }
-        let Some(chat) = shared.registered_chats.remove(id) else {
-            return Ok(false);
-        };
         let pending = self.put_away(shared, chat);
         drop(guard);
         info!("Closed chat {id}");
@@ -729,7 +690,7 @@ impl Runtime {
         let streaming = {
             let shared = self.lock();
             deletable(&shared)?;
-            shared.registered_chats.get(id).is_some_and(|chat| chat.streaming)
+            shared.open_chats.get(id).is_some_and(|chat| chat.streaming)
         };
         if streaming {
             self.stop_running(id)?;
@@ -737,7 +698,7 @@ impl Runtime {
         let mut guard = self.lock();
         let shared = &mut *guard;
         deletable(shared)?;
-        shared.registered_chats.remove(id);
+        shared.open_chats.remove(id);
         shared.catalog.remove(id);
         shared.cleanups.retain(|cleanup| cleanup != id);
         shared.unswept.remove(id);
@@ -824,7 +785,7 @@ impl Runtime {
         fork.unsaved.change_state();
         let id = fork.id.clone();
         let fork = shared.opening(fork);
-        shared.registered_chats.insert(id.clone(), fork);
+        shared.open_chats.insert(id.clone(), fork);
         info!("Forked chat {chat_id} at turn {} into chat {id}", spot.turn);
         Ok(id)
     }

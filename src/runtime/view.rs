@@ -48,10 +48,9 @@ pub(super) fn changed<R>(
 
 impl Runtime {
     pub fn chat_view(&self, id: &str) -> Result<ChatView> {
-        let mut shared = self.lock();
-        let temporary = shared.is_temporary(id);
-        let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
-        Ok(ChatView::new(chat, temporary))
+        let shared = self.lock();
+        let chat = shared.chat(id).ok_or(Error::ChatNotLoaded)?;
+        Ok(ChatView::new(chat))
     }
 
     pub fn load_view(&self, chat_id: &str, top: Option<Uuid>) -> Option<LoadView> {
@@ -98,8 +97,7 @@ impl Runtime {
             Ok(_) => shared.checked.insert(id.to_owned(), checked),
             Err(_) => shared.checked.remove(id),
         };
-        let (chats, temporary) = (&shared.registered_chats, &shared.temporary_chat);
-        shared.checked.retain(|id, _| chats.contains_key(id) || temporary.as_ref().is_some_and(|chat| chat.id == *id));
+        shared.checked.retain(|id, _| shared.open_chats.contains_key(id));
         status
     }
 

@@ -102,7 +102,7 @@ pub(super) fn merge(shared: &mut Shared, mut scanned: Catalog) {
     for id in ids {
         let current = shared.catalog.get(&id);
         let gone = current.is_none_or(|entry| !entry.path.exists());
-        let held = shared.registered_chats.contains_key(&id) || shared.busy(&id) || (shared.closing(&id) && !gone);
+        let held = shared.open_chats.contains_key(&id) || shared.busy(&id) || (shared.closing(&id) && !gone);
         let entry = match (current, scanned.remove(&id)) {
             (current, _) if held => current.cloned(),
             (Some(current), _) if fresh(current) => Some(current.clone()),

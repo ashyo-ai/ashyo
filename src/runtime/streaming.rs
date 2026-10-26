@@ -157,10 +157,7 @@ impl Runtime {
 
     pub(super) fn streamable_chat<'a>(shared: &'a mut Shared, chat_id: &str) -> Result<&'a mut Chat> {
         let config = &shared.config;
-        let chat = match &mut shared.temporary_chat {
-            Some(chat) if chat.id == chat_id => chat,
-            _ => shared.registered_chats.get_mut(chat_id).ok_or(Error::ChatNotLoaded)?,
-        };
+        let chat = shared.open_chats.get_mut(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.check_streamable()?;
         chat.state.provider(config).ok_or(chat::Error::NoProvider)?;
         Ok(chat)

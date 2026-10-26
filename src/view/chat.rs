@@ -119,12 +119,12 @@ fn loading(chat: &Chat) -> Option<Loading> {
 }
 
 impl ChatView {
-    pub(crate) fn new(chat: &Chat, temporary: bool) -> ChatView {
+    pub(crate) fn new(chat: &Chat) -> ChatView {
         let above = chat.above();
         let path = chat.path().into_iter().enumerate();
         ChatView {
             name: chat.name.clone().unwrap_or_else(|| chat::default_name(chat.time_created, &chat.id)),
-            temporary,
+            temporary: chat.temporary,
             turns: path.map(|(index, turn)| TurnView::new(turn, above + index)).collect(),
             above,
             loading: loading(chat),

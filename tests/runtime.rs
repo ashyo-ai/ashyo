@@ -705,31 +705,24 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
     runtime.branch(&id, &Branching::Delete(vec![moved.copies[1].1.id])).unwrap();
     assert_eq!(runtime.open_chat(&id).unwrap().name.as_deref(), Some("Other"));
 
-    let registered = runtime.create_chat(false);
-    runtime.with_chat(&registered, Chat::mark_modified).unwrap();
+    let saved = runtime.create_chat(false);
+    runtime.with_chat(&saved, Chat::mark_modified).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert_eq!(files(&paths).len(), 1);
+    assert_eq!(files(&paths).len(), 1, "open");
+    assert!(!runtime.close_chat(&id).unwrap());
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    assert_eq!(files(&paths).len(), 1, "closed");
     assert!(scratch::listed(&runtime, &id).is_none());
 }
 
 #[test]
-fn discarding_or_closing_the_temporary_chat_drops_it_and_a_delete_or_reopen_never_finds_it() {
-    let runtime = scratch::runtime("discard-temporary");
-    let error = runtime.discard_temporary_chat("nothing").unwrap_err();
-    assert!(matches!(error, Error::ChatNotFound));
-    let replaced = runtime.create_chat(true);
-    let current = runtime.create_chat(true);
-    assert!(matches!(runtime.with_chat(&replaced, |_| ()), Err(Error::ChatNotLoaded)));
-    runtime.discard_temporary_chat(&replaced).unwrap();
-    assert!(runtime.with_chat(&current, |_| ()).is_ok());
-    runtime.discard_temporary_chat(&current).unwrap();
-    assert!(matches!(runtime.with_chat(&current, |_| ()), Err(Error::ChatNotLoaded)));
-    assert!(matches!(runtime.discard_temporary_chat(&current), Err(Error::ChatNotFound)));
-    let closed = runtime.create_chat(true);
-    assert!(matches!(runtime.delete_chat(&closed), Err(Error::ChatNotFound)));
-    runtime.close_chat(&closed).unwrap();
-    assert!(matches!(runtime.with_chat(&closed, |_| ()), Err(Error::ChatNotLoaded)));
-    assert!(matches!(runtime.open_chat(&closed), Err(Error::ChatNotFound)));
+fn closing_the_temporary_chat_drops_it_and_a_delete_or_reopen_never_finds_it() {
+    let runtime = scratch::runtime("close-temporary");
+    let id = runtime.create_chat(true);
+    assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatNotFound)));
+    runtime.close_chat(&id).unwrap();
+    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
+    assert!(matches!(runtime.open_chat(&id), Err(Error::ChatNotFound)));
 }
 
 #[test]

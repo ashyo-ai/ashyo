@@ -772,11 +772,7 @@ impl App {
             Action::CloseChat => {
                 let id = self.chat_id()?;
                 self.keep_draft();
-                if self.chat().is_some_and(|chat| chat.temporary) {
-                    runtime.discard_temporary_chat(&id)?;
-                } else {
-                    runtime.close_chat(&id)?;
-                }
+                runtime.close_chat(&id)?;
                 self.close(&id);
             }
             Action::AddMessage(role, content) => {
@@ -1319,7 +1315,7 @@ impl App {
         self.leave_draft();
         match self.shown.take() {
             Some(session) if session.chat.temporary => {
-                if let Err(e) = self.runtime.discard_temporary_chat(&session.chat.id) {
+                if let Err(e) = self.runtime.close_chat(&session.chat.id) {
                     self.fail(e.into());
                 }
             }

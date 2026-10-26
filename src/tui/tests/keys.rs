@@ -781,7 +781,6 @@ fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
         assert!(matches!(&notice, Some(Report::Failure(text)) if text.contains("permissions 0644")), "{notice:?}");
         assert!(app.parked.is_empty());
     }
-    assert!(matches!(app.runtime.discard_temporary_chat(""), Err(Error::ChatNotFound)), "no temporary chat is held");
     app.runtime.flush();
     command(&mut app, "/chat");
     assert_eq!(picker_rows(&mut app).len(), 1, "and no other chat is kept or saved");

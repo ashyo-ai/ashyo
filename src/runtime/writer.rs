@@ -62,14 +62,14 @@ impl Runtime {
             if shared.streams() {
                 return Vec::new();
             }
-            let mut paths: Vec<(String, PathBuf)> = (shared.registered_chats.values().filter(|chat| chat.unsaved()))
-                .chain(shared.closed.values())
+            let unsaved = shared.open_chats.values().filter(|chat| !chat.temporary && chat.unsaved());
+            let mut paths: Vec<(String, PathBuf)> = (unsaved.chain(shared.closed.values()))
                 .map(|chat| (chat.id.clone(), self.chat_path(shared, chat)))
                 .collect();
             paths.sort_unstable();
             let commits: Vec<(Store, Commit)> = (paths.into_iter())
                 .filter_map(|(id, path)| {
-                    let chat = shared.registered_chats.get_mut(&id).or(shared.closed.get_mut(&id))?;
+                    let chat = shared.open_chats.get_mut(&id).or(shared.closed.get_mut(&id))?;
                     let store = self.store(path);
                     let commit = chat.take_commit(&store);
                     Some((store, commit))
@@ -89,7 +89,7 @@ impl Runtime {
                 for (_, commit) in std::iter::once((store, commit)).chain(commits.by_ref()) {
                     let id = commit.meta.id.clone();
                     shared.writing.retain(|writing| *writing != id);
-                    if let Some(chat) = shared.registered_chats.get_mut(&id).or(shared.closed.get_mut(&id)) {
+                    if let Some(chat) = shared.open_chats.get_mut(&id).or(shared.closed.get_mut(&id)) {
                         chat.restore_commit(commit);
                     }
                 }
@@ -124,7 +124,7 @@ impl Runtime {
                 if orphaning {
                     shared.orphaned.insert(id.clone());
                 }
-                if let Some(chat) = shared.registered_chats.get_mut(&id).or(shared.closed.get_mut(&id)) {
+                if let Some(chat) = shared.open_chats.get_mut(&id).or(shared.closed.get_mut(&id)) {
                     chat.land_commit(&commit);
                 }
                 shared.catalog.insert(id.clone(), catalog::entry_at(commit.meta, store.path().to_owned(), stamp));
@@ -137,7 +137,7 @@ impl Runtime {
             }
             Err(failure) => {
                 let chat = catalog::display_name(&commit.meta);
-                if let Some(open) = shared.registered_chats.get_mut(&id).or(shared.closed.get_mut(&id)) {
+                if let Some(open) = shared.open_chats.get_mut(&id).or(shared.closed.get_mut(&id)) {
                     Chat::restore_commit(open, commit);
                 }
                 let first = shared.failing.insert(id.clone());
@@ -207,7 +207,7 @@ impl Runtime {
 
     pub(super) fn sweep_open_chats(&self) {
         let _writer = self.state.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        let open: Vec<String> = self.lock().registered_chats.keys().cloned().collect();
+        let open: Vec<String> = self.lock().open_chats.keys().cloned().collect();
         self.sweep_written(&open);
     }
 
@@ -222,7 +222,7 @@ impl Runtime {
                     shared.cleanups.push(id.clone());
                     continue;
                 }
-                let loading = shared.registered_chats.get(id).is_some_and(|chat| chat.unloaded.is_some());
+                let loading = shared.open_chats.get(id).is_some_and(|chat| chat.unloaded.is_some());
                 if loading || !shared.unswept.remove(id) {
                     continue;
                 }

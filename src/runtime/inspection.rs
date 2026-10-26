@@ -85,13 +85,12 @@ impl Runtime {
     pub fn read_message_itemization(&self, chat_id: &str, message_id: Uuid) -> Result<Itemization> {
         let (chat, path) = {
             let mut shared = self.lock();
-            let temporary = shared.is_temporary(chat_id);
             let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
             if chat.unloaded.is_some() {
                 return Err(chat::Error::StillLoading.into());
             }
             let chat = chat.clone();
-            let path = (!temporary).then(|| self.chat_path(&shared, &chat));
+            let path = (!chat.temporary).then(|| self.chat_path(&shared, &chat));
             (chat, path)
         };
         let records = path.map(|path| Store::new(path).records()).transpose()?.flatten();
@@ -101,7 +100,6 @@ impl Runtime {
     pub fn context_marker(&self, chat_id: &str) -> Option<Uuid> {
         let mut guard = self.lock();
         let shared = &mut *guard;
-        let temporary = shared.is_temporary(chat_id);
         let chat = shared.open_chat(chat_id).filter(|chat| chat.unloaded.is_none())?;
         let reply = chat.latest_reply()?;
         let turn = match chat.context_marker {
@@ -109,10 +107,10 @@ impl Runtime {
             Some(ContextMarker::Reading(read)) if read == reply => None,
             _ => {
                 let held = chat.prompt_snapshots.get(&reply).map(|snapshot| snapshot.history_start());
-                let Some(turn) = held.or(temporary.then_some(None)) else {
+                let Some(turn) = held.or(chat.temporary.then_some(None)) else {
                     chat.context_marker = Some(ContextMarker::Reading(reply));
                     let sources = chat.unsaved.origins(reply).collect();
-                    let path = self.chat_path(shared, shared.registered_chats.get(chat_id)?);
+                    let path = self.chat_path(shared, shared.chat(chat_id)?);
                     drop(guard);
                     self.start_context_marker_read(chat_id, reply, path, sources);
                     return None;

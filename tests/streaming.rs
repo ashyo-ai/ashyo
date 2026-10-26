@@ -787,7 +787,7 @@ fn a_streaming_chat_refuses_another_generation_a_switch_a_restart_and_closing() 
 }
 
 #[test]
-fn deleting_a_streaming_chat_or_discarding_a_streaming_temporary_chat_stops_it_first() {
+fn deleting_a_streaming_chat_or_closing_a_streaming_temporary_chat_stops_it_first() {
     let (runtime, routes, id, requests) = holding_chat("streaming-delete", &["Partial."]);
     add_user_turn(&runtime, &id, "Hello there.");
     runtime.close_chat(&id).unwrap();
@@ -810,7 +810,7 @@ fn deleting_a_streaming_chat_or_discarding_a_streaming_temporary_chat_stops_it_f
     let (events, worker) =
         spawn(&runtime, runtime.prepare_stream(&id, &Generate::Send("Hello there.".to_owned()), None).unwrap());
     until_delta(&events);
-    runtime.discard_temporary_chat(&id).unwrap();
+    runtime.close_chat(&id).unwrap();
     worker.join().unwrap();
     assert!(asked_to_abort(&requests));
     assert_quiet_stop(&events);

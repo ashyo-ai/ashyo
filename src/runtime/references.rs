@@ -119,10 +119,7 @@ impl Runtime {
             return Ok(saved);
         }
         let config = &shared.config;
-        if let Some(chat) = &mut shared.temporary_chat {
-            referent.apply(&op, &mut chat.state, config);
-        }
-        for chat in shared.registered_chats.values_mut().chain(shared.closed.values_mut()) {
+        for chat in shared.open_chats.values_mut().chain(shared.closed.values_mut()) {
             if referent.apply(&op, &mut chat.state, config) {
                 chat.unsaved.change_state_unless_fresh();
             }
@@ -131,7 +128,7 @@ impl Runtime {
         let (applied, op) = (referent.clone(), op.clone());
         let apply: Apply = Arc::new(move |state: &mut State| applied.apply(&op, state, &config));
         let closed: Vec<Rewrite> = (shared.catalog.iter())
-            .filter(|(id, _)| !shared.registered_chats.contains_key(*id) && !shared.closed.contains_key(*id))
+            .filter(|(id, _)| !shared.open_chats.contains_key(*id) && !shared.closed.contains_key(*id))
             .map(|(id, entry)| Rewrite {
                 id: id.clone(),
                 label: entry.display_name.clone(),

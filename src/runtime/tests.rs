@@ -280,7 +280,7 @@ fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
     let entry = runtime.catalog_entry(&id).unwrap();
     assert_eq!((&entry.meta, entry.display_name.as_str()), (&meta, "Tea time"));
     assert_eq!((entry.file_size, entry.modified), catalog::stamp(&path), "stamped after the write");
-    assert!(runtime.lock().registered_chats.is_empty(), "never opened");
+    assert!(runtime.lock().open_chats.is_empty(), "never opened");
     assert_eq!(runtime.lock().rewrites[0].label, "Tea time", "a queued rewrite names the chat anew");
     {
         let mut shared = runtime.lock();
