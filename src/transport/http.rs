@@ -1,8 +1,6 @@
 use std::io::Read;
 use std::time::Duration;
 
-use strum::IntoStaticStr;
-
 use super::{Error, Network, Request, Stop};
 
 pub(crate) enum Reply<T> {
@@ -11,37 +9,15 @@ pub(crate) enum Reply<T> {
     Failed(Error),
 }
 
-const SECRET_BODY_LIMIT: u64 = 1 << 20;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
-pub enum ContentType {
-    #[strum(serialize = "application/json")]
-    Json,
-    #[strum(serialize = "application/x-www-form-urlencoded")]
-    Form,
-}
-
-impl ContentType {
-    pub(crate) fn mime(self) -> &'static str {
-        self.into()
-    }
-}
-
-fn send<T>(
-    network: &dyn Network,
-    request: &Request,
-    stop: &Stop,
-    rejecting: bool,
-    read: impl FnOnce(u16, String) -> T,
-) -> Reply<T> {
+fn send(network: &dyn Network, request: &Request, stop: &Stop) -> Reply<String> {
     let response = match network.call(request, stop) {
         Ok(response) => response,
         Err(error) => return Reply::Failed(error),
     };
-    if rejecting && response.status >= 400 {
+    if response.status >= 400 {
         return Reply::Rejected { status: response.status, body: response.body };
     }
-    Reply::Ok(read(response.status, response.body))
+    Reply::Ok(response.body)
 }
 
 pub(crate) fn get(
@@ -51,20 +27,20 @@ pub(crate) fn get(
     read_timeout: Duration,
     stop: &Stop,
 ) -> Reply<String> {
-    let request = Request::call("GET", url, sent.to_vec(), (ContentType::Json, String::new()), read_timeout);
-    send(network, &request, stop, true, |_, body| body)
+    let request = Request::call("GET", url, sent.to_vec(), String::new(), read_timeout);
+    send(network, &request, stop)
 }
 
 pub(crate) fn post(
     network: &dyn Network,
     url: &str,
     sent: &[(String, String)],
-    (content_type, content): (ContentType, &str),
+    content: &str,
     read_timeout: Duration,
     stop: &Stop,
 ) -> Reply<String> {
-    let request = Request::call("POST", url, sent.to_vec(), (content_type, content.to_owned()), read_timeout);
-    send(network, &request, stop, true, |_, body| body)
+    let request = Request::call("POST", url, sent.to_vec(), content.to_owned(), read_timeout);
+    send(network, &request, stop)
 }
 
 pub(crate) fn post_stream(network: &dyn Network, request: &Request) -> Reply<Box<dyn Read + Send>> {
@@ -73,16 +49,4 @@ pub(crate) fn post_stream(network: &dyn Network, request: &Request) -> Reply<Box
         Err(Error::RequestFailed { status, body, .. }) => Reply::Rejected { status, body },
         Err(error) => Reply::Failed(error),
     }
-}
-
-pub(crate) fn post_secret(
-    network: &dyn Network,
-    url: &str,
-    (content_type, content): (ContentType, &str),
-    timeout: Duration,
-    stop: &Stop,
-) -> Reply<(u16, String)> {
-    let request = Request::call("POST", url, Vec::new(), (content_type, content.to_owned()), timeout);
-    let request = Request { limit: SECRET_BODY_LIMIT, ..request };
-    send(network, &request, stop, false, |status, body| (status, body))
 }

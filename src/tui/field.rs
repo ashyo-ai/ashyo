@@ -23,7 +23,6 @@ pub enum Target {
     Shown(Kind),
     Ui(&'static str),
     Credential(ProviderKey, String),
-    Login(ProviderKey, String),
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -30,7 +30,6 @@ pub enum Control {
     Enum,
     Json,
     Keys,
-    Login,
     LoreBooks,
     ModelPicker,
     ModelProviderPicker,

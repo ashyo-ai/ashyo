@@ -34,13 +34,10 @@ extern crate self as ashyo;
 #[path = "../tests/support"]
 mod support {
     pub(crate) mod bundle;
-    #[path = "codex.rs"]
-    pub(crate) mod codex_support;
     pub(crate) mod http;
     pub(crate) mod json;
     #[path = "log.rs"]
     pub(crate) mod logs;
-    pub(crate) mod oauth;
     pub(crate) mod scratch;
     pub(crate) mod staging;
     pub(crate) mod transcript;

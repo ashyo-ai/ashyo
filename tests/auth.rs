@@ -3,17 +3,13 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use ashyo::auth::{self, Store};
-use ashyo::provider::{codex, koboldcpp, openrouter};
+use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Error, Paths, Runtime};
 use serde_json::{Value, json};
 
-use crate::codex_support;
-use crate::http;
 use crate::scratch;
 use crate::staging;
 
-use codex_support::{ACCOUNT, stage_login};
-use http::Routes;
 use scratch::{files, seeded_credentials};
 use staging::api_key;
 
@@ -162,26 +158,6 @@ fn what_the_store_does_not_interpret_is_written_back_unchanged() {
 }
 
 #[test]
-fn a_write_from_a_stale_generation_is_refused() {
-    let (paths, runtime) = scratch::prepared("generations");
-    let provider = openrouter::KEY;
-    let read_at = runtime.credential_generation(provider, "Personal");
-    runtime.set_credential(provider, "Personal", api_key("one")).unwrap();
-    let stale = runtime.remove_credential(provider, "Personal", read_at);
-    assert!(matches!(stale, Err(Error::CredentialSuperseded)));
-    assert_eq!(runtime.api_key(provider, "Personal").unwrap().as_deref(), Some("one"));
-    let current = runtime.credential_generation(provider, "Personal");
-    assert_ne!(current, read_at);
-    runtime.remove_credential(provider, "Personal", current).unwrap();
-    assert_eq!(
-        read(&paths.credentials_file)["accounts"]["openrouter"]["Personal"],
-        json!({"type": "none"}),
-        "the account stays, holding nothing"
-    );
-    assert_eq!(runtime.api_key(provider, "Personal").unwrap(), None);
-}
-
-#[test]
 fn accounts_are_named_under_the_preset_name_rules() {
     let (paths, runtime) = scratch::prepared("names");
     let provider = openrouter::KEY;
@@ -234,27 +210,4 @@ fn only_the_allowed_source_files_read_the_environment() {
     let mut allowed = ALLOWED.map(str::to_owned).to_vec();
     allowed.sort();
     assert_eq!(reading, allowed);
-}
-
-fn form(body: &str) -> Vec<(String, String)> {
-    (body.split('&'))
-        .map(|pair| {
-            let (key, value) = pair.split_once('=').unwrap();
-            let value = percent_encoding::percent_decode_str(value).decode_utf8_lossy();
-            (key.to_owned(), value.into_owned())
-        })
-        .collect()
-}
-
-#[test]
-fn removing_a_logged_in_account_revokes_it_ignoring_a_failure() {
-    let routes = Routes::default();
-    let requests = routes.route("auth.openai.com", |_, _| (500, "down".to_owned()));
-    let runtime = scratch::prepare_on(scratch::paths("oauth-remove"), &routes);
-    stage_login(&runtime, ACCOUNT, 3600);
-    runtime.remove_account(codex::KEY, ACCOUNT).unwrap();
-    assert_eq!(runtime.accounts(codex::KEY).unwrap(), Vec::<String>::new());
-    let revoke = requests.arrived();
-    assert_eq!(revoke.path, "/oauth/revoke");
-    assert_eq!(form(&revoke.body)[0], ("token".to_owned(), "refresh-1".to_owned()));
 }

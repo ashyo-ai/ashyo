@@ -10,14 +10,13 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{Chat, Message, Patch};
 use ashyo::config::{Kind, ProviderKey};
 use ashyo::context::{LoreRolls, Snapshot};
-use ashyo::provider::{codex, koboldcpp, llamacpp, openai_compatible, openrouter};
+use ashyo::provider::{koboldcpp, llamacpp, openai_compatible, openrouter};
 use ashyo::runtime::{Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::TurnView;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::codex_support;
 use super::json::map;
 use super::scratch;
 use super::transcript;
@@ -153,16 +152,6 @@ pub fn test_model_chat(runtime: &Runtime, system_prompt: Option<&str>, connectio
 pub fn compatible_chat(runtime: &Runtime, connection: Value) -> String {
     let connection = merged(json!({"base_url": "http://compatible.test/v1"}), connection);
     open_chat(runtime, openai_compatible::KEY, Some("Be brief."), connection)
-}
-
-pub fn codex_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {
-    let connection = merged(json!({"model": "gpt-5.3-codex", "account": codex_support::ACCOUNT}), connection);
-    open_chat(runtime, codex::KEY, system_prompt, connection)
-}
-
-pub fn logged_in_codex_chat(runtime: &Runtime) -> String {
-    codex_support::stage_login(runtime, codex_support::ACCOUNT, 3600);
-    codex_chat(runtime, Some("Be brief."), json!({"context_size": 8192}))
 }
 
 pub fn live_chat(runtime: &Runtime, id: &str) -> Chat {

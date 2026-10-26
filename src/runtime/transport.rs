@@ -8,10 +8,7 @@ use std::time::Duration;
 use log::warn;
 use serde_json::Value;
 
-use crate::auth;
-use crate::transport::{
-    self, CALL_CONNECT_TIMEOUT, ContentType, Delta, Error, Event, Listener, Network, Reply, Request, Result, Stop,
-};
+use crate::transport::{self, CALL_CONNECT_TIMEOUT, Delta, Error, Event, Network, Reply, Request, Result, Stop};
 
 use super::Runtime;
 
@@ -66,14 +63,14 @@ impl Runtime {
         &self,
         url: &str,
         headers: &[(String, String)],
-        (content_type, content): (ContentType, &str),
+        content: &str,
         error_message: &str,
         stop: &Stop,
     ) -> Result<String> {
         let read_timeout = self.read_timeout();
         let (called, headers, content) = (url.to_owned(), headers.to_vec(), content.to_owned());
         self.call(url, error_message, stop, move |network, stop| {
-            transport::post(network, &called, &headers, (content_type, &content), read_timeout, stop)
+            transport::post(network, &called, &headers, &content, read_timeout, stop)
         })
     }
 
@@ -149,14 +146,10 @@ impl Runtime {
                 }
                 Some(Err(error)) => return Err(error),
             };
-            match (request.decode)(event.as_deref())? {
+            match transport::decode(event.as_deref())? {
                 Event::Done => return Ok(()),
                 Event::Failed(message) => return Err(Error::Stream(message)),
                 Event::Delta(delta) => on_delta(&delta),
-                Event::Last(delta) => {
-                    on_delta(&delta);
-                    return Ok(());
-                }
             }
         }
     }
@@ -215,18 +208,6 @@ fn settle<T>(
         }
         Reply::Failed(Error::Stalled) => Err(stall(label, read_timeout)),
         Reply::Failed(error) => Err(error),
-    }
-}
-
-impl auth::Http for Runtime {
-    fn post(&self, url: &str, body: (ContentType, &str), timeout: Duration, stop: &Stop) -> Result<(u16, String)> {
-        let label = transport::endpoint(url)?;
-        let reply = transport::post_secret(&*self.network, url, body, timeout, stop);
-        settle(&label, reply, timeout, |_, _| String::new())
-    }
-
-    fn listen(&self, ports: &[u16]) -> io::Result<Box<dyn Listener>> {
-        self.network.listen(ports)
     }
 }
 

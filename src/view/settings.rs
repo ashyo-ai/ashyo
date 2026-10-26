@@ -9,7 +9,6 @@ use crate::config::node::fields;
 use crate::config::registry::Lookup;
 use crate::config::{Config, ConnectionPreset, Kind, LoreSettings, Protocol, ProviderKey};
 use crate::prompt::holds_original;
-use crate::provider::CredentialState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParticipantOption {
@@ -34,7 +33,7 @@ pub struct SystemPromptOption {
 pub enum CredentialRow {
     NoAccount,
     UnknownAccount(String),
-    Known { account: String, state: CredentialState },
+    Known { account: String, has_key: bool },
 }
 
 #[derive(Debug, Clone, PartialEq)]

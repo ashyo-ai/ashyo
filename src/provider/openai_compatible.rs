@@ -1,9 +1,8 @@
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, Model, ProviderKey, Recovery, Wire, chat_messages, endpoint, finalize_from_usage, first_text,
-    names_overflow, non_empty, parse_answer, place_samplers, render_text_completions_prompt, request_samplers, rows,
-    value,
+    Adapter, Model, ProviderKey, Wire, chat_messages, endpoint, finalize_from_usage, first_text, names_overflow,
+    non_empty, parse_answer, place_samplers, render_text_completions_prompt, request_samplers, rows, value,
 };
 use crate::chat::Message;
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
@@ -135,11 +134,8 @@ impl Adapter for OpenaiCompatible {
         first_text(json, paths).map_or_else(|| json.to_string(), str::to_owned)
     }
 
-    fn recover(&self, _connection: &Connection, error: &Error, _snapshot: &Snapshot) -> Recovery {
-        match error {
-            Error::RequestFailed { body, .. } if names_overflow(body, OVERFLOW_PHRASES) => Recovery::Replan,
-            _ => Recovery::No,
-        }
+    fn recoverable_overflow(&self, error: &Error, _snapshot: &Snapshot) -> bool {
+        matches!(error, Error::RequestFailed { body, .. } if names_overflow(body, OVERFLOW_PHRASES))
     }
 
     fn takes_typed_model(&self) -> bool {

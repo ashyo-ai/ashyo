@@ -184,7 +184,6 @@ pub(crate) fn decode_context_record(records: &Records, chat: &Chat, record: &Val
         streamed_reasoning: false,
         preflight_passes: record.preflight_passes,
         overflow_retry: record.overflow_retry,
-        resent: false,
         request_type: record.request_type,
         skipped_turn_id: record.skipped_turn_id.and_then(|id| Uuid::try_parse(&id).ok()),
         time_created: record.time_created,

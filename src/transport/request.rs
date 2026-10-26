@@ -5,14 +5,12 @@ use std::time::Duration;
 use http::Uri;
 use serde_json::Value;
 
-use super::{ContentType, Error, Event, Result, Stop, decode};
+use super::{Error, Result, Stop};
 use crate::config::Backend;
 
 pub(crate) const CALL_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(crate) type ParseError = Arc<dyn Fn(&Value) -> String + Send + Sync>;
-
-pub(crate) type Decode = Arc<dyn Fn(Option<&str>) -> Result<Event> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Request {
@@ -23,9 +21,7 @@ pub struct Request {
     pub connect_timeout: Duration,
     pub read_timeout: Duration,
     pub prompt: String,
-    pub limit: u64,
     pub(crate) parse_error: ParseError,
-    pub(crate) decode: Decode,
     pub(crate) stop: Stop,
 }
 
@@ -63,7 +59,7 @@ impl Request {
             connect_timeout: Duration::from_secs(backend.connect_timeout.unsigned_abs()),
             parse_error: Arc::new(parse_error),
             stop: Stop::cancellable(),
-            ..Request::call("POST", url, headers, (ContentType::Json, prompt), read_timeout)
+            ..Request::call("POST", url, headers, prompt, read_timeout)
         }
     }
 
@@ -71,10 +67,10 @@ impl Request {
         method: &'static str,
         url: &str,
         mut headers: Vec<(String, String)>,
-        (content_type, content): (ContentType, String),
+        content: String,
         read_timeout: Duration,
     ) -> Request {
-        headers.push(("Content-Type".to_owned(), content_type.mime().to_owned()));
+        headers.push(("Content-Type".to_owned(), "application/json".to_owned()));
         Request {
             label: "",
             method,
@@ -83,16 +79,9 @@ impl Request {
             connect_timeout: CALL_CONNECT_TIMEOUT,
             read_timeout,
             prompt: content,
-            limit: u64::MAX,
             parse_error: Arc::new(|_| String::new()),
-            decode: Arc::new(decode),
             stop: Stop::never(),
         }
-    }
-
-    #[must_use]
-    pub fn decoding(self, decode: impl Fn(Option<&str>) -> Result<Event> + Send + Sync + 'static) -> Request {
-        Request { decode: Arc::new(decode), ..self }
     }
 
     pub fn cancel(&self) {
@@ -127,8 +116,7 @@ mod tests {
         let generation =
             Request::new(&backend, "Stub", "http://stub.test/x", Vec::new(), String::new(), |_| String::new());
         assert_eq!(generation.connect_timeout, Duration::from_secs(12));
-        let call =
-            Request::call("GET", "http://stub.test/x", Vec::new(), (ContentType::Json, String::new()), Duration::MAX);
+        let call = Request::call("GET", "http://stub.test/x", Vec::new(), String::new(), Duration::MAX);
         assert_eq!(call.connect_timeout, Duration::from_secs(3));
     }
 

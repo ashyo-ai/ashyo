@@ -10,27 +10,23 @@ use ashyo::context::{
     measure_token_weight,
 };
 use ashyo::prompt::Inputs;
-use ashyo::provider::{
-    ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, openai_compatible, openrouter,
-};
-use ashyo::runtime::{Connection, Error as RuntimeError, Generate, Runtime};
+use ashyo::provider::{ADAPTERS, ProviderKey, koboldcpp, openai_compatible, openrouter};
+use ashyo::runtime::{Connection, Generate, Runtime};
 use ashyo::settings_patch;
-use ashyo::transport::{Delta, Error as TransportError, Event};
+use ashyo::transport::Error as TransportError;
 use serde_json::{Map, Value, json};
 
-use crate::codex_support;
 use crate::http;
 use crate::json;
 use crate::scratch;
 use crate::staging;
 use crate::transcript;
 
-use codex_support::stage_login;
 use http::{Routes, received};
 use json::map;
 use scratch::{files, runtime};
 use staging::{
-    KOBOLDCPP_ERROR_BODY, STUB_ACCOUNT, add_model_turn, add_user_turn, codex_chat, compatible_chat, fixture, golden,
+    KOBOLDCPP_ERROR_BODY, STUB_ACCOUNT, add_model_turn, add_user_turn, compatible_chat, fixture, golden,
     koboldcpp_chat, live_chat, llamacpp_chat, open_chat, openrouter_chat, populate, set_connection, stage,
     stage_account, stage_stub_account, staged, test_model_chat,
 };
@@ -232,10 +228,6 @@ fn each_provider_reads_its_error_message() {
     assert_eq!(compatible(json!({"object": "error", "message": "Too many tokens."})), "Too many tokens.");
     assert_eq!(compatible(json!({"detail": "Not Found"})), "Not Found");
     assert_eq!(compatible(json!({"oops": 1})), r#"{"oops":1}"#);
-    let codex = |json: Value| codex::KEY.adapter().parse_error(&json);
-    assert_eq!(codex(json!({"error": {"message": "Bad model."}})), "Bad model.");
-    assert_eq!(codex(json!({"message": "Not found."})), "Not found.");
-    assert_eq!(codex(json!({"detail": "x"})), r#"{"detail":"x"}"#);
 }
 
 #[test]
@@ -263,11 +255,6 @@ fn refusal(status: u16, body: &str) -> TransportError {
     TransportError::RequestFailed { message: String::new(), status, body: body.to_owned() }
 }
 
-fn recovery(runtime: &Runtime, id: &str, error: &TransportError, snapshot: &Snapshot) -> Recovery {
-    let connection = runtime.connection(id).unwrap();
-    connection.adapter().recover(&connection, error, snapshot)
-}
-
 #[test]
 fn each_provider_replans_only_a_refusal_it_reads_as_an_overflow() {
     let runtime = staged("overflow-recognition");
@@ -279,42 +266,25 @@ fn each_provider_replans_only_a_refusal_it_reads_as_an_overflow() {
     let auto = chat(test_model_chat(&runtime, None, json!({"model": "openrouter/auto"})));
     let free = chat(test_model_chat(&runtime, None, json!({"model": "openrouter/free"})));
     let koboldcpp = chat(koboldcpp_chat(&runtime, None));
-    let codex = chat(codex_chat(&runtime, None, json!({"model": "codex-mini"})));
     let compatible = chat(compatible_chat(&runtime, json!({})));
     let overflow = r#"{"error":{"message":"Maximum context length exceeded."}}"#;
     let cases = [
-        (&openrouter, 400, overflow, Recovery::Replan),
-        (&openrouter, 503, overflow, Recovery::No),
-        (&auto, 400, overflow, Recovery::No),
-        (&free, 400, overflow, Recovery::No),
-        (&koboldcpp, 400, overflow, Recovery::No),
-        (&codex, 400, r#"{"error":{"code":"context_length_exceeded","message":"Too long."}}"#, Recovery::Replan),
-        (
-            &codex,
-            400,
-            r#"{"error":{"message":"This model's maximum context length is 400000 tokens."}}"#,
-            Recovery::Replan,
-        ),
-        (&codex, 400, "Context length exceeded", Recovery::Replan),
-        (&codex, 400, r#"{"error":{"message":"Bad."}}"#, Recovery::No),
-        (&codex, 500, "context_length_exceeded", Recovery::No),
-        (
-            &compatible,
-            400,
-            r#"{"error":{"message":"This model's maximum context length is 8192 tokens."}}"#,
-            Recovery::Replan,
-        ),
-        (&compatible, 400, r#"{"error":"The request exceeds the available context size."}"#, Recovery::Replan),
-        (&compatible, 413, "Prompt Too Long", Recovery::Replan),
-        (&compatible, 401, r#"{"error":{"message":"Invalid API key."}}"#, Recovery::No),
+        (&openrouter, 400, overflow, true),
+        (&openrouter, 503, overflow, false),
+        (&auto, 400, overflow, false),
+        (&free, 400, overflow, false),
+        (&koboldcpp, 400, overflow, false),
+        (&compatible, 400, r#"{"error":{"message":"This model's maximum context length is 8192 tokens."}}"#, true),
+        (&compatible, 400, r#"{"error":"The request exceeds the available context size."}"#, true),
+        (&compatible, 413, "Prompt Too Long", true),
+        (&compatible, 401, r#"{"error":{"message":"Invalid API key."}}"#, false),
     ];
     for (id, status, body, expected) in cases {
         let snapshot = freeze(&runtime, id);
         let provider = snapshot.inputs.provider;
-        assert_eq!(recovery(&runtime, id, &refusal(status, body), &snapshot), expected, "{provider:?} {status} {body}");
+        let recovered = provider.adapter().recoverable_overflow(&refusal(status, body), &snapshot);
+        assert_eq!(recovered, expected, "{provider:?} {status} {body}");
     }
-    let resent = Snapshot { resent: true, ..freeze(&runtime, &codex) };
-    assert_eq!(recovery(&runtime, &codex, &refusal(401, ""), &resent), Recovery::No, "a resent 401 is not retried");
 }
 
 fn context_lengths(body: &str) -> Vec<Option<i64>> {
@@ -546,15 +516,11 @@ fn no_source_file_outside_the_provider_module_names_a_provider() {
 }
 
 #[test]
-fn each_provider_s_headers_carry_its_account_s_key_and_refuse_a_missing_key_login_or_account() {
+fn each_provider_s_headers_carry_its_account_s_key_and_refuse_a_missing_key_or_account() {
     let runtime = staged("account-headers");
     stage_account(&runtime, openrouter::KEY, "Personal", "personal-key");
     runtime.add_account(koboldcpp::KEY, "Home").unwrap();
-    runtime.add_account(codex::KEY, "Empty").unwrap();
-    let headers = |id: &str| {
-        let connection = runtime.connection(id).unwrap();
-        connection.adapter().headers(&connection)
-    };
+    let headers = |id: &str| runtime.connection(id).unwrap().headers();
     let refusal = |id: &str| headers(id).unwrap_err().to_string();
     let bearer = |key: &str| vec![("Authorization".to_owned(), format!("Bearer {key}"))];
     let openrouter = |account: Value| test_model_chat(&runtime, None, json!({"account": account}));
@@ -569,150 +535,6 @@ fn each_provider_s_headers_carry_its_account_s_key_and_refuse_a_missing_key_logi
     assert_eq!(headers(&koboldcpp).unwrap(), bearer("home-key"));
     set_connection(&runtime, &koboldcpp, json!({"account": "Gone"}));
     assert_eq!(refusal(&koboldcpp), "KoboldCPP has no account named \"Gone\".");
-    let logged_out = "OpenAI Codex is not logged in; log in from the connection settings' Login row.";
-    for account in [Value::Null, json!("Empty")] {
-        let error = headers(&codex_chat(&runtime, None, json!({"account": account}))).unwrap_err();
-        assert!(matches!(error, RuntimeError::NotLoggedIn(key) if key == codex::KEY));
-        assert_eq!(error.to_string(), logged_out);
-    }
-    let gone = codex_chat(&runtime, None, json!({"account": "Gone"}));
-    assert_eq!(refusal(&gone), "OpenAI Codex has no account named \"Gone\".");
-}
-
-#[test]
-fn each_provider_holds_its_own_kind_of_credential() {
-    let runtime = runtime("account-credential-state");
-    for adapter in ADAPTERS {
-        let key = adapter.key();
-        runtime.add_account(key, "Empty").unwrap();
-        stage_account(&runtime, key, "Keyed", "a-key");
-        let state = |account| adapter.credential_state(&runtime, account);
-        if key == codex::KEY {
-            let logged_in = |logged_in| CredentialState::Login { logged_in };
-            assert_eq!(state("Empty"), logged_in(false));
-            assert_eq!(state("Keyed"), logged_in(false));
-            assert_eq!(state("Gone"), logged_in(false));
-            stage_login(&runtime, "Logged", 3600);
-            assert_eq!(state("Logged"), logged_in(true));
-            continue;
-        }
-        assert_eq!(state("Empty"), CredentialState::Key { present: false });
-        assert_eq!(state("Keyed"), CredentialState::Key { present: true });
-        assert_eq!(state("Gone"), CredentialState::Key { present: false });
-    }
-}
-
-#[test]
-fn codex_sends_its_golden_and_no_instructions_without_a_system_prompt() {
-    let runtime = staged("golden-codex-baseline");
-    let id = codex_chat(&runtime, Some(SYSTEM_PROMPT), json!({"model": "codex-mini"}));
-    populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(encode(&runtime, &id), golden("27_codex_responses_baseline_send"));
-    let id = codex_chat(&runtime, None, json!({"model": "codex-mini"}));
-    add_user_turn(&runtime, &id, "Hello there.");
-    let body = decode(&encode(&runtime, &id));
-    assert_eq!(body.get("instructions"), None, "no system message, no instructions");
-}
-
-#[test]
-fn codex_places_its_two_samplers_and_sends_no_other() {
-    let runtime = staged("codex-samplers");
-    let id = codex_chat(&runtime, Some("Be brief."), json!({"model": "codex-mini"}));
-    add_user_turn(&runtime, &id, "Hello there.");
-    let patch = settings_patch!(sampler_overrides: map(json!({
-        "reasoning_effort": "high",
-        "verbosity": "low",
-        "temperature": 0.5,
-        "max_tokens": 1,
-    })));
-    update(&runtime, &id, &patch);
-    let body = decode(&encode(&runtime, &id));
-    assert_eq!(body["reasoning"], json!({"effort": "high", "summary": "auto"}));
-    assert_eq!(body["text"], json!({"verbosity": "low"}));
-    let keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(keys, ["model", "instructions", "input", "stream", "store", "reasoning", "text"]);
-    let test = decode(&encode_connection_test(&runtime, &id));
-    assert_eq!(test["input"][0]["content"][0]["text"], "Reply with OK.");
-    assert_eq!(test.get("max_tokens"), None, "the one-token override falls away");
-}
-
-#[test]
-fn codex_decodes_its_stream_fixtures() {
-    let decode = |event: Value| codex::decode_event(Some(&event.to_string())).unwrap();
-    let delta = |event: Value| match decode(event) {
-        Event::Delta(delta) => delta,
-        other => panic!("not a delta: {other:?}"),
-    };
-    let last = |event: Value| match decode(event) {
-        Event::Last(delta) => delta,
-        other => panic!("not the last delta: {other:?}"),
-    };
-    let text = delta(json!({"type": "response.output_text.delta", "delta": "Hi"}));
-    assert_eq!((text.content.as_str(), text.reasoning.as_str()), ("Hi", ""));
-    let parts: Vec<String> = [
-        json!({"type": "response.reasoning_summary_part.added", "summary_index": 0}),
-        json!({"type": "response.reasoning_summary_text.delta", "delta": "First."}),
-        json!({"type": "response.reasoning_summary_part.added", "summary_index": 1}),
-        json!({"type": "response.reasoning_summary_text.delta", "delta": "Second."}),
-        json!({"type": "response.reasoning_text.delta", "delta": " Raw."}),
-    ]
-    .into_iter()
-    .map(|event| delta(event).reasoning)
-    .collect();
-    assert_eq!(parts.concat(), "First.\n\nSecond. Raw.");
-    let completed = last(json!({
-        "type": "response.completed",
-        "response": {
-            "model": "gpt-5.3-codex",
-            "usage": {
-                "input_tokens": 120,
-                "output_tokens": 40,
-                "output_tokens_details": {"reasoning_tokens": 25},
-            },
-        },
-    }));
-    assert_eq!(
-        completed,
-        Delta {
-            finish_reason: Some("stop".to_owned()),
-            prompt_tokens: 120,
-            completion_tokens: 40,
-            reasoning_tokens: 25,
-            model: Some("gpt-5.3-codex".into()),
-            provider: Some("openai".into()),
-            ..Delta::default()
-        }
-    );
-    let incomplete = last(json!({
-        "type": "response.incomplete",
-        "response": {"incomplete_details": {"reason": "max_output_tokens"}},
-    }));
-    assert_eq!(incomplete.finish_reason.as_deref(), Some("max_output_tokens"));
-    let failed = json!({
-        "type": "response.failed",
-        "response": {"error": {"code": "server_error", "message": "The model failed."}},
-    });
-    assert_eq!(decode(failed), Event::Failed("The model failed. (server_error)".to_owned()));
-    let error = json!({"type": "error", "code": "rate_limit_exceeded", "message": "Slow down."});
-    assert_eq!(decode(error), Event::Failed("Slow down. (rate_limit_exceeded)".to_owned()));
-    let other = delta(json!({"type": "response.output_item.added", "item": {}}));
-    assert_eq!(other, Delta::default());
-    assert_eq!(codex::decode_event(None).unwrap(), Event::Done);
-}
-
-const CODEX_MODELS: &str = r#"{"models":[
-    {"slug":"gpt-5.3-codex","display_name":"GPT-5.3-Codex","context_window":272000,"visibility":"list"},
-    {"id":"gpt-5.2","display_name":"GPT-5.2","max_context_window":400000},
-    {"slug":"codex-internal","display_name":"Internal","context_window":1000,"visibility":"hide"},
-    {"display_name":"No id"}
-]}"#;
-
-#[test]
-fn codex_lists_its_visible_models_with_their_windows() {
-    let models = codex::KEY.adapter().decode_model_list(CODEX_MODELS);
-    let listed: Vec<(&str, &str, Option<i64>)> =
-        (models.iter()).map(|model| (model.id.as_str(), model.name.as_str(), model.context_length)).collect();
-    assert_eq!(listed, [("gpt-5.3-codex", "GPT 5.3 Codex", Some(272_000)), ("gpt-5.2", "GPT 5.2", Some(400_000)),]);
 }
 
 #[test]
@@ -720,7 +542,6 @@ fn a_remote_provider_prices_every_item_by_its_byte_classes_and_measures_no_promp
     let runtime = staged("byte-class-plans");
     for id in [
         openrouter_chat(&runtime, "meta-llama/llama-3.1-8b-instruct", Some("Be brief."), json!({})),
-        codex_chat(&runtime, Some("Be brief."), json!({"model": "gpt-5.3-codex"})),
         compatible_chat(&runtime, json!({"model": "meta-llama/llama-3.1-8b-instruct"})),
         compatible_chat(&runtime, json!({"model": "meta-llama/llama-3.1-8b", "protocol": "text_completions"})),
     ] {

@@ -4,13 +4,10 @@ use std::path::PathBuf;
 use std::sync::PoisonError;
 use std::thread::{self, JoinHandle};
 
-use log::{error, info};
+use log::error;
 use ratatui_explorer::FileExplorer;
 
-use crate::auth::Method;
-use crate::config::ProviderKey;
 use crate::provider::{Model, ModelProvider};
-use crate::transport::Stop;
 use crate::view::BranchView;
 
 use super::tasks::panic_message;
@@ -22,8 +19,6 @@ pub enum Answer {
     ModelProviders(Vec<ModelProvider>),
     ConnectionTested,
     Inspection(Box<Preview>),
-    LoggedIn,
-    LoggedOut,
     Branched(Box<BranchView>),
     Listed(Result<Box<FileExplorer>, (PathBuf, io::Error)>),
     Saved(Saved),
@@ -56,23 +51,6 @@ pub enum Fold {
     None,
     Closed,
     Open,
-}
-
-pub struct Notify {
-    runtime: Runtime,
-    request: u64,
-    stop: Stop,
-}
-
-impl Notify {
-    pub fn notice(&self, text: String) {
-        let request = self.request;
-        self.runtime.lock().publish(StreamEvent::Notice { request, text });
-    }
-
-    pub fn stop(&self) -> &Stop {
-        &self.stop
-    }
 }
 
 struct Working(Runtime);
@@ -118,63 +96,19 @@ impl Runtime {
         name: &'static str,
         request: impl FnOnce(&Runtime) -> Result<Answer> + Send + 'static,
     ) -> u64 {
-        self.start_numbered(name, None, move |runtime, _| request(runtime))
-    }
-
-    fn start_numbered(
-        &self,
-        name: &'static str,
-        stop: Option<Stop>,
-        request: impl FnOnce(&Runtime, u64) -> Result<Answer> + Send + 'static,
-    ) -> u64 {
         let number = {
             let mut shared = self.lock();
             shared.requests += 1;
-            let number = shared.requests;
-            if let Some(stop) = stop {
-                shared.stops.insert(number, stop);
-            }
-            number
+            shared.requests
         };
-        let request = move |runtime: &Runtime| request(runtime, number);
         self.spawn_worker(name, request, move |runtime, answered| {
             let event = match answered.flatten() {
                 Ok(answer) => StreamEvent::Answered { request: number, answer },
                 Err(error) => StreamEvent::Refused { request: number, error },
             };
-            let mut shared = runtime.lock();
-            shared.stops.remove(&number);
-            shared.publish(event);
+            runtime.lock().publish(event);
         });
         number
-    }
-
-    pub fn cancel_request(&self, number: u64) -> bool {
-        let stop = self.lock().stops.get(&number).cloned();
-        if let Some(stop) = &stop {
-            info!("Cancelling request {number}");
-            stop.cancel();
-        }
-        stop.is_some()
-    }
-
-    pub fn start_login(&self, provider: ProviderKey, account: &str, method: Method) -> u64 {
-        let account = account.to_owned();
-        let stop = Stop::cancellable();
-        self.start_numbered("login", Some(stop.clone()), move |runtime, request| {
-            info!("Logging {:?} account {account:?} in by {method:?}", provider.label());
-            let notify = Notify { runtime: runtime.clone(), request, stop };
-            (provider.adapter()).login(runtime, &account, method, &notify)?;
-            Ok(Answer::LoggedIn)
-        })
-    }
-
-    pub fn start_logout(&self, provider: ProviderKey, account: &str) -> u64 {
-        let account = account.to_owned();
-        self.start_request("logout", move |runtime| {
-            provider.adapter().logout(runtime, &account)?;
-            Ok(Answer::LoggedOut)
-        })
     }
 
     pub fn start_connection_metadata_refresh(&self, chat_id: &str) {

@@ -25,12 +25,6 @@ pub enum Error {
     NameTaken { name: String },
     #[error("{} has no account named {account:?}.", .provider.label())]
     UnknownAccount { provider: ProviderKey, account: String },
-    #[error("The credential changed while it was being replaced.")]
-    Superseded,
-    #[error("{0}")]
-    Oauth(String),
-    #[error("Login cancelled.")]
-    Cancelled,
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

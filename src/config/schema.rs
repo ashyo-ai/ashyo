@@ -75,11 +75,6 @@ pub enum EndpointIntent {
     TokenCount,
     Abort,
     MaxContext,
-    Authorize,
-    Token,
-    Revoke,
-    DeviceUserCode,
-    DeviceToken,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -87,7 +82,6 @@ pub enum EndpointIntent {
 pub enum ProviderCategory {
     SelfHosted,
     Subscription,
-    OauthSubscription,
     Compatible,
 }
 
@@ -320,7 +314,6 @@ fields! {
 pub struct ProviderEndpoint {
     pub intent: EndpointIntent,
     pub path: String,
-    pub host: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

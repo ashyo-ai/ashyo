@@ -1,4 +1,3 @@
-pub mod codex;
 pub mod koboldcpp;
 pub mod llamacpp;
 pub mod openai_compatible;
@@ -10,22 +9,16 @@ use log::warn;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
-use crate::auth::Method as LoginMethod;
 use crate::chat::{self, Chat, Message, ModelReply};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderEndpoint, request_sampler_value};
 use crate::context::{ESTIMATOR_MARGIN, Snapshot, hash_context_content};
 use crate::json::{non_empty, value};
 use crate::prompt::{Candidate, CandidateKind, Inputs};
-use crate::runtime::{self, Connection, Notify, Runtime, counted, learned, stored_count};
-use crate::transport::{self, Event};
+use crate::runtime::{self, Connection, counted, learned, stored_count};
+use crate::transport;
 
-pub static ADAPTERS: &[&dyn Adapter] = &[
-    &koboldcpp::Koboldcpp,
-    &llamacpp::Llamacpp,
-    &codex::Codex,
-    &openai_compatible::OpenaiCompatible,
-    &openrouter::Openrouter,
-];
+pub static ADAPTERS: &[&dyn Adapter] =
+    &[&koboldcpp::Koboldcpp, &llamacpp::Llamacpp, &openai_compatible::OpenaiCompatible, &openrouter::Openrouter];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProviderKey {
@@ -96,11 +89,6 @@ pub trait Adapter: Sync {
 
     fn connection_fields(&self) -> &'static [&'static str];
 
-    fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState {
-        let api_key = learned(runtime.api_key(self.key(), account), "Reading the account's API key");
-        CredentialState::Key { present: api_key.flatten().is_some() }
-    }
-
     fn field_options(&self, _field: &str) -> Option<&'static [&'static str]> {
         None
     }
@@ -128,28 +116,8 @@ pub trait Adapter: Sync {
         Ok(Map::new())
     }
 
-    fn headers(&self, connection: &Connection) -> runtime::Result<Vec<(String, String)>> {
-        Ok(bearer(&connection.api_key()?))
-    }
-
-    fn decode_event(&self, event: Option<&str>) -> transport::Result<Event> {
-        transport::decode(event)
-    }
-
-    fn recover(&self, _connection: &Connection, _error: &transport::Error, _snapshot: &Snapshot) -> Recovery {
-        Recovery::No
-    }
-
-    fn login(&self, _runtime: &Runtime, _account: &str, _method: LoginMethod, _notify: &Notify) -> runtime::Result<()> {
-        Err(runtime::Error::NoLogin(self.key()))
-    }
-
-    fn logout(&self, _runtime: &Runtime, _account: &str) -> runtime::Result<()> {
-        Err(runtime::Error::NoLogin(self.key()))
-    }
-
-    fn revoke(&self, _runtime: &Runtime, _entry: &Value) -> runtime::Result<()> {
-        Ok(())
+    fn recoverable_overflow(&self, _error: &transport::Error, _snapshot: &Snapshot) -> bool {
+        false
     }
 
     fn takes_typed_model(&self) -> bool {
@@ -224,24 +192,11 @@ pub trait Adapter: Sync {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Recovery {
-    No,
-    Replan,
-    Resend,
-}
-
 pub fn bearer(key: &str) -> Vec<(String, String)> {
     if key.is_empty() {
         return Vec::new();
     }
     vec![("Authorization".to_owned(), format!("Bearer {key}"))]
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CredentialState {
-    Key { present: bool },
-    Login { logged_in: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,7 +213,7 @@ pub struct ModelProvider {
 }
 
 fn endpoint(intent: EndpointIntent, path: &str) -> ProviderEndpoint {
-    ProviderEndpoint { intent, path: path.to_owned(), host: None }
+    ProviderEndpoint { intent, path: path.to_owned() }
 }
 
 fn maybe_parse(body: &str) -> Value {

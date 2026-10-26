@@ -4,8 +4,6 @@
 mod bundle;
 #[path = "support/chats.rs"]
 mod chats;
-#[path = "support/codex.rs"]
-mod codex_support;
 #[path = "support/estimate.rs"]
 mod estimate;
 #[path = "support/http.rs"]

@@ -1,4 +1,3 @@
-use std::fmt::Write;
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -15,7 +14,6 @@ use ashyo::settings_patch;
 use ashyo::view::{ContextUsage, TurnView};
 use serde_json::{Value, json};
 
-use crate::codex_support;
 use crate::http;
 use crate::logs;
 use crate::runtime::record_reply;
@@ -26,8 +24,8 @@ use crate::transcript;
 use http::{Answer, Gate, Routes, events, received};
 use staging::{
     STUB_ACCOUNT, STUB_KEY, add_model_turn, add_user_turn, brief_koboldcpp_chat, fixture, koboldcpp_chat, live_chat,
-    logged_in_codex_chat, open_chat, populate, rain_trigger, roll_rain, set_connection, stage_book, stage_context,
-    stage_rain_book, stage_rows, stage_stub_account, staged, test_model_chat, turn_view, wait_refreshed,
+    open_chat, populate, rain_trigger, roll_rain, set_connection, stage_book, stage_context, stage_rain_book,
+    stage_rows, stage_stub_account, staged, test_model_chat, turn_view, wait_refreshed,
 };
 use transcript::populate_standard_transcript;
 use uuid::Uuid;
@@ -35,10 +33,6 @@ use uuid::Uuid;
 const KOBOLDCPP: &str = "127.0.0.1:5001";
 
 const OPENROUTER: &str = "openrouter.ai";
-
-const CODEX: &str = "chatgpt.com";
-
-const ISSUER: &str = "auth.openai.com";
 
 fn routed(name: &str) -> (Runtime, Routes) {
     let routes = Routes::default();
@@ -964,76 +958,6 @@ fn an_overflow_is_retried_once_and_recorded() {
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(failure(&events), "Still over the window.");
     assert_eq!(received(&requests).len(), 2, "a second overflow surfaces");
-    assert_idle(&runtime, &id);
-}
-
-fn codex_stream(content: &str) -> String {
-    [
-        json!({"type": "response.created", "response": {}}),
-        json!({"type": "response.reasoning_summary_part.added", "summary_index": 0}),
-        json!({"type": "response.reasoning_summary_text.delta", "delta": "Thinking."}),
-        json!({"type": "response.output_text.delta", "delta": content}),
-        json!({
-            "type": "response.completed",
-            "response": {
-                "model": "gpt-5.3-codex",
-                "usage": {
-                    "input_tokens": 120,
-                    "output_tokens": 40,
-                    "output_tokens_details": {"reasoning_tokens": 25},
-                },
-            },
-        }),
-    ]
-    .iter()
-    .fold(String::new(), |mut stream, event| {
-        write!(stream, "event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap()).unwrap();
-        stream
-    })
-}
-
-fn codex_backend(routes: &Routes, generate: impl Fn(usize) -> Answer + Send + Sync + 'static) -> http::Requests {
-    let calls = AtomicUsize::new(0);
-    routes.route(CODEX, move |path, _| match path {
-        "/backend-api/codex/responses" => generate(calls.fetch_add(1, Ordering::SeqCst) + 1),
-        _ => Answer::Body(404, String::new()),
-    })
-}
-
-fn codex_mini_chat(runtime: &Runtime) -> String {
-    let id = logged_in_codex_chat(runtime);
-    set_connection(runtime, &id, json!({"model": "codex-mini"}));
-    id
-}
-
-#[test]
-fn a_codex_401_refreshes_the_login_and_resends_once_and_a_second_401_fails_the_generation() {
-    let (runtime, routes) = routed("codex-resend");
-    let refreshes = routes.route(ISSUER, |path, _| match path {
-        "/oauth/token" => (200, codex_support::issued("access-2", "refresh-2")),
-        _ => (404, String::new()),
-    });
-    let requests = codex_backend(&routes, |call| match call {
-        1 => rejection("Unauthorized.", 401),
-        2 => rejection("Your input exceeds the context window: context_length_exceeded.", 400),
-        _ => Answer::Body(200, codex_stream("Recovered.")),
-    });
-    let id = codex_mini_chat(&runtime);
-    let events = send(&runtime, &id, "Hello there.");
-    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
-    let bearers: Vec<Option<String>> = requests.try_iter().map(|r| r.bearer()).collect();
-    let (old, new) = (Some("access-1".into()), Some("access-2".into()));
-    assert_eq!(bearers, [old, new.clone(), new]);
-    let refreshed: Vec<String> = refreshes.try_iter().map(|request| request.path).collect();
-    assert_eq!(refreshed, ["/oauth/token"]);
-    assert_eq!(*tail_model_message(&runtime, &id).content, "Recovered.");
-    assert_idle(&runtime, &id);
-    let requests = codex_backend(&routes, |_| rejection("Unauthorized.", 401));
-    let id = codex_mini_chat(&runtime);
-    let events = send(&runtime, &id, "Hello there.");
-    assert_eq!(failure(&events), "Unauthorized.");
-    assert_eq!(requests.try_iter().count(), 2, "exactly one resend");
-    assert_eq!(refreshes.try_iter().count(), 1, "exactly one refresh");
     assert_idle(&runtime, &id);
 }
 

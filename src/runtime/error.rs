@@ -26,14 +26,8 @@ pub enum Error {
     Auth(#[source] auth::Error),
     #[error("API key is required.")]
     ApiKeyRequired,
-    #[error("{} is not logged in; log in from the connection settings' Login row.", .0.label())]
-    NotLoggedIn(ProviderKey),
-    #[error("{} has no login.", .0.label())]
-    NoLogin(ProviderKey),
     #[error("{} has no account named {account:?}.", .provider.label())]
     UnknownAccount { provider: ProviderKey, account: String },
-    #[error("The credential changed while it was being replaced.")]
-    CredentialSuperseded,
     #[error("Model picker is not available for provider {:?}.", .0.label())]
     ModelPickerUnavailable(ProviderKey),
     #[error("Model providers are not available for provider {:?}.", .0.label())]
@@ -64,7 +58,6 @@ impl From<auth::Error> for Error {
     fn from(error: auth::Error) -> Self {
         match error {
             auth::Error::UnknownAccount { provider, account } => Error::UnknownAccount { provider, account },
-            auth::Error::Superseded => Error::CredentialSuperseded,
             error => Error::Auth(error),
         }
     }

@@ -13,10 +13,10 @@ use crate::context::{
     fetch_chat_connection_context_size, stamped_content_tokens,
 };
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
-use crate::provider::{Adapter, Model, ModelProvider, Recovery};
+use crate::provider::{Adapter, Model, ModelProvider, bearer};
 use crate::report::Chain;
 use crate::settings_patch;
-use crate::transport::{self, ContentType, Request, Stop};
+use crate::transport::{self, Request, Stop};
 
 use super::{Error, Result, Runtime};
 
@@ -134,20 +134,21 @@ impl<'a> Connection<'a> {
         }
     }
 
+    pub fn headers(&self) -> Result<Vec<(String, String)>> {
+        Ok(bearer(&self.api_key()?))
+    }
+
     pub(crate) fn model(&self) -> Option<String> {
         let model = self.setting("model");
         (!model.is_empty()).then_some(model)
     }
 
     pub(crate) fn http_get(&self, url: &str, error_message: &str) -> Result<String> {
-        let headers = self.adapter().headers(self)?;
-        Ok(self.runtime.http_get(url, &headers, error_message, &self.stop)?)
+        Ok(self.runtime.http_get(url, &self.headers()?, error_message, &self.stop)?)
     }
 
     pub(crate) fn http_post(&self, url: &str, content: &str, error_message: &str) -> Result<String> {
-        let headers = self.adapter().headers(self)?;
-        let body = (ContentType::Json, content);
-        Ok(self.runtime.http_post(url, &headers, body, error_message, &self.stop)?)
+        Ok(self.runtime.http_post(url, &self.headers()?, content, error_message, &self.stop)?)
     }
 
     pub(super) fn request_url(&self) -> Result<String> {
@@ -158,12 +159,10 @@ impl<'a> Connection<'a> {
     fn request(&self, prompt: String) -> Result<Request> {
         let url = self.request_url()?;
         let adapter = self.adapter();
-        let headers = adapter.headers(self)?;
         let backend = &self.config.backend;
-        let request = Request::new(backend, adapter.key().label(), &url, headers, prompt, move |json: &Value| {
+        Ok(Request::new(backend, adapter.key().label(), &url, self.headers()?, prompt, move |json: &Value| {
             adapter.parse_error(json)
-        });
-        Ok(request.decoding(move |event| adapter.decode_event(event)))
+        }))
     }
 
     pub fn freeze_prompt_snapshot(
@@ -204,30 +203,20 @@ impl<'a> Connection<'a> {
         Ok((self.request(self.adapter().encode_request(&snapshot))?, snapshot))
     }
 
-    pub fn recover(
+    pub fn recover_overflow(
         &self,
         chat: &Chat,
         error: &transport::Error,
         snapshot: &Snapshot,
         source_turn: Option<Uuid>,
     ) -> Result<Option<(Request, Snapshot)>> {
-        let replanned = snapshot.overflow_retry.is_some();
-        match self.adapter().recover(self, error, snapshot) {
-            Recovery::Resend if !snapshot.resent && !replanned => {
-                let request = self.request(self.adapter().encode_request(snapshot))?;
-                let retry = Snapshot { resent: true, ..snapshot.clone() };
-                Ok(Some((request, retry)))
-            }
-            Recovery::Replan if !replanned => {
-                let replan = Some(Replan::Overflowed(snapshot));
-                let (request, mut retry) =
-                    self.build_provider_request(chat, snapshot.request_type, source_turn, replan)?;
-                retry.overflow_retry = Some(error.to_string());
-                retry.resent = snapshot.resent;
-                Ok(Some((request, retry)))
-            }
-            Recovery::No | Recovery::Resend | Recovery::Replan => Ok(None),
+        if snapshot.overflow_retry.is_some() || !self.adapter().recoverable_overflow(error, snapshot) {
+            return Ok(None);
         }
+        let replan = Some(Replan::Overflowed(snapshot));
+        let (request, mut retry) = self.build_provider_request(chat, snapshot.request_type, source_turn, replan)?;
+        retry.overflow_retry = Some(error.to_string());
+        Ok(Some((request, retry)))
     }
 
     pub fn connection_test_snapshot(&self) -> Result<Snapshot> {
@@ -256,7 +245,7 @@ impl<'a> Connection<'a> {
     }
 
     pub fn test_connection(&self) -> Result<()> {
-        self.adapter().headers(self)?;
+        self.headers()?;
         let snapshot = self.connection_test_snapshot()?;
         let request = self.request(self.adapter().encode_request(&snapshot))?;
         drop(self.runtime.send_request(&request)?);

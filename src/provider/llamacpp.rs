@@ -1,8 +1,8 @@
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 
 use super::openai_compatible::OpenaiCompatible;
-use super::{Adapter, Model, ProviderKey, Recovery, ServerTokens, Wire, endpoint, parse_answer, value};
-use crate::auth::form;
+use super::{Adapter, Model, ProviderKey, ServerTokens, Wire, endpoint, parse_answer, value};
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
 use crate::context::Snapshot;
 use crate::runtime::{Connection, Result, learned};
@@ -11,6 +11,8 @@ use crate::transport::Error;
 pub const KEY: ProviderKey = ProviderKey { name: "llamacpp", label: "llama.cpp" };
 
 const FIELDS: &[&str] = &["address", "port", "model", "extra_request_fields"];
+
+const QUERY: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 pub struct Llamacpp;
 
@@ -36,7 +38,7 @@ fn decode_context_size(body: &str) -> Option<i64> {
 fn context_size_url(connection: &Connection) -> Option<String> {
     let url = connection.url(EndpointIntent::MaxContext).ok()??;
     Some(match connection.model() {
-        Some(model) => format!("{url}?{}", form(&[("model", &model)])),
+        Some(model) => format!("{url}?model={}", utf8_percent_encode(&model, QUERY)),
         None => url,
     })
 }
@@ -86,8 +88,8 @@ impl Adapter for Llamacpp {
         OpenaiCompatible.parse_error(json)
     }
 
-    fn recover(&self, connection: &Connection, error: &Error, snapshot: &Snapshot) -> Recovery {
-        OpenaiCompatible.recover(connection, error, snapshot)
+    fn recoverable_overflow(&self, error: &Error, snapshot: &Snapshot) -> bool {
+        OpenaiCompatible.recoverable_overflow(error, snapshot)
     }
 
     fn offers_loaded_model(&self) -> bool {

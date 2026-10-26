@@ -3,7 +3,6 @@ use std::borrow::Cow;
 use ashyo::chat::Setting;
 use ashyo::config::registry::Field as ConfigField;
 use ashyo::config::{Kind, Protocol, ProviderKey};
-use ashyo::provider::CredentialState;
 use ashyo::runtime::{self, Runtime};
 use ashyo::view::{
     ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, SamplerField, ViewField, setting_value,
@@ -23,23 +22,6 @@ use super::popup::Popup;
 use super::theme::{P, fg};
 
 pub const UNSAVED_CHANGES: &str = "Unsaved changes";
-
-pub const LOGIN: &str = "Login";
-
-pub const LOGGED_IN: &str = "Logged in";
-
-pub const NOT_LOGGED_IN: &str = "Not logged in";
-
-pub const LOGGING_IN: &str = "Logging in…";
-
-pub const LOGIN_PENDING: &str = "pending";
-pub const LOGIN_DONE: &str = "logged_in";
-pub const LOGIN_NONE: &str = "logged_out";
-pub const LOGIN_BLOCKED: &str = "blocked";
-
-pub fn login_under_way(account: &str) -> String {
-    format!("A login for {account} is under way; it must finish or be cancelled first.")
-}
 
 pub const API_KEY: &str = "API key";
 
@@ -98,14 +80,6 @@ impl Category {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct Login {
-    pub request: u64,
-    pub provider: ProviderKey,
-    pub account: String,
-    pub note: Option<String>,
-}
-
 pub struct Settings {
     pub chat_id: Option<String>,
     pub view: ChatSettings,
@@ -113,8 +87,6 @@ pub struct Settings {
     pub ui: Vec<ViewField<ItemValue>>,
     pub verdict: Option<Result<(), String>>,
     pub testing: Option<u64>,
-    pub login: Option<Login>,
-    pub logging_out: Option<u64>,
 }
 
 type Read = (ChatSettings, Vec<ChatValue>, Vec<ViewField<ItemValue>>);
@@ -153,16 +125,7 @@ fn status_line(changes: usize) -> Line<'static> {
 impl Board {
     pub fn settings(runtime: &Runtime, chat_id: Option<String>) -> runtime::Result<Self> {
         let (settings, participants, ui) = read(runtime, chat_id.as_deref())?;
-        Ok(Board::new(Settings {
-            chat_id,
-            view: settings,
-            participants,
-            ui,
-            verdict: None,
-            testing: None,
-            login: None,
-            logging_out: None,
-        }))
+        Ok(Board::new(Settings { chat_id, view: settings, participants, ui, verdict: None, testing: None }))
     }
 
     pub fn first_run(runtime: &Runtime) -> runtime::Result<Self> {
@@ -312,17 +275,8 @@ impl Content for Settings {
         Some(Mode::Switch { kind, name, answers, popup })
     }
 
-    fn show_login(&mut self, login: Option<&Login>) -> bool {
-        self.login = login.cloned();
-        true
-    }
-
     fn testing(&mut self) -> Option<&mut Option<u64>> {
         Some(&mut self.testing)
-    }
-
-    fn logging_out(&mut self) -> Option<&mut Option<u64>> {
-        Some(&mut self.logging_out)
     }
 
     fn judge(&mut self, verdict: Result<(), String>) {
@@ -528,29 +482,11 @@ impl Settings {
         let s = &self.view;
         let provider = s.connection_provider?;
         Some(match s.connection_credential.as_ref()? {
-            CredentialRow::Known { account, state: CredentialState::Key { present } } => {
+            CredentialRow::Known { account, has_key } => {
                 let target = Target::Credential(provider, account.clone());
-                let shown = if *present { SAVED_KEY } else { NO_KEY };
+                let shown = if *has_key { SAVED_KEY } else { NO_KEY };
                 let edit = Field::new(target, Control::Secret, Value::Null);
                 Row::field(API_KEY, shown, edit).note(KEY_NOTE)
-            }
-            CredentialRow::Known { account, state: CredentialState::Login { logged_in } } => {
-                let login = self.login.as_ref();
-                let pending = login.is_some_and(|login| login.provider == provider && login.account == *account);
-                let (shown, state) = match (login, pending, logged_in) {
-                    (_, true, _) => (LOGGING_IN, LOGIN_PENDING),
-                    (_, false, true) => (LOGGED_IN, LOGIN_DONE),
-                    (Some(_), false, false) => (NOT_LOGGED_IN, LOGIN_BLOCKED),
-                    (None, false, false) => (NOT_LOGGED_IN, LOGIN_NONE),
-                };
-                let target = Target::Login(provider, account.clone());
-                let edit = Field::new(target, Control::Login, json!(state));
-                let row = Row::field(LOGIN, shown, edit);
-                match login {
-                    Some(login) if pending => row.note_if(login.note.clone()).color(P.muted),
-                    Some(login) => row.note(login_under_way(&login.account)),
-                    None => row,
-                }
             }
             CredentialRow::NoAccount => Row::info(CREDENTIAL, "None").note(NO_ACCOUNT),
             CredentialRow::UnknownAccount(account) => Row::info(CREDENTIAL, "Unknown account")

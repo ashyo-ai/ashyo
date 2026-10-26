@@ -1,6 +1,6 @@
 use ashyo::chat::{self, Message, ModelReply, Patch, Role, Spot, Timing, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
-use ashyo::provider::{CredentialState, koboldcpp, openrouter};
+use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
@@ -405,8 +405,8 @@ fn chat_connection_fields_carry_their_override_and_inherited_values() {
     assert_eq!((account.label.as_str(), account.control), ("Account", Control::Account));
     assert_eq!((&account.value.value, account.value.overridden), (&json!("Work"), true));
     assert_eq!((account.value.display.as_str(), account.value.base_display.as_str()), ("Work", "Personal"));
-    let state = CredentialState::Key { present: true };
-    assert_eq!(settings.connection_credential, Some(CredentialRow::Known { account: "Work".to_owned(), state }));
+    let known = CredentialRow::Known { account: "Work".to_owned(), has_key: true };
+    assert_eq!(settings.connection_credential, Some(known));
     let model = find(&settings.connection, "model");
     assert_eq!(model.control, Control::ModelPicker);
     assert_eq!(

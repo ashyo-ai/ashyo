@@ -1,7 +1,7 @@
 use log::{info, warn};
 use serde_json::{Value, json};
 
-use crate::auth::{API_KEY, OAUTH};
+use crate::auth::API_KEY;
 use crate::chat::Chat;
 use crate::config::{Config, ProviderKey};
 use crate::report::Chain;
@@ -9,7 +9,7 @@ use crate::text::is_blank;
 use crate::view::CredentialRow;
 
 use super::references::{Op, Referent};
-use super::{Result, Runtime};
+use super::{Result, Runtime, learned};
 
 impl Runtime {
     pub fn accounts(&self, provider: ProviderKey) -> Result<Vec<String>> {
@@ -20,18 +20,14 @@ impl Runtime {
         Ok(self.auth.credential(provider, account)?)
     }
 
-    pub fn credential_generation(&self, provider: ProviderKey, account: &str) -> u64 {
-        self.auth.generation(provider, account)
-    }
-
     pub fn set_credential(&self, provider: ProviderKey, account: &str, credential: Value) -> Result<()> {
-        self.auth.set_credential(provider, account, credential, None)?;
+        self.auth.set_credential(provider, account, credential)?;
         info!("Saved the credential of {:?} account {account:?}", provider.label());
         Ok(())
     }
 
-    pub fn remove_credential(&self, provider: ProviderKey, account: &str, generation: u64) -> Result<()> {
-        self.auth.remove_credential(provider, account, generation)?;
+    fn remove_credential(&self, provider: ProviderKey, account: &str) -> Result<()> {
+        self.auth.remove_credential(provider, account)?;
         info!("Removed the credential of {:?} account {account:?}", provider.label());
         Ok(())
     }
@@ -48,21 +44,6 @@ impl Runtime {
     }
 
     pub fn remove_account(&self, provider: ProviderKey, name: &str) -> Result<()> {
-        let entry = self.credential(provider, name)?;
-        if let Some(entry) = entry.filter(|entry| entry["type"] == OAUTH) {
-            let account = name.to_owned();
-            let revoke = move |runtime: &Runtime| {
-                if let Err(error) = provider.adapter().revoke(runtime, &entry) {
-                    warn!(
-                        "Revoking the login of removed {:?} account {account:?} failed, so the \
-                         issuer may keep it: {}",
-                        provider.label(),
-                        Chain(&error)
-                    );
-                }
-            };
-            self.spawn_worker("revoke", revoke, |_, _| {});
-        }
         let referent = Referent::Account(provider, name.to_owned());
         self.propagate(&referent, Op::Delete, |_, _| Ok(())).map(drop)
     }
@@ -104,15 +85,14 @@ impl Runtime {
         if !self.accounts(provider)?.iter().any(|name| name == account) {
             return Ok(Some(CredentialRow::UnknownAccount(account.to_owned())));
         }
-        let state = provider.adapter().credential_state(self, account);
-        Ok(Some(CredentialRow::Known { account: account.to_owned(), state }))
+        let has_key = learned(self.api_key(provider, account), "Reading the account's API key").flatten().is_some();
+        Ok(Some(CredentialRow::Known { account: account.to_owned(), has_key }))
     }
 
     pub fn save_api_key(&self, provider: ProviderKey, account: &str, key: &str) -> Result<()> {
         let key = key.trim();
         if key.is_empty() {
-            let generation = self.credential_generation(provider, account);
-            return self.remove_credential(provider, account, generation);
+            return self.remove_credential(provider, account);
         }
         self.set_credential(provider, account, json!({"type": API_KEY, API_KEY: key}))
     }

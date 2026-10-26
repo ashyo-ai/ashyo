@@ -1,10 +1,8 @@
 use std::cell::RefCell;
-use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+use std::io::{self, Read};
 use std::time::{Duration, Instant};
 
-use ashyo::transport::{self, Arrival, Error, Listener, Network, Request, Response, Stop};
-use log::warn;
+use ashyo::transport::{self, Error, Network, Request, Response, Stop};
 use ureq::config::Config;
 use ureq::http::{self, Uri};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
@@ -14,10 +12,6 @@ use ureq::unversioned::transport::{
 use ureq::{Agent, Body, BodyReader, RequestBuilder, Timeout};
 
 const WAIT_INTERVAL: Duration = Duration::from_millis(100);
-
-const HEAD_LIMIT: usize = 8 * 1024;
-
-const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 
 thread_local! {
     static CANCEL: RefCell<Option<Stop>> = const { RefCell::new(None) };
@@ -190,68 +184,6 @@ impl Read for StreamBody {
     }
 }
 
-struct Callback {
-    families: Vec<TcpListener>,
-    port: u16,
-}
-
-impl Listener for Callback {
-    fn port(&self) -> u16 {
-        self.port
-    }
-
-    fn accept(&self) -> Option<Box<dyn Arrival>> {
-        (self.families.iter()).find_map(|family| match family.accept() {
-            Ok((stream, _)) => Some(Box::new(Caller(stream)) as Box<dyn Arrival>),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
-            Err(error) => {
-                warn!("Accepting the login's callback failed: {error}");
-                None
-            }
-        })
-    }
-}
-
-struct Caller(TcpStream);
-
-impl Arrival for Caller {
-    fn target(&mut self) -> Option<String> {
-        let stream = &mut self.0;
-        stream.set_nonblocking(false).ok()?;
-        stream.set_read_timeout(Some(HEAD_TIMEOUT)).ok()?;
-        let mut head = Vec::new();
-        let mut buffer = [0; 1024];
-        while !head.windows(4).any(|window| window == b"\r\n\r\n") {
-            let read = stream.read(&mut buffer).ok()?;
-            if read == 0 || head.len() + read > HEAD_LIMIT {
-                return None;
-            }
-            head.extend_from_slice(&buffer[..read]);
-        }
-        let head = String::from_utf8_lossy(&head);
-        Some(head.lines().next()?.split(' ').nth(1)?.to_owned())
-    }
-
-    fn reply(mut self: Box<Self>, status: u16, text: &str) {
-        let reason = match status {
-            200 => "OK",
-            400 => "Bad Request",
-            404 => "Not Found",
-            409 => "Conflict",
-            _ => "Bad Gateway",
-        };
-        let body = format!("{text}\n");
-        let answer = format!(
-            "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        if let Err(error) = self.0.write_all(answer.as_bytes()) {
-            warn!("Answering the login's callback failed: {error}");
-        }
-    }
-}
-
 pub struct Sockets(Agent);
 
 impl Sockets {
@@ -276,7 +208,7 @@ impl Network for Sockets {
         let headers = (response.headers().iter())
             .map(|(name, value)| (name.to_string(), String::from_utf8_lossy(value.as_bytes()).into_owned()))
             .collect();
-        let body = response.into_body().into_with_config().limit(request.limit).read_to_string();
+        let body = response.into_body().into_with_config().limit(u64::MAX).read_to_string();
         let body =
             if status >= 400 { body.unwrap_or_default() } else { body.map_err(|error| classify(error, request))? };
         Ok(Response { status, headers, body })
@@ -292,27 +224,6 @@ impl Network for Sockets {
             return Err(Error::RequestFailed { message: String::new(), status, body });
         }
         Ok(Box::new(StreamBody { reader: body.into_reader(), stop: stop.clone() }))
-    }
-
-    fn listen(&self, ports: &[u16]) -> io::Result<Box<dyn Listener>> {
-        let mut failures = Vec::new();
-        for &port in ports {
-            let primary = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
-                Ok(listener) => listener,
-                Err(error) => {
-                    failures.push(format!("{port}: {error}"));
-                    continue;
-                }
-            };
-            let port = primary.local_addr()?.port();
-            let mut families = vec![primary];
-            families.extend(TcpListener::bind((Ipv6Addr::LOCALHOST, port)).ok());
-            for family in &families {
-                family.set_nonblocking(true)?;
-            }
-            return Ok(Box::new(Callback { families, port }));
-        }
-        Err(io::Error::other(format!("every port failed: {}", failures.join("; "))))
     }
 }
 

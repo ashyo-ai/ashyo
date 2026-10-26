@@ -17,7 +17,7 @@ use ashyo::context::{
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, OutletFeed, Role};
 use ashyo::provider::ModelProvider;
-use ashyo::provider::{codex, koboldcpp, llamacpp, openai_compatible, openrouter};
+use ashyo::provider::{koboldcpp, llamacpp, openai_compatible, openrouter};
 use ashyo::runtime::{Answer, Error, Paths, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::{ContextUsage, Control, Loading, Number, TurnView};
@@ -32,8 +32,8 @@ use uuid::Uuid;
 
 use super::app::{Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Live, Report, Transcript};
 use super::board::{
-    ACCOUNT_DELETION, ADD_ACCOUNT, Act, Board, CANCEL_LOGIN, Content, DELETE_ENTRY, LOG_IN_BROWSER, LOG_IN_DEVICE,
-    LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
+    ACCOUNT_DELETION, ADD_ACCOUNT, Act, Board, Content, DELETE_ENTRY, List, Mode as BoardMode, NAME_REQUIRED,
+    NOTHING_TO_ADD,
 };
 use super::chat;
 use super::clipboard;
@@ -55,8 +55,7 @@ use super::popup::Popup;
 use super::scroll::MARKER_WIDTH;
 use super::session::Session;
 use super::settings::{
-    CARD_INSERTS_SYSTEM_PROMPT, CARD_REPLACES_SYSTEM_PROMPT, CATEGORIES, Category, FIRST_RUN, Login, NO_ACCOUNT,
-    Settings,
+    CARD_INSERTS_SYSTEM_PROMPT, CARD_REPLACES_SYSTEM_PROMPT, CATEGORIES, Category, FIRST_RUN, NO_ACCOUNT, Settings,
 };
 use super::surface::{Pane, Surface};
 use super::terminal;
@@ -418,10 +417,6 @@ fn assert_hides(app: &mut App, text: &str) {
     assert!(!screen.contains(text), "{text:?} on screen:\n{screen}");
 }
 
-fn awaiting(app: &App) -> bool {
-    app.pending.values().any(|awaiting| !matches!(awaiting, Awaiting::Login(_)))
-}
-
 fn wait_until(app: &mut App, done: impl Fn(&App) -> bool) {
     wait_for(
         || {
@@ -433,7 +428,7 @@ fn wait_until(app: &mut App, done: impl Fn(&App) -> bool) {
 }
 
 fn settle(app: &mut App) {
-    wait_until(app, |app| !awaiting(app));
+    wait_until(app, |app| app.pending.is_empty());
 }
 
 fn take_report(app: &mut App) -> Option<Report> {
@@ -1322,47 +1317,6 @@ fn measured_rows(x: usize, measure: usize) -> Vec<String> {
 
 fn base_of(buffer: &Buffer) -> Color {
     buffer[(0, 0)].bg
-}
-
-const ISSUER: &str = "auth.openai.com";
-
-fn on_codex(app: &mut App) {
-    let runtime = Arc::clone(&app.runtime);
-    runtime.add_account(codex::KEY, "Work").unwrap();
-    let id = shown_chat(app).id.clone();
-    let patch = settings_patch!(connection_provider: Patch::Set(codex::KEY));
-    runtime.update_chat_settings(&id, &patch).unwrap();
-    let patch = settings_patch!(connection_overrides: Map::from_iter([("account".to_owned(), json!("Work"))]));
-    runtime.update_chat_settings(&id, &patch).unwrap();
-    open_settings(app, Category::Connection);
-}
-
-fn stage_codex_login(runtime: &Runtime) {
-    let entry = json!({"type": "oauth", "access_token": "access-1", "refresh_token": "refresh-1", "id_token": "a.b.c",
-                       "account_id": "acct-123", "expires_at": jiff::Timestamp::MAX.to_string()});
-    runtime.set_credential(codex::KEY, "Work", entry).unwrap();
-}
-
-fn device_issuer() -> http::Requests {
-    routes().route(ISSUER, |path, _| match path {
-        "/api/accounts/deviceauth/usercode" => {
-            (200, json!({"device_auth_id": "device-1", "user_code": "ABCD-1234", "interval": 1}).to_string())
-        }
-        _ => (403, String::new()),
-    })
-}
-
-fn wait_for_login_note(app: &mut App) {
-    let noted = |login: &Option<Login>| login.as_ref().is_some_and(|login| login.note.is_some());
-    wait_until(app, |app| {
-        app.boxes.last().and_then(content::<Settings>).is_some_and(|settings| noted(&settings.login))
-    });
-}
-
-fn wait_for_login_end(app: &mut App) {
-    wait_until(app, |app| {
-        app.boxes.last().and_then(content::<Settings>).is_some_and(|settings| settings.login.is_none())
-    });
 }
 
 fn entry_text(app: &mut App) -> Option<String> {

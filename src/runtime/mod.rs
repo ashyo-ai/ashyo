@@ -36,7 +36,7 @@ use crate::context::Transcript;
 use crate::files::{io_error, write_atomic_unique};
 use crate::prompt::{Macros, apply_context_formatting};
 use crate::report::Chain;
-use crate::transport::{Network, Stop};
+use crate::transport::Network;
 use crate::view::{BranchView, ChatView, GreetingChange, TurnView};
 
 pub use crate::chat::Direction;
@@ -48,7 +48,7 @@ pub use inspection::{Generate, Preview};
 pub use provider::Connection;
 pub use streaming::{Generation, StreamEvent};
 pub use transcript::Imported;
-pub use worker::{Answer, Fold, Notify, Saved, TreeRow};
+pub use worker::{Answer, Fold, Saved, TreeRow};
 
 pub(crate) use provider::{counted, learned, stored_count};
 
@@ -122,7 +122,6 @@ struct Shared {
     next_write: Instant,
     openings: u64,
     requests: u64,
-    stops: HashMap<u64, Stop>,
     generation_stops: HashMap<String, Arc<AtomicBool>>,
     aborts: HashMap<String, (Chat, Config)>,
     generation_threads: HashMap<String, JoinHandle<()>>,
@@ -296,7 +295,6 @@ impl Runtime {
                     next_write: Instant::now() + writer::WRITE_INTERVAL,
                     openings: 0,
                     requests: 0,
-                    stops: HashMap::new(),
                     generation_stops: HashMap::new(),
                     aborts: HashMap::new(),
                     generation_threads: HashMap::new(),
@@ -323,10 +321,6 @@ impl Runtime {
     #[must_use]
     pub fn stepping(self, start: chat::Timestamp, step: Duration) -> Runtime {
         Runtime { source: chat::Source::stepping(start, step), ..self }
-    }
-
-    pub(crate) fn source(&self) -> &chat::Source {
-        &self.source
     }
 
     pub fn run(&self) {
@@ -374,10 +368,6 @@ impl Runtime {
             .expect("every provider key is shipped");
         *shipped = provider;
         shared.revise();
-    }
-
-    pub fn credentials(&self) -> &auth::Store {
-        &self.auth
     }
 
     pub fn history(&self) -> History {

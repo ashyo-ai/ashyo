@@ -6,11 +6,10 @@ use super::{Error, Result};
 use crate::json::{non_empty, plain, value};
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Event {
+pub(crate) enum Event {
     Done,
     Failed(String),
     Delta(Delta),
-    Last(Delta),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

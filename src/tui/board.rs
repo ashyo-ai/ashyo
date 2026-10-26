@@ -1,7 +1,6 @@
 use std::any::Any;
 use std::borrow::Cow;
 
-use ashyo::auth::Method;
 use ashyo::config::{ColorScheme, Kind, ProviderKey};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Runtime};
@@ -22,7 +21,6 @@ use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::{LIST_CHROME, MARKER_WIDTH, box_columns, draw_list, fitted, follow_row, nearest_row};
 use super::search::{Search, no_matches};
-use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING, Login};
 use super::surface::{Answered, Pane};
 use super::text_editor::{TextEditor, Typed};
 use super::theme::{P, band, bold, fg};
@@ -42,16 +40,6 @@ const INDENT: &str = "  ";
 const CHANGED: &str = "∗ ";
 
 pub const ADD_ACCOUNT: &str = "Add account…";
-
-pub const LOG_IN_BROWSER: &str = "Log in with the browser";
-
-pub const LOG_IN_DEVICE: &str = "Log in with a device code";
-
-pub const LOG_OUT: &str = "Log out";
-
-pub const NOTHING_TO_START: &str = "Nothing to start while another login is pending.";
-
-pub const CANCEL_LOGIN: &str = "Cancel login";
 
 pub const ACCOUNT_DELETION: &str = "Presets and chats using this account will have none.";
 
@@ -116,15 +104,7 @@ pub trait Content: Any {
         None
     }
 
-    fn show_login(&mut self, _login: Option<&Login>) -> bool {
-        false
-    }
-
     fn testing(&mut self) -> Option<&mut Option<u64>> {
-        None
-    }
-
-    fn logging_out(&mut self) -> Option<&mut Option<u64>> {
         None
     }
 
@@ -306,7 +286,6 @@ pub enum Choosing {
     Models,
     Additions,
     Accounts,
-    Login,
     Books { index: usize, moving: bool, back: Option<usize> },
 }
 
@@ -346,17 +325,6 @@ impl List {
         choices.push(Choice::new(Value::Null, ADD_ACCOUNT));
         let cursor = (choices.iter()).position(|choice| choice.value == field.value).unwrap_or(0);
         List::new(field, Choosing::Accounts, choices, cursor)
-    }
-
-    fn login(field: Field) -> List {
-        let choice = |value: &str, label: &str| Choice::new(Value::from(value), label);
-        let choices = match field.value.as_str() {
-            Some(LOGIN_PENDING) => vec![choice("cancel", CANCEL_LOGIN)],
-            Some(LOGIN_DONE) => vec![choice("logout", LOG_OUT)],
-            Some(LOGIN_BLOCKED) => Vec::new(),
-            _ => vec![choice("browser", LOG_IN_BROWSER), choice("device", LOG_IN_DEVICE)],
-        };
-        List::new(field, Choosing::Login, choices, 0)
     }
 
     fn books(field: Field, choosing: Choosing) -> List {
@@ -435,7 +403,6 @@ impl List {
                 (Choosing::Additions, Some(_)) => LOADING.to_owned(),
                 (_, Some(_)) => LOADING_MODELS.to_owned(),
                 (Choosing::Additions, None) => NOTHING_TO_ADD.to_owned(),
-                (Choosing::Login, None) => NOTHING_TO_START.to_owned(),
                 (Choosing::Books { .. }, _) => no_matches(self.search.text()),
                 _ => no_models(self.search.text()),
             };
@@ -690,12 +657,6 @@ impl Board {
     pub fn ask_switch(&mut self, kind: Kind, name: Option<String>) {
         if let Some(mode) = self.content.ask_switch(kind, name) {
             self.mode = mode;
-        }
-    }
-
-    pub fn show_login(&mut self, login: Option<&Login>) {
-        if self.content.show_login(login) {
-            self.rebuild();
         }
     }
 
@@ -1068,11 +1029,6 @@ impl Board {
                 Some(provider) => Command::Do(Action::PickAccount(provider, Box::new(field))),
                 None => Command::None,
             },
-            Control::Login => {
-                self.mode = Mode::List(List::login(field));
-                self.follow = true;
-                Command::None
-            }
             _ if field.picks() => {
                 self.mode = Mode::List(List::options(field));
                 self.follow = true;
@@ -1233,9 +1189,6 @@ impl Board {
                     self.mode = Mode::List(list);
                     return Command::None;
                 };
-                if list.choosing == Choosing::Login {
-                    return login(list.field, &choice);
-                }
                 if let Choosing::Books { index, moving, .. } = list.choosing {
                     let command = send(&list.field, index, &choice, moving);
                     self.mode = Mode::List(list);
@@ -1424,9 +1377,7 @@ impl Pane for Board {
                 Choosing::Models => "enter: set, esc: back",
                 Choosing::Additions => "enter: add, esc: back",
                 Choosing::Books { .. } if !list.search.is_empty() => "enter: choose, esc: clear",
-                Choosing::Options | Choosing::Accounts | Choosing::Login | Choosing::Books { .. } => {
-                    "enter: choose, esc: back"
-                }
+                Choosing::Options | Choosing::Accounts | Choosing::Books { .. } => "enter: choose, esc: back",
             },
             Mode::Edit(_) => "enter: save, esc: cancel",
             Mode::Text(text) => text.keys(),
@@ -1646,20 +1597,6 @@ impl Pane for Board {
         self.follow = true;
         Answered::Kept
     }
-}
-
-fn login(field: Field, choice: &Value) -> Command {
-    let Target::Login(provider, account) = field.target else {
-        return Command::None;
-    };
-    let method = |method| Action::Login { provider, account: account.clone(), method };
-    Command::Do(match choice.as_str() {
-        Some("browser") => method(Method::Browser),
-        Some("device") => method(Method::Device),
-        Some("logout") => Action::Logout { provider, account },
-        Some("cancel") => Action::CancelLogin,
-        _ => return Command::None,
-    })
 }
 
 fn send(field: &Field, index: usize, to: &Value, moving: bool) -> Command {

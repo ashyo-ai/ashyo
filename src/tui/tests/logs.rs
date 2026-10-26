@@ -66,7 +66,7 @@ fn the_log_level_row_applies_at_once() {
     assert_shows(&mut app, OFF);
     press(&mut app, &[KeyCode::Tab]);
     assert_shows(&mut app, OFF);
-    assert!(!awaiting(&app) && footer(&mut app) == "esc: close", "nothing read");
+    assert!(app.pending.is_empty() && footer(&mut app) == "esc: close", "nothing read");
     press(&mut app, &[KeyCode::Esc]);
     app.perform(Action::Set(Target::Ui("log_level"), json!("info")));
     let refused = format!("{}: ", blocked.join(LOG_FILE).display());

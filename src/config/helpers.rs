@@ -41,10 +41,9 @@ impl Provider {
 
     pub fn url(&self, address: &Value, port: &Value, endpoint: &ProviderEndpoint) -> String {
         let scheme = if self.ssl { "https" } else { "http" };
-        let base = match (&endpoint.host, port) {
-            (Some(host), _) => format!("{scheme}://{host}"),
-            (None, Value::Null) => format!("{scheme}://{}", plain(address)),
-            (None, port) => format!("{scheme}://{}:{}", plain(address), plain(port)),
+        let base = match port {
+            Value::Null => format!("{scheme}://{}", plain(address)),
+            port => format!("{scheme}://{}:{}", plain(address), plain(port)),
         };
         format!("{base}/{}", endpoint.path)
     }
@@ -120,7 +119,7 @@ impl Config {
 impl ProviderCategory {
     pub fn auth_required(self) -> bool {
         match self {
-            ProviderCategory::SelfHosted | ProviderCategory::OauthSubscription | ProviderCategory::Compatible => false,
+            ProviderCategory::SelfHosted | ProviderCategory::Compatible => false,
             ProviderCategory::Subscription => true,
         }
     }

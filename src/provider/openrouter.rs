@@ -1,13 +1,12 @@
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, Model, ModelProvider, ProviderKey, Recovery, Wire, chat_messages, endpoint, maybe_parse, non_empty,
-    parse_answer, place_samplers, rows, value,
+    Adapter, Model, ModelProvider, ProviderKey, Wire, chat_messages, endpoint, maybe_parse, non_empty, parse_answer,
+    place_samplers, rows, value,
 };
 use crate::chat::{Chat, Result};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderCategory};
 use crate::context::Snapshot;
-use crate::runtime::Connection;
 use crate::transport::Error;
 
 pub const KEY: ProviderKey = ProviderKey { name: "openrouter", label: "OpenRouter" };
@@ -25,11 +24,6 @@ pub struct Openrouter;
 
 fn unresolvable_alias(id: &str, slug: Option<&str>) -> bool {
     id.starts_with('~') && slug.is_none_or(|slug| slug.is_empty() || slug == id)
-}
-
-fn recoverable_overflow(error: &Error, snapshot: &Snapshot) -> bool {
-    let refused = matches!(error, Error::RequestFailed { status: 400, .. });
-    refused && snapshot.inputs.model.as_deref().is_some_and(|model| !PSEUDO_MODELS.contains(&model))
 }
 
 impl Adapter for Openrouter {
@@ -127,8 +121,9 @@ impl Adapter for Openrouter {
         Ok(routing)
     }
 
-    fn recover(&self, _connection: &Connection, error: &Error, snapshot: &Snapshot) -> Recovery {
-        if recoverable_overflow(error, snapshot) { Recovery::Replan } else { Recovery::No }
+    fn recoverable_overflow(&self, error: &Error, snapshot: &Snapshot) -> bool {
+        let refused = matches!(error, Error::RequestFailed { status: 400, .. });
+        refused && snapshot.inputs.model.as_deref().is_some_and(|model| !PSEUDO_MODELS.contains(&model))
     }
 
     fn decode_model_list(&self, body: &str) -> Vec<Model> {

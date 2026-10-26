@@ -992,7 +992,7 @@ fn minus_and_plus_move_the_marked_message_or_range_one_place() {
     let order = |app: &App| transcript(app).iter().map(|said| said.replace("message ", "")).collect::<String>();
     mark(&mut app, 0);
     press(&mut app, &[KeyCode::Char('-')]);
-    assert!(!awaiting(&app), "nothing above the first");
+    assert!(app.pending.is_empty(), "nothing above the first");
     press(&mut app, &[KeyCode::Char('+')]);
     assert_eq!(order(&app), "0123", "busy until the answer lands");
     press(&mut app, &[KeyCode::Char('+')]);
@@ -1006,13 +1006,13 @@ fn minus_and_plus_move_the_marked_message_or_range_one_place() {
     settle(&mut app);
     assert_eq!((order(&app), shown_chat(&app).selection()), ("1302".to_owned(), Some((2, 3))), "a range, kept");
     press(&mut app, &[KeyCode::Char('+')]);
-    assert!(!awaiting(&app), "nothing below the last");
+    assert!(app.pending.is_empty(), "nothing below the last");
     press(&mut app, &[KeyCode::Char('-')]);
     settle(&mut app);
     assert_eq!((order(&app), shown_chat(&app).selection()), ("1023".to_owned(), Some((1, 2))), "and back up");
     set_live(&mut app, Generate::Send(String::new()));
     press(&mut app, &[KeyCode::Char('-')]);
-    assert!(!awaiting(&app), "nothing while a reply generates");
+    assert!(app.pending.is_empty(), "nothing while a reply generates");
 }
 
 #[test]

@@ -3,32 +3,21 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read};
 use std::ops::Deref;
-use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::transport::{self, Arrival, Error, Listener, Response, Stop};
+use ashyo::transport::{self, Error, Response, Stop};
 
 const SLICE: Duration = Duration::from_millis(10);
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
-const EPHEMERAL: u16 = 49_152;
-
 pub struct Request {
     pub path: String,
     pub body: String,
-    pub headers: Vec<(String, String)>,
-}
-
-impl Request {
-    pub fn bearer(&self) -> Option<String> {
-        self.headers.iter().find_map(|(name, value)| {
-            name.eq_ignore_ascii_case("authorization").then(|| value.strip_prefix("Bearer ").map(str::to_owned))?
-        })
-    }
 }
 
 pub struct Requests {
@@ -164,99 +153,8 @@ struct Route {
 }
 
 #[derive(Default)]
-struct Queue(Mutex<Option<VecDeque<Box<dyn Arrival>>>>);
-
-impl Queue {
-    fn arrivals(&self) -> MutexGuard<'_, Option<VecDeque<Box<dyn Arrival>>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-struct Listening {
-    port: u16,
-    queue: Arc<Queue>,
-}
-
-impl Listener for Listening {
-    fn port(&self) -> u16 {
-        self.port
-    }
-
-    fn accept(&self) -> Option<Box<dyn Arrival>> {
-        self.queue.arrivals().as_mut()?.pop_front()
-    }
-}
-
-impl Drop for Listening {
-    fn drop(&mut self) {
-        let refused = self.queue.arrivals().take();
-        drop(refused);
-    }
-}
-
-struct Visit {
-    target: Option<String>,
-    hold: Option<Gate>,
-    replies: Sender<(u16, String)>,
-}
-
-impl Arrival for Visit {
-    fn target(&mut self) -> Option<String> {
-        if let Some(gate) = &self.hold {
-            gate.wait();
-        }
-        self.target.take()
-    }
-
-    fn reply(self: Box<Self>, status: u16, text: &str) {
-        let _ = self.replies.send((status, text.to_owned()));
-    }
-}
-
-#[derive(Clone)]
-pub struct Callback(Arc<Queue>);
-
-impl Callback {
-    fn arrive(&self, target: Option<&str>, hold: Option<&Gate>) -> Option<Receiver<(u16, String)>> {
-        let (replies, reply) = mpsc::channel();
-        let visit = Visit { target: target.map(str::to_owned), hold: hold.cloned(), replies };
-        self.0.arrivals().as_mut()?.push_back(Box::new(visit));
-        Some(reply)
-    }
-
-    pub fn get(&self, target: &str) -> Option<(u16, String)> {
-        self.arrive(Some(target), None)?.recv().ok()
-    }
-
-    pub fn silent(&self) -> Option<Silent> {
-        let gate = Gate::default();
-        let reply = self.arrive(None, Some(&gate))?;
-        Some(Silent { reply, gate })
-    }
-}
-
-pub struct Silent {
-    reply: Receiver<(u16, String)>,
-    gate: Gate,
-}
-
-impl Silent {
-    pub fn unanswered(&self) -> bool {
-        matches!(self.reply.try_recv(), Err(TryRecvError::Empty))
-    }
-}
-
-impl Drop for Silent {
-    fn drop(&mut self) {
-        self.gate.open();
-    }
-}
-
-#[derive(Default)]
 struct Table {
     routes: Mutex<HashMap<String, Route>>,
-    listeners: Mutex<HashMap<u16, Callback>>,
-    ephemeral: AtomicU16,
     requests: AtomicU64,
 }
 
@@ -287,10 +185,6 @@ impl Routes {
         locked(&self.0.routes).remove(host);
     }
 
-    pub fn listening(&self, port: u16) -> Option<Callback> {
-        locked(&self.0.listeners).get(&port).cloned()
-    }
-
     pub fn requests(&self) -> u64 {
         self.0.requests.load(Ordering::SeqCst)
     }
@@ -304,7 +198,7 @@ impl Routes {
             return Err(Error::EndpointRefused { message: None });
         };
         let (pieces, answer) = mpsc::channel();
-        let asked = Request { path, body: request.prompt.clone(), headers: request.headers.clone() };
+        let asked = Request { path, body: request.prompt.clone() };
         thread::spawn(move || {
             let reply = (route.handler)(&asked.path, &asked.body);
             let _ = route.log.send(asked);
@@ -334,17 +228,6 @@ impl transport::Network for Routes {
             return Err(Error::RequestFailed { message: String::new(), status, body });
         }
         Ok(Box::new(tap))
-    }
-
-    fn listen(&self, ports: &[u16]) -> io::Result<Box<dyn Listener>> {
-        let port = match ports.first() {
-            Some(0) => EPHEMERAL + self.0.ephemeral.fetch_add(1, Ordering::SeqCst),
-            Some(&port) => port,
-            None => return Err(io::ErrorKind::AddrNotAvailable.into()),
-        };
-        let queue = Arc::new(Queue(Mutex::new(Some(VecDeque::new()))));
-        locked(&self.0.listeners).insert(port, Callback(Arc::clone(&queue)));
-        Ok(Box::new(Listening { port, queue }))
     }
 }
 

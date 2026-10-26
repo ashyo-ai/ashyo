@@ -7,7 +7,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use ashyo::auth::Method;
 use ashyo::chat::{Patch, Role, SettingsPatch, Spot, Timing, TreeViewKind};
 use ashyo::config::{ImportedItem, Kind, LogLevel, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
@@ -34,7 +33,6 @@ use super::picker::{Entry, Picker};
 use super::popup::Popup;
 use super::search::Search;
 use super::session::Session;
-use super::settings::{Login, login_under_way};
 use super::surface::{Answered, Surface};
 use super::tree::Tree;
 use crate::logging::Logging;
@@ -155,9 +153,6 @@ pub enum Action {
     RenameAccount(ProviderKey, String, String),
     DeleteAccount(ProviderKey, String),
     SetCredential(ProviderKey, String, String),
-    Login { provider: ProviderKey, account: String, method: Method },
-    Logout { provider: ProviderKey, account: String },
-    CancelLogin,
     TestConnection,
     ResetSamplers,
     Neutralize,
@@ -234,8 +229,6 @@ pub enum Awaiting {
     Box,
     Branch(String),
     Dock(Option<String>),
-    Login(Login),
-    Logout,
     Test,
     Alert,
 }
@@ -347,13 +340,6 @@ fn listed_refusal(error: runtime::Error) -> Failure {
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Failure> {
     serde_json::from_value(value).map_err(|e| Failure::refusal(e.to_string()))
-}
-
-fn login_in(pending: &HashMap<u64, Awaiting>) -> Option<&Login> {
-    pending.values().find_map(|awaiting| match awaiting {
-        Awaiting::Login(login) => Some(login),
-        _ => None,
-    })
 }
 
 impl App {
@@ -667,17 +653,6 @@ impl App {
         (self.clock)()
     }
 
-    pub fn login(&self) -> Option<&Login> {
-        login_in(&self.pending)
-    }
-
-    fn show_login(&mut self) {
-        let login = login_in(&self.pending);
-        for board in self.boxes.iter_mut().filter_map(Surface::board_mut) {
-            board.show_login(login);
-        }
-    }
-
     pub fn run(&mut self, command: Command) {
         match command {
             Command::None => {}
@@ -837,9 +812,7 @@ impl App {
             }
             Action::OpenSettings => {
                 let chat = self.chat().map(|chat| chat.id.clone());
-                let mut settings = Board::settings(&runtime, chat)?;
-                settings.show_login(self.login());
-                self.open_box(Surface::Board(Box::new(settings)));
+                self.open_box(Surface::Board(Box::new(Board::settings(&runtime, chat)?)));
             }
             Action::Set(target, value) => {
                 self.set(target, value)?;
@@ -941,31 +914,6 @@ impl App {
             Action::SetCredential(provider, account, key) => {
                 runtime.save_api_key(provider, &account, &key)?;
                 self.answered(|mode| matches!(mode, Mode::Edit(_)));
-            }
-            Action::Login { provider, account, method } => {
-                if !matches!(self.boxes.last(), Some(Surface::Board(_))) {
-                    return Ok(());
-                }
-                if let Some(login) = self.login() {
-                    return Err(Failure::refusal(login_under_way(&login.account)));
-                }
-                let request = runtime.start_login(provider, &account, method);
-                self.pending.insert(request, Awaiting::Login(Login { request, provider, account, note: None }));
-                self.show_login();
-            }
-            Action::Logout { provider, account } => {
-                let board = self.boxes.last_mut().and_then(Surface::board_mut);
-                let Some(logging_out) = board.and_then(|board| board.content.logging_out()) else {
-                    return Ok(());
-                };
-                let request = runtime.start_logout(provider, &account);
-                self.pending.insert(request, Awaiting::Logout);
-                *logging_out = Some(request);
-            }
-            Action::CancelLogin => {
-                if let Some(login) = self.login() {
-                    runtime.cancel_request(login.request);
-                }
             }
             Action::TestConnection => {
                 let subject = self.subject()?;
@@ -1477,7 +1425,7 @@ impl App {
                 self.runtime.update_lore_entry(&book, index, &one(key, value))?;
                 return Ok(());
             }
-            Target::Credential(..) | Target::Login(..) => return Ok(()),
+            Target::Credential(..) => return Ok(()),
             Target::Ui(key) => {
                 self.runtime.update_ui(&one(key, value))?;
                 let (display, level) = (self.ui.reasoning_display, self.ui.log_level);
@@ -1634,12 +1582,6 @@ impl App {
                 self.finish(&chat_id, None);
             }
             StreamEvent::Answered { request, answer } => self.answer(request, Ok(answer)),
-            StreamEvent::Notice { request, text } => {
-                if let Some(Awaiting::Login(login)) = self.pending.get_mut(&request) {
-                    login.note = Some(text);
-                    self.show_login();
-                }
-            }
             StreamEvent::Refused { request, error } => self.answer(request, Err(error)),
             StreamEvent::Refreshed { chat_id } => {
                 let runtime = Arc::clone(&self.runtime);
@@ -1716,20 +1658,6 @@ impl App {
                     Err(e) => self.fail(e.into()),
                 }
             }
-            Awaiting::Login(_) => {
-                self.show_login();
-                self.logged(answer);
-            }
-            Awaiting::Logout => {
-                let mut awaited = false;
-                for board in self.boxes.iter_mut().filter_map(Surface::board_mut) {
-                    let out = board.content.logging_out();
-                    awaited |= out.is_some_and(|out| out.take_if(|out| *out == request).is_some());
-                }
-                if awaited {
-                    self.logged(answer);
-                }
-            }
             Awaiting::Test => self.tested(request, &answer),
             Awaiting::Alert => {
                 if let Err(error) = answer {
@@ -1763,13 +1691,6 @@ impl App {
                     self.report(Report::Notice(notice));
                 }
             }
-        }
-    }
-
-    fn logged(&mut self, answer: runtime::Result<Answer>) {
-        self.refresh();
-        if let Err(e) = answer {
-            self.fail(e.into());
         }
     }
 

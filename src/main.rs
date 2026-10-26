@@ -105,8 +105,6 @@ fn main() -> ExitCode {
 #[cfg(test)]
 #[path = "../tests/support"]
 mod support {
-    #[path = "codex.rs"]
-    pub(crate) mod codex_support;
     pub(crate) mod http;
     pub(crate) mod json;
     #[path = "log.rs"]

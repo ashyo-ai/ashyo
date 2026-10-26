@@ -34,7 +34,6 @@ pub enum StreamEvent {
     Answered { request: u64, answer: Answer },
     Refused { request: u64, error: Error },
     Refreshed { chat_id: String },
-    Notice { request: u64, text: String },
     RefreshFailed { chat_id: String, error: Error },
     Saved {},
     WriteFailed { chat_id: String, error: Error },
@@ -456,7 +455,7 @@ impl<'a> Connection<'a> {
         (request_type, source_turn): (RequestType, Option<Uuid>),
         frozen: Option<Box<Snapshot>>,
     ) -> Result<Prepared<'a>> {
-        self.adapter().headers(self)?;
+        self.headers()?;
         self.request_url()?;
         self.ensure_context_size(chat_id)?;
         let (chat, connection) = self.refreshed(chat_id)?;
@@ -569,25 +568,13 @@ impl<'a> Connection<'a> {
                 break;
             }
             let (chat, connection) = self.refreshed(chat_id)?;
-            let recovered = connection.recover(&chat, &error, snapshot, source_turn);
+            let recovered = connection.recover_overflow(&chat, &error, snapshot, source_turn);
             drop(chat);
             connection.stamp_counted();
             let Some((retry, retry_snapshot)) = recovered? else {
                 return Err(error.into());
             };
-            if retry_snapshot.overflow_retry.is_some() {
-                warn!(
-                    "The prompt of chat {chat_id} overflowed; retrying once within one margin \
-                     less: {}",
-                    Chain(&error)
-                );
-            } else {
-                warn!(
-                    "The request of chat {chat_id} was refused; sending it once more with fresh \
-                     headers: {}",
-                    Chain(&error)
-                );
-            }
+            warn!("The prompt of chat {chat_id} overflowed; retrying once within one margin less: {}", Chain(&error));
             *state = GenerationState::new(&connection.chat, &connection.config)?;
             *request = Arc::new(Request { stop: request.stop.clone(), ..retry });
             *snapshot = retry_snapshot;

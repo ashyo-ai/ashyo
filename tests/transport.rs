@@ -8,7 +8,7 @@ use ashyo::config::Backend;
 use ashyo::provider::bearer;
 use ashyo::report::Chain;
 use ashyo::runtime::{Paths, Runtime};
-use ashyo::transport::{Delta, Error, Event, Request, Stop};
+use ashyo::transport::{Error, Request, Stop};
 use serde_json::{Value, json};
 
 use crate::http;
@@ -83,24 +83,6 @@ fn a_stalled_stream_or_a_silent_call_is_abandoned_at_the_read_timeout_and_logged
     let error = runtime.http_get(&url("silent.test"), &[], "Failed.", &Stop::cancellable()).unwrap_err();
     assert!(matches!(error, Error::Stalled), "{error:?}");
     assert_one_stall(mark, "silent.test");
-    gate.open();
-}
-
-#[test]
-fn a_last_event_ends_the_read_with_the_connection_held_open() {
-    let routes = Routes::default();
-    let gate = Gate::default();
-    let held = gate.clone();
-    let events = "data: a\n\ndata: b\n\n";
-    let _requests = routes.route("stub.test", move |_, _| Answer::Held(vec![events.to_owned()], held.clone()));
-    let runtime = on("last-event", &routes);
-    let last = |event: Option<&str>| {
-        Ok(Event::Last(Delta { content: event.unwrap_or_default().to_owned(), ..Delta::default() }))
-    };
-    let mut contents = Vec::new();
-    let request = request("stub.test", 300).decoding(last);
-    runtime.run_request_stream(&request, |delta| contents.push(delta.content.clone())).unwrap();
-    assert_eq!(contents, ["a"]);
     gate.open();
 }
 
