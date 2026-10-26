@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 use strum::{EnumMessage, IntoStaticStr};
 use uuid::Uuid;
 
@@ -31,21 +31,6 @@ impl ItemizationStatus {
 }
 
 crate::labels!(ItemizationStatus);
-
-fn build_prompt_artifact(snapshot: &Snapshot) -> String {
-    match snapshot.inputs.protocol {
-        Protocol::TextCompletions => crate::provider::render_text_completions_prompt(snapshot),
-        Protocol::ChatCompletions => {
-            let messages: Vec<Value> = snapshot
-                .inputs
-                .build_chat_completions_messages(&snapshot.plan.selected_items())
-                .into_iter()
-                .map(|message| json!({"role": message.role, "content": message.content}))
-                .collect();
-            serde_json::to_string_pretty(&messages).expect("messages encode as JSON")
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
@@ -83,8 +68,13 @@ impl ItemizedPrompt {
         let items = (selected.into_iter())
             .map(|candidate| Item { presentation: candidate.presentation(numbers), candidate })
             .collect();
+        let artifact = match snapshot.inputs.protocol {
+            Protocol::TextCompletions => crate::provider::render_text_completions_prompt(snapshot),
+            Protocol::ChatCompletions => serde_json::to_string_pretty(&crate::provider::chat_messages(snapshot))
+                .expect("messages encode as JSON"),
+        };
         ItemizedPrompt {
-            artifact: build_prompt_artifact(snapshot),
+            artifact,
             overview,
             budget: build_prompt_budget(snapshot, &estimate),
             items,

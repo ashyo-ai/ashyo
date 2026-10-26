@@ -3,19 +3,9 @@ use strum::IntoStaticStr;
 
 use crate::prompt::Candidate;
 
-use super::{Estimate, Numbers, sum_context_estimates};
+use super::{Numbers, sum_context_estimates};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr)]
-#[serde(rename_all = "snake_case")]
-pub enum RejectionKind {
-    #[default]
-    #[strum(serialize = "Evicted messages")]
-    EvictedRange,
-    #[strum(serialize = "Evicted lore entries")]
-    EvictedLore,
-}
-
-crate::labels!(RejectionKind, EvictionStrategy);
+crate::labels!(EvictionStrategy);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -37,7 +27,6 @@ pub struct EvictedEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct EvictionRun {
-    pub kind: RejectionKind,
     pub count: usize,
     pub estimate_sum: i64,
     pub strategy: EvictionStrategy,
@@ -47,11 +36,9 @@ pub struct EvictionRun {
 
 impl EvictionRun {
     pub fn new(items: &[&Candidate], strategy: EvictionStrategy) -> EvictionRun {
-        let estimates: Vec<Estimate> = items.iter().map(|item| item.estimate).collect();
         EvictionRun {
-            kind: RejectionKind::EvictedRange,
             count: items.len(),
-            estimate_sum: sum_context_estimates(&estimates),
+            estimate_sum: sum_context_estimates(items.iter().map(|item| item.estimate)),
             strategy,
             entries: Vec::new(),
         }
@@ -64,10 +51,6 @@ impl EvictionRun {
                 estimate: item.estimate.value.unwrap_or(0),
             })
             .collect();
-        EvictionRun {
-            kind: RejectionKind::EvictedLore,
-            entries,
-            ..EvictionRun::new(items, EvictionStrategy::LastListedFirst)
-        }
+        EvictionRun { entries, ..EvictionRun::new(items, EvictionStrategy::LastListedFirst) }
     }
 }

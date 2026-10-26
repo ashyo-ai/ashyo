@@ -7,10 +7,7 @@ use uuid::Uuid;
 use crate::chat::{Chat, ItemRow, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
 use crate::prompt::{Candidate, CandidateKind, Inputs};
 
-use super::{
-    Budget, Estimate, EvictionRun, EvictionStrategy, LoreReport, Plan, RejectionKind, RequestType, Snapshot,
-    TimedEffects,
-};
+use super::{Budget, Estimate, EvictionRun, EvictionStrategy, LoreReport, Plan, RequestType, Snapshot, TimedEffects};
 
 #[derive(Serialize, Deserialize)]
 struct ItemEntry {
@@ -69,7 +66,7 @@ pub enum ContextMarker {
 }
 
 fn evicts_history(rejected: &[EvictionRun]) -> bool {
-    rejected.iter().any(|run| run.kind == RejectionKind::EvictedRange && run.strategy == EvictionStrategy::OldestFirst)
+    rejected.iter().any(|run| run.strategy == EvictionStrategy::OldestFirst)
 }
 
 fn history_turn(parent_id: Option<&str>) -> Option<Uuid> {

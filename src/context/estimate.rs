@@ -10,7 +10,6 @@ pub enum Method {
     #[default]
     Unknown,
     ByteClasses,
-    FixedOverhead,
     TokenCount,
 }
 
@@ -45,6 +44,6 @@ pub fn estimate_token_weight(weight: i64) -> Estimate {
     Estimate::measured(-(-weight).div_euclid(WEIGHT_DENOMINATOR), Method::ByteClasses)
 }
 
-pub fn sum_context_estimates(estimates: &[Estimate]) -> i64 {
-    estimates.iter().map(|estimate| estimate.value.unwrap_or(0)).sum()
+pub fn sum_context_estimates(estimates: impl IntoIterator<Item = Estimate>) -> i64 {
+    estimates.into_iter().map(|estimate| estimate.value.unwrap_or(0)).sum()
 }

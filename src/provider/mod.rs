@@ -271,7 +271,7 @@ fn names_overflow(text: &str, phrases: &[&str]) -> bool {
     phrases.iter().any(|phrase| text.contains(phrase))
 }
 
-fn chat_messages(snapshot: &Snapshot) -> Value {
+pub(crate) fn chat_messages(snapshot: &Snapshot) -> Value {
     let messages = snapshot.inputs.build_chat_completions_messages(&snapshot.plan.selected_items());
     let messages = messages.into_iter().map(|message| json!({"role": message.role, "content": message.content}));
     Value::Array(messages.collect())

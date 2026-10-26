@@ -7,11 +7,10 @@ use ashyo::chat::{self, Chat, Patch};
 use ashyo::config::{Config, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, Category, ESTIMATOR_MARGIN, Estimate, EvictionRun, EvictionStrategy, Item, Method, Numbers, Origin,
-    Overhead, PromptEstimate, ProviderCounts, RejectionKind, Replan, RequestType, Snapshot, build_prompt_budget,
-    build_prompt_estimate, build_prompt_overview, collect_context_item_groups, effective_context_size,
-    ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget,
-    front_slack, measure_context_row_item_weight, measure_token_weight, share_prompt_total,
-    update_chat_connection_context_size,
+    PromptEstimate, ProviderCounts, Replan, RequestType, Snapshot, build_prompt_budget, build_prompt_estimate,
+    build_prompt_overview, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
+    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, front_slack,
+    measure_context_row_item_weight, measure_token_weight, share_prompt_total,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Placement, Role};
 use ashyo::provider::koboldcpp;
@@ -471,7 +470,7 @@ fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     estimate_every_item(&estimator(&NoCounts), &mut snapshot);
     let estimate = build_prompt_estimate(&snapshot);
-    assert_eq!(estimate.overhead, [(Overhead::MessageEnvelope, Estimate::measured(12, Method::FixedOverhead))]);
+    assert_eq!(estimate.overhead, [12]);
 }
 
 #[test]
@@ -483,7 +482,7 @@ fn a_measured_count_keeps_the_estimated_envelope_and_shares_the_rest_among_the_b
     };
     let mut snapshot = estimated(&chat, &config, &NoCounts);
     let estimate = build_prompt_estimate(&snapshot);
-    let scaffolding: i64 = estimate.overhead.iter().map(|(_, overhead)| overhead.value.unwrap()).sum();
+    let scaffolding: i64 = estimate.overhead.iter().sum();
     let (before, items) = (totals(&snapshot), estimate.total - scaffolding);
     for (count, why) in [(scaffolding + 2 * items, "running low"), (scaffolding + items / 2, "running high")] {
         snapshot.measured_count = Some(Estimate::measured(count, Method::TokenCount));
@@ -515,7 +514,7 @@ fn the_overview_s_categories_sum_to_the_estimate_and_the_injections_to_their_kin
     assert_eq!(overview.total, estimate.total);
     let sum: i64 = overview.categories.iter().map(|c| c.total).sum();
     assert_eq!(sum, estimate.total);
-    let scaffolding: i64 = estimate.overhead.iter().map(|(_, overhead)| overhead.value.unwrap()).sum();
+    let scaffolding: i64 = estimate.overhead.iter().sum();
     assert_eq!(overview.categories[0].total, scaffolding);
 }
 
@@ -642,11 +641,8 @@ fn a_set_context_size_refetches_only_on_auto_update() {
     set_context_size(&mut chat, &config, 2048);
     let reported = ReportedSize(Some(8192));
     assert_eq!(fetch_chat_connection_context_size(&chat, &config, &reported), None);
-    update_chat_connection_context_size(&mut chat, &config, &reported).unwrap();
-    assert_eq!(effective_context_size(&chat, &config).unwrap(), Some(2048));
     chat.set_setting(&config, Kind::Connection, "context_size_auto_update", &json!(true)).unwrap();
-    update_chat_connection_context_size(&mut chat, &config, &reported).unwrap();
-    assert_eq!(effective_context_size(&chat, &config).unwrap(), Some(8192));
+    assert_eq!(fetch_chat_connection_context_size(&chat, &config, &reported), Some(8192));
 }
 
 fn plan_snapshot(
@@ -805,7 +801,7 @@ fn example_messages_drop_before_messages() {
 }
 
 fn budget_run(count: usize, estimate_sum: i64, strategy: EvictionStrategy) -> EvictionRun {
-    EvictionRun { kind: RejectionKind::EvictedRange, count, estimate_sum, strategy, entries: Vec::new() }
+    EvictionRun { count, estimate_sum, strategy, entries: Vec::new() }
 }
 
 #[test]
@@ -869,7 +865,8 @@ fn lore_outlives_the_chat_history() {
     for (size, snapshot) in shrinking_plans(chat, &config) {
         let kinds = selected_kinds(&snapshot);
         let messages = kinds.iter().filter(|&&kind| kind == CandidateKind::ChatMessage).count();
-        let Some(run) = snapshot.plan.rejected.iter().find(|run| run.kind == RejectionKind::EvictedLore) else {
+        let Some(run) = snapshot.plan.rejected.iter().find(|run| run.strategy == EvictionStrategy::LastListedFirst)
+        else {
             assert!(most_dropped == 0, "no entry comes back as the budget shrinks, at {size}");
             history_evicted_alone |= messages < 9;
             history_drained |= messages == 1;
@@ -933,7 +930,8 @@ fn lore_drops_in_reverse_merge_order() {
     let order = ["Last", "Tied", "Low", "High", "Top"].map(|label| format!("Lore (early) · {label}"));
     let mut most_dropped = 0;
     for (size, snapshot) in shrinking_plans(chat, &config) {
-        let Some(run) = snapshot.plan.rejected.iter().find(|run| run.kind == RejectionKind::EvictedLore) else {
+        let Some(run) = snapshot.plan.rejected.iter().find(|run| run.strategy == EvictionStrategy::LastListedFirst)
+        else {
             continue;
         };
         let headers: Vec<&str> = run.entries.iter().map(|entry| entry.header.as_str()).collect();
@@ -1110,7 +1108,7 @@ fn kept_totals(chat: &Chat, config: &Config) -> (Vec<i64>, i64) {
     for &index in &order {
         kept[index] = false;
     }
-    let slack = front_slack(&mut snapshot);
+    let slack = front_slack(&snapshot);
     let mut totals = Vec::new();
     for index in [None].into_iter().chain(order.iter().rev().map(Some)) {
         if let Some(&index) = index {

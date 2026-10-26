@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use ashyo::context::{self, ItemizedPrompt, Overview, SkipReason};
+use ashyo::context::{self, EvictionStrategy, ItemizedPrompt, Overview, SkipReason};
 use ashyo::runtime::{self, Answer, Preview, Runtime};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -425,7 +425,11 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         }
     }
     for run in &snapshot.plan.rejected {
-        let label = format!("{} ({})", run.kind.label(), run.count);
+        let heading = match run.strategy {
+            EvictionStrategy::LastListedFirst => "Evicted lore entries",
+            EvictionStrategy::BeforeAnyChatMessage | EvictionStrategy::OldestFirst => "Evicted messages",
+        };
+        let label = format!("{heading} ({})", run.count);
         lines.extend(row(&label, format!("{} tokens", run.estimate_sum)));
         lines.extend(hanging(&format!("  {}", run.strategy.label()), usize::MAX, width));
         for entry in &run.entries {

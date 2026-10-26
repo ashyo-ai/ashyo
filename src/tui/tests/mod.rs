@@ -871,7 +871,6 @@ fn synthetic_prompt() -> ItemizedPrompt {
     let mut snapshot = synthetic_snapshot(Plan::new(Vec::new()));
     let dragons = context::EvictedEntry { header: "Lore (early) · Dragons".to_owned(), estimate: 120 };
     let lore = EvictionRun {
-        kind: context::RejectionKind::EvictedLore,
         count: 1,
         estimate_sum: 120,
         strategy: context::EvictionStrategy::LastListedFirst,

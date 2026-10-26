@@ -72,23 +72,10 @@ pub fn fetch_chat_connection_context_size(chat: &Chat, config: &Config, provider
     }
 }
 
-pub fn update_chat_connection_context_size(
-    chat: &mut Chat,
-    config: &Config,
-    provider: &dyn ProviderCounts,
-) -> Result<()> {
-    if let Some(size) = fetch_chat_connection_context_size(chat, config, provider) {
-        chat.set_setting(config, Kind::Connection, "context_size", &json!(size))?;
-    }
-    Ok(())
-}
-
 pub fn ensure_chat_context_size(chat: &mut Chat, config: &Config, provider: &dyn ProviderCounts) -> Result<()> {
     if effective_context_size(chat, config)?.is_none() {
-        update_chat_connection_context_size(chat, config, provider)?;
-        if effective_context_size(chat, config)?.is_none() {
-            return Err(Error::UnknownContextSize);
-        }
+        let size = provider.max_context_size().filter(|&size| size > 0).ok_or(Error::UnknownContextSize)?;
+        chat.set_setting(config, Kind::Connection, "context_size", &json!(size))?;
     }
     Ok(())
 }

@@ -14,7 +14,7 @@ mod timed;
 
 pub use budget::{
     Budget, ESTIMATOR_MARGIN, PromptBudget, build_prompt_budget, effective_context_size, ensure_chat_context_size,
-    fetch_chat_connection_context_size, freeze_context_budget, update_chat_connection_context_size,
+    fetch_chat_connection_context_size, freeze_context_budget,
 };
 pub(crate) use candidate::{Collected, collect_fixed_candidates, collect_system_prompt_candidate};
 pub use candidate::{FoundIn, GroupWin, Provenance, Roll, ScanSource, Transcript, Trigger};
@@ -22,11 +22,10 @@ pub use estimate::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Estimate, Method, estimate_token_weight, measure_token_weight, sum_context_estimates,
 };
 pub use estimator::{
-    Estimator, Overhead, Overview, OverviewCategory, OverviewChild, OverviewKey, PromptEstimate, ProviderCounts,
-    build_prompt_estimate, build_prompt_overview, estimate_overhead, measure_context_row_item_weight,
-    share_prompt_total,
+    Estimator, Overview, OverviewCategory, OverviewChild, OverviewKey, PromptEstimate, ProviderCounts,
+    build_prompt_estimate, build_prompt_overview, measure_context_row_item_weight, share_prompt_total,
 };
-pub use eviction::{EvictedEntry, EvictionRun, EvictionStrategy, RejectionKind};
+pub use eviction::{EvictedEntry, EvictionRun, EvictionStrategy};
 pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_message_itemization};
 pub use kind::{Category, Eviction, Numbers, Origin, Presentation, collect_context_item_groups};
 pub use lore::{LoreBudget, LoreReport, LoreRolls, SkipReason, SkippedEntry};
