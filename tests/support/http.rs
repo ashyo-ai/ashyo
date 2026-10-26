@@ -213,7 +213,7 @@ impl transport::Network for Routes {
         let (status, mut tap) = self.ask(request, stop)?;
         let mut body = String::new();
         tap.read_to_string(&mut body).map_err(|error| failure(&error))?;
-        Ok(Response { status, headers: Vec::new(), body })
+        Ok(Response { status, body })
     }
 
     fn stream(&self, request: &transport::Request, stop: &Stop) -> transport::Result<Box<dyn Read + Send>> {

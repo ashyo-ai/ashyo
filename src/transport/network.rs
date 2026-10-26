@@ -5,7 +5,6 @@ use super::{Request, Result, Stop};
 #[derive(Debug)]
 pub struct Response {
     pub status: u16,
-    pub headers: Vec<(String, String)>,
     pub body: String,
 }
 

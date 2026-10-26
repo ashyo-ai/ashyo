@@ -205,13 +205,10 @@ impl Network for Sockets {
         let _cancelling = Cancelling::by(stop);
         let response = self.send(request, Some(request.read_timeout))?;
         let status = response.status().as_u16();
-        let headers = (response.headers().iter())
-            .map(|(name, value)| (name.to_string(), String::from_utf8_lossy(value.as_bytes()).into_owned()))
-            .collect();
         let body = response.into_body().into_with_config().limit(u64::MAX).read_to_string();
         let body =
             if status >= 400 { body.unwrap_or_default() } else { body.map_err(|error| classify(error, request))? };
-        Ok(Response { status, headers, body })
+        Ok(Response { status, body })
     }
 
     fn stream(&self, request: &Request, stop: &Stop) -> transport::Result<Box<dyn Read + Send>> {
