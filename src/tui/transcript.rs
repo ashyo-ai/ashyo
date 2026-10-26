@@ -493,23 +493,16 @@ impl App {
         session.bring_into_view(next, &look, visible);
     }
 
-    pub fn goto_message(&mut self, turn: Option<usize>) {
-        self.set_focus(Focus::Transcript);
+    fn goto_context_marker(&mut self) {
+        let Some(turn) = self.chat().and_then(|chat| chat.context_marker(&self.ui)) else {
+            return;
+        };
         let Some((session, look, visible)) = self.laid_out() else {
             return;
         };
         session.transcript.follow = false;
-        session.chat.mark = turn.or(session.chat.turns.len().checked_sub(1));
-        match turn {
-            Some(turn) => session.bring_into_view(turn, &look, visible),
-            None => session.transcript.pinned = true,
-        }
-    }
-
-    fn goto_context_marker(&mut self) {
-        if let Some(turn) = self.chat().and_then(|chat| chat.context_marker(&self.ui)) {
-            self.goto_message(Some(turn));
-        }
+        session.chat.mark = Some(turn);
+        session.bring_into_view(turn, &look, visible);
     }
 
     fn select(&mut self, delta: isize) {

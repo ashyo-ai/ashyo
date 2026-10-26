@@ -1438,7 +1438,7 @@ impl Chat {
         (block.at - self.base) as usize
     }
 
-    pub fn sending(&self) -> bool {
+    fn sending(&self) -> bool {
         self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Send(_)))
     }
 

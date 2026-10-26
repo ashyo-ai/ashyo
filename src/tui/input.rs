@@ -9,8 +9,8 @@ use super::board::Board;
 use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
-    CHAT, CLOSE, COMMANDS, DELETE, GOTO, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, TEMP,
-    TREE, UNHIDE, Unnumbered, lookup, message_number, message_numbers, sent_from,
+    CHAT, CLOSE, COMMANDS, DELETE, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, TEMP, TREE,
+    UNHIDE, Unnumbered, lookup, message_numbers, sent_from,
 };
 use super::completion::{Dock, Source};
 use super::editor::{EditKind, copying, line_breaks};
@@ -694,7 +694,6 @@ impl App {
                     self.command(Action::Set(Target::Connection("model"), model));
                 }
                 DELETE | HIDE | UNHIDE => self.by_number(name, argument),
-                GOTO => self.goto(argument),
                 INSPECT => {
                     if let Some(chat) = self.chat_mut() {
                         chat.inspector = !chat.inspector;
@@ -724,46 +723,23 @@ impl App {
         self.chat().zip(command.and_then(|command| command.held)).is_some_and(|(chat, held)| held(chat))
     }
 
-    fn messages(&self) -> Vec<usize> {
-        let Some(chat) = self.chat() else {
-            return Vec::new();
-        };
-        (0..chat.turns.len()).filter(|&at| chat.turns[at].active().is_some()).collect()
-    }
-
-    fn unnumbered(&mut self, name: &str, unnumbered: Unnumbered, count: usize) {
-        self.fail(match unnumbered {
-            Unnumbered::Malformed => usage_hinted(name),
-            Unnumbered::Missing(number) => {
-                let count = format::count(count, "message");
-                Failure::refusal(format!("no message #{number}; the chat has {count}"))
-            }
-        });
-    }
-
     fn by_number(&mut self, name: &str, argument: &str) {
-        let messages = self.messages();
-        let numbers = match message_numbers(argument, messages.len()) {
-            Ok(numbers) => numbers,
-            Err(unnumbered) => return self.unnumbered(name, unnumbered, messages.len()),
-        };
         let Some(chat) = self.chat() else {
             return;
         };
-        let turns = numbers.into_iter().map(|number| chat.turns[messages[number - 1]].id).collect();
+        let messages: Vec<usize> = (0..chat.turns.len()).filter(|&at| chat.turns[at].active().is_some()).collect();
+        let turns = match message_numbers(argument, messages.len()) {
+            Ok(numbers) => numbers.into_iter().map(|number| chat.turns[messages[number - 1]].id).collect(),
+            Err(Unnumbered::Malformed) => return self.fail(usage_hinted(name)),
+            Err(Unnumbered::Missing(number)) => {
+                let count = format::count(messages.len(), "message");
+                return self.fail(Failure::refusal(format!("no message #{number}; the chat has {count}")));
+            }
+        };
         self.command(match name {
             DELETE => Action::DeleteTurns(turns),
             _ => Action::SetTurnsHidden(turns, name == HIDE),
         });
-    }
-
-    fn goto(&mut self, argument: &str) {
-        let messages = self.messages();
-        let count = messages.len() + usize::from(self.chat().is_some_and(Chat::sending));
-        match message_number(argument, count) {
-            Ok(number) => self.goto_message(messages.get(number - 1).copied()),
-            Err(unnumbered) => self.unnumbered(GOTO, unnumbered, count),
-        }
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {

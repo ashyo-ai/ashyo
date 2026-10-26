@@ -769,7 +769,9 @@ fn shift_selects_a_range_that_every_movement_key_extends() {
     assert!(shown_chat(&app).edit.is_some(), "which acts as single selection, e editing it");
     press(&mut app, &[KeyCode::PageUp]);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    assert_eq!(shown_chat(&app).selection(), Some((29, 29)), "while editing, paging and ctrl+home only scroll");
+    assert_eq!(place(&app), (Some((29, 29)), 0), "while editing, paging and ctrl+home only scroll");
+    type_text(&mut app, "!");
+    assert!(rows(&draw(&mut app, 80, 24)).iter().any(|row| row.contains("message 29!")), "a key typed shows the edit");
     press(&mut app, &[KeyCode::Esc]);
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
@@ -1246,45 +1248,6 @@ fn the_number_commands_delete_hide_and_unhide_messages_by_number() {
     command(&mut app, "/delete 4-3,1");
     settle(&mut app);
     assert_eq!(transcript(&app), ["message 1", "message 4"]);
-}
-
-#[test]
-fn goto_marks_a_message_by_number_and_brings_it_into_view() {
-    let (mut app, _events) = start();
-    chat_with_turns(&mut app, 30);
-    draw(&mut app, 80, 24);
-    let place = |app: &App| (app.focus, shown_chat(app).marked(), shown_transcript(app).top);
-    let unmoved = place(&app);
-    let refusals = [("/goto 3-4", "usage: /goto <n>"), ("/goto 31", "no message #31; the chat has 30 messages")];
-    for (text, refusal) in refusals {
-        command(&mut app, text);
-        assert_eq!((refused(&mut app).as_deref(), place(&app)), (Some(refusal), unmoved), "{text}: nothing moves");
-    }
-    let blocks = &shown_transcript(&app).blocks;
-    let starts: Vec<usize> = (0..blocks.len()).map(|at| blocks.start(at)).collect();
-    let visible = usize::from(app.layout.transcript);
-    command(&mut app, "/goto 8");
-    let jumped = (Focus::Transcript, Some(7), starts[7] - visible / 4);
-    assert_eq!(place(&app), jumped, "marked and focused, a quarter down the window");
-    set_live(&mut app, Generate::Send(String::new()));
-    command(&mut app, "/goto 10");
-    assert_eq!(place(&app), (Focus::Transcript, Some(9), jumped.2), "in the window it stays still, mid-reply");
-    command(&mut app, "/goto 31");
-    let pinned = (app.focus, shown_chat(&app).marked(), shown_transcript(&app).pinned);
-    assert_eq!(pinned, (Focus::Transcript, Some(29), true), "the reply's number scrolls to the end");
-    assert!(rows(&draw(&mut app, 80, 24)).iter().any(|row| row.starts_with("  #31 ")), "the reply in view");
-    command(&mut app, "/goto 32");
-    assert_eq!(refused(&mut app).as_deref(), Some("no message #32; the chat has 31 messages"));
-    shown_chat_mut(&mut app).live = None;
-    mark(&mut app, 29);
-    press(&mut app, &[KeyCode::Char('e')]);
-    type_text(&mut app, " edited");
-    command(&mut app, "/goto 1");
-    let edited = shown_chat(&app).edit.as_ref().map(|edit| edit.editor.text().to_owned());
-    assert_eq!((place(&app), edited.as_deref()), ((Focus::Transcript, Some(0), 0), Some("message 29 edited")));
-    assert_eq!(text_row(&draw(&mut app, 80, 24), 1), "┃     message 0", "drawn marked at the top, the edit open");
-    type_text(&mut app, "!");
-    assert!(rows(&draw(&mut app, 80, 24)).iter().any(|row| row.contains("message 29 edited!")), "back to the edit");
 }
 
 #[test]
@@ -2508,7 +2471,7 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     shown_chat_mut(&mut app).loading = Some(Loading::Path(3, 12_345));
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row(&buffer, 19), fg_at(&buffer, 2, 19)), ("  loading 3/12.3k messages".to_owned(), P.muted));
-    for text in ["Hello", "/tree", "/goto 1"] {
+    for text in ["Hello", "/tree"] {
         command(&mut app, text);
         assert_eq!(composer(&app), text, "{text}: nothing, the text kept");
         assert!(app.boxes.is_empty() && refused(&mut app).is_none());
@@ -2546,8 +2509,6 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     app.perform(Action::StartExport);
     assert!(!matches!(picker(&mut app).mode, super::super::picker::Mode::Rows), "an export");
     app.boxes.clear();
-    command(&mut app, "/goto 1");
-    assert_eq!(shown_chat(&app).marked(), Some(0), "a jump to a message");
     command(&mut app, "/send Hello");
     assert_eq!(shown_chat(&app).turns.len(), 3, "and a change goes through");
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });

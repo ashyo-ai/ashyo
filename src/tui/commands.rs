@@ -52,7 +52,6 @@ pub const CLOSE: &str = "/close";
 pub const DELETE: &str = "/delete";
 pub const HIDE: &str = "/hide";
 pub const UNHIDE: &str = "/unhide";
-pub const GOTO: &str = "/goto";
 pub const INSPECT: &str = "/inspect";
 pub const SETTINGS: &str = "/settings";
 pub const LIBRARY: &str = "/library";
@@ -78,7 +77,6 @@ pub const COMMANDS: &[Command] = &[
     Command::text(DELETE, NUMBERS, "Delete messages by number or range").held(Chat::busy),
     Command::text(HIDE, NUMBERS, "Hide messages by number or range").held(Chat::busy),
     Command::text(UNHIDE, NUMBERS, "Unhide messages by number or range").held(Chat::busy),
-    Command::text(GOTO, "<n>", "Jump to a message by number").held(Chat::partial),
     Command::text(
         SEND,
         "[from=user|model|system] <text>",
@@ -131,19 +129,14 @@ pub enum Unnumbered {
     Missing(String),
 }
 
-fn digits(end: &str) -> bool {
-    !end.is_empty() && end.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-fn number(end: &str, count: usize) -> Result<usize, Unnumbered> {
-    end.parse().ok().filter(|number| (1..=count).contains(number)).ok_or_else(|| Unnumbered::Missing(end.to_owned()))
-}
-
-pub fn message_number(text: &str, count: usize) -> Result<usize, Unnumbered> {
-    if digits(text) { number(text, count) } else { Err(Unnumbered::Malformed) }
-}
-
 pub fn message_numbers(list: &str, count: usize) -> Result<BTreeSet<usize>, Unnumbered> {
+    let digits = |end: &str| !end.is_empty() && end.bytes().all(|byte| byte.is_ascii_digit());
+    let number = |end: &str| {
+        end.parse()
+            .ok()
+            .filter(|number| (1..=count).contains(number))
+            .ok_or_else(|| Unnumbered::Missing(end.to_owned()))
+    };
     let ranges = (list.split(','))
         .map(|item| {
             let (from, to) = item.split_once('-').unwrap_or((item, item));
@@ -153,7 +146,7 @@ pub fn message_numbers(list: &str, count: usize) -> Result<BTreeSet<usize>, Unnu
         .collect::<Result<Vec<_>, _>>()?;
     let mut numbers = BTreeSet::new();
     for (from, to) in ranges {
-        let (from, to) = (number(from, count)?, number(to, count)?);
+        let (from, to) = (number(from)?, number(to)?);
         numbers.extend(from.min(to)..=from.max(to));
     }
     Ok(numbers)
