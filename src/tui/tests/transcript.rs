@@ -255,7 +255,7 @@ fn the_status_line_reads_the_chat_model_and_context() {
     shown_chat_mut(&mut app).status.usage = Some(ContextUsage { used: Some(7000), size: Some(8192) });
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, 23), "█"), 23), P.error, "the bar reddens near the limit");
-    command(&mut app, "/chat temp");
+    command(&mut app, "/temp");
     let buffer = draw(&mut app, 80, 24);
     let line = row(&buffer, 23);
     assert_eq!(line, format!("{} (temp)", shown_chat(&app).name));
@@ -595,7 +595,7 @@ fn a_generation_s_end_notifies_the_desktop_by_the_setting_and_the_terminal_s_foc
     for event in [turn_event!(Stopped, &id, reply.clone()), turn_event!(Discarded, &id, None, stopped: true)] {
         assert_eq!(end(&mut app, vec![event]), none, "a generation the user stopped raises none");
     }
-    command(&mut app, "/chat temp");
+    command(&mut app, "/temp");
     app.handle_event(failed());
     settle(&mut app);
     let alerted = std::mem::take(&mut *sent.lock().unwrap());

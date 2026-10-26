@@ -4,18 +4,10 @@ use ashyo::chat::Role;
 
 use super::chat::Chat;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    None,
-    Text,
-    Values(&'static [&'static str]),
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct Command {
     pub name: &'static str,
     pub argument: Option<&'static str>,
-    pub kind: Kind,
     pub description: &'static str,
     pub needs_chat: bool,
     pub held: Option<fn(&Chat) -> bool>,
@@ -23,11 +15,11 @@ pub struct Command {
 
 impl Command {
     const fn bare(name: &'static str, description: &'static str) -> Command {
-        Command { name, argument: None, kind: Kind::None, description, needs_chat: false, held: None }
+        Command { name, argument: None, description, needs_chat: false, held: None }
     }
 
     const fn text(name: &'static str, argument: &'static str, description: &'static str) -> Command {
-        Command { name, argument: Some(argument), kind: Kind::Text, description, needs_chat: true, held: None }
+        Command { name, argument: Some(argument), description, needs_chat: true, held: None }
     }
 
     const fn in_chat(self) -> Command {
@@ -39,7 +31,7 @@ impl Command {
     }
 
     pub fn takes_argument(&self) -> bool {
-        self.kind != Kind::None
+        self.argument.is_some()
     }
 }
 
@@ -48,6 +40,7 @@ pub const RENAME: &str = "/rename";
 pub const NEW: &str = "/new";
 pub const TREE: &str = "/tree";
 pub const CHAT: &str = "/chat";
+pub const TEMP: &str = "/temp";
 pub const CLOSE: &str = "/close";
 pub const DELETE: &str = "/delete";
 pub const HIDE: &str = "/hide";
@@ -59,8 +52,6 @@ pub const LOG: &str = "/log";
 pub const QUIT: &str = "/quit";
 pub const SEND: &str = "/send";
 
-pub const TEMP: &str = "temp";
-
 const NUMBERS: &str = "<n,n-m>";
 
 pub const COMMANDS: &[Command] = &[
@@ -68,11 +59,8 @@ pub const COMMANDS: &[Command] = &[
     Command::text(RENAME, "<title>", "Rename the chat"),
     Command::bare(NEW, "Start a new chat, leaving this one as it is"),
     Command::bare(TREE, "Open the turn tree").held(Chat::loading),
-    Command {
-        argument: Some("[temp]"),
-        kind: Kind::Values(&[TEMP]),
-        ..Command::bare(CHAT, "Open a chat, or start a temporary one")
-    },
+    Command::bare(CHAT, "Open the chat picker"),
+    Command::bare(TEMP, "Start a temporary chat that is never saved"),
     Command::bare(CLOSE, "Close this chat").in_chat(),
     Command::text(DELETE, NUMBERS, "Delete messages by number or range").held(Chat::busy),
     Command::text(HIDE, NUMBERS, "Hide messages by number or range").held(Chat::busy),

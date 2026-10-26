@@ -2,7 +2,7 @@ use ashyo::provider::Model;
 use ashyo::runtime::HistoryEntry;
 use jiff::Timestamp;
 
-use super::commands::{COMMANDS, Command, Kind, RENAME, description, lookup};
+use super::commands::{COMMANDS, Command, RENAME, description, lookup};
 use super::scroll::{drag_row, follow_row, moved};
 use super::search::no_matches;
 
@@ -58,8 +58,6 @@ pub struct Dock {
     pub rows: Vec<Choice<String>>,
     pub cursor: usize,
     pub offset: usize,
-    pub command: Option<&'static Command>,
-    pub prefix: String,
 }
 
 pub fn no_models(typed: &str) -> String {
@@ -86,7 +84,7 @@ pub fn entry_age(at: Timestamp, now: Timestamp) -> String {
 
 impl Dock {
     fn open(source: Source, rows: Vec<Choice<String>>) -> Dock {
-        Dock { source, rows, cursor: 0, offset: 0, command: None, prefix: String::new() }
+        Dock { source, rows, cursor: 0, offset: 0 }
     }
 
     pub fn history(entries: &[HistoryEntry], filter: &str, now: Timestamp) -> Option<Dock> {
@@ -132,43 +130,24 @@ impl Dock {
     }
 
     pub fn derive(text: &str, temporary: bool, inspector: bool) -> Option<Dock> {
-        let text = text.trim_start();
-        if !text.starts_with('/') || text.contains('\n') {
+        let name = text.trim_start();
+        if !name.starts_with('/') || name.contains(['\n', ' ']) {
             return None;
         }
-        let parts: Vec<&str> = text.split(' ').collect();
-        let (rows, command, prefix): (Vec<Choice<String>>, _, _) = if let [name] = parts[..] {
-            let mut commands: Vec<&'static Command> = COMMANDS
-                .iter()
-                .filter(|command| command.name.starts_with(name))
-                .filter(|command| !(temporary && command.name == RENAME))
-                .collect();
-            commands.sort_by_key(|command| command.name);
-            let rows = commands
-                .into_iter()
-                .map(|command| Choice {
-                    description: description(command, inspector).to_owned(),
-                    ..Choice::new(command.name.to_owned(), &command.name[1..])
-                })
-                .collect();
-            (rows, None, name)
-        } else {
-            let command = lookup(COMMANDS, parts[0])?;
-            let prefix = parts[parts.len() - 1];
-            let values: &[&str] = match command.kind {
-                Kind::Values(values) if parts.len() == 2 => values,
-                _ => &[],
-            };
-            let mut values = values.to_vec();
-            values.sort_unstable();
-            let rows = values
-                .into_iter()
-                .filter(|value| value.to_lowercase().contains(&prefix.to_lowercase()))
-                .map(|value| Choice::new(value.to_owned(), value))
-                .collect();
-            (rows, Some(command), prefix)
-        };
-        (!rows.is_empty()).then(|| Dock { command, prefix: prefix.to_owned(), ..Dock::open(Source::Commands, rows) })
+        let mut commands: Vec<&'static Command> = COMMANDS
+            .iter()
+            .filter(|command| command.name.starts_with(name))
+            .filter(|command| !(temporary && command.name == RENAME))
+            .collect();
+        commands.sort_by_key(|command| command.name);
+        let rows: Vec<Choice<String>> = commands
+            .into_iter()
+            .map(|command| Choice {
+                description: description(command, inspector).to_owned(),
+                ..Choice::new(command.name.to_owned(), &command.name[1..])
+            })
+            .collect();
+        (!rows.is_empty()).then(|| Dock::open(Source::Commands, rows))
     }
 
     pub fn step(&mut self, delta: isize, visible: usize) {
@@ -187,18 +166,11 @@ impl Dock {
         self.cursor = drag_row(self.cursor, self.offset, visible, self.rows.len());
     }
 
-    pub fn untouched(&self) -> bool {
-        self.command.is_some() && self.prefix.is_empty() && self.cursor == 0
-    }
-
     pub fn accepted(&self) -> String {
         let row = &self.rows[self.cursor];
-        match self.command {
-            Some(command) => format!("{} {}", command.name, row.value),
-            None => match lookup(COMMANDS, &row.value) {
-                Some(command) if command.takes_argument() => format!("{} ", row.value),
-                _ => row.value.clone(),
-            },
+        match lookup(COMMANDS, &row.value) {
+            Some(command) if command.takes_argument() => format!("{} ", row.value),
+            _ => row.value.clone(),
         }
     }
 }

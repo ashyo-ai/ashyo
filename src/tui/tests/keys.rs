@@ -330,7 +330,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
     assert_eq!(app.layout.dock, 10);
-    assert_eq!(text_row(&buffer, top), "❯ chat      Open a chat, or start a temporary one");
+    assert_eq!(text_row(&buffer, top), "❯ chat      Open the chat picker");
     assert_eq!(text_row(&buffer, top + 3), "  hide      Hide messages by number or range");
     assert_eq!(text_row(&buffer, top + 4), "  inspect   Inspector: off");
     assert_eq!(
@@ -340,7 +340,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     );
     assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
     press(&mut app, &[KeyCode::Down; 20]);
-    assert_eq!(app.dock.as_ref().unwrap().cursor, 14, "the highlight stops at the end");
+    assert_eq!(app.dock.as_ref().unwrap().cursor, 15, "the highlight stops at the end");
     type_text(&mut app, "set");
     assert_eq!(names(&app), ["/settings"], "typing narrows");
     press(&mut app, &[KeyCode::Tab]);
@@ -353,7 +353,8 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     assert!(app.dock.is_none(), "a box closes it");
     press(&mut app, &[KeyCode::Esc]);
     replace(&mut app, "/t");
-    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(names(&app), ["/temp", "/tree"]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))) && composer(&app).is_empty(), "enter runs the command");
     press(&mut app, &[KeyCode::Esc]);
     type_text(&mut app, "/nope");
@@ -362,24 +363,8 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     assert_eq!(refused(&mut app).as_deref(), Some("unknown command /nope"));
     type_text(&mut app, "hello /k");
     assert!(app.dock.is_none(), "a command starts the message");
-    replace(&mut app, "/chat ");
-    assert_eq!(names(&app), ["temp"], "an argument's values");
-    assert!(app.dock.as_ref().unwrap().untouched());
-    assert_eq!(row(&draw(&mut app, 80, 24), app.layout.dock_top()), "❯ temp");
-    press(&mut app, &[KeyCode::Enter]);
-    assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))), "enter on untouched values sends command as typed");
-    press(&mut app, &[KeyCode::Esc]);
-    type_text(&mut app, "/chat T");
-    assert_eq!(names(&app), ["temp"], "narrowed ignoring case");
-    press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(composer(&app), "/chat temp");
-    for (typed, why) in [("/chat x", "no value matches"), ("/rename ", "free text offers nothing")] {
-        replace(&mut app, typed);
-        assert!(app.dock.is_none(), "{why}");
-    }
-    replace(&mut app, "/chat te");
-    press(&mut app, &[KeyCode::Enter]);
-    assert!(shown_chat(&app).temporary, "enter takes the value and sends");
+    replace(&mut app, "/rename ");
+    assert!(app.dock.is_none(), "nothing is offered after the name");
 }
 
 #[test]
@@ -387,7 +372,6 @@ fn a_commands_argument_hint_follows_its_name() {
     let table = [SlashCommand {
         name: "/rename",
         argument: Some("[<title>]"),
-        kind: ArgumentKind::Text,
         description: "Rename the chat",
         needs_chat: true,
         held: None,
@@ -621,10 +605,8 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     }
     let first = new_chat(&mut app);
     assert!(app.boxes.is_empty());
-    for (text, usage) in [("/new now", "usage: /new"), ("/chat nope", "usage: /chat [temp]")] {
-        command(&mut app, text);
-        assert_eq!(refused(&mut app).as_deref(), Some(usage));
-    }
+    command(&mut app, "/new now");
+    assert_eq!(refused(&mut app).as_deref(), Some("usage: /new"));
     command(&mut app, "/rename   Tea   time ");
     assert_eq!(refused(&mut app), None);
     assert_eq!(shown_chat(&app).name, "Tea time", "collapsed, and the transcript patched");
@@ -641,7 +623,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     command(&mut app, "/close");
     assert_eq!(shown_chat(&app).id, first, "the one shown before");
 
-    command(&mut app, "/chat temp");
+    command(&mut app, "/temp");
     assert!(shown_chat(&app).temporary);
     draw(&mut app, 80, 24);
     type_text(&mut app, "/");
@@ -652,7 +634,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     command(&mut app, "/close");
     assert!(shown_chat(&app).id == first && app.parked.is_empty(), "closed, it is gone");
     let leave_temporary = |app: &mut App, to: &str, away: &dyn Fn(&mut App)| {
-        command(app, "/chat temp");
+        command(app, "/temp");
         let temporary = shown_chat(app).id.clone();
         away(app);
         let gone = matches!(app.runtime.chat_view(&temporary), Err(Error::ChatNotLoaded));
@@ -774,7 +756,7 @@ fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
     let shown = new_chat(&mut app);
     on_openrouter_defaults(&app);
     chmod_auth(0o644);
-    for text in ["/new", "/chat temp"] {
+    for text in ["/new", "/temp"] {
         command(&mut app, text);
         assert_eq!(app.chat().map(|chat| &chat.id), Some(&shown), "{text} leaves the shown chat");
         let notice = app.notice.take();

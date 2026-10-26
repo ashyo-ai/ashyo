@@ -365,10 +365,8 @@ impl App {
             }
             KeyCode::Enter => match dock.source {
                 Source::Commands => {
-                    if !dock.untouched() {
-                        let text = dock.accepted();
-                        self.put_composer(text);
-                    }
+                    let text = dock.accepted();
+                    self.put_composer(text);
                     self.dock = None;
                     self.submit();
                 }
@@ -680,9 +678,8 @@ impl App {
                 SETTINGS => self.command(Action::OpenSettings),
                 LIBRARY => self.command(Action::OpenLibrary),
                 LOG => self.command(Action::OpenLogs),
-                CHAT if argument.is_empty() => self.open_picker(),
-                CHAT if argument == TEMP => self.command(Action::CreateTemporaryChat),
-                CHAT => self.fail(usage("/chat [temp]")),
+                CHAT => self.open_picker(),
+                TEMP => self.command(Action::CreateTemporaryChat),
                 NEW => self.command(Action::CreateChat),
                 CLOSE => self.command(Action::CloseChat),
                 MODEL if argument.is_empty() => self.open_model_picker(),

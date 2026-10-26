@@ -37,9 +37,7 @@ use super::board::{
 };
 use super::chat;
 use super::clipboard;
-use super::commands::{
-    COMMANDS, Command as SlashCommand, Kind as ArgumentKind, Unnumbered, argument_hint, message_numbers, sent_from,
-};
+use super::commands::{COMMANDS, Command as SlashCommand, Unnumbered, argument_hint, message_numbers, sent_from};
 use super::completion::{self, Source};
 use super::composer::Composer;
 use super::editor::Editor;

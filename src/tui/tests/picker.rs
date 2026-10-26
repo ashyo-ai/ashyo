@@ -242,7 +242,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert!(!app.opening.is_empty(), "the quit never waited for the load");
 
     let (mut app, _events) = start();
-    command(&mut app, "/chat temp");
+    command(&mut app, "/temp");
     open_chat(&mut app, "missing");
     assert!(app.chat().is_none() && matches!(app.boxes[..], [Surface::Picker(_)]), "with none parked, the picker");
 }
@@ -415,7 +415,7 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     );
     command(&mut app, "/new");
     let unnamed = shown_chat(&app).name.clone();
-    command(&mut app, "/chat temp");
+    command(&mut app, "/temp");
     let temporary = shown_chat(&app).id.clone();
     command(&mut app, "/chat");
     assert_eq!(
