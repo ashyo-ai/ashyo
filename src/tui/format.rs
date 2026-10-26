@@ -70,38 +70,9 @@ pub fn timestamp(timestamp: Option<Timestamp>) -> String {
 
 pub fn seconds(seconds: Option<f64>) -> String {
     match seconds {
-        Some(seconds) => format!("{}s", fixed(seconds, 2)),
+        Some(seconds) => format!("{seconds:.2}s"),
         None => "0s".to_owned(),
     }
-}
-
-pub fn fixed(value: f64, digits: usize) -> String {
-    let scaled = value * 10f64.powi(digits as i32);
-    if (scaled.fract().abs() - 0.5).abs() > 1e-6 {
-        return format!("{value:.digits$}");
-    }
-    let exact = format!("{value:.1100}");
-    let keep = exact.find('.').map_or(exact.len(), |point| point + 1 + digits);
-    let mut kept = exact.as_bytes()[..keep].to_vec();
-    if exact.as_bytes().get(keep).is_some_and(|&next| next >= b'5') {
-        let mut at = kept.len();
-        loop {
-            if at == 0 || kept[at - 1] == b'-' {
-                kept.insert(at, b'1');
-                break;
-            }
-            at -= 1;
-            match kept[at] {
-                b'.' => {}
-                b'9' => kept[at] = b'0',
-                digit => {
-                    kept[at] = digit + 1;
-                    break;
-                }
-            }
-        }
-    }
-    String::from_utf8(kept).unwrap_or_default()
 }
 
 pub fn maybe_time(timestamp: Option<Timestamp>) -> String {
@@ -343,12 +314,5 @@ mod tests {
         for room in 1..=4 {
             assert!(width(&truncate(text, room)) <= room, "truncate to {room}");
         }
-    }
-
-    #[test]
-    fn fixed_rounds_an_exact_half_up_and_carries_through_a_nine() {
-        assert_eq!(fixed(0.125, 2), "0.13");
-        assert_eq!(fixed(0.625, 2), "0.63");
-        assert_eq!(fixed(0.195, 2), "0.20");
     }
 }

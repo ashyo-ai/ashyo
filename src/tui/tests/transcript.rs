@@ -1724,7 +1724,7 @@ fn t_draws_the_timing_lines_under_the_marked_messages_header() {
     );
     toggle_timing(&mut app, 0);
     assert_eq!(card_rows(&app)[1], "   Answer.", "t again hides them");
-    let sparse = Figures { content_tokens: Some(12), content_duration: 0.125, ..Figures::default() };
+    let sparse = Figures { content_tokens: Some(12), content_duration: 0.5, ..Figures::default() };
     figured_chat(&mut app, sparse);
     toggle_timing(&mut app, 0);
     assert_eq!(
@@ -1733,7 +1733,7 @@ fn t_draws_the_timing_lines_under_the_marked_messages_header() {
             format!("   Generation queued: {queued_at}"),
             "   Reply received: unknown".to_owned(),
             "   Time to first token: 0s".to_owned(),
-            "   Generation time: 0.13s".to_owned(),
+            "   Generation time: 0.50s".to_owned(),
             "   Thinking time: 0s".to_owned(),
             "   Answer.".to_owned(),
         ]

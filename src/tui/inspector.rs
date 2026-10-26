@@ -395,9 +395,9 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
             _ => category.key.label().to_owned(),
         };
         let share = percent_of(category.total, overview.total);
-        lines.extend(row(&label, format!("{} tokens ({share:.0}%)", thousands(category.total))));
+        lines.extend(row(&label, format!("{} tokens ({share:.0}%)", category.total)));
         for child in &category.children {
-            lines.extend(row(&format!("  {}", child.kind.overview_label()), thousands(child.total)));
+            lines.extend(row(&format!("  {}", child.kind.overview_label()), child.total.to_string()));
         }
     }
     lines.push(Line::default());
@@ -413,13 +413,13 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         spans.push(Span::raw(label));
         lines.push(Line::from(spans));
     }
-    lines.extend(row(Overview::LABEL, thousands(overview.total)).into_iter().map(bolded));
+    lines.extend(row(Overview::LABEL, overview.total.to_string()).into_iter().map(bolded));
     if let Some(budget) = &prompt.budget {
         let rows = budget.rows();
         for (index, budget_row) in rows.iter().enumerate() {
-            let value = thousands(budget_row.value);
+            let value = budget_row.value.to_string();
             let value = match budget_row.of {
-                Some(of) => format!("{value} of {}", thousands(of)),
+                Some(of) => format!("{value} of {of}"),
                 None => value,
             };
             let last = index + 1 == rows.len();
@@ -431,10 +431,10 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     }
     for run in &snapshot.plan.rejected {
         let label = format!("{} ({})", run.kind.label(), run.count);
-        lines.extend(row(&label, format!("{} tokens", thousands(run.estimate_sum))));
+        lines.extend(row(&label, format!("{} tokens", run.estimate_sum)));
         lines.extend(hanging(&format!("  {}", run.strategy.label()), usize::MAX, width));
         for entry in &run.entries {
-            lines.extend(row(&format!("  {}", entry.header), format!("{} tokens", thousands(entry.estimate))));
+            lines.extend(row(&format!("  {}", entry.header), format!("{} tokens", entry.estimate)));
         }
     }
     let skipped = &snapshot.lore.skipped;
@@ -442,9 +442,7 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         lines.push(Line::styled(format!("Skipped lore entries ({})", skipped.len()), fg(P.muted)));
         for entry in skipped {
             let reason = match &entry.reason {
-                SkipReason::OverBudget { budget } => {
-                    format!("Over the lore budget ({} tokens)", thousands(*budget))
-                }
+                SkipReason::OverBudget { budget } => format!("Over the lore budget ({budget} tokens)"),
                 SkipReason::DelayedUntilRecursion { level: ..=1 } => "Delayed until recursion".to_owned(),
                 SkipReason::DelayedUntilRecursion { level } => format!("Delayed until recursion level {level}"),
                 SkipReason::FailedRoll(roll) => format!("Failed its roll: {}", roll.label()),
@@ -452,9 +450,7 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
                 SkipReason::OnCooldown { remaining: 1 } => "On cooldown, 1 more message".to_owned(),
                 SkipReason::OnCooldown { remaining } => format!("On cooldown, {remaining} more messages"),
                 SkipReason::Delayed { messages: 1 } => "Delayed until the chat holds 1 message".to_owned(),
-                SkipReason::Delayed { messages } => {
-                    format!("Delayed until the chat holds {} messages", thousands(*messages))
-                }
+                SkipReason::Delayed { messages } => format!("Delayed until the chat holds {messages} messages"),
                 SkipReason::OutletUnused { name } => format!("Outlet “{name}” is not used in the prompt"),
                 SkipReason::NoOutletName => "No outlet name".to_owned(),
                 SkipReason::ExamplesNotInPrompt => "The example messages are not in the prompt".to_owned(),
@@ -463,19 +459,4 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         }
     }
     lines
-}
-
-fn thousands(value: i64) -> String {
-    let digits = value.unsigned_abs().to_string();
-    let mut out = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    if value < 0 {
-        out.insert(0, '-');
-    }
-    out
 }

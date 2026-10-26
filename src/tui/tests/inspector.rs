@@ -88,11 +88,11 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     for text in [
         "Recorded",
         "Request: Send",
-        "Chat history (3): 1,000 tokens (83%)",
+        "Chat history (3): 1000 tokens (83%)",
         "  Persona description: 200",
-        "Total tokens in prompt: 1,200",
-        "Remaining: 3,200",
-        "Evicted messages (2): 1,500 tokens",
+        "Total tokens in prompt: 1200",
+        "Remaining: 3200",
+        "Evicted messages (2): 1500 tokens",
         "  Evicted oldest-first to fit the context budget.",
         "Evicted lore entries (1): 120 tokens",
         "  Evicted last-listed first to fit the context budget.",
@@ -102,11 +102,11 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     let screen = rows(&draw(&mut app, 160, 60));
     let at = |text: &str| screen.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("no {text:?}"));
     let consecutive = |texts: &[&str]| texts.windows(2).all(|pair| at(pair[1]) == at(pair[0]) + 1);
-    assert!(consecutive(&["Effective budget: 4,000", "Lore budget: 340 of 1,920", "Remaining: 3,200"]), "{screen:#?}");
+    assert!(consecutive(&["Effective budget: 4000", "Lore budget: 340 of 1920", "Remaining: 3200"]), "{screen:#?}");
     let skipped = [
         "  Lore (early) · Dragons: 120 tokens",
         "Skipped lore entries (10)",
-        "  Lore (late) · Wyverns: Over the lore budget (1,920 tokens)",
+        "  Lore (late) · Wyverns: Over the lore budget (1920 tokens)",
         "  Lore (late) · Bells: Delayed until recursion",
         "  Lore (late) · Ships: Delayed until recursion level 2",
         "  Lore (late) · Fog: Failed its roll: 71 of 30%",
@@ -118,12 +118,12 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         "  Lore after examples · Duel: The example messages are not in the prompt",
     ];
     assert!(consecutive(&skipped), "directly after the evicted lore rows, with no token total: {screen:#?}");
-    let exact = draw(&mut app, 59, 50);
-    let whole = (row_of(&exact, "│ Chat history (3):"), row_of(&exact, "1,000 tokens (83%) "));
+    let exact = draw(&mut app, 58, 50);
+    let whole = (row_of(&exact, "│ Chat history (3):"), row_of(&exact, "1000 tokens (83%) "));
     assert_eq!(whole.0, whole.1, "a row exactly as wide as the box stays on one line");
     let narrow = draw(&mut app, 64, 50);
     for (first, next) in [
-        ("  Lore (late) · Wyverns: Over the lore", "    budget (1,920 tokens)"),
+        ("  Lore (late) · Wyverns: Over the lore", "    budget (1920 tokens)"),
         ("  Evicted oldest-first to fit the", "    context budget."),
     ] {
         assert_eq!(row_of(&narrow, next), row_of(&narrow, first) + 1, "{first:?} wraps under a hanging indent");

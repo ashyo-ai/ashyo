@@ -2602,8 +2602,8 @@ fn timing_lines(queued: Timestamp, timing: Timing, tokens: Option<u64>) -> Vec<S
     ];
     if let (Some(tokens), Some(seconds)) = (tokens, measured(timing)) {
         #[expect(clippy::cast_precision_loss)]
-        let rate = format::fixed(tokens as f64 / seconds, 1);
-        lines.push(format!("Token rate: {rate} t/s"));
+        let rate = tokens as f64 / seconds;
+        lines.push(format!("Token rate: {rate:.1} t/s"));
     }
     lines
 }
