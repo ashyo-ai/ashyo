@@ -418,6 +418,7 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     ctrl(&mut app, 'g');
     assert_eq!(composer(&app), "from the tool, and the terminal");
     assert_eq!(clipboard::answer("52;c;"), Some(String::new()));
+    assert_eq!(clipboard::answer("52;c;aGl"), Some("hi".to_owned()), "a reply unpadded, with stray trailing bits");
     assert_eq!(clipboard::answer("51;c;aGk="), None);
     new_chat(&mut app);
     to_transcript(&mut app);

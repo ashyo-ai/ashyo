@@ -1,6 +1,10 @@
 use std::io::ErrorKind;
 use std::process::Command;
 
+use base64::Engine;
+use base64::alphabet::STANDARD;
+use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+
 fn tools() -> Vec<&'static [&'static str]> {
     let mut tools: Vec<&'static [&'static str]> = Vec::new();
     if cfg!(target_os = "macos") {
@@ -29,45 +33,20 @@ pub fn read_tool() -> Result<String, String> {
     Err("No clipboard tool is installed.".to_owned())
 }
 
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-fn encode(bytes: &[u8]) -> String {
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let word = chunk.iter().enumerate().fold(0u32, |word, (i, &byte)| word | u32::from(byte) << (16 - 8 * i));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(ALPHABET[(word >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
-fn decode(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let (mut word, mut bits) = (0u32, 0);
-    for c in text.bytes().filter(|&c| c != b'=') {
-        let value = ALPHABET.iter().position(|&a| a == c)? as u32;
-        word = word << 6 | value;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((word >> bits & 0xff) as u8);
-        }
-    }
-    Some(out)
-}
+const BASE64: GeneralPurpose = GeneralPurpose::new(
+    &STANDARD,
+    GeneralPurposeConfig::new()
+        .with_decode_allow_trailing_bits(true)
+        .with_decode_padding_mode(DecodePaddingMode::Indifferent),
+);
 
 pub fn copy(text: &str) -> String {
-    format!("\x1b]52;c;{}\x07", encode(text.as_bytes()))
+    format!("\x1b]52;c;{}\x07", BASE64.encode(text))
 }
 
 pub const QUERY: &str = "\x1b]52;c;?\x07";
 
 pub fn answer(reply: &str) -> Option<String> {
     let (_, data) = reply.strip_prefix("52;")?.split_once(';')?;
-    String::from_utf8(decode(data)?).ok()
+    String::from_utf8(BASE64.decode(data).ok()?).ok()
 }
