@@ -1,12 +1,7 @@
 use std::cell::Cell;
 
-use icu_calendar::Gregorian;
-use icu_datetime::fieldsets::{E, T, YMD};
-use icu_datetime::input::{Date, Time};
-use icu_datetime::{FixedCalendarDateTimeFormatter, NoCalendarFormatter};
-use icu_locale_core::{Locale, locale};
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Zoned, civil};
+use jiff::{SignedDuration, Zoned};
 use log::warn;
 use ring::rand::{SecureRandom, SystemRandom};
 use xxhash_rust::xxh3::xxh3_64;
@@ -88,7 +83,6 @@ pub struct Macros {
     character: String,
     chat_id: String,
     now: Zoned,
-    locale: Locale,
     idle_since: Option<Timestamp>,
     random: Cell<u64>,
 }
@@ -165,10 +159,6 @@ fn humanize(seconds: f64) -> String {
     }
 }
 
-fn plain_spaces(text: &str) -> String {
-    text.replace(['\u{202F}', '\u{A0}'], " ")
-}
-
 pub(crate) fn holds_original(text: &str) -> bool {
     let opened = text.char_indices().filter_map(|(at, _)| text[at..].strip_prefix("{{"));
     opened.filter(|rest| !rest.starts_with('{')).any(|rest| {
@@ -213,7 +203,6 @@ impl Macros {
             character: character.to_owned(),
             chat_id: chat_id.to_owned(),
             now: Zoned::now(),
-            locale: crate::text::locale().cloned().unwrap_or(locale!("en-US")),
             idle_since: idle_since(history),
             random: Cell::new(u64::from_le_bytes(seed)),
         }
@@ -354,33 +343,15 @@ impl Macros {
                 .wrapping_add(SignedDuration::from_hours(hours.rem_euclid(24))),
             None => self.now.time(),
         };
-        let shown = Time::try_new(time.hour() as u8, time.minute() as u8, 0, 0).ok();
-        let formatter = NoCalendarFormatter::try_new((&self.locale).into(), T::hm()).ok();
-        match (formatter, shown) {
-            (Some(formatter), Some(shown)) => plain_spaces(&formatter.format(&shown).to_string()),
-            _ => time.strftime("%H:%M").to_string(),
-        }
-    }
-
-    fn calendar_date(&self) -> Option<Date<Gregorian>> {
-        let date: civil::Date = self.now.date();
-        Date::try_new_gregorian(i32::from(date.year()), date.month() as u8, date.day() as u8).ok()
+        time.strftime("%-I:%M %p").to_string()
     }
 
     fn date(&self) -> String {
-        let formatter = FixedCalendarDateTimeFormatter::<Gregorian, _>::try_new((&self.locale).into(), YMD::long());
-        match (formatter.ok(), self.calendar_date()) {
-            (Some(formatter), Some(date)) => plain_spaces(&formatter.format(&date).to_string()),
-            _ => self.now.strftime("%B %-d, %Y").to_string(),
-        }
+        self.now.strftime("%B %-d, %Y").to_string()
     }
 
     fn weekday(&self) -> String {
-        let formatter = FixedCalendarDateTimeFormatter::<Gregorian, _>::try_new((&self.locale).into(), E::long());
-        match (formatter.ok(), self.calendar_date()) {
-            (Some(formatter), Some(date)) => plain_spaces(&formatter.format(&date).to_string()),
-            _ => self.now.strftime("%A").to_string(),
-        }
+        self.now.strftime("%A").to_string()
     }
 
     fn idle_duration(&self) -> String {
@@ -404,20 +375,19 @@ mod tests {
         message
     }
 
-    fn macros(locale: Locale, history: &[Message]) -> Macros {
+    fn macros(history: &[Message]) -> Macros {
         Macros {
             persona: "Ada".to_owned(),
             character: "Nyx".to_owned(),
             chat_id: "chat".to_owned(),
             now: "2026-10-17T17:32:06-04:00[-04:00]".parse().unwrap(),
-            locale,
             idle_since: idle_since(history.iter()),
             random: Cell::new(7),
         }
     }
 
     fn expand(text: &str) -> String {
-        macros(locale!("en-US"), &[]).expand(text)
+        macros(&[]).expand(text)
     }
 
     #[test]
@@ -439,20 +409,20 @@ mod tests {
 
     #[test]
     fn random_picks_any_item_and_pick_one_fixed_by_the_chat_the_text_and_the_place() {
-        let en = macros(locale!("en-US"), &[]);
+        let en = macros(&[]);
         let drawn: HashSet<String> = (0..64).map(|_| en.expand("{{random::a::b::c}}")).collect();
         assert_eq!(drawn.len(), 3, "{drawn:?}");
         assert_eq!(expand("{{random}}{{random::}}{{pick}}"), "");
         let text = "{{pick::a::b::c::d::e::f::g::h}} {{pick::a::b::c::d::e::f::g::h}}";
         let picked = en.expand(text);
         assert_eq!(en.expand(text), picked, "the same chat, text and place pick the same");
-        let forks = (0..16).map(|fork| Macros { chat_id: format!("fork {fork}"), ..macros(locale!("en-US"), &[]) });
+        let forks = (0..16).map(|fork| Macros { chat_id: format!("fork {fork}"), ..macros(&[]) });
         assert!(forks.map(|fork| fork.expand(text)).collect::<HashSet<_>>().len() > 1, "a fork can pick another");
     }
 
     #[test]
     fn a_roll_totals_its_dice_and_modifier_and_an_invalid_formula_gives_nothing() {
-        let en = macros(locale!("en-US"), &[]);
+        let en = macros(&[]);
         assert_eq!(en.expand("{{roll::3d1+4}} {{roll::2D1-5}} {{roll::1}} {{roll::d1}}"), "7 -3 1 1");
         let totals: Vec<i64> = (0..64).map(|_| en.expand("{{roll::2d6}}").parse().unwrap()).collect();
         assert!(totals.iter().all(|total| (2..=12).contains(total)), "{totals:?}");
@@ -462,13 +432,12 @@ mod tests {
     }
 
     #[test]
-    fn the_time_the_date_and_the_weekday_read_in_the_locale() {
-        let en = macros(locale!("en-US"), &[]);
+    fn the_time_the_date_and_the_weekday_read_in_english() {
+        let en = macros(&[]);
         assert_eq!(en.expand("{{time}}, {{weekday}}, {{date}}"), "5:32 PM, Saturday, October 17, 2026");
         let offsets = "{{time::UTC+2}} {{time_UTC-7}} {{time::UTC+30}} {{time::utc+2}} {{TIME_utc-7}} {{time::noon}}";
         assert_eq!(en.expand(offsets), "11:32 PM 2:32 PM 3:32 AM 11:32 PM 2:32 PM 5:32 PM");
-        let de = macros(locale!("de-DE"), &[]);
-        assert_eq!(de.expand("{{time}}, {{weekday}}, {{date}}"), "17:32, Samstag, 17. Oktober 2026");
+        assert_eq!(en.expand("{{time::UTC+3}}"), "12:32 AM", "midnight's hour reads 12");
     }
 
     #[test]
@@ -497,21 +466,21 @@ mod tests {
             said(Role::User, "2026-10-17T21:30:00Z"),
             said(Role::System, "2026-10-17T21:31:00Z"),
         ];
-        let en = macros(locale!("en-US"), &history);
+        let en = macros(&history);
         assert_eq!(en.expand("{{idle_duration}} {{idleDuration}}"), "32 minutes 32 minutes");
-        assert_eq!(macros(locale!("en-US"), &history[1..]).expand("{{idle_duration}}"), "just now");
+        assert_eq!(macros(&history[1..]).expand("{{idle_duration}}"), "just now");
     }
 
     #[test]
     fn a_percent_is_a_whole_number_from_1_to_100() {
-        let en = macros(locale!("en-US"), &[]);
+        let en = macros(&[]);
         let percents: BTreeSet<i64> = (0..10_000).map(|_| en.percent()).collect();
         assert_eq!(percents, (1..=100).collect());
     }
 
     #[test]
     fn an_outlet_gives_nothing_unless_deferred_and_a_deferred_one_fills_by_its_trimmed_name() {
-        let en = macros(locale!("en-US"), &[]);
+        let en = macros(&[]);
         assert_eq!(en.expand("a{{outlet::Notes}}b{{outlet:: }}c"), "abc");
         let text = "{{outlet:: Notes }}, {{random::{{outlet::Gold, Silver}}}}, {{pick:{{outlet::A,B}}}}, {{outlet}}";
         let deferred = en.expand_deferring_outlets(text);
@@ -520,7 +489,7 @@ mod tests {
 
     #[test]
     fn original_inserts_its_expanded_text_at_its_first_use_and_nothing_anywhere_else() {
-        let en = macros(locale!("en-US"), &[]);
+        let en = macros(&[]);
         let card = "{{ORIGINAL}} then {{original}}, {{original::x}}";
         assert_eq!(en.expand_with_original(card, "Hi {{user}}."), "Hi Ada. then , {{original::x}}");
         assert_eq!(en.expand("a{{original}}b"), "ab");

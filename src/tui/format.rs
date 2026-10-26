@@ -3,20 +3,9 @@ use std::sync::OnceLock;
 
 use ashyo::chat::Timestamp;
 pub use ashyo::text::width;
-use icu_calendar::{Date, Gregorian};
-use icu_datetime::FixedCalendarDateTimeFormatter;
-use icu_datetime::fieldsets::YMD;
-use icu_datetime::options::{Alignment, YearStyle};
-use icu_locale_core::Locale;
 use jiff::tz::TimeZone;
 use ratatui::text::Span;
 use unicode_segmentation::UnicodeSegmentation;
-
-type DateFormatter = FixedCalendarDateTimeFormatter<Gregorian, YMD>;
-
-thread_local! {
-    static DATE: Option<DateFormatter> = formatter(ashyo::text::locale());
-}
 
 static ZONE: OnceLock<TimeZone> = OnceLock::new();
 
@@ -29,41 +18,20 @@ pub fn zone() -> TimeZone {
     ZONE.get().cloned().unwrap_or_else(TimeZone::system)
 }
 
-pub fn time_locale(lc_all: Option<&str>, lc_time: Option<&str>, lang: Option<&str>) -> Option<String> {
-    let value = [lc_all, lc_time, lang].into_iter().flatten().find(|value| !value.is_empty())?;
-    value.split(['.', '@']).next().map(|name| name.replace('_', "-"))
-}
+const DATE_TIME: &str = "%Y-%m-%d %I:%M%P";
+const DATE_TIME_SECONDS: &str = "%Y-%m-%d %I:%M:%S%P";
 
-fn formatter(locale: Option<&Locale>) -> Option<DateFormatter> {
-    let fields = YMD::short().with_alignment(Alignment::Column).with_year_style(YearStyle::Full);
-    DateFormatter::try_new(locale?.into(), fields).ok()
-}
-
-const CLOCK: &str = "%I:%M%P";
-const CLOCK_SECONDS: &str = "%I:%M:%S%P";
-
-fn date_time_with(timestamp: Timestamp, formatter: Option<&DateFormatter>, zone: &TimeZone, clock: &str) -> String {
-    let zoned = timestamp.jiff().to_zoned(zone.clone());
-    let civil = zoned.date();
-    let shown = Date::try_new_gregorian(i32::from(civil.year()), civil.month() as u8, civil.day() as u8);
-    let date = match (formatter, shown) {
-        (Some(formatter), Ok(shown)) => formatter.format(&shown).to_string(),
-        _ => civil.strftime("%Y-%m-%d").to_string(),
-    };
-    format!("{date} {}", zoned.strftime(clock))
-}
-
-fn date_time(timestamp: Timestamp, clock: &str) -> String {
-    DATE.with(|formatter| date_time_with(timestamp, formatter.as_ref(), &zone(), clock))
+fn date_time(timestamp: Timestamp, format: &str) -> String {
+    timestamp.jiff().to_zoned(zone()).strftime(format).to_string()
 }
 
 pub fn time(timestamp: Timestamp) -> String {
-    date_time(timestamp, CLOCK)
+    date_time(timestamp, DATE_TIME)
 }
 
 pub fn timestamp(timestamp: Option<Timestamp>) -> String {
     match timestamp {
-        Some(timestamp) => date_time(timestamp, CLOCK_SECONDS),
+        Some(timestamp) => date_time(timestamp, DATE_TIME_SECONDS),
         None => "unknown".to_owned(),
     }
 }
@@ -243,38 +211,11 @@ mod tests {
         Timestamp::from_jiff(text.parse::<jiff::Timestamp>().unwrap()).unwrap()
     }
 
-    fn shown(text: &str, locale: Option<&str>, clock: &str) -> String {
-        let locale = locale.map(|name| Locale::try_from_str(name).unwrap());
-        date_time_with(at(text), formatter(locale.as_ref()).as_ref(), &TimeZone::UTC, clock)
-    }
-
     #[test]
-    fn a_date_reads_in_the_locale_s_numeric_order_zero_padded() {
-        for (locale, date) in [
-            (Some("en-US"), "10/02/2026"),
-            (Some("en-GB"), "02/10/2026"),
-            (Some("de-DE"), "02.10.2026"),
-            (Some("ja-JP"), "2026/10/02"),
-            (None, "2026-10-02"),
-        ] {
-            assert_eq!(shown("2026-10-02T03:24:07Z", locale, CLOCK), format!("{date} 03:24am"), "{locale:?}");
-        }
-        assert_eq!(shown("2026-10-02T15:24:07Z", Some("de-DE"), CLOCK_SECONDS), "02.10.2026 03:24:07pm");
-    }
-
-    #[test]
-    fn the_date_locale_follows_posix_precedence_for_the_time_category() {
-        let (german, english) = (Some("de_DE.UTF-8"), Some("en_US.UTF-8"));
-        for (lc_all, lc_time, lang, locale) in [
-            (None, german, english, Some("de-DE")),
-            (Some("ja_JP.UTF-8"), german, english, Some("ja-JP")),
-            (Some(""), Some("de_DE.UTF-8@euro"), english, Some("de-DE")),
-            (Some(""), Some(""), Some("en_GB"), Some("en-GB")),
-            (None, None, Some("C.UTF-8"), Some("C")),
-            (None, None, None, None),
-        ] {
-            assert_eq!(time_locale(lc_all, lc_time, lang).as_deref(), locale, "{lc_all:?} {lc_time:?} {lang:?}");
-        }
+    fn a_date_time_reads_as_an_iso_date_and_a_zero_padded_12_hour_clock() {
+        set_zone(TimeZone::UTC);
+        assert_eq!(time(at("2026-10-02T03:24:07Z")), "2026-10-02 03:24am");
+        assert_eq!(timestamp(Some(at("2026-10-02T15:24:07Z"))), "2026-10-02 03:24:07pm");
     }
 
     #[test]

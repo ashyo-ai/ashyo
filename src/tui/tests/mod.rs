@@ -136,7 +136,6 @@ fn launch() -> (App, mpsc::Sender<StreamEvent>) {
 }
 
 fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
-    ashyo::text::set_locale(Some("en-US"));
     format::set_zone(jiff::tz::TimeZone::UTC);
     let (sender, receiver) = mpsc::channel();
     let forwarder = forward(&runtime, sender.clone());

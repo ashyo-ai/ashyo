@@ -20,9 +20,6 @@ fancy-regex = { version = "0.16.2", default-features = false, features = ["perf"
 fern = { version = "0.7.1", default-features = false }
 hashbrown = { version = "0.17.1", default-features = false, features = ["default-hasher"] }
 http = { version = "1.5.0", default-features = false, features = ["std"] }
-icu_calendar = { version = "2.3.0", default-features = false }
-icu_datetime = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
-icu_locale_core = { version = "2.3.0", default-features = false }
 jiff = { version = "0.2.35", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 log = { version = "0.4.34", default-features = false }
 mdstream = { version = "0.3.0", default-features = false, features = ["pulldown"] }
