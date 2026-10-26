@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 
 use ashyo::chat::Chat;
-use ashyo::config::Config;
-use ashyo::context::{Budget, Estimator, LoreRolls, Plan, ProviderCounts, RequestType, Snapshot, Transcript};
+use ashyo::config::{Config, GenerationType};
+use ashyo::context::{Budget, Estimator, LoreRolls, Plan, ProviderCounts, Snapshot, Transcript};
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, Placement, Role};
 use uuid::Uuid;
 
@@ -18,7 +18,7 @@ pub fn frame<'a>(
     chat: &'a Chat,
     config: &Config,
     budget: Option<Budget>,
-    generation: (RequestType, Option<Uuid>),
+    generation: (GenerationType, Option<Uuid>),
     rolls: LoreRolls,
 ) -> (Snapshot, Transcript<'a>) {
     let inputs = Inputs::freeze(chat, config).unwrap();
@@ -29,7 +29,12 @@ pub fn frame<'a>(
     (snapshot, transcript)
 }
 
-pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<Uuid>) -> Snapshot {
+pub fn full_snapshot(
+    chat: &Chat,
+    config: &Config,
+    request_type: GenerationType,
+    skipped_turn: Option<Uuid>,
+) -> Snapshot {
     let (mut snapshot, transcript) = frame(chat, config, None, (request_type, skipped_turn), LoreRolls::default());
     let mut candidates = snapshot.plan.candidates;
     candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
@@ -38,7 +43,7 @@ pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, sk
 }
 
 pub fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
-    full_snapshot(chat, config, RequestType::Completion, None).plan.candidates
+    full_snapshot(chat, config, GenerationType::Send, None).plan.candidates
 }
 
 pub fn placed(role: Role, placement: Placement, content: &str) -> Candidate {
@@ -55,7 +60,7 @@ pub fn estimate_every_item(estimator: &Estimator, snapshot: &mut Snapshot) {
 }
 
 pub fn estimated(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Snapshot {
-    let mut snapshot = full_snapshot(chat, config, RequestType::Completion, None);
+    let mut snapshot = full_snapshot(chat, config, GenerationType::Send, None);
     estimate_every_item(&estimator(provider), &mut snapshot);
     snapshot
 }

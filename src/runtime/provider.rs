@@ -6,9 +6,9 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::chat::{self, Chat, Message, Patch, token_count};
-use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
+use crate::config::{Config, EndpointIntent, GenerationType, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
-    Estimator, Plan, ProviderCounts, Replan, RequestType, Snapshot, collect_system_prompt_candidate,
+    Estimator, Plan, ProviderCounts, Replan, Snapshot, collect_system_prompt_candidate,
     fetch_chat_connection_context_size, stamped_content_tokens,
 };
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
@@ -167,7 +167,7 @@ impl<'a> Connection<'a> {
     pub fn freeze_prompt_snapshot(
         &self,
         chat: &Chat,
-        request_type: RequestType,
+        request_type: GenerationType,
         source_turn: Option<Uuid>,
         replan: Option<Replan>,
     ) -> Result<Snapshot> {
@@ -190,7 +190,7 @@ impl<'a> Connection<'a> {
     pub fn build_provider_request(
         &self,
         chat: &Chat,
-        request_type: RequestType,
+        request_type: GenerationType,
         source_turn: Option<Uuid>,
         replan: Option<Replan>,
     ) -> Result<(Request, Snapshot)> {
@@ -234,7 +234,7 @@ impl<'a> Connection<'a> {
             ..Candidate::new(CandidateKind::ChatMessage, Role::User, CONNECTION_TEST_MESSAGE.to_owned())
         });
         let plan = Plan::new(candidates);
-        Ok(Snapshot::with_source(plan, inputs, None, RequestType::Completion, None, &self.chat.source))
+        Ok(Snapshot::with_source(plan, inputs, None, GenerationType::Send, None, &self.chat.source))
     }
 
     pub fn test_connection(&self) -> Result<()> {

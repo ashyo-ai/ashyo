@@ -4,10 +4,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ashyo::chat::{self, Message, SettingsPatch};
-use ashyo::config::{Config, ConnectionPreset, Kind, Protocol};
+use ashyo::config::{Config, ConnectionPreset, GenerationType, Kind, Protocol};
 use ashyo::context::{
-    Estimate, ItemizedPrompt, Method, ProviderCounts, RequestType, Snapshot, estimate_token_weight,
-    measure_token_weight,
+    Estimate, ItemizedPrompt, Method, ProviderCounts, Snapshot, estimate_token_weight, measure_token_weight,
 };
 use ashyo::prompt::Inputs;
 use ashyo::provider::{ADAPTERS, ProviderKey, koboldcpp, openai_compatible, openrouter};
@@ -58,8 +57,7 @@ fn update(runtime: &Runtime, id: &str, patch: &SettingsPatch) {
 
 fn freeze(runtime: &Runtime, id: &str) -> Snapshot {
     let adapter = runtime.connection(id).unwrap();
-    let snapshot =
-        adapter.freeze_prompt_snapshot(&live_chat(runtime, id), RequestType::Completion, None, None).unwrap();
+    let snapshot = adapter.freeze_prompt_snapshot(&live_chat(runtime, id), GenerationType::Send, None, None).unwrap();
     adapter.stamp_counted();
     snapshot
 }

@@ -4,10 +4,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ashyo::chat::{self, Chat, Patch};
-use ashyo::config::{Config, Kind, Protocol, ProviderKey};
+use ashyo::config::{Config, GenerationType, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, Category, ESTIMATOR_MARGIN, Estimate, EvictionRun, EvictionStrategy, Item, Method, Numbers, Origin,
-    PromptEstimate, ProviderCounts, Replan, RequestType, Snapshot, build_prompt_budget, build_prompt_estimate,
+    PromptEstimate, ProviderCounts, Replan, Snapshot, build_prompt_budget, build_prompt_estimate,
     build_prompt_overview, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
     estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, front_slack,
     measure_context_row_item_weight, measure_token_weight, share_prompt_total,
@@ -37,7 +37,7 @@ fn set_character(chat: &mut Chat, config: &Config, key: &str, value: &Value) {
     chat.set_setting(config, Kind::Character, key, value).unwrap();
 }
 
-fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot {
+fn snapshot(chat: &Chat, config: &Config, request_type: GenerationType) -> Snapshot {
     full_snapshot(chat, config, request_type, None)
 }
 
@@ -240,7 +240,7 @@ fn empty_disabled_hidden_and_skipped_items_are_left_out() {
     let second = tail_turn_id(&chat);
     add_user_turn(&mut chat, "More.");
     chat.toggle_turn(first).unwrap();
-    let candidates = full_snapshot(&chat, &config, RequestType::Completion, Some(second)).plan.candidates;
+    let candidates = full_snapshot(&chat, &config, GenerationType::Send, Some(second)).plan.candidates;
     assert_eq!(kinds(&candidates), [CandidateKind::ChatMessage]);
     assert_eq!(candidates[0].content, "More.");
 }
@@ -279,7 +279,7 @@ fn measure_drift(snapshot: &Snapshot) -> (i64, i64) {
     (drift, nodes)
 }
 
-fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapshot, i64, i64) {
+fn reconcile(chat: &Chat, config: &Config, request_type: GenerationType) -> (Snapshot, i64, i64) {
     let estimator = estimator(&NoCounts);
     let mut snapshot = snapshot(chat, config, request_type);
     estimate_every_item(&estimator, &mut snapshot);
@@ -288,7 +288,7 @@ fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapsh
 }
 
 fn check_drift(chat: &Chat, config: &Config, label: &str) {
-    let (_, drift, nodes) = reconcile(chat, config, RequestType::Completion);
+    let (_, drift, nodes) = reconcile(chat, config, GenerationType::Send);
     assert!(drift <= nodes, "{label}: drift {drift} over {nodes} entries");
 }
 
@@ -354,7 +354,7 @@ fn the_estimate_stays_within_a_token_per_entry_of_the_rendered_prompt_under_each
 #[test]
 fn an_inserted_item_is_priced_as_a_message_of_its_role() {
     let (config, chat) = standard_chat();
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
+    let mut snapshot = snapshot(&chat, &config, GenerationType::Send);
     let inserted = |content| placed(Role::System, Placement::Depth(1), content);
     snapshot.plan.candidates.splice(1..1, [inserted("Assistant hears rain."), inserted("Night comes.")]);
     snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
@@ -466,7 +466,7 @@ fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Be brief."));
     add_user_turn(&mut chat, "Hello there.");
     add_user_turn(&mut chat, "Anyone?");
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
+    let mut snapshot = snapshot(&chat, &config, GenerationType::Send);
     estimate_every_item(&estimator(&NoCounts), &mut snapshot);
     let estimate = build_prompt_estimate(&snapshot);
     assert_eq!(estimate.overhead, [12]);
@@ -503,7 +503,7 @@ fn a_measured_count_keeps_the_estimated_envelope_and_shares_the_rest_among_the_b
 fn the_overview_s_categories_sum_to_the_estimate_and_the_injections_to_their_kinds() {
     let (config, mut chat) = examples_chat(&json!(["{{user}}: An example?"]));
     add_user_turn(&mut chat, "Hello.");
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
+    let mut snapshot = snapshot(&chat, &config, GenerationType::Send);
     estimate_every_item(&estimator(&NoCounts), &mut snapshot);
     let estimate = build_prompt_estimate(&snapshot);
     let overview = build_prompt_overview(&snapshot.plan.selected_items(), estimate.total);
@@ -570,7 +570,7 @@ fn the_margin_is_fixed_on_the_estimate_path() {
 fn a_real_count_is_held_against_the_window_less_the_reserve_and_an_estimate_against_the_effective_budget() {
     let (config, chat) = greeting_chat();
     let budget = Some(Budget::new(4096, 256, 500));
-    let mut snapshot = Snapshot { budget, ..snapshot(&chat, &config, RequestType::Completion) };
+    let mut snapshot = Snapshot { budget, ..snapshot(&chat, &config, GenerationType::Send) };
     let estimate = PromptEstimate { total: 3500, overhead: Vec::new() };
     let figures =
         |snapshot: &Snapshot| build_prompt_budget(snapshot, &estimate).map(|budget| (budget.remaining, budget.over));
@@ -586,7 +586,7 @@ fn an_impossible_window_is_reported_as_negative() {
     let (config, mut chat) = greeting_chat();
     set_budget(&mut chat, &config, 100, Kind::TextCompletions, 256);
     assert_eq!(measure_budget(capture_budget(&chat, &config)), Some((100, 256, 0, -156)));
-    let snapshot = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, None).unwrap();
+    let snapshot = plan_snapshot(&chat, &config, &NoCounts, GenerationType::Send, None).unwrap();
     let estimate = build_prompt_estimate(&snapshot);
     let budget = build_prompt_budget(&snapshot, &estimate).unwrap();
     assert!(budget.over);
@@ -599,11 +599,11 @@ fn an_impossible_window_is_reported_as_negative() {
 fn a_measured_count_is_what_the_prompt_uses() {
     let (config, mut chat) = greeting_chat();
     let counts = prompt_count(1234);
-    let unbudgeted = plan_snapshot(&chat, &config, &counts, RequestType::Completion, None).unwrap();
+    let unbudgeted = plan_snapshot(&chat, &config, &counts, GenerationType::Send, None).unwrap();
     let estimate = build_prompt_estimate(&unbudgeted);
     assert_eq!(build_prompt_budget(&unbudgeted, &estimate), None);
     set_budget(&mut chat, &config, 4096, Kind::TextCompletions, 256);
-    let snapshot = plan_snapshot(&chat, &config, &counts, RequestType::Completion, None).unwrap();
+    let snapshot = plan_snapshot(&chat, &config, &counts, GenerationType::Send, None).unwrap();
     let budget = build_prompt_budget(&snapshot, &estimate).unwrap();
     assert_eq!((budget.used, budget.remaining, budget.over), (1234, 2606, false));
 }
@@ -648,18 +648,18 @@ fn plan_snapshot(
     chat: &Chat,
     config: &Config,
     provider: &dyn ProviderCounts,
-    request_type: RequestType,
+    request_type: GenerationType,
     replan: Option<Replan>,
 ) -> ashyo::chat::Result<Snapshot> {
     estimator(provider).freeze_prompt_snapshot((chat, None), config, (request_type, None), replan, None)
 }
 
 fn plan(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Snapshot {
-    plan_snapshot(chat, config, provider, RequestType::Completion, None).unwrap()
+    plan_snapshot(chat, config, provider, GenerationType::Send, None).unwrap()
 }
 
 fn plan_failure_message(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> String {
-    match plan_snapshot(chat, config, provider, RequestType::Completion, None) {
+    match plan_snapshot(chat, config, provider, GenerationType::Send, None) {
         Ok(_) => "<no error>".to_owned(),
         Err(error) => error.to_string(),
     }
@@ -764,10 +764,10 @@ fn an_overflow_retry_evicts_one_margin_deeper_keeping_the_refused_prompts_lore_r
     set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 1024);
     let total = estimate_total(&chat, &config);
     set_context_size(&mut chat, &config, total + 1024 + 500 + 250);
-    let mut normal = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, None).unwrap();
+    let mut normal = plan_snapshot(&chat, &config, &NoCounts, GenerationType::Send, None).unwrap();
     roll_rain(&mut normal, 7);
     let retry =
-        plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, Some(Replan::Overflowed(&normal))).unwrap();
+        plan_snapshot(&chat, &config, &NoCounts, GenerationType::Send, Some(Replan::Overflowed(&normal))).unwrap();
     assert!(normal.plan.rejected.is_empty());
     assert!(!retry.plan.rejected.is_empty());
     assert_eq!(rain_trigger(&retry), "Constant, rolled 7 of 30%", "the refused prompt's roll");
@@ -1002,7 +1002,7 @@ impl ProviderCounts for LongChatCounts {
 }
 
 fn stored_sum(chat: &Chat, config: &Config, turns: Range<usize>) -> i64 {
-    let snapshot = full_snapshot(chat, config, RequestType::Completion, None);
+    let snapshot = full_snapshot(chat, config, GenerationType::Send, None);
     let inputs = &snapshot.inputs;
     let messages = snapshot.plan.candidates.iter().filter(|item| item.kind == CandidateKind::ChatMessage);
     (messages.skip(turns.start).take(turns.len()))
@@ -1094,7 +1094,7 @@ fn turns_chat(config: &mut Config, provider: ProviderKey, template: &str, fixed:
 
 fn kept_totals(chat: &Chat, config: &Config) -> (Vec<i64>, i64) {
     let estimator = estimator(&NoCounts);
-    let mut snapshot = full_snapshot(chat, config, RequestType::Completion, None);
+    let mut snapshot = full_snapshot(chat, config, GenerationType::Send, None);
     estimate_every_item(&estimator, &mut snapshot);
     let candidates = &snapshot.plan.candidates;
     let message = |index: usize| candidates[index].kind == CandidateKind::ChatMessage;

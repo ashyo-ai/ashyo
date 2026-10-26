@@ -5,8 +5,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::chat::{self, Chat, Message, Store, Timestamp, Turn};
+use crate::config::GenerationType;
 use crate::context::{
-    self, ContextMarker, Estimator, Itemization, ItemizedPrompt, RequestType, Snapshot, build_prompt_estimate,
+    self, ContextMarker, Estimator, Itemization, ItemizedPrompt, Snapshot, build_prompt_estimate,
     decode_context_record, effective_context_size,
 };
 use crate::report::Chain;
@@ -63,11 +64,11 @@ impl Runtime {
                     parent: chat.leaf(),
                     ..Turn::with_source(Message::human(&chat, &config, content), &chat.source)
                 });
-                (chat, draft, (RequestType::Completion, None))
+                (chat, draft, (GenerationType::Send, None))
             }
             Generate::Swipe(turn_id) => {
                 let (chat, _, _) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
-                (chat.clone(), None, (RequestType::CompletionSwipe, Some(turn_id)))
+                (chat.clone(), None, (GenerationType::Swipe, Some(turn_id)))
             }
         };
         drop(shared);

@@ -6,8 +6,8 @@ use std::thread;
 use std::time::Duration;
 
 use ashyo::chat::{self, Chat, Message, Patch, Role, Spot, Store, Turn};
-use ashyo::config::Kind;
-use ashyo::context::{Itemization, ItemizationStatus, RequestType};
+use ashyo::config::{GenerationType, Kind};
+use ashyo::context::{Itemization, ItemizationStatus};
 use ashyo::provider::{koboldcpp, openai_compatible};
 use ashyo::runtime::{Branching, Connection, Error, Generate, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
@@ -264,7 +264,7 @@ fn a_send_streams_a_new_turn_in_order_restamping_but_not_copying_earlier_turns_a
     let total = itemize(&runtime, &id, message.id).prompt.map(|prompt| prompt.overview.total);
     assert_eq!(runtime.context_usage(&id).unwrap(), ContextUsage { used: total, size: Some(8192) });
     let record = read_record(&runtime, &id, message.id).unwrap();
-    assert_eq!(record["request_type"], "completion");
+    assert_eq!(record["request_type"], "send");
     let streamed = paths(&requests);
     assert!(streamed.contains(&"/api/extra/generate/stream".to_owned()));
     assert!(!streamed.contains(&"/api/extra/true_max_context_length".to_owned()));
@@ -323,7 +323,7 @@ fn a_reopened_chat_reads_its_lore_periods_from_the_file_for_previews_and_sends()
     add_user_turn(&runtime, &id, "Hello.");
     let chat = live_chat(&runtime, &id);
     let connection = Connection::new(&runtime, &chat, &runtime.config()).unwrap();
-    let sent = connection.freeze_prompt_snapshot(&chat, RequestType::Completion, None, None).unwrap();
+    let sent = connection.freeze_prompt_snapshot(&chat, GenerationType::Send, None, None).unwrap();
     assert_eq!(rain_trigger(&sent), sticky, "the send");
 }
 
@@ -460,7 +460,7 @@ fn a_swipe_streams_another_alternate_of_the_tail_turn_from_its_preview_as_the_ch
     assert_eq!(*message.content, "Another take.");
     assert_eq!(message.role, Role::Assistant);
     let record = read_record(&runtime, &id, message.id).unwrap();
-    assert_eq!(record["request_type"], "completion_swipe");
+    assert_eq!(record["request_type"], "swipe");
     assert_eq!(record["skipped_turn_id"], json!(swiped));
     let prompt = requests.try_iter().find(|request| request.path == "/api/extra/generate/stream").unwrap().body;
     assert!(!prompt.contains("Once upon a time"));

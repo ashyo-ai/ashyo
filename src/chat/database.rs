@@ -1418,8 +1418,8 @@ impl Records {
 mod tests {
     use super::*;
     use crate::chat::{Chat, Message, Patch, SettingsPatch};
-    use crate::config::{Config, ProviderKey};
-    use crate::context::{LoreRolls, Plan, RequestType, Snapshot, Transcript};
+    use crate::config::{Config, GenerationType, ProviderKey};
+    use crate::context::{LoreRolls, Plan, Snapshot, Transcript};
     use crate::prompt::{Inputs, Macros};
 
     const NOTHING: &str = "0 records, 0 items, 0 texts and 0 dictionaries";
@@ -1456,7 +1456,7 @@ mod tests {
             let framed = (chat, &transcript, &macros);
             let rolls = LoreRolls::default();
             let mut snapshot =
-                Snapshot::frame(framed, &config, inputs, None, (RequestType::Completion, None), rolls).unwrap();
+                Snapshot::frame(framed, &config, inputs, None, (GenerationType::Send, None), rolls).unwrap();
             let mut candidates = std::mem::take(&mut snapshot.plan.candidates);
             candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
             snapshot.plan = Plan::new(candidates);

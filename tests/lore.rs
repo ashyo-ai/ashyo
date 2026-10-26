@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use ashyo::chat::{Chat, Message, Turn};
-use ashyo::config::{Config, Kind, ProviderKey};
+use ashyo::config::{Config, GenerationType, Kind, ProviderKey};
 use ashyo::context::{
-    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, RequestType, Roll, SkipReason, Snapshot, TimedEffect,
-    TimedEffects, Transcript, Trigger, estimate_token_weight, measure_token_weight,
+    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, Roll, SkipReason, Snapshot, TimedEffect, TimedEffects,
+    Transcript, Trigger, estimate_token_weight, measure_token_weight,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
@@ -54,7 +54,7 @@ fn lore(snapshot: &Snapshot) -> Vec<(String, String)> {
     items.map(|item| (item.content.clone(), item.provenance.trigger_label())).collect()
 }
 
-fn fired(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<Uuid>) -> Vec<String> {
+fn fired(chat: &Chat, config: &Config, request_type: GenerationType, skipped_turn: Option<Uuid>) -> Vec<String> {
     lore(&full_snapshot(chat, config, request_type, skipped_turn)).into_iter().map(|(content, _)| content).collect()
 }
 
@@ -91,7 +91,7 @@ fn keys_match_by_the_default_matching_rules() {
     ]);
     let (mut config, mut chat) =
         book_chat(&entries, &["The Old Mill stands by the RIVER, where a catalog-keeper waits."]);
-    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     assert_eq!(
         lore(&snapshot),
         [
@@ -105,7 +105,7 @@ fn keys_match_by_the_default_matching_rules() {
         "a key shaped like a regular expression is text"
     );
     set_lore(&mut chat, &mut config, json!({"lore_include_names": false, "lore_match_whole_words": false}));
-    let contents = fired(&chat, &config, RequestType::Completion, None);
+    let contents = fired(&chat, &config, GenerationType::Send, None);
     assert!(contents.contains(&"Part of a word.".to_owned()), "one-word keys match inside words");
     assert!(!contents.contains(&"A name and its message.".to_owned()), "messages are scanned without names");
 }
@@ -116,24 +116,24 @@ fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
     let (mut config, mut chat) = book_chat(&entries, &["A dragon circles the tower."]);
     add_model_turn(&mut chat, "It lands on the wall.");
     add_user_turn(&mut chat, "Then?");
-    let completion = RequestType::Completion;
-    assert_eq!(fired(&chat, &config, completion, None), ["Always."], "the oldest message is past the window");
+    let send = GenerationType::Send;
+    assert_eq!(fired(&chat, &config, send, None), ["Always."], "the oldest message is past the window");
     set_lore(&mut chat, &mut config, json!({"lore_scan_depth": 3}));
-    assert_eq!(fired(&chat, &config, completion, None), ["Dragons.", "Always."], "the chat's depth sets the window");
+    assert_eq!(fired(&chat, &config, send, None), ["Dragons.", "Always."], "the chat's depth sets the window");
     set_lore(&mut chat, &mut config, json!({"lore_scan_depth": 0}));
-    assert_eq!(fired(&chat, &config, completion, None), ["Always."], "a depth of 0 fires only constants");
+    assert_eq!(fired(&chat, &config, send, None), ["Always."], "a depth of 0 fires only constants");
     set_lore(&mut chat, &mut config, json!({"lore_scan_depth": 2}));
     Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).hidden = true;
-    assert_eq!(fired(&chat, &config, completion, None), ["Dragons.", "Always."], "a hidden turn is skipped");
+    assert_eq!(fired(&chat, &config, send, None), ["Dragons.", "Always."], "a hidden turn is skipped");
     Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).hidden = false;
     add_model_turn(&mut chat, "The dragon roars.");
     let tail = tail_turn_id(&chat);
-    let swipe = RequestType::CompletionSwipe;
+    let swipe = GenerationType::Swipe;
     assert_eq!(fired(&chat, &config, swipe, Some(tail)), ["Always."], "the message swiped is not scanned");
     let draft =
         Turn { parent: chat.leaf(), ..Turn::new(Message::human(&chat, &config, "Is the dragon gone?".to_owned())) };
     Arc::make_mut(&mut chat.turns).pop();
-    let planned = plan((&chat, Some(&draft)), &config, (completion, None));
+    let planned = plan((&chat, Some(&draft)), &config, (send, None));
     assert_eq!(lore(&planned).len(), 2, "the new user message is scanned");
 }
 
@@ -157,14 +157,14 @@ fn entries_render_under_their_row_in_order_with_the_prefix_once() {
     stage_context(&mut config, json!({"rows": rows}));
     let mut chat = world_chat(&mut config, koboldcpp::KEY);
     add_user_turn(&mut chat, "Hello.");
-    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates);
     let expected = "Lore: First.\nSecond, about Assistant.\nThird.\nLate: Late.User:\nHello.\n\nAssistant:\n";
     assert_eq!(prompt.as_deref(), Some(expected), "the Lore rows render although the template turns them off");
 }
 
 fn messages(config: &Config, chat: &Chat) -> Vec<(Role, String)> {
-    let candidates: Vec<Candidate> = full_snapshot(chat, config, RequestType::Completion, None).plan.candidates;
+    let candidates: Vec<Candidate> = full_snapshot(chat, config, GenerationType::Send, None).plan.candidates;
     let messages = Inputs::freeze(chat, config).unwrap().build_chat_completions_messages(&candidates);
     messages.into_iter().map(|message| (message.role, message.content)).collect()
 }
@@ -198,7 +198,7 @@ fn the_chat_s_books_merge_with_each_book_once() {
     let books = Some(["Chat's", "World", "Chat's"].map(str::to_owned).to_vec());
     chat.update_settings(&mut config, &settings_patch!(lore_books: books)).unwrap();
     add_user_turn(&mut chat, "Hello.");
-    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     let items = snapshot.plan.candidates.iter().filter(|item| item.kind.is_lore());
     let placed: Vec<(&str, &str)> =
         items.map(|item| (item.content.as_str(), item.source_id.as_deref().unwrap_or_default())).collect();
@@ -226,7 +226,7 @@ fn secondary_keys_combine_by_the_entry_s_logic() {
     ]);
     let (config, chat) = book_chat(&entries, &["The old mill stands by the river road."]);
     assert_eq!(
-        lore(&full_snapshot(&chat, &config, RequestType::Completion, None)),
+        lore(&full_snapshot(&chat, &config, GenerationType::Send, None)),
         [
             activated("All.", "Matched “mill” and every secondary key"),
             activated("None.", "Matched “mill” and no secondary key"),
@@ -251,15 +251,15 @@ fn an_entry_s_depth_case_and_whole_word_switches_override_the_chat_s() {
     let (mut config, mut chat) = book_chat(&entries, &["A dragon circles."]);
     add_model_turn(&mut chat, "It lands.");
     add_user_turn(&mut chat, "Then the Tower?");
-    let completion = RequestType::Completion;
+    let send = GenerationType::Send;
     let both = ["Own depth.", "Never case-sensitive."];
     let defaults = ["Own depth.", "Chat's case.", "Never case-sensitive."];
-    assert_eq!(fired(&chat, &config, completion, None), defaults, "Default reads the chat's settings");
+    assert_eq!(fired(&chat, &config, send, None), defaults, "Default reads the chat's settings");
     set_lore(&mut chat, &mut config, json!({"lore_case_sensitive": true}));
-    assert_eq!(fired(&chat, &config, completion, None), both);
+    assert_eq!(fired(&chat, &config, send, None), both);
     set_lore(&mut chat, &mut config, json!({"lore_case_sensitive": false, "lore_match_whole_words": false}));
     let parts = ["Own depth.", "Chat's case.", "Never case-sensitive.", "Chat's words."];
-    assert_eq!(fired(&chat, &config, completion, None), parts);
+    assert_eq!(fired(&chat, &config, send, None), parts);
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn an_entry_fires_only_for_its_characters_and_generation_types() {
     ]);
     let (config, chat) = book_chat(&entries, &["Hello."]);
     let shared = ["Listed.", "Not someone else's.", "Every character."];
-    let kinds = [(RequestType::Completion, "Sends."), (RequestType::CompletionSwipe, "Swipes.")];
+    let kinds = [(GenerationType::Send, "Sends."), (GenerationType::Swipe, "Swipes.")];
     for (request_type, own) in kinds {
         assert_eq!(fired(&chat, &config, request_type, None), [&shared[..], &[own]].concat(), "{request_type:?}");
     }
@@ -300,7 +300,7 @@ fn an_entry_matches_the_fields_it_names_as_the_prompt_carries_them() {
     chat.update_settings(&mut config, &patch).unwrap();
     add_user_turn(&mut chat, "The tide turns.");
     assert_eq!(
-        lore(&full_snapshot(&chat, &config, RequestType::Completion, None)),
+        lore(&full_snapshot(&chat, &config, GenerationType::Send, None)),
         [
             activated("Description.", "Matched “User keeps” in the character description"),
             activated("Persona.", "Matched “keeper” in the persona description"),
@@ -328,7 +328,7 @@ fn leading_decorators_activate_or_suppress_an_entry_and_never_render() {
     ]);
     let (config, chat) = book_chat(&entries, &["The mill."]);
     assert_eq!(
-        lore(&full_snapshot(&chat, &config, RequestType::Completion, None)),
+        lore(&full_snapshot(&chat, &config, GenerationType::Send, None)),
         [
             activated("Activated.", "Decorator @@activate"),
             activated("Activate first.", "Decorator @@activate"),
@@ -346,7 +346,7 @@ fn rolled(chat: &Chat, config: &Config, budget: Option<Budget>, rolls: LoreRolls
     let transcript = Transcript::new(chat, None, None);
     let macros = Macros::new(&inputs.persona, &inputs.character);
     let framed = (chat, &transcript, &macros);
-    Snapshot::frame(framed, config, inputs, budget, (RequestType::Completion, None), rolls).unwrap()
+    Snapshot::frame(framed, config, inputs, budget, (GenerationType::Send, None), rolls).unwrap()
 }
 
 fn framed(chat: &Chat, config: &Config, budget: Option<Budget>) -> Snapshot {
@@ -418,7 +418,7 @@ fn an_activated_entry_s_content_brings_in_others_until_a_pass_activates_nothing_
         {"keys": ["rivertown"], "scan_depth": 0, "content": "Depth 0."}
     ]);
     let (mut config, mut chat) = book_chat(&entries, &["Where is Mara?"]);
-    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     assert_eq!(
         lore(&snapshot),
         [
@@ -438,7 +438,7 @@ fn an_activated_entry_s_content_brings_in_others_until_a_pass_activates_nothing_
     assert_eq!(&serde_json::from_value::<Trigger>(stored).unwrap(), trigger, "read back from a record");
     set_lore(&mut chat, &mut config, json!({"lore_max_recursion_steps": 2}));
     let two = ["Mara grew up in Rivertown.", "Rivertown sits on the harbor.", "Boats leave at dawn."];
-    assert_eq!(fired(&chat, &config, RequestType::Completion, None), two, "the first pass and one recursion pass");
+    assert_eq!(fired(&chat, &config, GenerationType::Send, None), two, "the first pass and one recursion pass");
 }
 
 #[test]
@@ -455,7 +455,7 @@ fn delay_levels_open_in_ascending_order_and_held_entries_that_never_fire_are_lis
     let (mut config, mut chat) = book_chat(&entries, &["Any ships?"]);
     let mut scan = |values: Value| {
         set_lore(&mut chat, &mut config, values);
-        let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+        let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
         (lore(&snapshot), skips(&snapshot))
     };
     let (bell, bells) =
@@ -671,7 +671,7 @@ fn when_two_kept_members_meet_the_later_group_chooses_and_leaves_the_loser_s_gro
 
 fn scan(chat: &mut Chat, config: &mut Config, values: Value) -> Vec<(String, String)> {
     set_lore(chat, config, values);
-    lore(&full_snapshot(chat, config, RequestType::Completion, None))
+    lore(&full_snapshot(chat, config, GenerationType::Send, None))
 }
 
 #[test]
@@ -696,7 +696,7 @@ fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
         three,
         "the constant counts, and Harbor is not needed"
     );
-    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     let found = snapshot.plan.candidates.iter().find(|item| item.content == "Bell.").unwrap();
     let stored = json!({"kind": "matched", "key": "bell", "found_in": {"depth": 5}});
     let trigger = &found.provenance.trigger;
@@ -716,7 +716,7 @@ fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
     for _ in 0..995 {
         add_model_turn(&mut chat, "Waves.");
     }
-    let deepest = fired(&chat, &config, RequestType::Completion, None);
+    let deepest = fired(&chat, &config, GenerationType::Send, None);
     assert_eq!(deepest, ["Always.", "Mara.", "Bell."], "the bell at depth 1,000 is reached and the harbor past it not");
     let character = map(json!({"description": "The beacon."}));
     chat.update_settings(&mut config, &settings_patch!(character_overrides: character)).unwrap();
@@ -904,7 +904,7 @@ fn a_period_ends_at_its_count_unless_the_chat_has_not_reached_its_start_or_its_e
     assert_eq!(snapshot.lore.timed, kept, "{why}");
 }
 
-fn plan(prompt: (&Chat, Option<&Turn>), config: &Config, generation: (RequestType, Option<Uuid>)) -> Snapshot {
+fn plan(prompt: (&Chat, Option<&Turn>), config: &Config, generation: (GenerationType, Option<Uuid>)) -> Snapshot {
     estimator(&NoCounts).freeze_prompt_snapshot(prompt, config, generation, None, None).unwrap()
 }
 
@@ -917,14 +917,14 @@ fn a_build_reads_the_state_recorded_by_the_nearest_reply_up_its_path() {
     let (config, mut chat) = book_chat(&entries, &[]);
     let reply = |chat: &mut Chat, said: &str| {
         add_user_turn(chat, said);
-        let snapshot = plan((chat, None), &config, (RequestType::Completion, None));
+        let snapshot = plan((chat, None), &config, (GenerationType::Send, None));
         let id = add_model_turn(chat, "Go on.");
         chat.keep_snapshot(id, snapshot);
         tail_turn_id(chat)
     };
     reply(&mut chat, "A dragon lands.");
     let rung = reply(&mut chat, "The bell rings.");
-    let swiped = plan((&chat, None), &config, (RequestType::CompletionSwipe, Some(rung)));
+    let swiped = plan((&chat, None), &config, (GenerationType::Swipe, Some(rung)));
     let fresh = [activated("Dragon.", "Sticky, 2 more messages"), activated("Bell.", "Matched “bell”")];
     assert_eq!(lore(&swiped), fresh, "a swipe drops what the swiped reply started");
 }
@@ -938,7 +938,7 @@ fn an_entry_at_depth_goes_into_the_history_as_its_role() {
         {"comment": "Empty", "constant": true, "position": "at_depth", "content": ""}
     ]);
     let (config, chat) = book_chat(&entries, &["One.", "Two.", "Three.", "Four.", "Five."]);
-    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     let placed: Vec<(String, Placement, Role, String)> = (snapshot.plan.candidates.iter())
         .filter(|item| item.kind == CandidateKind::LoreAtDepth)
         .map(|item| (item.header(Numbers::Live(None, None)), item.placement, item.role, item.content.clone()))
@@ -971,7 +971,7 @@ fn entries_beside_the_examples_split_into_blocks_around_the_character_s_own() {
     let mut chat = world_chat(&mut config, koboldcpp::KEY);
     chat.set_setting(&config, Kind::Character, "example_messages", &json!(["{{user}}: Own?\n{{char}}: Own."])).unwrap();
     add_user_turn(&mut chat, "Hello.");
-    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     let examples: Vec<(String, Role, String)> = (snapshot.plan.candidates.iter())
         .filter(|item| item.kind.is_example())
         .map(|item| (item.header(Numbers::Live(None, None)), item.role, item.content.clone()))
@@ -997,7 +997,7 @@ fn entries_beside_the_examples_split_into_blocks_around_the_character_s_own() {
                   User:\nHello.";
     assert!(prompt.as_deref().unwrap().contains(blocks), "each block under its own separator: {prompt:?}");
     stage_context(&mut config, json!({"rows": [{"section": "system_prompt"}]}));
-    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     assert!(!snapshot.plan.candidates.iter().any(|item| item.kind.is_example()), "dropped with the Character row");
     let skipped: Vec<(String, SkipReason)> =
         snapshot.lore.skipped.iter().map(|skipped| (skipped.header(), skipped.reason.clone())).collect();

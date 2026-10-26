@@ -32,6 +32,6 @@ pub use lore::{LoreBudget, LoreReport, LoreRolls, SkipReason, SkippedEntry};
 pub use planner::front_slack;
 pub use record::{ContextMarker, read_timed_effects};
 pub(crate) use record::{decode_context_record, read_history_start};
-pub use snapshot::{Plan, Replan, RequestType, Snapshot};
+pub use snapshot::{Plan, Replan, Snapshot};
 pub use store::{hash_context_content, stamped_content_tokens};
 pub use timed::{TimedEffect, TimedEffects};

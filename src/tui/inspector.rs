@@ -366,7 +366,7 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     let model = inputs.model.clone().unwrap_or_default();
     let served_model = snapshot.served_model.clone().unwrap_or_default();
     let meta = [
-        ("Request", snapshot.request_type.label().to_owned()),
+        ("Request", <&str>::from(snapshot.request_type).to_owned()),
         ("Provider", inputs.provider.label().to_owned()),
         ("Protocol", inputs.protocol.label().to_owned()),
         ("Model", model.clone()),

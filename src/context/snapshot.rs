@@ -1,5 +1,3 @@
-use serde::{Deserialize, Serialize};
-use strum::IntoStaticStr;
 use uuid::Uuid;
 
 use crate::chat::{Chat, Result, Source, Timestamp};
@@ -7,26 +5,6 @@ use crate::config::{Config, GenerationType};
 use crate::prompt::{Candidate, Inputs, Macros};
 
 use super::{Budget, Collected, Estimate, EvictionRun, LoreReport, LoreRolls, Transcript, collect_fixed_candidates};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
-#[serde(rename_all = "snake_case")]
-pub enum RequestType {
-    #[strum(serialize = "Send")]
-    Completion,
-    #[strum(serialize = "Swipe")]
-    CompletionSwipe,
-}
-
-impl RequestType {
-    pub fn generation_type(self) -> GenerationType {
-        match self {
-            RequestType::Completion => GenerationType::Send,
-            RequestType::CompletionSwipe => GenerationType::Swipe,
-        }
-    }
-}
-
-crate::labels!(RequestType);
 
 #[derive(Clone, Copy)]
 pub enum Replan<'a> {
@@ -64,7 +42,7 @@ pub struct Snapshot {
     pub served_provider: Option<String>,
     pub streamed_reasoning: bool,
     pub overflow_retry: Option<String>,
-    pub request_type: RequestType,
+    pub request_type: GenerationType,
     pub skipped_turn_id: Option<Uuid>,
     pub time_created: Timestamp,
 }
@@ -75,7 +53,7 @@ impl Snapshot {
         config: &Config,
         mut inputs: Inputs,
         budget: Option<Budget>,
-        (request_type, skipped_turn): (RequestType, Option<Uuid>),
+        (request_type, skipped_turn): (GenerationType, Option<Uuid>),
         rolls: LoreRolls,
     ) -> Result<Snapshot> {
         let Collected { candidates, lore } =
@@ -87,14 +65,14 @@ impl Snapshot {
 
     #[cfg(test)]
     pub(crate) fn from_plan(plan: Plan, inputs: Inputs) -> Snapshot {
-        Snapshot::with_source(plan, inputs, None, RequestType::Completion, None, &Source::default())
+        Snapshot::with_source(plan, inputs, None, GenerationType::Send, None, &Source::default())
     }
 
     pub fn with_source(
         plan: Plan,
         inputs: Inputs,
         budget: Option<Budget>,
-        request_type: RequestType,
+        request_type: GenerationType,
         skipped_turn: Option<Uuid>,
         source: &Source,
     ) -> Snapshot {

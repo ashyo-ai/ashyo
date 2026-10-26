@@ -10,10 +10,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{LABEL_LIMIT, Message, Patch, Spot, Store, Timing, TreeViewKind, Turn};
-use ashyo::config::{ChatSortBy, ColorScheme, Config, ContextRow, Kind, PromptPostProcessing, Protocol};
+use ashyo::config::{
+    ChatSortBy, ColorScheme, Config, ContextRow, GenerationType, Kind, PromptPostProcessing, Protocol,
+};
 use ashyo::context::{
     self, Budget, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin, Overview,
-    OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
+    OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, Snapshot,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::ModelProvider;
@@ -858,7 +860,7 @@ fn synthetic_inputs() -> Inputs {
 
 fn synthetic_snapshot(plan: Plan) -> Snapshot {
     let source = ashyo::chat::Source::default();
-    Snapshot::with_source(plan, synthetic_inputs(), None, RequestType::Completion, None, &source)
+    Snapshot::with_source(plan, synthetic_inputs(), None, GenerationType::Send, None, &source)
 }
 
 fn synthetic_prompt() -> ItemizedPrompt {

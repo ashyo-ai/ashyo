@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
 use ashyo::chat::{Chat, Records, Store, Turn};
-use ashyo::config::Protocol;
-use ashyo::config::{Config, Kind};
+use ashyo::config::{Config, GenerationType, Kind, Protocol};
 use ashyo::context::{
     Budget, Estimate, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget, LoreRolls, Method, ProviderCounts,
-    RequestType, Snapshot, build_prompt_estimate, estimate_token_weight, hash_context_content, measure_token_weight,
+    Snapshot, build_prompt_estimate, estimate_token_weight, hash_context_content, measure_token_weight,
     read_message_itemization,
 };
 use ashyo::prompt::{CandidateKind, Placement, Role};
@@ -67,7 +66,7 @@ fn storyteller(name: &str) -> (Runtime, Store, Config, Chat) {
 fn planned(
     chat: &Chat,
     config: &Config,
-    (request_type, skipped_turn): (RequestType, Option<Uuid>),
+    (request_type, skipped_turn): (GenerationType, Option<Uuid>),
     provider: &dyn ProviderCounts,
     budget: Option<Budget>,
 ) -> Snapshot {
@@ -77,7 +76,7 @@ fn planned(
     snapshot
 }
 
-fn freeze(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<Uuid>) -> Snapshot {
+fn freeze(chat: &Chat, config: &Config, request_type: GenerationType, skipped_turn: Option<Uuid>) -> Snapshot {
     planned(chat, config, (request_type, skipped_turn), &NoCounts, None)
 }
 
@@ -97,7 +96,7 @@ fn record_reply(runtime: &Runtime, chat: &mut Chat, content: &str, snapshot: &Sn
 }
 
 fn generate(runtime: &Runtime, config: &Config, chat: &mut Chat, content: &str) -> Uuid {
-    let snapshot = freeze(chat, config, RequestType::Completion, None);
+    let snapshot = freeze(chat, config, GenerationType::Send, None);
     record_reply(runtime, chat, content, &snapshot)
 }
 
@@ -108,7 +107,7 @@ fn exchange(runtime: &Runtime, config: &Config, chat: &mut Chat, said: &str, rep
 
 fn generate_swipe(runtime: &Runtime, config: &Config, chat: &mut Chat, content: &str) -> Uuid {
     let turn_id = chat.tail_turn().unwrap().id;
-    let snapshot = freeze(chat, config, RequestType::CompletionSwipe, Some(turn_id));
+    let snapshot = freeze(chat, config, GenerationType::Swipe, Some(turn_id));
     let message = model_message(chat, content);
     let id = message.id;
     chat.append_message(turn_id, message).unwrap();
@@ -280,7 +279,7 @@ fn record_swipe_skips_its_own_turn() {
     let skipped = chat.tail_turn().unwrap().clone();
     let message = generate_swipe(&runtime, &config, &mut chat, "In a land far away.");
     let record = read_record(&store, message);
-    assert_eq!(record["request_type"], "completion_swipe");
+    assert_eq!(record["request_type"], "swipe");
     assert_eq!(record["skipped_turn_id"], skipped.id.to_string());
     assert!(!record_item_field(&store, &record, "source_id").contains(&json!(skipped.alternates[0].id)));
     assert_eq!(count_log_entries(&store), 4);
@@ -316,7 +315,7 @@ fn record_settings_change_forks_affected_items() {
 fn record_of_a_message_in_no_turn_writes_nothing() {
     let (runtime, store, config, mut chat) = storyteller("record-no-turn");
     add_user_turn(&mut chat, "Hello there.");
-    let snapshot = freeze(&chat, &config, RequestType::Completion, None);
+    let snapshot = freeze(&chat, &config, GenerationType::Send, None);
     chat.keep_snapshot(Uuid::nil(), snapshot);
     save(&runtime, &mut chat);
     assert_eq!(count_rows(&store, "record"), 0);
@@ -475,7 +474,7 @@ impl ProviderCounts for Counts {
 }
 
 fn freeze_priced(chat: &Chat, config: &Config, provider: &dyn ProviderCounts, budget: Option<Budget>) -> Snapshot {
-    planned(chat, config, (RequestType::Completion, None), provider, budget)
+    planned(chat, config, (GenerationType::Send, None), provider, budget)
 }
 
 fn generate_priced(
@@ -597,7 +596,7 @@ fn itemization_keeps_its_numbers_when_a_change_puts_a_copy_in_a_recorded_turn_s_
 fn a_reopened_itemization_renders_an_inserted_item_where_it_was_sent() {
     let (runtime, store, config, mut chat) = storyteller("itemization-inserted-item");
     add_user_turn(&mut chat, "Hello there.");
-    let mut snapshot = freeze(&chat, &config, RequestType::Completion, None);
+    let mut snapshot = freeze(&chat, &config, GenerationType::Send, None);
     snapshot.plan.candidates.insert(1, placed(Role::System, Placement::Depth(1), "Rain falls."));
     snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
     let reply = record_reply(&runtime, &mut chat, "Well met.", &snapshot);
@@ -640,7 +639,7 @@ fn itemization_is_unavailable_for_a_human_message() {
 fn itemization_shows_an_unrecorded_prompt_held_in_memory() {
     let (_, store, config, mut chat) = scratch_chat("itemization-in-memory", Some("Temporary."));
     add_user_turn(&mut chat, "No record for this one.");
-    let snapshot = freeze(&chat, &config, RequestType::Completion, None);
+    let snapshot = freeze(&chat, &config, GenerationType::Send, None);
     let id = add_model_turn(&mut chat, "Held in memory only.");
     chat.prompt_snapshots.insert(id, snapshot.clone().into());
     let itemization = itemize(&store, &chat, id);
@@ -671,7 +670,7 @@ fn itemization_falls_back_to_memory_for_an_unreadable_record() {
 fn chat_holding_snapshots(config: &mut Config) -> (Chat, Uuid, [Uuid; 2]) {
     let mut chat = chat(config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
-    let snapshot = freeze(&chat, config, RequestType::Completion, None);
+    let snapshot = freeze(&chat, config, GenerationType::Send, None);
     let first = model_message(&chat, "Well met.");
     let second = model_message(&chat, "Greetings.");
     let ids = [first.id, second.id];
@@ -827,11 +826,11 @@ fn a_swept_unreadable_record_leaves_its_message_pointing_nowhere() {
 fn a_reply_kept_twice_before_its_write_writes_one_record() {
     let (runtime, store, config, mut chat) = storyteller("record-kept-twice");
     add_user_turn(&mut chat, "Hello there.");
-    let snapshot = freeze(&chat, &config, RequestType::Completion, None);
+    let snapshot = freeze(&chat, &config, GenerationType::Send, None);
     let id = add_model_turn(&mut chat, "Well met");
     chat.keep_snapshot(id, snapshot);
-    chat.keep_snapshot(id, freeze(&chat, &config, RequestType::CompletionSwipe, None));
+    chat.keep_snapshot(id, freeze(&chat, &config, GenerationType::Swipe, None));
     save(&runtime, &mut chat);
     assert_eq!(count_rows(&store, "record"), 1);
-    assert_eq!(read_record(&store, id)["request_type"], "completion_swipe");
+    assert_eq!(read_record(&store, id)["request_type"], "swipe");
 }

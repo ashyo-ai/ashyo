@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use ashyo::chat::{self, Chat, Patch};
-use ashyo::config::{Config, InstructTemplate, Kind, PromptPostProcessing};
-use ashyo::context::RequestType;
+use ashyo::config::{Config, GenerationType, InstructTemplate, Kind, PromptPostProcessing};
 use ashyo::prompt::{Candidate, ChatMessage, Inputs, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
@@ -47,7 +46,7 @@ fn set_examples(chat: &mut Chat, config: &Config, blocks: &[&str]) {
 }
 
 fn render(chat: &Chat, config: &Config) -> String {
-    let snapshot = full_snapshot(chat, config, RequestType::Completion, None);
+    let snapshot = full_snapshot(chat, config, GenerationType::Send, None);
     snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates).unwrap()
 }
 
@@ -309,7 +308,7 @@ fn messages_chat(config: &mut Config, rows: &Value) -> Chat {
 }
 
 fn build_messages(chat: &Chat, config: &Config) -> Vec<ChatMessage> {
-    let snapshot = full_snapshot(chat, config, RequestType::Completion, None);
+    let snapshot = full_snapshot(chat, config, GenerationType::Send, None);
     snapshot.inputs.build_chat_completions_messages(&snapshot.plan.candidates)
 }
 

@@ -136,8 +136,8 @@ mod tests {
     use super::*;
     use crate::chat::tests::committed;
     use crate::chat::{Message, Patch, SettingsPatch, Store};
-    use crate::config::{Config, Kind, Protocol, ProviderKey};
-    use crate::context::{Estimate, Estimator, LoreRolls, Method, ProviderCounts, RequestType, Transcript};
+    use crate::config::{Config, GenerationType, Kind, Protocol, ProviderKey};
+    use crate::context::{Estimate, Estimator, LoreRolls, Method, ProviderCounts, Transcript};
     use crate::prompt::{Inputs, Macros};
 
     struct NoCounts;
@@ -169,7 +169,7 @@ mod tests {
             let mut registered = chat.clone();
             registered.register_turn(draft.clone());
             let itemize = |chat: &Chat, draft: Option<&Turn>| {
-                let generation = (RequestType::Completion, None);
+                let generation = (GenerationType::Send, None);
                 let snapshot = estimator.freeze_prompt_snapshot((chat, draft), &config, generation, None, None);
                 ItemizedPrompt::new(&snapshot.unwrap(), chat, draft)
             };
@@ -182,7 +182,7 @@ mod tests {
         }
     }
 
-    fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot {
+    fn snapshot(chat: &Chat, config: &Config, request_type: GenerationType) -> Snapshot {
         let inputs = Inputs::freeze(chat, config).unwrap();
         let transcript = Transcript::new(chat, None, None);
         let macros = Macros::new(&inputs.persona, &inputs.character);
@@ -206,7 +206,7 @@ mod tests {
         for text in prompts {
             chat.register_turn(Turn::new(Message::human(&chat, &config, (*text).to_owned())));
         }
-        let prompt = snapshot(&chat, &config, RequestType::Completion);
+        let prompt = snapshot(&chat, &config, GenerationType::Send);
         let message = Message::model(&chat, &config);
         let reply = message.id;
         chat.register_turn(Turn::new(message));
@@ -222,7 +222,7 @@ mod tests {
         chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
             .unwrap();
         chat.register_turn(Turn::new(Message::human(&chat, &config, "Hello there.".to_owned())));
-        let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
+        let mut snapshot = snapshot(&chat, &config, GenerationType::Send);
         let doubled = 2 * build_prompt_estimate(&snapshot).total;
         snapshot.measured_count = Some(Estimate::measured(doubled, Method::TokenCount));
         let prompt = ItemizedPrompt::new(&snapshot, &chat, None);
@@ -241,20 +241,20 @@ mod tests {
     fn a_reply_shows_its_held_prompt_until_its_record_is_written() {
         let (store, config, mut chat, id) = replied("record-landing", &["Hello there."]);
         committed(&mut chat, &store);
-        let swiped = snapshot(&chat, &config, RequestType::CompletionSwipe);
+        let swiped = snapshot(&chat, &config, GenerationType::Swipe);
         chat.keep_snapshot(id, swiped);
         let itemize = |chat: &Chat| {
             let records = store.records().unwrap();
             let itemization = read_message_itemization(records.as_ref(), chat, id).unwrap();
             (itemization.status, itemization.prompt.unwrap().snapshot.request_type)
         };
-        let held = (ItemizationStatus::InMemory, RequestType::CompletionSwipe);
+        let held = (ItemizationStatus::InMemory, GenerationType::Swipe);
         assert_eq!(itemize(&chat), held, "the file holds the earlier prompt's record");
         let commit = chat.take_commit(&store);
         assert_eq!(itemize(&chat), held, "while its write is under way");
         store.commit(&commit).unwrap();
         chat.land_commit(&commit);
-        assert_eq!(itemize(&chat), (ItemizationStatus::Recorded, RequestType::CompletionSwipe));
+        assert_eq!(itemize(&chat), (ItemizationStatus::Recorded, GenerationType::Swipe));
     }
 
     #[test]

@@ -5,8 +5,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{self, Bundle, Chat, Message, Meta, Patch, Role, Spot, Store, Turn};
-use ashyo::config::{ColorScheme, Config, Kind};
-use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus, RequestType};
+use ashyo::config::{ColorScheme, Config, GenerationType, Kind};
+use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus};
 use ashyo::prompt::CandidateKind;
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{
@@ -547,7 +547,7 @@ pub(crate) fn record_reply(runtime: &Runtime, id: &str, content: &str) -> Uuid {
 
 fn record_evicting_reply(runtime: &Runtime, id: &str, evicted: usize, strategy: EvictionStrategy) {
     let chat = runtime.open_chat(id).unwrap();
-    let mut snapshot = full_snapshot(&chat, &runtime.config(), RequestType::Completion, None);
+    let mut snapshot = full_snapshot(&chat, &runtime.config(), GenerationType::Send, None);
     let plan = &mut snapshot.plan;
     let history: Vec<usize> =
         (0..plan.candidates.len()).filter(|&at| plan.candidates[at].kind == CandidateKind::ChatMessage).collect();
@@ -659,7 +659,7 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let reply = record_reply(&runtime, &id, "Very well.");
     scratch::saved(&runtime, &id);
     let chat = runtime.open_chat(&id).unwrap();
-    let again = full_snapshot(&chat, &runtime.config(), RequestType::CompletionSwipe, None);
+    let again = full_snapshot(&chat, &runtime.config(), GenerationType::Swipe, None);
     runtime.with_chat(&id, |chat| chat.keep_snapshot(reply, again)).unwrap();
     let path = scratch::saved(&runtime, &id);
     assert_eq!(count_records(&path), 2, "a reply recorded again leaves its old record");

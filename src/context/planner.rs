@@ -5,13 +5,12 @@ use log::{Level, debug, log_enabled};
 use uuid::Uuid;
 
 use crate::chat::{Chat, Error, Message, Records, Result, Turn};
-use crate::config::{Config, PromptPostProcessing};
+use crate::config::{Config, GenerationType, PromptPostProcessing};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
 
 use super::{
-    CHAT_MESSAGE_OVERHEAD_TOKENS, Estimator, EvictionRun, EvictionStrategy, LoreRolls, Replan, RequestType, Snapshot,
-    Transcript, build_prompt_estimate, estimate_token_weight, freeze_context_budget, measure_token_weight,
-    read_timed_effects,
+    CHAT_MESSAGE_OVERHEAD_TOKENS, Estimator, EvictionRun, EvictionStrategy, LoreRolls, Replan, Snapshot, Transcript,
+    build_prompt_estimate, estimate_token_weight, freeze_context_budget, measure_token_weight, read_timed_effects,
 };
 
 pub const MAX_PREFLIGHT_PASSES: usize = 8;
@@ -381,13 +380,13 @@ impl Estimator<'_> {
         &self,
         (chat, draft): (&Chat, Option<&Turn>),
         config: &Config,
-        (request_type, source_turn): (RequestType, Option<Uuid>),
+        (request_type, source_turn): (GenerationType, Option<Uuid>),
         replan: Option<Replan>,
         records: Option<&Records>,
     ) -> Result<Snapshot> {
         let skipped_turn = match request_type {
-            RequestType::CompletionSwipe => source_turn,
-            RequestType::Completion => None,
+            GenerationType::Swipe => source_turn,
+            GenerationType::Send => None,
         };
         let inputs = Inputs::freeze(chat, config)?;
         let budget = freeze_context_budget(chat, config, &inputs)?;

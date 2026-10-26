@@ -9,8 +9,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::chat::{self, Chat, Message, Text, Timing, Turn};
-use crate::config::Kind;
-use crate::context::{Replan, RequestType, Snapshot, effective_context_size, ensure_chat_context_size};
+use crate::config::{GenerationType, Kind};
+use crate::context::{Replan, Snapshot, effective_context_size, ensure_chat_context_size};
 use crate::prompt::apply_context_formatting;
 use crate::report::Chain;
 use crate::transport::{self, Request, Stop};
@@ -363,7 +363,7 @@ impl<'a> Connection<'a> {
                     shared.publish(StreamEvent::Finished { chat_id: chat_id.to_owned(), turn });
                     return Ok(());
                 }
-                let planned = (RequestType::CompletionSwipe, Some(turn_id));
+                let planned = (GenerationType::Swipe, Some(turn_id));
                 let prepared = self.prepare_stream_message(chat_id, planned, frozen)?;
                 let message = Message::model(&prepared.connection.chat, &prepared.connection.config);
                 self.stream_message(chat_id, prepared, message, Target::Swipe(turn_id));
@@ -373,7 +373,7 @@ impl<'a> Connection<'a> {
     }
 
     fn stream_reply(&self, chat_id: &str, frozen: Option<Box<Snapshot>>) -> Result<()> {
-        let prepared = self.prepare_stream_message(chat_id, (RequestType::Completion, None), frozen)?;
+        let prepared = self.prepare_stream_message(chat_id, (GenerationType::Send, None), frozen)?;
         let message = Message::model(&prepared.connection.chat, &prepared.connection.config);
         let mut turn = Turn::with_source(message.clone(), &prepared.connection.chat.source);
         turn.parent = prepared.connection.chat.leaf();
@@ -449,7 +449,7 @@ impl<'a> Connection<'a> {
     fn prepare_stream_message(
         &self,
         chat_id: &str,
-        (request_type, source_turn): (RequestType, Option<Uuid>),
+        (request_type, source_turn): (GenerationType, Option<Uuid>),
         frozen: Option<Box<Snapshot>>,
     ) -> Result<Prepared<'a>> {
         self.headers()?;

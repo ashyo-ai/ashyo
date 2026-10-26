@@ -5,9 +5,10 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::chat::{Chat, ItemRow, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
+use crate::config::GenerationType;
 use crate::prompt::{Candidate, CandidateKind, Inputs};
 
-use super::{Budget, Estimate, EvictionRun, EvictionStrategy, LoreReport, Plan, RequestType, Snapshot, TimedEffects};
+use super::{Budget, Estimate, EvictionRun, EvictionStrategy, LoreReport, Plan, Snapshot, TimedEffects};
 
 #[derive(Serialize, Deserialize)]
 struct ItemEntry {
@@ -22,7 +23,7 @@ struct ContextRecord {
     snapshot_id: String,
     message_id: String,
     time_created: Timestamp,
-    request_type: RequestType,
+    request_type: GenerationType,
     skipped_turn_id: Option<String>,
     inputs_hash: String,
     count: Option<Estimate>,
@@ -263,9 +264,8 @@ mod tests {
         let transcript = Transcript::new(&chat, None, None);
         let macros = Macros::new(&inputs.persona, &inputs.character);
         let framed = (&chat, &transcript, &macros);
-        let completion = RequestType::Completion;
-        let mut snapshot =
-            Snapshot::frame(framed, &config, inputs, None, (completion, None), LoreRolls::default()).unwrap();
+        let send = GenerationType::Send;
+        let mut snapshot = Snapshot::frame(framed, &config, inputs, None, (send, None), LoreRolls::default()).unwrap();
         let sticky = TimedEffect { book: "World".to_owned(), uid: 0, start: 1, end: 5, protected: false };
         snapshot.lore.timed = TimedEffects { sticky: vec![sticky], cooldown: Vec::new() };
         let message = Message::model(&chat, &config);

@@ -3,13 +3,13 @@ use serde_json::Value;
 use strum::IntoStaticStr;
 use uuid::Uuid;
 
+use super::Budget;
 use super::lore::{
     Activated, LoreReport, LoreRolls, Scene, activate_lore, collect_depth_lore_candidates, collect_lore_candidates,
     kind,
 };
-use super::{Budget, RequestType};
 use crate::chat::{self, Chat, Message, Result, Turn};
-use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LorePosition};
+use crate::config::{Config, ContextSection, ContextTemplate, GenerationType, Kind, LoreBook, LorePosition};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role, apply_context_formatting, trim_whitespace};
 
 crate::labels!(ScanSource);
@@ -387,7 +387,7 @@ pub(crate) struct Collected {
 pub(crate) fn collect_fixed_candidates(
     (chat, config): (&Chat, &Config),
     inputs: &mut Inputs,
-    (transcript, request_type): (&Transcript, RequestType),
+    (transcript, generation): (&Transcript, GenerationType),
     (macros, budget): (&Macros, Option<Budget>),
     rolls: LoreRolls,
 ) -> Result<Collected> {
@@ -413,7 +413,7 @@ pub(crate) fn collect_fixed_candidates(
         settings: &chat.state.lore,
         budget,
         character: &chat.state.character(config)?.name,
-        generation: request_type.generation_type(),
+        generation,
         sources: &fields,
     };
     let activated = activate_lore(&books, &scene, rolls);
