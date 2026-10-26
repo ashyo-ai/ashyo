@@ -3,14 +3,11 @@ use serde_json::{Map, Value};
 use super::item::with_items;
 use super::item_file::{ROOT, import};
 use super::node::{Node, decode_field};
-use super::registry::Field;
 use super::value::normalize;
 use super::{Config, Error, ImportedItem, InstructTemplate, Kind, Result, SystemPrompt, TextCompletionsPreset};
 use crate::text::series;
 
 type Fields = [(&'static str, &'static [&'static str])];
-
-type LeftOut = [(&'static str, &'static str, Unset)];
 
 const INSTRUCT: &[&str] = &["name", "input_sequence", "output_sequence"];
 
@@ -21,8 +18,6 @@ const SYSTEM_PROMPT: &[&str] = &["name", "content"];
 const SAMPLERS: &[&str] = &["temp", "top_k", "top_p", "rep_pen"];
 
 const REASONING: &[&str] = &["name", "prefix", "suffix", "separator"];
-
-const REPLY_START: &[&str] = &["value", "show"];
 
 const CHAT_COMPLETION: [&str; 2] = ["prompts", "chat_completion_source"];
 
@@ -81,68 +76,7 @@ const SAMPLER_FIELDS: &Fields = &[
     ("grammar_string", &["grammar_string", "grammar"]),
 ];
 
-const INSTRUCT_LEFT_OUT: &LeftOut = &[
-    ("first_output_sequence", "first assistant prefix", Unset::Text("")),
-    ("first_input_sequence", "first user prefix", Unset::Text("")),
-    ("last_input_sequence", "last user prefix", Unset::Text("")),
-    ("last_system_sequence", "last system prefix", Unset::Text("")),
-    ("activation_regex", "activation regex", Unset::Text("")),
-    ("skip_examples", "skip example dialogues", Unset::Switch(false)),
-    ("bind_to_context", "bind to context template", Unset::Switch(false)),
-    ("enabled", "instruct mode switch", Unset::Switch(false)),
-];
-
-const REASONING_LEFT_OUT: &LeftOut = &[("separator", "reasoning separator", Unset::Text("\n"))];
-
-const SYSTEM_PROMPT_LEFT_OUT: &LeftOut = &[("post_history", "post-history instructions", Unset::Text(""))];
-
-const REPLY_START_LEFT_OUT: &LeftOut = &[("value", "Start Reply With", Unset::Text(""))];
-
-const ALWAYS_EXPANDED: [&str; 5] =
-    ["user_filler_message", "story_string_prefix", "story_string_suffix", "reasoning_prefix", "reasoning_suffix"];
-
-const SAMPLER_LEFT_OUT: &LeftOut = &[
-    ("freq_pen", "frequency penalty", Unset::Number(0.0)),
-    ("temperature_last", "temperature last", Unset::Switch(true)),
-    ("epsilon_cutoff", "epsilon cutoff", Unset::Number(0.0)),
-    ("eta_cutoff", "eta cutoff", Unset::Number(0.0)),
-    ("rep_pen_decay", "repetition penalty decay", Unset::Number(0.0)),
-    ("no_repeat_ngram_size", "no-repeat n-gram size", Unset::Number(0.0)),
-    ("penalty_alpha", "penalty alpha", Unset::Number(0.0)),
-    ("num_beams", "beam count", Unset::Number(1.0)),
-    ("length_penalty", "length penalty", Unset::Number(1.0)),
-    ("min_length", "minimum length", Unset::Number(0.0)),
-    ("encoder_rep_pen", "encoder repetition penalty", Unset::Number(1.0)),
-    ("skew", "skew", Unset::Number(0.0)),
-    ("guidance_scale", "guidance scale", Unset::Number(1.0)),
-    ("negative_prompt", "negative prompt", Unset::Text("")),
-    ("min_keep", "min keep", Unset::Number(0.0)),
-    ("speculative_ngram", "speculative n-gram", Unset::Switch(false)),
-];
-
 const DYNAMIC_TEMPERATURE: [(&str, f64); 2] = [("min_temp", 0.0), ("max_temp", 2.0)];
-
-#[derive(Clone, Copy)]
-enum Unset {
-    Text(&'static str),
-    Number(f64),
-    Switch(bool),
-    Null,
-    Empty,
-}
-
-impl Unset {
-    fn is(self, value: &Value) -> bool {
-        match (self, value) {
-            (Unset::Text(text), Value::String(value)) => value == text,
-            (Unset::Number(number), Value::Number(value)) => value.as_f64() == Some(number),
-            (Unset::Switch(switch), Value::Bool(value)) => *value == switch,
-            (Unset::Null | Unset::Empty, Value::Null) => true,
-            (Unset::Empty, Value::Object(object)) => object.is_empty(),
-            _ => false,
-        }
-    }
-}
 
 type File = Map<String, Value>;
 
@@ -195,25 +129,6 @@ fn include_names(behavior: &Value) -> Value {
     }
 }
 
-fn find_macros(value: &Value, found: &mut Vec<String>) {
-    match value {
-        Value::String(text) => {
-            let mut rest = text.as_str();
-            while let Some(start) = rest.find("{{")
-                && let Some(length) = rest[start..].find("}}")
-            {
-                let end = start + length + 2;
-                if !found.iter().any(|known| *known == rest[start..end]) {
-                    found.push(rest[start..end].to_owned());
-                }
-                rest = &rest[end..];
-            }
-        }
-        Value::Array(values) => values.iter().for_each(|value| find_macros(value, found)),
-        _ => {}
-    }
-}
-
 fn breakers(value: &Value) -> Value {
     match value {
         Value::String(text) => serde_json::from_str(text).unwrap_or_else(|_| text.split(',').collect()),
@@ -221,75 +136,36 @@ fn breakers(value: &Value) -> Value {
     }
 }
 
-fn label(kind: Kind, key: &str) -> String {
-    let label = kind.fields().iter().find(|field| field.key == key).map_or_else(|| key.to_owned(), Field::label);
-    let mut chars = label.chars();
-    match (chars.next(), chars.next()) {
-        (Some(first), Some(second)) if !second.is_uppercase() => {
-            first.to_lowercase().chain(label[first.len_utf8()..].chars()).collect()
-        }
-        _ => label,
-    }
-}
-
 #[derive(Default)]
 struct Notice {
     imported: Vec<(Kind, String)>,
     skipped: Vec<String>,
-    left_out: Vec<String>,
-    macros: Vec<String>,
 }
 
 impl Notice {
-    fn leave_out(&mut self, label: &str) {
-        if !self.left_out.iter().any(|known| known == label) {
-            self.left_out.push(label.to_owned());
-        }
-    }
-
-    fn name_held(&mut self, section: &File, left_out: &LeftOut) {
-        for &(key, label, unset) in left_out {
-            if section.get(key).is_some_and(|value| !unset.is(value)) {
-                self.leave_out(label);
-            }
-        }
-    }
-
     fn text(&self) -> String {
         let items: Vec<String> = self.imported.iter().map(|(kind, name)| format!("{kind} \"{name}\"")).collect();
         let mut clauses = vec![format!("Imported {}", series(&items))];
         if !self.skipped.is_empty() {
             clauses.push(format!("skipped {}", series(&self.skipped)));
         }
-        if !self.left_out.is_empty() {
-            clauses.push(format!("left out: {}", self.left_out.join(", ")));
-        }
-        if !self.macros.is_empty() {
-            let macros = self.macros.join(", ");
-            clauses.push(format!("its sequences hold SillyTavern macros Ashyo doesn't expand: {macros}"));
-        }
         clauses.join("; ") + "."
     }
 }
 
-struct Draft<'a> {
-    kind: Kind,
+struct Draft {
     decode: fn(&str, &Value, &str) -> Option<Result<Value>>,
     values: File,
-    notice: &'a mut Notice,
 }
 
-impl<'a> Draft<'a> {
-    fn new<T: Node>(kind: Kind, name: Value, notice: &'a mut Notice) -> Self {
-        Draft { kind, decode: decode_field::<T>, values: File::from_iter([("name".to_owned(), name)]), notice }
+impl Draft {
+    fn new<T: Node>(name: Value) -> Self {
+        Draft { decode: decode_field::<T>, values: File::from_iter([("name".to_owned(), name)]) }
     }
 
     fn set(&mut self, key: &str, value: Value) {
-        match (self.decode)(key, &normalize(value), ROOT) {
-            Some(Ok(value)) => {
-                self.values.insert(key.to_owned(), value);
-            }
-            _ => self.notice.leave_out(&label(self.kind, key)),
+        if let Some(Ok(value)) = (self.decode)(key, &normalize(value), ROOT) {
+            self.values.insert(key.to_owned(), value);
         }
     }
 
@@ -324,7 +200,6 @@ impl<'a> Draft<'a> {
         let mut kept: Vec<&str> = Vec::new();
         for line in text.split('\n') {
             if line.starts_with('[') && line.ends_with(']') {
-                self.notice.leave_out("banned token IDs");
                 continue;
             }
             let ban = line.strip_prefix('"').and_then(|ban| ban.strip_suffix('"')).unwrap_or(line);
@@ -343,10 +218,7 @@ impl<'a> Draft<'a> {
             if text.is_empty() {
                 continue;
             }
-            let Ok(ids) = serde_json::from_str::<Vec<i64>>(text) else {
-                self.notice.leave_out("logit bias written as text");
-                continue;
-            };
+            let Ok(ids) = serde_json::from_str::<Vec<i64>>(text) else { continue };
             let bias = entry.get("value").cloned().unwrap_or_default();
             for id in ids {
                 biases.insert(id.to_string(), bias.clone());
@@ -365,7 +237,6 @@ struct Sections<'a> {
     system_prompt: Option<&'a File>,
     samplers: Option<(&'a File, &'a str)>,
     reasoning: Option<&'a File>,
-    reply_start: Option<&'a File>,
 }
 
 impl<'a> Sections<'a> {
@@ -394,41 +265,31 @@ impl<'a> Sections<'a> {
                 system_prompt: section("sysprompt", SYSTEM_PROMPT),
                 samplers: section("preset", SAMPLERS).map(named),
                 reasoning: section("reasoning", REASONING),
-                reply_start: section("srw", REPLY_START),
             }
         })
     }
 }
 
-fn instruct(template: &File, reasoning: Option<&File>, notice: &mut Notice) -> File {
-    let mut draft = Draft::new::<InstructTemplate>(Kind::InstructTemplate, template["name"].clone(), notice);
+fn instruct(template: &File, reasoning: Option<&File>) -> File {
+    let mut draft = Draft::new::<InstructTemplate>(template["name"].clone());
     draft.copy(template, INSTRUCT_FIELDS);
     if let Some(behavior) = template.get("names_behavior") {
         draft.set("include_names", include_names(behavior));
     }
-    draft.notice.name_held(template, INSTRUCT_LEFT_OUT);
     if let Some(reasoning) = reasoning {
         draft.copy(reasoning, REASONING_FIELDS);
-        draft.notice.name_held(reasoning, REASONING_LEFT_OUT);
-    }
-    let expanded = template.get("macro").is_none_or(truthy);
-    for (key, value) in &draft.values {
-        if key != "name" && (expanded || ALWAYS_EXPANDED.contains(&key.as_str())) {
-            find_macros(value, &mut draft.notice.macros);
-        }
     }
     draft.values
 }
 
-fn system_prompt(prompt: &File, notice: &mut Notice) -> File {
-    let mut draft = Draft::new::<SystemPrompt>(Kind::SystemPrompt, prompt["name"].clone(), notice);
+fn system_prompt(prompt: &File) -> File {
+    let mut draft = Draft::new::<SystemPrompt>(prompt["name"].clone());
     draft.copy(prompt, SYSTEM_PROMPT_FIELDS);
-    draft.notice.name_held(prompt, SYSTEM_PROMPT_LEFT_OUT);
     draft.values
 }
 
-fn samplers(preset: &File, name: &str, notice: &mut Notice) -> File {
-    let mut draft = Draft::new::<TextCompletionsPreset>(Kind::TextCompletions, Value::from(name), notice);
+fn samplers(preset: &File, name: &str) -> File {
+    let mut draft = Draft::new::<TextCompletionsPreset>(Value::from(name));
     draft.copy(preset, SAMPLER_FIELDS);
     draft.temperature(preset);
     if let Some(breakers) = preset.get("dry_sequence_breakers").map(breakers) {
@@ -436,9 +297,6 @@ fn samplers(preset: &File, name: &str, notice: &mut Notice) -> File {
     }
     draft.banned_tokens(preset);
     draft.logit_bias(preset);
-    draft.notice.name_held(preset, SAMPLER_LEFT_OUT);
-    let schema = if preset.get("json_schema_allow_empty").is_some_and(truthy) { Unset::Null } else { Unset::Empty };
-    draft.notice.name_held(preset, &[("json_schema", "JSON schema", schema)]);
     draft.values
 }
 
@@ -453,7 +311,7 @@ impl Config {
         let sections = Sections::read(file, stem)?;
         let mut notice = Notice::default();
         if let Some(template) = sections.instruct.map(migrated) {
-            let values = instruct(&template, sections.reasoning, &mut notice);
+            let values = instruct(&template, sections.reasoning);
             self.add(Kind::InstructTemplate, values, &mut notice)?;
             if let Some(Value::String(prompt)) = template.get("system_prompt")
                 && !prompt.is_empty()
@@ -468,18 +326,15 @@ impl Config {
             notice.skipped.push("the context template".to_owned());
         }
         if let Some(prompt) = sections.system_prompt {
-            let values = system_prompt(prompt, &mut notice);
+            let values = system_prompt(prompt);
             self.add(Kind::SystemPrompt, values, &mut notice)?;
         }
         if let Some((preset, name)) = sections.samplers {
-            let values = samplers(preset, name, &mut notice);
+            let values = samplers(preset, name);
             self.add(Kind::TextCompletions, values, &mut notice)?;
         }
         if sections.reasoning.is_some() && sections.instruct.is_none() {
             notice.skipped.push("the reasoning template".to_owned());
-        }
-        if let Some(reply_start) = sections.reply_start {
-            notice.name_held(reply_start, REPLY_START_LEFT_OUT);
         }
         let Some((kind, name)) = notice.imported.first().cloned() else {
             return Err(Error::SillyTavernNothingImportable);

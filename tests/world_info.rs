@@ -11,10 +11,10 @@ pub(crate) fn import(config: &mut Config, stem: &str, file: &Value) -> ImportedI
     config.import_item(stem, file.to_string().as_bytes()).unwrap()
 }
 
-fn read(file: &Value) -> (Vec<LoreEntry>, Option<String>) {
+fn read(file: &Value) -> Vec<LoreEntry> {
     let mut config = Config::default();
     let imported = import(&mut config, "Book", file);
-    (config.lore_book(&imported.name).unwrap().entries.clone(), imported.notice)
+    config.lore_book(&imported.name).unwrap().entries.clone()
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn numbered_positions_and_logics_map_to_their_names_with_the_author_s_note_at_de
     let entries: Map<String, Value> = (0..8)
         .map(|n| (n.to_string(), json!({"uid": n, "position": n, "depth": 9, "role": 2, "selectiveLogic": n % 4})))
         .collect();
-    let (entries, _) = read(&json!({"entries": entries}));
+    let entries = read(&json!({"entries": entries}));
     let mapped: Vec<_> =
         entries.iter().map(|entry| (entry.position, entry.depth, entry.role, entry.selective_logic)).collect();
     let (system, assistant) = (LoreRole::System, LoreRole::Assistant);
@@ -93,7 +93,7 @@ fn entries_keep_their_display_order_then_uid_and_their_uid_while_it_is_free() {
         "e": {"uid": 1, "comment": "one"},
         "f": {"uid": 3, "displayIndex": 4, "comment": "three again"}
     }});
-    let (entries, _) = read(&file);
+    let entries = read(&file);
     let order: Vec<_> = entries.iter().map(|entry| (entry.comment.as_str(), entry.uid)).collect();
     let rule = "a missing display index reads as the uid, an entry with neither goes last, and a uid already taken \
                 gives way to the book's next";
@@ -110,43 +110,28 @@ fn a_world_info_entry_reads_a_wrong_value_as_its_new_entry_value() {
         "constant": "yes", "selectiveLogic": "x", "depth": -3, "role": 7, "scanDepth": 4000, "caseSensitive": "yes",
         "characterFilter": [], "triggers": "normal", "outletName": 3
     }}});
-    let (entries, _) = read(&file);
+    let entries = read(&file);
     let read = LoreEntry { depth: 0, scan_depth: Some(1000), ..LoreEntry::default() };
     assert_eq!(entries, [read], "numbers clamped into range, every other value at its new-entry value");
 }
 
 #[test]
-fn the_notice_counts_what_was_dropped_and_names_each_unknown_key_once() {
-    let file = json!({"name": "Eldoria", "entries": {
-        "0": {"vectorized": true, "matchCharacterDepthPrompt": true, "matchCreatorNotes": true,
-              "triggers": ["continue", "quiet"], "colour": 1},
-        "1": {"vectorized": true, "characterFilter": {"isExclude": false, "names": [], "tags": ["t1"], "mode": 1},
-              "colour": 2, "weight": 3},
-        "2": {"vectorized": true, "characterFilter": {"names": ["Mara"], "tags": ["t1"]},
-              "triggers": ["continue", "swipe", "regenerate"]},
-        "3": {"characterFilter": {"isExclude": true, "tags": ["t2"]}, "triggers": ["continue"], "disable": true},
-        "4": {"triggers": ["continue"]},
-        "5": {"triggers": ["quiet"]}
-    }, "originalData": {}});
-    let (entries, notice) = read(&file);
-    let expected = "Imported lore book Book. Dropped vectorized matching on 3 entries, tag filters on 3 entries, \
-                    Character's Note matching on 1 entry, creator's notes matching on 1 entry and continue triggers \
-                    on 4 entries. Disabled 1 entry that fired only on continue and 1 entry that fired only for tagged \
-                    characters. Ignored unknown keys \"name\", \"colour\", \"characterFilter.mode\" and \"weight\".";
-    assert_eq!(notice.as_deref(), Some(expected));
+fn an_entry_that_would_fire_on_no_generation_type_or_for_every_character_imports_disabled() {
+    let file = json!({"entries": {
+        "0": {"triggers": ["continue", "quiet"]},
+        "1": {"characterFilter": {"isExclude": false, "names": [], "tags": ["t1"]}},
+        "2": {"characterFilter": {"names": ["Mara"], "tags": ["t1"]}, "triggers": ["continue", "regenerate"]},
+        "3": {"characterFilter": {"isExclude": true, "tags": ["t2"]}}
+    }});
+    let entries = read(&file);
     let kept: Vec<_> = entries.iter().map(|entry| (entry.enabled, entry.triggers.clone())).collect();
     let rule = "an entry whose triggers name neither Send nor Swipe, or that fired only for tagged characters, is \
-                disabled unless it already was, and counted as firing only on continue when continue is all it lists";
+                disabled, while one that also names characters or excludes by tag still fires";
     let disabled = (false, vec![]);
-    let swipe = (true, vec![GenerationType::Swipe]);
-    assert_eq!(
-        kept,
-        [disabled.clone(), disabled.clone(), swipe, disabled.clone(), disabled.clone(), disabled],
-        "{rule}"
-    );
-    let (entries, notice) = read(&json!({"entries": {}, "extra": 1}));
-    let lone = "Imported lore book Book. Ignored unknown key \"extra\".";
-    assert_eq!((entries.len(), notice.as_deref()), (0, Some(lone)), "an empty book still imports");
+    let kinds = [disabled.clone(), disabled, (true, vec![GenerationType::Swipe]), (true, vec![])];
+    assert_eq!(kept, kinds, "{rule}");
+    let entries = read(&json!({"entries": {}}));
+    assert!(entries.is_empty(), "an empty book still imports");
 }
 
 #[test]
@@ -156,13 +141,12 @@ fn only_an_entries_object_makes_a_file_without_a_kind_world_info() {
 }
 
 #[test]
-fn the_runtime_saves_an_import_and_logs_its_notice_in_full() {
+fn the_runtime_saves_an_import_and_logs_its_notice() {
     let (paths, runtime) = scratch::prepared("world-info");
     let mark = logs::mark();
-    let file = json!({"entries": {"0": {"colour": 1}}});
+    let file = json!({"entries": {"0": {}}});
     runtime.import_item("Eldoria", file.to_string().as_bytes()).unwrap();
-    let logged = "INFO ashyo::runtime Imported library item LoreBook \"Eldoria\": Imported lore book Eldoria. \
-                  Ignored unknown key \"colour\".";
+    let logged = "INFO ashyo::runtime Imported library item LoreBook \"Eldoria\": Imported lore book Eldoria.";
     assert!(logs::lines_since(mark).iter().any(|line| line == logged), "{logged}");
     let saved = Config::load(&paths.config_file).unwrap();
     assert!(saved.lore_book("Eldoria").is_some(), "the import is saved in the config");

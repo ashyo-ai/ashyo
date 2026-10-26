@@ -131,15 +131,14 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     settle(&mut app);
     assert!(on_rows(&mut app) && shown(&mut app) == "Nova", "the dialog closed on the imported card");
-    fs::write(cards.join("Eldoria.json"), json!({"entries": {"0": {"key": ["fog"], "vectorized": true}}}).to_string())
-        .unwrap();
+    fs::write(cards.join("Eldoria.json"), json!({"entries": {"0": {"key": ["fog"]}}}).to_string()).unwrap();
     run_act(&mut app, "Import");
     settle(&mut app);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     settle(&mut app);
     let kind = library_kind(&mut app);
     assert_eq!((kind, shown(&mut app)), (Kind::LoreBook, "Eldoria".to_owned()), "a World Info file, named after it");
-    let notice = "Imported lore book Eldoria. Dropped vectorized matching on 1 entry.";
+    let notice = "Imported lore book Eldoria.";
     assert_eq!(app.notice.take(), Some(Report::Notice(notice.to_owned())));
     let preset = json!({"version": 0, "kind": "chat_completions_sampler_preset", "name": "Warm", "temperature": 1.5});
     fs::write(cards.join("warm.json"), preset.to_string()).unwrap();

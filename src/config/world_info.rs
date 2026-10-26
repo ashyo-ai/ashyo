@@ -1,32 +1,13 @@
 use std::collections::HashSet;
-use std::iter;
 
 use serde_json::{Map, Value, json};
 
 use super::card::field;
 use super::item::free_name;
 use super::{Config, ImportedItem, Kind, LoreEntry, Number, Result};
-use crate::text::{series, trim_whitespace};
-
-const FILE_KEYS: [&str; 2] = ["entries", "originalData"];
-
-const EXTRA_ENTRY_KEYS: [&str; 11] = [
-    "addMemo",
-    "automationId",
-    "position",
-    "disable",
-    "caseSensitive",
-    "characterFilterNames",
-    "characterFilterTags",
-    "characterFilterExclude",
-    "displayIndex",
-    "characterFilter",
-    "extensions",
-];
+use crate::text::trim_whitespace;
 
 const FILTER: &str = "characterFilter";
-
-const FILTER_KEYS: [&str; 3] = ["isExclude", "names", "tags"];
 
 const CARD_FIELDS: [(&str, &str); 8] = [
     ("key", "keys"),
@@ -39,7 +20,7 @@ const CARD_FIELDS: [(&str, &str); 8] = [
     ("uid", "id"),
 ];
 
-const CARD_EXTENSIONS: [(&str, &str); 27] = [
+const CARD_EXTENSIONS: [(&str, &str); 24] = [
     ("selectiveLogic", "selectiveLogic"),
     ("depth", "depth"),
     ("role", "role"),
@@ -60,67 +41,15 @@ const CARD_EXTENSIONS: [(&str, &str); 27] = [
     ("outletName", "outlet_name"),
     ("triggers", "triggers"),
     ("ignoreBudget", "ignore_budget"),
-    ("vectorized", "vectorized"),
     ("matchPersonaDescription", "match_persona_description"),
     ("matchCharacterDescription", "match_character_description"),
     ("matchCharacterPersonality", "match_character_personality"),
-    ("matchCharacterDepthPrompt", "match_character_depth_prompt"),
     ("matchScenario", "match_scenario"),
-    ("matchCreatorNotes", "match_creator_notes"),
 ];
 
 const GENERATION_TYPES: [&str; 2] = ["send", "swipe"];
 
-const CONTINUE: &str = "continue";
-
 const UNNAMED: &str = "Lore book";
-
-#[derive(Default)]
-pub(super) struct Dropped {
-    vectorized: usize,
-    tag_filters: usize,
-    character_note: usize,
-    creator_notes: usize,
-    continuing: usize,
-    continue_only: usize,
-    tags_only: usize,
-}
-
-fn entries(count: usize) -> String {
-    if count == 1 { "1 entry".to_owned() } else { format!("{count} entries") }
-}
-
-fn counted(counts: &[(usize, &str)], phrase: impl Fn(String, &str) -> String) -> Vec<String> {
-    counts.iter().filter(|(count, _)| *count > 0).map(|&(count, what)| phrase(entries(count), what)).collect()
-}
-
-impl Dropped {
-    pub(super) fn sentences(&self) -> Vec<String> {
-        let dropped = counted(
-            &[
-                (self.vectorized, "vectorized matching"),
-                (self.tag_filters, "tag filters"),
-                (self.character_note, "Character's Note matching"),
-                (self.creator_notes, "creator's notes matching"),
-                (self.continuing, "continue triggers"),
-            ],
-            |entries, what| format!("{what} on {entries}"),
-        );
-        let disabled = counted(
-            &[(self.continue_only, "on continue"), (self.tags_only, "for tagged characters")],
-            |entries, only| format!("{entries} that fired only {only}"),
-        );
-        [("Dropped", dropped), ("Disabled", disabled)]
-            .into_iter()
-            .filter(|(_, parts)| !parts.is_empty())
-            .map(|(verb, parts)| format!("{verb} {}.", series(&parts)))
-            .collect()
-    }
-}
-
-pub(super) fn notice(kind: Kind, name: &str, sentences: Vec<String>) -> String {
-    iter::once(format!("Imported {kind} {name}.")).chain(sentences).collect::<Vec<_>>().join(" ")
-}
 
 fn real(value: Option<&Value>) -> Option<f64> {
     match value? {
@@ -155,7 +84,7 @@ fn generation_type(trigger: &str) -> Option<&'static str> {
     }
 }
 
-fn lore_entry(entry: &Map<String, Value>, dropped: &mut Dropped) -> Value {
+fn lore_entry(entry: &Map<String, Value>) -> Value {
     let insertion_order = number(entry.get("order")).unwrap_or(100);
     let placed = number(entry.get("position"));
     let author_note = matches!(placed, Some(2 | 3));
@@ -197,20 +126,9 @@ fn lore_entry(entry: &Map<String, Value>, dropped: &mut Dropped) -> Value {
     let listed = entry.get("triggers").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     let kinds: Vec<&str> = listed.iter().filter_map(Value::as_str).filter_map(generation_type).collect();
     let triggers: Vec<&str> = GENERATION_TYPES.into_iter().filter(|kind| kinds.contains(kind)).collect();
-    let continues = |trigger: &Value| trigger.as_str() == Some(CONTINUE);
-    dropped.vectorized += usize::from(flag(entry, "vectorized", false));
-    dropped.tag_filters += usize::from(tagged);
-    dropped.character_note += usize::from(flag(entry, "matchCharacterDepthPrompt", false));
-    dropped.creator_notes += usize::from(flag(entry, "matchCreatorNotes", false));
-    dropped.continuing += usize::from(listed.iter().any(continues));
-    let mut enabled = !flag(entry, "disable", false);
-    if enabled && !listed.is_empty() && triggers.is_empty() {
-        enabled = false;
-        dropped.continue_only += usize::from(listed.iter().all(continues));
-    } else if enabled && tagged && !exclude && names.is_empty() {
-        enabled = false;
-        dropped.tags_only += 1;
-    }
+    let fires_on_nothing = !listed.is_empty() && triggers.is_empty();
+    let tags_only = tagged && !exclude && names.is_empty();
+    let enabled = !flag(entry, "disable", false) && !fires_on_nothing && !tags_only;
     json!({
         "comment": field(entry, "comment"),
         "keys": texts(entry, "key"),
@@ -255,7 +173,7 @@ fn book_order(entry: &Map<String, Value>) -> (bool, Option<i64>, bool, Option<i6
     (shown.is_none(), shown, uid.is_none(), uid)
 }
 
-pub(super) fn book_entries(mut sources: Vec<Map<String, Value>>, dropped: &mut Dropped) -> Vec<Value> {
+pub(super) fn book_entries(mut sources: Vec<Map<String, Value>>) -> Vec<Value> {
     sources.sort_by_key(book_order);
     let uid = LoreEntry::FIELDS.iter().find(|field| field.key == "uid");
     #[expect(clippy::cast_precision_loss)]
@@ -263,7 +181,7 @@ pub(super) fn book_entries(mut sources: Vec<Map<String, Value>>, dropped: &mut D
     let mut kept = HashSet::new();
     (sources.iter())
         .map(|source| {
-            let mut read = lore_entry(source, dropped);
+            let mut read = lore_entry(source);
             if let Some(id) = entry_id(source.get("uid"), room).filter(|&id| kept.insert(id)) {
                 read["uid"] = Value::from(id);
             }
@@ -307,45 +225,6 @@ pub(super) fn card_source(entry: &Map<String, Value>, index: usize) -> Map<Strin
     fields
 }
 
-fn known_entry_key(key: &str) -> bool {
-    CARD_FIELDS.iter().chain(&CARD_EXTENSIONS).any(|(known, _)| *known == key) || EXTRA_ENTRY_KEYS.contains(&key)
-}
-
-fn unknown_keys(file: &Map<String, Value>) -> Vec<String> {
-    let mut unknown: Vec<String> = Vec::new();
-    let mut note = |key: String| {
-        if !unknown.contains(&key) {
-            unknown.push(key);
-        }
-    };
-    for (key, value) in file {
-        if !FILE_KEYS.contains(&key.as_str()) {
-            note(key.clone());
-        }
-        if key != "entries" {
-            continue;
-        }
-        for entry in value.as_object().into_iter().flat_map(Map::values).filter_map(Value::as_object) {
-            for (key, value) in entry {
-                if !known_entry_key(key) {
-                    note(key.clone());
-                }
-                let filter = value.as_object().filter(|_| key == FILTER).into_iter().flat_map(Map::keys);
-                for part in filter.filter(|part| !FILTER_KEYS.contains(&part.as_str())) {
-                    note(format!("{FILTER}.{part}"));
-                }
-            }
-        }
-    }
-    unknown
-}
-
-fn ignored(keys: &[String]) -> Option<String> {
-    let quoted: Vec<String> = keys.iter().map(|key| format!("\"{key}\"")).collect();
-    let noun = if quoted.len() == 1 { "key" } else { "keys" };
-    (!quoted.is_empty()).then(|| format!("Ignored unknown {noun} {}.", series(&quoted)))
-}
-
 pub(super) fn is_world_info(file: &Map<String, Value>) -> bool {
     file.get("entries").is_some_and(Value::is_object)
 }
@@ -354,8 +233,7 @@ impl Config {
     pub(super) fn import_world_info(&mut self, stem: &str, file: &Map<String, Value>) -> Result<ImportedItem> {
         let listed = file.get("entries").and_then(Value::as_object).into_iter().flat_map(Map::values);
         let sources = listed.filter_map(Value::as_object).cloned().collect();
-        let mut dropped = Dropped::default();
-        let entries = book_entries(sources, &mut dropped);
+        let entries = book_entries(sources);
         let named = match trim_whitespace(stem) {
             "" => UNNAMED,
             stem => stem,
@@ -363,8 +241,7 @@ impl Config {
         let free = free_name(&self.lore_books, named);
         let values = Map::from_iter([("entries".to_owned(), Value::Array(entries))]);
         let name = self.create_item(Kind::LoreBook, None, &free, &values)?;
-        let mut sentences = dropped.sentences();
-        sentences.extend(ignored(&unknown_keys(file)));
-        Ok(ImportedItem { kind: Kind::LoreBook, notice: Some(notice(Kind::LoreBook, &name, sentences)), name })
+        let notice = Some(format!("Imported {} {name}.", Kind::LoreBook));
+        Ok(ImportedItem { kind: Kind::LoreBook, notice, name })
     }
 }

@@ -25,20 +25,17 @@ fn samplers<'a>(config: &'a Config, name: &str) -> &'a TextCompletionsSamplers {
 }
 
 #[test]
-fn an_instruct_template_maps_its_sequences_and_names_what_it_leaves_out() {
-    let mut file = json!({
+fn an_instruct_template_maps_its_sequences() {
+    let file = json!({
         "name": "ChatML-Names", "input_sequence": "<|im_start|>{{name}}", "input_suffix": "<|im_end|>\n",
         "output_sequence": "<|im_start|>{{name}}", "output_suffix": "<|eot|>\n", "system_sequence": "<|system|>",
         "system_suffix": "<|sys_end|>\n", "last_output_sequence": "<|last|>", "story_string_prefix": "<|story|>{{user}}",
         "story_string_suffix": "<|story_end|>", "stop_sequence": "<|im_end|>", "wrap": true,
         "sequences_as_stop_strings": false, "names_behavior": "always", "system_same_as_user": true,
-        "user_alignment_message": "Go on, {{char}}.", "first_output_sequence": "", "first_input_sequence": "<|first|>",
-        "last_system_sequence": "<|system|>", "macro": true, "skip_examples": false, "activation_regex": "",
-        "derived": true
+        "user_alignment_message": "Go on, {{char}}.", "first_input_sequence": "<|first|>", "derived": true
     });
     let mut config = Config::default();
-    let notice = "Imported instruct template \"ChatML-Names\"; left out: first user prefix, last system prefix; \
-                  its sequences hold SillyTavern macros Ashyo doesn't expand: {{name}}, {{user}}, {{char}}.";
+    let notice = "Imported instruct template \"ChatML-Names\".";
     assert_eq!(import(&mut config, "file", &file), imported(Kind::InstructTemplate, "ChatML-Names", notice));
     let expected = json!({
         "name": "ChatML-Names", "sequences_as_stop_strings": false, "wrap_sequences_with_newlines": true,
@@ -50,11 +47,6 @@ fn an_instruct_template_maps_its_sequences_and_names_what_it_leaves_out() {
         "stop_sequence": "<|im_end|>"
     });
     assert_eq!(changed(instruct(&config, "ChatML-Names")), expected);
-    file["macro"] = json!(false);
-    let notice = "Imported instruct template \"ChatML-Names\"; left out: first user prefix, last system prefix; \
-                  its sequences hold SillyTavern macros Ashyo doesn't expand: {{user}}, {{char}}.";
-    let off = import(&mut Config::default(), "file", &file).notice;
-    assert_eq!(off.as_deref(), Some(notice), "the switch off, only the fields SillyTavern always expands");
 }
 
 #[test]
@@ -70,7 +62,7 @@ fn an_older_instruct_template_is_migrated_as_sillytavern_does_and_brings_its_sys
         "Imported instruct template \"Old\" and system prompt \"Old\".",
         "Imported instruct template \"Old\".",
         "Imported instruct template \"Old\".",
-        "Imported instruct template \"Old\"; left out: include names.",
+        "Imported instruct template \"Old\".",
     ];
     for ((extra, suffix, names), notice) in cases.into_iter().zip(notices) {
         let mut file = json!({"name": "Old", "input_sequence": "U:", "output_sequence": "A:", "output_suffix": "</s>"});
@@ -90,9 +82,8 @@ fn an_older_instruct_template_is_migrated_as_sillytavern_does_and_brings_its_sys
 #[test]
 fn a_text_completion_preset_is_named_after_its_file_and_maps_its_samplers() {
     let preset = json!({
-        "temp": 0.7, "temperature_last": false, "top_p": 0.9, "top_k": 40, "top_a": 0.2, "tfs": 0.95,
-        "epsilon_cutoff": 0, "typical_p": 0.8, "typical": 0.5, "min_p": 5, "rep_pen": 1.15, "rep_pen_range": 2048.0,
-        "rep_pen_slope": 0.7, "freq_pen": 0, "presence_pen": 0.3, "num_beams": 1, "do_sample": false,
+        "temp": 0.7, "top_p": 0.9, "top_k": 40, "top_a": 0.2, "tfs": 0.95, "typical_p": 0.8, "typical": 0.5,
+        "min_p": 5, "rep_pen": 1.15, "rep_pen_range": 2048.0, "rep_pen_slope": 0.7, "presence_pen": 0.3,
         "dynatemp": false, "min_temp": 0.5, "max_temp": 1.5, "dynatemp_exponent": 1.2, "smoothing_factor": 0.25,
         "smoothing_curve": 1.5, "dry_multiplier": 0.8, "dry_base": 1.5, "dry_allowed_length": 3,
         "dry_penalty_last_n": 512, "dry_sequence_breakers": "[\"\\n\", \"*\"]", "xtc_threshold": 0.15,
@@ -102,11 +93,10 @@ fn a_text_completion_preset_is_named_after_its_file_and_maps_its_samplers() {
         "grammar": "root ::= \"y\"", "sampler_order": [5, 6, 0, 1, 2, 3, 4],
         "banned_tokens": "\"Hello\"\n[1, 2]\nworld\n\nworld",
         "logit_bias": [{"text": "[5, 6]", "value": -2}, {"text": "cat", "value": 3}, {"text": " ", "value": 1}],
-        "negative_prompt": "Be dull.", "json_schema": null, "genamt": 300, "max_length": 8192, "rep_pen_size": 3
+        "genamt": 300, "max_length": 8192, "rep_pen_size": 3
     });
     let mut config = Config::default();
-    let notice = "Imported text-completions sampler preset \"Universal-Light\"; left out: min P, banned token IDs, \
-                  logit bias written as text, temperature last, negative prompt.";
+    let notice = "Imported text-completions sampler preset \"Universal-Light\".";
     assert_eq!(
         import(&mut config, "Universal-Light", &preset),
         imported(Kind::TextCompletions, "Universal-Light", notice)
@@ -123,17 +113,14 @@ fn a_text_completion_preset_is_named_after_its_file_and_maps_its_samplers() {
     });
     assert_eq!(changed(samplers(&config, "Universal-Light")), expected);
     let kobold = json!({"temp": 0.9, "rep_pen": 1.1, "top_p": 0.92, "top_k": 0, "typical": 0.7, "mirostat": 2,
-                        "use_default_badwordsids": true, "grammar": "root ::= \"y\"", "json_schema": {}});
-    let notice = "Imported text-completions sampler preset \"Kobold\".";
-    assert_eq!(import(&mut config, "Kobold", &kobold).notice.as_deref(), Some(notice));
+                        "use_default_badwordsids": true, "grammar": "root ::= \"y\""});
+    import(&mut config, "Kobold", &kobold);
     let read = samplers(&config, "Kobold");
     let mapped = (read.typical_p, read.mirostat_mode, read.ban_eos_token, read.grammar_string.as_str());
     assert_eq!(mapped, (0.7, 2, true, "root ::= \"y\""), "KoboldAI's spellings");
     let dynamic = json!({"temp": 3, "top_k": 0, "top_p": 1, "rep_pen": 1, "dynatemp": true, "min_temp": 0.5,
-                         "max_temp": 1.5, "dry_sequence_breakers": "a,b", "json_schema": {},
-                         "json_schema_allow_empty": true});
-    let notice = "Imported text-completions sampler preset \"Dynamic\"; left out: JSON schema.";
-    assert_eq!(import(&mut config, "Dynamic", &dynamic).notice.as_deref(), Some(notice), "an empty schema it sends");
+                         "max_temp": 1.5, "dry_sequence_breakers": "a,b"});
+    import(&mut config, "Dynamic", &dynamic);
     let read = samplers(&config, "Dynamic");
     let dynamic = (read.temperature, read.dynamic_temperature_range, read.dry_sequence_breakers.clone());
     assert_eq!(dynamic, (1.0, 0.5, strings(&["a", "b"])), "the midpoint, half the spread, and comma-separated text");
@@ -144,15 +131,13 @@ fn a_master_file_imports_its_sections_and_names_what_it_skips() {
     let file = json!({
         "instruct": {"name": "Gemma", "input_sequence": "<start_of_turn>user", "output_sequence": "<start_of_turn>model"},
         "context": {"name": "Gemma", "story_string": "{{system}}"},
-        "sysprompt": {"name": "Actor", "content": "You are {{char}}.", "post_history": "Stay in character."},
+        "sysprompt": {"name": "Actor", "content": "You are {{char}}."},
         "preset": {"name": "Warm", "temp": 1.25, "top_k": 0, "top_p": 1, "rep_pen": 1},
-        "reasoning": {"name": "DeepSeek", "prefix": "<think>\n", "suffix": "\n</think>", "separator": "\n\n"},
-        "srw": {"value": "Sure,", "show": true}
+        "reasoning": {"name": "DeepSeek", "prefix": "<think>\n", "suffix": "\n</think>", "separator": "\n\n"}
     });
     let mut config = Config::default();
     let notice = "Imported instruct template \"Gemma\", system prompt \"Actor\" and text-completions sampler preset \
-                  \"Warm\"; skipped the context template; left out: reasoning separator, post-history instructions, \
-                  Start Reply With.";
+                  \"Warm\"; skipped the context template.";
     assert_eq!(import(&mut config, "Bundle", &file), imported(Kind::InstructTemplate, "Gemma", notice));
     let gemma = instruct(&config, "Gemma");
     assert_eq!((gemma.reasoning_prefix.as_str(), gemma.reasoning_suffix.as_str()), ("<think>\n", "\n</think>"));
@@ -161,8 +146,7 @@ fn a_master_file_imports_its_sections_and_names_what_it_skips() {
     let file = json!({
         "sysprompt": {"name": "Actor", "content": "Hi."},
         "preset": {"temp": 1, "top_k": 0, "top_p": 1, "rep_pen": 1},
-        "reasoning": {"name": "DeepSeek", "prefix": "<think>", "suffix": "</think>", "separator": "\n"},
-        "srw": {"value": "", "show": false}
+        "reasoning": {"name": "DeepSeek", "prefix": "<think>", "suffix": "</think>", "separator": "\n"}
     });
     let notice = "Imported system prompt \"Actor (2)\" and text-completions sampler preset \"Bundle\"; \
                   skipped the reasoning template.";

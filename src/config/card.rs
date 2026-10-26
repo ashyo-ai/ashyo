@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::item::free_name;
 use super::node::DISPLAY_NAME;
-use super::world_info::{Dropped, book_entries, card_source, notice};
+use super::world_info::{book_entries, card_source};
 use super::{Config, Error, ImportedItem, Kind, LORE_BOOKS, Result};
 use crate::text::{example_blocks, trim_whitespace};
 
@@ -88,17 +88,13 @@ fn greetings(content: &Map<String, Value>) -> Vec<Value> {
         .collect()
 }
 
-fn lore_book(
-    content: &Map<String, Value>,
-    character: &str,
-    dropped: &mut Dropped,
-) -> Option<(String, Map<String, Value>)> {
+fn lore_book(content: &Map<String, Value>, character: &str) -> Option<(String, Map<String, Value>)> {
     let book = content.get("character_book")?.as_object()?;
     let entries = book.get("entries").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     let sources = (entries.iter().enumerate())
         .filter_map(|(index, entry)| Some(card_source(entry.as_object()?, index)))
         .collect();
-    let entries = book_entries(sources, dropped);
+    let entries = book_entries(sources);
     if entries.is_empty() {
         return None;
     }
@@ -115,7 +111,7 @@ struct Card {
     book: Option<(String, Map<String, Value>)>,
 }
 
-fn read_card(body: &[u8], dropped: &mut Dropped) -> Result<Card> {
+fn read_card(body: &[u8]) -> Result<Card> {
     let text = resolve_payload(body)?;
     let Ok(Value::Object(card)) = serde_json::from_str(&text) else {
         return Err(Error::CardNotObject);
@@ -135,14 +131,13 @@ fn read_card(body: &[u8], dropped: &mut Dropped) -> Result<Card> {
     let examples = example_blocks(&field(content, "mes_example")).into_iter().map(Value::from).collect();
     values.insert("example_messages".to_owned(), Value::Array(examples));
     values.insert("greetings".to_owned(), Value::Array(greetings(content)));
-    let book = lore_book(content, &name, dropped);
+    let book = lore_book(content, &name);
     Ok(Card { name, values, book })
 }
 
 impl Config {
     pub fn import_character_card(&mut self, body: &[u8]) -> Result<ImportedItem> {
-        let mut dropped = Dropped::default();
-        let Card { name, mut values, book } = read_card(body, &mut dropped)?;
+        let Card { name, mut values, book } = read_card(body)?;
         values.insert(DISPLAY_NAME.to_owned(), Value::String(name.clone()));
         let books = match book {
             Some((book, book_values)) => {
@@ -154,8 +149,6 @@ impl Config {
         values.insert(LORE_BOOKS.to_owned(), Value::Array(books));
         let free = free_name(&self.characters, &name);
         let name = self.create_item(Kind::Character, None, &free, &values)?;
-        let sentences = dropped.sentences();
-        let notice = (!sentences.is_empty()).then(|| notice(Kind::Character, &name, sentences));
-        Ok(ImportedItem { kind: Kind::Character, name, notice })
+        Ok(ImportedItem { kind: Kind::Character, name, notice: None })
     }
 }
