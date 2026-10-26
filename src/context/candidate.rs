@@ -4,15 +4,13 @@ use strum::IntoStaticStr;
 use uuid::Uuid;
 
 use super::lore::{
-    Activated, LoreReport, LoreRolls, Outlets, Scene, activate_lore, collect_depth_lore_candidates,
-    collect_lore_candidates, kind,
+    Activated, LoreReport, LoreRolls, Scene, activate_lore, collect_depth_lore_candidates, collect_lore_candidates,
+    kind,
 };
 use super::{Budget, RequestType};
 use crate::chat::{self, Chat, Message, Result, Turn};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LoreInsertionStrategy, LorePosition};
-use crate::prompt::{
-    Candidate, CandidateKind, Inputs, Macros, OutletFeed, Role, apply_context_formatting, fill_outlets, trim_whitespace,
-};
+use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role, apply_context_formatting, trim_whitespace};
 use crate::text::example_blocks;
 
 const SYSTEM_PROMPT_PRIORITY: i32 = 1000;
@@ -211,34 +209,16 @@ fn text_setting(chat: &Chat, config: &Config, kind: Kind, key: &str) -> Result<S
     Ok(value.as_str().unwrap_or_default().to_owned())
 }
 
-fn without_outlets(raw: &str) -> String {
-    fill_outlets(raw, |_| String::new())
-}
-
-struct Filling<'a> {
-    template: &'a ContextTemplate,
-    macros: &'a Macros,
-    outlets: Outlets,
-}
-
-impl Filling<'_> {
-    fn fill(&mut self, raw: &str) -> (String, Vec<OutletFeed>) {
-        let (filled, feeds) = self.outlets.fill(raw);
-        (apply_context_formatting(self.template, &filled, false), feeds)
-    }
-}
-
 fn push_system_candidate(
     candidates: &mut Vec<Candidate>,
     (kind, collector): (CandidateKind, Collector),
     priority: i32,
     source_id: &str,
-    (content, outlets): (String, Vec<OutletFeed>),
+    content: String,
 ) {
     if !content.is_empty() {
         candidates.push(Candidate {
             source_id: Some(source_id.to_owned()),
-            outlets,
             ..Candidate::new(kind, Role::System, content, priority, collector)
         });
     }
@@ -294,29 +274,19 @@ fn example_messages(block: &str, persona: &str, character: &str) -> Vec<(Role, S
 
 fn collect_example_message_candidates(
     candidates: &mut Vec<Candidate>,
-    filling: &mut Filling,
+    (template, macros): (&ContextTemplate, &Macros),
     blocks: &Value,
     persona: &str,
     character: &str,
 ) {
     let blocks = blocks.as_array().into_iter().flatten().filter_map(Value::as_str);
     for (index, block) in blocks.enumerate() {
-        let raw = filling.macros.expand_deferring_outlets(block);
-        let expanded = apply_context_formatting(filling.template, &raw, false);
+        let expanded = apply_context_formatting(template, &macros.expand(block), false);
         for (role, content, participant) in example_messages(&expanded, persona, character) {
-            let (filled, outlets) = filling.fill(&content);
-            let content = match participant {
-                Some(_) => trim_whitespace(&filled).to_owned(),
-                None => filled,
-            };
-            if trim_whitespace(&content).is_empty() {
-                continue;
-            }
             candidates.push(Candidate {
                 source_id: Some(character.to_owned()),
                 participant,
                 parent_id: Some(format!("example-block-{index}")),
-                outlets,
                 ..Candidate::new(
                     CandidateKind::CharacterExampleMessages,
                     role,
@@ -380,11 +350,14 @@ const SCANNED_FIELDS: [(ScanSource, Kind, &str); 4] = [
     (ScanSource::Scenario, Kind::Character, "scenario"),
 ];
 
-fn scanned_fields((chat, config): (&Chat, &Config), macros: &Macros) -> Result<Vec<(ScanSource, String)>> {
+fn scanned_fields(
+    (chat, config): (&Chat, &Config),
+    (template, macros): (&ContextTemplate, &Macros),
+) -> Result<Vec<(ScanSource, String)>> {
     (SCANNED_FIELDS.iter())
         .map(|&(source, kind, key)| {
             let text = text_setting(chat, config, kind, key)?;
-            Ok((source, macros.expand_deferring_outlets(&text)))
+            Ok((source, apply_context_formatting(template, &macros.expand(&text), false)))
         })
         .collect()
 }
@@ -393,11 +366,12 @@ fn collect_context_row_candidates(
     candidates: &mut Vec<Candidate>,
     (chat, config): (&Chat, &Config),
     inputs: &Inputs,
-    (filling, activated): (&mut Filling, &Activated),
+    (formats, activated): ((&ContextTemplate, &Macros), &Activated),
     fields: &[(ScanSource, String)],
 ) -> Result<bool> {
-    let field =
-        |source: ScanSource| fields.iter().find(|(scanned, _)| *scanned == source).map_or("", |(_, raw)| raw.as_str());
+    let field = |source: ScanSource| {
+        fields.iter().find(|(scanned, _)| *scanned == source).map_or("", |(_, text)| text.as_str())
+    };
     let names = (inputs.persona.as_str(), inputs.character.as_str());
     let mut seen = Vec::new();
     for row in inputs.rows.iter().filter(|row| row.is_on()) {
@@ -405,13 +379,12 @@ fn collect_context_row_candidates(
             continue;
         }
         seen.push(row.section);
-        let mut collect = |candidates: &mut Vec<Candidate>, sorts, source| {
+        let collect = |candidates: &mut Vec<Candidate>, sorts, source| {
             let source_id = match source {
                 ScanSource::PersonaDescription => &inputs.persona,
                 _ => &inputs.character,
             };
-            let content = filling.fill(field(source));
-            push_system_candidate(candidates, sorts, CONTEXT_ROW_PRIORITY, source_id, content);
+            push_system_candidate(candidates, sorts, CONTEXT_ROW_PRIORITY, source_id, field(source).to_owned());
         };
         match row.section {
             ContextSection::Persona => {
@@ -424,7 +397,7 @@ fn collect_context_row_candidates(
                 collect(candidates, personality, ScanSource::CharacterPersonality);
                 let blocks = chat.state.setting(config, Kind::Character, "example_messages")?.value;
                 collect_example_lore_candidates(candidates, activated, LorePosition::BeforeExamples, names);
-                collect_example_message_candidates(candidates, filling, &blocks, names.0, names.1);
+                collect_example_message_candidates(candidates, formats, &blocks, names.0, names.1);
                 collect_example_lore_candidates(candidates, activated, LorePosition::AfterExamples, names);
             }
             ContextSection::Scenario => {
@@ -438,22 +411,6 @@ fn collect_context_row_candidates(
     }
     collect_depth_lore_candidates(candidates, activated);
     Ok(seen.contains(&ContextSection::Character))
-}
-
-fn fill_row_prefixes(inputs: &mut Inputs, candidates: &[Candidate], filling: &mut Filling) {
-    let heads = inputs.row_heads(candidates);
-    for (at, row) in inputs.rows.iter_mut().enumerate() {
-        let raw = filling.macros.expand_deferring_outlets(&row.prefix);
-        if !heads.iter().any(|&(head, _)| head == at) {
-            row.prefix = without_outlets(&raw);
-            continue;
-        }
-        let (filled, feeds) = filling.outlets.fill(&raw);
-        row.prefix = filled;
-        if !feeds.is_empty() {
-            inputs.prefix_outlets.push((at, feeds));
-        }
-    }
 }
 
 pub struct Transcript<'a> {
@@ -503,30 +460,21 @@ impl<'a> Transcript<'a> {
     }
 }
 
-fn push_system_prompt(
-    candidates: &mut Vec<Candidate>,
-    chat: &Chat,
-    config: &Config,
-    filling: &mut Filling,
-) -> Result<()> {
-    let own = text_setting(chat, config, Kind::SystemPrompt, "content")?;
-    let (raw, collector) = match chat.state.preferred_card_system_prompt(config)? {
-        Some(card) => (filling.macros.expand_with_original(&card, &own), Collector::CharacterCard),
-        None => (filling.macros.expand_deferring_outlets(&own), Collector::SystemPrompt),
-    };
-    let sorts = (CandidateKind::SystemPrompt, collector);
-    push_system_candidate(candidates, sorts, SYSTEM_PROMPT_PRIORITY, &chat.id, filling.fill(&raw));
-    Ok(())
-}
-
 pub(crate) fn collect_system_prompt_candidate(
     candidates: &mut Vec<Candidate>,
     chat: &Chat,
     config: &Config,
     macros: &Macros,
 ) -> Result<()> {
-    let template = chat.state.context_template(config)?;
-    push_system_prompt(candidates, chat, config, &mut Filling { template, macros, outlets: Outlets::default() })
+    let own = text_setting(chat, config, Kind::SystemPrompt, "content")?;
+    let (raw, collector) = match chat.state.preferred_card_system_prompt(config)? {
+        Some(card) => (macros.expand_with_original(&card, &own), Collector::CharacterCard),
+        None => (macros.expand(&own), Collector::SystemPrompt),
+    };
+    let content = apply_context_formatting(chat.state.context_template(config)?, &raw, false);
+    let sorts = (CandidateKind::SystemPrompt, collector);
+    push_system_candidate(candidates, sorts, SYSTEM_PROMPT_PRIORITY, &chat.id, content);
+    Ok(())
 }
 
 pub(crate) struct Collected {
@@ -542,10 +490,7 @@ pub(crate) fn collect_fixed_candidates(
     rolls: LoreRolls,
 ) -> Result<Collected> {
     let template = chat.state.context_template(config)?;
-    let fields = scanned_fields((chat, config), macros)?;
-    let scanned: Vec<(ScanSource, String)> = (fields.iter())
-        .map(|(source, raw)| (*source, apply_context_formatting(template, &without_outlets(raw), false)))
-        .collect();
+    let fields = scanned_fields((chat, config), (template, macros))?;
     let scene = Scene {
         transcript,
         template,
@@ -554,18 +499,16 @@ pub(crate) fn collect_fixed_candidates(
         budget,
         character: &chat.state.character(config)?.name,
         generation: request_type.generation_type(),
-        sources: &scanned,
+        sources: &fields,
     };
     let activated = activate_lore(&lore_sources(chat, config)?, &scene, rolls);
-    let mut filling = Filling { template, macros, outlets: Outlets::new(&activated) };
     let mut candidates = Vec::new();
-    push_system_prompt(&mut candidates, chat, config, &mut filling)?;
-    let collecting = (&mut filling, &activated);
+    collect_system_prompt_candidate(&mut candidates, chat, config, macros)?;
+    let collecting = ((template, macros), &activated);
     let examples = collect_context_row_candidates(&mut candidates, (chat, config), inputs, collecting, &fields)?;
     let unplaced = if examples { Vec::new() } else { activated.unplaced_examples() };
-    fill_row_prefixes(inputs, &candidates, &mut filling);
+    inputs.expand_row_prefixes(macros);
     let mut lore = activated.report;
     lore.skipped.extend(unplaced);
-    lore.skipped.extend(filling.outlets.unused());
     Ok(Collected { candidates, lore })
 }

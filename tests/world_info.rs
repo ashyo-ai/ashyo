@@ -24,7 +24,7 @@ fn a_world_info_file_imports_as_a_lore_book_named_after_its_file() {
         "content": "Fog rolls in.\r\nAlways.", "constant": true, "selective": true, "selectiveLogic": 2,
         "addMemo": true, "order": 40, "position": 4, "depth": 6, "role": 1, "disable": true, "ignoreBudget": true,
         "excludeRecursion": true, "preventRecursion": true, "delayUntilRecursion": 2, "probability": 35,
-        "useProbability": true, "outletName": "sea", "group": "Places", "groupOverride": true, "groupWeight": 250,
+        "useProbability": true, "group": "Places", "groupOverride": true, "groupWeight": 250,
         "scanDepth": 3, "caseSensitive": true, "matchWholeWords": false, "useGroupScoring": true,
         "automationId": "fog", "sticky": 2, "cooldown": 1, "delay": 5, "matchPersonaDescription": true,
         "matchCharacterDescription": true, "matchCharacterPersonality": true, "matchScenario": true,
@@ -43,7 +43,7 @@ fn a_world_info_file_imports_as_a_lore_book_named_after_its_file() {
         "probability": 35, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": 2,
         "group": "Places", "group_override": true, "group_weight": 250, "use_group_scoring": true, "sticky": 2,
         "cooldown": 1, "delay": 5, "ignore_budget": true, "position": "at_depth", "depth": 6, "role": "user",
-        "outlet_name": "sea", "scan_depth": 3, "case_sensitive": true, "match_whole_words": false,
+        "scan_depth": 3, "case_sensitive": true, "match_whole_words": false,
         "match_character_description": true, "match_character_personality": true, "match_scenario": true,
         "match_persona_description": true, "character_filter": {"names": ["Mara"], "exclude": true},
         "triggers": ["send", "swipe"], "content": "Fog rolls in.\nAlways."
@@ -60,7 +60,8 @@ fn a_world_info_file_imports_as_a_lore_book_named_after_its_file() {
 }
 
 #[test]
-fn numbered_positions_and_logics_map_to_their_names_with_the_author_s_note_at_depth_4_as_system() {
+fn numbered_positions_and_logics_map_to_their_names_with_the_author_s_note_at_depth_4_as_system_and_an_unknown_number_before_character()
+ {
     let entries: Map<String, Value> = (0..8)
         .map(|n| (n.to_string(), json!({"uid": n, "position": n, "depth": 9, "role": 2, "selectiveLogic": n % 4})))
         .collect();
@@ -78,7 +79,7 @@ fn numbered_positions_and_logics_map_to_their_names_with_the_author_s_note_at_de
             (LorePosition::AtDepth, 9, assistant, SelectiveLogic::AndAny),
             (LorePosition::BeforeExamples, 9, assistant, SelectiveLogic::NotAll),
             (LorePosition::AfterExamples, 9, assistant, SelectiveLogic::NotAny),
-            (LorePosition::Outlet, 9, assistant, SelectiveLogic::AndAll),
+            (LorePosition::BeforeChar, 9, assistant, SelectiveLogic::AndAll),
         ]
     );
 }
@@ -108,7 +109,7 @@ fn entries_keep_their_display_order_then_uid_and_their_uid_while_it_is_free() {
 fn a_world_info_entry_reads_a_wrong_value_as_its_new_entry_value() {
     let file = json!({"entries": {"0": {
         "constant": "yes", "selectiveLogic": "x", "depth": -3, "role": 7, "scanDepth": 4000, "caseSensitive": "yes",
-        "characterFilter": [], "triggers": "normal", "outletName": 3
+        "characterFilter": [], "triggers": "normal"
     }}});
     let entries = read(&file);
     let read = LoreEntry { depth: 0, scan_depth: Some(1000), ..LoreEntry::default() };

@@ -78,12 +78,7 @@ impl ItemizedPrompt {
 
     fn numbered(snapshot: &Snapshot, numbers: Numbers) -> ItemizedPrompt {
         let estimate = build_prompt_estimate(snapshot);
-        let (mut selected, total) = share_prompt_total(snapshot, &estimate);
-        for (head, feed) in snapshot.inputs.head_outlets(&selected) {
-            if !selected[head].outlets.contains(feed) {
-                selected[head].outlets.push(feed.clone());
-            }
-        }
+        let (selected, total) = share_prompt_total(snapshot, &estimate);
         let overview = build_prompt_overview(&selected, total);
         let items = (selected.into_iter())
             .map(|candidate| Item { presentation: candidate.presentation(numbers), candidate })

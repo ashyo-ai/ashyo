@@ -6,12 +6,12 @@ use uuid::Uuid;
 
 use crate::chat::{Chat, Error, Message, Records, Result, Turn};
 use crate::config::{Config, PromptPostProcessing};
-use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, OutletFeed, Role};
+use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
 
 use super::{
-    Budget, Collector, Estimator, EvictionRun, EvictionStrategy, LoreRolls, Overhead, Replan, RequestType,
-    SkippedEntry, Snapshot, Transcript, build_prompt_estimate, estimate_overhead, estimate_token_weight,
-    freeze_context_budget, measure_token_weight, read_timed_effects,
+    Budget, Collector, Estimator, EvictionRun, EvictionStrategy, LoreRolls, Overhead, Replan, RequestType, Snapshot,
+    Transcript, build_prompt_estimate, estimate_overhead, estimate_token_weight, freeze_context_budget,
+    measure_token_weight, read_timed_effects,
 };
 
 pub const MAX_PREFLIGHT_PASSES: usize = 8;
@@ -63,23 +63,6 @@ fn collect_droppable_context_items(snapshot: &Snapshot) -> Vec<usize> {
 fn drop_order(item: &Candidate) -> (bool, i32, Reverse<usize>) {
     let merged = item.lore.as_ref().map_or(0, |lore| lore.merge_position);
     (item.kind.outlives_history(), item.priority, Reverse(merged))
-}
-
-fn record_lost_outlets(snapshot: &mut Snapshot) {
-    let selected = snapshot.plan.selected_items();
-    let inputs = &snapshot.inputs;
-    let mut kept: Vec<&OutletFeed> = selected.iter().flat_map(|item| &item.outlets).collect();
-    kept.extend(inputs.head_outlets(&selected).into_iter().map(|(_, feed)| feed));
-    let fed = (snapshot.plan.candidates.iter().flat_map(|item| &item.outlets))
-        .chain(inputs.prefix_outlets.iter().flat_map(|(_, feeds)| feeds));
-    let mut lost: Vec<&OutletFeed> = Vec::new();
-    for feed in fed {
-        if !kept.contains(&feed) && !lost.contains(&feed) {
-            lost.push(feed);
-        }
-    }
-    let lost: Vec<SkippedEntry> = lost.into_iter().map(SkippedEntry::lost).collect();
-    snapshot.lore.skipped.extend(lost);
 }
 
 fn extend_context_eviction(candidates: &[Candidate], droppable: &[usize], drop_count: usize, over: i64) -> usize {
@@ -411,7 +394,6 @@ impl Estimator<'_> {
         let (drop_count, passes) = self.verify_context_plan(snapshot, &droppable, seeded, effective);
         snapshot.preflight_passes = passes;
         self.record_context_evictions(snapshot, transcript, &window, &droppable[..drop_count]);
-        record_lost_outlets(snapshot);
         if log_enabled!(Level::Debug) {
             let evicted: usize = snapshot.plan.rejected.iter().map(|run| run.count).sum();
             debug!(

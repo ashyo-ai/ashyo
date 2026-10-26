@@ -6,7 +6,7 @@ use ashyo::context::{
     Budget, GroupWin, LoreBudget, LoreRolls, Numbers, RequestType, Roll, SkipReason, Snapshot, TimedEffect,
     TimedEffects, Transcript, Trigger, estimate_token_weight, measure_token_weight,
 };
-use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, OutletFeed, Placement, Role};
+use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
 use serde_json::{Value, json};
 
@@ -1059,71 +1059,5 @@ fn entries_beside_the_examples_split_into_blocks_around_the_character_s_own_in_s
             unplaced("Lore after examples · Last"),
         ],
         "but still fired, so they are listed"
-    );
-}
-
-fn outlet(comment: &str, name: &str, order: i64, content: &str) -> Value {
-    json!({"comment": comment, "constant": true, "position": "outlet", "outlet_name": name, "insertion_order": order, "content": content})
-}
-
-fn fed(item: &Candidate) -> (String, Vec<String>) {
-    (item.content.clone(), item.outlets.iter().map(OutletFeed::header).collect())
-}
-
-#[test]
-fn an_outlet_fills_each_prompt_text_naming_it_and_lists_the_entries_that_fed_it() {
-    let entries = json!([
-        outlet("Trophy", "\u{a0}Trophies ", 100, "A silver cup."),
-        outlet("Medal", "Trophies", 200, "A bronze medal."),
-        outlet("Badge", "Prefix", 100, "A badge."),
-        outlet("Lost", "Nowhere", 100, "Lost."),
-        outlet("Nameless", "", 100, "Unnamed."),
-        {"comment": "Echo", "keys": ["bronze"], "match_persona_description": true, "exclude_recursion": true, "content": "Echoed."},
-        {"comment": "Inner", "constant": true, "content": "Inside {{outlet::Trophies}} lore."}
-    ]);
-    let mut config = book_config(&entries);
-    let rows = json!([
-        {"section": "system_prompt"},
-        {"section": "lore_early"},
-        {"section": "persona", "prefix": "[{{outlet::Prefix}}] "},
-        {"section": "character"},
-        {"section": "scenario", "prefix": "{{outlet::Nowhere}}"}
-    ]);
-    stage_context(&mut config, json!({"rows": rows, "normalize_whitespace": true}));
-    config.update_item(Kind::Persona, "User", &map(json!({"description": "Ada keeps {{outlet::Trophies}}"}))).unwrap();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some("Rules. {{outlet::Trophies}}{{outlet::Empty}}"));
-    let examples =
-        json!(["{{char}}: See {{outlet::Trophies}}\n\n{{outlet::Empty}}\n\nNow.\n{{user}}: {{outlet::Empty}}"]);
-    chat.set_setting(&config, Kind::Character, "example_messages", &examples).unwrap();
-    add_user_turn(&mut chat, "Hello.");
-    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
-    let item = |kind| snapshot.plan.candidates.iter().find(|item| item.kind == kind).unwrap();
-    let trophies = "A bronze medal.\nA silver cup.";
-    let feeds = |labels: &[&str]| labels.iter().map(|label| (*label).to_owned()).collect::<Vec<_>>();
-    let (medal, trophy) = ("Outlet “Trophies” · Medal", "Outlet “Trophies” · Trophy");
-    assert_eq!(
-        fed(item(CandidateKind::SystemPrompt)),
-        (format!("Rules. {trophies}"), feeds(&[medal, trophy])),
-        "highest insertion order first, the names trimmed"
-    );
-    assert_eq!(fed(item(CandidateKind::Persona)), (format!("Ada keeps {trophies}"), feeds(&[medal, trophy])));
-    assert_eq!(snapshot.inputs.rows[2].prefix, "[A badge.] ");
-    let prefixed: Vec<(usize, Vec<String>)> = (snapshot.inputs.prefix_outlets.iter())
-        .map(|(row, fed)| (*row, fed.iter().map(OutletFeed::header).collect()))
-        .collect();
-    assert_eq!(prefixed, [(2, feeds(&["Outlet “Prefix” · Badge"]))], "kept with the row, for the item heading it");
-    assert_eq!(snapshot.inputs.rows[4].prefix, "", "a row with no item renders no prefix");
-    let examples: Vec<(String, Vec<String>)> =
-        snapshot.plan.candidates.iter().filter(|item| item.kind.is_example()).map(fed).collect();
-    let example = (format!("See {trophies}\n\nNow."), feeds(&[medal, trophy]));
-    assert_eq!(examples, [example], "an outlet nothing fed is empty, and the text formats once it is filled");
-    let lore: Vec<String> = lore(&snapshot).into_iter().map(|(content, _)| content).collect();
-    assert_eq!(lore, ["Inside  lore."], "lore content and scanned fields see an outlet as nothing");
-    let skipped: Vec<(String, SkipReason)> =
-        snapshot.lore.skipped.iter().map(|skipped| (skipped.header(), skipped.reason.clone())).collect();
-    let unused = SkipReason::OutletUnused { name: "Nowhere".to_owned() };
-    assert_eq!(
-        skipped,
-        [("Lore outlet · Lost".to_owned(), unused), ("Lore outlet · Nameless".to_owned(), SkipReason::NoOutletName)]
     );
 }

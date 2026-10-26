@@ -6,8 +6,8 @@ mod text;
 
 pub use crate::chat::Role;
 pub(crate) use crate::text::trim_whitespace;
+pub(crate) use format::holds_original;
 pub use format::{Macros, apply_context_formatting};
-pub(crate) use format::{fill_outlets, holds_original};
 pub use inputs::Inputs;
 pub use messages::ChatMessage;
 pub use placement::Placement;
@@ -43,8 +43,6 @@ pub enum CandidateKind {
     LoreAfterExamples,
     #[strum(serialize = "Lore at depth", props(overview = "Lore at depth"))]
     LoreAtDepth,
-    #[strum(serialize = "Lore outlet", props(overview = "Lore outlet"))]
-    LoreOutlet,
     #[strum(serialize = "Turn", props(overview = "Chat Message"))]
     ChatMessage,
 }
@@ -71,7 +69,6 @@ impl CandidateKind {
                 | CandidateKind::LoreBeforeExamples
                 | CandidateKind::LoreAfterExamples
                 | CandidateKind::LoreAtDepth
-                | CandidateKind::LoreOutlet
         )
     }
 
@@ -97,23 +94,6 @@ pub struct Lore {
     pub merge_position: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct OutletFeed {
-    pub name: String,
-    pub book: String,
-    pub entry: usize,
-    pub label: String,
-}
-
-impl OutletFeed {
-    pub fn header(&self) -> String {
-        match self.label.as_str() {
-            "" => format!("Outlet “{}”", self.name),
-            label => format!("Outlet “{}” · {label}", self.name),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Candidate {
     pub kind: CandidateKind,
@@ -130,8 +110,6 @@ pub struct Candidate {
     pub source_message: Option<chat::Message>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lore: Option<Lore>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub outlets: Vec<OutletFeed>,
     pub estimate: Estimate,
     pub provenance: Provenance,
 }
@@ -149,7 +127,6 @@ impl Candidate {
             priority,
             source_message: None,
             lore: None,
-            outlets: Vec::new(),
             estimate: Estimate::default(),
             provenance: Provenance::new(collector),
         }

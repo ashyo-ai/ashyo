@@ -105,7 +105,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert!(consecutive(&["Effective budget: 4000", "Lore budget: 340 of 1920", "Remaining: 3200"]), "{screen:#?}");
     let skipped = [
         "  Lore (early) · Dragons: 120 tokens",
-        "Skipped lore entries (10)",
+        "Skipped lore entries (8)",
         "  Lore (late) · Wyverns: Over the lore budget (1920 tokens)",
         "  Lore (late) · Bells: Delayed until recursion",
         "  Lore (late) · Ships: Delayed until recursion level 2",
@@ -113,8 +113,6 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         "  Lore (late) · Mist: Lost group “Weather” to “Rain”",
         "  Lore (late) · Ember: On cooldown, 3 more messages",
         "  Lore (late) · Gale: Delayed until the chat holds 10 messages",
-        "  Lore outlet · Lost: Outlet “Nowhere” is not used in the prompt",
-        "  Lore outlet · Nameless: No outlet name",
         "  Lore after examples · Duel: The example messages are not in the prompt",
     ];
     assert!(consecutive(&skipped), "directly after the evicted lore rows, with no token total: {screen:#?}");
@@ -137,8 +135,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     let open = draw(&mut app, 160, 50);
     let source = row_of(&open, "Context Template · Eviction: Never · Always included");
-    assert_eq!(row_of(&open, "  Outlet “Trophies” · Medal"), source + 1, "the entries that fed it, under its source");
-    assert_eq!(row_of(&open, "  Be kind."), source + 2);
+    assert_eq!(row_of(&open, "  Be kind."), source + 1);
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
     assert_shows(&mut app, "Lore book “World” · Eviction: On overflow · Matched “rain”, rolled 23 of 30%");
     let narrow = draw(&mut app, 80, 50);

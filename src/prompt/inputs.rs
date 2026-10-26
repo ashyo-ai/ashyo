@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{Macros, OutletFeed};
+use super::Macros;
 use crate::chat::{Chat, Error, Result};
 use crate::config::{
     Config, ConnectionPreset, ContextRow, InstructTemplate, Kind, PromptPostProcessing, Protocol, ProviderKey,
@@ -27,8 +27,6 @@ pub struct Inputs {
     pub prompt_post_processing: PromptPostProcessing,
     pub persona: String,
     pub character: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub prefix_outlets: Vec<(usize, Vec<OutletFeed>)>,
 }
 
 fn samplers(chat: &Chat, config: &Config, provider: ProviderKey, protocol: Protocol) -> Result<Map<String, Value>> {
@@ -92,7 +90,6 @@ impl Inputs {
             prompt_post_processing: if text { PromptPostProcessing::None } else { context.prompt_post_processing },
             persona: chat.state.speaker(config, Kind::Persona),
             character: chat.state.speaker(config, Kind::Character),
-            prefix_outlets: Vec::new(),
         })
     }
 

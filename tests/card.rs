@@ -175,7 +175,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
         {"keys": ["pass", "ridge"], "content": "Snow closes the pass.\r\nAlways.", "extensions": {"ignore_budget": true, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": true, "probability": 30, "useProbability": true, "group": "Passes, Snow", "group_override": true, "group_weight": 300, "use_group_scoring": false, "sticky": 2, "cooldown": 3, "delay": 4,
                         "selectiveLogic": 3, "position": 4, "display_index": 1, "depth": 7, "role": 2, "scan_depth": 5,
                         "case_sensitive": false, "match_whole_words": true,
-                        "triggers": ["normal", "regenerate"], "outlet_name": "weather",
+                        "triggers": ["normal", "regenerate"],
                         "match_character_description": true, "match_character_personality": true,
                         "match_scenario": true, "match_persona_description": true},
          "enabled": false, "insertion_order": 10, "case_sensitive": true, "priority": 3, "id": 7,
@@ -194,7 +194,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
         "probability": 30, "exclude_recursion": true, "prevent_recursion": true, "delay_until_recursion": 1,
         "group": "Passes, Snow", "group_override": true, "group_weight": 300, "use_group_scoring": false, "sticky": 2,
         "cooldown": 3, "delay": 4, "ignore_budget": true, "position": "at_depth", "depth": 7, "role": "assistant",
-        "outlet_name": "weather", "scan_depth": 5, "case_sensitive": false, "match_whole_words": true,
+        "scan_depth": 5, "case_sensitive": false, "match_whole_words": true,
         "match_character_description": true, "match_character_personality": true, "match_scenario": true,
         "match_persona_description": true, "triggers": ["send", "swipe"],
         "content": "Snow closes the pass.\nAlways."
@@ -219,7 +219,7 @@ fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
     let body = json!({"name": "Zed", "character_book": {"scan_depth": "3", "entries": [
         {"keys": ["a", 5, null, "b"], "content": 7, "comment": [], "enabled": "yes", "insertion_order": "15",
          "position": "middle", "selective": "true", "secondary_keys": "c",
-         "extensions": {"ignore_budget": "yes", "delay_until_recursion": -2, "probability": "-20", "group": 5,
+         "extensions": {"position": 7, "ignore_budget": "yes", "delay_until_recursion": -2, "probability": "-20", "group": 5,
                         "group_override": "yes", "group_weight": "0", "use_group_scoring": "yes",
                         "sticky": "2", "cooldown": -3, "delay": 2.6}},
         {},

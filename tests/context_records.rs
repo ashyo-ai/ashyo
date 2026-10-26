@@ -5,10 +5,10 @@ use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
     Budget, Estimate, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget, LoreRolls, Method, ProviderCounts,
-    RequestType, SkipReason, Snapshot, build_prompt_estimate, estimate_token_weight, freeze_context_budget,
-    hash_context_content, measure_token_weight, read_message_itemization,
+    RequestType, Snapshot, build_prompt_estimate, estimate_token_weight, freeze_context_budget, hash_context_content,
+    measure_token_weight, read_message_itemization,
 };
-use ashyo::prompt::{CandidateKind, Inputs, OutletFeed, Placement, Role};
+use ashyo::prompt::{CandidateKind, Inputs, Placement, Role};
 use ashyo::provider::koboldcpp;
 use ashyo::runtime::Runtime;
 use rusqlite::params;
@@ -816,67 +816,6 @@ fn the_lore_budget_and_the_entries_it_skipped_reach_the_itemization_through_the_
     let prompt = itemized(&store, &chat, message);
     assert_eq!(prompt.snapshot.lore, snapshot.lore);
     assert_eq!(prompt.budget.unwrap().lore, Some(LoreBudget { used, budget: cap }));
-}
-
-#[test]
-fn an_outlet_s_feeds_reach_the_itemization_through_the_record() {
-    let mut config = config();
-    let entries = json!([{"comment": "Cup", "constant": true, "position": "outlet", "outlet_name": "Trophies", "content": "A cup."}]);
-    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
-    let (runtime, store, mut chat) =
-        registered("record-outlet-feeds", chat(&mut config, koboldcpp::KEY, Some("Rules. {{outlet::Trophies}}")));
-    add_user_turn(&mut chat, "Hello there.");
-    let (message, _) = generate_priced(&runtime, &config, &mut chat, "A reply.", &NoCounts, None);
-    let prompt = itemized(&store, &chat, message);
-    let system = prompt.items.iter().find(|item| item.candidate.kind == CandidateKind::SystemPrompt).unwrap();
-    let feeds: Vec<String> = system.candidate.outlets.iter().map(OutletFeed::header).collect();
-    assert_eq!(
-        (system.candidate.content.as_str(), feeds),
-        ("Rules. A cup.", vec!["Outlet “Trophies” · Cup".to_owned()])
-    );
-}
-
-#[test]
-fn a_lore_row_prefix_s_outlet_entries_follow_the_prefix_through_eviction_and_are_listed_unused_once_the_row_is_gone() {
-    let mut config = config();
-    let rows = json!([{"section": "system_prompt"}, {"section": "lore_early", "prefix": "{{outlet::Trophies}} "}]);
-    stage_context(&mut config, json!({"rows": rows}));
-    let long = "The mill by the river burned twice, once in the long war and once in the dry summer after it.";
-    let entries = json!([
-        {"comment": "Mill", "constant": true, "ignore_budget": true, "content": long},
-        {"comment": "Road", "constant": true, "insertion_order": 200, "ignore_budget": true, "content": "The road is old."},
-        {"comment": "Cup", "constant": true, "position": "outlet", "outlet_name": "Trophies", "ignore_budget": true, "content": "A cup."}
-    ]);
-    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
-    let (runtime, store, mut chat) =
-        registered("record-prefix-outlet", chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller.")));
-    add_user_turn(&mut chat, "Tell me about the mill.");
-    let total = estimate_total(&freeze_priced(&chat, &config, &NoCounts, None));
-    let budget = Budget::new(total + 1024 - 5, 1024, 0);
-    let (message, snapshot) = generate_priced(&runtime, &config, &mut chat, "A reply.", &NoCounts, Some(budget));
-    let evicted: Vec<&str> = snapshot.plan.rejected[0].entries.iter().map(|entry| entry.header.as_str()).collect();
-    assert_eq!(evicted, ["Lore (early) · Mill"], "the row's first entry");
-    let prompt = itemized(&store, &chat, message);
-    let headed: Vec<(String, Vec<String>)> = (prompt.items.iter())
-        .filter(|item| item.candidate.kind == CandidateKind::LoreEarly)
-        .map(|item| (item.presentation.header.clone(), item.candidate.outlets.iter().map(OutletFeed::header).collect()))
-        .collect();
-    assert_eq!(headed, [("Lore (early) · Road".to_owned(), vec!["Outlet “Trophies” · Cup".to_owned()])]);
-    assert!(prompt.artifact.contains("A cup. The road is old."), "{}", prompt.artifact);
-    assert!(prompt.snapshot.lore.skipped.is_empty(), "the outlet still reaches the prompt");
-    let early =
-        |snapshot: &Snapshot| snapshot.plan.selected_items().iter().any(|item| item.kind == CandidateKind::LoreEarly);
-    let emptied = (1024..total + 1024)
-        .rev()
-        .map(|size| freeze_priced(&chat, &config, &NoCounts, Some(Budget::new(size, 1024, 0))))
-        .find(|snapshot| !early(snapshot))
-        .unwrap();
-    let skipped: Vec<(String, SkipReason)> =
-        emptied.lore.skipped.iter().map(|skipped| (skipped.header(), skipped.reason.clone())).collect();
-    let unused = SkipReason::OutletUnused { name: "Trophies".to_owned() };
-    assert_eq!(skipped, [("Lore outlet · Cup".to_owned(), unused)], "evicted with every item that held it");
 }
 
 #[test]

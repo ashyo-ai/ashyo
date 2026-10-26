@@ -46,28 +46,6 @@ const TRIM: &str = "{{trim}}";
 
 const ORIGINAL: &str = "original";
 
-const OUTLET_OPEN: char = '\u{FDD0}';
-
-const OUTLET_CLOSE: char = '\u{FDD1}';
-
-const OUTLET_COMMA: char = '\u{FDD2}';
-
-pub(crate) fn fill_outlets(text: &str, mut fill: impl FnMut(&str) -> String) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(open) = rest.find(OUTLET_OPEN) {
-        let after = &rest[open + OUTLET_OPEN.len_utf8()..];
-        let Some(close) = after.find(OUTLET_CLOSE) else {
-            break;
-        };
-        out.push_str(&rest[..open]);
-        out.push_str(&fill(&after[..close].replace(OUTLET_COMMA, ",")));
-        rest = &after[close + OUTLET_CLOSE.len_utf8()..];
-    }
-    out.push_str(rest);
-    out
-}
-
 struct Frame {
     text: String,
     separators: Vec<usize>,
@@ -142,18 +120,14 @@ impl Macros {
     }
 
     pub fn expand(&self, text: &str) -> String {
-        self.expand_with(text, false, None)
-    }
-
-    pub(crate) fn expand_deferring_outlets(&self, text: &str) -> String {
-        self.expand_with(text, true, None)
+        self.expand_with(text, None)
     }
 
     pub(crate) fn expand_with_original(&self, text: &str, original: &str) -> String {
-        self.expand_with(text, true, Some(original))
+        self.expand_with(text, Some(original))
     }
 
-    fn expand_with(&self, text: &str, outlets: bool, mut original: Option<&str>) -> String {
+    fn expand_with(&self, text: &str, mut original: Option<&str>) -> String {
         if !text.contains("{{") {
             return text.to_owned();
         }
@@ -167,7 +141,7 @@ impl Macros {
             } else if rest.starts_with("}}")
                 && let Some(frame) = frames.pop()
             {
-                let value = self.call(&frame, outlets, &mut original);
+                let value = self.call(&frame, &mut original);
                 frames.last_mut().map_or(&mut out, |parent| &mut parent.text).push_str(&value);
                 2
             } else if rest.starts_with("::")
@@ -189,7 +163,7 @@ impl Macros {
         trimmed(out)
     }
 
-    fn call(&self, frame: &Frame, outlets: bool, original: &mut Option<&str>) -> String {
+    fn call(&self, frame: &Frame, original: &mut Option<&str>) -> String {
         let inner = frame.text.as_str();
         let body = inner.trim_start();
         let end = body.find(|char: char| char.is_whitespace() || char == ':').unwrap_or(body.len());
@@ -225,15 +199,11 @@ impl Macros {
             ("newline", []) => Some("\n".to_owned()),
             ("newline", [count]) => count.parse().ok().map(|count: u16| "\n".repeat(count.into())),
             ("trim", [] | [_]) => Some(TRIM.to_owned()),
-            ("outlet", [name]) if outlets && !name.is_empty() => {
-                Some(format!("{OUTLET_OPEN}{}{OUTLET_CLOSE}", name.replace(',', &OUTLET_COMMA.to_string())))
-            }
-            ("outlet", [_]) => Some(String::new()),
-            (ORIGINAL, []) => Some(original.take().map(|raw| self.expand_with(raw, outlets, None)).unwrap_or_default()),
+            (ORIGINAL, []) => Some(original.take().map(|raw| self.expand_with(raw, None)).unwrap_or_default()),
             _ => None,
         };
         value.unwrap_or_else(|| {
-            let known = "user char random roll newline trim outlet original";
+            let known = "user char random roll newline trim original";
             if known.split(' ').any(|known| known == name) {
                 warn!("Left the macro {{{{{inner}}}}} as written: {name} does not take those arguments");
             }
@@ -324,15 +294,6 @@ mod tests {
         let en = macros();
         let percents: BTreeSet<i64> = (0..10_000).map(|_| en.percent()).collect();
         assert_eq!(percents, (1..=100).collect());
-    }
-
-    #[test]
-    fn an_outlet_gives_nothing_unless_deferred_and_a_deferred_one_fills_by_its_trimmed_name() {
-        let en = macros();
-        assert_eq!(en.expand("a{{outlet::Notes}}b{{outlet:: }}c"), "abc");
-        let text = "{{outlet:: Notes }}, {{random::{{outlet::Gold, Silver}}}}, {{outlet}}";
-        let deferred = en.expand_deferring_outlets(text);
-        assert_eq!(fill_outlets(&deferred, |name| format!("<{name}>")), "<Notes>, <Gold, Silver>, {{outlet}}");
     }
 
     #[test]

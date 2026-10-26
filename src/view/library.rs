@@ -176,7 +176,6 @@ pub fn lore_entry_fields(entry: &Value, characters: &[String]) -> Vec<LibraryFie
         match (field.key, field.control) {
             ("selective_logic", _) if !selective => {}
             ("depth" | "role", _) if position != "at_depth" => {}
-            ("outlet_name", _) if position != "outlet" => {}
             (_, Control::Characters) => fields.extend(character_filter_fields(field, &value, characters)),
             (key, control) => {
                 let display = match (key, &value) {

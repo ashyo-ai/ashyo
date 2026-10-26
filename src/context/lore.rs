@@ -11,8 +11,7 @@ use crate::config::{
     SelectiveLogic,
 };
 use crate::prompt::{
-    Candidate, CandidateKind, Lore, Macros, OutletFeed, Placement, Role, apply_context_formatting, fill_outlets,
-    trim_whitespace,
+    Candidate, CandidateKind, Lore, Macros, Placement, Role, apply_context_formatting, trim_whitespace,
 };
 
 use super::timed::Clock;
@@ -36,8 +35,6 @@ pub enum SkipReason {
     LostGroup { group: String, winner: String },
     OnCooldown { remaining: i64 },
     Delayed { messages: i64 },
-    OutletUnused { name: String },
-    NoOutletName,
     ExamplesNotInPrompt,
 }
 
@@ -54,16 +51,6 @@ impl SkippedEntry {
     fn of(book: &LoreBook, index: usize, reason: SkipReason) -> SkippedEntry {
         let entry = &book.entries[index];
         SkippedEntry { book: book.name.clone(), entry: index, kind: kind(entry.position), label: entry.label(), reason }
-    }
-
-    pub(super) fn lost(feed: &OutletFeed) -> SkippedEntry {
-        SkippedEntry {
-            book: feed.book.clone(),
-            entry: feed.entry,
-            kind: CandidateKind::LoreOutlet,
-            label: feed.label.clone(),
-            reason: SkipReason::OutletUnused { name: feed.name.clone() },
-        }
     }
 
     pub fn header(&self) -> String {
@@ -180,12 +167,6 @@ impl Activated<'_> {
         placed.filter(move |fired| fired.entry().position == position)
     }
 
-    fn reversed(&self, position: LorePosition) -> Vec<&Fired<'_>> {
-        let mut fired: Vec<&Fired> = self.merged.iter().filter(|fired| fired.entry().position == position).collect();
-        fired.sort_by_key(|fired| (Reverse(fired.entry().insertion_order), fired.position));
-        fired
-    }
-
     pub(super) fn unplaced_examples(&self) -> Vec<SkippedEntry> {
         let beside = [LorePosition::BeforeExamples, LorePosition::AfterExamples];
         let fired =
@@ -194,10 +175,12 @@ impl Activated<'_> {
     }
 
     pub(super) fn examples(&self, position: LorePosition) -> Vec<&Fired<'_>> {
-        match position {
-            LorePosition::BeforeExamples => self.reversed(position),
-            _ => self.placed(position).collect(),
+        if position != LorePosition::BeforeExamples {
+            return self.placed(position).collect();
         }
+        let mut fired: Vec<&Fired> = self.merged.iter().filter(|fired| fired.entry().position == position).collect();
+        fired.sort_by_key(|fired| (Reverse(fired.entry().insertion_order), fired.position));
+        fired
     }
 }
 
@@ -714,7 +697,6 @@ pub(super) fn kind(position: LorePosition) -> CandidateKind {
         LorePosition::BeforeExamples => CandidateKind::LoreBeforeExamples,
         LorePosition::AfterExamples => CandidateKind::LoreAfterExamples,
         LorePosition::AtDepth => CandidateKind::LoreAtDepth,
-        LorePosition::Outlet => CandidateKind::LoreOutlet,
     }
 }
 
@@ -952,63 +934,6 @@ pub(super) fn collect_depth_lore_candidates(candidates: &mut Vec<Candidate>, act
             placement,
             ..fired.candidate(CandidateKind::LoreAtDepth, entry.role, content, LORE_PRIORITY)
         });
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Outlets {
-    fed: BTreeMap<String, (String, Vec<OutletFeed>)>,
-    entries: Vec<SkippedEntry>,
-    used: BTreeSet<String>,
-}
-
-impl Outlets {
-    pub(super) fn new(activated: &Activated) -> Outlets {
-        let mut outlets = Outlets::default();
-        for fired in activated.reversed(LorePosition::Outlet) {
-            let entry = fired.entry();
-            let name = entry.outlet_name.trim().to_owned();
-            let reason = if name.is_empty() {
-                SkipReason::NoOutletName
-            } else {
-                SkipReason::OutletUnused { name: name.clone() }
-            };
-            outlets.entries.push(SkippedEntry::of(fired.book, fired.index, reason));
-            if name.is_empty() || fired.content.is_empty() {
-                continue;
-            }
-            let (book, index, label) = (fired.book.name.clone(), fired.index, entry.label());
-            let (content, feeds) = outlets.fed.entry(name.clone()).or_default();
-            if !content.is_empty() {
-                content.push('\n');
-            }
-            content.push_str(&fired.content);
-            feeds.push(OutletFeed { name, book, entry: index, label });
-        }
-        outlets
-    }
-
-    pub(super) fn fill(&mut self, text: &str) -> (String, Vec<OutletFeed>) {
-        let mut feeds: Vec<OutletFeed> = Vec::new();
-        let filled = fill_outlets(text, |name| {
-            self.used.insert(name.to_owned());
-            let Some((content, fed)) = self.fed.get(name) else {
-                return String::new();
-            };
-            for feed in fed {
-                if !feeds.contains(feed) {
-                    feeds.push(feed.clone());
-                }
-            }
-            content.clone()
-        });
-        (filled, feeds)
-    }
-
-    pub(super) fn unused(self) -> Vec<SkippedEntry> {
-        let used =
-            |reason: &SkipReason| matches!(reason, SkipReason::OutletUnused { name } if self.used.contains(name));
-        self.entries.into_iter().filter(|entry| !used(&entry.reason)).collect()
     }
 }
 

@@ -694,7 +694,6 @@ pub enum LorePosition {
     AfterExamples,
     #[strum(serialize = "At depth")]
     AtDepth,
-    Outlet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
@@ -771,7 +770,6 @@ fields! {
             position: LorePosition = LorePosition::BeforeChar => Enum,
             depth: i64 = 4 => Number(0..=9999),
             role: LoreRole = LoreRole::System => Enum,
-            outlet_name: String => Text,
             scan_depth: Option<i64> => Number(0..=1000),
             case_sensitive: Option<bool> => Tristate "Case-sensitive",
             match_whole_words: Option<bool> => Tristate,

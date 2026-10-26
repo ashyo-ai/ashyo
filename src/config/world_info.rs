@@ -20,7 +20,7 @@ const CARD_FIELDS: [(&str, &str); 8] = [
     ("uid", "id"),
 ];
 
-const CARD_EXTENSIONS: [(&str, &str); 24] = [
+const CARD_EXTENSIONS: [(&str, &str); 23] = [
     ("selectiveLogic", "selectiveLogic"),
     ("depth", "depth"),
     ("role", "role"),
@@ -38,7 +38,6 @@ const CARD_EXTENSIONS: [(&str, &str); 24] = [
     ("excludeRecursion", "exclude_recursion"),
     ("preventRecursion", "prevent_recursion"),
     ("delayUntilRecursion", "delay_until_recursion"),
-    ("outletName", "outlet_name"),
     ("triggers", "triggers"),
     ("ignoreBudget", "ignore_budget"),
     ("matchPersonaDescription", "match_persona_description"),
@@ -93,7 +92,6 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         Some(2..=4) => "at_depth",
         Some(5) => "before_examples",
         Some(6) => "after_examples",
-        Some(7) => "outlet",
         _ => "before_char",
     };
     let depth = number(entry.get("depth")).filter(|_| !author_note).map_or(4, |depth| depth.clamp(0, 9999));
@@ -153,7 +151,6 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         "position": position,
         "depth": depth,
         "role": role,
-        "outlet_name": field(entry, "outletName"),
         "scan_depth": number(entry.get("scanDepth")).map(|depth| depth.clamp(0, 1000)),
         "case_sensitive": entry.get("caseSensitive").and_then(Value::as_bool),
         "match_whole_words": entry.get("matchWholeWords").and_then(Value::as_bool),
@@ -191,7 +188,7 @@ pub(super) fn book_entries(mut sources: Vec<Map<String, Value>>) -> Vec<Value> {
 }
 
 fn card_position(entry: &Map<String, Value>, extensions: &Map<String, Value>) -> i64 {
-    match number(extensions.get("position")).filter(|position| (0..=7).contains(position)) {
+    match number(extensions.get("position")).filter(|position| (0..=6).contains(position)) {
         Some(position) => position,
         None => i64::from(entry.get("position").and_then(Value::as_str) != Some("before_char")),
     }

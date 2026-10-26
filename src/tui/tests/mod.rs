@@ -15,7 +15,7 @@ use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
     Overview, OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
 };
-use ashyo::prompt::{Candidate, CandidateKind, Inputs, OutletFeed, Role};
+use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::ModelProvider;
 use ashyo::provider::{koboldcpp, llamacpp, openai_compatible, openrouter};
 use ashyo::runtime::{Answer, Error, Paths, Preview, Runtime, StreamEvent};
@@ -855,7 +855,6 @@ fn synthetic_inputs() -> Inputs {
         prompt_post_processing: PromptPostProcessing::None,
         persona: String::new(),
         character: String::new(),
-        prefix_outlets: Vec::new(),
     }
 }
 
@@ -897,14 +896,6 @@ fn synthetic_prompt() -> ItemizedPrompt {
         skipped("Mist", context::SkipReason::LostGroup { group: "Weather".to_owned(), winner: "Rain".to_owned() }),
         skipped("Ember", context::SkipReason::OnCooldown { remaining: 3 }),
         skipped("Gale", context::SkipReason::Delayed { messages: 10 }),
-        context::SkippedEntry {
-            kind: CandidateKind::LoreOutlet,
-            ..skipped("Lost", context::SkipReason::OutletUnused { name: "Nowhere".to_owned() })
-        },
-        context::SkippedEntry {
-            kind: CandidateKind::LoreOutlet,
-            ..skipped("Nameless", context::SkipReason::NoOutletName)
-        },
         context::SkippedEntry {
             kind: CandidateKind::LoreAfterExamples,
             ..skipped("Duel", context::SkipReason::ExamplesNotInPrompt)
@@ -950,15 +941,7 @@ fn synthetic_prompt() -> ItemizedPrompt {
                 presentation: presentation("Chat Message", Origin::ChatHistory, Eviction::Overflow),
             },
             Item {
-                candidate: Candidate {
-                    outlets: vec![OutletFeed {
-                        name: "Trophies".to_owned(),
-                        book: "World".to_owned(),
-                        entry: 5,
-                        label: "Medal".to_owned(),
-                    }],
-                    ..candidate(CandidateKind::SystemPrompt, "Be kind.", 3)
-                },
+                candidate: candidate(CandidateKind::SystemPrompt, "Be kind.", 3),
                 presentation: presentation("System prompt", Origin::ContextTemplate, Eviction::Never),
             },
             Item {

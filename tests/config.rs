@@ -595,7 +595,7 @@ fn an_entry_edit_changes_that_entry_and_refuses_a_bad_value_by_its_label() {
     assert_eq!(refusal(&mut config, 0, json!({"insertion_order": "high"})), "Insertion order must be an integer.");
     assert_eq!(
         refusal(&mut config, 0, json!({"position": "middle"})),
-        "Position must be one of: before_char, after_char, before_examples, after_examples, at_depth, outlet."
+        "Position must be one of: before_char, after_char, before_examples, after_examples, at_depth."
     );
     assert_eq!(refusal(&mut config, 0, json!({"scan_depth": 1001})), "Scan depth must be between 0 and 1000.");
     assert_eq!(refusal(&mut config, 0, json!({"depth": 10_000})), "Depth must be between 0 and 9999.");

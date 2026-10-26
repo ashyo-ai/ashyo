@@ -242,11 +242,6 @@ impl Itemization {
                 for line in wrap(&provenance, width.saturating_sub(2)) {
                     lines.push(Line::styled(format!("  {line}"), fg(P.muted)));
                 }
-                for feed in &item.candidate.outlets {
-                    for line in wrap(&feed.header(), width.saturating_sub(2)) {
-                        lines.push(Line::styled(format!("  {line}"), fg(P.muted)));
-                    }
-                }
                 for line in wrap(content, width.saturating_sub(2)) {
                     lines.push(Line::raw(format!("  {line}")));
                 }
@@ -451,8 +446,6 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
                 SkipReason::OnCooldown { remaining } => format!("On cooldown, {remaining} more messages"),
                 SkipReason::Delayed { messages: 1 } => "Delayed until the chat holds 1 message".to_owned(),
                 SkipReason::Delayed { messages } => format!("Delayed until the chat holds {messages} messages"),
-                SkipReason::OutletUnused { name } => format!("Outlet “{name}” is not used in the prompt"),
-                SkipReason::NoOutletName => "No outlet name".to_owned(),
                 SkipReason::ExamplesNotInPrompt => "The example messages are not in the prompt".to_owned(),
             };
             lines.extend(row(&format!("  {}", entry.header()), reason));
