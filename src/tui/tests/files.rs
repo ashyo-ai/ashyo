@@ -153,7 +153,7 @@ fn exports_in(app: &App) -> PathBuf {
     let exports = root().join("exports");
     fs::create_dir_all(exports.join("old")).unwrap();
     fs::write(exports.join("notes.txt"), "").unwrap();
-    fs::write(exports.join("card.png"), "").unwrap();
+    fs::write(exports.join("photo.jpg"), "").unwrap();
     app.runtime.save_file_dialog(&DialogState { directory: Some(exports.clone()), hidden: false }).unwrap();
     exports
 }

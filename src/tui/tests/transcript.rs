@@ -431,12 +431,12 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Character);
     run_act(&mut app, "New");
-    app.handle_input(Event::Paste("my\ncard".to_owned()));
-    app.read_clipboard = Box::new(|| Ok(".png".to_owned()));
+    app.handle_input(Event::Paste("my\nname".to_owned()));
+    app.read_clipboard = Box::new(|| Ok(".txt".to_owned()));
     ctrl(&mut app, 'v');
     assert_eq!(
         field_text(&app).as_deref(),
-        Some("my card"),
+        Some("my name"),
         "the name field takes the terminal's paste, a newline a space, not ctrl+v"
     );
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc, KeyCode::Esc]);

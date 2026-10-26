@@ -518,10 +518,10 @@ mod tests {
 
     #[test]
     fn a_long_path_keeps_its_end_from_a_separator() {
-        assert_eq!(heading("/home/ada/cards/fantasy", 30), "/home/ada/cards/fantasy");
-        assert_eq!(heading("/home/ada/cards/fantasy", 16), "…/cards/fantasy");
-        assert_eq!(heading("/home/ada/cards/fantasy", 9), "…/fantasy");
-        assert_eq!(heading("/home/ada/cards/fantasy", 6), "…ntasy", "a name too long alone keeps its end");
+        assert_eq!(heading("/home/ada/books/fantasy", 30), "/home/ada/books/fantasy");
+        assert_eq!(heading("/home/ada/books/fantasy", 16), "…/books/fantasy");
+        assert_eq!(heading("/home/ada/books/fantasy", 9), "…/fantasy");
+        assert_eq!(heading("/home/ada/books/fantasy", 6), "…ntasy", "a name too long alone keeps its end");
     }
 
     #[test]
