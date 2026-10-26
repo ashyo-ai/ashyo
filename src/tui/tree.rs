@@ -719,7 +719,7 @@ impl Tree {
             parts.push(format!("edited {}", format::time(edited)));
         }
         if turn.message_count > 1 {
-            parts.push(format!("swipe {}/{}", turn.active_message.map_or(0, |at| at + 1), turn.message_count));
+            parts.push(format!("message {}/{}", turn.active_message.map_or(0, |at| at + 1), turn.message_count));
         }
         if let (Some(provider), Some(model)) = (turn.provider, turn.model) {
             parts.push(format!("{} · {}", self.shown.names[provider], self.shown.names[model]));

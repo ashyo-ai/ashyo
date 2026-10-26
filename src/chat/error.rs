@@ -69,7 +69,7 @@ pub enum Error {
     StreamingInProgress,
     #[error("The chat is still loading.")]
     StillLoading,
-    #[error("This turn holds the most swipes it can.")]
+    #[error("This turn holds the most messages it can.")]
     SwipesFull,
 }
 

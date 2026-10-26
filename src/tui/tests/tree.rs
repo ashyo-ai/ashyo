@@ -197,7 +197,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
 }
 
 #[test]
-fn the_footer_notes_the_highlighted_row_s_times_swipes_and_model() {
+fn the_footer_notes_the_highlighted_row_s_times_message_number_and_model() {
     let (mut app, _events) = launch_on(stepping());
     esc_closes(&mut app);
     let id = app.runtime.create_chat(false);
@@ -237,10 +237,10 @@ fn the_footer_notes_the_highlighted_row_s_times_swipes_and_model() {
         [
             format!("Chat created {}", format::time(added.unwrap())),
             format!("Created {} · edited {}", time("03:24:07"), time("04:00:00")),
-            format!("Created {} · swipe 2/2 · KoboldCPP · tiny", time("06:00:00")),
+            format!("Created {} · message 2/2 · KoboldCPP · tiny", time("06:00:00")),
             format!("Created {}", time("07:00:00")),
         ],
-        "the chat's creation, then the shown message's times, swipe and model, the model only beside its provider"
+        "the chat's creation, then the shown message's times, number and model, the model only beside its provider"
     );
     type_text(&mut app, "zzz");
     assert_eq!(footer_rows(&mut app).len(), 2, "no row, no note");

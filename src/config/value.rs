@@ -38,7 +38,7 @@ pub(crate) fn swipe_list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deseria
         return Ok(items);
     }
     refuse(Refusal::TooMany { max: SWIPE_LIMIT });
-    Err(D::Error::custom("more entries than a turn holds swipes"))
+    Err(D::Error::custom("more entries than a turn holds messages"))
 }
 
 pub(crate) fn optional_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
