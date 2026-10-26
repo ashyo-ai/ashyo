@@ -10,7 +10,7 @@ use super::{Catalog, CatalogEntry, Error, Generate, Runtime, StreamEvent, catalo
 use crate::chat::{self, Bundle, Chat, Store};
 use crate::config::Kind;
 use crate::settings_patch;
-use crate::support::http::{Gate, Routes};
+use crate::support::http::{Answer, Gate, Routes};
 use crate::support::logs;
 use crate::support::scratch::{self, runtime};
 use crate::support::staging::{self, STUB_ACCOUNT, awaited, closed, sql, test_model_chat, wait_for};
@@ -448,6 +448,32 @@ fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() 
     runtime.stop();
     assert!(tailed.load(Ordering::SeqCst), "the stop waited for the chat's earlier stream as well");
     assert!(runtime.with_chat(&id, |chat| chat.streaming).unwrap(), "whose panic left the next generation alone");
+}
+
+#[test]
+fn a_stream_whose_chat_goes_while_it_streams_ends_its_generation() {
+    let routes = Routes::default();
+    let runtime = scratch::prepare_on(scratch::paths("stream-gone"), &routes);
+    staging::stage(&runtime, json!({}));
+    let gate = Gate::default();
+    let held = gate.clone();
+    let token = format!("data: {}\n\n", json!({"token": "Partial."}));
+    routes.route("127.0.0.1:5001", move |path, _| match path {
+        "/api/extra/generate/stream" => Answer::Held(vec![token.clone()], held.clone()),
+        _ => Answer::Body(200, "{}".to_owned()),
+    });
+    let id = staging::brief_koboldcpp_chat(&runtime);
+    let events = runtime.stream_events();
+    runtime.start_stream(runtime.prepare_stream(&id, &Generate::Send("Hi.".to_owned()), None).unwrap());
+    awaited(&events, |event| matches!(event, StreamEvent::Delta { .. }));
+    {
+        let mut shared = runtime.lock();
+        shared.generation_stops[&id].store(true, Ordering::SeqCst);
+        shared.open_chats.remove(&id);
+    }
+    awaited(&events, |event| matches!(event, StreamEvent::Discarded { .. }));
+    gate.open();
+    assert!(runtime.lock().generation_stops.is_empty());
 }
 
 #[test]

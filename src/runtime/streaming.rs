@@ -511,7 +511,8 @@ impl<'a> Connection<'a> {
         let total = generated.is_ok().then(|| prompt_total(&snapshot));
         let mut shared = runtime.lock();
         if request.stop_requested() && shared.open_chat(chat_id).is_none() {
-            info!("Generation in chat {chat_id} stopped: the chat was deleted; {summary}");
+            info!("Generation in chat {chat_id} stopped: the chat was deleted or discarded; {summary}");
+            Runtime::end_generation(&mut shared, chat_id);
             shared.publish(StreamEvent::Discarded { chat_id: chat_id.to_owned(), turn: None, stopped: true });
             return;
         }
