@@ -3,7 +3,7 @@ mod sharegpt;
 use serde_json::Value;
 use strum::{IntoStaticStr, VariantArray};
 
-use crate::chat::{self, Chat, Message, ModelReply, Role, Source, Text, Timestamp, Turn, participant};
+use crate::chat::{self, Chat, Message, ModelReply, Role, Source, Text, Turn, participant};
 use crate::config::Config;
 use crate::prompt::apply_context_formatting;
 
@@ -30,10 +30,6 @@ struct Said {
     content: String,
 }
 
-fn shown(chat: &Chat) -> Vec<&Message> {
-    (chat.path().into_iter().filter(|turn| !turn.hidden)).filter_map(|turn| turn.active()).collect()
-}
-
 pub fn plain_messages<'a>(messages: impl IntoIterator<Item = &'a Message>) -> String {
     let spoken = messages.into_iter().filter(|message| !message.content.is_empty());
     let content = |message: &Message| message.content.as_str().replace("\r\n", "\n");
@@ -47,7 +43,8 @@ fn markdown(title: &str, messages: &[&Message]) -> String {
 }
 
 pub fn export(chat: &Chat, title: &str, format: Format) -> String {
-    let messages = shown(chat);
+    let messages: Vec<&Message> =
+        (chat.path().into_iter().filter(|turn| !turn.hidden)).filter_map(|turn| turn.active()).collect();
     match format {
         Format::Markdown => markdown(title, &messages),
         Format::ShareGpt => sharegpt::write(&messages),
@@ -73,12 +70,6 @@ pub fn read(text: &str) -> Option<Vec<Conversation>> {
     sharegpt::read(&Value::Array(lines))
 }
 
-fn message(role: Role, chat: &Chat, config: &Config, content: String, now: Timestamp) -> Message {
-    let message = Message::with_participant(role, participant(chat, config, role), content, &chat.source);
-    let model = || Box::new(ModelReply { reasoning: Text::empty(), ..ModelReply::default() });
-    Message { time_created: now, reply: (role == Role::Assistant).then(model), ..message }
-}
-
 pub fn chat(
     Conversation(messages): Conversation,
     config: &Config,
@@ -90,7 +81,11 @@ pub fn chat(
     let now = chat.source.now();
     for said in messages {
         let content = apply_context_formatting(template, &said.content, false);
-        let alternates = vec![message(said.role, &chat, config, content, now)];
+        let message =
+            Message::with_participant(said.role, participant(&chat, config, said.role), content, &chat.source);
+        let model = || Box::new(ModelReply { reasoning: Text::empty(), ..ModelReply::default() });
+        let alternates =
+            vec![Message { time_created: now, reply: (said.role == Role::Assistant).then(model), ..message }];
         chat.register_turn(Turn {
             id: chat.source.id(),
             parent: None,

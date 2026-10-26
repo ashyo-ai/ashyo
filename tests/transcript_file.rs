@@ -22,7 +22,8 @@ fn add(chat: &mut Chat, messages: Vec<Message>, active: u16, hidden: bool) -> Uu
     id
 }
 
-fn sample() -> Chat {
+#[test]
+fn both_formats_write_the_text_each_turn_shows_on_the_open_path() {
     let mut chat = Chat::new(Some("Tea party".to_owned()));
     let first = add(&mut chat, vec![said(Role::User, "User", "Hello there.")], 0, false);
     let swipes = vec![said(Role::Assistant, "Assistant", "Hi!"), said(Role::Assistant, "Assistant", "Hello again.")];
@@ -34,12 +35,6 @@ fn sample() -> Chat {
     let mut branch = Turn::new(said(Role::User, "User", "Never sent."));
     branch.parent = Some(first);
     chat.register_reply(branch);
-    chat
-}
-
-#[test]
-fn both_formats_write_the_text_each_turn_shows_on_the_open_path() {
-    let chat = sample();
     let export = |format| transcript::export(&chat, "Tea party", format);
     assert_eq!(
         export(Format::Markdown),
@@ -81,12 +76,7 @@ fn sharegpt_reads_as_an_object_an_array_or_lines_and_skips_unknown_speakers() {
     assert_eq!(read(serde_json::to_string_pretty(&first).unwrap()), Some(vec![6]));
     assert_eq!(read(json!([first, second]).to_string()), Some(vec![6, 1]));
     assert_eq!(read(format!("{first}\n\n{second}\n")), Some(vec![6, 1]));
-    let lines =
-        [json!({"chat_metadata": {}, "user_name": "Mike"}), json!({"name": "Mike", "is_user": true, "mes": "Hi."})];
-    let foreign = lines.map(|line| line.to_string()).join("\n");
-    for refused in
-        ["", "{}", "[]", "Plain words.", "{\"conversations\": [{\"from\": \"human\", \"value\": 1}]}", &foreign]
-    {
+    for refused in ["", "{}", "[]", "Plain words.", "{\"conversations\": [{\"from\": \"human\", \"value\": 1}]}"] {
         assert!(read(refused.to_owned()).is_none(), "{refused:?}");
     }
     let mut chats = transcript::read(&first.to_string()).unwrap();

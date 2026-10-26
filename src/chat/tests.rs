@@ -147,30 +147,6 @@ fn full_bundle() -> Bundle {
     }
 }
 
-fn null_bundle() -> Bundle {
-    let at = ts("2026-08-02T10:04:15.289931Z");
-    let null_human = Message {
-        time_created: at,
-        ..Message::with_participant(Role::Assistant, "Assistant", String::new(), source())
-    };
-    let chat = Chat::with_source(None, source().clone());
-    let null_model = Message { time_created: at, ..Message::model(&chat, &Config::default()) };
-    let mut state = state();
-    for slot in SLOTS.iter().filter(|slot| !slot.required) {
-        state.select(slot.kind, None);
-        state.clear_overrides(slot.kind);
-    }
-    Bundle {
-        meta: Meta { name: None, time_modified: None, time_saved: None, ..meta() },
-        state,
-        turns: shared(vec![
-            Turn { time_modified: None, ..turn(false, None, Vec::new()) },
-            Turn { time_modified: None, ..turn(false, Some(0), vec![null_model, null_human]) },
-        ]),
-        draft: String::new(),
-    }
-}
-
 fn round_trip(name: &str, bundle: &Bundle) {
     let store = scratch::store(name);
     let mut chat = Chat::from_bundle(bundle.clone());
@@ -208,11 +184,28 @@ fn a_token_count_past_the_largest_a_message_holds_reads_as_the_largest() {
 
 #[test]
 fn nulls_round_trip() {
-    round_trip("nulls", &null_bundle());
-}
-
-fn small_turns() -> Vec<Turn> {
-    vec![turn(false, Some(0), vec![human(Role::User, "User", "Hello.")]), turn(true, Some(0), vec![generated("Hi.")])]
+    let at = ts("2026-08-02T10:04:15.289931Z");
+    let null_human = Message {
+        time_created: at,
+        ..Message::with_participant(Role::Assistant, "Assistant", String::new(), source())
+    };
+    let chat = Chat::with_source(None, source().clone());
+    let null_model = Message { time_created: at, ..Message::model(&chat, &Config::default()) };
+    let mut state = state();
+    for slot in SLOTS.iter().filter(|slot| !slot.required) {
+        state.select(slot.kind, None);
+        state.clear_overrides(slot.kind);
+    }
+    let null_bundle = Bundle {
+        meta: Meta { name: None, time_modified: None, time_saved: None, ..meta() },
+        state,
+        turns: shared(vec![
+            Turn { time_modified: None, ..turn(false, None, Vec::new()) },
+            Turn { time_modified: None, ..turn(false, Some(0), vec![null_model, null_human]) },
+        ]),
+        draft: String::new(),
+    };
+    round_trip("nulls", &null_bundle);
 }
 
 #[test]
@@ -229,7 +222,10 @@ fn a_greeting_is_written_and_read_as_a_greeting() {
 }
 
 fn tree_bundle() -> Bundle {
-    let mut turns = small_turns();
+    let mut turns = vec![
+        turn(false, Some(0), vec![human(Role::User, "User", "Hello.")]),
+        turn(true, Some(0), vec![generated("Hi.")]),
+    ];
     turns[1].parent = Some(turns[0].id);
     turns[1].label = Some("Kept — ✓".to_owned());
     turns[1].copy_of = Some(parsed("a38c453f-749b-4fdd-9b10-1fc566c03e19"));
@@ -305,12 +301,6 @@ fn state_value() -> Value {
     serde_json::from_str(&state_to_string(&state())).unwrap()
 }
 
-fn state_error(edit: &dyn Fn(&mut Value)) -> Error {
-    let mut value = state_value();
-    edit(&mut value);
-    parse_state(&value.to_string()).unwrap_err()
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Rejected {
     UnknownKey,
@@ -359,17 +349,17 @@ fn a_bad_key_or_value_is_rejected_with_its_path() {
         (&|v| v["tree_view"] = json!(null), InvalidValue, "state.tree_view"),
     ];
     for &(edit, expected, path) in cases {
-        let error = state_error(edit);
+        let mut value = state_value();
+        edit(&mut value);
+        let error = parse_state(&value.to_string()).unwrap_err();
         assert_eq!((rejected(&error), error.path()), (expected, Some(path)), "at {path}");
     }
 }
 
 #[test]
 fn malformed_state_json_names_the_state() {
-    assert!(matches!(
-        parse_state("").unwrap_err(),
-        Error::Parse { path, .. } if path == "state"
-    ));
+    let error = parse_state("").unwrap_err();
+    assert!(matches!(error, Error::Parse(_)) && error.to_string().starts_with("state is not valid JSON: "), "{error}");
 }
 
 #[test]

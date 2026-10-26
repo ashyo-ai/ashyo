@@ -26,7 +26,7 @@ use crate::logs;
 use crate::scratch;
 use crate::staging;
 
-use bundle::{sorted, user_turn, uuid, uuids};
+use bundle::{sorted, user_turn, uuid};
 use estimate::{NoCounts, estimated, full_snapshot};
 use http::{Gate, Routes};
 use json::map;
@@ -381,7 +381,7 @@ fn forking_saves_the_turns_path_as_a_new_chat() {
     let before = saved(&runtime, &id);
     let fork = runtime.fork_chat(&id, &Spot::owned(b)).unwrap();
     assert_eq!(saved(&runtime, &fork).state.leaf, Some(b));
-    assert_eq!(transcript_ids(&runtime, &fork), uuids(&["a", "b"]));
+    assert_eq!(transcript_ids(&runtime, &fork), vec![uuid("a"), uuid("b")]);
     let entry = scratch::listed(&runtime, &fork).unwrap();
     assert_eq!(entry.meta.turn_count, 2);
     assert_eq!(entry.meta.last_message_excerpt, "b1 says hi");

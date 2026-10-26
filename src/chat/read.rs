@@ -60,10 +60,6 @@ impl<'a> Object<'a> {
     fn object(&self, key: &str, known: &[&str]) -> Result<Object<'a>> {
         Object::new(self.get(key)?, self.path(key), &[known])
     }
-
-    fn kind(&self, kind: &str) -> Result<()> {
-        self.decode("kind", |value| (value.as_str() == Some(kind)).then_some(()))
-    }
 }
 
 fn string(value: &Value) -> Option<String> {
@@ -76,10 +72,6 @@ fn leaf(value: &Value) -> Option<Uuid> {
 
 fn overrides(value: &Value) -> Option<Overrides> {
     value.as_object().cloned()
-}
-
-fn parse_json(text: &str, path: &str) -> Result<Value> {
-    serde_json::from_str(text).map_err(|error| Error::Parse { path: path.to_owned(), error })
 }
 
 fn selection(object: &Object<'_>, slot: &Slot) -> Result<Selection> {
@@ -117,7 +109,7 @@ fn tree_view(value: &Value) -> Option<TreeViewKind> {
 
 fn state(value: &Value) -> Result<State> {
     let object = Object::new(value, "state".to_owned(), &[&["kind"], &slot_keys(), &[LORE, "leaf", "tree_view"]])?;
-    object.kind("state")?;
+    object.decode("kind", |value| (value.as_str() == Some("state")).then_some(()))?;
     let leaf = object.optional("leaf", leaf)?;
     let tree_view = object.optional("tree_view", tree_view)?.unwrap_or_default();
     Ok(State { leaf, tree_view, ..settings(&object)? })
@@ -133,5 +125,5 @@ pub(crate) fn parse_settings(value: &Value, path: &str) -> Result<State> {
 }
 
 pub fn parse_state(text: &str) -> Result<State> {
-    state(&parse_json(text, "state")?)
+    state(&serde_json::from_str(text).map_err(Error::Parse)?)
 }

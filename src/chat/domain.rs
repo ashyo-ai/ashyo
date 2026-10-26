@@ -65,10 +65,6 @@ impl Default for Revision {
 
 pub const LABEL_LIMIT: usize = 48;
 
-fn one_line(label: &str) -> bool {
-    !label.is_empty() && !label.chars().any(char::is_control)
-}
-
 fn check_label(label: &str) -> Result<()> {
     if label.is_empty() {
         return Err(Error::LabelRequired);
@@ -77,7 +73,7 @@ fn check_label(label: &str) -> Result<()> {
     if columns > LABEL_LIMIT {
         return Err(Error::LabelTooLong { width: columns });
     }
-    if !one_line(label) {
+    if label.chars().any(char::is_control) {
         return Err(Error::LabelNotOneLine { label: label.to_owned() });
     }
     Ok(())
@@ -469,12 +465,6 @@ impl Chat {
         turn
     }
 
-    pub fn append_item(&mut self, mut turn: Turn) {
-        turn.parent = self.state.leaf.replace(turn.id);
-        self.push_turn(turn);
-        self.mark_modified();
-    }
-
     fn push_turn(&mut self, turn: Turn) -> usize {
         let leads = self.leaf() == Some(turn.id);
         let before = if leads { turn.parent } else { self.state.leaf };
@@ -559,13 +549,6 @@ impl Chat {
         }
         self.place_split(position, &splits);
         Ok(naming)
-    }
-
-    fn isolate(&mut self, position: usize) -> Result<usize> {
-        if let Some(above) = position.checked_sub(1) {
-            self.name(above)?;
-        }
-        self.name(position)
     }
 
     fn reaches_through(&self, link: usize, turn: usize, node: Option<usize>) -> Option<bool> {
@@ -711,7 +694,10 @@ impl Chat {
         if top == index {
             return Ok(self.turns[index].id);
         }
-        let node = self.isolate(position)?;
+        if let Some(above) = position.checked_sub(1) {
+            self.name(above)?;
+        }
+        let node = self.name(position)?;
         self.convert(node, index);
         Ok(self.turns[node].id)
     }
@@ -742,30 +728,17 @@ impl Chat {
             return Err(Error::StillLoading);
         }
         let end = spot.via.unwrap_or(spot.turn);
-        self.on_branch(end, |chat| {
-            let position = reached(chat).ok_or(Error::TurnNotFound)?;
-            chat.own_at(position)
-        })
+        self.find_turn(end)?;
+        let leaf = self.state.leaf.replace(end);
+        self.rejoin();
+        let owned = reached(self).ok_or(Error::TurnNotFound).and_then(|position| self.own_at(position));
+        self.state.leaf = leaf;
+        self.rejoin();
+        owned
     }
 
     pub(crate) fn follow(&self, turn: Uuid) -> Uuid {
         self.standing_turn(turn).unwrap_or(turn)
-    }
-
-    fn own_turn(&mut self, id: Uuid) -> Result<usize> {
-        let spot = self.spot(self.follow(id))?;
-        let owned = self.own(&spot)?;
-        self.turn_index(owned)
-    }
-
-    fn on_branch<R>(&mut self, end: Uuid, act: impl FnOnce(&mut Chat) -> Result<R>) -> Result<R> {
-        self.find_turn(end)?;
-        let leaf = self.state.leaf.replace(end);
-        self.rejoin();
-        let acted = act(self);
-        self.state.leaf = leaf;
-        self.rejoin();
-        acted
     }
 
     pub(super) fn rejoin(&mut self) {
@@ -782,14 +755,6 @@ impl Chat {
                 .collect()
         };
         self.joins = Joins(joins);
-    }
-
-    fn rejoin_below(&mut self, from: usize, below: Option<Uuid>) {
-        self.joins.0.retain(|_, join| join.first < from);
-        for join in self.joins.0.values_mut().filter(|join| join.end >= from) {
-            join.end = from - 1;
-            join.below = below;
-        }
     }
 
     fn branch_off(&mut self, from: usize, items: Vec<Item>) -> Result<Branched> {
@@ -827,7 +792,11 @@ impl Chat {
         }
         self.state.leaf = leaf;
         self.place_branched(from, &grown);
-        self.rejoin_below(from, below);
+        self.joins.0.retain(|_, join| join.first < from);
+        for join in self.joins.0.values_mut().filter(|join| join.end >= from) {
+            join.end = from - 1;
+            join.below = below;
+        }
         self.mark_modified();
         Ok(Branched { from, copies })
     }
@@ -885,8 +854,10 @@ impl Chat {
         self.branch_off(from, items)
     }
 
-    pub fn register_turn(&mut self, turn: Turn) {
-        self.append_item(turn);
+    pub fn register_turn(&mut self, mut turn: Turn) {
+        turn.parent = self.state.leaf.replace(turn.id);
+        self.push_turn(turn);
+        self.mark_modified();
     }
 
     pub fn register_reply(&mut self, turn: Turn) {
@@ -1042,7 +1013,9 @@ impl Chat {
         change: impl FnOnce(&mut Message, Timestamp) -> R,
     ) -> Result<R> {
         let (_, message) = self.message_at(turn, id)?;
-        let index = self.own_turn(turn)?;
+        let spot = self.spot(self.follow(turn))?;
+        let owned = self.own(&spot)?;
+        let index = self.turn_index(owned)?;
         let source = self.source.clone();
         let turn = self.turn_mut(index);
         let before = turn.alternates[message].id;
@@ -1077,6 +1050,7 @@ mod tests {
     use crate::chat::hash;
     use crate::chat::tests::{committed, reopened};
     use crate::chat::{Message, Store};
+    use crate::support::scratch;
 
     fn said(chat: &Chat, parent: Option<Uuid>) -> Turn {
         let turn = Turn::new(Message::human(chat, &Config::default(), "Hi.".to_owned()));
@@ -1235,10 +1209,7 @@ mod tests {
     }
 
     fn saved(chat: &mut Chat, name: &str) -> Store {
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat").join(name);
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::unsynced(dir.join("chat.db"));
+        let store = scratch::store(name);
         committed(chat, &store);
         store
     }

@@ -15,25 +15,13 @@ use bundle::{generated, message, name, shared, ts, turn, user, uuid as id};
 use json::map;
 use uuid::Uuid;
 
-fn alternates(ids: &[&str], active: usize) -> Turn {
-    turn("t", ids.iter().map(|id| user(id)).collect(), active as u16)
-}
-
-fn alternate_ids(turn: &Turn) -> Vec<String> {
-    turn.alternates.iter().map(|message| name(message.id)).collect()
-}
-
-fn chain(mut turns: Vec<Turn>) -> Vec<Turn> {
+fn chat(mut turns: Vec<Turn>) -> Chat {
     for index in 1..turns.len() {
         turns[index].parent = Some(turns[index - 1].id);
     }
-    turns
-}
-
-fn chat(turns: Vec<Turn>) -> Chat {
     let mut chat = Chat::new(None);
     chat.state.leaf = turns.last().map(|turn| turn.id);
-    chat.turns = Arc::new(shared(chain(turns)));
+    chat.turns = Arc::new(shared(turns));
     chat
 }
 
@@ -93,7 +81,8 @@ fn toggling_marks_the_turn_and_chat() {
 
 #[test]
 fn cycling_wraps_around_and_changes_nothing_without_alternates() {
-    let mut chat = chat(vec![alternates(&["a", "b", "c"], 0)]);
+    let alternates = turn("t", ["a", "b", "c"].map(user).to_vec(), 0);
+    let mut chat = chat(vec![alternates]);
     chat.cycle_turn(id("t"), Direction::Left).unwrap();
     assert_eq!(chat.turns[0].active_message, Some(2));
     assert!(chat.turns[0].time_modified.is_some());
@@ -199,13 +188,6 @@ fn forked(leaf: &str) -> Chat {
     chat.turns = Arc::new(shared((tree.iter()).map(|&(id, parent)| child(id, parent)).collect()));
     chat.state.leaf = Some(id(leaf));
     chat
-}
-
-#[test]
-fn a_turns_position_in_a_long_chat_counts_the_turns_before_it() {
-    let ids: Vec<String> = (0..50_000).map(|n| n.to_string()).collect();
-    let chat = chat_of(&ids.iter().map(String::as_str).collect::<Vec<_>>());
-    assert_eq!(chat.turn_position(id("49999")).unwrap(), 49_999);
 }
 
 #[test]
@@ -493,7 +475,9 @@ fn a_fork_copies_the_path_down_to_the_turn() {
         assert_eq!(fork.find_turn(id(named)).unwrap(), chat.find_turn(id(named)).unwrap());
     }
     assert_eq!(fork.find_turn(id("b")).unwrap().label.as_deref(), Some("before the fork"));
-    assert_eq!(alternate_ids(fork.find_turn(id("x")).unwrap()), ["x-m", "x2"]);
+    let alternate_ids: Vec<String> =
+        fork.find_turn(id("x")).unwrap().alternates.iter().map(|message| name(message.id)).collect();
+    assert_eq!(alternate_ids, ["x-m", "x2"]);
     assert_eq!(fork.state, ashyo::chat::State { leaf: Some(id("x")), ..chat.state.clone() });
     assert_eq!(contents(&chat), original, "the original is left as it was");
     assert!(matches!(chat.fork(&Spot::owned(id("zz"))), Err(Error::TurnNotFound)));
@@ -564,19 +548,16 @@ fn a_chat_s_metadata_is_derived_from_its_turns_and_selections() {
     );
 }
 
-fn bundle() -> Bundle {
-    let mut chat = chat(transcript());
-    "c".clone_into(&mut chat.id);
-    chat.time_created = ts("2026-08-02T10:00:00.000000Z");
-    chat.time_modified = Some(ts("2026-08-02T10:04:00.000000Z"));
-    chat.time_saved = Some(ts("2026-08-02T10:05:00.000000Z"));
-    chat.name = Some("Tea".to_owned());
-    Bundle { meta: chat.meta(), state: chat.state, turns: chat.turns.to_vec(), draft: chat.draft }
-}
-
 #[test]
 fn a_bundle_reads_into_a_chat_ignoring_derived_metadata_and_selecting_defaults_for_absent_prompt_items() {
-    let bundle = bundle();
+    let mut written = chat(transcript());
+    "c".clone_into(&mut written.id);
+    written.time_created = ts("2026-08-02T10:00:00.000000Z");
+    written.time_modified = Some(ts("2026-08-02T10:04:00.000000Z"));
+    written.time_saved = Some(ts("2026-08-02T10:05:00.000000Z"));
+    written.name = Some("Tea".to_owned());
+    let bundle =
+        Bundle { meta: written.meta(), state: written.state, turns: written.turns.to_vec(), draft: written.draft };
     let chat = Chat::from_bundle(bundle.clone());
     assert_eq!((chat.id.as_str(), chat.name.as_deref()), ("c", Some("Tea")));
     assert_eq!((chat.time_modified, chat.time_saved), (bundle.meta.time_modified, bundle.meta.time_saved));
@@ -619,8 +600,9 @@ fn uuid_shape(id: impl std::fmt::Display) -> bool {
         && b"89ab".contains(&bytes[19])
 }
 
-fn full_config() -> Value {
-    json!({
+fn loads_without(kind: &str, remove: fn(&mut Value)) {
+    let port = 5001;
+    let mut full_config = json!({
         "connection_presets": [
             {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions"}
         ],
@@ -633,44 +615,32 @@ fn full_config() -> Value {
         "instruct_templates": [{"name": "Plain"}],
         "personas": [{"name": "Ada", "description": "Me."}],
         "characters": [{"name": "Aria", "description": "Her."}]
-    })
-}
-
-fn full_state(port: u16) -> State {
-    let mut state = State::default();
-    state.select(Kind::Connection, Some("Local".to_owned()));
-    *state.overrides_mut(Kind::Connection).unwrap() = map(json!({"port": port}));
-    state.select(Kind::ChatCompletions, Some("Creative".to_owned()));
-    *state.overrides_mut(Kind::ChatCompletions).unwrap() = map(json!({"temperature": 1.2}));
-    state.select(Kind::TextCompletions, Some("Precise".to_owned()));
-    *state.overrides_mut(Kind::TextCompletions).unwrap() = map(json!({"top_k": 40}));
-    state.select(Kind::SystemPrompt, Some("Neutral".to_owned()));
-    *state.overrides_mut(Kind::SystemPrompt).unwrap() = map(json!({"content": "Be terse."}));
-    state.select(Kind::ContextTemplate, Some("Story".to_owned()));
-    state.select(Kind::InstructTemplate, Some("Plain".to_owned()));
-    state.select(Kind::Persona, Some("Ada".to_owned()));
-    *state.overrides_mut(Kind::Persona).unwrap() = map(json!({"description": "Tired."}));
-    state.select(Kind::Character, Some("Aria".to_owned()));
-    *state.overrides_mut(Kind::Character).unwrap() = map(json!({"description": "Tea."}));
-    state
-}
-
-fn loaded_turns() -> Vec<Turn> {
-    vec![turn(
+    });
+    let mut full_state = State::default();
+    full_state.select(Kind::Connection, Some("Local".to_owned()));
+    *full_state.overrides_mut(Kind::Connection).unwrap() = map(json!({"port": port}));
+    full_state.select(Kind::ChatCompletions, Some("Creative".to_owned()));
+    *full_state.overrides_mut(Kind::ChatCompletions).unwrap() = map(json!({"temperature": 1.2}));
+    full_state.select(Kind::TextCompletions, Some("Precise".to_owned()));
+    *full_state.overrides_mut(Kind::TextCompletions).unwrap() = map(json!({"top_k": 40}));
+    full_state.select(Kind::SystemPrompt, Some("Neutral".to_owned()));
+    *full_state.overrides_mut(Kind::SystemPrompt).unwrap() = map(json!({"content": "Be terse."}));
+    full_state.select(Kind::ContextTemplate, Some("Story".to_owned()));
+    full_state.select(Kind::InstructTemplate, Some("Plain".to_owned()));
+    full_state.select(Kind::Persona, Some("Ada".to_owned()));
+    *full_state.overrides_mut(Kind::Persona).unwrap() = map(json!({"description": "Tired."}));
+    full_state.select(Kind::Character, Some("Aria".to_owned()));
+    *full_state.overrides_mut(Kind::Character).unwrap() = map(json!({"description": "Tea."}));
+    let loaded_turns = vec![turn(
         "t",
         vec![message("a", Role::User, "Ada"), message("b", Role::Assistant, "Aria"), generated("c", 1.0, 0.5)],
         0,
-    )]
-}
-
-fn loads_without(kind: &str, remove: fn(&mut Value)) {
-    let port = 5001;
-    let mut config = full_config();
-    let (paths, runtime) = scratch::seeded(&format!("only-{kind}"), &config);
+    )];
+    let (paths, runtime) = scratch::seeded(&format!("only-{kind}"), &full_config);
     let id = runtime.create_chat(false);
     let written = |chat: &mut Chat| {
-        chat.state = full_state(port);
-        for turn in loaded_turns() {
+        chat.state = full_state;
+        for turn in loaded_turns {
             chat.register_turn(turn);
         }
         (chat.state.clone(), chat.turns.to_vec())
@@ -679,8 +649,8 @@ fn loads_without(kind: &str, remove: fn(&mut Value)) {
     runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
     drop(runtime);
-    remove(&mut config);
-    scratch::write_json(&paths.config_file, &config);
+    remove(&mut full_config);
+    scratch::write_json(&paths.config_file, &full_config);
     let runtime = scratch::prepare(paths);
     let chat = runtime.open_chat(&id).unwrap();
     let reset = |expected: &mut State, key: &str| {

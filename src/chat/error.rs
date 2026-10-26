@@ -22,8 +22,8 @@ pub enum Error {
     InvalidId { id: String },
     #[error("neither XDG_DATA_HOME nor HOME is set")]
     NoDataDir,
-    #[error("{path} is not valid JSON: {error}")]
-    Parse { path: String, error: serde_json::Error },
+    #[error("state is not valid JSON: {0}")]
+    Parse(serde_json::Error),
     #[error("invalid value for chat field at {path}")]
     InvalidValue { path: String, reason: Refusal },
     #[error("missing required chat key at {path}")]
@@ -83,7 +83,7 @@ impl Error {
             | Error::FormatVersion { .. }
             | Error::InvalidId { .. }
             | Error::NoDataDir
-            | Error::Parse { .. }
+            | Error::Parse(_)
             | Error::InvalidValue { .. }
             | Error::MissingKey { .. }
             | Error::UnknownKey { .. }

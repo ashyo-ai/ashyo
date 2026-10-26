@@ -11,11 +11,6 @@ use super::{Bundle, Chat, Message, Meta, Result, State, Store, Turn, Unsaved};
 use crate::config::{Config, Kind};
 
 impl State {
-    pub(crate) fn normalize(&mut self, config: &Config) -> bool {
-        let kinds = SLOTS.into_iter().map(|slot| slot.kind).chain([Kind::LoreBook]);
-        kinds.fold(false, |changed, kind| self.delete_selection(kind, config) | changed)
-    }
-
     pub(crate) fn delete_selection(&mut self, kind: Kind, config: &Config) -> bool {
         if kind == Kind::LoreBook {
             let count = self.lore.books.len();
@@ -99,18 +94,10 @@ impl Chat {
         }
     }
 
-    fn path_seconds(&self) -> f64 {
-        self.path().into_iter().map(|turn| duration(turn)).sum()
-    }
-
-    fn excerpt(&self) -> String {
-        let tail = self.tail_turn().and_then(|turn| turn.active());
-        tail.map(|message| collapse_extra_whitespace(&message.content)).unwrap_or_default()
-    }
-
     pub fn meta(&self) -> Meta {
         let unread = self.unloaded.as_ref().map_or(0.0, |unloaded| unloaded.seconds.max(0.0));
-        let seconds = self.path_seconds() + unread;
+        let seconds = self.path().into_iter().map(|turn| duration(turn)).sum::<f64>() + unread;
+        let tail = self.tail_turn().and_then(|turn| turn.active());
         Meta {
             id: self.id.clone(),
             name: self.name.clone(),
@@ -119,7 +106,7 @@ impl Chat {
             time_saved: self.time_saved,
             duration: seconds.round_ties_even() as u64,
             turn_count: self.item_count() as u64,
-            last_message_excerpt: self.excerpt(),
+            last_message_excerpt: tail.map(|message| collapse_extra_whitespace(&message.content)).unwrap_or_default(),
             persona: self.state.selection(Kind::Persona).unwrap_or_default().to_owned(),
             character: self.state.selection(Kind::Character).unwrap_or_default().to_owned(),
         }
@@ -242,14 +229,11 @@ impl Chat {
         }
         Ok(())
     }
-}
 
-impl Chat {
-    pub(crate) fn normalize_state(&mut self, config: &Config) -> bool {
-        let changed = self.state.normalize(config);
-        if changed {
+    pub(crate) fn normalize_state(&mut self, config: &Config) {
+        let kinds = SLOTS.into_iter().map(|slot| slot.kind).chain([Kind::LoreBook]);
+        if kinds.fold(false, |changed, kind| self.state.delete_selection(kind, config) | changed) {
             self.unsaved.change_state_unless_fresh();
         }
-        changed
     }
 }

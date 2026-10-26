@@ -191,17 +191,17 @@ impl Chat {
                 Some((id, made_for, turn.id, Arc::clone(snapshot)))
             })
             .collect();
-        let (turns, removed) = if whole { (Arc::clone(&self.turns), Vec::new()) } else { self.touched_turns(&unsaved) };
+        let (turns, removed) = if whole {
+            (Arc::clone(&self.turns), Vec::new())
+        } else {
+            let mut touched: Vec<usize> = unsaved.touched().filter_map(|id| self.turn_index(id).ok()).collect();
+            touched.sort_unstable();
+            touched.dedup();
+            let removed = unsaved.removed().iter().copied().filter(|&id| self.placed_index(id).is_none()).collect();
+            (Arc::new(touched.into_iter().map(|index| Arc::clone(&self.turns[index])).collect()), removed)
+        };
         let (state, draft) = (self.state.clone(), self.draft.clone());
         Commit { meta, state, whole, turns, removed, unsaved, records, draft, saved_before }
-    }
-
-    fn touched_turns(&self, unsaved: &Unsaved) -> (Arc<Vec<Arc<Turn>>>, Vec<Uuid>) {
-        let mut touched: Vec<usize> = unsaved.touched().filter_map(|id| self.turn_index(id).ok()).collect();
-        touched.sort_unstable();
-        touched.dedup();
-        let removed = unsaved.removed().iter().copied().filter(|&id| self.placed_index(id).is_none()).collect();
-        (Arc::new(touched.into_iter().map(|index| Arc::clone(&self.turns[index])).collect()), removed)
     }
 
     pub(crate) fn land_commit(&mut self, commit: &Commit) {
@@ -218,20 +218,15 @@ impl Chat {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::PathBuf;
-
     use super::*;
     use crate::chat::tests::committed;
     use crate::chat::{Message, Patch, SettingsPatch};
     use crate::config::{Config, ProviderKey};
     use crate::context::{Plan, RequestType};
     use crate::prompt::Inputs;
+    use crate::support::scratch;
 
     fn replied(name: &str, prompts: &[&str]) -> (Store, Chat, Uuid) {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat").join(name);
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
         let mut config = Config::default();
         let mut chat = Chat::new(None);
         let provider = Patch::from(ProviderKey::all().next());
@@ -246,7 +241,7 @@ mod tests {
         let reply = message.id;
         chat.register_turn(Turn::new(message));
         chat.keep_snapshot(reply, prompt);
-        (Store::unsynced(dir.join("chat.db")), chat, reply)
+        (scratch::store(name), chat, reply)
     }
 
     fn moved(chat: &mut Chat, from: usize, to: usize) -> Uuid {
@@ -281,10 +276,7 @@ mod tests {
 
     #[test]
     fn a_save_takes_only_the_touched_turns_and_leaves_the_chats_turn_list_its_own() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat/touched");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let store = Store::unsynced(dir.join("chat.db"));
+        let store = scratch::store("touched");
         let mut chat = Chat::new(None);
         let said = |chat: &mut Chat| {
             chat.register_turn(Turn::new(Message::human(chat, &Config::default(), "Hi.".to_owned())));

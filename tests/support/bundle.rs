@@ -21,10 +21,6 @@ pub fn name(id: Uuid) -> String {
     String::from_utf8(named).unwrap_or_else(|_| id.to_string())
 }
 
-pub fn uuids(names: &[&str]) -> Vec<Uuid> {
-    names.iter().map(|name| uuid(name)).collect()
-}
-
 pub fn sorted<T: Ord>(mut items: Vec<T>) -> Vec<T> {
     items.sort();
     items
@@ -87,21 +83,16 @@ pub fn user_turn(name: &str, messages: &[&str]) -> Turn {
     turn(name, messages.iter().map(|name| user(name)).collect(), 0)
 }
 
-pub fn participants_state(persona: &str, character: &str) -> State {
-    let mut state = State::default();
+pub fn bundle(id: &str, persona: &str, character: &str, mut turns: Vec<Turn>) -> Bundle {
+    for index in 1..turns.len() {
+        turns[index].parent = Some(turns[index - 1].id);
+    }
+    let mut state = State { leaf: turns.last().map(|turn| turn.id), ..State::default() };
     for kind in [Kind::SystemPrompt, Kind::ContextTemplate, Kind::InstructTemplate] {
         state.select(kind, None);
     }
     state.select(Kind::Persona, Some(persona.to_owned()));
     state.select(Kind::Character, Some(character.to_owned()));
-    state
-}
-
-pub fn bundle(id: &str, persona: &str, character: &str, mut turns: Vec<Turn>) -> Bundle {
-    for index in 1..turns.len() {
-        turns[index].parent = Some(turns[index - 1].id);
-    }
-    let leaf = turns.last().map(|turn| turn.id);
     Bundle {
         meta: Meta {
             id: id.to_owned(),
@@ -115,7 +106,7 @@ pub fn bundle(id: &str, persona: &str, character: &str, mut turns: Vec<Turn>) ->
             persona: persona.to_owned(),
             character: character.to_owned(),
         },
-        state: State { leaf, ..participants_state(persona, character) },
+        state,
         turns: shared(turns),
         draft: String::new(),
     }

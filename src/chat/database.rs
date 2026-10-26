@@ -413,11 +413,6 @@ impl Texts {
         }
         Ok(())
     }
-
-    pub(crate) fn finish(&self, connection: &Connection) -> Done<()> {
-        connection.execute("UPDATE chat SET text_size = ?1", [self.size])?;
-        Ok(())
-    }
 }
 
 fn chat_values(meta: &Meta, state: &State) -> Done<Vec<Column>> {
@@ -437,32 +432,9 @@ fn chat_values(meta: &Meta, state: &State) -> Done<Vec<Column>> {
     ])
 }
 
-fn draft_column(draft: &str) -> Option<&str> {
-    Some(draft).filter(|draft| !draft.is_empty())
-}
-
-fn insert_chat(connection: &Connection, meta: &Meta, state: &State, draft: &str) -> Done<()> {
-    let sql = format!(
-        "INSERT INTO chat ({CHAT_COLUMNS}, text_size, draft) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12)"
-    );
-    let mut values = chat_values(meta, state)?;
-    values.push(draft_column(draft).map_or(Column::Null, |draft| Column::Text(draft.to_owned())));
-    connection.execute(&sql, params_from_iter(values))?;
-    Ok(())
-}
-
 fn read_draft(connection: &Connection) -> Done<String> {
     let draft: Option<String> = connection.query_row("SELECT draft FROM chat", [], |row| row.get(0))?;
     Ok(draft.unwrap_or_default())
-}
-
-fn update_chat(connection: &Connection, meta: &Meta, state: &State) -> Done<()> {
-    let assignments: Vec<String> =
-        CHAT_COLUMNS.split(", ").enumerate().map(|(index, column)| format!("{column} = ?{}", index + 1)).collect();
-    let sql = format!("UPDATE chat SET {}", assignments.join(", "));
-    connection.execute(&sql, params_from_iter(chat_values(meta, state)?))?;
-    Ok(())
 }
 
 fn read_chat(connection: &Connection) -> Done<(Meta, State)> {
@@ -515,22 +487,6 @@ fn turn_values(turn: &Turn) -> Vec<Column> {
         id_column(stretch.map(|stretch| stretch.last)),
         id_column(turn.copy_of),
     ]
-}
-
-fn insert_turn(connection: &Connection, turn: &Turn, seq: i64) -> Done<()> {
-    let values = std::iter::once(Column::Integer(seq)).chain(turn_values(turn));
-    connection.prepare_cached(&INSERT_TURN)?.execute(params_from_iter(values))?;
-    Ok(())
-}
-
-fn update_turn(connection: &Connection, turn: &Turn) -> Done<bool> {
-    Ok(connection.prepare_cached(UPDATE_TURN)?.execute(params_from_iter(turn_values(turn)))? > 0)
-}
-
-fn delete_turn(connection: &Connection, id: Uuid) -> Done<bool> {
-    let orphaning = connection.prepare_cached("DELETE FROM message WHERE turn = ?1")?.execute([id.as_bytes()])? > 0;
-    connection.prepare_cached("DELETE FROM turn WHERE id = ?1")?.execute([id.as_bytes()])?;
-    Ok(orphaning)
 }
 
 fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, existing: bool) -> Done<bool> {
@@ -601,7 +557,10 @@ fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, exist
 fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
     let whole = commit.whole;
     if whole {
-        insert_chat(tx, &commit.meta, &commit.state, &commit.draft)?;
+        let sql = format!(
+            "INSERT INTO chat ({CHAT_COLUMNS}, text_size) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0)"
+        );
+        tx.execute(&sql, params_from_iter(chat_values(&commit.meta, &commit.state)?))?;
     } else if tx.query_row("SELECT id FROM chat", [], |row| row.get::<_, Vec<u8>>(0))? != uuid(&commit.meta.id)? {
         return Err(taken());
     }
@@ -619,8 +578,12 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
         if whole { 0 } else { tx.query_row("SELECT coalesce(max(seq) + 1, 0) FROM turn", [], |row| row.get(0))? };
     let mut orphaning = false;
     for turn in commit.turns.iter() {
-        if whole || unsaved.is_appended(turn.id) || !update_turn(tx, turn)? {
-            insert_turn(tx, turn, seq)?;
+        if whole
+            || unsaved.is_appended(turn.id)
+            || tx.prepare_cached(UPDATE_TURN)?.execute(params_from_iter(turn_values(turn)))? == 0
+        {
+            let values = std::iter::once(Column::Integer(seq)).chain(turn_values(turn));
+            tx.prepare_cached(&INSERT_TURN)?.execute(params_from_iter(values))?;
             seq += 1;
         }
         orphaning |= write_messages(tx, &mut texts, turn, !whole)?;
@@ -637,7 +600,8 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
         tx.execute(sql, params![&copy[..], record])?;
     }
     for &id in &commit.removed {
-        orphaning |= delete_turn(tx, id)?;
+        orphaning |= tx.prepare_cached("DELETE FROM message WHERE turn = ?1")?.execute([id.as_bytes()])? > 0;
+        tx.prepare_cached("DELETE FROM turn WHERE id = ?1")?.execute([id.as_bytes()])?;
     }
     if !whole {
         let bare = "NOT EXISTS (SELECT 1 FROM turn WHERE parent = ?1 OR first_turn = ?1 OR last_turn = ?1)";
@@ -645,10 +609,13 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
             orphaning |= tx.execute(&format!("DELETE FROM message WHERE turn = ?1 AND {bare}"), [id.as_bytes()])? > 0;
             tx.execute(&format!("DELETE FROM turn WHERE id = ?1 AND {bare}"), [id.as_bytes()])?;
         }
-        update_chat(tx, &commit.meta, &commit.state)?;
-        tx.execute("UPDATE chat SET draft = ?1", [draft_column(&commit.draft)])?;
+        let assignments: Vec<String> =
+            CHAT_COLUMNS.split(", ").enumerate().map(|(index, column)| format!("{column} = ?{}", index + 1)).collect();
+        let sql = format!("UPDATE chat SET {}", assignments.join(", "));
+        tx.execute(&sql, params_from_iter(chat_values(&commit.meta, &commit.state)?))?;
     }
-    texts.finish(tx)?;
+    let draft = Some(commit.draft.as_str()).filter(|draft| !draft.is_empty());
+    tx.execute("UPDATE chat SET text_size = ?1, draft = ?2", params![texts.size, draft])?;
     Ok(orphaning || texts.orphaning)
 }
 

@@ -124,41 +124,17 @@ impl Slot {
     }
 }
 
-fn state_path(kind: Kind) -> String {
-    format!("state.{}", Slot::key(kind))
-}
-
 fn overrides_path(kind: Kind) -> String {
-    format!("{}.overrides", state_path(kind))
+    format!("state.{}.overrides", Slot::key(kind))
 }
 
 fn unknown_key(kind: Kind, key: &str) -> Error {
     Error::UnknownKey { path: format!("{}.{key}", overrides_path(kind)) }
 }
 
-fn current<'a, T: Item>(items: &'a [T], kind: Kind, selection: Option<&str>, default: &str) -> Result<&'a T> {
-    let find = |name: &str| items.iter().find(|item| item.name() == name);
-    selection
-        .and_then(find)
-        .or_else(|| find(default))
-        .ok_or_else(|| crate::config::Error::unknown_item(kind, default).into())
-}
-
 fn collect_stop(strings: &mut Vec<String>, value: &str) {
     if !is_blank(value) && !strings.iter().any(|known| known == value) {
         strings.push(value.to_owned());
-    }
-}
-
-fn collect_stop_value(strings: &mut Vec<String>, value: &Value) {
-    match value {
-        Value::String(text) => collect_stop(strings, text),
-        Value::Array(items) => {
-            for item in items.iter().filter_map(Value::as_str) {
-                collect_stop(strings, item);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -517,13 +493,6 @@ impl State {
         Ok(())
     }
 
-    fn update_participant_values(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
-        self.reset_values(config, Kind::Persona, &patch.persona_resets)?;
-        self.reset_values(config, Kind::Character, &patch.character_resets)?;
-        self.set_values(config, Kind::Persona, &patch.persona_overrides)?;
-        self.set_values(config, Kind::Character, &patch.character_overrides)
-    }
-
     fn connection_url(&self, config: &Config, provider: &Provider, endpoint: &ProviderEndpoint) -> Result<String> {
         let fields = provider.connection_fields();
         let value = |key: &str| {
@@ -537,7 +506,10 @@ impl State {
     }
 
     fn current<'a, T: Item>(&self, items: &'a [T], kind: Kind) -> Result<&'a T> {
-        current(items, kind, self.selection(kind), kind.default_name().unwrap_or_default())
+        let default = kind.default_name().unwrap_or_default();
+        let find = |name: &str| items.iter().find(|item| item.name() == name);
+        (self.selection(kind).and_then(find).or_else(|| find(default)))
+            .ok_or_else(|| crate::config::Error::unknown_item(kind, default).into())
     }
 
     pub fn context_template<'a>(&self, config: &'a Config) -> Result<&'a ContextTemplate> {
@@ -581,7 +553,10 @@ impl State {
         if let Some(name) = &patch.character {
             self.select_participant(config, Kind::Character, name)?;
         }
-        self.update_participant_values(config, patch)?;
+        self.reset_values(config, Kind::Persona, &patch.persona_resets)?;
+        self.reset_values(config, Kind::Character, &patch.character_resets)?;
+        self.set_values(config, Kind::Persona, &patch.persona_overrides)?;
+        self.set_values(config, Kind::Character, &patch.character_overrides)?;
         if let Some(books) = &patch.lore_books {
             for name in books {
                 config.check_item(Kind::LoreBook, Some(name))?;
@@ -653,8 +628,15 @@ impl Chat {
     pub fn text_completions_stop_sequences(&self, config: &Config) -> Result<Vec<String>> {
         let state = &self.state;
         let mut strings = Vec::new();
-        let stop = state.value(config, Kind::TextCompletions, "stop")?;
-        collect_stop_value(&mut strings, &stop);
+        match state.value(config, Kind::TextCompletions, "stop")? {
+            Value::String(text) => collect_stop(&mut strings, &text),
+            Value::Array(items) => {
+                for item in items.iter().filter_map(Value::as_str) {
+                    collect_stop(&mut strings, item);
+                }
+            }
+            _ => {}
+        }
         let instruct = state.instruct_template(config)?;
         match &instruct.stop_sequence {
             Some(StopSequence::Text(text)) => collect_stop(&mut strings, text),
