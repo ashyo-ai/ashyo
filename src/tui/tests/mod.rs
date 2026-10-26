@@ -858,7 +858,7 @@ fn synthetic_inputs() -> Inputs {
 
 fn synthetic_prompt() -> ItemizedPrompt {
     let candidate = |kind, content: &str, tokens| {
-        let mut candidate = Candidate::new(kind, Role::User, content.to_owned(), 0, Collector::Transcript);
+        let mut candidate = Candidate::new(kind, Role::User, content.to_owned(), Collector::Transcript);
         candidate.estimate = Estimate::measured(tokens, Method::ByteClasses);
         candidate
     };
@@ -878,7 +878,14 @@ fn synthetic_prompt() -> ItemizedPrompt {
         strategy: context::EvictionStrategy::LastListedFirst,
         entries: vec![dragons],
     };
-    snapshot.plan.rejected = vec![EvictionRun { count: 2, estimate_sum: 1500, ..EvictionRun::default() }, lore];
+    let examples = EvictionRun {
+        count: 2,
+        estimate_sum: 60,
+        strategy: context::EvictionStrategy::BeforeAnyChatMessage,
+        ..EvictionRun::default()
+    };
+    snapshot.plan.rejected =
+        vec![examples, EvictionRun { count: 2, estimate_sum: 1500, ..EvictionRun::default() }, lore];
     let skipped = |label: &str, reason| context::SkippedEntry {
         book: "World".to_owned(),
         entry: 3,

@@ -92,6 +92,8 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         "  Persona description: 200",
         "Total tokens in prompt: 1200",
         "Remaining: 3200",
+        "Evicted messages (2): 60 tokens",
+        "  Evicted before any chat message to fit the context budget.",
         "Evicted messages (2): 1500 tokens",
         "  Evicted oldest-first to fit the context budget.",
         "Evicted lore entries (1): 120 tokens",

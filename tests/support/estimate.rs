@@ -54,7 +54,7 @@ pub fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
 }
 
 pub fn placed(role: Role, placement: Placement, content: &str) -> Candidate {
-    let item = Candidate::new(CandidateKind::LoreLate, role, content.to_owned(), 0, Collector::LoreBook);
+    let item = Candidate::new(CandidateKind::LoreLate, role, content.to_owned(), Collector::LoreBook);
     Candidate { placement, ..item }
 }
 

@@ -582,7 +582,7 @@ fn the_context_marker_names_the_oldest_message_the_latest_reply_s_prompt_kept() 
     assert_eq!(runtime.context_marker(&id), None, "while its record is read");
     wait_refreshed(&refreshed, &id);
     assert_eq!(runtime.context_marker(&id), Some(turns[2]), "from its record");
-    record_evicting_reply(&runtime, &id, 1, EvictionStrategy::Priority);
+    record_evicting_reply(&runtime, &id, 1, EvictionStrategy::BeforeAnyChatMessage);
     assert_eq!(runtime.context_marker(&id), None, "a prompt that evicted example messages alone");
     let scratch = runtime.create_chat(true);
     let turns = said_turns(&runtime, &scratch, 3);

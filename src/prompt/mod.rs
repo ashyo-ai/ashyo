@@ -98,7 +98,6 @@ pub struct Candidate {
     pub parent_id: Option<String>,
     #[serde(skip)]
     pub content: String,
-    pub priority: i32,
     #[serde(skip)]
     pub source_message: Option<chat::Message>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,7 +107,7 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    pub fn new(kind: CandidateKind, role: Role, content: String, priority: i32, collector: Collector) -> Candidate {
+    pub fn new(kind: CandidateKind, role: Role, content: String, collector: Collector) -> Candidate {
         Candidate {
             kind,
             source_id: None,
@@ -117,7 +116,6 @@ impl Candidate {
             participant: None,
             parent_id: None,
             content,
-            priority,
             source_message: None,
             lore: None,
             estimate: Estimate::default(),

@@ -12,14 +12,6 @@ use crate::chat::{self, Chat, Message, Result, Turn};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LorePosition};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role, apply_context_formatting, trim_whitespace};
 
-const SYSTEM_PROMPT_PRIORITY: i32 = 1000;
-
-const CONTEXT_ROW_PRIORITY: i32 = 900;
-
-const EXAMPLE_MESSAGE_PRIORITY: i32 = -100;
-
-const CHAT_MESSAGE_PRIORITY: i32 = 0;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum Collector {
@@ -201,14 +193,13 @@ fn text_setting(chat: &Chat, config: &Config, kind: Kind, key: &str) -> Result<S
 fn push_system_candidate(
     candidates: &mut Vec<Candidate>,
     (kind, collector): (CandidateKind, Collector),
-    priority: i32,
     source_id: &str,
     content: String,
 ) {
     if !content.is_empty() {
         candidates.push(Candidate {
             source_id: Some(source_id.to_owned()),
-            ..Candidate::new(kind, Role::System, content, priority, collector)
+            ..Candidate::new(kind, Role::System, content, collector)
         });
     }
 }
@@ -280,7 +271,6 @@ fn collect_example_message_candidates(
                     CandidateKind::CharacterExampleMessages,
                     role,
                     content,
-                    EXAMPLE_MESSAGE_PRIORITY,
                     Collector::CharacterExampleMessages,
                 )
             });
@@ -325,7 +315,7 @@ fn collect_example_lore_candidates(
                 candidates.push(Candidate {
                     participant,
                     parent_id: Some(parent_id.clone()),
-                    ..fired.candidate(kind(position), role, content, EXAMPLE_MESSAGE_PRIORITY)
+                    ..fired.candidate(kind(position), role, content)
                 });
             }
         }
@@ -381,7 +371,7 @@ fn collect_context_row_candidates(
                 ScanSource::PersonaDescription => &inputs.persona,
                 ScanSource::CharacterDescription => &inputs.character,
             };
-            push_system_candidate(candidates, sorts, CONTEXT_ROW_PRIORITY, source_id, field(source).to_owned());
+            push_system_candidate(candidates, sorts, source_id, field(source).to_owned());
         };
         match row.section {
             ContextSection::Persona => {
@@ -445,7 +435,6 @@ impl<'a> Transcript<'a> {
                 CandidateKind::ChatMessage,
                 message.role,
                 message.content.as_str().to_owned(),
-                CHAT_MESSAGE_PRIORITY,
                 Collector::Transcript,
             )
         }
@@ -461,7 +450,7 @@ pub(crate) fn collect_system_prompt_candidate(
     let raw = macros.expand(&text_setting(chat, config, Kind::SystemPrompt, "content")?);
     let content = apply_context_formatting(chat.state.context_template(config)?, &raw, false);
     let sorts = (CandidateKind::SystemPrompt, Collector::SystemPrompt);
-    push_system_candidate(candidates, sorts, SYSTEM_PROMPT_PRIORITY, &chat.id, content);
+    push_system_candidate(candidates, sorts, &chat.id, content);
     Ok(())
 }
 

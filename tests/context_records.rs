@@ -673,6 +673,20 @@ fn itemization_falls_back_to_memory_for_an_unreadable_record() {
     assert_eq!(itemize(&store, &chat, message).status, ItemizationStatus::Unavailable);
 }
 
+#[test]
+fn an_item_is_recorded_without_a_priority_and_one_recorded_with_it_still_reads_back() {
+    let (runtime, store, config, mut chat) = storyteller("record-item-priority");
+    add_user_turn(&mut chat, "Hello there.");
+    let message = generate(&runtime, &config, &mut chat, "Well met, traveler.");
+    let record = read_record(&store, message);
+    assert_eq!(record_item_field(&store, &record, "priority"), [Value::Null, Value::Null]);
+    connection(&store).execute("UPDATE item SET entry = json_set(entry, '$.priority', -100)", []).unwrap();
+    assert_eq!(record_item_field(&store, &record, "priority"), [json!(-100), json!(-100)]);
+    chat.prompt_snapshots.clear();
+    let prompt = recorded(&store, &chat, message);
+    assert_eq!(contents(&prompt), ["You are a concise storyteller.", "Hello there."]);
+}
+
 fn chat_holding_snapshots(config: &mut Config) -> (Chat, Uuid, [Uuid; 2]) {
     let mut chat = chat(config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");

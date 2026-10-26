@@ -20,8 +20,8 @@ crate::labels!(RejectionKind, EvictionStrategy);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum EvictionStrategy {
-    #[strum(serialize = "Evicted by priority to fit the context budget.")]
-    Priority,
+    #[strum(serialize = "Evicted before any chat message to fit the context budget.")]
+    BeforeAnyChatMessage,
     #[strum(serialize = "Evicted last-listed first to fit the context budget.")]
     LastListedFirst,
     #[default]

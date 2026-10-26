@@ -235,7 +235,6 @@ impl<'a> Connection<'a> {
                 CandidateKind::ChatMessage,
                 Role::User,
                 CONNECTION_TEST_MESSAGE.to_owned(),
-                0,
                 Collector::ConnectionTest,
             )
         });

@@ -60,9 +60,9 @@ fn collect_droppable_context_items(snapshot: &Snapshot) -> Vec<usize> {
     droppable
 }
 
-fn drop_order(item: &Candidate) -> (bool, i32, Reverse<usize>) {
+fn drop_order(item: &Candidate) -> (bool, bool, Reverse<usize>) {
     let merged = item.lore.as_ref().map_or(0, |lore| lore.merge_position);
-    (item.kind.outlives_history(), item.priority, Reverse(merged))
+    (item.kind.outlives_history(), !item.kind.is_example(), Reverse(merged))
 }
 
 fn extend_context_eviction(candidates: &[Candidate], droppable: &[usize], drop_count: usize, over: i64) -> usize {
@@ -315,7 +315,7 @@ impl Estimator<'_> {
         } else {
             let item = Candidate {
                 participant: Some(participant.to_owned()),
-                ..Candidate::new(CandidateKind::ChatMessage, role, String::new(), 0, Collector::Transcript)
+                ..Candidate::new(CandidateKind::ChatMessage, role, String::new(), Collector::Transcript)
             };
             let envelope = self.provider.count_envelope(inputs, &item);
             envelopes.push((role, participant.to_owned(), envelope));
@@ -352,7 +352,7 @@ impl Estimator<'_> {
         let lore: Vec<&Candidate> = items.filter(|item| item.kind.is_lore()).collect();
         let mut rejected = Vec::new();
         if !examples.is_empty() {
-            rejected.push(EvictionRun::new(&examples, EvictionStrategy::Priority));
+            rejected.push(EvictionRun::new(&examples, EvictionStrategy::BeforeAnyChatMessage));
         }
         let mut envelopes = Envelopes::new();
         if let Some(last) = evicted.iter().filter_map(|&position| window.index(position)).max() {

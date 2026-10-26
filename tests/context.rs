@@ -58,7 +58,7 @@ impl ProviderCounts for StubCounts {
 }
 
 fn item(kind: CandidateKind) -> Candidate {
-    Candidate::new(kind, Role::System, String::new(), 0, Collector::Transcript)
+    Candidate::new(kind, Role::System, String::new(), Collector::Transcript)
 }
 
 fn item_with(kind: CandidateKind, participant: Option<&str>, parent: Option<&str>) -> Candidate {
@@ -155,7 +155,6 @@ fn example_blocks_become_role_messages() {
     assert_eq!(participants, [Some("User"), Some("Assistant"), Some("User")]);
     let parents: Vec<Option<&str>> = items.iter().map(|item| item.parent_id.as_deref()).collect();
     assert_eq!(parents, [Some("example-block-0"), Some("example-block-0"), Some("example-block-1")]);
-    assert!(items.iter().all(|item| item.priority == -100));
     assert!(items.iter().all(|item| item.provenance.collector == Collector::CharacterExampleMessages));
 }
 
@@ -785,7 +784,7 @@ fn example_messages_drop_before_messages() {
     let [run] = snapshot.plan.rejected.as_slice() else {
         panic!("one run expected: {:?}", snapshot.plan.rejected);
     };
-    assert_eq!((run.count, run.strategy), (2, EvictionStrategy::Priority));
+    assert_eq!((run.count, run.strategy), (2, EvictionStrategy::BeforeAnyChatMessage));
     assert!(row_item_estimates_current(&snapshot));
 }
 
@@ -805,7 +804,7 @@ fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
     let kept = [SYSTEM_PROMPT, DESCRIPTION, LAST_QUESTION].map(str::to_owned).into_iter().chain(asides);
     assert_eq!(selected_contents(&snapshot), kept.collect::<Vec<_>>());
     let rejected = [
-        budget_run(2, 16, EvictionStrategy::Priority),
+        budget_run(2, 16, EvictionStrategy::BeforeAnyChatMessage),
         budget_run(10_000, 0, EvictionStrategy::OldestFirst),
         budget_run(36, 0, EvictionStrategy::OldestFirst),
     ];

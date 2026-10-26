@@ -976,11 +976,11 @@ fn entries_beside_the_examples_split_into_blocks_around_the_character_s_own() {
     chat.set_setting(&config, Kind::Character, "example_messages", &json!(["{{user}}: Own?\n{{char}}: Own."])).unwrap();
     add_user_turn(&mut chat, "Hello.");
     let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
-    let examples: Vec<(String, Role, String, i32)> = (snapshot.plan.candidates.iter())
+    let examples: Vec<(String, Role, String)> = (snapshot.plan.candidates.iter())
         .filter(|item| item.kind.is_example())
-        .map(|item| (item.header(Numbers::Live(None, None)), item.role, item.content.clone(), item.priority))
+        .map(|item| (item.header(Numbers::Live(None, None)), item.role, item.content.clone()))
         .collect();
-    let example = |header: &str, role, content: &str| (header.to_owned(), role, content.to_owned(), -100);
+    let example = |header: &str, role, content: &str| (header.to_owned(), role, content.to_owned());
     assert_eq!(
         examples,
         [
@@ -993,7 +993,7 @@ fn entries_beside_the_examples_split_into_blocks_around_the_character_s_own() {
             example("Lore after examples · Late · Assistant", Role::Assistant, "Late."),
             example("Lore after examples · Last · Assistant", Role::Assistant, "Last."),
         ],
-        "before them highest insertion order first, after them lowest first, at the examples' priority"
+        "before them highest insertion order first, after them lowest first"
     );
     let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates);
     let blocks = "***\nUser:\nFirst?\n\n***\nSystem:\nNarration only.\n\n***\nUser:\nHi\n\nAssistant:\nHello\n\n\

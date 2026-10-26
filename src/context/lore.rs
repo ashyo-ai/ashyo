@@ -136,7 +136,7 @@ impl Fired<'_> {
         &self.book.entries[self.index]
     }
 
-    pub(super) fn candidate(&self, kind: CandidateKind, role: Role, content: String, priority: i32) -> Candidate {
+    pub(super) fn candidate(&self, kind: CandidateKind, role: Role, content: String) -> Candidate {
         let entry = self.entry();
         Candidate {
             source_id: Some(self.book.name.clone()),
@@ -147,7 +147,7 @@ impl Fired<'_> {
                 groups: self.groups.clone(),
                 roll: self.roll,
             },
-            ..Candidate::new(kind, role, content, priority, Collector::LoreBook)
+            ..Candidate::new(kind, role, content, Collector::LoreBook)
         }
     }
 }
@@ -858,8 +858,6 @@ pub(super) fn activate_lore<'a>(books: &[&'a LoreBook], scene: &Scene, mut rolls
     Activated { merged, placed, report }
 }
 
-const LORE_PRIORITY: i32 = 0;
-
 pub(super) fn collect_lore_candidates(candidates: &mut Vec<Candidate>, activated: &Activated, section: ContextSection) {
     let position = match section {
         ContextSection::LoreEarly => LorePosition::BeforeChar,
@@ -867,7 +865,7 @@ pub(super) fn collect_lore_candidates(candidates: &mut Vec<Candidate>, activated
     };
     for fired in activated.placed(position).filter(|fired| !fired.content.is_empty()) {
         let content = fired.content.clone();
-        candidates.push(fired.candidate(kind(position), Role::System, content, LORE_PRIORITY));
+        candidates.push(fired.candidate(kind(position), Role::System, content));
     }
 }
 
@@ -876,10 +874,7 @@ pub(super) fn collect_depth_lore_candidates(candidates: &mut Vec<Candidate>, act
         let entry = fired.entry();
         let content = fired.content.clone();
         let placement = Placement::Depth(usize::try_from(entry.depth).unwrap_or(0));
-        candidates.push(Candidate {
-            placement,
-            ..fired.candidate(CandidateKind::LoreAtDepth, entry.role, content, LORE_PRIORITY)
-        });
+        candidates.push(Candidate { placement, ..fired.candidate(CandidateKind::LoreAtDepth, entry.role, content) });
     }
 }
 
