@@ -96,7 +96,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     alt(&mut app, 'm');
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
-    assert_eq!((row(&buffer, top), fg_at(&buffer, 2, top)), ("  Loading models...".to_owned(), P.muted), "loading row");
+    assert_eq!((row(&buffer, top), fg_at(&buffer, 2, top)), ("  Loading models…".to_owned(), P.muted), "loading row");
     type_text(&mut app, "model-");
     assert_eq!(composer(&app), "model-", "keys are taken meanwhile");
     held.open();
@@ -115,13 +115,13 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     on_openrouter(&mut app, "test/model-3");
     open_settings(&mut app, Category::Connection);
     open_row(&mut app, "Model");
-    assert_shows(&mut app, "Loading models...");
+    assert_shows(&mut app, "Loading models…");
     type_text(&mut app, "three");
     held.open();
     assert_eq!(list_labels(&mut app), ["Model Three •"], "the models replace it, narrowed by what was typed");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     open_row(&mut app, "Model providers");
-    assert_shows(&mut app, "Loading...");
+    assert_shows(&mut app, "Loading…");
     assert_hides(&mut app, NOTHING_TO_ADD);
     gate.open();
     assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "Chutes · chutes", "nameless"]);
@@ -153,7 +153,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     let (_, title, window) = app.box_areas();
     assert_eq!(cells(&buffer, title.y, title.x, title.right()).trim_end(), "Prompt inspector");
     assert_eq!(footer(&mut app), "esc: cancel", "no protocol while it loads");
-    assert_eq!(cells(&buffer, window.y, window.x, window.right()).trim_end(), "Loading...", "the loading row");
+    assert_eq!(cells(&buffer, window.y, window.x, window.right()).trim_end(), "Loading…", "the loading row");
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.live().is_none(), "enter sends nothing before the prompt is there");
     settle(&mut app);
@@ -309,7 +309,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     alt(&mut app, 'm');
     assert_eq!(failure(&mut app).as_deref(), Some("The model listing panicked."), "a worker panic is a failed listing");
     assert!(app.dock.is_none());
-    assert_hides(&mut app, "Loading models...");
+    assert_hides(&mut app, "Loading models…");
     command(&mut app, "/close");
     events.send(StreamEvent::Refreshed { chat_id: id.clone() }).unwrap();
     events.send(StreamEvent::RefreshFailed { chat_id: id.clone(), error: Error::ChatNotLoaded }).unwrap();

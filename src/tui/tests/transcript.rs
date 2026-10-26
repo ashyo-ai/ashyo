@@ -468,9 +468,9 @@ fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
     assert_shows(&mut app, "#1 Assistant");
     assert_hides(&mut app, "Waiting");
     for (millis, label, time) in [
-        (3000, "  Waiting for model... (3s)", "3s"),
-        (5000, "  Still waiting for first response... (8s)", "8s"),
-        (22_000, "  Provider is taking unusually long... (30s)", "30s"),
+        (3000, "  Waiting for model… (3s)", "3s"),
+        (5000, "  Still waiting for first response… (8s)", "8s"),
+        (22_000, "  Provider is taking unusually long… (30s)", "30s"),
     ] {
         advance(millis);
         let activity = row(&draw(&mut app, 80, 24), app.layout.transcript + 1);

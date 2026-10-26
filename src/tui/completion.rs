@@ -10,7 +10,7 @@ pub const LIMIT: usize = 10;
 
 pub const MODEL_ROWS: usize = 100;
 
-pub const LOADING_MODELS: &str = "Loading models...";
+pub const LOADING_MODELS: &str = "Loading models…";
 
 pub const CURRENT_MODEL: &str = " •";
 

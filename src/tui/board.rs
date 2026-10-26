@@ -27,7 +27,7 @@ use super::theme::{P, band, bold, fg};
 
 pub const NOTHING_TO_ADD: &str = "Nothing left to add.";
 
-pub const LOADING: &str = "Loading...";
+pub const LOADING: &str = "Loading…";
 
 pub const NAME_REQUIRED: &str = "Name is required.";
 

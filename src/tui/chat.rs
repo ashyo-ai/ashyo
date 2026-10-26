@@ -2524,14 +2524,14 @@ impl Chat {
         let (shape, open) = self.card_shape(turn, last, look, column);
         if !reasoning.is_empty() {
             let summary = if swiping.is_some() && blank(&content) {
-                "Thinking...".to_owned()
+                "Thinking…".to_owned()
             } else if timing.reasoning_duration > 0.0 {
                 let seconds = timing.reasoning_duration.round() as usize;
                 format!("Thought for {}", format::count(seconds, "second"))
             } else if timing.content_duration > 0.0 {
                 "Thought for some time".to_owned()
             } else {
-                "Thinking...".to_owned()
+                "Thinking…".to_owned()
             };
             let toggle = if open { "▼" } else { "▶" };
             let toggle = format!("{}{toggle} {summary}", " ".repeat(column));
@@ -2623,9 +2623,9 @@ fn live_text(live: &Live, now: Instant) -> Cow<'_, str> {
     let seconds = now.saturating_duration_since(live.started).as_secs();
     Cow::Owned(match seconds {
         0..3 => String::new(),
-        3..8 => format!("Waiting for model... ({seconds}s)"),
-        8..30 => format!("Still waiting for first response... ({seconds}s)"),
-        _ => format!("Provider is taking unusually long... ({seconds}s)"),
+        3..8 => format!("Waiting for model… ({seconds}s)"),
+        8..30 => format!("Still waiting for first response… ({seconds}s)"),
+        _ => format!("Provider is taking unusually long… ({seconds}s)"),
     })
 }
 
