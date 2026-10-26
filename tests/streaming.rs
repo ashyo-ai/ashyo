@@ -214,7 +214,6 @@ fn outcome(events: &[StreamEvent]) -> &StreamEvent {
 fn assert_idle(runtime: &Runtime, id: &str) {
     let chat = live_chat(runtime, id);
     assert!(!chat.streaming);
-    assert!(chat.active_request.is_none());
 }
 
 #[test]
@@ -637,7 +636,6 @@ fn stopping_keeps_the_partial_reply_and_aborts_the_backend_and_discards_a_reply_
     let mut received = until_delta(&events);
     let streaming = live_chat(&runtime, &id);
     assert!(streaming.streaming);
-    assert!(streaming.active_request.is_some());
     assert_eq!(streaming.item_count(), 1);
     runtime.stop_streaming(&id).unwrap();
     worker.join().unwrap();
@@ -787,8 +785,8 @@ fn a_streaming_chat_refuses_another_generation_a_switch_a_restart_and_closing() 
 }
 
 #[test]
-fn deleting_a_streaming_chat_or_closing_a_streaming_temporary_chat_stops_it_first() {
-    let (runtime, routes, id, requests) = holding_chat("streaming-delete", &["Partial."]);
+fn deleting_a_streaming_chat_stops_it_first() {
+    let (runtime, _routes, id, requests) = holding_chat("streaming-delete", &["Partial."]);
     add_user_turn(&runtime, &id, "Hello there.");
     runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
@@ -802,18 +800,25 @@ fn deleting_a_streaming_chat_or_closing_a_streaming_temporary_chat_stops_it_firs
     assert!(asked_to_abort(&requests));
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     assert_quiet_stop(&events);
+}
+
+#[test]
+fn closing_a_streaming_temporary_chat_that_lost_its_provider_aborts_its_backend_and_drops_it() {
+    let (runtime, routes) = routed("streaming-unprovided");
+    let runtime = Arc::new(runtime);
     let requests = koboldcpp_holding(&routes, &["Partial."]);
     let id = runtime.create_chat(true);
-    let patch = settings_patch!(connection_provider: Patch::Set(koboldcpp::KEY));
-    runtime.update_chat_settings(&id, &patch).unwrap();
+    runtime.update_chat_settings(&id, &settings_patch!(connection_provider: Patch::Set(koboldcpp::KEY))).unwrap();
     set_connection(&runtime, &id, json!({"context_size": 8192}));
     let (events, worker) =
         spawn(&runtime, runtime.prepare_stream(&id, &Generate::Send("Hello there.".to_owned()), None).unwrap());
     until_delta(&events);
+    runtime.update_chat_settings(&id, &settings_patch!(connection_provider: Patch::Clear)).unwrap();
     runtime.close_chat(&id).unwrap();
     worker.join().unwrap();
-    assert!(asked_to_abort(&requests));
+    assert!(asked_to_abort(&requests), "the server that holds the reply");
     assert_quiet_stop(&events);
+    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
 }
 
 fn assert_quiet_stop(events: &Receiver<StreamEvent>) {

@@ -196,8 +196,10 @@ impl Runtime {
         });
     }
 
-    pub(super) fn start_abort(&self, connection: &Connection) {
-        let (chat, config) = (connection.chat.clone(), connection.config.clone());
+    pub(super) fn start_abort(&self, chat_id: &str) {
+        let Some((chat, config)) = self.lock().aborts.get(chat_id).cloned() else {
+            return;
+        };
         let abort = move |runtime: &Runtime| {
             if let Ok(connection) = Connection::new(runtime, &chat, &config) {
                 connection.adapter().abort_generation(&connection);

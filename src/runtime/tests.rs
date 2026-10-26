@@ -451,7 +451,7 @@ fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() 
 }
 
 #[test]
-fn a_stream_whose_chat_goes_while_it_streams_ends_its_generation() {
+fn a_stream_whose_chat_goes_while_it_streams_ends_its_generation_and_forgets_its_abort() {
     let routes = Routes::default();
     let runtime = scratch::prepare_on(scratch::paths("stream-gone"), &routes);
     staging::stage(&runtime, json!({}));
@@ -473,7 +473,8 @@ fn a_stream_whose_chat_goes_while_it_streams_ends_its_generation() {
     }
     awaited(&events, |event| matches!(event, StreamEvent::Discarded { .. }));
     gate.open();
-    assert!(runtime.lock().generation_stops.is_empty());
+    let shared = runtime.lock();
+    assert!(shared.generation_stops.is_empty() && shared.aborts.is_empty());
 }
 
 #[test]

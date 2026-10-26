@@ -204,9 +204,9 @@ impl Runtime {
 
     fn end_generation(shared: &mut Shared, chat_id: &str) {
         shared.generation_stops.remove(chat_id);
+        shared.aborts.remove(chat_id);
         if let Some(chat) = shared.open_chat(chat_id) {
             chat.streaming = false;
-            chat.active_request = None;
         }
     }
 
@@ -264,23 +264,21 @@ impl Runtime {
         }
     }
 
-    pub fn cancel_streaming(&self, chat_id: &str) -> Result<bool> {
-        let mut shared = self.lock();
-        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+    pub fn cancel_streaming(&self, chat_id: &str) -> Result<()> {
+        let shared = self.lock();
+        let chat = shared.chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         if !chat.streaming {
             return Err(Error::NotStreaming);
         }
-        let requested = chat.active_request.is_some();
         if let Some(stop) = shared.generation_stops.get(chat_id) {
             stop.store(true, Ordering::SeqCst);
         }
-        Ok(requested)
+        Ok(())
     }
 
     pub fn stop_streaming(&self, chat_id: &str) -> Result<()> {
-        if self.cancel_streaming(chat_id)? {
-            self.start_abort(&self.connection(chat_id)?);
-        }
+        self.cancel_streaming(chat_id)?;
+        self.start_abort(chat_id);
         Ok(())
     }
 
@@ -478,8 +476,8 @@ impl<'a> Connection<'a> {
         let state = GenerationState::new(&connection.chat, &connection.config)?;
         let request = Arc::new(Request { stop: connection.stop.clone(), ..request });
         let mut shared = self.runtime.lock();
-        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        chat.active_request = Some(Arc::clone(&request));
+        shared.chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+        shared.aborts.insert(chat_id.to_owned(), (connection.chat.clone(), connection.config.clone()));
         drop(shared);
         Ok(Prepared { connection, request, snapshot, state, source_turn })
     }
@@ -594,9 +592,7 @@ impl<'a> Connection<'a> {
             *request = Arc::new(Request { stop: request.stop.clone(), ..retry });
             *snapshot = retry_snapshot;
             let mut shared = self.runtime.lock();
-            if let Some(chat) = shared.open_chat(chat_id) {
-                chat.active_request = Some(Arc::clone(request));
-            }
+            shared.aborts.insert(chat_id.to_owned(), (connection.chat.clone(), connection.config.clone()));
             shared.publish_restamped(chat_id, target.turn_id(), &connection.stamped());
             drop(shared);
             streamed = self.stream_phase(chat_id, request, snapshot, state, message);
@@ -637,7 +633,7 @@ impl<'a> Connection<'a> {
             if state.ended() && !request.stop_requested() {
                 info!("Generation in chat {chat_id} reached a line where the persona speaks; the reply ends there");
                 request.cancel();
-                runtime.start_abort(self);
+                runtime.start_abort(chat_id);
             }
         })?;
         if let Some(text) = state.flush(message, snapshot) {

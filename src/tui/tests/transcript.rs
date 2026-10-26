@@ -1330,16 +1330,13 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
     let gate = Gate::default();
     let held = gate.clone();
     let requests = routes().route(KOBOLDCPP, move |path, body| match path {
-        "/api/extra/abort" => http::Answer::Held(Vec::new(), held.clone()),
+        "/api/extra/generate/stream" | "/api/extra/abort" => http::Answer::Held(Vec::new(), held.clone()),
         _ => koboldcpp_backend(path, body).into(),
     });
-    let id = new_chat(&mut app);
+    new_chat(&mut app);
     connect(&mut app);
-    let request =
-        Request::new(&Backend::default(), "Stub", "http://127.0.0.1:1", Vec::new(), String::new(), |_| String::new());
-    let request = Some(Arc::new(request));
-    app.runtime.with_chat(&id, |chat| (chat.streaming, chat.active_request) = (true, request)).unwrap();
-    set_live(&mut app, Generate::Send("Hi".to_owned()));
+    app.perform(Action::Generate(Generate::Send("Hi".to_owned())));
+    while requests.arrived().path != "/api/extra/generate/stream" {}
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Esc]);
     while requests.arrived().path != "/api/extra/abort" {}

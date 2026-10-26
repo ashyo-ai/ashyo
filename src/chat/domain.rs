@@ -15,7 +15,6 @@ use crate::config::Config;
 use crate::context::{ContextMarker, Snapshot};
 use crate::prompt::apply_context_formatting;
 use crate::text::{WHITESPACE, width};
-use crate::transport::Request;
 
 #[derive(Debug, Clone)]
 pub struct Chat {
@@ -28,7 +27,6 @@ pub struct Chat {
     pub turns: Arc<Vec<Arc<Turn>>>,
     pub streaming: bool,
     pub temporary: bool,
-    pub active_request: Option<Arc<Request>>,
     pub prompt_snapshots: HashMap<Uuid, Arc<Snapshot>>,
     pub snapshot_origins: HashMap<Uuid, Uuid>,
     pub prompt_total: Option<i64>,
@@ -113,7 +111,6 @@ impl Chat {
             turns: Arc::default(),
             streaming: false,
             temporary: false,
-            active_request: None,
             prompt_snapshots: HashMap::new(),
             snapshot_origins: HashMap::new(),
             prompt_total: None,

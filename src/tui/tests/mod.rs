@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{LABEL_LIMIT, Message, Patch, Spot, Store, Timing, TreeViewKind, Turn};
-use ashyo::config::{Backend, ChatSortBy, ColorScheme, Config, ContextRow, Kind, PromptPostProcessing, Protocol};
+use ashyo::config::{ChatSortBy, ColorScheme, Config, ContextRow, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
     Overview, OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
@@ -20,7 +20,6 @@ use ashyo::provider::ModelProvider;
 use ashyo::provider::{codex, koboldcpp, llamacpp, openai_compatible, openrouter};
 use ashyo::runtime::{Answer, Error, Paths, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::transport::Request;
 use ashyo::view::{ContextUsage, Control, Loading, Number, TurnView};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
