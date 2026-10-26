@@ -41,16 +41,6 @@ pub enum Error {
     DeleteDefault { kind: Kind },
     #[error("Cannot rename the built-in {kind} {name:?}.")]
     RenameBuiltin { kind: Kind, name: String },
-    #[error("The PNG has no embedded character card.")]
-    PngWithoutCard,
-    #[error("The PNG character card data could not be decoded.")]
-    PngCardUndecodable,
-    #[error("Not a character card: expected JSON or a PNG card.")]
-    NotCardData,
-    #[error("Not a character card: expected a JSON object.")]
-    CardNotObject,
-    #[error("The character card has no name.")]
-    CardWithoutName,
     #[error("Not a valid item file.")]
     NotItemFile,
     #[error("Unknown item kind \"{kind}\".")]

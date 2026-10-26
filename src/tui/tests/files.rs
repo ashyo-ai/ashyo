@@ -24,17 +24,17 @@ fn cwd(app: &mut App) -> PathBuf {
     files(app).explorer.as_ref().expect("a listing").cwd().clone()
 }
 
-fn cards_in(app: &App) -> PathBuf {
-    let cards = root().join("cards");
-    fs::create_dir_all(cards.join("sub")).unwrap();
-    fs::write(cards.join("Nova.JSON"), r#"{"name": "Nova", "description": "A star."}"#).unwrap();
-    fs::write(cards.join("bad.json"), r#"{"description": "No name."}"#).unwrap();
-    fs::write(cards.join("sub/deep.png"), "").unwrap();
-    app.runtime.save_file_dialog(&DialogState { directory: Some(cards.clone()), hidden: false }).unwrap();
-    cards
+fn imports_in(app: &App) -> PathBuf {
+    let imports = root().join("imports");
+    fs::create_dir_all(imports.join("sub")).unwrap();
+    fs::write(imports.join("Nova.JSON"), r#"{"kind": "character", "name": "Nova", "description": "A star."}"#).unwrap();
+    fs::write(imports.join("bad.json"), r#"{"description": "No name."}"#).unwrap();
+    fs::write(imports.join("sub/deep.json"), "").unwrap();
+    app.runtime.save_file_dialog(&DialogState { directory: Some(imports.clone()), hidden: false }).unwrap();
+    imports
 }
 
-fn import_card(app: &mut App) {
+fn import_character(app: &mut App) {
     command(app, "/library");
     highlight_kind(app, Kind::Character);
     run_act(app, "Import");
@@ -43,28 +43,28 @@ fn import_card(app: &mut App) {
 #[test]
 fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
     let (mut app, _events) = start();
-    let cards = cards_in(&app);
-    fs::create_dir_all(cards.join("gone")).unwrap();
-    fs::create_dir_all(cards.join("sub/zed")).unwrap();
+    let imports = imports_in(&app);
+    fs::create_dir_all(imports.join("gone")).unwrap();
+    fs::create_dir_all(imports.join("sub/zed")).unwrap();
     for n in 0..30 {
-        fs::write(cards.join(format!("sub/zed/{n:02}.png")), "").unwrap();
+        fs::write(imports.join(format!("sub/zed/{n:02}.json")), "").unwrap();
     }
-    fs::write(cards.join(".secret.json"), "").unwrap();
-    fs::write(cards.join("notes.txt"), "").unwrap();
-    import_card(&mut app);
+    fs::write(imports.join(".secret.json"), "").unwrap();
+    fs::write(imports.join("notes.txt"), "").unwrap();
+    import_character(&mut app);
     assert_eq!(picker_box(&mut app).1[..2], ["", &format!("  {LOADING}")], "the listing waits on its worker");
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(
         listing(&mut app)[1..],
         ["  ../", "❯ gone/", "  sub/", "  Nova.JSON", "  bad.json"],
-        "directories, then .json and .png in any case, the first entry below ../ highlighted"
+        "directories, then .json in any case, the first entry below ../ highlighted"
     );
-    assert_eq!(cwd(&mut app), cards);
+    assert_eq!(cwd(&mut app), imports);
     assert_eq!((box_title(&mut app), footer(&mut app)), ("Import".to_owned(), IMPORT_KEYS.to_owned()));
-    fs::remove_dir(cards.join("gone")).unwrap();
+    fs::remove_dir(imports.join("gone")).unwrap();
     let mark = logfile::mark();
     press(&mut app, &[KeyCode::Enter]);
-    let gone = format!("Cannot open {}: No such file or directory (os error 2).", cards.join("gone").display());
+    let gone = format!("Cannot open {}: No such file or directory (os error 2).", imports.join("gone").display());
     assert_eq!(listing(&mut app)[2], "❯ gone/", "the listing as it was");
     assert_eq!(files(&mut app).note.as_deref(), Some(gone.as_str()));
     assert!(note_row(&mut app).starts_with("Cannot open"), "on the note line");
@@ -75,11 +75,11 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
     assert_eq!(listing(&mut app)[2], "❯ gone/", "no letter moves");
     assert_eq!(files(&mut app).note, None, "the next key clears the note");
     press(&mut app, &[KeyCode::Down, KeyCode::Right]);
-    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ zed/", "  deep.png"], "the opened directory's first entry");
+    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ zed/", "  deep.json"], "the opened directory's first entry");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(listing(&mut app)[2], "❯ 00.png");
+    assert_eq!(listing(&mut app)[2], "❯ 00.json");
     mouse(&mut app, MouseEventKind::ScrollDown, 0, 0);
-    assert_eq!(listing(&mut app)[1], "❯ 02.png", "the wheel scrolls and drags the highlight along");
+    assert_eq!(listing(&mut app)[1], "❯ 02.json", "the wheel scrolls and drags the highlight along");
     press(&mut app, &[KeyCode::Backspace]);
     assert_eq!(listing(&mut app)[2], "❯ zed/");
     press(&mut app, &[KeyCode::Backspace]);
@@ -93,45 +93,45 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
     assert_eq!(listing(&mut app)[5], "❯ bad.json");
     press(&mut app, &[KeyCode::Home, KeyCode::Enter]);
     let parent = listing(&mut app);
-    assert_eq!(cwd(&mut app), cards.parent().unwrap(), "../ opens the parent");
-    assert!(parent.contains(&"❯ cards/".to_owned()), "on the directory just left: {parent:?}");
+    assert_eq!(cwd(&mut app), imports.parent().unwrap(), "../ opens the parent");
+    assert!(parent.contains(&"❯ imports/".to_owned()), "on the directory just left: {parent:?}");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.last().and_then(content::<Library>).is_some(), "esc returns to the caller");
-    assert_eq!(app.runtime.file_dialog().directory, Some(cards), "browsing moves no start");
+    assert_eq!(app.runtime.file_dialog().directory, Some(imports), "browsing moves no start");
 }
 
 #[test]
-fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_open() {
+fn a_picked_file_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_open() {
     let (mut app, _events) = start();
     unsafe { std::env::set_var("HOME", root()) };
-    let cards = cards_in(&app);
-    app.runtime.save_file_dialog(&DialogState { directory: Some(cards.join("sub")), hidden: false }).unwrap();
+    let imports = imports_in(&app);
+    app.runtime.save_file_dialog(&DialogState { directory: Some(imports.join("sub")), hidden: false }).unwrap();
     let mark = logfile::mark();
-    import_card(&mut app);
+    import_character(&mut app);
     settle(&mut app);
     press(&mut app, &[KeyCode::Left]);
     settle(&mut app);
     press(&mut app, &[KeyCode::End, KeyCode::Enter]);
-    let refusal = "The character card has no name.";
+    let refusal = "Not a valid item file.";
     assert_eq!(listing(&mut app)[4], "❯ bad.json", "the dialog stays open");
     assert_eq!(note_row(&mut app), refusal);
     let (infos, errors) = (logfile::infos_since(mark, refusal), logfile::errors_since(mark, refusal));
     assert!(!infos.is_empty() && errors.is_empty(), "logged at info, never as an error");
-    fs::remove_file(cards.join("bad.json")).unwrap();
+    fs::remove_file(imports.join("bad.json")).unwrap();
     press(&mut app, &[KeyCode::Enter]);
     settle(&mut app);
-    let gone = format!("No file at {}.", cards.join("bad.json").display());
+    let gone = format!("No file at {}.", imports.join("bad.json").display());
     assert_eq!(
         (files(&mut app).note.clone(), logfile::errors_since(mark, &gone).len()),
         (Some(gone), 0),
         "a file gone since its listing"
     );
     let saved = app.runtime.file_dialog();
-    assert_eq!(saved.directory.as_ref(), Some(&cards), "a refused pick moves the start");
+    assert_eq!(saved.directory.as_ref(), Some(&imports), "a refused pick moves the start");
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     settle(&mut app);
-    assert!(on_rows(&mut app) && shown(&mut app) == "Nova", "the dialog closed on the imported card");
-    fs::write(cards.join("Eldoria.json"), json!({"entries": {"0": {"key": ["fog"]}}}).to_string()).unwrap();
+    assert!(on_rows(&mut app) && shown(&mut app) == "Nova", "the dialog closed on the imported character");
+    fs::write(imports.join("Eldoria.json"), json!({"entries": {"0": {"key": ["fog"]}}}).to_string()).unwrap();
     run_act(&mut app, "Import");
     settle(&mut app);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
@@ -141,7 +141,7 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     let notice = "Imported lore book Eldoria.";
     assert_eq!(app.notice.take(), Some(Report::Notice(notice.to_owned())));
     let preset = json!({"version": 0, "kind": "chat_completions_sampler_preset", "name": "Warm", "temperature": 1.5});
-    fs::write(cards.join("warm.json"), preset.to_string()).unwrap();
+    fs::write(imports.join("warm.json"), preset.to_string()).unwrap();
     run_act(&mut app, "Import");
     settle(&mut app);
     let remembered = paths().chats_dir.with_file_name("file-dialog.json");
@@ -153,7 +153,7 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     let kind = library_kind(&mut app);
     assert_eq!((kind, shown(&mut app)), (Kind::ChatCompletions, "Warm".to_owned()), "and the pick still lands");
     assert!(on_rows(&mut app));
-    fs::remove_dir_all(&cards).unwrap();
+    fs::remove_dir_all(&imports).unwrap();
     run_act(&mut app, "Import");
     assert_eq!(cwd(&mut app), root(), "home when the start cannot be listed");
 }

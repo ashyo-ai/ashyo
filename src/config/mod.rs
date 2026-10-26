@@ -1,5 +1,4 @@
 pub mod builtin;
-mod card;
 mod defaults;
 mod error;
 mod helpers;

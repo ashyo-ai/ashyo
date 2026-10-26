@@ -35,7 +35,6 @@ macro_rules! scenarios {
 }
 
 mod auth;
-mod card;
 mod chat_model;
 mod config;
 mod context;

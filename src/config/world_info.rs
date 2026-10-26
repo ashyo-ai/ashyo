@@ -2,7 +2,6 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
 
-use super::card::field;
 use super::item::free_name;
 use super::{Config, ImportedItem, Kind, LoreEntry, Number, Result};
 use crate::text::trim_whitespace;
@@ -12,6 +11,13 @@ const FILTER: &str = "characterFilter";
 const GENERATION_TYPES: [&str; 2] = ["send", "swipe"];
 
 const UNNAMED: &str = "Lore book";
+
+fn field(entry: &Map<String, Value>, key: &str) -> String {
+    match entry.get(key) {
+        Some(Value::String(text)) => text.replace("\r\n", "\n").replace('\r', "\n"),
+        _ => String::new(),
+    }
+}
 
 fn real(value: Option<&Value>) -> Option<f64> {
     match value? {

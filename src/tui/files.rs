@@ -63,8 +63,7 @@ impl Pick {
 
     pub fn extensions(&self) -> &'static [&'static str] {
         match self {
-            Pick::Import => &["json", "png"],
-            Pick::Export(..) => &["json"],
+            Pick::Import | Pick::Export(..) => &["json"],
             Pick::ImportTranscript => &["jsonl", "json"],
             Pick::ExportTranscript(transcript) => transcript.format.extensions(),
         }

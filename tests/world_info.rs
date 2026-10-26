@@ -138,7 +138,7 @@ fn an_entry_that_would_fire_on_no_generation_type_or_for_every_character_imports
 #[test]
 fn only_an_entries_object_makes_a_file_without_a_kind_world_info() {
     let error = Config::default().import_item("Book", json!({"entries": []}).to_string().as_bytes()).unwrap_err();
-    assert!(matches!(error, Error::CardWithoutName), "the card importer's refusal: {error}");
+    assert!(matches!(error, Error::NotItemFile), "no item file: {error}");
 }
 
 #[test]

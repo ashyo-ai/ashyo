@@ -3,7 +3,6 @@ use ashyo::config::{
 };
 use serde_json::json;
 
-use crate::card::strings;
 use crate::item_file::refusal;
 use crate::json::changed;
 use crate::world_info::import;
@@ -123,7 +122,11 @@ fn a_text_completion_preset_is_named_after_its_file_and_maps_its_samplers() {
     import(&mut config, "Dynamic", &dynamic);
     let read = samplers(&config, "Dynamic");
     let dynamic = (read.temperature, read.dynamic_temperature_range, read.dry_sequence_breakers.clone());
-    assert_eq!(dynamic, (1.0, 0.5, strings(&["a", "b"])), "the midpoint, half the spread, and comma-separated text");
+    assert_eq!(
+        dynamic,
+        (1.0, 0.5, vec!["a".to_owned(), "b".to_owned()]),
+        "the midpoint, half the spread, and comma-separated text"
+    );
 }
 
 #[test]

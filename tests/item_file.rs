@@ -89,6 +89,9 @@ fn an_imported_book_numbers_its_entries_without_a_uid_past_its_highest() {
 fn an_item_file_is_refused_for_anything_its_export_would_not_write() {
     let invalid = Config::default().import_item("item", b"{\"kind\": ").unwrap_err();
     assert_eq!(invalid.to_string(), "Not a valid item file.");
+    for file in [json!(["Nyx"]), json!({"name": "Nyx", "description": "A courier.", "first_mes": "Hi."})] {
+        assert_eq!(refusal(&file), "Not a valid item file.", "JSON without a kind, a card among it: {file}");
+    }
     assert_eq!(refusal(&json!({"kind": "lorebook", "name": "Lore"})), "Unknown item kind \"lorebook\".");
     for (version, named) in [(json!(1), "1"), (json!("0"), "\"0\"")] {
         let file = json!({"version": version, "kind": "persona", "name": "Ada", "description": ""});

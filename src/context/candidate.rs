@@ -11,7 +11,6 @@ use super::{Budget, RequestType};
 use crate::chat::{self, Chat, Message, Result, Turn};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LorePosition};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role, apply_context_formatting, trim_whitespace};
-use crate::text::example_blocks;
 
 const SYSTEM_PROMPT_PRIORITY: i32 = 1000;
 
@@ -285,6 +284,30 @@ fn collect_example_message_candidates(
                     Collector::CharacterExampleMessages,
                 )
             });
+        }
+    }
+}
+
+const EXAMPLE_MARKER: &str = "<START>";
+
+fn find_example_marker(text: &str) -> Option<usize> {
+    text.as_bytes()
+        .windows(EXAMPLE_MARKER.len())
+        .position(|window| window.eq_ignore_ascii_case(EXAMPLE_MARKER.as_bytes()))
+}
+
+fn example_blocks(text: &str) -> Vec<&str> {
+    let mut blocks = Vec::new();
+    let mut rest = text;
+    loop {
+        let index = find_example_marker(rest);
+        let block = trim_whitespace(&rest[..index.unwrap_or(rest.len())]);
+        if !block.is_empty() {
+            blocks.push(block);
+        }
+        match index {
+            Some(index) => rest = &rest[index + EXAMPLE_MARKER.len()..],
+            None => return blocks,
         }
     }
 }
