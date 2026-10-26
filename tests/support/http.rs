@@ -181,10 +181,6 @@ impl Routes {
         Requests { host: host.to_owned(), requests }
     }
 
-    pub fn unroute(&self, host: &str) {
-        locked(&self.0.routes).remove(host);
-    }
-
     pub fn requests(&self) -> u64 {
         self.0.requests.load(Ordering::SeqCst)
     }
