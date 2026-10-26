@@ -519,8 +519,8 @@ fn model(id: Uuid, content: &str) -> Message {
     let reply_received_time = Some(ts("2026-08-02T10:02:01.500000Z"));
     let timing = Timing { content_duration: 1.5, reasoning_duration: 0.0, reply_received_time };
     let (provider, model) = (Some("KoboldCPP".into()), Some("tiny".into()));
-    let (content, finish_reason) = (Arc::new(content.into()), Some("stop".to_owned()));
-    let model = ModelReply { provider, model, completion_tokens: 3, timing, finish_reason, ..ModelReply::default() };
+    let content = Arc::new(content.into());
+    let model = ModelReply { provider, model, completion_tokens: 3, timing, ..ModelReply::default() };
     let (time_created, base) = (ts("2026-08-02T10:02:00.000000Z"), bundle::message("m", Role::Assistant, "Assistant"));
     Message { id, time_created, content, reply: Some(Box::new(model)), ..base }
 }

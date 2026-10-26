@@ -99,7 +99,6 @@ pub fn bundle(id: &str, persona: &str, character: &str, mut turns: Vec<Turn>) ->
             name: None,
             time_created: ts("2026-08-02T10:00:00.000000Z"),
             time_modified: None,
-            time_saved: None,
             duration: 0,
             turn_count: turns.len() as u64,
             last_message_excerpt: String::new(),

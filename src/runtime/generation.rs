@@ -241,9 +241,6 @@ impl GenerationState {
             (delta.content.clone(), delta.reasoning.clone())
         };
         let model = message.reply_mut();
-        if let Some(reason) = &delta.finish_reason {
-            model.finish_reason = Some(reason.clone());
-        }
         if delta.completion_tokens > 0 {
             model.completion_tokens = token_count(delta.completion_tokens);
         }
@@ -290,9 +287,6 @@ impl GenerationState {
     pub(super) fn finish(&self, model: &mut ModelReply, now: Timestamp) {
         if model.timing.reply_received_time.is_none() {
             model.timing.reply_received_time = self.generation_start;
-        }
-        if self.cleanup.ended {
-            model.finish_reason = Some("stop".to_owned());
         }
         self.update_durations(model, now);
     }

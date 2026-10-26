@@ -32,7 +32,6 @@ CREATE TABLE chat (
     name TEXT,
     time_created INTEGER NOT NULL,
     time_modified INTEGER,
-    time_saved INTEGER,
     duration INTEGER NOT NULL,
     turn_count INTEGER NOT NULL,
     excerpt TEXT NOT NULL,
@@ -86,7 +85,6 @@ CREATE TABLE message (
     content_duration REAL,
     reasoning_duration REAL,
     reply_received_time INTEGER,
-    finish_reason TEXT,
     record INTEGER,
     greeting INTEGER NOT NULL
 ) WITHOUT ROWID;
@@ -97,14 +95,14 @@ CREATE INDEX item_key ON item (key);
 ";
 
 const CHAT_COLUMNS: &str =
-    "id, name, time_created, time_modified, time_saved, duration, turn_count, excerpt, persona, character, state";
+    "id, name, time_created, time_modified, duration, turn_count, excerpt, persona, character, state";
 
 const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant, time_created, time_modified, \
                                content, content_tokens, content_hash, moved, provider, model, reasoning, \
                                completion_tokens, reasoning_tokens, reasoning_hash, content_duration, \
-                               reasoning_duration, reply_received_time, finish_reason, greeting";
+                               reasoning_duration, reply_received_time, greeting";
 
-pub(crate) const VERSION: i64 = 7;
+pub(crate) const VERSION: i64 = 8;
 
 const LEVEL: i32 = 3;
 pub(crate) const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
@@ -422,7 +420,6 @@ fn chat_values(meta: &Meta, state: &State) -> Done<Vec<Column>> {
         meta.name.clone().map_or(Column::Null, Column::Text),
         Column::Integer(meta.time_created.as_microsecond()),
         optional(meta.time_modified),
-        optional(meta.time_saved),
         Column::Integer(int(meta.duration)?),
         Column::Integer(int(meta.turn_count)?),
         Column::Text(meta.last_message_excerpt.clone()),
@@ -444,14 +441,13 @@ fn read_chat(connection: &Connection) -> Done<(Meta, State)> {
             name: row.get(1)?,
             time_created: time(row.get(2)?)?,
             time_modified: row.get::<_, Option<i64>>(3)?.map(time).transpose()?,
-            time_saved: row.get::<_, Option<i64>>(4)?.map(time).transpose()?,
-            duration: count(row.get(5)?)?,
-            turn_count: count(row.get(6)?)?,
-            last_message_excerpt: row.get(7)?,
-            persona: row.get(8)?,
-            character: row.get(9)?,
+            duration: count(row.get(4)?)?,
+            turn_count: count(row.get(5)?)?,
+            last_message_excerpt: row.get(6)?,
+            persona: row.get(7)?,
+            character: row.get(8)?,
         };
-        Ok((meta, parse_state(&row.get::<_, String>(10)?)?))
+        Ok((meta, parse_state(&row.get::<_, String>(9)?)?))
     };
     query_one(connection, &format!("SELECT {CHAT_COLUMNS} FROM chat"), [], read)?.ok_or_else(|| corrupt("the chat"))
 }
@@ -464,7 +460,7 @@ const UPDATE_TURN: &str = "UPDATE turn SET parent = ?2, label = ?3, hidden = ?4,
      active = ?7, first_turn = ?8, last_turn = ?9, copy_of = ?10 WHERE id = ?1";
 
 static UPSERT_MESSAGE: LazyLock<String> = LazyLock::new(|| {
-    let numbered = (1..=23).map(|n| format!("?{n}")).collect::<Vec<_>>().join(", ");
+    let numbered = (1..=22).map(|n| format!("?{n}")).collect::<Vec<_>>().join(", ");
     let updates: Vec<String> =
         MESSAGE_COLUMNS.split(", ").skip(1).map(|column| format!("{column} = excluded.{column}")).collect();
     format!(
@@ -532,7 +528,6 @@ fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, exist
             model.map(|model| model.timing.content_duration),
             model.map(|model| model.timing.reasoning_duration),
             model.and_then(|model| model.timing.reply_received_time).map(Timestamp::as_microsecond),
-            model.and_then(|model| model.finish_reason.clone()),
             message.greeting,
         ])?;
         kept.push(id);
@@ -557,9 +552,8 @@ fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, exist
 fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
     let whole = commit.whole;
     if whole {
-        let sql = format!(
-            "INSERT INTO chat ({CHAT_COLUMNS}, text_size) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0)"
-        );
+        let sql =
+            format!("INSERT INTO chat ({CHAT_COLUMNS}, text_size) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)");
         tx.execute(&sql, params_from_iter(chat_values(&commit.meta, &commit.state)?))?;
     } else if tx.query_row("SELECT id FROM chat", [], |row| row.get::<_, Vec<u8>>(0))? != uuid(&commit.meta.id)? {
         return Err(taken());
@@ -725,11 +719,10 @@ impl Store {
         self.read(|connection| Ok(read_chat(connection)?.0))
     }
 
-    pub(crate) fn rename(&self, name: &str, at: Timestamp) -> Result<Meta> {
+    pub(crate) fn rename(&self, name: &str) -> Result<Meta> {
         self.done(self.update(|tx| {
             check_version(tx, &self.path)?;
-            let at = at.as_microsecond();
-            tx.execute("UPDATE chat SET name = ?1, time_saved = ?2", params![name, at])?;
+            tx.execute("UPDATE chat SET name = ?1", [name])?;
             Ok(read_chat(tx)?.0)
         }))
     }
@@ -935,7 +928,7 @@ impl Messages {
         if let Some(reasoning) = self.shared.get(&id) {
             return Ok(Arc::clone(reasoning));
         }
-        let reasoning = stored_text(&mut self.decoder, connection, row, 23)?;
+        let reasoning = stored_text(&mut self.decoder, connection, row, 22)?;
         self.shared.insert(id, Arc::clone(&reasoning));
         Ok(reasoning)
     }
@@ -952,7 +945,7 @@ impl Messages {
             content_tokens: row.get::<_, Option<i64>>(9)?.map(|count| tokens(Some(count))).transpose()?,
             content_hash: stored_hash(row.get(10)?)?,
             moved: row.get(11)?,
-            greeting: row.get(22)?,
+            greeting: row.get(21)?,
             reply: if row.get(3)? {
                 Some(Box::new(ModelReply {
                     provider: self.optional_name(row, 12)?,
@@ -966,7 +959,6 @@ impl Messages {
                         reasoning_duration: row.get::<_, Option<f64>>(19)?.unwrap_or_default(),
                         reply_received_time: row.get::<_, Option<i64>>(20)?.map(time).transpose()?,
                     },
-                    finish_reason: row.get(21)?,
                 }))
             } else {
                 None

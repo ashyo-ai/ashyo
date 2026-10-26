@@ -306,9 +306,6 @@ impl Runtime {
             };
             return Ok(StreamEvent::Discarded { chat_id, turn, stopped });
         }
-        if stopped {
-            message.reply_mut().finish_reason = Some("stop".to_owned());
-        }
         let message_id = message.id;
         let chat = shared.open_chat(&chat_id).ok_or(Error::ChatNotLoaded)?;
         let owned = match target {

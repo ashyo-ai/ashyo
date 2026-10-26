@@ -809,7 +809,7 @@ impl Runtime {
             shared.writing.push(chat_id.to_owned());
             Store::new(path)
         };
-        let renamed = store.rename(&name, self.source.now());
+        let renamed = store.rename(&name);
         let stamp = catalog::stamp(store.path());
         let mut shared = self.lock();
         shared.writing.retain(|writing| writing != chat_id);

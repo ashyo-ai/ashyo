@@ -4,7 +4,7 @@ use std::{iter, mem};
 
 use uuid::Uuid;
 
-use super::{Chat, Meta, State, Store, Timestamp, Turn};
+use super::{Chat, Meta, State, Store, Turn};
 use crate::context::Snapshot;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -150,7 +150,6 @@ pub(crate) struct Commit {
     pub(crate) unsaved: Unsaved,
     pub(crate) records: Vec<(Uuid, Uuid, Uuid, Arc<Snapshot>)>,
     pub(crate) draft: String,
-    saved_before: Option<Timestamp>,
 }
 
 impl Chat {
@@ -178,8 +177,6 @@ impl Chat {
 
     pub(crate) fn take_commit(&mut self, store: &Store) -> Commit {
         let whole = !store.path().exists();
-        let saved_before = self.time_saved;
-        self.time_saved = Some(self.source.now());
         let meta = self.meta();
         let unsaved = self.unsaved.take();
         let records = (unsaved.records.iter())
@@ -201,7 +198,7 @@ impl Chat {
             (Arc::new(touched.into_iter().map(|index| Arc::clone(&self.turns[index])).collect()), removed)
         };
         let (state, draft) = (self.state.clone(), self.draft.clone());
-        Commit { meta, state, whole, turns, removed, unsaved, records, draft, saved_before }
+        Commit { meta, state, whole, turns, removed, unsaved, records, draft }
     }
 
     pub(crate) fn land_commit(&mut self, commit: &Commit) {
@@ -209,9 +206,6 @@ impl Chat {
     }
 
     pub(crate) fn restore_commit(&mut self, commit: Commit) {
-        if self.time_saved == commit.meta.time_saved {
-            self.time_saved = commit.saved_before;
-        }
         self.unsaved.restore(commit.unsaved);
     }
 }

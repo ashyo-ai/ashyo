@@ -16,7 +16,6 @@ pub(crate) enum Event {
 pub struct Delta {
     pub content: String,
     pub reasoning: String,
-    pub finish_reason: Option<String>,
     pub completion_tokens: u64,
     pub reasoning_tokens: u64,
     pub prompt_tokens: u64,
@@ -97,7 +96,6 @@ pub(crate) fn decode(event: Option<&str>) -> Result<Event> {
     Ok(Event::Delta(Delta {
         content: content.and_then(Value::as_str).unwrap_or_default().to_owned(),
         reasoning: reasoning.unwrap_or_default().to_owned(),
-        finish_reason: choice.and_then(|choice| string(choice, "finish_reason")),
         ..delta
     }))
 }
@@ -128,8 +126,8 @@ mod tests {
             ": comment\n\n",
             "data: {\"choices\":[],\"prompt_filter_results\":[]}\n\n",
             "data: {\"token\":\"Hel\"}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"lo\",\"reasoning\":\"hm\"},",
-            "\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"lo\",\"reasoning\":\"hm\"}}],",
+            "\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,",
             "\"completion_tokens_details\":{\"reasoning_tokens\":1}},",
             "\"model\":\"m\",\"provider\":\"p\"}\r\n\r\n",
             "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"so\",\"reasoning\":\"so\"}}]}\n\n",
@@ -145,7 +143,6 @@ mod tests {
                 Event::Delta(Delta {
                     content: "lo".to_owned(),
                     reasoning: "hm".to_owned(),
-                    finish_reason: Some("stop".to_owned()),
                     completion_tokens: 3,
                     reasoning_tokens: 1,
                     prompt_tokens: 7,

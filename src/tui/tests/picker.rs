@@ -586,10 +586,10 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
         ((Some("Rename".to_owned()), None, vec![]), Some("Tea party".to_owned()))
     );
     backs_to_menu(&mut app, "Rename");
-    let saved = |app: &App| app.runtime.catalog_entry(&tea).unwrap().meta.time_saved;
-    let before = saved(&app);
+    let mark = logfile::mark();
     submit(&mut app, "  ");
-    assert!(picker(&mut app).mode == Mode::Rows && saved(&app) == before, "unchanged, the field closes unwritten");
+    let renamed = logfile::infos_since(mark, &format!("Renamed chat {tea}"));
+    assert!(picker(&mut app).mode == Mode::Rows && renamed.is_empty(), "unchanged, the field closes unwritten");
     run_act(&mut app, "Rename");
     erase(&mut app);
     submit(&mut app, " ");

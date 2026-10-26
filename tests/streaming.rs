@@ -110,7 +110,7 @@ fn stepping_staged(name: &str) -> Runtime {
 }
 
 fn openrouter_stream(content: &str) -> Vec<String> {
-    let event = json!({"choices": [{"delta": {"content": content}, "finish_reason": "stop"}]});
+    let event = json!({"choices": [{"delta": {"content": content}}]});
     vec![format!("data: {event}\n\n"), "data: [DONE]\n\n".to_owned()]
 }
 
@@ -260,7 +260,6 @@ fn a_send_streams_a_new_turn_in_order_restamping_but_not_copying_earlier_turns_a
     assert_eq!((model.reasoning_tokens, model.reasoning_hash), (0, None));
     assert!(model.timing.reply_received_time.is_some());
     assert!(model.timing.content_duration >= 0.0);
-    assert_eq!(model.finish_reason, None);
     assert_idle(&runtime, &id);
     let total = itemize(&runtime, &id, message.id).prompt.map(|prompt| prompt.overview.total);
     assert_eq!(runtime.context_usage(&id).unwrap(), ContextUsage { used: total, size: Some(8192) });
@@ -644,7 +643,6 @@ fn stopping_keeps_the_partial_reply_and_aborts_the_backend_and_discards_a_reply_
     let message = tail_model_message(&runtime, &id);
     let model = message.reply.as_deref().unwrap();
     assert_eq!(*message.content, "Partial reply.");
-    assert_eq!(model.finish_reason.as_deref(), Some("stop"));
     assert_eq!((model.completion_tokens, message.content_tokens), (15, Some(14)), "a stopped reply is counted");
     assert!(read_record(&runtime, &id, message.id).is_some());
     assert_idle(&runtime, &id);
@@ -667,9 +665,7 @@ fn a_reply_reaching_a_line_the_persona_speaks_ends_there_finished_and_aborts_the
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(deltas(&events), [("Hi.", "")]);
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
-    let message = tail_model_message(&runtime, &id);
-    let model = message.reply.as_deref().unwrap();
-    assert_eq!((message.content.as_str(), model.finish_reason.as_deref()), ("Hi.", Some("stop")));
+    assert_eq!(tail_model_message(&runtime, &id).content.as_str(), "Hi.");
     assert!(asked_to_abort(&requests));
     assert_idle(&runtime, &id);
 }
@@ -946,7 +942,6 @@ fn an_overflow_is_retried_once_and_recorded() {
     assert_eq!(*message.content, "Recovered.");
     assert_eq!(model.provider.as_deref(), Some("OpenRouter"));
     assert_eq!(model.model.as_deref(), Some("test/model-1"));
-    assert_eq!(model.finish_reason.as_deref(), Some("stop"));
     let record = read_record(&runtime, &id, message.id).unwrap();
     assert_eq!(record["overflow_retry"], "Maximum context length exceeded.");
     let itemization = itemize(&runtime, &id, message.id);

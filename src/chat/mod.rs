@@ -66,7 +66,6 @@ pub struct Meta {
     pub name: Option<String>,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
-    pub time_saved: Option<Timestamp>,
     pub duration: u64,
     pub turn_count: u64,
     pub last_message_excerpt: String,
@@ -183,7 +182,6 @@ pub struct ModelReply {
     pub reasoning_tokens: u32,
     pub reasoning_hash: Option<Hash>,
     pub timing: Timing,
-    pub finish_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

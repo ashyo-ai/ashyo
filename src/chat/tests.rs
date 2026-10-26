@@ -49,7 +49,6 @@ fn meta() -> Meta {
         name: Some("Tea".to_owned()),
         time_created: ts("2026-08-02T10:04:15.282725Z"),
         time_modified: Some(ts("2026-08-02T10:05:00.000000Z")),
-        time_saved: Some(ts("2026-08-02T10:05:01.500000Z")),
         duration: 3,
         turn_count: 1,
         last_message_excerpt: "Hi.".to_owned(),
@@ -113,7 +112,6 @@ fn generated(content: &str) -> Message {
             reasoning_duration: 0.5,
             reply_received_time: Some(ts("2026-08-02T10:04:17.123456Z")),
         },
-        finish_reason: Some("stop".to_owned()),
     };
     Message { reply: Some(Box::new(model)), ..human(Role::Assistant, "Assistant", content) }
 }
@@ -197,7 +195,7 @@ fn nulls_round_trip() {
         state.clear_overrides(slot.kind);
     }
     let null_bundle = Bundle {
-        meta: Meta { name: None, time_modified: None, time_saved: None, ..meta() },
+        meta: Meta { name: None, time_modified: None, ..meta() },
         state,
         turns: shared(vec![
             Turn { time_modified: None, ..turn(false, None, Vec::new()) },

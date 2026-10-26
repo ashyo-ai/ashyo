@@ -419,7 +419,6 @@ fn a_label_is_trimmed_and_replaces_the_one_before() {
     assert!(chat.find_turn(id("y")).unwrap().time_modified.is_some());
     assert!(chat.time_modified.is_some());
     chat.unsaved = Unsaved::default();
-    chat.time_saved = chat.time_modified;
     let saved = contents(&chat);
     chat.label_turn(&Spot::owned(id("y")), "  checkpoint \t").unwrap();
     assert_eq!(contents(&chat), saved, "its own label changes nothing");
@@ -529,7 +528,6 @@ fn transcript() -> Vec<Turn> {
 fn a_chat_s_metadata_is_derived_from_its_turns_and_selections() {
     let mut chat = chat(transcript());
     chat.name = Some("Tea".to_owned());
-    chat.time_saved = Some(ts("2026-08-02T10:05:00.000000Z"));
     chat.state.select(Kind::Persona, Some("Ada".to_owned()));
     assert_eq!(
         chat.meta(),
@@ -538,7 +536,6 @@ fn a_chat_s_metadata_is_derived_from_its_turns_and_selections() {
             name: Some("Tea".to_owned()),
             time_created: chat.time_created,
             time_modified: None,
-            time_saved: Some(ts("2026-08-02T10:05:00.000000Z")),
             duration: 2,
             turn_count: 3,
             last_message_excerpt: "m8 says hi".to_owned(),
@@ -554,13 +551,11 @@ fn a_bundle_reads_into_a_chat_ignoring_derived_metadata_and_selecting_defaults_f
     "c".clone_into(&mut written.id);
     written.time_created = ts("2026-08-02T10:00:00.000000Z");
     written.time_modified = Some(ts("2026-08-02T10:04:00.000000Z"));
-    written.time_saved = Some(ts("2026-08-02T10:05:00.000000Z"));
     written.name = Some("Tea".to_owned());
     let bundle =
         Bundle { meta: written.meta(), state: written.state, turns: written.turns.to_vec(), draft: written.draft };
     let chat = Chat::from_bundle(bundle.clone());
     assert_eq!((chat.id.as_str(), chat.name.as_deref()), ("c", Some("Tea")));
-    assert_eq!((chat.time_modified, chat.time_saved), (bundle.meta.time_modified, bundle.meta.time_saved));
     let stored = (bundle.meta.clone(), bundle.state.clone(), bundle.turns.clone(), bundle.draft.clone());
     assert_eq!(contents(&chat), stored);
     assert_ne!(Chat::from_bundle(bundle.clone()).revision(), chat.revision(), "equal content, its own revision");
