@@ -4,13 +4,11 @@ use super::item::{free_name, index_of, with_items};
 use super::load::check_preset_keys;
 use super::lore::number_entries;
 use super::node::{DISPLAY_NAME, Item, field_path, fields, is_known, load_fields, sort_by_name};
-use super::sillytavern::is_sillytavern;
-use super::world_info::is_world_info;
 use super::{Config, ConnectionPreset, Error, Field, Kind, Provider, Result, VERSION};
 use crate::json::plain;
 use crate::text::{is_blank, trim_whitespace};
 
-pub(super) const ROOT: &str = "item";
+const ROOT: &str = "item";
 
 const ACCOUNT: &str = "account";
 
@@ -18,7 +16,6 @@ const ACCOUNT: &str = "account";
 pub struct ImportedItem {
     pub kind: Kind,
     pub name: String,
-    pub notice: Option<String>,
 }
 
 fn top_key(path: &str) -> &str {
@@ -49,7 +46,7 @@ fn travels(key: &str, provider: &Provider) -> bool {
     key != ACCOUNT && ConnectionPreset::persists(key, provider)
 }
 
-pub(super) fn import<T: Item>(items: &mut Vec<T>, mut object: Map<String, Value>) -> Result<String> {
+fn import<T: Item>(items: &mut Vec<T>, mut object: Map<String, Value>) -> Result<String> {
     let name = match object.get("name") {
         None => return Err(Error::MissingKey { path: field_path(ROOT, "name") }),
         Some(Value::String(name)) if !is_blank(name) => trim_whitespace(name).to_owned(),
@@ -66,11 +63,9 @@ pub(super) fn import<T: Item>(items: &mut Vec<T>, mut object: Map<String, Value>
 }
 
 impl Config {
-    pub fn import_item(&mut self, stem: &str, body: &[u8]) -> Result<ImportedItem> {
+    pub fn import_item(&mut self, body: &[u8]) -> Result<ImportedItem> {
         let mut object = match serde_json::from_slice::<Value>(body) {
             Ok(Value::Object(object)) if object.contains_key("kind") => object,
-            Ok(Value::Object(file)) if is_world_info(&file) => return self.import_world_info(stem, &file),
-            Ok(Value::Object(file)) if is_sillytavern(&file) => return self.import_sillytavern(stem, &file),
             _ => return Err(Error::NotItemFile),
         };
         let named = object.shift_remove("kind").unwrap_or_default();
@@ -80,7 +75,7 @@ impl Config {
             return Err(Error::UnsupportedVersion { version: version.to_string() });
         }
         let name = self.import_fields(kind, object).map_err(|error| item_error(kind, error))?;
-        Ok(ImportedItem { kind, name, notice: None })
+        Ok(ImportedItem { kind, name })
     }
 
     fn import_fields(&mut self, kind: Kind, mut object: Map<String, Value>) -> Result<String> {

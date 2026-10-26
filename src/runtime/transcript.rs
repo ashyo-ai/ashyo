@@ -42,7 +42,7 @@ impl Runtime {
 
     pub fn import_transcript(&self, name: &str, body: &[u8]) -> Result<Imported> {
         let text = std::str::from_utf8(body).map_err(|_| Error::NotATranscript)?;
-        let conversations = transcript::read(text, self.source.now()).ok_or(Error::NotATranscript)?;
+        let conversations = transcript::read(text).ok_or(Error::NotATranscript)?;
         let config = self.config();
         let numbered = conversations.len() > 1;
         let mut imported = Imported { chats: Vec::new(), messages: 0 };

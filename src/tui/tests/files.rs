@@ -131,15 +131,6 @@ fn a_picked_file_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     settle(&mut app);
     assert!(on_rows(&mut app) && shown(&mut app) == "Nova", "the dialog closed on the imported character");
-    fs::write(imports.join("Eldoria.json"), json!({"entries": {"0": {"key": ["fog"]}}}).to_string()).unwrap();
-    run_act(&mut app, "Import");
-    settle(&mut app);
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    settle(&mut app);
-    let kind = library_kind(&mut app);
-    assert_eq!((kind, shown(&mut app)), (Kind::LoreBook, "Eldoria".to_owned()), "a World Info file, named after it");
-    let notice = "Imported lore book Eldoria.";
-    assert_eq!(app.notice.take(), Some(Report::Notice(notice.to_owned())));
     let preset = json!({"version": 0, "kind": "chat_completions_sampler_preset", "name": "Warm", "temperature": 1.5});
     fs::write(imports.join("warm.json"), preset.to_string()).unwrap();
     run_act(&mut app, "Import");
@@ -259,22 +250,22 @@ fn a_chat_exports_from_the_picker_in_the_format_chosen() {
     app.runtime.flush();
     ctrl(&mut app, 's');
     run_act(&mut app, EXPORT);
-    let formats = ["Markdown", "ShareGPT", "SillyTavern JSONL"].map(str::to_owned).to_vec();
+    let formats = ["Markdown", "ShareGPT"].map(str::to_owned).to_vec();
     assert_eq!(asked(&app), (Some(EXPORT_AS.to_owned()), None, formats));
     backs_to_menu(&mut app, EXPORT);
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     settle(&mut app);
     assert_eq!(box_title(&mut app), "Export");
-    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ old/", "  chat.jsonl"], "the format's extension alone");
+    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ old/", "  data.json"], "the format's extension alone");
     ctrl(&mut app, 's');
-    assert_eq!(field_text(&app).as_deref(), Some("Tea party.jsonl"));
+    assert_eq!(field_text(&app).as_deref(), Some("Tea party.json"));
     press(&mut app, &[KeyCode::Enter]);
     settle(&mut app);
-    let file = exports.join("Tea party.jsonl");
+    let file = exports.join("Tea party.json");
     assert!(matches!(app.boxes.last(), Some(Surface::Picker(picker)) if picker.mode == Mode::Rows));
     let chat = app.runtime.open_chat(&id).unwrap();
-    let written = transcript::export(&chat, "Tea party", Format::SillyTavern);
-    assert!(written.contains("They like tea."));
+    let written = transcript::export(&chat, "Tea party", Format::ShareGpt);
+    assert!(written.contains("Tea?"));
     assert_eq!(fs::read_to_string(&file).unwrap(), written);
 }
 
@@ -290,9 +281,7 @@ fn alt_i_imports_a_transcript_from_any_picker_list_into_a_highlighted_new_chat()
     fs::write(dir.join("bad.json"), "{}").unwrap();
     fs::write(dir.join("notes.txt"), "").unwrap();
     fs::write(dir.join("one.json"), conversation(&["Hi."]).to_string()).unwrap();
-    let tea =
-        [json!({"chat_metadata": {}}), json!({"name": "Mike", "is_user": true, "mes": "Tea?"}), json!({"mes": "Yes."})];
-    fs::write(dir.join("tea.jsonl"), tea.map(|line| line.to_string()).join("\n")).unwrap();
+    fs::write(dir.join("tea.jsonl"), conversation(&["Tea?", "Yes."]).to_string()).unwrap();
     fs::write(dir.join("two.json"), json!([conversation(&["A."]), conversation(&["B."])]).to_string()).unwrap();
     app.runtime.save_file_dialog(&DialogState { directory: Some(dir.clone()), hidden: false }).unwrap();
     alt(&mut app, 'i');

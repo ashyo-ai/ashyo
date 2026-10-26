@@ -75,7 +75,7 @@ fn set_lore(chat: &mut Chat, config: &mut Config, values: Value) {
 }
 
 #[test]
-fn keys_match_as_sillytavern_s_defaults_do() {
+fn keys_match_by_the_default_matching_rules() {
     let entries = json!([
         keyed("Part of a word.", &["cat"]),
         keyed("A word of its own.", &["keeper"]),
@@ -313,7 +313,7 @@ fn an_entry_matches_the_fields_it_names_as_the_prompt_carries_them() {
             activated("Both.", "Matched “tide”"),
             activated("Secondary.", "Matched “tide” and “gull” in the persona description"),
         ],
-        "the chat's overrides with macros expanded, joined after the messages as SillyTavern joins them; a match \
+        "the chat's overrides with macros expanded, joined after the messages; a match \
          starting in the messages names no field; depth 0 scans none"
     );
 }
@@ -774,7 +774,7 @@ fn a_widened_pass_with_no_activated_content_to_rescan_runs_no_recursion_pass() {
         activated("Mara sails.", "Matched “Mara” at depth 4 (minimum activations)"),
     ];
     let scanned = scan(&mut chat, &mut config, json!({"lore_min_activations": 1}));
-    assert_eq!(scanned, placed, "Docks waits at depth 3 until Mara's content starts a recursion pass, as SillyTavern");
+    assert_eq!(scanned, placed, "Docks waits at depth 3 until Mara's content starts a recursion pass");
 }
 
 fn effect(uid: i64, (start, end): (i64, i64), protected: bool) -> TimedEffect {
@@ -970,7 +970,7 @@ fn an_entry_at_depth_goes_into_the_history_as_its_role() {
 }
 
 #[test]
-fn entries_beside_the_examples_split_into_blocks_around_the_character_s_own_in_sillytavern_s_order() {
+fn entries_beside_the_examples_split_into_blocks_around_the_character_s_own() {
     let beside = |comment: &str, position: &str, order: i64, content: &str| json!({"comment": comment, "constant": true, "position": position, "insertion_order": order, "content": content});
     let entries = json!([
         beside("Early", "before_examples", 100, "{{user}}: Hi\n{{char}}: Hello"),

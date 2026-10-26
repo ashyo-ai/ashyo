@@ -1679,15 +1679,12 @@ impl App {
                 self.report(Report::Notice(format!("Exported to {}.", path.display())));
             }
             Answered::Transcribed(imported) => self.transcribed(at, &imported),
-            Answered::Imported(ImportedItem { kind, name, notice }) => {
+            Answered::Imported(ImportedItem { kind, name }) => {
                 self.boxes.remove(at);
                 if let Some(board) = self.board_mut() {
                     board.reveal(kind, name);
                 }
                 self.refresh();
-                if let Some(notice) = notice {
-                    self.report(Report::Notice(notice));
-                }
             }
         }
     }

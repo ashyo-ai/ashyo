@@ -11,9 +11,7 @@ mod refusal;
 pub mod registry;
 mod save;
 mod schema;
-mod sillytavern;
 pub(crate) mod value;
-mod world_info;
 
 use std::env;
 use std::path::PathBuf;

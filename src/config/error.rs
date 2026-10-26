@@ -53,16 +53,6 @@ pub enum Error {
     MissingItemKey { kind: Kind, key: String },
     #[error("This lore book has no entry {}.", .index + 1)]
     UnknownLoreEntry { index: usize },
-    #[error("SillyTavern context templates can't be imported: Ashyo's context template is a list of rows.")]
-    SillyTavernContextTemplate,
-    #[error(
-        "A SillyTavern reasoning template has no Ashyo kind; its prefix and suffix import with an instruct template in a master file."
-    )]
-    SillyTavernReasoningTemplate,
-    #[error("SillyTavern Chat Completion presets can't be imported.")]
-    SillyTavernChatCompletionPreset,
-    #[error("This SillyTavern file holds nothing Ashyo imports.")]
-    SillyTavernNothingImportable,
 }
 
 impl Error {

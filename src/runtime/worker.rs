@@ -23,7 +23,7 @@ pub enum Answer {
     Listed(Result<Box<FileExplorer>, (PathBuf, io::Error)>),
     Saved(Saved),
     Transcribed(Result<Imported>),
-    Read(String, Result<Vec<u8>>),
+    Read(Result<Vec<u8>>),
     Tail { text: String, cut: bool },
     Searched(Option<Vec<TreeRow>>),
     Alerted,

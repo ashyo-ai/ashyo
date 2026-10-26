@@ -5,6 +5,7 @@ use ashyo::runtime;
 use serde_json::{Map, Value, json};
 
 use crate::json::map;
+use crate::logs;
 use crate::scratch;
 
 fn without(mut fields: Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
@@ -13,10 +14,10 @@ fn without(mut fields: Map<String, Value>, keys: &[&str]) -> Map<String, Value> 
 }
 
 fn import(config: &mut Config, file: &Value) -> Result<(Kind, String), Error> {
-    config.import_item("item", file.to_string().as_bytes()).map(|imported| (imported.kind, imported.name))
+    config.import_item(file.to_string().as_bytes()).map(|imported| (imported.kind, imported.name))
 }
 
-pub(crate) fn refusal(file: &Value) -> String {
+fn refusal(file: &Value) -> String {
     let mut config = Config::default();
     let error = import(&mut config, file).unwrap_err();
     assert!(error.is_refusal(), "{error}");
@@ -57,7 +58,7 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
         if kind != Kind::Connection {
             assert_eq!(file, head, "every field of the {kind}");
         }
-        let imported = config.import_item(name, text.as_bytes()).unwrap();
+        let imported = config.import_item(text.as_bytes()).unwrap();
         assert_eq!((imported.kind, &imported.name), (kind, &format!("{name} (2)")));
         let copy = config.current_fields(kind, Some(&imported.name)).unwrap();
         assert_eq!(without(copy, &["name", "account"]), without(fields, &["name", "account"]), "{kind}");
@@ -79,7 +80,7 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
 fn an_imported_book_numbers_its_entries_without_a_uid_past_its_highest() {
     let mut config = Config::default();
     let file = json!({"version": 0, "kind": "lore_book", "name": "World", "entries": [{}, {"uid": 4}, {}]});
-    config.import_item("World", file.to_string().as_bytes()).unwrap();
+    config.import_item(file.to_string().as_bytes()).unwrap();
     let book = config.lore_book("World").unwrap();
     let uids: Vec<i64> = book.entries.iter().map(|entry| entry.uid).collect();
     assert_eq!((uids, book.next_uid), (vec![5, 4, 6], 7));
@@ -87,10 +88,16 @@ fn an_imported_book_numbers_its_entries_without_a_uid_past_its_highest() {
 
 #[test]
 fn an_item_file_is_refused_for_anything_its_export_would_not_write() {
-    let invalid = Config::default().import_item("item", b"{\"kind\": ").unwrap_err();
+    let invalid = Config::default().import_item(b"{\"kind\": ").unwrap_err();
     assert_eq!(invalid.to_string(), "Not a valid item file.");
-    for file in [json!(["Nyx"]), json!({"name": "Nyx", "description": "A courier.", "first_mes": "Hi."})] {
-        assert_eq!(refusal(&file), "Not a valid item file.", "JSON without a kind, a card among it: {file}");
+    let foreign = [
+        json!(["Nyx"]),
+        json!({"name": "Nyx", "description": "A courier.", "first_mes": "Hi."}),
+        json!({"entries": {"0": {"key": ["fog"], "content": "Fog."}}}),
+        json!({"name": "ChatML", "input_sequence": "<|im_start|>user", "output_sequence": "<|im_start|>assistant"}),
+    ];
+    for file in foreign {
+        assert_eq!(refusal(&file), "Not a valid item file.", "JSON without a kind: {file}");
     }
     assert_eq!(refusal(&json!({"kind": "lorebook", "name": "Lore"})), "Unknown item kind \"lorebook\".");
     for (version, named) in [(json!(1), "1"), (json!("0"), "\"0\"")] {
@@ -137,6 +144,18 @@ fn an_absent_field_takes_its_type_s_default_and_a_display_name_the_file_s_own_na
     import(&mut config, &json!({"kind": "context_template", "name": "Bare"})).unwrap();
     let bare = config.context_templates.iter().find(|template| template.name == "Bare").unwrap();
     assert!(bare.rows.is_empty(), "the type's default, not the built-in's");
+}
+
+#[test]
+fn the_runtime_saves_an_import_and_logs_it() {
+    let (paths, runtime) = scratch::prepared("item-import");
+    let mark = logs::mark();
+    let file = json!({"kind": "persona", "name": "Ada", "description": "Me."});
+    runtime.import_item(file.to_string().as_bytes()).unwrap();
+    let logged = "INFO ashyo::runtime Imported library item Persona \"Ada\"";
+    assert!(logs::lines_since(mark).iter().any(|line| line == logged), "{logged}");
+    let saved = Config::load(&paths.config_file).unwrap();
+    assert!(saved.personas.iter().any(|persona| persona.name == "Ada"), "the import is saved in the config");
 }
 
 #[test]

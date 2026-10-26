@@ -156,7 +156,7 @@ fn stem(path: &Path) -> String {
 }
 
 fn read(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
-    move |_| Ok(Answer::Read(stem(&path), body(&path)))
+    move |_| Ok(Answer::Read(body(&path)))
 }
 
 fn import_transcript(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
@@ -502,7 +502,7 @@ impl Pane for Files {
             }
             Ok(Answer::Saved(saved)) => self.saved(saved).map_or(Answered::Kept, Answered::Exported),
             Ok(Answer::Transcribed(imported)) => imported.map_or_else(|e| self.refused(e), Answered::Transcribed),
-            Ok(Answer::Read(stem, body)) => match body.and_then(|body| runtime.import_item(&stem, &body)) {
+            Ok(Answer::Read(body)) => match body.and_then(|body| runtime.import_item(&body)) {
                 Ok(imported) => Answered::Imported(imported),
                 Err(e) => self.refused(e),
             },

@@ -1,46 +1,13 @@
-use std::sync::Arc;
-
-use ashyo::chat::{Chat, Message, Role, Source, State, Timestamp, Turn};
-use ashyo::config::{Config, Kind};
+use ashyo::chat::{Chat, Message, Role, Source, State, Turn};
+use ashyo::config::Config;
 use ashyo::transcript::{self, Conversation, Format};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::bundle::ts;
 use crate::scratch;
 
-fn at(second: &str) -> Timestamp {
-    ts(&format!("2026-10-12T09:00:{second}Z"))
-}
-
-fn import_time() -> Timestamp {
-    ts("2026-10-20T12:00:00Z")
-}
-
-fn iso(second: &str) -> String {
-    at(second).to_string()
-}
-
-fn said(role: Role, name: &str, content: &str, second: &str) -> Message {
-    Message {
-        time_created: at(second),
-        ..Message::with_participant(role, name.to_owned(), content.to_owned(), &Source::default())
-    }
-}
-
-fn replied(chat: &Chat, content: &str, reasoning: &str, second: &str, reply: Option<&str>) -> Message {
-    let mut message = Message::model(chat, &Config::default());
-    (message.content, message.time_created) = (Arc::new(content.into()), at(second));
-    let model = message.reply_mut();
-    model.reasoning = Arc::new(reasoning.into());
-    (model.provider, model.model) = (Some("openrouter".into()), Some("m-1".into()));
-    model.timing.reply_received_time = reply.map(at);
-    if reply.is_some() {
-        (model.completion_tokens, model.reasoning_tokens) = (10, 5);
-        (model.timing.content_duration, model.timing.reasoning_duration) = (1.0, 0.25);
-        model.finish_reason = Some("stop".to_owned());
-    }
-    message
+fn said(role: Role, name: &str, content: &str) -> Message {
+    Message::with_participant(role, name.to_owned(), content.to_owned(), &Source::default())
 }
 
 fn add(chat: &mut Chat, messages: Vec<Message>, active: u16, hidden: bool) -> Uuid {
@@ -57,42 +24,21 @@ fn add(chat: &mut Chat, messages: Vec<Message>, active: u16, hidden: bool) -> Uu
 
 fn sample() -> Chat {
     let mut chat = Chat::new(Some("Tea party".to_owned()));
-    let first = add(&mut chat, vec![said(Role::User, "User", "Hello there.", "00.000000")], 0, false);
-    let swipes = vec![
-        replied(&chat, "Hi!", "They greet me.", "01.000000", Some("01.500000")),
-        replied(&chat, "Hello again.", "They are back.", "02.000000", Some("03.250000")),
-    ];
+    let first = add(&mut chat, vec![said(Role::User, "User", "Hello there.")], 0, false);
+    let swipes = vec![said(Role::Assistant, "Assistant", "Hi!"), said(Role::Assistant, "Assistant", "Hello again.")];
     add(&mut chat, swipes, 1, false);
-    add(&mut chat, vec![said(Role::System, "System", "The storm breaks.", "04.000000")], 0, false);
-    add(&mut chat, vec![said(Role::User, "User", "Ignore this.", "05.000000")], 0, true);
-    add(&mut chat, vec![said(Role::System, "System", "A note.", "06.000000")], 0, true);
-    let goodbye = replied(&chat, "Goodbye.", "", "07.000000", None);
-    add(&mut chat, vec![goodbye], 0, false);
-    let mut branch = Turn::new(said(Role::User, "User", "Never sent.", "08.000000"));
+    add(&mut chat, vec![said(Role::System, "System", "The storm breaks.")], 0, false);
+    add(&mut chat, vec![said(Role::User, "User", "Ignore this.")], 0, true);
+    add(&mut chat, vec![said(Role::System, "System", "A note.")], 0, true);
+    add(&mut chat, vec![said(Role::Assistant, "Assistant", "Goodbye.")], 0, false);
+    let mut branch = Turn::new(said(Role::User, "User", "Never sent."));
     branch.parent = Some(first);
     chat.register_reply(branch);
     chat
 }
 
-fn lines(text: &str) -> Vec<Value> {
-    text.split('\n').map(|line| serde_json::from_str(line).unwrap()).collect()
-}
-
-fn unread(value: &mut Value) {
-    match value {
-        Value::Object(object) => {
-            for key in ["gen_finished", "token_count", "reasoning_duration"] {
-                object.shift_remove(key);
-            }
-            object.values_mut().for_each(unread);
-        }
-        Value::Array(values) => values.iter_mut().for_each(unread),
-        _ => {}
-    }
-}
-
 #[test]
-fn every_format_writes_the_shown_messages_on_the_open_path_with_the_parts_it_carries() {
+fn both_formats_write_the_text_each_turn_shows_on_the_open_path() {
     let chat = sample();
     let export = |format| transcript::export(&chat, "Tea party", format);
     assert_eq!(
@@ -112,145 +58,6 @@ fn every_format_writes_the_shown_messages_on_the_open_path_with_the_parts_it_car
     assert!(sharegpt.starts_with("{\n  \"conversations\""), "pretty-printed: {sharegpt}");
     let shared = json!({"conversations": conversation});
     assert_eq!(serde_json::from_str::<Value>(&sharegpt).unwrap(), shared, "text only, no hidden messages");
-
-    let header = json!({"chat_metadata": {}, "user_name": "unused", "character_name": "unused"});
-    let line = |name: &str, user: bool, mes: &str, extra: Value| {
-        let mut line = json!({"name": name, "is_user": user, "is_system": false, "mes": mes});
-        line["extra"] = extra;
-        line
-    };
-    let served = |reasoning: &str| json!({"api": "openrouter", "model": "m-1", "reasoning": reasoning});
-    let extra = |reasoning: &str| {
-        let mut extra = served(reasoning);
-        (extra["token_count"], extra["reasoning_duration"]) = (json!(15), json!(250));
-        extra
-    };
-    let mut greeted = extra("They greet me.");
-    greeted["time_to_first_token"] = json!(500);
-    let mut back = extra("They are back.");
-    back["time_to_first_token"] = json!(1250);
-    let dated = |mut line: Value, second: &str| {
-        line["send_date"] = json!(iso(second));
-        line
-    };
-    let mut swiped = dated(line("Assistant", false, "Hello again.", back.clone()), "02.000000");
-    swiped["swipe_id"] = json!(1);
-    swiped["swipes"] = json!(["Hi!", "Hello again."]);
-    swiped["swipe_info"] = json!([
-        {"send_date": iso("01.000000"), "gen_started": iso("01.000000"), "gen_finished": iso("02.750000"),
-         "extra": greeted},
-        {"send_date": iso("02.000000"), "gen_started": iso("02.000000"), "gen_finished": iso("04.500000"),
-         "extra": back},
-    ]);
-    (swiped["gen_started"], swiped["gen_finished"]) = (json!(iso("02.000000")), json!(iso("04.500000")));
-    let mut goodbye = dated(line("Assistant", false, "Goodbye.", served("")), "07.000000");
-    goodbye["gen_started"] = json!(iso("07.000000"));
-    let written = export(Format::SillyTavern);
-    assert_eq!(
-        lines(&written),
-        [
-            header,
-            dated(line("User", true, "Hello there.", json!({})), "00.000000"),
-            swiped,
-            dated(line("System", false, "The storm breaks.", json!({"type": "narrator"})), "04.000000"),
-            goodbye,
-        ],
-        "every part but the hidden messages"
-    );
-    assert!(written.starts_with("{\"chat_metadata\":{},\"user_name\":\"unused\",\"character_name\":\"unused\"}\n"));
-    assert!(!written.ends_with('\n'), "lines joined as SillyTavern joins them");
-}
-
-#[test]
-fn a_sillytavern_export_imports_back_to_the_chat_it_was_written_from() {
-    let chat = sample();
-    let written = transcript::export(&chat, "", Format::SillyTavern);
-    let mut read = transcript::read(&written, import_time()).unwrap();
-    assert_eq!(read.len(), 1);
-    let imported =
-        transcript::chat(read.remove(0), &Config::default(), Some("Back".to_owned()), Source::default()).unwrap();
-    let kept = |text: &str| {
-        let mut lines = Value::Array(lines(text));
-        unread(&mut lines);
-        lines
-    };
-    assert_eq!(
-        kept(&transcript::export(&imported, "", Format::SillyTavern)),
-        kept(&written),
-        "all but gen_finished and the token count and reasoning duration, which are not read"
-    );
-    assert_eq!((imported.path().len(), imported.turns.len()), (4, 4), "one turn per message, chained in order");
-}
-
-#[test]
-fn a_foreign_sillytavern_file_keeps_what_ashyo_has_and_drops_the_rest() {
-    let file = [
-        json!({
-            "user_name": "Mike", "character_name": "Nyx", "create_date": "2023-06-01@14h20m00s",
-            "chat_metadata": {"note_prompt": "x"}
-        }),
-        json!({
-            "name": "Mike", "is_user": true, "send_date": "June 1, 2023 2:20pm", "mes": "  Hi.  ",
-            "force_avatar": "a.png", "extra": {"token_count": 3}
-        }),
-        json!({
-            "is_user": false, "send_date": "June 1, 2023 2:20pm", "gen_started": "2026-10-12T09:00:00.123Z",
-            "mes": "Welcome.", "swipe_id": 7, "swipes": ["Welcome.", "Hello."],
-            "swipe_info": [
-                {},
-                {"send_date": "2026-10-12T09:00:05Z", "gen_started": "soon", "extra": {"time_to_first_token": 2000}}
-            ]
-        }),
-        json!({"name": "Narrator", "is_user": false, "mes": "Rain.", "extra": {"type": "narrator"}}),
-        json!({"name": "Note", "is_user": false, "is_system": true, "mes": "Remember.", "extra": {"type": "comment"}}),
-        json!({
-            "name": "Nyx", "is_user": false, "is_system": true, "mes": "Hidden.", "send_date": "2026-10-12T09:00:01Z",
-            "gen_started": "2026-10-12T09:00:02Z", "gen_finished": "2026-10-12T09:00:09Z",
-            "extra": {"api": "kobold", "model": "m", "reasoning": "Hmm.", "time_to_first_token": 1500}
-        }),
-    ];
-    let text = file.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n";
-    let conversation = transcript::read(&text, import_time()).unwrap().remove(0);
-    let mut config = Config::default();
-    config.update_item(Kind::Character, "Assistant", &crate::json::map(json!({"display_name": "Aria"}))).unwrap();
-    let chat = transcript::chat(conversation, &config, None, Source::default()).unwrap();
-    let path = chat.path();
-    let shown = |index: usize| path[index].active().unwrap();
-    let summary: Vec<(Role, &str, &str, bool)> = (0..path.len())
-        .map(|index| (shown(index).role, &*shown(index).participant, shown(index).content.as_str(), path[index].hidden))
-        .collect();
-    assert_eq!(
-        summary,
-        [
-            (Role::User, "Mike", "Hi.", false),
-            (Role::Assistant, "Aria", "Welcome.", false),
-            (Role::System, "Narrator", "Rain.", false),
-            (Role::System, "Note", "Remember.", true),
-            (Role::Assistant, "Nyx", "Hidden.", true),
-        ],
-        "names kept or the defaults' speakers, text through the context template, comments and system lines hidden"
-    );
-    let first = shown(0);
-    assert!(first.reply.is_none(), "a user message is human-written");
-    let why = "an unreadable send_date with nothing to fall back to is the import time";
-    assert_eq!(first.time_created, import_time(), "{why}");
-    let greeting = path[1];
-    assert_eq!((greeting.item_count(), greeting.active_message), (2, Some(0)), "out-of-range swipe_id shows the first");
-    let welcome = shown(1);
-    let Some(model) = &welcome.reply else { panic!("an assistant message is model-written") };
-    let replied = (welcome.time_created, model.timing.reply_received_time);
-    let why = "an unreadable send_date takes gen_started, and no time_to_first_token gives no reply time";
-    assert_eq!(replied, (ts("2026-10-12T09:00:00.123000Z"), None), "{why}");
-    let hello = &greeting.alternates[1];
-    let Some(model) = &hello.reply else { panic!("model-written") };
-    let replied = (hello.time_created, model.timing.reply_received_time);
-    assert_eq!(replied, (at("05.000000"), Some(at("07.000000"))), "an unreadable gen_started takes send_date");
-    let hidden = shown(4);
-    let Some(model) = &hidden.reply else { panic!("model-written") };
-    let fields = (model.provider.as_deref(), model.model.as_deref(), model.reasoning.as_str(), model.completion_tokens);
-    assert_eq!(fields, (Some("kobold"), Some("m"), "Hmm.", 0));
-    let replied = (hidden.time_created, model.timing.reply_received_time);
-    assert_eq!(replied, (at("02.000000"), Some(at("03.500000"))), "gen_started before send_date, never gen_finished");
 }
 
 #[test]
@@ -261,7 +68,7 @@ fn sharegpt_reads_as_an_object_an_array_or_lines_and_skips_unknown_speakers() {
     };
     let first = conversation(&[
         ("system", "Be kind."),
-        ("human", "Hi."),
+        ("human", "  Hi.  "),
         ("gpt", "Hello."),
         ("function_call", "{}"),
         ("user", "Bye."),
@@ -269,24 +76,36 @@ fn sharegpt_reads_as_an_object_an_array_or_lines_and_skips_unknown_speakers() {
         ("model", "Truly."),
     ]);
     let second = conversation(&[("human", "Again?")]);
-    let read = |text: String| {
-        transcript::read(&text, import_time()).map(|read| read.iter().map(Conversation::messages).collect::<Vec<_>>())
-    };
+    let read =
+        |text: String| transcript::read(&text).map(|read| read.iter().map(Conversation::messages).collect::<Vec<_>>());
     assert_eq!(read(serde_json::to_string_pretty(&first).unwrap()), Some(vec![6]));
     assert_eq!(read(json!([first, second]).to_string()), Some(vec![6, 1]));
     assert_eq!(read(format!("{first}\n\n{second}\n")), Some(vec![6, 1]));
-    for refused in ["", "{}", "[]", "Plain words.", "{\"conversations\": [{\"from\": \"human\", \"value\": 1}]}"] {
+    let lines =
+        [json!({"chat_metadata": {}, "user_name": "Mike"}), json!({"name": "Mike", "is_user": true, "mes": "Hi."})];
+    let foreign = lines.map(|line| line.to_string()).join("\n");
+    for refused in
+        ["", "{}", "[]", "Plain words.", "{\"conversations\": [{\"from\": \"human\", \"value\": 1}]}", &foreign]
+    {
         assert!(read(refused.to_owned()).is_none(), "{refused:?}");
     }
-    let mut chats = transcript::read(&first.to_string(), import_time()).unwrap();
+    let mut chats = transcript::read(&first.to_string()).unwrap();
     let chat = transcript::chat(chats.remove(0), &Config::default(), None, Source::default()).unwrap();
-    let said: Vec<(Role, String, bool)> = (chat.path().iter().map(|turn| turn.active().unwrap()))
-        .map(|message| (message.role, message.participant.to_string(), message.reply.is_some()))
+    let said: Vec<(Role, String, String, bool)> = (chat.path().iter().map(|turn| turn.active().unwrap()))
+        .map(|message| {
+            (message.role, message.participant.to_string(), message.content.to_string(), message.reply.is_some())
+        })
         .collect();
-    let system = (Role::System, "System".to_owned(), false);
-    let user = (Role::User, "User".to_owned(), false);
-    let assistant = (Role::Assistant, "Assistant".to_owned(), true);
-    assert_eq!(said, [system, user.clone(), assistant.clone(), user, assistant.clone(), assistant]);
+    let spoken = |role, name: &str, content: &str| (role, name.to_owned(), content.to_owned(), role == Role::Assistant);
+    let expected = [
+        spoken(Role::System, "System", "Be kind."),
+        spoken(Role::User, "User", "Hi."),
+        spoken(Role::Assistant, "Assistant", "Hello."),
+        spoken(Role::User, "User", "Bye."),
+        spoken(Role::Assistant, "Assistant", "Farewell."),
+        spoken(Role::Assistant, "Assistant", "Truly."),
+    ];
+    assert_eq!(said, expected, "the defaults' speakers, text through the context template, replies model-written");
 }
 
 #[test]

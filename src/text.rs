@@ -11,13 +11,6 @@ pub(crate) fn is_blank(text: &str) -> bool {
     trim_whitespace(text).is_empty()
 }
 
-pub(crate) fn series(parts: &[String]) -> String {
-    match parts {
-        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => parts.concat(),
-    }
-}
-
 pub fn width(text: &str) -> usize {
     text.graphemes(true).map(UnicodeWidthStr::width).sum::<usize>()
         + text.chars().filter(|&char| matches!(char, '\u{FF9E}' | '\u{FF9F}')).count()

@@ -25,4 +25,4 @@ default-filter = 'test(/^provider::/) | test(/^transport::/) | test(/^auth::/) |
 default-filter = 'test(/^prompt::/) | test(/^context::/) | test(/^context_records::/) | test(/^lore::/)'
 
 [profile.config]
-default-filter = 'test(/^config::/) | test(/^settings::/) | test(/^item_file::/) | test(/^sillytavern::/) | test(/^world_info::/)'
+default-filter = 'test(/^config::/) | test(/^settings::/) | test(/^item_file::/)'
