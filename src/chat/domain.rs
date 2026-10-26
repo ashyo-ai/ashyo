@@ -1066,7 +1066,7 @@ impl Chat {
 
     pub fn rename(&mut self, name: &str) -> Result<()> {
         self.name = Some(chat_name(name)?);
-        self.mark_modified();
+        self.unsaved.change_state();
         Ok(())
     }
 }

@@ -144,10 +144,9 @@ fn rename_collapses_whitespace_and_requires_a_name() {
         assert_eq!(error.to_string(), "Chat name is required.");
     }
     assert_eq!(chat.name, None);
-    assert_eq!(chat.time_modified, None);
     chat.rename("  Tea \n\n with\tAria ").unwrap();
     assert_eq!(chat.name.as_deref(), Some("Tea with Aria"));
-    assert!(chat.time_modified.is_some());
+    assert_eq!(chat.time_modified, None, "a rename stamps no modified time");
 }
 
 #[test]

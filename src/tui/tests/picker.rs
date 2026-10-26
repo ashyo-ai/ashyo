@@ -586,32 +586,32 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
         ((Some("Rename".to_owned()), None, vec![]), Some("Tea party".to_owned()))
     );
     backs_to_menu(&mut app, "Rename");
-    let modified = |app: &App| app.runtime.catalog_entry(&tea).unwrap().meta.time_modified;
-    let before = modified(&app);
+    let saved = |app: &App| app.runtime.catalog_entry(&tea).unwrap().meta.time_saved;
+    let before = saved(&app);
     submit(&mut app, "  ");
-    assert!(picker(&mut app).mode == Mode::Rows && modified(&app) == before, "unchanged, the field closes unwritten");
+    assert!(picker(&mut app).mode == Mode::Rows && saved(&app) == before, "unchanged, the field closes unwritten");
     run_act(&mut app, "Rename");
     erase(&mut app);
     submit(&mut app, " ");
     assert_eq!(refused(&mut app).as_deref(), Some("Chat name is required."));
     assert_eq!(field_text(&app).as_deref(), Some(" "), "the field stays open");
     submit(&mut app, "Iced  coffee");
-    assert_eq!(picker_rows(&mut app), [default.as_str(), "Garden", "─", "Iced coffee", "Picnic"]);
+    assert_eq!(picker_rows(&mut app), [default.as_str(), "Garden", "─", "Picnic", "Iced coffee"]);
     let picker = picker(&mut app);
     assert_eq!(
         (picker.chosen().unwrap().id.as_str(), picker.mode == Mode::Rows),
         (tea.as_str(), true),
-        "re-sorted, the highlight on it and the search it left cleared"
+        "in its place, the highlight on it and the search it left cleared"
     );
-    press(&mut app, &[KeyCode::Up]);
+    press(&mut app, &[KeyCode::Up, KeyCode::Up]);
     run_act(&mut app, "Rename");
     erase(&mut app);
     submit(&mut app, "Rose garden");
     assert_eq!(picker_rows(&mut app)[1], "Rose garden");
     assert_eq!(app.parked[0].chat.name, "Rose garden", "the parked chat's own name");
-    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     ctrl(&mut app, 's');
-    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     run_act(&mut app, "Rename");
     submit(&mut app, "s");
     assert_eq!(popup(&app).and_then(|popup| popup.error.as_deref()), Some(OPENING));

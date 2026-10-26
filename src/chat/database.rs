@@ -762,7 +762,7 @@ impl Store {
         self.done(self.update(|tx| {
             check_version(tx, &self.path)?;
             let at = at.as_microsecond();
-            tx.execute("UPDATE chat SET name = ?1, time_modified = ?2, time_saved = ?2", params![name, at])?;
+            tx.execute("UPDATE chat SET name = ?1, time_saved = ?2", params![name, at])?;
             Ok(read_chat(tx)?.0)
         }))
     }
