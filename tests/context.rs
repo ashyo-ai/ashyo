@@ -37,10 +37,6 @@ fn set_character(chat: &mut Chat, config: &Config, key: &str, value: &Value) {
     chat.set_setting(config, Kind::Character, key, value).unwrap();
 }
 
-fn snapshot(chat: &Chat, config: &Config, request_type: GenerationType) -> Snapshot {
-    full_snapshot(chat, config, request_type, None)
-}
-
 #[derive(Default)]
 struct StubCounts {
     item: Option<i64>,
@@ -346,7 +342,7 @@ fn the_estimate_stays_within_a_token_per_entry_of_the_rendered_prompt_under_each
 #[test]
 fn an_inserted_item_is_priced_as_a_message_of_its_role() {
     let (config, chat) = standard_chat();
-    let mut snapshot = snapshot(&chat, &config, GenerationType::Send);
+    let mut snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     let inserted = |content| placed(Role::System, Placement::Depth(1), content);
     snapshot.plan.candidates.splice(1..1, [inserted("Assistant hears rain."), inserted("Night comes.")]);
     snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
@@ -559,7 +555,7 @@ fn the_margin_is_fixed_on_the_estimate_path() {
 fn a_real_count_is_held_against_the_window_less_the_reserve_and_an_estimate_against_the_effective_budget() {
     let (config, chat) = greeting_chat();
     let budget = Some(Budget::new(4096, 256, 500));
-    let mut snapshot = Snapshot { budget, ..snapshot(&chat, &config, GenerationType::Send) };
+    let mut snapshot = Snapshot { budget, ..full_snapshot(&chat, &config, GenerationType::Send, None) };
     let estimate = PromptEstimate { total: 3500, overhead: Vec::new() };
     let figures =
         |snapshot: &Snapshot| build_prompt_budget(snapshot, &estimate).map(|budget| (budget.remaining, budget.over));
