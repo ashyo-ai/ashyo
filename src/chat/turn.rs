@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use super::container;
 use super::{
     Chat, Direction, Hash, Message, ModelReply, Role, SWIPE_LIMIT, SYSTEM_NAME, Source, Stretch, Text, Timestamp,
     Tokens, Turn,
@@ -19,6 +18,10 @@ pub(crate) fn participant(chat: &Chat, config: &Config, role: Role) -> String {
 
 pub(crate) fn token_count(count: u64) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+fn swipe(index: usize) -> u16 {
+    u16::try_from(index).expect("a turn holds at most SWIPE_LIMIT messages")
 }
 
 impl Message {
@@ -147,7 +150,7 @@ impl Turn {
     }
 
     pub fn message_count(&self) -> u16 {
-        container::swipe(self.alternates.len())
+        swipe(self.alternates.len())
     }
 
     pub(super) fn message_index(&self, id: Uuid) -> Option<usize> {
@@ -163,7 +166,8 @@ impl Turn {
     }
 
     pub fn append_item(&mut self, message: Message, now: Timestamp) {
-        container::append(&mut self.alternates, &mut self.active_message, message);
+        self.active_message = Some(swipe(self.alternates.len()));
+        self.alternates.push(message);
         self.mark_modified(now);
     }
 
@@ -179,7 +183,7 @@ impl Turn {
                 Direction::Left => active + count - 1,
                 Direction::Right => active + 1,
             };
-            self.active_message = Some(container::swipe(next % count));
+            self.active_message = Some(swipe(next % count));
             self.mark_modified(now);
         }
     }
