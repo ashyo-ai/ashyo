@@ -44,7 +44,6 @@ pub enum Numbers<'a> {
 #[derive(Clone, Copy)]
 enum Fact {
     Label,
-    Placement,
     Depth,
     Ordinal,
     Participant,
@@ -56,14 +55,13 @@ impl Fact {
         match self {
             Fact::Label => "",
             Fact::Depth | Fact::Ordinal => " ",
-            Fact::Placement | Fact::Participant | Fact::Entry => " · ",
+            Fact::Participant | Fact::Entry => " · ",
         }
     }
 
     fn resolve(self, item: &Candidate, numbers: Numbers) -> Option<String> {
         match self {
             Fact::Label => Some(item.kind.label().to_owned()),
-            Fact::Placement => item.placement.label(item.role),
             Fact::Depth => match item.placement {
                 Placement::Depth(depth) => Some(format!("{depth} ({})", item.role.label().to_lowercase())),
                 Placement::Top => None,
@@ -96,9 +94,9 @@ struct Entry {
     origin: Origin,
 }
 
-const LABEL_HEADER: &[Fact] = &[Fact::Label, Fact::Placement];
+const LABEL_HEADER: &[Fact] = &[Fact::Label];
 
-const LORE_HEADER: &[Fact] = &[Fact::Label, Fact::Placement, Fact::Entry];
+const LORE_HEADER: &[Fact] = &[Fact::Label, Fact::Entry];
 
 const EXAMPLE_LORE_HEADER: &[Fact] = &[Fact::Label, Fact::Entry, Fact::Participant];
 
@@ -113,9 +111,7 @@ impl CandidateKind {
         let (category, order, evictable, header, origin): (Category, u8, bool, &'static [Fact], Origin) = match self {
             SystemPrompt => (Category::SystemPrompt, 0, false, LABEL_HEADER, ContextTemplate),
             CharacterDescription => (Injections, 0, false, LABEL_HEADER, ContextTemplate),
-            CharacterExampleMessages => {
-                (Injections, 1, true, &[Fact::Label, Fact::Placement, Fact::Participant], ContextTemplate)
-            }
+            CharacterExampleMessages => (Injections, 1, true, &[Fact::Label, Fact::Participant], ContextTemplate),
             LoreBeforeExamples => (Injections, 2, true, EXAMPLE_LORE_HEADER, LoreBook),
             LoreAfterExamples => (Injections, 3, true, EXAMPLE_LORE_HEADER, LoreBook),
             Persona => (Injections, 4, false, LABEL_HEADER, ContextTemplate),
@@ -131,10 +127,6 @@ impl CandidateKind {
 
     pub fn overview_label(self) -> &'static str {
         self.get_str("overview").expect("every kind carries an overview label")
-    }
-
-    pub fn category(self) -> Category {
-        self.entry().category
     }
 
     pub fn is_evictable(self) -> bool {
@@ -203,7 +195,7 @@ pub fn collect_context_item_groups<'a>(items: impl IntoIterator<Item = &'a Candi
     Category::iter()
         .map(|category| {
             let members: Vec<&Candidate> =
-                items.iter().copied().filter(|item| item.kind.category() == category).collect();
+                items.iter().copied().filter(|item| item.kind.entry().category == category).collect();
             Group {
                 category,
                 count: (category != Category::SystemPrompt).then_some(members.len()),

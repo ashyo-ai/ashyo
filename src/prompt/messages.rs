@@ -1,6 +1,6 @@
 use super::placement::arrange_items;
 use super::text::RowUnit;
-use super::{Candidate, CandidateKind, Inputs, Role};
+use super::{Candidate, Inputs, Role};
 use crate::config::PromptPostProcessing;
 
 const STRICT_PLACEHOLDER: &str = "[Start a new chat]";
@@ -95,10 +95,6 @@ impl Inputs {
         chat_completions_content(&self.row_units(items), items, index)
     }
 
-    fn squashes(&self, role: Role, kind: CandidateKind) -> bool {
-        self.squash_system_messages && role == Role::System && !kind.is_example()
-    }
-
     fn post_process(&self, messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
         match self.prompt_post_processing {
             PromptPostProcessing::None => messages,
@@ -121,7 +117,10 @@ impl Inputs {
             let item = &selected[index];
             let mut content = self.render_speaker_label(item).unwrap_or_default();
             content.push_str(&chat_completions_content(&units, selected, index));
-            (self.squashes(item.role, item.kind), message(item.role, content))
+            (
+                self.squash_system_messages && item.role == Role::System && !item.kind.is_example(),
+                message(item.role, content),
+            )
         });
         self.post_process(squash(messages))
     }

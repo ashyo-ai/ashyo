@@ -43,17 +43,6 @@ pub enum CandidateKind {
 }
 
 impl CandidateKind {
-    fn is_context_row(self) -> bool {
-        matches!(
-            self,
-            CandidateKind::SystemPrompt
-                | CandidateKind::Persona
-                | CandidateKind::CharacterDescription
-                | CandidateKind::LoreEarly
-                | CandidateKind::LoreLate
-        )
-    }
-
     pub fn is_lore(self) -> bool {
         matches!(
             self,
@@ -123,6 +112,13 @@ impl Candidate {
     }
 
     pub fn is_context_row(&self) -> bool {
-        self.kind.is_context_row() && self.placement.is_top()
+        matches!(
+            self.kind,
+            CandidateKind::SystemPrompt
+                | CandidateKind::Persona
+                | CandidateKind::CharacterDescription
+                | CandidateKind::LoreEarly
+                | CandidateKind::LoreLate
+        )
     }
 }

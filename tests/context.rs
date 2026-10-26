@@ -82,7 +82,7 @@ fn item_with(kind: CandidateKind, participant: Option<&str>, parent: Option<&str
 }
 
 #[test]
-fn an_item_s_header_names_its_turn_participant_label_or_placement() {
+fn an_item_s_header_names_its_turn_participant_and_label() {
     let mut config = config(&json!([{"section": "system_prompt"}]));
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     add_user_turn(&mut chat, "Hello.");
@@ -97,7 +97,6 @@ fn an_item_s_header_names_its_turn_participant_label_or_placement() {
         (item(CandidateKind::CharacterExampleMessages), "Character · Example Messages"),
         (named.clone(), "Lore (late) · Dragons"),
         (Candidate { lore: lore(""), ..item(CandidateKind::LoreEarly) }, "Lore (early)"),
-        (Candidate { placement: Placement::Depth(4), ..named.clone() }, "Lore (late) · Depth 4 · System · Dragons"),
     ];
     for (candidate, header) in &cases {
         assert_eq!(candidate.header(Numbers::Live(None, None)), *header);

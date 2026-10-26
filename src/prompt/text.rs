@@ -73,23 +73,6 @@ impl Inputs {
             },
         }
     }
-
-    fn past_participant(&self, item: Speech) -> bool {
-        let current = match item.role {
-            Role::User => &self.persona,
-            Role::System | Role::Assistant => &self.character,
-        };
-        item.participant.is_some_and(|participant| participant != current)
-    }
-
-    fn include_speaker_name(&self, instruct: &InstructTemplate, item: Speech) -> bool {
-        matches!(item.role, Role::User | Role::Assistant)
-            && match instruct.include_names {
-                IncludeNames::Always => true,
-                IncludeNames::PastParticipants => self.past_participant(item),
-                IncludeNames::Never => false,
-            }
-    }
 }
 
 impl InstructTemplate {
@@ -146,7 +129,16 @@ impl InstructTemplate {
             prefix.push_str(prefix_sequence);
             prefix.push_str(self.separator());
         }
-        if inputs.include_speaker_name(self, item) && !name.is_empty() {
+        if matches!(item.role, Role::User | Role::Assistant)
+            && match self.include_names {
+                IncludeNames::Always => true,
+                IncludeNames::PastParticipants => {
+                    item.participant.is_some_and(|participant| participant != inputs.speaker_name(item.role, None))
+                }
+                IncludeNames::Never => false,
+            }
+            && !name.is_empty()
+        {
             prefix.push_str(name);
             prefix.push_str(": ");
         }

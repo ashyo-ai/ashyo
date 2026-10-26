@@ -42,7 +42,7 @@ pub fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
 }
 
 pub fn placed(role: Role, placement: Placement, content: &str) -> Candidate {
-    Candidate { placement, ..Candidate::new(CandidateKind::LoreLate, role, content.to_owned()) }
+    Candidate { placement, ..Candidate::new(CandidateKind::LoreAtDepth, role, content.to_owned()) }
 }
 
 pub fn estimate_every_item(estimator: &Estimator, snapshot: &mut Snapshot) {

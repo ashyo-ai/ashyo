@@ -18,13 +18,6 @@ impl Placement {
         *self == Placement::Top
     }
 
-    pub fn label(self, role: Role) -> Option<String> {
-        match self {
-            Placement::Top => None,
-            Placement::Depth(depth) => Some(format!("Depth {depth} · {}", role.label())),
-        }
-    }
-
     fn depth(self) -> Option<usize> {
         match self {
             Placement::Depth(depth) => Some(depth),

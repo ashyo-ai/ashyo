@@ -62,12 +62,6 @@ pub struct LoreRolls {
     pub effects: TimedEffects,
 }
 
-impl LoreRolls {
-    fn roll(&mut self, book: &str, entry: usize, macros: &Macros) -> i64 {
-        *self.rolls.entry((book.to_owned(), entry)).or_insert_with(|| macros.percent())
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoreReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -146,29 +140,25 @@ impl Fired<'_> {
 
 pub(super) struct Activated<'a> {
     merged: Vec<Fired<'a>>,
-    placed: Vec<usize>,
     pub(super) report: LoreReport,
 }
 
 impl Activated<'_> {
     fn placed(&self, position: LorePosition) -> impl Iterator<Item = &Fired<'_>> {
-        let placed = self.placed.iter().map(|&at| &self.merged[at]);
-        placed.filter(move |fired| fired.entry().position == position)
+        self.merged.iter().filter(move |fired| fired.entry().position == position)
     }
 
     pub(super) fn unplaced_examples(&self) -> Vec<SkippedEntry> {
         let beside = [LorePosition::BeforeExamples, LorePosition::AfterExamples];
-        let fired =
-            self.placed.iter().map(|&at| &self.merged[at]).filter(|fired| beside.contains(&fired.entry().position));
+        let fired = self.merged.iter().filter(|fired| beside.contains(&fired.entry().position));
         fired.map(|fired| SkippedEntry::of(fired.entry(), SkipReason::ExamplesNotInPrompt)).collect()
     }
 
     pub(super) fn examples(&self, position: LorePosition) -> Vec<&Fired<'_>> {
-        if position != LorePosition::BeforeExamples {
-            return self.placed(position).collect();
+        let mut fired: Vec<&Fired> = self.placed(position).collect();
+        if position == LorePosition::BeforeExamples {
+            fired.sort_by_key(|fired| (Reverse(fired.entry().insertion_order), fired.position));
         }
-        let mut fired: Vec<&Fired> = self.merged.iter().filter(|fired| fired.entry().position == position).collect();
-        fired.sort_by_key(|fired| (Reverse(fired.entry().insertion_order), fired.position));
         fired
     }
 }
@@ -230,12 +220,6 @@ fn standalone(haystack: &str, key: &str) -> Option<usize> {
 struct Folded {
     text: String,
     folded: String,
-}
-
-impl Folded {
-    fn new(text: &str) -> Folded {
-        Folded { text: text.to_owned(), folded: text.to_lowercase() }
-    }
 }
 
 #[derive(Default)]
@@ -710,7 +694,7 @@ pub(super) fn activate_lore<'a>(books: &[&'a LoreBook], scene: &Scene, mut rolls
         widening: false,
         sources: (scene.sources.iter())
             .filter(|(_, text)| !text.is_empty())
-            .map(|(source, text)| (*source, Folded::new(text)))
+            .map(|(source, text)| (*source, Folded { text: text.clone(), folded: text.to_lowercase() }))
             .collect(),
         recursed: Recursed::default(),
     };
@@ -797,7 +781,7 @@ pub(super) fn activate_lore<'a>(books: &[&'a LoreBook], scene: &Scene, mut rolls
             }
             let entry = listed.entry();
             let roll = (entry.probability < 100 && !sticky && !spent.closed(entry)).then(|| Roll {
-                roll: rolls.roll(&listed.book.name, listed.index, scene.macros),
+                roll: *rolls.rolls.entry(listed.identity()).or_insert_with(|| scene.macros.percent()),
                 probability: entry.probability,
             });
             if let Some(roll) = roll.filter(|roll| roll.roll > roll.probability) {
@@ -843,11 +827,10 @@ pub(super) fn activate_lore<'a>(books: &[&'a LoreBook], scene: &Scene, mut rolls
     for fired in &merged {
         clock.start(&fired.book.name, fired.entry());
     }
+    merged.sort_by_key(|fired| (fired.entry().insertion_order, fired.position));
     let budget = budget.map(|budget| LoreBudget { used: spent.used, budget });
     let report = LoreReport { budget, skipped, timed: clock.effects, rolls };
-    let mut placed: Vec<usize> = (0..merged.len()).collect();
-    placed.sort_by_key(|&at| (merged[at].entry().insertion_order, merged[at].position));
-    Activated { merged, placed, report }
+    Activated { merged, report }
 }
 
 pub(super) fn collect_lore_candidates(candidates: &mut Vec<Candidate>, activated: &Activated, section: ContextSection) {

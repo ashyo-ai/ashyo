@@ -244,17 +244,12 @@ fn collect_example_message_candidates(
 
 const EXAMPLE_MARKER: &str = "<START>";
 
-fn find_example_marker(text: &str) -> Option<usize> {
-    text.as_bytes()
-        .windows(EXAMPLE_MARKER.len())
-        .position(|window| window.eq_ignore_ascii_case(EXAMPLE_MARKER.as_bytes()))
-}
-
 fn example_blocks(text: &str) -> Vec<&str> {
     let mut blocks = Vec::new();
     let mut rest = text;
     loop {
-        let index = find_example_marker(rest);
+        let index = (rest.as_bytes().windows(EXAMPLE_MARKER.len()))
+            .position(|window| window.eq_ignore_ascii_case(EXAMPLE_MARKER.as_bytes()));
         let block = trim_whitespace(&rest[..index.unwrap_or(rest.len())]);
         if !block.is_empty() {
             blocks.push(block);
@@ -284,33 +279,6 @@ fn collect_example_lore_candidates(
             }
         }
     }
-}
-
-fn lore_books<'a>(chat: &Chat, config: &'a Config) -> Vec<&'a LoreBook> {
-    let mut books: Vec<&LoreBook> = Vec::new();
-    for book in chat.state.lore.books.iter().filter_map(|name| config.lore_book(name)) {
-        if !books.iter().any(|seen| seen.name == book.name) {
-            books.push(book);
-        }
-    }
-    books
-}
-
-const SCANNED_FIELDS: [(ScanSource, Kind, &str); 2] = [
-    (ScanSource::PersonaDescription, Kind::Persona, "description"),
-    (ScanSource::CharacterDescription, Kind::Character, "description"),
-];
-
-fn scanned_fields(
-    (chat, config): (&Chat, &Config),
-    (template, macros): (&ContextTemplate, &Macros),
-) -> Result<Vec<(ScanSource, String)>> {
-    (SCANNED_FIELDS.iter())
-        .map(|&(source, kind, key)| {
-            let text = text_setting(chat, config, kind, key)?;
-            Ok((source, apply_context_formatting(template, &macros.expand(&text), false)))
-        })
-        .collect()
 }
 
 fn collect_context_row_candidates(
@@ -424,7 +392,20 @@ pub(crate) fn collect_fixed_candidates(
     rolls: LoreRolls,
 ) -> Result<Collected> {
     let template = chat.state.context_template(config)?;
-    let fields = scanned_fields((chat, config), (template, macros))?;
+    let scanned =
+        [(ScanSource::PersonaDescription, Kind::Persona), (ScanSource::CharacterDescription, Kind::Character)];
+    let fields: Vec<(ScanSource, String)> = (scanned.into_iter())
+        .map(|(source, kind)| {
+            let text = text_setting(chat, config, kind, "description")?;
+            Ok((source, apply_context_formatting(template, &macros.expand(&text), false)))
+        })
+        .collect::<Result<_>>()?;
+    let mut books: Vec<&LoreBook> = Vec::new();
+    for book in chat.state.lore.books.iter().filter_map(|name| config.lore_book(name)) {
+        if !books.iter().any(|seen| seen.name == book.name) {
+            books.push(book);
+        }
+    }
     let scene = Scene {
         transcript,
         template,
@@ -435,7 +416,7 @@ pub(crate) fn collect_fixed_candidates(
         generation: request_type.generation_type(),
         sources: &fields,
     };
-    let activated = activate_lore(&lore_books(chat, config), &scene, rolls);
+    let activated = activate_lore(&books, &scene, rolls);
     let mut candidates = Vec::new();
     collect_system_prompt_candidate(&mut candidates, chat, config, macros)?;
     let collecting = ((template, macros), &activated);
