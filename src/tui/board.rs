@@ -519,7 +519,7 @@ fn put(item: &mut Value, key: &str, text: String) {
 
 fn text_title(row: &Row, field: &Field) -> String {
     let described = match &field.target {
-        Target::Participant(kind, "description") => Some(*kind),
+        Target::Participant(kind) => Some(*kind),
         Target::Item(kind, _, key) if key == "description" => Some(*kind),
         _ => None,
     };

@@ -178,12 +178,12 @@ fn setting_rejects_invalid_values_unknown_fields_names_and_templates() {
 fn resetting_removes_one_override() {
     let mut config = config();
     let mut chat = Chat::new(None);
-    let overrides = json!({"description": "Kind.", "personality": "Shy.", "scenario": "Tea."});
+    let overrides = json!({"description": "Kind.", "display_name": "Ivy", "example_messages": ["Tea."]});
     *chat.state.overrides_mut(Kind::Character).unwrap() = map(overrides);
     let reset = |key: &str| settings_patch!(character_resets: vec![key.to_owned()]);
     update(&mut chat, &mut config, &reset("description")).unwrap();
     let kept = chat.state.overrides(Kind::Character).unwrap();
-    assert_eq!(kept.keys().collect::<Vec<_>>(), ["personality", "scenario"], "the others in their order");
+    assert_eq!(kept.keys().collect::<Vec<_>>(), ["display_name", "example_messages"], "the others in their order");
     let error = update(&mut chat, &mut config, &reset("nope")).unwrap_err();
     assert_eq!(error_path(&error), "state.character.overrides.nope");
     assert!(matches!(
@@ -372,13 +372,13 @@ fn selecting_another_participant_clears_its_overrides() {
         &mut config,
         &settings_patch!(
             character: Some("Aria".to_owned()),
-            character_overrides: map(json!({"scenario": "Tea.", "description": "Her."})),
+            character_overrides: map(json!({"display_name": "Ari", "description": "Her."})),
             persona_overrides: map(json!({"description": "Tired."})),
         ),
     )
     .unwrap();
     assert_eq!(chat.state.selection(Kind::Character), Some("Aria"));
-    assert_eq!(*chat.state.overrides(Kind::Character).unwrap(), map(json!({"scenario": "Tea."})));
+    assert_eq!(*chat.state.overrides(Kind::Character).unwrap(), map(json!({"display_name": "Ari"})));
     assert_eq!(*chat.state.overrides(Kind::Persona).unwrap(), tired);
 }
 
@@ -481,7 +481,7 @@ fn greetings_seed_only_an_empty_chat_on_a_character_selection() {
     let mut chat = Chat::new(None);
     chat.state.select(Kind::Character, Some("Nyx".to_owned()));
     let patch = settings_patch!(
-        persona: Some("Ada".to_owned()), character_overrides: map(json!({"scenario": "Roof."})),
+        persona: Some("Ada".to_owned()), character_overrides: map(json!({"description": "Roof."})),
     );
     update(&mut chat, &mut config, &patch).unwrap();
     assert_eq!(chat.item_count(), 0);
@@ -1097,16 +1097,22 @@ fn a_temporary_chat_changes_settings_without_saving() {
 fn library_objects_are_created_or_renamed_and_updated() {
     let (paths, runtime) = seeded("library", &config_value());
     let name = runtime
-        .save_library_object(Kind::Character, None, "Nyx", &map(json!({"description": "Cat.", "scenario": "Roof."})))
+        .save_library_object(
+            Kind::Character,
+            None,
+            "Nyx",
+            &map(json!({"description": "Cat.", "display_name": "Night"})),
+        )
         .unwrap();
     assert_eq!(name, "Nyx");
     let name = runtime
-        .save_library_object(Kind::Character, Some("Nyx"), "Nyx 2", &map(json!({"personality": "Sly."})))
+        .save_library_object(Kind::Character, Some("Nyx"), "Nyx 2", &map(json!({"example_messages": ["Sly."]})))
         .unwrap();
     assert_eq!(name, "Nyx 2");
     let saved = saved_config(&paths);
     let nyx = saved.characters.iter().find(|character| character.name == "Nyx 2").unwrap();
-    assert_eq!((nyx.description.as_str(), nyx.scenario.as_str(), nyx.personality.as_str()), ("Cat.", "Roof.", "Sly."));
+    let read = (nyx.description.as_str(), nyx.display_name.as_str(), nyx.example_messages.as_slice());
+    assert_eq!(read, ("Cat.", "Night", &["Sly.".to_owned()][..]));
 }
 
 #[test]
@@ -1263,7 +1269,7 @@ fn sites(test: &str) -> Sites {
         "system_prompt": {"preset": "Neutral", "overrides": {"content": "Be terse."}},
         "context_template": {"preset": "Story"}, "instruct_template": {"preset": "Plain"},
         "persona": {"preset": "Ada", "overrides": {"description": "Tired."}},
-        "character": {"preset": "Aria", "overrides": {"scenario": "Tea."}}, "lore": {"books": ["World", "Kingdoms"]}
+        "character": {"preset": "Aria", "overrides": {"description": "Tea."}}, "lore": {"books": ["World", "Kingdoms"]}
     });
     chat_sites(seeded(test, &value))
 }

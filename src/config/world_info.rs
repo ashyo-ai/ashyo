@@ -9,43 +9,6 @@ use crate::text::trim_whitespace;
 
 const FILTER: &str = "characterFilter";
 
-const CARD_FIELDS: [(&str, &str); 8] = [
-    ("key", "keys"),
-    ("keysecondary", "secondary_keys"),
-    ("comment", "comment"),
-    ("content", "content"),
-    ("constant", "constant"),
-    ("selective", "selective"),
-    ("order", "insertion_order"),
-    ("uid", "id"),
-];
-
-const CARD_EXTENSIONS: [(&str, &str); 23] = [
-    ("selectiveLogic", "selectiveLogic"),
-    ("depth", "depth"),
-    ("role", "role"),
-    ("probability", "probability"),
-    ("useProbability", "useProbability"),
-    ("group", "group"),
-    ("groupOverride", "group_override"),
-    ("groupWeight", "group_weight"),
-    ("scanDepth", "scan_depth"),
-    ("matchWholeWords", "match_whole_words"),
-    ("useGroupScoring", "use_group_scoring"),
-    ("sticky", "sticky"),
-    ("cooldown", "cooldown"),
-    ("delay", "delay"),
-    ("excludeRecursion", "exclude_recursion"),
-    ("preventRecursion", "prevent_recursion"),
-    ("delayUntilRecursion", "delay_until_recursion"),
-    ("triggers", "triggers"),
-    ("ignoreBudget", "ignore_budget"),
-    ("matchPersonaDescription", "match_persona_description"),
-    ("matchCharacterDescription", "match_character_description"),
-    ("matchCharacterPersonality", "match_character_personality"),
-    ("matchScenario", "match_scenario"),
-];
-
 const GENERATION_TYPES: [&str; 2] = ["send", "swipe"];
 
 const UNNAMED: &str = "Lore book";
@@ -155,8 +118,6 @@ fn lore_entry(entry: &Map<String, Value>) -> Value {
         "case_sensitive": entry.get("caseSensitive").and_then(Value::as_bool),
         "match_whole_words": entry.get("matchWholeWords").and_then(Value::as_bool),
         "match_character_description": flag(entry, "matchCharacterDescription", false),
-        "match_character_personality": flag(entry, "matchCharacterPersonality", false),
-        "match_scenario": flag(entry, "matchScenario", false),
         "match_persona_description": flag(entry, "matchPersonaDescription", false),
         "character_filter": {"names": names, "exclude": exclude},
         "triggers": triggers,
@@ -170,58 +131,6 @@ fn book_order(entry: &Map<String, Value>) -> (bool, Option<i64>, bool, Option<i6
     (shown.is_none(), shown, uid.is_none(), uid)
 }
 
-pub(super) fn book_entries(mut sources: Vec<Map<String, Value>>) -> Vec<Value> {
-    sources.sort_by_key(book_order);
-    let uid = LoreEntry::FIELDS.iter().find(|field| field.key == "uid");
-    #[expect(clippy::cast_precision_loss)]
-    let room = uid.and_then(|field| field.max).map_or(0.0, Number::as_f64) - sources.len() as f64;
-    let mut kept = HashSet::new();
-    (sources.iter())
-        .map(|source| {
-            let mut read = lore_entry(source);
-            if let Some(id) = entry_id(source.get("uid"), room).filter(|&id| kept.insert(id)) {
-                read["uid"] = Value::from(id);
-            }
-            read
-        })
-        .collect()
-}
-
-fn card_position(entry: &Map<String, Value>, extensions: &Map<String, Value>) -> i64 {
-    match number(extensions.get("position")).filter(|position| (0..=6).contains(position)) {
-        Some(position) => position,
-        None => i64::from(entry.get("position").and_then(Value::as_str) != Some("before_char")),
-    }
-}
-
-pub(super) fn card_source(entry: &Map<String, Value>, index: usize) -> Map<String, Value> {
-    let empty = Map::new();
-    let extensions = entry.get("extensions").and_then(Value::as_object).unwrap_or(&empty);
-    let mut fields = Map::new();
-    for (key, card) in CARD_FIELDS {
-        if let Some(value) = entry.get(card) {
-            fields.insert(key.to_owned(), value.clone());
-        }
-    }
-    for (key, extension) in CARD_EXTENSIONS {
-        if let Some(value) = extensions.get(extension) {
-            fields.insert(key.to_owned(), value.clone());
-        }
-    }
-    if let Some(enabled) = entry.get("enabled").and_then(Value::as_bool) {
-        fields.insert("disable".to_owned(), Value::Bool(!enabled));
-    }
-    fields.insert("position".to_owned(), Value::from(card_position(entry, extensions)));
-    let shown = number(extensions.get("display_index")).unwrap_or(index as i64);
-    fields.insert("displayIndex".to_owned(), Value::from(shown));
-    let case_sensitive = match extensions.get("case_sensitive") {
-        Some(value @ (Value::Bool(_) | Value::Null)) => value.clone(),
-        _ => entry.get("case_sensitive").cloned().unwrap_or_default(),
-    };
-    fields.insert("caseSensitive".to_owned(), case_sensitive);
-    fields
-}
-
 pub(super) fn is_world_info(file: &Map<String, Value>) -> bool {
     file.get("entries").is_some_and(Value::is_object)
 }
@@ -229,8 +138,21 @@ pub(super) fn is_world_info(file: &Map<String, Value>) -> bool {
 impl Config {
     pub(super) fn import_world_info(&mut self, stem: &str, file: &Map<String, Value>) -> Result<ImportedItem> {
         let listed = file.get("entries").and_then(Value::as_object).into_iter().flat_map(Map::values);
-        let sources = listed.filter_map(Value::as_object).cloned().collect();
-        let entries = book_entries(sources);
+        let mut sources: Vec<&Map<String, Value>> = listed.filter_map(Value::as_object).collect();
+        sources.sort_by_key(|source| book_order(source));
+        let uid = LoreEntry::FIELDS.iter().find(|field| field.key == "uid");
+        #[expect(clippy::cast_precision_loss)]
+        let room = uid.and_then(|field| field.max).map_or(0.0, Number::as_f64) - sources.len() as f64;
+        let mut kept = HashSet::new();
+        let entries = (sources.iter())
+            .map(|source| {
+                let mut read = lore_entry(source);
+                if let Some(id) = entry_id(source.get("uid"), room).filter(|&id| kept.insert(id)) {
+                    read["uid"] = Value::from(id);
+                }
+                read
+            })
+            .collect();
         let named = match trim_whitespace(stem) {
             "" => UNNAMED,
             stem => stem,

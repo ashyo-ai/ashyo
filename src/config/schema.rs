@@ -53,7 +53,6 @@ pub enum ContextSection {
     LoreEarly,
     Persona,
     Character,
-    Scenario,
     #[strum(serialize = "Lore (late)")]
     LoreLate,
 }
@@ -650,15 +649,9 @@ fields! {
         "Character" {
             display_name: String => Text "Name",
             description: String => TextArea,
-            personality: String => TextArea,
-            scenario: String => TextArea,
-            system_prompt: String => TextArea,
-            prefer_system_prompt: bool => Boolean "Prefer the card's system prompt"
-                "Use the card's system prompt instead of the chat's; {{original}} inserts the chat's.",
             #[serde(deserialize_with = "v::swipe_list")]
             greetings: Vec<Greeting> => CheckboxList,
             example_messages: Vec<String> => TextList,
-            lore_books: Vec<String> => LoreBooks "Lore books",
         }
     }
 }
@@ -729,17 +722,6 @@ impl CharacterFilter {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
-#[serde(rename_all = "snake_case")]
-pub enum LoreInsertionStrategy {
-    #[strum(serialize = "Character lore first")]
-    CharacterFirst,
-    #[strum(serialize = "Chat lore first")]
-    ChatFirst,
-    #[strum(serialize = "Sorted evenly")]
-    Evenly,
-}
-
 fields! {
     #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct LoreEntry {
@@ -774,8 +756,6 @@ fields! {
             case_sensitive: Option<bool> => Tristate "Case-sensitive",
             match_whole_words: Option<bool> => Tristate,
             match_character_description: bool => Boolean,
-            match_character_personality: bool => Boolean,
-            match_scenario: bool => Boolean,
             match_persona_description: bool => Boolean,
             character_filter: CharacterFilter => Characters "Characters",
             triggers: Vec<GenerationType> => Checkboxes "Generation types",
@@ -798,8 +778,6 @@ fields! {
             lore_min_activations_depth: i64 => Number(0..=100) "Minimum activations depth",
             lore_recursive: bool = true => Boolean "Recursive scan",
             lore_max_recursion_steps: i64 => Number(0..=10) "Maximum recursion steps",
-            lore_insertion_strategy: LoreInsertionStrategy = LoreInsertionStrategy::CharacterFirst => Enum
-                "Lore insertion strategy",
             lore_include_names: bool = true => Boolean "Scan with names",
             lore_case_sensitive: bool => Boolean "Case-sensitive keys",
             lore_match_whole_words: bool = true => Boolean "Match whole words",

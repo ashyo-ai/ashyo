@@ -182,12 +182,12 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
     assert_eq!((rows.value.display.as_str(), checkboxes), ("2 of 2 enabled", vec!["[x]", "[x]"]), "a Lore row is on");
     let shipped = fields_item(&runtime, Kind::ContextTemplate, None);
     let rows = &find(&shipped.fields, "rows").value.entries;
-    assert_eq!(rows.len(), 6);
+    assert_eq!(rows.len(), 5);
     let system = ("System prompt", "System prompt prefix");
     assert_eq!(rows[0], entry(Some(0), Some(true), system, false, &[MoveDown, EditPrefix]));
     let lore = ("Lore (early)", "Lore (early) prefix");
     assert_eq!(rows[1], entry(Some(1), Some(true), lore, true, &[MoveUp, MoveDown, EditPrefix]));
-    assert_eq!(rows[5].actions, [MoveUp, EditPrefix]);
+    assert_eq!(rows[4].actions, [MoveUp, EditPrefix]);
 
     let examples = json!({"example_messages": ["A: One.\nB: Two.", "Three."]});
     runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", examples.as_object().unwrap()).unwrap();
@@ -217,8 +217,8 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
     );
 
     let books = json!({"lore_books": ["World", "Kingdoms"]});
-    runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", books.as_object().unwrap()).unwrap();
-    let item = fields_item(&runtime, Kind::Character, Some("Aria"));
+    runtime.save_library_object(Kind::Persona, Some("Ada"), "Ada", books.as_object().unwrap()).unwrap();
+    let item = fields_item(&runtime, Kind::Persona, Some("Ada"));
     let books = find(&item.fields, "lore_books");
     assert_eq!((books.label.as_str(), books.control), ("Lore books", Control::LoreBooks));
     assert_eq!((books.value.value.clone(), books.value.display.as_str()), (json!(["World", "Kingdoms"]), "2 books"));

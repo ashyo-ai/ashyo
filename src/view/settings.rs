@@ -8,7 +8,6 @@ use crate::chat::{Result, Setting, State};
 use crate::config::node::fields;
 use crate::config::registry::Lookup;
 use crate::config::{Config, ConnectionPreset, Kind, LoreSettings, Protocol, ProviderKey};
-use crate::prompt::holds_original;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParticipantOption {
@@ -47,7 +46,6 @@ pub struct ChatSettings {
     pub system_prompt_preset: Option<String>,
     pub system_prompt_default: String,
     pub system_prompt: Option<String>,
-    pub card_system_prompt_inserts_own: Option<bool>,
     pub global_banned_tokens: ItemValue,
     pub persona: String,
     pub character: String,
@@ -147,8 +145,6 @@ impl ChatSettings {
                 .and_then(|overrides| overrides.get("content"))
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            card_system_prompt_inserts_own: (state.preferred_card_system_prompt(config)?)
-                .map(|text| holds_original(&text)),
             global_banned_tokens: ItemValue {
                 display: display(&banned_tokens, Control::BannedTokens, &[]),
                 value: banned_tokens,

@@ -99,7 +99,7 @@ fn groups_partition_items_by_category_and_declaration_order() {
     let items = [
         item(CandidateKind::ChatMessage),
         item(CandidateKind::SystemPrompt),
-        item(CandidateKind::Scenario),
+        item(CandidateKind::LoreEarly),
         item(CandidateKind::Persona),
         item(CandidateKind::ChatMessage),
         item(CandidateKind::CharacterDescription),
@@ -116,37 +116,14 @@ fn groups_partition_items_by_category_and_declaration_order() {
         kinds,
         [
             CandidateKind::CharacterDescription,
-            CandidateKind::Scenario,
             CandidateKind::Persona,
+            CandidateKind::LoreEarly,
             CandidateKind::LoreAtDepth
         ],
         "the kinds in their table order, lore at depth last"
     );
     assert!(groups[0].children.is_empty());
     assert!(groups[2].children.is_empty());
-}
-
-#[test]
-fn a_character_preferring_its_card_s_system_prompt_sends_it_for_the_chat_s() {
-    use CandidateKind::SystemPrompt;
-    use Placement::Top;
-    let mut config = config(&json!([{"section": "system_prompt"}]));
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some("Be kind."));
-    add_user_turn(&mut chat, "Hello.");
-    set_character(&mut chat, &config, "system_prompt", &json!("Card. {{original}}"));
-    let sent = |chat: &Chat, config: &Config| {
-        let items = candidates(chat, config).into_iter().filter(|item| item.kind != CandidateKind::ChatMessage);
-        let origin = |item: &Candidate| item.presentation(Numbers::Live(None, None)).origin;
-        let sent = items.map(|item| (item.kind, item.content.clone(), item.placement, item.role, origin(&item)));
-        sent.collect::<Vec<_>>()
-    };
-    let own = vec![(SystemPrompt, "Be kind.".to_owned(), Top, Role::System, Origin::ContextTemplate)];
-    assert_eq!(sent(&chat, &config), own, "the card's text waits for the character to prefer it");
-    set_character(&mut chat, &config, "prefer_system_prompt", &json!(true));
-    let card = vec![(SystemPrompt, "Card. Be kind.".to_owned(), Top, Role::System, Origin::CharacterCard)];
-    assert_eq!(sent(&chat, &config), card, "the card's text in its place");
-    set_character(&mut chat, &config, "system_prompt", &json!(" \n"));
-    assert_eq!(sent(&chat, &config), own, "a blank card text replaces nothing");
 }
 
 fn examples_chat(blocks: &Value) -> (Config, Chat) {
@@ -203,16 +180,13 @@ fn an_unattributed_example_block_is_a_system_item() {
 #[test]
 fn candidates_are_collected_in_prompt_order_with_their_contents_and_each_message_s_turn_and_speaker() {
     let mut config = config(&json!([
-        {"section": "scenario"},
+        {"section": "character"},
         {"section": "system_prompt"},
         {"section": "lore_early"},
         {"section": "persona"},
-        {"section": "character"},
         {"section": "persona"}
     ]));
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    set_character(&mut chat, &config, "personality", &json!("Warm and wry."));
-    set_character(&mut chat, &config, "scenario", &json!("A rainy border town."));
     set_character(&mut chat, &config, "example_messages", &json!(["{{user}}: Hi?"]));
     add_user_turn(&mut chat, "Hello.");
     let user = tail_turn_id(&chat);
@@ -222,33 +196,29 @@ fn candidates_are_collected_in_prompt_order_with_their_contents_and_each_message
         kinds(&candidates),
         [
             CandidateKind::SystemPrompt,
-            CandidateKind::Scenario,
-            CandidateKind::Persona,
             CandidateKind::CharacterDescription,
-            CandidateKind::CharacterPersonality,
             CandidateKind::CharacterExampleMessages,
+            CandidateKind::Persona,
             CandidateKind::ChatMessage,
             CandidateKind::ChatMessage
         ]
     );
     assert_eq!(candidates[0].content, SYSTEM_PROMPT);
-    assert_eq!(candidates[1].content, "A rainy border town.");
-    assert_eq!(candidates[2].content, "A curious human.");
-    let message = &candidates[6];
+    assert_eq!(candidates[3].content, "A curious human.");
+    let message = &candidates[4];
     assert_eq!(message.role, Role::User);
     assert_eq!(message.participant.as_deref(), Some("User"));
     assert_eq!(message.parent_id, Some(user.to_string()));
     assert_eq!(message.content, "Hello.");
-    assert_eq!(candidates[7].role, Role::Assistant);
-    assert_eq!(candidates[7].participant.as_deref(), Some("Assistant"));
+    assert_eq!(candidates[5].role, Role::Assistant);
+    assert_eq!(candidates[5].participant.as_deref(), Some("Assistant"));
 }
 
 #[test]
 fn empty_disabled_hidden_and_skipped_items_are_left_out() {
     let mut config = config(&json!([
         {"section": "system_prompt"},
-        {"section": "persona", "enabled": false},
-        {"section": "scenario"}
+        {"section": "persona", "enabled": false}
     ]));
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(""));
     add_user_turn(&mut chat, "Hello.");
@@ -320,8 +290,6 @@ fn greeting_first(chat: &mut Chat, _: &Config) {
 fn empty(_: &mut Chat, _: &Config) {}
 
 fn injected(chat: &mut Chat, config: &Config) {
-    set_character(chat, config, "personality", &json!("Warm, wry, unhurried."));
-    set_character(chat, config, "scenario", &json!("A rain-soaked border town at dusk."));
     let examples = json!(["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]);
     set_character(chat, config, "example_messages", &examples);
     populate_standard_transcript(chat);
@@ -333,7 +301,6 @@ fn the_estimate_stays_within_a_token_per_entry_of_the_rendered_prompt_under_each
     let baseline = || json!([{"section": "system_prompt"}]);
     let filler = || json!({"user_filler_message": "Continue the story."});
     let injections = json!([
-        {"section": "scenario", "prefix": "Scenario: "},
         {"section": "system_prompt"},
         {"section": "persona", "prefix": "About {{user}}:\n"},
         {"section": "character", "prefix": "About {{char}}:\n"}
@@ -782,6 +749,7 @@ fn an_overflow_retry_evicts_one_margin_deeper_keeping_the_refused_prompts_lore_r
     let rain = json!([{"constant": true, "probability": 30, "content": "Rain falls."}]);
     let mut config = lore_config("lore_early", &rain);
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
+    read_world(&mut chat, &mut config);
     populate_long_transcript(&mut chat, 6);
     set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 1024);
     let total = estimate_total(&chat, &config);
@@ -849,8 +817,17 @@ fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
 fn lore_config(section: &str, entries: &Value) -> Config {
     let mut config = config(&json!([{"section": "system_prompt"}, {"section": section}]));
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     config
+}
+
+fn read_world(chat: &mut Chat, config: &mut Config) {
+    chat.update_settings(config, &settings_patch!(lore_books: Some(vec!["World".to_owned()]))).unwrap();
+}
+
+fn lore_chat(section: &str, entries: &Value) -> (Config, Chat) {
+    let (mut config, mut chat) = long_chat(lore_config(section, entries), 4, None);
+    read_world(&mut chat, &mut config);
+    (config, chat)
 }
 
 fn shrinking_plans(mut chat: Chat, config: &Config) -> impl Iterator<Item = (i64, Snapshot)> {
@@ -871,7 +848,7 @@ fn lore_outlives_the_chat_history() {
     matched["constant"] = json!(false);
     matched["keys"] = json!(["quiet village"]);
     let entries = json!([entry("First"), matched, entry("Third"), entry("Last")]);
-    let (config, chat) = long_chat(lore_config("lore_early", &entries), 4, None);
+    let (config, chat) = lore_chat("lore_early", &entries);
     let (mut history_evicted_alone, mut history_drained, mut most_dropped) = (false, false, 0);
     for (size, snapshot) in shrinking_plans(chat, &config) {
         let kinds = selected_kinds(&snapshot);
@@ -900,7 +877,7 @@ fn lore_beside_the_examples_drops_with_them_before_the_history_and_lore_at_depth
         {"comment": "Beside", "constant": true, "position": "after_examples", "ignore_budget": true, "content": content},
         {"comment": "Deep", "constant": true, "position": "at_depth", "ignore_budget": true, "content": deep}
     ]);
-    let (config, mut chat) = long_chat(lore_config("character", &entries), 4, None);
+    let (config, mut chat) = lore_chat("character", &entries);
     set_character(&mut chat, &config, "example_messages", &json!(["User: Any rooms left?\nAssistant: One, upstairs."]));
     let (mut examples_gone_alone, mut history_drained, mut deep_gone) = (false, false, false);
     for (size, snapshot) in shrinking_plans(chat, &config) {
@@ -936,12 +913,10 @@ fn lore_drops_in_reverse_merge_order() {
         config.create_item(Kind::LoreBook, None, book, &map(json!({"entries": entries}))).unwrap();
     }
     config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["Persona's"]}))).unwrap();
-    let character = json!({"lore_books": ["First", "Second"]});
-    config.update_item(Kind::Character, "Assistant", &map(character)).unwrap();
     let (mut config, mut chat) = long_chat(config, 4, None);
-    let books = Some(vec!["Chat's".to_owned()]);
+    let books = Some(["First", "Second", "Chat's"].map(str::to_owned).to_vec());
     chat.update_settings(&mut config, &settings_patch!(lore_books: books)).unwrap();
-    let order = ["Last", "Chat", "Low", "High", "Persona"].map(|label| format!("Lore (early) · {label}"));
+    let order = ["Last", "Low", "High", "Chat", "Persona"].map(|label| format!("Lore (early) · {label}"));
     let mut most_dropped = 0;
     for (size, snapshot) in shrinking_plans(chat, &config) {
         let Some(run) = snapshot.plan.rejected.iter().find(|run| run.kind == RejectionKind::EvictedLore) else {
@@ -951,7 +926,7 @@ fn lore_drops_in_reverse_merge_order() {
         assert_eq!(headers, order[..headers.len()], "a prefix of the reverse merge order at {size}");
         most_dropped = most_dropped.max(headers.len());
     }
-    assert_eq!(most_dropped, 5, "the persona's books come first, then the character's, then the chat's");
+    assert_eq!(most_dropped, 5, "the persona's books come first, then the chat's, sorted together");
 }
 
 #[test]
@@ -961,7 +936,7 @@ fn an_entry_too_large_for_the_budget_drops_and_leaves_its_room_to_the_history() 
         {"comment": "Small", "constant": true, "ignore_budget": true, "content": "The mill burned."},
         {"comment": "Huge", "constant": true, "enabled": false, "ignore_budget": true, "content": huge}
     ]);
-    let (mut config, mut chat) = long_chat(lore_config("lore_early", &entries), 4, None);
+    let (mut config, mut chat) = lore_chat("lore_early", &entries);
     let fitting = estimate_total(&chat, &config);
     set_context_size(&mut chat, &config, fitting + 1024);
     config.update_lore_entry("World", 1, &map(json!({"enabled": true}))).unwrap();
@@ -1035,7 +1010,7 @@ fn planning_a_long_chat_prices_and_renders_only_what_it_may_send_on_either_proto
     }
     let stale = Arc::make_mut(&mut Arc::make_mut(&mut text.turns)[5]);
     stale.alternates[0].stamp_content_tokens(3, chat::hash("Stale."));
-    let mut config = config(&json!([{"section": "system_prompt"}, {"section": "scenario"}]));
+    let mut config = config(&json!([{"section": "system_prompt"}]));
     stage_context(&mut config, json!({"prompt_post_processing": "merge_consecutive"}));
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
     add_user_turn(&mut chat, "Before the road.");

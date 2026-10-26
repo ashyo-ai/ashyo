@@ -1405,10 +1405,8 @@ impl App {
             Target::Sampler(key) => settings_patch!(sampler_overrides: one(key, value)),
             Target::GlobalBans => settings_patch!(global_banned_tokens: Some(decode(value)?)),
             Target::SystemPrompt => settings_patch!(system_prompt: Patch::Set(decode(value)?)),
-            Target::Participant(Kind::Persona, key) => {
-                settings_patch!(persona_overrides: one(key, value))
-            }
-            Target::Participant(_, key) => settings_patch!(character_overrides: one(key, value)),
+            Target::Participant(Kind::Persona) => settings_patch!(persona_overrides: one("description", value)),
+            Target::Participant(_) => settings_patch!(character_overrides: one("description", value)),
             Target::LoreBooks => settings_patch!(lore_books: Some(decode(value)?)),
             Target::LoreSetting(key) => settings_patch!(lore_settings: one(key, value)),
             Target::Shown(kind) => {
@@ -1454,8 +1452,8 @@ impl App {
             Target::Connection(key) => settings_patch!(connection_resets: keys(key)),
             Target::Sampler(key) => settings_patch!(sampler_resets: keys(key)),
             Target::SystemPrompt => settings_patch!(system_prompt: Patch::Clear),
-            Target::Participant(Kind::Persona, key) => settings_patch!(persona_resets: keys(key)),
-            Target::Participant(_, key) => settings_patch!(character_resets: keys(key)),
+            Target::Participant(Kind::Persona) => settings_patch!(persona_resets: keys("description")),
+            Target::Participant(_) => settings_patch!(character_resets: keys("description")),
             _ => return Ok(()),
         };
         self.patch(&patch)

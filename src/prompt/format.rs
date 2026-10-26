@@ -44,8 +44,6 @@ pub fn apply_context_formatting(template: &ContextTemplate, text: &str, output: 
 
 const TRIM: &str = "{{trim}}";
 
-const ORIGINAL: &str = "original";
-
 struct Frame {
     text: String,
     separators: Vec<usize>,
@@ -76,15 +74,6 @@ fn dice(formula: &str) -> Option<(u16, u64, i64)> {
         _ => return None,
     };
     Some((count, positive(&rest[..at])?, modifier))
-}
-
-pub(crate) fn holds_original(text: &str) -> bool {
-    let opened = text.char_indices().filter_map(|(at, _)| text[at..].strip_prefix("{{"));
-    opened.filter(|rest| !rest.starts_with('{')).any(|rest| {
-        let rest = rest.trim_start();
-        let named = rest.get(..ORIGINAL.len()).is_some_and(|name| name.eq_ignore_ascii_case(ORIGINAL));
-        named && rest[ORIGINAL.len()..].trim_start().starts_with("}}")
-    })
 }
 
 fn trimmed(text: String) -> String {
@@ -120,14 +109,6 @@ impl Macros {
     }
 
     pub fn expand(&self, text: &str) -> String {
-        self.expand_with(text, None)
-    }
-
-    pub(crate) fn expand_with_original(&self, text: &str, original: &str) -> String {
-        self.expand_with(text, Some(original))
-    }
-
-    fn expand_with(&self, text: &str, mut original: Option<&str>) -> String {
         if !text.contains("{{") {
             return text.to_owned();
         }
@@ -141,7 +122,7 @@ impl Macros {
             } else if rest.starts_with("}}")
                 && let Some(frame) = frames.pop()
             {
-                let value = self.call(&frame, &mut original);
+                let value = self.call(&frame);
                 frames.last_mut().map_or(&mut out, |parent| &mut parent.text).push_str(&value);
                 2
             } else if rest.starts_with("::")
@@ -163,7 +144,7 @@ impl Macros {
         trimmed(out)
     }
 
-    fn call(&self, frame: &Frame, original: &mut Option<&str>) -> String {
+    fn call(&self, frame: &Frame) -> String {
         let inner = frame.text.as_str();
         let body = inner.trim_start();
         let end = body.find(|char: char| char.is_whitespace() || char == ':').unwrap_or(body.len());
@@ -199,11 +180,10 @@ impl Macros {
             ("newline", []) => Some("\n".to_owned()),
             ("newline", [count]) => count.parse().ok().map(|count: u16| "\n".repeat(count.into())),
             ("trim", [] | [_]) => Some(TRIM.to_owned()),
-            (ORIGINAL, []) => Some(original.take().map(|raw| self.expand_with(raw, None)).unwrap_or_default()),
             _ => None,
         };
         value.unwrap_or_else(|| {
-            let known = "user char random roll newline trim original";
+            let known = "user char random roll newline trim";
             if known.split(' ').any(|known| known == name) {
                 warn!("Left the macro {{{{{inner}}}}} as written: {name} does not take those arguments");
             }
@@ -294,17 +274,6 @@ mod tests {
         let en = macros();
         let percents: BTreeSet<i64> = (0..10_000).map(|_| en.percent()).collect();
         assert_eq!(percents, (1..=100).collect());
-    }
-
-    #[test]
-    fn original_inserts_its_expanded_text_at_its_first_use_and_nothing_anywhere_else() {
-        let en = macros();
-        let card = "{{ORIGINAL}} then {{original}}, {{original::x}}";
-        assert_eq!(en.expand_with_original(card, "Hi {{user}}."), "Hi Ada. then , {{original::x}}");
-        assert_eq!(en.expand("a{{original}}b"), "ab");
-        assert_eq!(en.expand_with_original("{{{original}}}", "Hi."), "{Hi.}", "a third brace is text");
-        assert!(holds_original("Lead. {{ Original }}") && holds_original("{{{original}}}"));
-        assert!(!holds_original("{{original::x}} {{originals}} original"));
     }
 
     #[test]

@@ -556,14 +556,6 @@ impl State {
         self.current(&config.characters, Kind::Character)
     }
 
-    pub(crate) fn preferred_card_system_prompt(&self, config: &Config) -> Result<Option<String>> {
-        let prefers = self.value(config, Kind::Character, "prefer_system_prompt")?;
-        Ok(match (prefers, self.value(config, Kind::Character, "system_prompt")?) {
-            (Value::Bool(true), Value::String(text)) if !is_blank(&text) => Some(text),
-            _ => None,
-        })
-    }
-
     pub fn speaker(&self, config: &Config, kind: Kind) -> String {
         let name = self.selection(kind).unwrap_or_default();
         let display = (config.item_exists(kind, name)).then(|| self.value(config, kind, DISPLAY_NAME).ok()).flatten();

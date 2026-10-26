@@ -5,8 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::item::free_name;
 use super::node::DISPLAY_NAME;
-use super::world_info::{book_entries, card_source};
-use super::{Config, Error, ImportedItem, Kind, LORE_BOOKS, Result};
+use super::{Config, Error, ImportedItem, Kind, Result};
 use crate::text::{example_blocks, trim_whitespace};
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -88,30 +87,7 @@ fn greetings(content: &Map<String, Value>) -> Vec<Value> {
         .collect()
 }
 
-fn lore_book(content: &Map<String, Value>, character: &str) -> Option<(String, Map<String, Value>)> {
-    let book = content.get("character_book")?.as_object()?;
-    let entries = book.get("entries").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    let sources = (entries.iter().enumerate())
-        .filter_map(|(index, entry)| Some(card_source(entry.as_object()?, index)))
-        .collect();
-    let entries = book_entries(sources);
-    if entries.is_empty() {
-        return None;
-    }
-    let name = match trim_whitespace(&field(book, "name")) {
-        "" => character.to_owned(),
-        name => name.to_owned(),
-    };
-    Some((name, Map::from_iter([("entries".to_owned(), Value::Array(entries))])))
-}
-
-struct Card {
-    name: String,
-    values: Map<String, Value>,
-    book: Option<(String, Map<String, Value>)>,
-}
-
-fn read_card(body: &[u8]) -> Result<Card> {
+fn read_card(body: &[u8]) -> Result<(String, Map<String, Value>)> {
     let text = resolve_payload(body)?;
     let Ok(Value::Object(card)) = serde_json::from_str(&text) else {
         return Err(Error::CardNotObject);
@@ -125,28 +101,17 @@ fn read_card(body: &[u8]) -> Result<Card> {
         return Err(Error::CardWithoutName);
     }
     let mut values = Map::new();
-    for key in ["description", "personality", "scenario", "system_prompt"] {
-        values.insert(key.to_owned(), Value::String(field(content, key)));
-    }
+    values.insert(DISPLAY_NAME.to_owned(), Value::String(name.clone()));
+    values.insert("description".to_owned(), Value::String(field(content, "description")));
     let examples = example_blocks(&field(content, "mes_example")).into_iter().map(Value::from).collect();
     values.insert("example_messages".to_owned(), Value::Array(examples));
     values.insert("greetings".to_owned(), Value::Array(greetings(content)));
-    let book = lore_book(content, &name);
-    Ok(Card { name, values, book })
+    Ok((name, values))
 }
 
 impl Config {
     pub fn import_character_card(&mut self, body: &[u8]) -> Result<ImportedItem> {
-        let Card { name, mut values, book } = read_card(body)?;
-        values.insert(DISPLAY_NAME.to_owned(), Value::String(name.clone()));
-        let books = match book {
-            Some((book, book_values)) => {
-                let free = free_name(&self.lore_books, &book);
-                vec![Value::String(self.create_item(Kind::LoreBook, None, &free, &book_values)?)]
-            }
-            None => Vec::new(),
-        };
-        values.insert(LORE_BOOKS.to_owned(), Value::Array(books));
+        let (name, values) = read_card(body)?;
         let free = free_name(&self.characters, &name);
         let name = self.create_item(Kind::Character, None, &free, &values)?;
         Ok(ImportedItem { kind: Kind::Character, name, notice: None })

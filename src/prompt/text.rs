@@ -11,14 +11,13 @@ pub(super) struct RowUnit<'a> {
     pub prefix: &'a str,
 }
 
-fn section_kinds(section: ContextSection) -> &'static [CandidateKind] {
+fn section_kind(section: ContextSection) -> CandidateKind {
     match section {
-        ContextSection::SystemPrompt => &[CandidateKind::SystemPrompt],
-        ContextSection::Persona => &[CandidateKind::Persona],
-        ContextSection::Character => &[CandidateKind::CharacterDescription, CandidateKind::CharacterPersonality],
-        ContextSection::Scenario => &[CandidateKind::Scenario],
-        ContextSection::LoreEarly => &[CandidateKind::LoreEarly],
-        ContextSection::LoreLate => &[CandidateKind::LoreLate],
+        ContextSection::SystemPrompt => CandidateKind::SystemPrompt,
+        ContextSection::Persona => CandidateKind::Persona,
+        ContextSection::Character => CandidateKind::CharacterDescription,
+        ContextSection::LoreEarly => CandidateKind::LoreEarly,
+        ContextSection::LoreLate => CandidateKind::LoreLate,
     }
 }
 
@@ -48,12 +47,10 @@ impl Inputs {
                 continue;
             }
             seen.push(row.section);
-            let mut prefix = row.prefix.as_str();
-            for &kind in section_kinds(row.section) {
-                for &(index, _) in found.iter().filter(|(_, found)| *found == kind) {
-                    units.push(RowUnit { index, prefix });
-                    prefix = "";
-                }
+            let (kind, mut prefix) = (section_kind(row.section), row.prefix.as_str());
+            for &(index, _) in found.iter().filter(|(_, found)| *found == kind) {
+                units.push(RowUnit { index, prefix });
+                prefix = "";
             }
         }
         units

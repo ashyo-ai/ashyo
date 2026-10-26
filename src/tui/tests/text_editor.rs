@@ -204,7 +204,7 @@ fn every_text_area_opens_the_editor_under_its_name() {
     command(&mut app, "/library");
     let library_fields = [
         (Kind::Character, "Description", "Character description"),
-        (Kind::Character, "Personality", "Personality"),
+        (Kind::InstructTemplate, "User filler message", "User filler message"),
         (Kind::Persona, "Name", "inline"),
     ];
     for (kind, label, title) in library_fields {

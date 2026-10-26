@@ -52,9 +52,7 @@ use super::picker::{EXPORT, Mode, Row};
 use super::popup::Popup;
 use super::scroll::MARKER_WIDTH;
 use super::session::Session;
-use super::settings::{
-    CARD_INSERTS_SYSTEM_PROMPT, CARD_REPLACES_SYSTEM_PROMPT, CATEGORIES, Category, FIRST_RUN, NO_ACCOUNT, Settings,
-};
+use super::settings::{CATEGORIES, Category, FIRST_RUN, NO_ACCOUNT, Settings};
 use super::surface::{Pane, Surface};
 use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};

@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use strum::{EnumIter, EnumProperty, IntoEnumIterator, IntoStaticStr};
 use uuid::Uuid;
 
-use super::Collector;
 use crate::chat::{Chat, Turn};
 use crate::prompt::{Candidate, CandidateKind, Placement};
 
@@ -26,8 +25,6 @@ pub enum Origin {
     ChatHistory,
     #[strum(serialize = "Lore book")]
     LoreBook,
-    #[strum(serialize = "Character card")]
-    CharacterCard,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
@@ -108,25 +105,23 @@ const EXAMPLE_LORE_HEADER: &[Fact] = &[Fact::Label, Fact::Entry, Fact::Participa
 impl CandidateKind {
     fn entry(self) -> Entry {
         use CandidateKind::{
-            CharacterDescription, CharacterExampleMessages, CharacterPersonality, ChatMessage, LoreAfterExamples,
-            LoreAtDepth, LoreBeforeExamples, LoreEarly, LoreLate, Persona, Scenario, SystemPrompt,
+            CharacterDescription, CharacterExampleMessages, ChatMessage, LoreAfterExamples, LoreAtDepth,
+            LoreBeforeExamples, LoreEarly, LoreLate, Persona, SystemPrompt,
         };
         use Category::Injections;
         use Origin::{ContextTemplate, LoreBook};
         let (category, order, evictable, header, origin): (Category, u8, bool, &'static [Fact], Origin) = match self {
             SystemPrompt => (Category::SystemPrompt, 0, false, LABEL_HEADER, ContextTemplate),
             CharacterDescription => (Injections, 0, false, LABEL_HEADER, ContextTemplate),
-            CharacterPersonality => (Injections, 1, false, LABEL_HEADER, ContextTemplate),
             CharacterExampleMessages => {
-                (Injections, 2, true, &[Fact::Label, Fact::Placement, Fact::Participant], ContextTemplate)
+                (Injections, 1, true, &[Fact::Label, Fact::Placement, Fact::Participant], ContextTemplate)
             }
-            LoreBeforeExamples => (Injections, 3, true, EXAMPLE_LORE_HEADER, LoreBook),
-            LoreAfterExamples => (Injections, 4, true, EXAMPLE_LORE_HEADER, LoreBook),
-            Scenario => (Injections, 5, false, LABEL_HEADER, ContextTemplate),
-            Persona => (Injections, 6, false, LABEL_HEADER, ContextTemplate),
-            LoreEarly => (Injections, 7, true, LORE_HEADER, LoreBook),
-            LoreLate => (Injections, 8, true, LORE_HEADER, LoreBook),
-            LoreAtDepth => (Injections, 9, true, &[Fact::Label, Fact::Depth, Fact::Entry], LoreBook),
+            LoreBeforeExamples => (Injections, 2, true, EXAMPLE_LORE_HEADER, LoreBook),
+            LoreAfterExamples => (Injections, 3, true, EXAMPLE_LORE_HEADER, LoreBook),
+            Persona => (Injections, 4, false, LABEL_HEADER, ContextTemplate),
+            LoreEarly => (Injections, 5, true, LORE_HEADER, LoreBook),
+            LoreLate => (Injections, 6, true, LORE_HEADER, LoreBook),
+            LoreAtDepth => (Injections, 7, true, &[Fact::Label, Fact::Depth, Fact::Entry], LoreBook),
             ChatMessage => {
                 (Category::ChatHistory, 0, true, &[Fact::Label, Fact::Ordinal, Fact::Participant], Origin::ChatHistory)
             }
@@ -169,10 +164,9 @@ impl Candidate {
 
     pub fn presentation(&self, numbers: Numbers) -> Presentation {
         let entry = self.kind.entry();
-        let card = (self.provenance.collector == Collector::CharacterCard).then_some(Origin::CharacterCard);
         Presentation {
             category: entry.category,
-            origin: card.unwrap_or(entry.origin),
+            origin: entry.origin,
             eviction: if entry.evictable { Eviction::Overflow } else { Eviction::Never },
             header: self.header(numbers),
         }

@@ -42,6 +42,10 @@ fn the_library_lists_the_kinds_over_the_item_s_rows() {
         "↓ skips the blank line to a sibling in the item row's column:\n{}",
         drawn.join("\n")
     );
+    highlight_kind(&mut app, Kind::ContextTemplate);
+    let note = with_row(&mut app, "Strip the character's name from replies", 0, |row| row.note.clone());
+    let described = "Remove a leading “Name:” from the character's replies.";
+    assert_eq!(note.as_deref(), Some(described), "a switch's description is its note");
     esc_closes(&mut app);
 }
 
@@ -210,9 +214,6 @@ fn a_character_s_examples_are_entries_each_edited_whole_in_the_text_editor() {
     let buffer = draw(&mut app, 120, 30);
     let y = row_of(&buffer, NEW_EXAMPLE);
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), NEW_EXAMPLE), y), P.muted, "the add row reads muted");
-    let note = with_row(&mut app, "Prefer the card's system prompt", 0, |row| row.note.clone());
-    let described = "Use the card's system prompt instead of the chat's; {{original}} inserts the chat's.";
-    assert_eq!(note.as_deref(), Some(described), "a switch's description is its note");
     let examples = |app: &mut App| {
         let config = app.runtime.config();
         config.characters.iter().find(|character| character.name == "Aria").unwrap().example_messages.clone()
@@ -506,12 +507,10 @@ fn an_entry_s_matching_rows_pick_check_and_list_its_options() {
 }
 
 #[test]
-fn a_character_s_lore_books_are_added_from_the_books_moved_and_removed() {
+fn a_persona_s_lore_books_are_added_from_the_books_moved_and_removed() {
     let (mut app, _events) = start();
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Persona);
-    assert_eq!(value_of(&mut app, "Lore books", 0).0, "None", "a persona lists books too");
-    highlight_kind(&mut app, Kind::Character);
     select_row(&mut app, "Lore books", 0);
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(entry_text(&mut app).as_deref(), Some(ADD_LORE_BOOK));
@@ -530,7 +529,7 @@ fn a_character_s_lore_books_are_added_from_the_books_moved_and_removed() {
     let books = |app: &mut App| {
         let name = shown(app);
         let config = app.runtime.config();
-        config.characters.iter().find(|character| character.name == name).unwrap().lore_books.clone()
+        config.personas.iter().find(|persona| persona.name == name).unwrap().lore_books.clone()
     };
     assert_eq!(books(&mut app), ["World"]);
     assert_eq!(entry_text(&mut app).as_deref(), Some("World"), "on the book added");

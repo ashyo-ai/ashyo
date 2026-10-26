@@ -15,7 +15,7 @@ pub enum Target {
     Sampler(&'static str),
     GlobalBans,
     SystemPrompt,
-    Participant(Kind, &'static str),
+    Participant(Kind),
     Item(Kind, String, String),
     LoreEntry(String, usize, &'static str),
     LoreBooks,

@@ -429,21 +429,7 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
     write_field(&mut app, "Description", 1, "Her, today.");
     assert_eq!(value_of(&mut app, "Description", 1), ("Her, today.".to_owned(), true));
     assert_shows(&mut app, "Preset: Her.");
-    let prefer = "Prefer the card's system prompt";
-    select_row(&mut app, prefer, 0);
-    assert_eq!(
-        note_row(&mut app),
-        "Use the card's system prompt instead of the chat's; {{original}} inserts the chat's."
-    );
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(value_of(&mut app, prefer, 0), ("[x]".to_owned(), true));
-    assert_shows(&mut app, "2 unsaved changes.");
-    let card = |app: &mut App, text: &str| {
-        let values = json!({"system_prompt": text}).as_object().unwrap().clone();
-        app.runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", &values).unwrap();
-        app.refresh();
-    };
-    card(&mut app, "Card.");
+    assert_shows(&mut app, "1 unsaved change.");
     select_row(&mut app, "Preset", 1);
     assert_eq!(acts(&mut app), ["Save", "Save as", "Rename", "Delete"]);
     run_act(&mut app, "Delete");
@@ -456,19 +442,12 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
     assert_shows(&mut app, "Context template");
     assert_hides(&mut app, "Instruct template");
     let note = |app: &mut App| with_row(app, "System prompt", 0, |row| row.note.clone());
-    assert_eq!(note(&mut app).as_deref(), Some(CARD_REPLACES_SYSTEM_PROMPT));
     write_field(&mut app, "System prompt", 0, "Be terse.");
     assert_shows(&mut app, "1 unsaved change.");
-    card(&mut app, "Card. {{original}}");
-    assert_eq!(note(&mut app), Some(format!("Preset: None · {CARD_INSERTS_SYSTEM_PROMPT}")));
+    assert_eq!(note(&mut app).as_deref(), Some("Preset: None"));
     run_act(&mut app, "Reset");
     assert_hides(&mut app, "Be terse.");
-    open_category(&mut app, Category::Participants);
-    select_row(&mut app, prefer, 0);
-    run_act(&mut app, "Reset");
-    assert_eq!(value_of(&mut app, prefer, 0), ("[ ]".to_owned(), false));
-    open_category(&mut app, Category::Prompt);
-    assert_eq!(note(&mut app), None, "no note once the chat's own system prompt is sent");
+    assert_eq!(note(&mut app), None, "no note once the preset's system prompt is sent");
     select_row(&mut app, "Preset", 1);
     assert_eq!(acts(&mut app), ["Save as", "Rename", "Delete"], "a template is never saved in place");
     open_row(&mut app, "Trim spaces");
@@ -822,10 +801,8 @@ fn the_lore_tab_edits_the_lore_book_list_then_the_activation_settings() {
     );
     set_field(&mut app, "Lore scan depth", 0, "5");
     open_row(&mut app, "Scan with names");
-    pick(&mut app, "Lore insertion strategy", 0, "Sorted evenly");
     let lore = app.runtime.config().defaults.lore;
-    let read = (lore.lore_scan_depth, lore.lore_include_names, lore.lore_insertion_strategy);
-    assert_eq!(read, (5, false, ashyo::config::LoreInsertionStrategy::Evenly));
+    assert_eq!((lore.lore_scan_depth, lore.lore_include_names), (5, false));
 }
 
 #[test]
@@ -1087,7 +1064,7 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     let drawn = drawn_rows(&mut app);
     let at = drawn.iter().position(|row| row.contains("Rows ")).unwrap();
     let checkboxes: Vec<&str> =
-        drawn[at + 1..at + 7].iter().map(|row| row.trim_start_matches('❯').trim_start()).collect();
+        drawn[at + 1..at + 6].iter().map(|row| row.trim_start_matches('❯').trim_start()).collect();
     let buffer = draw(&mut app, 120, 30);
     let muted: Vec<bool> = (checkboxes.iter())
         .map(|text| {
@@ -1095,7 +1072,7 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
             fg_at(&buffer, column_of(&row(&buffer, y), text), y) == P.muted
         })
         .collect();
-    assert_eq!(muted, [false, true, false, false, false, true], "a locked row's checkbox is muted");
+    assert_eq!(muted, [false, true, false, false, true], "a locked row's checkbox is muted");
     open_row(&mut app, "Rows");
     assert!(on_rows(&mut app), "no JSON edit of the rows");
     press(&mut app, &[KeyCode::Down]);
@@ -1104,7 +1081,7 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     press(&mut app, &[KeyCode::Enter]);
     let rows = |app: &mut App| app.runtime.config().context_templates[0].rows.clone();
     assert!(!rows(&mut app)[0].enabled, "enter toggles and saves the row's flag");
-    assert_eq!(value_of(&mut app, "Rows", 0).0, "5 of 6 enabled");
+    assert_eq!(value_of(&mut app, "Rows", 0).0, "4 of 5 enabled");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(asked(&app), (None, None, vec!["Move down".to_owned(), "Edit prefix".to_owned()]));
     press(&mut app, &[KeyCode::Esc]);

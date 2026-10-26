@@ -82,8 +82,7 @@ pub fn stage_rows(runtime: &Runtime, rows: &Value) {
 
 pub fn stage_book(runtime: &Runtime, entries: &Value) {
     runtime.save_library_object(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    let books = map(json!({"lore_books": ["World"]}));
-    runtime.save_library_object(Kind::Character, Some("Assistant"), "Assistant", &books).unwrap();
+    runtime.update_defaults(&settings_patch!(lore_books: Some(vec!["World".to_owned()]))).unwrap();
 }
 
 pub fn stage_rain_book(runtime: &Runtime) {

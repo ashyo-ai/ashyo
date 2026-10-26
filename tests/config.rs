@@ -186,7 +186,7 @@ fn a_value_set_back_to_its_default_disappears() {
 fn rows_are_written_whole_when_they_differ() {
     let mut config = Config::default();
     config.context_templates[0].rows[2].prefix = "{{user}}:\n".to_owned();
-    config.context_templates[0].rows[5].enabled = false;
+    config.context_templates[0].rows[4].enabled = false;
     assert_eq!(
         config.to_value()["context_templates"],
         json!([{"name": "Default", "rows": [
@@ -194,7 +194,6 @@ fn rows_are_written_whole_when_they_differ() {
             {"section": "lore_early"},
             {"section": "persona", "prefix": "{{user}}:\n"},
             {"section": "character"},
-            {"section": "scenario"},
             {"section": "lore_late", "enabled": false}
         ]}])
     );
@@ -265,7 +264,7 @@ fn a_display_name_reads_as_the_library_name_until_one_is_set_apart() {
     let config = load(&json!({
         "personas": [{"name": "Ada", "description": ""}],
         "characters": [
-            {"name": "Ivy", "description": "", "personality": "Shy.", "scenario": "Tea."},
+            {"name": "Ivy", "description": ""},
             {"name": "Nyx", "display_name": "Night", "description": ""}
         ]
     }))
@@ -473,12 +472,10 @@ fn parse_errors_and_non_object_roots_are_reported() {
 fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
     let entries = json!([{"uid": 0, "keys": ["mill"], "content": "It burned."}, {"uid": 1}]);
     let book = json!({"name": "World", "next_uid": 2, "entries": entries});
-    let nyx = json!({"name": "Nyx", "description": "A courier.", "lore_books": ["World", "Kingdoms"]});
-    let ada = json!({"name": "Ada", "description": "A cartographer.", "lore_books": ["Kingdoms"]});
+    let ada = json!({"name": "Ada", "description": "A cartographer.", "lore_books": ["World", "Kingdoms"]});
     let books = json!([{"name": "Kingdoms"}, book]);
     let defaults = json!({"lore": {"books": ["World"]}});
-    let value =
-        json!({"version": 0, "personas": [ada], "characters": [nyx], "lore_books": books, "defaults": defaults});
+    let value = json!({"version": 0, "personas": [ada], "lore_books": books, "defaults": defaults});
     assert_eq!(round_trip(&value), value);
     let config = load(&value).unwrap();
     let world = config.lore_book("World").unwrap();
@@ -486,7 +483,6 @@ fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
     assert_eq!(config.defaults.lore.books, ["World"]);
     let only = json!([{"name": "Kingdoms"}]);
     for (value, at) in [
-        (json!({"characters": [nyx], "lore_books": only}), "config.characters[0].lore_books[0]"),
         (
             json!({"personas": [{"name": "Ada", "description": "", "lore_books": ["Other"]}]}),
             "config.personas[0].lore_books[0]",
@@ -546,37 +542,30 @@ fn a_book_s_lists_follow_its_rename_and_lose_it_at_its_deletion() {
     for name in ["World", "Kingdoms"] {
         config.create_item(Kind::LoreBook, None, name, &Map::new()).unwrap();
     }
-    for kind in [Kind::Character, Kind::Persona] {
-        let name = kind.default_name().unwrap();
-        let error = config.update_item(kind, name, &map(json!({"lore_books": ["World", "Other"]}))).unwrap_err();
-        assert_eq!(error.to_string(), "No lore book is named \"Other\".");
-    }
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["Kingdoms", "World"]}))).unwrap();
-    config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["World"]}))).unwrap();
-    config.create_item(Kind::Character, Some("Assistant"), "Nyx", &Map::new()).unwrap();
+    let error = config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["World", "Other"]}))).unwrap_err();
+    assert_eq!(error.to_string(), "No lore book is named \"Other\".");
+    config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["Kingdoms", "World"]}))).unwrap();
+    config.create_item(Kind::Persona, None, "Ada", &map(json!({"lore_books": ["World"]}))).unwrap();
     let books = |config: &Config| -> Vec<Vec<String>> {
-        let personas = config.personas.iter().map(|persona| persona.lore_books.clone());
-        personas.chain(config.characters.iter().map(|character| character.lore_books.clone())).collect()
+        config.personas.iter().map(|persona| persona.lore_books.clone()).collect()
     };
     config.rename_item(Kind::LoreBook, "World", "Realm").unwrap();
-    assert_eq!(books(&config), [vec!["Realm"], vec!["Kingdoms", "Realm"], vec!["Kingdoms", "Realm"]], "in place");
+    assert_eq!(books(&config), [vec!["Realm"], vec!["Kingdoms", "Realm"]], "in place");
     config.delete_item(Kind::LoreBook, "Realm").unwrap();
-    assert_eq!(books(&config), [vec![], vec!["Kingdoms"], vec!["Kingdoms"]]);
+    assert_eq!(books(&config), [vec![], vec!["Kingdoms"]]);
 }
 
 #[test]
-fn a_chat_cannot_override_its_character_s_or_persona_s_books() {
+fn a_chat_cannot_override_its_persona_s_books() {
     let mut config = Config::default();
     config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
     let mut chat = Chat::new(None);
-    for (kind, slot) in [(Kind::Character, "character"), (Kind::Persona, "persona")] {
-        let error = chat.set_setting(&config, kind, "lore_books", &json!(["World"])).unwrap_err();
-        assert_eq!(error.to_string(), "Cannot override config key \"lore_books\".");
-        let defaults = json!({slot: {"overrides": {"lore_books": ["World"]}}});
-        let value = json!({"lore_books": [{"name": "World"}], "defaults": defaults});
-        let (_, path) = error_path(&value);
-        assert_eq!(path, format!("config.defaults.{slot}.overrides.lore_books"));
-    }
+    let error = chat.set_setting(&config, Kind::Persona, "lore_books", &json!(["World"])).unwrap_err();
+    assert_eq!(error.to_string(), "Cannot override config key \"lore_books\".");
+    let defaults = json!({"persona": {"overrides": {"lore_books": ["World"]}}});
+    let value = json!({"lore_books": [{"name": "World"}], "defaults": defaults});
+    let (_, path) = error_path(&value);
+    assert_eq!(path, "config.defaults.persona.overrides.lore_books");
 }
 
 #[test]

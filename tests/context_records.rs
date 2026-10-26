@@ -780,9 +780,10 @@ fn lore_items_and_their_evictions_round_trip_through_the_record() {
         {"comment": "Road", "constant": true, "position": "after_char", "ignore_budget": true, "content": road}
     ]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     let (runtime, store, mut chat) =
         registered("record-lore", chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller.")));
+    let books = Some(vec!["World".to_owned()]);
+    chat.update_settings(&mut config, &ashyo::settings_patch!(lore_books: books)).unwrap();
     add_user_turn(&mut chat, "Tell me about the mill.");
     let total = estimate_total(&freeze_priced(&chat, &config, &NoCounts, None));
     let budget = Budget::new(total + 1024 - 5, 1024, 0);
@@ -803,13 +804,12 @@ fn the_lore_budget_and_the_entries_it_skipped_reach_the_itemization_through_the_
         {"comment": "Tower", "constant": true, "content": "It fell."}
     ]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     let (runtime, store, mut chat) =
         registered("record-lore-budget", chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller.")));
     let used = estimate_token_weight(measure_token_weight("It burned.")).value.unwrap();
     let cap = used + 1;
-    let settings = map(json!({"lore_budget_cap": cap}));
-    chat.update_settings(&mut config, &ashyo::settings_patch!(lore_settings: settings)).unwrap();
+    let (books, settings) = (Some(vec!["World".to_owned()]), map(json!({"lore_budget_cap": cap})));
+    chat.update_settings(&mut config, &ashyo::settings_patch!(lore_books: books, lore_settings: settings)).unwrap();
     add_user_turn(&mut chat, "Tell me about the mill.");
     let budget = Some(Budget::new(8192, 512, 0));
     let (message, snapshot) = generate_priced(&runtime, &config, &mut chat, "A reply.", &NoCounts, budget);

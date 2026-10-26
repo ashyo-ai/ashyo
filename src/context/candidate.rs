@@ -9,7 +9,7 @@ use super::lore::{
 };
 use super::{Budget, RequestType};
 use crate::chat::{self, Chat, Message, Result, Turn};
-use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LoreInsertionStrategy, LorePosition};
+use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook, LorePosition};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role, apply_context_formatting, trim_whitespace};
 use crate::text::example_blocks;
 
@@ -30,20 +30,14 @@ pub enum Collector {
     Persona,
     #[strum(serialize = "Character description")]
     CharacterDescription,
-    #[strum(serialize = "Character personality")]
-    CharacterPersonality,
     #[strum(serialize = "Example messages")]
     CharacterExampleMessages,
-    #[strum(serialize = "Scenario")]
-    Scenario,
     #[strum(serialize = "Chat history")]
     Transcript,
     #[strum(serialize = "Connection test")]
     ConnectionTest,
     #[strum(serialize = "Lore book")]
     LoreBook,
-    #[strum(serialize = "Character card")]
-    CharacterCard,
 }
 
 crate::labels!(Collector, ScanSource);
@@ -55,10 +49,6 @@ pub enum ScanSource {
     PersonaDescription,
     #[strum(serialize = "the character description")]
     CharacterDescription,
-    #[strum(serialize = "the character personality")]
-    CharacterPersonality,
-    #[strum(serialize = "the scenario")]
-    Scenario,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -320,19 +310,12 @@ fn collect_example_lore_candidates(
 }
 
 fn lore_sources<'a>(chat: &'a Chat, config: &'a Config) -> Result<Vec<Vec<&'a LoreBook>>> {
-    let persona = &chat.state.persona(config)?.lore_books;
-    let character = &chat.state.character(config)?.lore_books;
-    let own = &chat.state.lore.books;
-    let lists = match chat.state.lore.lore_insertion_strategy {
-        LoreInsertionStrategy::CharacterFirst => vec![vec![persona], vec![character], vec![own]],
-        LoreInsertionStrategy::ChatFirst => vec![vec![persona], vec![own], vec![character]],
-        LoreInsertionStrategy::Evenly => vec![vec![persona], vec![own, character]],
-    };
+    let lists = [&chat.state.persona(config)?.lore_books, &chat.state.lore.books];
     let mut seen: Vec<&str> = Vec::new();
     let mut sources = Vec::new();
     for names in lists {
         let mut books = Vec::new();
-        for name in names.into_iter().flatten().map(String::as_str) {
+        for name in names.iter().map(String::as_str) {
             if !seen.contains(&name) {
                 seen.push(name);
                 books.extend(config.lore_book(name));
@@ -343,11 +326,9 @@ fn lore_sources<'a>(chat: &'a Chat, config: &'a Config) -> Result<Vec<Vec<&'a Lo
     Ok(sources)
 }
 
-const SCANNED_FIELDS: [(ScanSource, Kind, &str); 4] = [
+const SCANNED_FIELDS: [(ScanSource, Kind, &str); 2] = [
     (ScanSource::PersonaDescription, Kind::Persona, "description"),
     (ScanSource::CharacterDescription, Kind::Character, "description"),
-    (ScanSource::CharacterPersonality, Kind::Character, "personality"),
-    (ScanSource::Scenario, Kind::Character, "scenario"),
 ];
 
 fn scanned_fields(
@@ -382,7 +363,7 @@ fn collect_context_row_candidates(
         let collect = |candidates: &mut Vec<Candidate>, sorts, source| {
             let source_id = match source {
                 ScanSource::PersonaDescription => &inputs.persona,
-                _ => &inputs.character,
+                ScanSource::CharacterDescription => &inputs.character,
             };
             push_system_candidate(candidates, sorts, CONTEXT_ROW_PRIORITY, source_id, field(source).to_owned());
         };
@@ -393,15 +374,10 @@ fn collect_context_row_candidates(
             ContextSection::Character => {
                 let description = (CandidateKind::CharacterDescription, Collector::CharacterDescription);
                 collect(candidates, description, ScanSource::CharacterDescription);
-                let personality = (CandidateKind::CharacterPersonality, Collector::CharacterPersonality);
-                collect(candidates, personality, ScanSource::CharacterPersonality);
                 let blocks = chat.state.setting(config, Kind::Character, "example_messages")?.value;
                 collect_example_lore_candidates(candidates, activated, LorePosition::BeforeExamples, names);
                 collect_example_message_candidates(candidates, formats, &blocks, names.0, names.1);
                 collect_example_lore_candidates(candidates, activated, LorePosition::AfterExamples, names);
-            }
-            ContextSection::Scenario => {
-                collect(candidates, (CandidateKind::Scenario, Collector::Scenario), ScanSource::Scenario);
             }
             ContextSection::LoreEarly | ContextSection::LoreLate => {
                 collect_lore_candidates(candidates, activated, row.section);
@@ -466,13 +442,9 @@ pub(crate) fn collect_system_prompt_candidate(
     config: &Config,
     macros: &Macros,
 ) -> Result<()> {
-    let own = text_setting(chat, config, Kind::SystemPrompt, "content")?;
-    let (raw, collector) = match chat.state.preferred_card_system_prompt(config)? {
-        Some(card) => (macros.expand_with_original(&card, &own), Collector::CharacterCard),
-        None => (macros.expand(&own), Collector::SystemPrompt),
-    };
+    let raw = macros.expand(&text_setting(chat, config, Kind::SystemPrompt, "content")?);
     let content = apply_context_formatting(chat.state.context_template(config)?, &raw, false);
-    let sorts = (CandidateKind::SystemPrompt, collector);
+    let sorts = (CandidateKind::SystemPrompt, Collector::SystemPrompt);
     push_system_candidate(candidates, sorts, SYSTEM_PROMPT_PRIORITY, &chat.id, content);
     Ok(())
 }

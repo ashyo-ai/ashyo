@@ -121,10 +121,8 @@ impl Config {
     }
 
     pub(super) fn repoint_lore_book(&mut self, name: &str, to: Option<&str>) {
-        let lists = (self.personas.iter_mut().map(|persona| &mut persona.lore_books))
-            .chain(self.characters.iter_mut().map(|character| &mut character.lore_books));
-        for books in lists {
-            repoint(books, name, to);
+        for persona in &mut self.personas {
+            repoint(&mut persona.lore_books, name, to);
         }
     }
 

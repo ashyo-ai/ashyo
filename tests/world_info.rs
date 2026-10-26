@@ -44,8 +44,8 @@ fn a_world_info_file_imports_as_a_lore_book_named_after_its_file() {
         "group": "Places", "group_override": true, "group_weight": 250, "use_group_scoring": true, "sticky": 2,
         "cooldown": 1, "delay": 5, "ignore_budget": true, "position": "at_depth", "depth": 6, "role": "user",
         "scan_depth": 3, "case_sensitive": true, "match_whole_words": false,
-        "match_character_description": true, "match_character_personality": true, "match_scenario": true,
-        "match_persona_description": true, "character_filter": {"names": ["Mara"], "exclude": true},
+        "match_character_description": true, "match_persona_description": true,
+        "character_filter": {"names": ["Mara"], "exclude": true},
         "triggers": ["send", "swipe"], "content": "Fog rolls in.\nAlways."
     });
     let entries: Vec<Value> = config.lore_book("Eldoria").unwrap().entries.iter().map(changed).collect();

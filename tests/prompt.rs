@@ -194,15 +194,11 @@ fn rows_chat(config: &mut Config, rows: &Value) -> Chat {
 fn rows_render_in_row_order_with_prefixes_and_expanded_tokens() {
     let mut config = config();
     let rows = json!([
-        {"section": "scenario", "prefix": "Scenario: "},
+        {"section": "character", "prefix": "About {{char}}:\n"},
         {"section": "system_prompt"},
-        {"section": "persona", "prefix": "About {{user}}:\n"},
-        {"section": "character", "prefix": "About {{char}}:\n"}
+        {"section": "persona", "prefix": "About {{user}}:\n"}
     ]);
     let mut chat = rows_chat(&mut config, &rows);
-    for (key, value) in [("personality", "Warm and wry."), ("scenario", "A rainy border town.")] {
-        chat.set_setting(&config, Kind::Character, key, &json!(value)).unwrap();
-    }
     add_user_turn(&mut chat, "Hello.");
     set_examples(&mut chat, &config, &["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]);
     assert_eq!(render(&chat, &config), golden("instruct/rows.injection-order-and-newlines"));
@@ -215,7 +211,7 @@ fn disabled_and_empty_rows_render_nothing() {
         {"section": "system_prompt"},
         {"section": "persona", "prefix": "Persona: ", "enabled": false},
         {"section": "character", "prefix": "Character: ", "enabled": false},
-        {"section": "scenario", "prefix": "Scenario: "}
+        {"section": "lore_late", "prefix": "Late: "}
     ]);
     let mut chat = rows_chat(&mut config, &rows);
     add_user_turn(&mut chat, "Hello.");

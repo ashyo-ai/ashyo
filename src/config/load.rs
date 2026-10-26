@@ -95,18 +95,6 @@ fn shipped<T: Shipped>(root: &Map<String, Value>) -> Result<Vec<T>> {
     items(root.get(T::KEY), &path, T::builtins(), no_check)
 }
 
-fn with_lore_books<T: Shipped>(root: &Map<String, Value>, books: &[LoreBook]) -> Result<Vec<T>> {
-    let path = field_path("config", T::KEY);
-    items(root.get(T::KEY), &path, T::builtins(), |object, path| {
-        let mut names = object.get(LORE_BOOKS).and_then(Value::as_array).into_iter().flatten();
-        let missing = |name: &Value| name.as_str().is_some_and(|name| !books.iter().any(|book| book.name == name));
-        match names.position(missing) {
-            Some(index) => Err(invalid(format!("{}[{index}]", field_path(path, LORE_BOOKS)), Refusal::WrongType)),
-            None => Ok(()),
-        }
-    })
-}
-
 fn sampler_presets(root: &Map<String, Value>) -> Result<SamplerPresets> {
     const PATH: &str = "config.sampler_presets";
     let empty = Map::new();
@@ -151,6 +139,15 @@ impl Config {
         let sampler_presets = sampler_presets(root)?;
         let mut lore_books: Vec<LoreBook> = items(root.get("lore_books"), "config.lore_books", Vec::new(), no_check)?;
         lore_books.iter_mut().for_each(LoreBook::raise_next_uid);
+        let personas = items(root.get("personas"), "config.personas", builtin::personas(), |object, path| {
+            let mut names = object.get(LORE_BOOKS).and_then(Value::as_array).into_iter().flatten();
+            let missing =
+                |name: &Value| name.as_str().is_some_and(|name| !lore_books.iter().any(|book| book.name == name));
+            match names.position(missing) {
+                Some(index) => Err(invalid(format!("{}[{index}]", field_path(path, LORE_BOOKS)), Refusal::WrongType)),
+                None => Ok(()),
+            }
+        })?;
         let mut config = Config {
             version,
             ui,
@@ -163,8 +160,8 @@ impl Config {
             context_templates: shipped(root)?,
             instruct_templates: shipped(root)?,
             system_prompts: shipped(root)?,
-            personas: with_lore_books(root, &lore_books)?,
-            characters: with_lore_books(root, &lore_books)?,
+            personas,
+            characters: shipped(root)?,
             lore_books,
             defaults: State::default(),
         };

@@ -67,7 +67,7 @@ impl Kind {
     }
 
     pub(crate) fn holds_lore_books(self) -> bool {
-        matches!(self, Kind::Persona | Kind::Character)
+        self == Kind::Persona
     }
 }
 

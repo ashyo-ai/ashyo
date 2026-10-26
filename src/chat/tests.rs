@@ -10,7 +10,7 @@ use super::{
     Bundle, Chat, Error, Message, Meta, ModelReply, Role, SLOTS, Selection, Source, State, Store, Timestamp, Timing,
     TreeViewKind, Turn, parse_state, state_to_string,
 };
-use crate::config::{Config, Kind, LoreInsertionStrategy, LoreSettings};
+use crate::config::{Config, Kind, LoreSettings};
 use crate::support::bundle::{shared, ts};
 use crate::support::json::map;
 use crate::support::scratch;
@@ -77,7 +77,6 @@ fn state() -> State {
         lore: LoreSettings {
             books: vec!["World".to_owned(), "Kingdoms".to_owned()],
             lore_scan_depth: 4,
-            lore_insertion_strategy: LoreInsertionStrategy::ChatFirst,
             ..LoreSettings::default()
         },
         leaf: None,
@@ -351,11 +350,6 @@ fn a_bad_key_or_value_is_rejected_with_its_path() {
         (&|v| v["lore"]["books"] = json!(["World", 1]), InvalidValue, "state.lore.books"),
         (&|v| remove(&mut v["lore"], "lore_group_scoring"), MissingKey, "state.lore.lore_group_scoring"),
         (&|v| v["lore"]["lore_scan_depth"] = json!(1001), InvalidValue, "state.lore.lore_scan_depth"),
-        (
-            &|v| v["lore"]["lore_insertion_strategy"] = json!("global_first"),
-            InvalidValue,
-            "state.lore.lore_insertion_strategy",
-        ),
         (
             &|v| (v["lore"]["lore_min_activations"], v["lore"]["lore_max_recursion_steps"]) = (json!(1), json!(2)),
             InvalidValue,

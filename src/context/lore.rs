@@ -459,8 +459,6 @@ impl Matching<'_> {
         let wanted = |source: ScanSource| match source {
             ScanSource::PersonaDescription => entry.match_persona_description,
             ScanSource::CharacterDescription => entry.match_character_description,
-            ScanSource::CharacterPersonality => entry.match_character_personality,
-            ScanSource::Scenario => entry.match_scenario,
         };
         let (text, folded, ends) = self.window.scan(depth);
         let (mut text, mut folded) = (Cow::Borrowed(text), Cow::Borrowed(folded));

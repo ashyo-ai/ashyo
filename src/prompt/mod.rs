@@ -6,7 +6,6 @@ mod text;
 
 pub use crate::chat::Role;
 pub(crate) use crate::text::trim_whitespace;
-pub(crate) use format::holds_original;
 pub use format::{Macros, apply_context_formatting};
 pub use inputs::Inputs;
 pub use messages::ChatMessage;
@@ -27,10 +26,6 @@ pub enum CandidateKind {
     Persona,
     #[strum(serialize = "Character · Description", props(overview = "Character description"))]
     CharacterDescription,
-    #[strum(serialize = "Character · Personality", props(overview = "Character personality"))]
-    CharacterPersonality,
-    #[strum(serialize = "Character · Scenario", props(overview = "Scenario"))]
-    Scenario,
     #[strum(serialize = "Character · Example Messages", props(overview = "Example messages"))]
     CharacterExampleMessages,
     #[strum(serialize = "Lore (early)", props(overview = "Lore (early)"))]
@@ -54,8 +49,6 @@ impl CandidateKind {
             CandidateKind::SystemPrompt
                 | CandidateKind::Persona
                 | CandidateKind::CharacterDescription
-                | CandidateKind::CharacterPersonality
-                | CandidateKind::Scenario
                 | CandidateKind::LoreEarly
                 | CandidateKind::LoreLate
         )

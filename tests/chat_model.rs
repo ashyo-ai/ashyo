@@ -651,7 +651,7 @@ fn full_state(port: u16) -> State {
     state.select(Kind::Persona, Some("Ada".to_owned()));
     *state.overrides_mut(Kind::Persona).unwrap() = map(json!({"description": "Tired."}));
     state.select(Kind::Character, Some("Aria".to_owned()));
-    *state.overrides_mut(Kind::Character).unwrap() = map(json!({"scenario": "Tea."}));
+    *state.overrides_mut(Kind::Character).unwrap() = map(json!({"description": "Tea."}));
     state
 }
 

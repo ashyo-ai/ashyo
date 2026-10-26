@@ -11,9 +11,9 @@ use super::refusal::Number;
 use super::schema::{
     Character, CharacterFilter, ChatCompletionsSamplers, ChatSortBy, ColorScheme, ConnectionPreset, ContextRow,
     ContextTemplate, GenerationType, Greeting, IncludeNames, InstructTemplate, LogLevel, LoreBook, LoreEntry,
-    LoreEntrySortBy, LoreInsertionStrategy, LorePosition, LoreRole, LoreSettings, Persona, PromptPostProcessing,
-    Protocol, ReadingFormat, ReasoningDisplay, ReasoningEffort, ReplyAlert, SelectiveLogic, StopSequence, SystemPrompt,
-    TextCompletionsSamplers, Ui, Verbosity,
+    LoreEntrySortBy, LorePosition, LoreRole, LoreSettings, Persona, PromptPostProcessing, Protocol, ReadingFormat,
+    ReasoningDisplay, ReasoningEffort, ReplyAlert, SelectiveLogic, StopSequence, SystemPrompt, TextCompletionsSamplers,
+    Ui, Verbosity,
 };
 use super::value::{encode, out_of_range};
 use crate::json::plain;
@@ -212,7 +212,6 @@ choices! {
     LoreEntrySortBy,
     LorePosition,
     LoreRole,
-    LoreInsertionStrategy,
     SelectiveLogic,
     GenerationType,
 }
