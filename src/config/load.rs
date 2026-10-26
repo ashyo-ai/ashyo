@@ -10,7 +10,7 @@ use super::refusal::Refusal;
 use super::schema::{
     Backend, ConnectionPreset, LoreBook, Provider, SamplerDefaults, SamplerGlobals, SamplerPresets, Ui,
 };
-use super::{Config, Error, LORE_BOOKS, Result, VERSION, builtin, defaults};
+use super::{Config, Error, Result, VERSION, builtin, defaults};
 use crate::chat::State;
 use crate::files::read_optional;
 
@@ -139,15 +139,6 @@ impl Config {
         let sampler_presets = sampler_presets(root)?;
         let mut lore_books: Vec<LoreBook> = items(root.get("lore_books"), "config.lore_books", Vec::new(), no_check)?;
         lore_books.iter_mut().for_each(LoreBook::raise_next_uid);
-        let personas = items(root.get("personas"), "config.personas", builtin::personas(), |object, path| {
-            let mut names = object.get(LORE_BOOKS).and_then(Value::as_array).into_iter().flatten();
-            let missing =
-                |name: &Value| name.as_str().is_some_and(|name| !lore_books.iter().any(|book| book.name == name));
-            match names.position(missing) {
-                Some(index) => Err(invalid(format!("{}[{index}]", field_path(path, LORE_BOOKS)), Refusal::WrongType)),
-                None => Ok(()),
-            }
-        })?;
         let mut config = Config {
             version,
             ui,
@@ -160,7 +151,7 @@ impl Config {
             context_templates: shipped(root)?,
             instruct_templates: shipped(root)?,
             system_prompts: shipped(root)?,
-            personas,
+            personas: shipped(root)?,
             characters: shipped(root)?,
             lore_books,
             defaults: State::default(),

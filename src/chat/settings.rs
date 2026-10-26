@@ -237,7 +237,7 @@ impl State {
     pub(crate) fn rename_selection(&mut self, kind: Kind, name: &str, new_name: &str) -> bool {
         if kind == Kind::LoreBook {
             let renamed = name != new_name && self.lore.books.iter().any(|book| book == name);
-            config::repoint(&mut self.lore.books, name, Some(new_name));
+            config::repoint(&mut self.lore.books, name, new_name);
             return renamed;
         }
         let renamed = name != new_name && self.selection(kind) == Some(name);

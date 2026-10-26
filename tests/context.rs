@@ -905,18 +905,16 @@ fn lore_drops_in_reverse_merge_order() {
         json!({"comment": comment, "constant": true, "insertion_order": order, "ignore_budget": true, "content": content})
     };
     for (book, entries) in [
-        ("Persona's", json!([entry("Persona", 100)])),
-        ("First", json!([entry("Low", 100)])),
+        ("First", json!([entry("Low", 100), entry("Tied", 100)])),
         ("Second", json!([entry("High", 200)])),
-        ("Chat's", json!([entry("Chat", 300), entry("Last", 50)])),
+        ("Third", json!([entry("Top", 300), entry("Last", 50)])),
     ] {
         config.create_item(Kind::LoreBook, None, book, &map(json!({"entries": entries}))).unwrap();
     }
-    config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["Persona's"]}))).unwrap();
     let (mut config, mut chat) = long_chat(config, 4, None);
-    let books = Some(["First", "Second", "Chat's"].map(str::to_owned).to_vec());
+    let books = Some(["First", "Second", "Third"].map(str::to_owned).to_vec());
     chat.update_settings(&mut config, &settings_patch!(lore_books: books)).unwrap();
-    let order = ["Last", "Low", "High", "Chat", "Persona"].map(|label| format!("Lore (early) · {label}"));
+    let order = ["Last", "Tied", "Low", "High", "Top"].map(|label| format!("Lore (early) · {label}"));
     let mut most_dropped = 0;
     for (size, snapshot) in shrinking_plans(chat, &config) {
         let Some(run) = snapshot.plan.rejected.iter().find(|run| run.kind == RejectionKind::EvictedLore) else {
@@ -926,7 +924,7 @@ fn lore_drops_in_reverse_merge_order() {
         assert_eq!(headers, order[..headers.len()], "a prefix of the reverse merge order at {size}");
         most_dropped = most_dropped.max(headers.len());
     }
-    assert_eq!(most_dropped, 5, "the persona's books come first, then the chat's, sorted together");
+    assert_eq!(most_dropped, 5, "the chat's books sorted together");
 }
 
 #[test]

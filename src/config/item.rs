@@ -1,7 +1,6 @@
 use serde_json::{Map, Value};
 use strum::{EnumProperty, IntoEnumIterator};
 
-use super::lore::LORE_BOOKS;
 use super::node::{self, DISPLAY_NAME, Item, Node, default_fields, fields, sort_by_name};
 use super::registry::Lookup;
 use super::{Config, Error, Field, Protocol, ProviderKey, Result, builtin};
@@ -64,10 +63,6 @@ impl Kind {
 
     pub fn from_file_kind(name: &str) -> Option<Kind> {
         Kind::iter().find(|kind| kind.file_kind() == name)
-    }
-
-    pub(crate) fn holds_lore_books(self) -> bool {
-        self == Kind::Persona
     }
 }
 
@@ -152,13 +147,6 @@ fn check_field<T: Node>(_: &[T], key: &str, path: &str) -> Result<()> {
     } else {
         Err(Error::UnknownKey { path: format!("{path}.{key}") })
     }
-}
-
-fn check_overridable(kind: Kind, key: &str) -> Result<()> {
-    if kind.holds_lore_books() && key == LORE_BOOKS {
-        return Err(Error::NotOverridable { key: key.to_owned() });
-    }
-    Ok(())
 }
 
 fn validate_name<T: Item>(items: &[T], name: &str, allowed: Option<usize>) -> Result<String> {
@@ -276,12 +264,10 @@ impl Config {
     }
 
     pub(crate) fn decode_field(&self, kind: Kind, key: &str, value: &Value, path: &str) -> Result<Value> {
-        check_overridable(kind, key)?;
         with_items!(self, kind, &items => decode_field(items, key, value, path))
     }
 
     pub(crate) fn check_field(&self, kind: Kind, key: &str, path: &str) -> Result<()> {
-        check_overridable(kind, key)?;
         with_items!(self, kind, &items => check_field(items, key, path))
     }
 
@@ -292,7 +278,6 @@ impl Config {
         name: &str,
         values: &Map<String, Value>,
     ) -> Result<String> {
-        self.check_lore_books(kind, values)?;
         let values = &self.number_lore_entries(kind, source, values);
         let mut fields = self.current_fields(kind, source)?;
         if source.is_none() || fields.get(DISPLAY_NAME) == fields.get("name") {
@@ -329,16 +314,13 @@ impl Config {
 
     pub fn rename_item(&mut self, kind: Kind, name: &str, new_name: &str) -> Result<String> {
         let renamed = with_items!(self, kind, &mut items => rename(items, kind, name, new_name))?;
-        match kind {
-            Kind::LoreBook => self.repoint_lore_book(name, Some(&renamed)),
-            Kind::Character => self.repoint_character_filters(name, &renamed),
-            _ => {}
+        if kind == Kind::Character {
+            self.repoint_character_filters(name, &renamed);
         }
         Ok(renamed)
     }
 
     pub fn update_item(&mut self, kind: Kind, name: &str, values: &Map<String, Value>) -> Result<()> {
-        self.check_lore_books(kind, values)?;
         let values = &self.number_lore_entries(kind, Some(name), values);
         let provider = self.preset_provider(kind, Some(name));
         with_items!(self, kind, &mut items => update(items, kind, name, values, kind.path()))?;
@@ -346,23 +328,7 @@ impl Config {
         Ok(())
     }
 
-    fn check_lore_books(&self, kind: Kind, values: &Map<String, Value>) -> Result<()> {
-        if !kind.holds_lore_books() {
-            return Ok(());
-        }
-        let mut names =
-            values.get(LORE_BOOKS).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-        match names.find(|name| self.lore_book(name).is_none()) {
-            Some(name) => Err(Error::unknown_item(Kind::LoreBook, name)),
-            None => Ok(()),
-        }
-    }
-
     pub fn delete_item(&mut self, kind: Kind, name: &str) -> Result<()> {
-        with_items!(self, kind, &mut items => delete(items, kind, name))?;
-        if kind == Kind::LoreBook {
-            self.repoint_lore_book(name, None);
-        }
-        Ok(())
+        with_items!(self, kind, &mut items => delete(items, kind, name))
     }
 }

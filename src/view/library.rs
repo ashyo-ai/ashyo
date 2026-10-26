@@ -101,10 +101,6 @@ fn item_value(config: &Config, fields: &Map<String, Value>, field: &LibraryField
         }
         (Control::CheckboxList, _) => greeting_entries(&value),
         (Control::TextList, _) => example_entries(&value),
-        (Control::LoreBooks, _) => {
-            let books: Vec<String> = loaded("lore books", serde_json::from_value(value));
-            return lore_books_value(config, &books);
-        }
         _ => (value, Vec::new()),
     };
     ItemValue { display: display(&value, field.control, &field.options), value, entries, choices: None }

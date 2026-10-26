@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::Path;
 
-use ashyo::chat::Chat;
 use ashyo::config::{
     ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind, LogLevel, LoreEntry,
     LoreEntrySortBy, LorePosition, Number, Persona, Protocol, ReadingFormat, ReasoningDisplay, Refusal, ReplyAlert,
@@ -229,7 +228,6 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
         name: "Ada".to_owned(),
         display_name: "Ada".to_owned(),
         description: String::new(),
-        lore_books: Vec::new(),
     });
     let saved = config.to_value();
     assert_eq!(saved["personas"], json!([{"name": "Ada", "description": ""}]));
@@ -472,30 +470,18 @@ fn parse_errors_and_non_object_roots_are_reported() {
 fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
     let entries = json!([{"uid": 0, "keys": ["mill"], "content": "It burned."}, {"uid": 1}]);
     let book = json!({"name": "World", "next_uid": 2, "entries": entries});
-    let ada = json!({"name": "Ada", "description": "A cartographer.", "lore_books": ["World", "Kingdoms"]});
     let books = json!([{"name": "Kingdoms"}, book]);
     let defaults = json!({"lore": {"books": ["World"]}});
-    let value = json!({"version": 0, "personas": [ada], "lore_books": books, "defaults": defaults});
+    let value = json!({"version": 0, "lore_books": books, "defaults": defaults});
     assert_eq!(round_trip(&value), value);
     let config = load(&value).unwrap();
     let world = config.lore_book("World").unwrap();
     assert_eq!((world.entries[1].insertion_order, world.entries[1].enabled), (100, true));
     assert_eq!(config.defaults.lore.books, ["World"]);
-    let only = json!([{"name": "Kingdoms"}]);
-    for (value, at) in [
-        (
-            json!({"personas": [{"name": "Ada", "description": "", "lore_books": ["Other"]}]}),
-            "config.personas[0].lore_books[0]",
-        ),
-        (
-            json!({"lore_books": only, "defaults": {"lore": {"books": ["Kingdoms", "World"]}}}),
-            "config.defaults.lore.books[1]",
-        ),
-    ] {
-        let (error, path) = error_path(&value);
-        assert!(matches!(error, Error::InvalidValue { reason: Refusal::WrongType, .. }));
-        assert_eq!(path, at, "a list naming a missing book is refused");
-    }
+    let defaults = json!({"lore": {"books": ["Kingdoms", "World"]}});
+    let (error, path) = error_path(&json!({"lore_books": [{"name": "Kingdoms"}], "defaults": defaults}));
+    assert!(matches!(error, Error::InvalidValue { reason: Refusal::WrongType, .. }));
+    assert_eq!(path, "config.defaults.lore.books[1]", "a list naming a missing book is refused");
 }
 
 #[test]
@@ -534,38 +520,6 @@ fn every_entry_of_a_book_holds_a_uid_of_its_own_and_a_new_one_takes_the_book_s_n
     list.push(json!({}));
     config.update_item(Kind::LoreBook, "World", &map(json!({"entries": entries}))).unwrap();
     assert_eq!(book(&config), (vec![7, 6, 2, 9], 10), "a deleted entry's uid is never given again");
-}
-
-#[test]
-fn a_book_s_lists_follow_its_rename_and_lose_it_at_its_deletion() {
-    let mut config = Config::default();
-    for name in ["World", "Kingdoms"] {
-        config.create_item(Kind::LoreBook, None, name, &Map::new()).unwrap();
-    }
-    let error = config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["World", "Other"]}))).unwrap_err();
-    assert_eq!(error.to_string(), "No lore book is named \"Other\".");
-    config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["Kingdoms", "World"]}))).unwrap();
-    config.create_item(Kind::Persona, None, "Ada", &map(json!({"lore_books": ["World"]}))).unwrap();
-    let books = |config: &Config| -> Vec<Vec<String>> {
-        config.personas.iter().map(|persona| persona.lore_books.clone()).collect()
-    };
-    config.rename_item(Kind::LoreBook, "World", "Realm").unwrap();
-    assert_eq!(books(&config), [vec!["Realm"], vec!["Kingdoms", "Realm"]], "in place");
-    config.delete_item(Kind::LoreBook, "Realm").unwrap();
-    assert_eq!(books(&config), [vec![], vec!["Kingdoms"]]);
-}
-
-#[test]
-fn a_chat_cannot_override_its_persona_s_books() {
-    let mut config = Config::default();
-    config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
-    let mut chat = Chat::new(None);
-    let error = chat.set_setting(&config, Kind::Persona, "lore_books", &json!(["World"])).unwrap_err();
-    assert_eq!(error.to_string(), "Cannot override config key \"lore_books\".");
-    let defaults = json!({"persona": {"overrides": {"lore_books": ["World"]}}});
-    let value = json!({"lore_books": [{"name": "World"}], "defaults": defaults});
-    let (_, path) = error_path(&value);
-    assert_eq!(path, "config.defaults.persona.overrides.lore_books");
 }
 
 #[test]

@@ -137,22 +137,6 @@ fn an_absent_field_takes_its_type_s_default_and_a_display_name_the_file_s_own_na
 }
 
 #[test]
-fn a_book_list_travels_by_name_and_drops_a_name_nothing_has() {
-    let mut config = Config::default();
-    config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
-    let (kind, list) = (Kind::Persona, "lore_books");
-    let file = |names: Value| json!({"kind": kind.file_kind(), "name": "Nyx", "description": "", list: names});
-    let names = |config: &Config, name: &str| -> Vec<String> {
-        let fields = config.current_fields(kind, Some(name)).unwrap();
-        serde_json::from_value(fields[list].clone()).unwrap()
-    };
-    let (_, name) = import(&mut config, &file(json!(["World"]))).unwrap();
-    assert_eq!(names(&config, &name), ["World"]);
-    let (_, name) = import(&mut config, &file(json!(["Elsewhere", "World"]))).unwrap();
-    assert_eq!(names(&config, &name), ["World"], "the {kind:?} arrives without the {list} it names alone");
-}
-
-#[test]
 fn the_runtime_writes_an_export_through_a_temporary_file_of_its_own() {
     let (paths, runtime) = scratch::prepared("item-file");
     fs::create_dir_all(paths.data_dir()).unwrap();

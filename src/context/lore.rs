@@ -707,18 +707,15 @@ fn lore_budget(settings: &LoreSettings, budget: Budget) -> i64 {
     }
 }
 
-fn list_entries<'a>(sources: &[Vec<&'a LoreBook>]) -> Vec<Listed<'a>> {
+fn list_entries<'a>(books: &[&'a LoreBook]) -> Vec<Listed<'a>> {
     let mut listed = Vec::new();
-    for books in sources {
-        let start = listed.len();
-        for &book in books {
-            listed.extend(book.entries.iter().enumerate().map(|(index, entry)| {
-                let (decorators, content) = parse_decorators(&entry.content);
-                Listed { book, index, decorators, content }
-            }));
-        }
-        listed[start..].sort_by_key(|listed: &Listed| Reverse(listed.entry().insertion_order));
+    for &book in books {
+        listed.extend(book.entries.iter().enumerate().map(|(index, entry)| {
+            let (decorators, content) = parse_decorators(&entry.content);
+            Listed { book, index, decorators, content }
+        }));
     }
+    listed.sort_by_key(|listed: &Listed| Reverse(listed.entry().insertion_order));
     listed
 }
 
@@ -756,9 +753,9 @@ impl Spent {
     }
 }
 
-pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mut rolls: LoreRolls) -> Activated<'a> {
+pub(super) fn activate_lore<'a>(books: &[&'a LoreBook], scene: &Scene, mut rolls: LoreRolls) -> Activated<'a> {
     let settings = scene.settings;
-    let deepest = (sources.iter().flatten().flat_map(|book| &book.entries))
+    let deepest = (books.iter().flat_map(|book| &book.entries))
         .filter_map(|entry| entry.scan_depth)
         .fold(settings.lore_scan_depth, i64::max);
     let mut matching = Matching {
@@ -775,7 +772,7 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
     };
     matching.window.reach(scene.transcript, depth(deepest), settings.lore_include_names);
     let render = |content: &str| apply_context_formatting(scene.template, &scene.macros.expand(content), false);
-    let listed = list_entries(sources);
+    let listed = list_entries(books);
     let count = i64::try_from(scene.transcript.len()).unwrap_or(i64::MAX);
     let entries: HashMap<(&str, i64), &LoreEntry> =
         listed.iter().map(|listed| ((listed.book.name.as_str(), listed.entry().uid), listed.entry())).collect();
@@ -787,8 +784,7 @@ pub(super) fn activate_lore<'a>(sources: &[Vec<&'a LoreBook>], scene: &Scene, mu
     let levels = listed.iter().map(|listed| listed.entry().delay_until_recursion).filter(|&level| level > 0);
     let mut levels = levels.collect::<BTreeSet<i64>>().into_iter();
     let mut level = levels.next().unwrap_or(0);
-    let scanned = sources.iter().any(|books| !books.is_empty());
-    let budget = scene.budget.filter(|_| scanned).map(|budget| lore_budget(settings, budget));
+    let budget = scene.budget.filter(|_| !books.is_empty()).map(|budget| lore_budget(settings, budget));
     let mut spent = Spent { budget, used: 0, overflowed: false };
     let mut standing = vec![Standing::Waiting; listed.len()];
     let (mut merged, mut skipped) = (Vec::new(), Vec::new());

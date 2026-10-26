@@ -1,3 +1,5 @@
+use ashyo::view::ADD_LORE_BOOK;
+
 use super::*;
 
 #[test]
@@ -779,11 +781,44 @@ fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
 }
 
 #[test]
-fn the_lore_tab_edits_the_lore_book_list_then_the_activation_settings() {
+fn the_lore_tab_s_books_are_added_from_the_library_moved_and_removed() {
     let (mut app, _events) = start();
+    open_settings(&mut app, Category::Lore);
+    select_row(&mut app, "Lore books", 0);
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(entry_text(&mut app).as_deref(), Some(ADD_LORE_BOOK));
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(footer(&mut app), "enter: add, esc: back");
+    assert!(list_labels(&mut app).is_empty());
+    assert_shows(&mut app, NOTHING_TO_ADD);
+    press(&mut app, &[KeyCode::Esc]);
     for name in ["World", "Kingdoms"] {
         app.runtime.save_library_object(Kind::LoreBook, None, name, &Map::new()).unwrap();
     }
+    app.refresh();
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["Kingdoms", "World"]);
+    choose(&mut app, "World");
+    let books = |app: &mut App| app.runtime.config().defaults.lore.books;
+    assert_eq!(books(&mut app), ["World"], "with no chat open, the defaults' list");
+    assert_eq!(entry_text(&mut app).as_deref(), Some("World"), "on the book added");
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["Kingdoms"], "a listed book is not offered again");
+    choose(&mut app, "Kingdoms");
+    assert_eq!(books(&mut app), ["World", "Kingdoms"]);
+    assert_eq!(value_of(&mut app, "Lore books", 0).0, "2 books");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(asked(&app).2, ["Move up", "Remove"], "enter on a book opens its actions");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(books(&mut app), ["Kingdoms", "World"]);
+    assert_eq!(entry_text(&mut app).as_deref(), Some("Kingdoms"), "the highlight follows the book moved");
+    run_act(&mut app, "Remove");
+    assert_eq!(books(&mut app), ["World"], "removed without a question");
+}
+
+#[test]
+fn the_lore_tab_lists_the_books_over_the_activation_settings() {
+    let (mut app, _events) = start();
     open_settings(&mut app, Category::Lore);
     let labels: Vec<String> = (board(&mut app).rows.iter())
         .filter(|row| row.entry.is_none() && !row.label.is_empty())
@@ -791,10 +826,6 @@ fn the_lore_tab_edits_the_lore_book_list_then_the_activation_settings() {
         .collect();
     assert_eq!(labels[..3], ["Lore books", "Activation", "Lore scan depth"], "the list first, the settings under it");
     assert_eq!(settings(&mut app).changes_in(Category::Lore), None, "no preset, so no unsaved changes");
-    select_row(&mut app, "Lore books", 0);
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    choose(&mut app, "World");
-    assert_eq!(app.runtime.config().defaults.lore.books, ["World"], "with no chat open, the defaults' list");
     assert_eq!(
         with_row(&mut app, "Lore scan depth", 0, |row| row.note.clone()).as_deref(),
         Some("min 0 · max 1000 · step 1")

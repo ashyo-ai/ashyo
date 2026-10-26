@@ -1,5 +1,5 @@
 use ashyo::config::{CharacterFilter, GenerationType, LoreEntry, LoreEntrySortBy, LorePosition, SelectiveLogic};
-use ashyo::view::{ADD_LORE_BOOK, NEW_ENTRY, NEW_EXAMPLE};
+use ashyo::view::{NEW_ENTRY, NEW_EXAMPLE};
 
 use super::*;
 
@@ -504,48 +504,6 @@ fn an_entry_s_matching_rows_pick_check_and_list_its_options() {
         ..LoreEntry::default()
     };
     assert_eq!(entry(&mut app), matching);
-}
-
-#[test]
-fn a_persona_s_lore_books_are_added_from_the_books_moved_and_removed() {
-    let (mut app, _events) = start();
-    command(&mut app, "/library");
-    highlight_kind(&mut app, Kind::Persona);
-    select_row(&mut app, "Lore books", 0);
-    press(&mut app, &[KeyCode::Down]);
-    assert_eq!(entry_text(&mut app).as_deref(), Some(ADD_LORE_BOOK));
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(footer(&mut app), "enter: add, esc: back");
-    assert!(list_labels(&mut app).is_empty());
-    assert_shows(&mut app, NOTHING_TO_ADD);
-    press(&mut app, &[KeyCode::Esc]);
-    for name in ["World", "Kingdoms"] {
-        app.runtime.save_library_object(Kind::LoreBook, None, name, &Map::new()).unwrap();
-    }
-    app.refresh();
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(list_labels(&mut app), ["Kingdoms", "World"]);
-    choose(&mut app, "World");
-    let books = |app: &mut App| {
-        let name = shown(app);
-        let config = app.runtime.config();
-        config.personas.iter().find(|persona| persona.name == name).unwrap().lore_books.clone()
-    };
-    assert_eq!(books(&mut app), ["World"]);
-    assert_eq!(entry_text(&mut app).as_deref(), Some("World"), "on the book added");
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert_eq!(list_labels(&mut app), ["Kingdoms"], "a listed book is not offered again");
-    choose(&mut app, "Kingdoms");
-    assert_eq!(books(&mut app), ["World", "Kingdoms"]);
-    assert_eq!(value_of(&mut app, "Lore books", 0).0, "2 books");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(asked(&app).2, ["Move up", "Remove"], "enter on a book opens its actions");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(books(&mut app), ["Kingdoms", "World"]);
-    assert_eq!(entry_text(&mut app).as_deref(), Some("Kingdoms"), "the highlight follows the book moved");
-    run_act(&mut app, "Remove");
-    assert_eq!(books(&mut app), ["World"], "removed without a question");
-    esc_closes(&mut app);
 }
 
 #[test]

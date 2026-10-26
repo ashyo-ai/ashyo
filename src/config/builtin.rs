@@ -220,7 +220,7 @@ pub fn system_prompts() -> Vec<SystemPrompt> {
 
 pub fn personas() -> Vec<Persona> {
     let description = s("A curious human.");
-    vec![Persona { name: s(DEFAULT_PERSONA), display_name: s(DEFAULT_PERSONA), description, ..Default::default() }]
+    vec![Persona { name: s(DEFAULT_PERSONA), display_name: s(DEFAULT_PERSONA), description }]
 }
 
 pub fn characters() -> Vec<Character> {

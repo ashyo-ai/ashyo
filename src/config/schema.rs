@@ -606,7 +606,6 @@ fields! {
         "Persona" {
             display_name: String => Text "Name",
             description: String => TextArea,
-            lore_books: Vec<String> => LoreBooks "Lore books",
         }
     }
 }

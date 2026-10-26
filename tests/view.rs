@@ -216,15 +216,14 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
         "no checkbox, as examples have no flag"
     );
 
-    let books = json!({"lore_books": ["World", "Kingdoms"]});
-    runtime.save_library_object(Kind::Persona, Some("Ada"), "Ada", books.as_object().unwrap()).unwrap();
-    let item = fields_item(&runtime, Kind::Persona, Some("Ada"));
-    let books = find(&item.fields, "lore_books");
-    assert_eq!((books.label.as_str(), books.control), ("Lore books", Control::LoreBooks));
-    assert_eq!((books.value.value.clone(), books.value.display.as_str()), (json!(["World", "Kingdoms"]), "2 books"));
-    assert_eq!(books.value.choices.as_deref(), Some(&["Kingdoms".to_owned(), "World".to_owned()][..]), "every book");
+    let id = runtime.create_chat(false);
+    let books = settings_patch!(lore_books: Some(["World", "Kingdoms"].map(str::to_owned).to_vec()));
+    runtime.update_chat_settings(&id, &books).unwrap();
+    let books = runtime.chat_settings(&id).unwrap().lore_books;
+    assert_eq!((books.value, books.display.as_str()), (json!(["World", "Kingdoms"]), "2 books"));
+    assert_eq!(books.choices.as_deref(), Some(&["Kingdoms".to_owned(), "World".to_owned()][..]), "every book");
     assert_eq!(
-        books.value.entries,
+        books.entries,
         [
             entry(Some(0), None, ("World", "Lore book 1"), false, &[MoveDown, Remove]),
             entry(Some(1), None, ("Kingdoms", "Lore book 2"), false, &[MoveUp, Remove]),

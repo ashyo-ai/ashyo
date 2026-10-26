@@ -7,8 +7,6 @@ use super::node::{self, fields};
 use super::{Config, Error, Kind, LoreBook, LoreEntry, Result};
 use crate::text::{WHITESPACE, trim_whitespace};
 
-pub const LORE_BOOKS: &str = "lore_books";
-
 pub(crate) const REGEX_FLAGS: &str = "gimsuy";
 
 impl LoreEntry {
@@ -60,11 +58,8 @@ pub fn split_keys(text: &str) -> Vec<String> {
     }
 }
 
-pub(crate) fn repoint(books: &mut Vec<String>, name: &str, to: Option<&str>) {
-    match to {
-        Some(to) => (books.iter_mut().filter(|book| *book == name)).for_each(|book| to.clone_into(book)),
-        None => books.retain(|book| book != name),
-    }
+pub(crate) fn repoint(names: &mut [String], name: &str, to: &str) {
+    names.iter_mut().filter(|named| *named == name).for_each(|named| to.clone_into(named));
 }
 
 fn nest_parts(entry: &Map<String, Value>, values: &Map<String, Value>) -> Map<String, Value> {
@@ -120,12 +115,6 @@ impl Config {
         self.lore_books.iter().find(|book| book.name == name)
     }
 
-    pub(super) fn repoint_lore_book(&mut self, name: &str, to: Option<&str>) {
-        for persona in &mut self.personas {
-            repoint(&mut persona.lore_books, name, to);
-        }
-    }
-
     pub(super) fn number_lore_entries<'v>(
         &self,
         kind: Kind,
@@ -142,7 +131,7 @@ impl Config {
 
     pub(super) fn repoint_character_filters(&mut self, name: &str, to: &str) {
         for entry in self.lore_books.iter_mut().flat_map(|book| &mut book.entries) {
-            repoint(&mut entry.character_filter.names, name, Some(to));
+            repoint(&mut entry.character_filter.names, name, to);
         }
     }
 

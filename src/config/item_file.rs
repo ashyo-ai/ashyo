@@ -7,7 +7,7 @@ use super::lore::number_entries;
 use super::node::{DISPLAY_NAME, Item, field_path, fields, is_known, load_fields, sort_by_name};
 use super::sillytavern::is_sillytavern;
 use super::world_info::is_world_info;
-use super::{Config, ConnectionPreset, Error, Field, Kind, LORE_BOOKS, Provider, Result, VERSION};
+use super::{Config, ConnectionPreset, Error, Field, Kind, Provider, Result, VERSION};
 use crate::json::plain;
 use crate::text::{is_blank, trim_whitespace};
 
@@ -93,11 +93,6 @@ impl Config {
     fn import_fields(&mut self, kind: Kind, mut object: Map<String, Value>) -> Result<String> {
         if kind == Kind::Connection {
             check_preset_keys(&object, ROOT, travels)?;
-        }
-        if kind.holds_lore_books()
-            && let Some(Value::Array(books)) = object.get_mut(LORE_BOOKS)
-        {
-            books.retain(|book| book.as_str().is_none_or(|name| self.lore_book(name).is_some()));
         }
         if kind == Kind::LoreBook {
             number_entries(&mut object, 0);

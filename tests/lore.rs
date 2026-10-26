@@ -186,19 +186,17 @@ fn chat_completions_sends_each_entry_as_a_system_message() {
 }
 
 #[test]
-fn the_persona_s_and_the_chat_s_books_merge_with_each_book_once() {
+fn the_chat_s_books_merge_with_each_book_once() {
     let mut config = chats::config(&json!([{"section": "lore_early", "prefix": "Lore: "}]));
     let constant = |order: i64, content: &str| json!({"constant": true, "insertion_order": order, "content": content});
     for (book, entries) in [
-        ("Persona's", json!([constant(100, "Persona.")])),
         ("World", json!([constant(50, "Earliest."), constant(100, "World.")])),
         ("Chat's", json!([constant(100, "Chat.")])),
     ] {
         config.create_item(Kind::LoreBook, None, book, &map(json!({"entries": entries}))).unwrap();
     }
-    config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["Persona's"]}))).unwrap();
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
-    let books = Some(["World", "Persona's", "Chat's", "World"].map(str::to_owned).to_vec());
+    let books = Some(["Chat's", "World", "Chat's"].map(str::to_owned).to_vec());
     chat.update_settings(&mut config, &settings_patch!(lore_books: books)).unwrap();
     add_user_turn(&mut chat, "Hello.");
     let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
@@ -207,8 +205,8 @@ fn the_persona_s_and_the_chat_s_books_merge_with_each_book_once() {
         items.map(|item| (item.content.as_str(), item.source_id.as_deref().unwrap_or_default())).collect();
     assert_eq!(
         placed,
-        [("Earliest.", "World"), ("Persona.", "Persona's"), ("World.", "World"), ("Chat.", "Chat's")],
-        "lowest insertion order first, ties in merge order, each book once"
+        [("Earliest.", "World"), ("Chat.", "Chat's"), ("World.", "World")],
+        "lowest insertion order first, ties in list order, each book once"
     );
 }
 

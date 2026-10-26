@@ -309,21 +309,14 @@ fn collect_example_lore_candidates(
     }
 }
 
-fn lore_sources<'a>(chat: &'a Chat, config: &'a Config) -> Result<Vec<Vec<&'a LoreBook>>> {
-    let lists = [&chat.state.persona(config)?.lore_books, &chat.state.lore.books];
-    let mut seen: Vec<&str> = Vec::new();
-    let mut sources = Vec::new();
-    for names in lists {
-        let mut books = Vec::new();
-        for name in names.iter().map(String::as_str) {
-            if !seen.contains(&name) {
-                seen.push(name);
-                books.extend(config.lore_book(name));
-            }
+fn lore_books<'a>(chat: &Chat, config: &'a Config) -> Vec<&'a LoreBook> {
+    let mut books: Vec<&LoreBook> = Vec::new();
+    for book in chat.state.lore.books.iter().filter_map(|name| config.lore_book(name)) {
+        if !books.iter().any(|seen| seen.name == book.name) {
+            books.push(book);
         }
-        sources.push(books);
     }
-    Ok(sources)
+    books
 }
 
 const SCANNED_FIELDS: [(ScanSource, Kind, &str); 2] = [
@@ -473,7 +466,7 @@ pub(crate) fn collect_fixed_candidates(
         generation: request_type.generation_type(),
         sources: &fields,
     };
-    let activated = activate_lore(&lore_sources(chat, config)?, &scene, rolls);
+    let activated = activate_lore(&lore_books(chat, config), &scene, rolls);
     let mut candidates = Vec::new();
     collect_system_prompt_candidate(&mut candidates, chat, config, macros)?;
     let collecting = ((template, macros), &activated);
