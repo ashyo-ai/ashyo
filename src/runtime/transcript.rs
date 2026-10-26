@@ -31,7 +31,7 @@ impl Runtime {
                 Ok(chat.clone())
             };
         }
-        while self.lock().closing(id) {
+        while self.lock().busy(id) {
             thread::sleep(SAVING_POLL);
         }
         match Store::new(self.listed_path(id)?).open() {

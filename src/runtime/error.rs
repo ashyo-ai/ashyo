@@ -58,8 +58,6 @@ pub enum Error {
     NotLoaded { chat: String, source: Box<Error> },
     #[error("Could not load the other branches of {chat}: {reason}")]
     BranchesNotLoaded { chat: String, reason: String },
-    #[error("{chat} still names the old {noun} {name:?}: {source}")]
-    StillNamed { chat: String, noun: String, name: String, source: Box<Error> },
 }
 
 impl From<auth::Error> for Error {
@@ -127,8 +125,7 @@ impl Error {
             | Error::Panicked(_)
             | Error::NotSaved { .. }
             | Error::NotLoaded { .. }
-            | Error::BranchesNotLoaded { .. }
-            | Error::StillNamed { .. } => false,
+            | Error::BranchesNotLoaded { .. } => false,
             _ => true,
         }
     }

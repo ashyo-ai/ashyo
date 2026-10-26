@@ -136,7 +136,7 @@ fn a_chat_that_fails_to_open_closes_committing_what_is_pending() {
     let failed = awaited(&events, |event| matches!(event, StreamEvent::LoadFailed { .. }));
     assert!(matches!(failed, StreamEvent::LoadFailed { error: Error::NotLoaded { .. }, .. }), "{failed:?}");
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)), "the chat closes");
-    assert_eq!(runtime.saving(), std::slice::from_ref(&id), "with the persona rewrite it took on opening");
+    assert_eq!(runtime.saving(), std::slice::from_ref(&id), "with the persona reset it took on opening");
     assert!(runtime.flush().is_empty());
     assert_ne!(Store::new(&path).listing().unwrap().persona, "Ghost", "committed");
 }
@@ -259,12 +259,9 @@ fn a_delete_refuses_while_the_chat_saves() {
 #[test]
 fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
     let runtime = runtime("rename-listed");
-    runtime.save_library_object(Kind::Persona, None, "Ada", &serde_json::Map::new()).unwrap();
     let id = runtime.create_chat(false);
-    runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
     let path = closed(&runtime, &id);
     let saved = Store::new(&path).open().unwrap();
-    runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
     let rename = |name: &str| runtime.rename_chat(&id, name);
     runtime.lock().closed.insert(id.clone(), Chat::new(None));
     assert!(matches!(rename("Tea"), Err(Error::ChatSaving)));
@@ -281,7 +278,6 @@ fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
     assert_eq!((&entry.meta, entry.display_name.as_str()), (&meta, "Tea time"));
     assert_eq!((entry.file_size, entry.modified), catalog::stamp(&path), "stamped after the write");
     assert!(runtime.lock().open_chats.is_empty(), "never opened");
-    assert_eq!(runtime.lock().rewrites[0].label, "Tea time", "a queued rewrite names the chat anew");
     {
         let mut shared = runtime.lock();
         shared.writing.push(id.clone());
@@ -289,12 +285,9 @@ fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
         shared.cleanups.push(id.clone());
     }
     assert!(runtime.flush().is_empty());
-    assert_eq!(Store::new(&path).listing().unwrap().persona, "Ada", "a rewrite waits while a rename writes");
-    assert_eq!(runtime.lock().cleanups, std::slice::from_ref(&id), "and so does a sweep");
+    assert_eq!(runtime.lock().cleanups, std::slice::from_ref(&id), "a sweep waits while a rename writes");
     runtime.lock().writing.clear();
     assert!(runtime.flush().is_empty());
-    let meta = Store::new(&path).listing().unwrap();
-    assert_eq!((meta.persona.as_str(), meta.name.as_deref()), ("Eve", Some("Tea time")), "then keeps the name");
     let shared = runtime.lock();
     assert!(shared.cleanups.is_empty() && !shared.unswept.contains(&id), "swept once the rename is done");
 }

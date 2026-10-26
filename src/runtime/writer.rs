@@ -1,33 +1,15 @@
 use std::path::PathBuf;
-use std::sync::{Arc, PoisonError};
+use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
 use log::{error, info};
 
-use crate::chat::{Chat, Commit, State, Store};
+use crate::chat::{Chat, Commit, Store};
 use crate::report::Chain;
 
 use super::{Error, Runtime, StreamEvent, catalog};
 
 pub(super) const WRITE_INTERVAL: Duration = Duration::from_secs(3);
-
-pub(super) type Apply = Arc<dyn Fn(&mut State) -> bool + Send + Sync>;
-
-#[derive(Clone)]
-pub(super) struct Rewrite {
-    pub(super) id: String,
-    pub(super) label: String,
-    pub(super) noun: String,
-    pub(super) name: String,
-    pub(super) apply: Apply,
-    pub(super) failed: bool,
-}
-
-impl Rewrite {
-    pub(super) fn same(&self, other: &Rewrite) -> bool {
-        self.id == other.id && Arc::ptr_eq(&self.apply, &other.apply)
-    }
-}
 
 impl Runtime {
     fn store(&self, path: PathBuf) -> Store {
@@ -56,7 +38,7 @@ impl Runtime {
 
     pub fn flush(&self) -> Vec<String> {
         let _writer = self.state.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        let (commits, rewrites, cleanups) = {
+        let (commits, cleanups) = {
             let mut guard = self.lock();
             let shared = &mut *guard;
             if shared.streams() {
@@ -76,8 +58,7 @@ impl Runtime {
                 })
                 .collect();
             shared.writing.extend(commits.iter().map(|(_, commit)| commit.meta.id.clone()));
-            let rewrites: Vec<Rewrite> = shared.rewrites.clone();
-            (commits, rewrites, std::mem::take(&mut shared.cleanups))
+            (commits, std::mem::take(&mut shared.cleanups))
         };
         let mut failures = Vec::new();
         let mut cleanups = cleanups;
@@ -97,12 +78,6 @@ impl Runtime {
                 return failures;
             }
             failures.extend(self.write_commit(&store, commit, &mut cleanups));
-        }
-        for rewrite in rewrites {
-            if self.lock().streams() {
-                break;
-            }
-            failures.extend(self.write_rewrite(&rewrite));
         }
         let swept = self.sweep_written(&cleanups);
         self.lock().cleanups.extend(cleanups[swept..].iter().cloned());
@@ -148,57 +123,6 @@ impl Runtime {
                 let text = error.to_string();
                 if first {
                     shared.publish(StreamEvent::WriteFailed { chat_id: id, error });
-                }
-                Some(text)
-            }
-        }
-    }
-
-    fn write_rewrite(&self, rewrite: &Rewrite) -> Option<String> {
-        let store = {
-            let mut shared = self.lock();
-            let listed = shared.catalog.get(&rewrite.id).map(|entry| entry.path.clone());
-            let Some(path) = listed.filter(|path| path.exists()) else {
-                shared.rewrites.retain(|pending| !pending.same(rewrite));
-                return None;
-            };
-            let queued = shared.rewrites.iter().any(|pending| pending.same(rewrite));
-            if !queued || shared.loading.contains(&rewrite.id) || shared.writing.contains(&rewrite.id) {
-                return None;
-            }
-            shared.writing.push(rewrite.id.clone());
-            self.store(path)
-        };
-        let rewritten = store.rewrite_state(|state| (rewrite.apply)(state));
-        let stamp = rewritten.as_ref().is_ok_and(Option::is_some).then(|| catalog::stamp(store.path()));
-        let mut shared = self.lock();
-        shared.writing.retain(|writing| *writing != rewrite.id);
-        match rewritten {
-            Ok(listed) => {
-                shared.rewrites.retain(|pending| !pending.same(rewrite));
-                if let (Some(meta), Some(stamp)) = (listed, stamp) {
-                    shared.catalog.insert(meta.id.clone(), catalog::entry_at(meta, store.path().to_owned(), stamp));
-                }
-                shared.publish(StreamEvent::Saved {});
-                None
-            }
-            Err(failure) => {
-                let Rewrite { id, label, noun, name, .. } = rewrite;
-                if !rewrite.failed {
-                    error!("Chat {id} still names the old {noun} {name:?}: {}", Chain(&failure));
-                }
-                let error = Error::StillNamed {
-                    chat: label.clone(),
-                    noun: noun.clone(),
-                    name: name.clone(),
-                    source: Box::new(failure.into()),
-                };
-                let text = error.to_string();
-                for pending in shared.rewrites.iter_mut().filter(|pending| pending.same(rewrite)) {
-                    pending.failed = true;
-                }
-                if !rewrite.failed {
-                    shared.publish(StreamEvent::WriteFailed { chat_id: id.clone(), error });
                 }
                 Some(text)
             }

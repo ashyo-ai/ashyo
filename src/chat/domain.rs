@@ -1210,7 +1210,7 @@ mod tests {
         for end in ends {
             chat.switch_leaf(Some(end)).unwrap();
             committed(&mut chat, &store);
-            let (mut read, reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
+            let (mut read, reader) = Chat::open(&store, &Config::default(), 2).unwrap();
             if let Some(mut reader) = reader {
                 while let Some(batch) = reader.next(2).unwrap() {
                     read.merge(batch);
@@ -1259,7 +1259,7 @@ mod tests {
         assert_eq!(chat.joins.0.len(), 1, "the first delete's link borrows what the second left owned");
         let store = saved(&mut chat, "parts");
         let whole = Chat::from_bundle(store.open().unwrap());
-        let (mut read, reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
+        let (mut read, reader) = Chat::open(&store, &Config::default(), 2).unwrap();
         let mut reader = reader.expect("more to read");
         let positions = |chat: &Chat| chat.path().iter().map(|turn| chat.turn_position(turn.id).unwrap()).collect();
         assert_eq!((positions(&read), read.item_count()), (vec![4, 5], 6), "last two turns through a link, numbered");
@@ -1313,7 +1313,7 @@ mod tests {
         let link = chat.leaf().unwrap();
         chat.switch_leaf(Some(ids[5])).unwrap();
         let store = saved(&mut chat, name);
-        let (mut read, reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
+        let (mut read, reader) = Chat::open(&store, &Config::default(), 2).unwrap();
         let mut reader = reader.expect("more to read");
         while let Some(batch) = reader.next(2).unwrap() {
             read.merge(batch);
@@ -1330,7 +1330,7 @@ mod tests {
         assert!(matches!(edited, Err(Error::StillLoading)), "{edited:?}");
         assert!(matches!(read.check_owning(turn), Err(Error::StillLoading)), "a swipe refused up front too");
         assert_eq!((read.turns.len(), read.revision()), (rows, revision), "refused before anything changed");
-        let (mut early, _reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
+        let (mut early, _reader) = Chat::open(&store, &Config::default(), 2).unwrap();
         let leaf = early.path().last().map(|turn| (turn.id, turn.alternates[0].id)).unwrap();
         let edited = early.edit_message(&Config::default(), leaf.0, leaf.1, "Edited.");
         assert!(matches!(edited, Err(Error::StillLoading)), "before the path and its links are in: {edited:?}");
@@ -1379,7 +1379,7 @@ mod tests {
             chat.register_turn(said(&chat, None));
             chat.switch_leaf(Some(greeting)).unwrap();
             let store = saved(&mut chat, &format!("greeting-{ending}-{hung}"));
-            let (mut read, reader) = Chat::open(&store, &config, 1, |_| false).unwrap();
+            let (mut read, reader) = Chat::open(&store, &config, 1).unwrap();
             let mut reader = reader.expect("a branch to read");
             for name in ["Hoot", "Nyx"] {
                 read.update_settings(&mut config, &crate::settings_patch!(character: Some(name.to_owned()))).unwrap();
@@ -1424,7 +1424,7 @@ mod tests {
         chat.register_reply(timed(&chat, Some(fork), 10.0));
         let store = saved(&mut chat, "duration");
         rusqlite::Connection::open(store.path()).unwrap().execute("UPDATE chat SET duration = 14", []).unwrap();
-        let (mut read, reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
+        let (mut read, reader) = Chat::open(&store, &Config::default(), 2).unwrap();
         let mut reader = reader.expect("more to read");
         assert_eq!(read.meta().duration, 14, "the stored total stands for what is unread");
         while let Some(batch) = reader.next(2).unwrap() {

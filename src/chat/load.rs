@@ -125,12 +125,7 @@ impl Chat {
         }
     }
 
-    pub(crate) fn open(
-        store: &Store,
-        config: &Config,
-        rows: usize,
-        amend: impl FnOnce(&mut State) -> bool,
-    ) -> Result<(Chat, Option<Reader>)> {
+    pub(crate) fn open(store: &Store, config: &Config, rows: usize) -> Result<(Chat, Option<Reader>)> {
         let (bundle, mut reader) = store.reader(rows)?;
         let read: f64 = bundle.turns.iter().map(|turn| duration(turn)).sum();
         let positions = reader.positions();
@@ -154,9 +149,6 @@ impl Chat {
             chat.finish_load(reader)?;
             None
         };
-        if amend(&mut chat.state) {
-            chat.unsaved.change_state();
-        }
         chat.normalize_state(config);
         Ok((chat, reader))
     }

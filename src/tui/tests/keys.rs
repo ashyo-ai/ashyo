@@ -845,15 +845,3 @@ fn a_refusal_is_logged_as_info_and_a_failure_as_one_error() {
     failed(&mut app, "/model", "Model listing failed.");
     assert!(app.dock.is_none());
 }
-
-#[test]
-fn a_quit_waits_for_the_renames_queued_for_closed_chats() {
-    let (mut app, _events) = start();
-    saved_chat(&app, "Tea");
-    app.runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
-    command(&mut app, "/quit");
-    assert!(!app.quit, "the queued rename is written before the app quits");
-    let saving: Vec<&str> = app.saving.iter().map(|(_, name)| name.as_str()).collect();
-    assert_eq!(saving, ["Tea"]);
-    wait_until(&mut app, |app| app.quit);
-}

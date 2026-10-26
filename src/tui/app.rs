@@ -1668,7 +1668,7 @@ impl App {
             StreamEvent::BranchesFailed { chat_id, error } => self.branches_failed(&chat_id, &error),
             StreamEvent::Saved { .. } => {
                 if !self.saving.is_empty() {
-                    let unwritten = self.runtime.unwritten();
+                    let unwritten = self.runtime.saving();
                     self.saving.retain(|(id, _)| unwritten.contains(id));
                 }
             }
@@ -1842,7 +1842,7 @@ impl App {
         let closed = self.close_all();
         self.left.extend(closed.err());
         let name = |id: &String| self.runtime.catalog_entry(id).map_or_else(|| id.clone(), |entry| entry.display_name);
-        self.saving = self.runtime.unwritten().iter().map(|id| (id.clone(), name(id))).collect();
+        self.saving = self.runtime.saving().iter().map(|id| (id.clone(), name(id))).collect();
         self.boxes.clear();
         self.search = None;
         self.quit_prompt = false;

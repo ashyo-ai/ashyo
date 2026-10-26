@@ -247,6 +247,11 @@ impl State {
         renamed
     }
 
+    pub(crate) fn account_override(&self, config: &Config) -> Option<(ProviderKey, String)> {
+        let account = self.overrides(Kind::Connection)?.get(ACCOUNT)?.as_str()?;
+        Some((self.provider(config)?, account.to_owned()))
+    }
+
     fn overrides_account(&self, config: &Config, provider: ProviderKey, name: &str) -> bool {
         self.provider(config) == Some(provider)
             && self.overrides(Kind::Connection).and_then(|overrides| overrides.get(ACCOUNT)?.as_str()) == Some(name)

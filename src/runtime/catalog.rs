@@ -101,8 +101,7 @@ pub(super) fn merge(shared: &mut Shared, mut scanned: Catalog) {
     let mut catalog = Catalog::new();
     for id in ids {
         let current = shared.catalog.get(&id);
-        let gone = current.is_none_or(|entry| !entry.path.exists());
-        let held = shared.open_chats.contains_key(&id) || shared.busy(&id) || (shared.closing(&id) && !gone);
+        let held = shared.open_chats.contains_key(&id) || shared.busy(&id);
         let entry = match (current, scanned.remove(&id)) {
             (current, _) if held => current.cloned(),
             (Some(current), _) if fresh(current) => Some(current.clone()),
@@ -111,7 +110,5 @@ pub(super) fn merge(shared: &mut Shared, mut scanned: Catalog) {
         };
         catalog.extend(entry.map(|entry| (id, entry)));
     }
-    let Shared { catalog: listed, rewrites, .. } = shared;
-    rewrites.retain(|rewrite| catalog.contains_key(&rewrite.id));
-    *listed = catalog;
+    shared.catalog = catalog;
 }

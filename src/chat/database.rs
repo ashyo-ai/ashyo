@@ -25,7 +25,6 @@ use super::{
     Bundle, Error, Hash, Message, Meta, ModelReply, Result, Role, SWIPE_LIMIT, State, Stretch, Text, Timestamp, Timing,
     Turn, parse_state, state_to_string, token_count,
 };
-use crate::config::Kind;
 
 const SCHEMA: &str = "
 CREATE TABLE chat (
@@ -757,20 +756,6 @@ impl Store {
 
     pub(crate) fn listing(&self) -> Result<Meta> {
         self.read(|connection| Ok(read_chat(connection)?.0))
-    }
-
-    pub(crate) fn rewrite_state(&self, change: impl FnOnce(&mut State) -> bool) -> Result<Option<Meta>> {
-        self.done(self.update(|tx| {
-            check_version(tx, &self.path)?;
-            let (mut meta, mut state) = read_chat(tx)?;
-            if !change(&mut state) {
-                return Ok(None);
-            }
-            state.selection(Kind::Persona).unwrap_or_default().clone_into(&mut meta.persona);
-            state.selection(Kind::Character).unwrap_or_default().clone_into(&mut meta.character);
-            update_chat(tx, &meta, &state)?;
-            Ok(Some(meta))
-        }))
     }
 
     pub(crate) fn rename(&self, name: &str, at: Timestamp) -> Result<Meta> {

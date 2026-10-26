@@ -2,7 +2,8 @@ use log::{info, warn};
 use serde_json::{Value, json};
 
 use crate::auth::{API_KEY, OAUTH};
-use crate::config::ProviderKey;
+use crate::chat::Chat;
+use crate::config::{Config, ProviderKey};
 use crate::report::Chain;
 use crate::text::is_blank;
 use crate::view::CredentialRow;
@@ -64,6 +65,21 @@ impl Runtime {
         }
         let referent = Referent::Account(provider, name.to_owned());
         self.propagate(&referent, Op::Delete, |_, _| Ok(())).map(drop)
+    }
+
+    pub(super) fn forget_unknown_account(&self, chat: &mut Chat, config: &Config) {
+        let Some((provider, account)) = chat.state.account_override(config) else {
+            return;
+        };
+        match self.accounts(provider) {
+            Ok(accounts) if accounts.contains(&account) => {}
+            Ok(_) => {
+                if chat.state.clear_account_override(config, provider, &account) {
+                    chat.unsaved.change_state_unless_fresh();
+                }
+            }
+            Err(error) => warn!("Could not check the account of chat {}: {}", chat.id, Chain(&error)),
+        }
     }
 
     pub fn api_key(&self, provider: ProviderKey, account: &str) -> Result<Option<String>> {

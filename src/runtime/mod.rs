@@ -55,7 +55,6 @@ pub(crate) use provider::{counted, learned, stored_count};
 use references::{Op, Referent};
 use uuid::Uuid;
 use view::{changed, view_turn};
-use writer::Rewrite;
 
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
 const SAVING_POLL: Duration = Duration::from_millis(5);
@@ -113,7 +112,6 @@ struct Shared {
     catalog: Catalog,
     open_chats: HashMap<String, Chat>,
     closed: HashMap<String, Chat>,
-    rewrites: Vec<Rewrite>,
     cleanups: Vec<String>,
     writing: Vec<String>,
     sweeping: Vec<String>,
@@ -164,20 +162,12 @@ impl Shared {
         self.open_chats.get_mut(id)
     }
 
-    fn closing(&self, id: &str) -> bool {
-        self.busy(id) || self.rewrites.iter().any(|rewrite| rewrite.failed && rewrite.id == id)
-    }
-
     fn busy(&self, id: &str) -> bool {
         self.closed.contains_key(id) || self.writing.iter().chain(&self.sweeping).any(|other| other == id)
     }
 
     fn streams(&self) -> bool {
         self.open_chats.values().any(|chat| chat.streaming)
-    }
-
-    fn queued_rewrites(&self, id: &str) -> Vec<Rewrite> {
-        (self.rewrites.iter()).filter(|rewrite| rewrite.id == id).cloned().collect()
     }
 
     fn publish(&self, event: StreamEvent) {
@@ -296,7 +286,6 @@ impl Runtime {
                     catalog,
                     open_chats: HashMap::new(),
                     closed: HashMap::new(),
-                    rewrites: Vec::new(),
                     cleanups: Vec::new(),
                     writing: Vec::new(),
                     sweeping: Vec::new(),
@@ -564,7 +553,7 @@ impl Runtime {
         }
         loop {
             let mut shared = self.lock();
-            if !shared.closing(id) {
+            if !shared.busy(id) {
                 shared.loading.push(id.to_owned());
                 break;
             }
@@ -574,22 +563,20 @@ impl Runtime {
         }
         let _loading = Loading { runtime: self, id: id.to_owned() };
         let store = Store::new(self.listed_path(id)?);
-        let (config, queued) = {
+        let (mut config, mut revision) = {
             let shared = self.lock();
-            (shared.config.clone(), shared.queued_rewrites(id))
+            (shared.config.clone(), shared.revision)
         };
-        let amend =
-            |state: &mut chat::State| queued.iter().fold(false, |changed, rewrite| (rewrite.apply)(state) | changed);
         self.state.reads.fetch_add(1, Ordering::SeqCst);
-        let (mut chat, reader) = match Chat::open(&store, &config, rows, amend) {
+        let (mut chat, reader) = match Chat::open(&store, &config, rows) {
             Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
             result => result?,
         };
         chat.source = self.source.clone();
         chat.prompt_total = inspection::recorded_prompt_total(&chat, &store)?;
         let view = viewed.then(|| ChatView::new(&chat));
-        let opening;
-        {
+        let opening = loop {
+            self.forget_unknown_account(&mut chat, &config);
             let mut guard = self.lock();
             let shared = &mut *guard;
             if shared.open_chat(id).is_some() {
@@ -600,19 +587,19 @@ impl Runtime {
             if !store.path().exists() {
                 return Err(Error::ChatNotFound);
             }
-            let rewrites = shared.queued_rewrites(id);
-            let later = rewrites.iter().filter(|rewrite| !queued.iter().any(|applied| applied.same(rewrite)));
-            if later.fold(false, |changed, rewrite| (rewrite.apply)(&mut chat.state) | changed) {
-                chat.normalize_state(&shared.config);
-                chat.unsaved.change_state();
+            if shared.revision != revision {
+                (config, revision) = (shared.config.clone(), shared.revision);
+                drop(guard);
+                chat.normalize_state(&config);
+                continue;
             }
-            shared.rewrites.retain(|pending| !rewrites.iter().any(|rewrite| rewrite.same(pending)));
             let chat = shared.opening(chat);
-            opening = chat.opening;
+            let opening = chat.opening;
             shared.open_chats.insert(id.to_owned(), chat);
             shared.orphaned.insert(id.to_owned());
             info!("Opened chat {id}");
-        }
+            break opening;
+        };
         self.start_connection_metadata_refresh(id);
         Ok((view, reader.map(|reader| (opening, reader))))
     }
@@ -666,25 +653,14 @@ impl Runtime {
     }
 
     pub fn saving(&self) -> Vec<String> {
-        self.pending(|rewrite| rewrite.failed)
-    }
-
-    pub fn unwritten(&self) -> Vec<String> {
-        self.pending(|_| true)
-    }
-
-    fn pending(&self, counted: impl Fn(&Rewrite) -> bool) -> Vec<String> {
-        let shared = self.lock();
-        let rewrites = shared.rewrites.iter().filter(|rewrite| counted(rewrite)).map(|rewrite| &rewrite.id);
-        let mut pending: Vec<String> = shared.closed.keys().chain(rewrites).cloned().collect();
-        pending.sort_unstable();
-        pending.dedup();
-        pending
+        let mut saving: Vec<String> = self.lock().closed.keys().cloned().collect();
+        saving.sort_unstable();
+        saving
     }
 
     pub fn delete_chat(&self, id: &str) -> Result<()> {
         let path = self.lock().catalog.get(id).map(|entry| entry.path.clone());
-        let deletable = |shared: &Shared| if shared.closing(id) { Err(Error::ChatSaving) } else { Ok(()) };
+        let deletable = |shared: &Shared| if shared.busy(id) { Err(Error::ChatSaving) } else { Ok(()) };
         deletable(&self.lock())?;
         let Some(path) = path.filter(|path| path.exists()) else {
             return Err(Error::ChatNotFound);
@@ -706,7 +682,6 @@ impl Runtime {
         shared.unswept.remove(id);
         shared.orphaned.remove(id);
         shared.failing.remove(id);
-        shared.rewrites.retain(|rewrite| rewrite.id != id);
         Store::new(&path).remove_files().map_err(io_error(&path))?;
         info!("Deleted chat {id}");
         Ok(())
@@ -842,7 +817,7 @@ impl Runtime {
                 chat.rename(&name)?;
                 return Ok(name);
             }
-            if shared.closing(chat_id) {
+            if shared.busy(chat_id) {
                 return Err(Error::ChatSaving);
             }
             if shared.loading.iter().any(|loading| loading == chat_id) {
@@ -860,9 +835,6 @@ impl Runtime {
         let mut shared = self.lock();
         shared.writing.retain(|writing| writing != chat_id);
         let entry = catalog::entry_at(renamed?, store.path().to_owned(), stamp);
-        for rewrite in shared.rewrites.iter_mut().filter(|rewrite| rewrite.id == chat_id) {
-            rewrite.label.clone_from(&entry.display_name);
-        }
         shared.catalog.insert(chat_id.to_owned(), entry);
         drop(shared);
         info!("Renamed chat {chat_id}");

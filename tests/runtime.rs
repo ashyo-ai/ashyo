@@ -126,11 +126,9 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
 }
 
 #[test]
-fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_and_both_renames() {
+fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_and_a_rename() {
     let (paths, runtime) = scratch::prepared("other-version");
-    runtime.save_library_object(Kind::Persona, None, "Ada", &serde_json::Map::new()).unwrap();
     let id = runtime.create_chat(false);
-    runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
     runtime.close_chat(&id).unwrap();
     let path = scratch::saved(&runtime, &id);
     rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 6).unwrap();
@@ -143,9 +141,6 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
     assert!(!export.exists());
     let renamed = runtime.rename_chat(&id, "Coffee");
     assert!(matches!(&renamed, Err(error) if error.to_string() == refused), "{renamed:?}");
-    runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
-    let failures = runtime.flush();
-    assert!(matches!(&failures[..], [failure] if failure.ends_with(&refused)), "{failures:?}");
 }
 
 #[test]

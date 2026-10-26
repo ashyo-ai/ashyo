@@ -22,7 +22,7 @@ pub(crate) fn committed(chat: &mut Chat, store: &Store) {
 }
 
 pub(crate) fn reopened(store: &Store, config: &Config) -> Chat {
-    let (mut chat, reader) = Chat::open(store, config, usize::MAX, |_| false).unwrap();
+    let (mut chat, reader) = Chat::open(store, config, usize::MAX).unwrap();
     if let Some(mut reader) = reader {
         while let Some(batch) = reader.next(usize::MAX).unwrap() {
             chat.merge(batch);

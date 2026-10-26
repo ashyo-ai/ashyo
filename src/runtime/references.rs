@@ -1,12 +1,9 @@
-use std::sync::Arc;
-
 use log::info;
 
 use crate::auth;
 use crate::chat::State;
 use crate::config::{self, Config, Kind, ProviderKey};
 
-use super::writer::{Apply, Rewrite};
 use super::{Result, Runtime};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,13 +19,6 @@ pub enum Op {
 }
 
 impl Referent {
-    fn noun(&self) -> String {
-        match self {
-            Referent::Preset(kind, _) => kind.to_string(),
-            Referent::Account(..) => "account".to_owned(),
-        }
-    }
-
     fn name(&self) -> &str {
         match self {
             Referent::Preset(_, name) | Referent::Account(_, name) => name,
@@ -124,21 +114,6 @@ impl Runtime {
                 chat.unsaved.change_state_unless_fresh();
             }
         }
-        let config = config.clone();
-        let (applied, op) = (referent.clone(), op.clone());
-        let apply: Apply = Arc::new(move |state: &mut State| applied.apply(&op, state, &config));
-        let closed: Vec<Rewrite> = (shared.catalog.iter())
-            .filter(|(id, _)| !shared.open_chats.contains_key(*id) && !shared.closed.contains_key(*id))
-            .map(|(id, entry)| Rewrite {
-                id: id.clone(),
-                label: entry.display_name.clone(),
-                noun: referent.noun(),
-                name: referent.name().to_owned(),
-                apply: Arc::clone(&apply),
-                failed: false,
-            })
-            .collect();
-        shared.rewrites.extend(closed);
         Ok(saved)
     }
 }
