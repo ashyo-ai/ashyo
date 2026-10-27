@@ -57,21 +57,24 @@ fn assert_one_stall(mark: u64, host: &str) {
     );
 }
 
-#[test]
-fn a_stalled_stream_or_a_silent_call_is_abandoned_at_the_read_timeout_and_logged_once() {
-    let routes = Routes::default();
-    let gate = Gate::default();
+fn stalling<R: Into<Answer>>(
+    name: &str,
+    host: &str,
+    answer: impl Fn(&Gate) -> R + Send + Sync + 'static,
+) -> (Runtime, Gate) {
+    let (routes, gate) = (Routes::default(), Gate::default());
     let held = gate.clone();
-    let token = "data: {\"token\":\"a\"}\n\n";
-    let _streamed = routes.route("stalled.test", move |_, _| Answer::Held(vec![token.to_owned()], held.clone()));
-    let held = gate.clone();
-    let _called = routes.route("silent.test", move |_, _| {
-        held.wait();
-        (200, String::new())
-    });
-    let paths = scratch::paths("stalled");
+    routes.route(host, move |_, _| answer(&held));
+    let paths = scratch::paths(name);
     scratch::write_json(&paths.config_file, &json!({"backend": {"read_timeout": 1}}));
-    let runtime = stepping(paths, &routes);
+    (stepping(paths, &routes), gate)
+}
+
+#[test]
+fn a_stalled_stream_is_abandoned_at_the_read_timeout_and_logged_once() {
+    let token = "data: {\"token\":\"a\"}\n\n";
+    let (runtime, gate) =
+        stalling("stalled-stream", "stalled.test", move |held| Answer::Held(vec![token.to_owned()], held.clone()));
     let mut contents = Vec::new();
     let mark = logs::mark();
     let result = runtime.run_request_stream(&request("stalled.test", 1), |delta| contents.push(delta.content.clone()));
@@ -79,6 +82,15 @@ fn a_stalled_stream_or_a_silent_call_is_abandoned_at_the_read_timeout_and_logged
     assert_eq!(result.unwrap_err().to_string(), "HTTP request timed out.");
     assert_eq!(contents, ["a"]);
     assert_one_stall(mark, "stalled.test");
+    gate.open();
+}
+
+#[test]
+fn a_silent_call_is_abandoned_at_the_read_timeout_and_logged_once() {
+    let (runtime, gate) = stalling("silent-call", "silent.test", |held| {
+        held.wait();
+        (200, String::new())
+    });
     let mark = logs::mark();
     let error = runtime.http_get(&url("silent.test"), &[], "Failed.", &Stop::cancellable()).unwrap_err();
     assert!(matches!(error, Error::Stalled), "{error:?}");
