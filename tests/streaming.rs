@@ -949,6 +949,15 @@ fn an_overflow_is_retried_once_and_recorded() {
     let overflow_retry = itemization.prompt.unwrap().snapshot.overflow_retry;
     assert_eq!(overflow_retry.as_deref(), Some("Maximum context length exceeded."));
     assert_idle(&runtime, &id);
+    let requests = openrouter(&routes, |call| match call {
+        1 => rejection("Maximum context length exceeded.", 400),
+        _ => Answer::Events(openrouter_stream("Again.")),
+    });
+    let swiped = tail_turn(&runtime, &id).id;
+    run(&runtime, runtime.prepare_stream(&id, &Generate::Swipe(swiped), None).unwrap());
+    let retried = received(&requests).pop().unwrap().body;
+    assert!(!retried.contains("Recovered."), "a swipe's retry leaves out the reply it swipes: {retried}");
+    assert_eq!(*tail_model_message(&runtime, &id).content, "Again.");
     let requests = openrouter(&routes, |_| rejection("Still over the window.", 400));
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(failure(&events), "Still over the window.");

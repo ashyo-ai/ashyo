@@ -116,16 +116,9 @@ impl<'a> Connection<'a> {
             .unwrap_or_default()
     }
 
-    pub fn account(&self) -> Option<String> {
-        let account = self.setting("account");
-        (!account.is_empty()).then_some(account)
-    }
-
     pub(crate) fn api_key(&self) -> Result<String> {
-        let key = match self.account() {
-            Some(account) => self.runtime.api_key(self.key, &account)?,
-            None => None,
-        };
+        let account = self.setting("account");
+        let key = if account.is_empty() { None } else { self.runtime.api_key(self.key, &account)? };
         match key {
             Some(key) => Ok(key),
             None if self.config.provider(self.key).category.auth_required() => Err(Error::ApiKeyRequired),
@@ -153,15 +146,6 @@ impl<'a> Connection<'a> {
     pub(super) fn request_url(&self) -> Result<String> {
         let protocol = self.chat.state.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
         Ok(self.url(protocol_intent(protocol))?.expect("a provider has an endpoint for each protocol it speaks"))
-    }
-
-    fn request(&self, prompt: String) -> Result<Request> {
-        let url = self.request_url()?;
-        let adapter = self.adapter();
-        let backend = &self.config.backend;
-        Ok(Request::new(backend, adapter.key().label(), &url, self.headers()?, prompt, move |json: &Value| {
-            adapter.parse_error(json)
-        }))
     }
 
     pub fn freeze_prompt_snapshot(
@@ -199,7 +183,10 @@ impl<'a> Connection<'a> {
     }
 
     pub(super) fn encode_snapshot(&self, snapshot: Snapshot) -> Result<(Request, Snapshot)> {
-        Ok((self.request(self.adapter().encode_request(&snapshot))?, snapshot))
+        let (url, adapter) = (self.request_url()?, self.adapter());
+        let (label, prompt) = (adapter.key().label(), adapter.encode_request(&snapshot));
+        let parse_error = move |json: &Value| adapter.parse_error(json);
+        Ok((Request::new(&self.config.backend, label, &url, self.headers()?, prompt, parse_error), snapshot))
     }
 
     pub fn recover_overflow(
@@ -207,13 +194,13 @@ impl<'a> Connection<'a> {
         chat: &Chat,
         error: &transport::Error,
         snapshot: &Snapshot,
-        source_turn: Option<Uuid>,
     ) -> Result<Option<(Request, Snapshot)>> {
         if snapshot.overflow_retry.is_some() || !self.adapter().recoverable_overflow(error, snapshot) {
             return Ok(None);
         }
         let replan = Some(Replan::Overflowed(snapshot));
-        let (request, mut retry) = self.build_provider_request(chat, snapshot.request_type, source_turn, replan)?;
+        let (request, mut retry) =
+            self.build_provider_request(chat, snapshot.request_type, snapshot.skipped_turn_id, replan)?;
         retry.overflow_retry = Some(error.to_string());
         Ok(Some((request, retry)))
     }
@@ -239,8 +226,7 @@ impl<'a> Connection<'a> {
 
     pub fn test_connection(&self) -> Result<()> {
         self.headers()?;
-        let snapshot = self.connection_test_snapshot()?;
-        let request = self.request(self.adapter().encode_request(&snapshot))?;
+        let request = self.encode_snapshot(self.connection_test_snapshot()?)?.0;
         drop(self.runtime.send_request(&request)?);
         Ok(())
     }
@@ -328,10 +314,6 @@ impl Runtime {
         Ok(provider.key.adapter().decode_model_provider_list(&body))
     }
 
-    pub fn refresh_chat_connection_metadata(&self, chat_id: &str) -> Result<()> {
-        self.refresh_opening(chat_id, None).map(drop)
-    }
-
     pub(super) fn refresh_opening(&self, chat_id: &str, opening: Option<u64>) -> Result<bool> {
         let connection = match self.connection(chat_id) {
             Err(Error::Chat(chat::Error::NoProvider)) => return Ok(false),
@@ -370,7 +352,7 @@ impl Runtime {
 
     pub fn test_chat_connection(&self, chat_id: &str) -> Result<()> {
         self.connection(chat_id)?.test_connection()?;
-        self.refresh_chat_connection_metadata(chat_id)
+        self.refresh_opening(chat_id, None).map(drop)
     }
 
     pub fn list_library_connection_models(

@@ -1606,7 +1606,7 @@ impl App {
             StreamEvent::Loaded { chat_id } => self.sync(&chat_id),
             StreamEvent::LoadFailed { chat_id, error } => self.load_failed(&chat_id, error.to_string()),
             StreamEvent::BranchesFailed { chat_id, error } => self.branches_failed(&chat_id, &error),
-            StreamEvent::Saved { .. } => {
+            StreamEvent::Saved => {
                 if !self.saving.is_empty() {
                     let unwritten = self.runtime.saving();
                     self.saving.retain(|(id, _)| unwritten.contains(id));

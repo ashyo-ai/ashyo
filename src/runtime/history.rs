@@ -1,13 +1,14 @@
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::Result;
-use crate::files::{io_error, read_optional};
+use crate::files::{io_error, read_optional, write_atomic_with_mode};
 
 pub const FILE: &str = "history.jsonl";
 
@@ -37,14 +38,6 @@ pub struct History {
     path: PathBuf,
 }
 
-fn open_append(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.append(true).create(true).read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
-}
-
 fn line_opener(file: &mut File) -> io::Result<&'static str> {
     let size = file.metadata()?.len();
     if size == 0 {
@@ -69,13 +62,12 @@ impl History {
         if text.trim().is_empty() {
             return self.read();
         }
-        let limit = limit.max(1);
         let line = Line::encode(&Entry { text: text.to_owned(), at });
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir).map_err(io_error(&self.path))?;
         }
         let write = || -> io::Result<()> {
-            let mut file = open_append(&self.path)?;
+            let mut file = OpenOptions::new().append(true).create(true).read(true).mode(0o600).open(&self.path)?;
             let opener = line_opener(&mut file)?;
             file.write_all(format!("{opener}{line}\n").as_bytes())
         };
@@ -83,7 +75,8 @@ impl History {
         let (mut entries, lines) = self.read_lines()?;
         entries.truncate(limit);
         if lines > limit {
-            self.rewrite(&entries)?;
+            let text: String = (entries.iter().rev()).map(|entry| Line::encode(entry) + "\n").collect();
+            write_atomic_with_mode(&self.path, &text, 0o600)?;
         }
         Ok(entries)
     }
@@ -106,22 +99,5 @@ impl History {
         let mut seen = HashSet::new();
         let entries = (written.into_iter().rev()).filter(|entry| seen.insert(entry.text.clone())).collect();
         Ok((entries, lines))
-    }
-
-    fn rewrite(&self, entries: &[Entry]) -> Result<()> {
-        let text: String = (entries.iter().rev()).map(|entry| Line::encode(entry) + "\n").collect();
-        let temp = self.path.with_file_name(format!("history-{}.tmp", uuid::Uuid::new_v4()));
-        let write = || -> io::Result<()> {
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            options.open(&temp)?.write_all(text.as_bytes())?;
-            fs::rename(&temp, &self.path)
-        };
-        write().map_err(|e| {
-            let _ = fs::remove_file(&temp);
-            io_error(&self.path)(e).into()
-        })
     }
 }

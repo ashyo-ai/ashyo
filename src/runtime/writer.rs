@@ -106,7 +106,7 @@ impl Runtime {
                 if shared.closed.get(&id).is_some_and(|chat| !chat.unwritten()) {
                     shared.closed.remove(&id);
                     cleanups.push(id);
-                    shared.publish(StreamEvent::Saved {});
+                    shared.publish(StreamEvent::Saved);
                 }
                 None
             }

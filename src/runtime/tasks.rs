@@ -10,7 +10,7 @@ const CONTEXT_GC_INTERVAL: Duration = Duration::from_secs(300);
 
 pub(super) type Task = (&'static str, fn(&Runtime, Instant));
 
-pub(super) const TASKS: &[Task] = &[("write-chats", write_chats), ("context-gc", context_gc)];
+pub(super) const TASKS: &[Task] = &[("write-chats", Runtime::write_due), ("context-gc", context_gc)];
 
 pub(super) fn run_task(runtime: &Runtime, (name, task): &Task, now: Instant) {
     if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| task(runtime, now))) {
@@ -24,10 +24,6 @@ pub(super) fn panic_message(payload: &(dyn Any + Send)) -> &str {
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("Box<dyn Any>")
-}
-
-fn write_chats(runtime: &Runtime, now: Instant) {
-    runtime.write_due(now);
 }
 
 fn context_gc(runtime: &Runtime, now: Instant) {

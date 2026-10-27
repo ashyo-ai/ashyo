@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -865,11 +866,7 @@ fn sends_are_logged_and_a_repeat_reads_at_its_newest() {
         assert_eq!(line["text"], "hello\nthere");
         assert_eq!(line["at"].as_str().unwrap().parse::<jiff::Timestamp>().unwrap(), at(second));
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600, "only the owner reads and writes");
-    }
+    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600, "only the owner reads and writes");
 }
 
 #[test]
@@ -891,7 +888,6 @@ fn past_its_limit_the_history_keeps_the_newest_entries() {
         (&["one", "two", "three", "one"], 4, &["one", "three", "two"], &["one", "two", "three", "one"]),
         (&["a", "b", "a", "c"], 3, &["c", "a", "b"], &["b", "a", "c"]),
         (&["a", "a", "a", "a"], 3, &["a"], &["a"]),
-        (&["one", "two"], 0, &["two"], &["two"]),
     ];
     for (case, &(sends, limit, entries, lines_after)) in cases.iter().enumerate() {
         let (path, history) = history(&format!("history-limit-{case}"));

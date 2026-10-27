@@ -26,12 +26,6 @@ impl Runtime {
         Ok(())
     }
 
-    fn remove_credential(&self, provider: ProviderKey, account: &str) -> Result<()> {
-        self.auth.remove_credential(provider, account)?;
-        info!("Removed the credential of {:?} account {account:?}", provider.label());
-        Ok(())
-    }
-
     pub fn add_account(&self, provider: ProviderKey, name: &str) -> Result<String> {
         let name = self.auth.add_account(provider, name)?;
         info!("Added {:?} account {name:?}", provider.label());
@@ -92,7 +86,9 @@ impl Runtime {
     pub fn save_api_key(&self, provider: ProviderKey, account: &str, key: &str) -> Result<()> {
         let key = key.trim();
         if key.is_empty() {
-            return self.remove_credential(provider, account);
+            self.auth.remove_credential(provider, account)?;
+            info!("Removed the credential of {:?} account {account:?}", provider.label());
+            return Ok(());
         }
         self.set_credential(provider, account, json!({"type": API_KEY, API_KEY: key}))
     }

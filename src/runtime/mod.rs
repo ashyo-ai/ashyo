@@ -131,16 +131,6 @@ struct Shared {
 }
 
 impl Shared {
-    fn new_chat(&self, chat: Chat) -> Chat {
-        let config = &self.config;
-        let mut chat = Chat { state: config.defaults.clone(), ..chat };
-        if chat.turns.is_empty() {
-            chat.insert_selected_character_greetings(config)
-                .expect("the chat defaults select a character, or its shipped default, that exists");
-        }
-        chat
-    }
-
     fn opening(&mut self, mut chat: Chat) -> Chat {
         self.openings += 1;
         chat.opening = self.openings;
@@ -394,7 +384,10 @@ impl Runtime {
 
     pub fn create_chat(&self, temporary: bool) -> String {
         let mut shared = self.lock();
-        let chat = shared.new_chat(Chat { temporary, ..Chat::with_source(None, self.source.clone()) });
+        let state = shared.config.defaults.clone();
+        let mut chat = Chat { temporary, state, ..Chat::with_source(None, self.source.clone()) };
+        chat.insert_selected_character_greetings(&shared.config)
+            .expect("the chat defaults select a character, or its shipped default, that exists");
         let id = chat.id.clone();
         let chat = shared.opening(chat);
         shared.open_chats.insert(id.clone(), chat);

@@ -84,17 +84,15 @@ impl Runtime {
     }
 
     pub fn read_message_itemization(&self, chat_id: &str, message_id: Uuid) -> Result<Itemization> {
-        let (chat, path) = {
-            let mut shared = self.lock();
-            let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+        let chat = {
+            let shared = self.lock();
+            let chat = shared.chat(chat_id).ok_or(Error::ChatNotLoaded)?;
             if chat.unloaded.is_some() {
                 return Err(chat::Error::StillLoading.into());
             }
-            let chat = chat.clone();
-            let path = (!chat.temporary).then(|| self.chat_path(&shared, &chat));
-            (chat, path)
+            chat.clone()
         };
-        let records = path.map(|path| Store::new(path).records()).transpose()?.flatten();
+        let records = self.chat_records(chat_id)?;
         Ok(context::read_message_itemization(records.as_ref(), &chat, message_id)?)
     }
 

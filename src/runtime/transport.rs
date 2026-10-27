@@ -33,10 +33,6 @@ impl<T: Send + 'static> Worker<T> {
     }
 }
 
-fn timed_out(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::TimedOut
-}
-
 fn error_message(request: &Request, status: u16, body: &str) -> String {
     match serde_json::from_str::<Value>(body) {
         Ok(json) => (request.parse_error)(&json),
@@ -141,7 +137,7 @@ impl Runtime {
             let event = match event {
                 None => return Ok(()),
                 Some(Ok(event)) => event,
-                Some(Err(Error::Read(source))) if timed_out(&source) => {
+                Some(Err(Error::Read(source))) if source.kind() == io::ErrorKind::TimedOut => {
                     return Err(stall(&label, request.read_timeout));
                 }
                 Some(Err(error)) => return Err(error),

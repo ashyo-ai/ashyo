@@ -35,7 +35,7 @@ pub enum StreamEvent {
     Refused { request: u64, error: Error },
     Refreshed { chat_id: String },
     RefreshFailed { chat_id: String, error: Error },
-    Saved {},
+    Saved,
     WriteFailed { chat_id: String, error: Error },
     Flushed { failures: Vec<String> },
     Rescanned,
@@ -144,7 +144,6 @@ struct Prepared<'a> {
     request: Arc<Request>,
     snapshot: Snapshot,
     state: GenerationState,
-    source_turn: Option<Uuid>,
 }
 
 impl Runtime {
@@ -319,7 +318,6 @@ impl Runtime {
                 Some(changed(chat, turn_id, append)?.1)
             }
         };
-        let chat = shared.open_chat(&chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.keep_snapshot(message_id, snapshot.clone());
         let turn = match owned {
             Some(owned) => owned,
@@ -351,7 +349,11 @@ impl<'a> Connection<'a> {
                 if let Some(message_id) = sent {
                     self.count_sent_message(chat_id, message_id);
                 }
-                self.stream_reply(chat_id, frozen)?;
+                let prepared = self.prepare_stream_message(chat_id, (GenerationType::Send, None), frozen)?;
+                let message = Message::model(&prepared.connection.chat, &prepared.connection.config);
+                let mut turn = Turn::with_source(message.clone(), &prepared.connection.chat.source);
+                turn.parent = prepared.connection.chat.leaf();
+                self.stream_message(chat_id, prepared, message, Target::New(Box::new(turn)));
             }
             Intent::Swipe { turn_id, message_id } => {
                 if !self.swipeable(chat_id, turn_id, message_id)? {
@@ -372,28 +374,10 @@ impl<'a> Connection<'a> {
         Ok(())
     }
 
-    fn stream_reply(&self, chat_id: &str, frozen: Option<Box<Snapshot>>) -> Result<()> {
-        let prepared = self.prepare_stream_message(chat_id, (GenerationType::Send, None), frozen)?;
-        let message = Message::model(&prepared.connection.chat, &prepared.connection.config);
-        let mut turn = Turn::with_source(message.clone(), &prepared.connection.chat.source);
-        turn.parent = prepared.connection.chat.leaf();
-        self.stream_message(chat_id, prepared, message, Target::New(Box::new(turn)));
-        Ok(())
-    }
-
-    fn live_chat(&self, chat_id: &str) -> Result<Chat> {
-        self.runtime.with_chat(chat_id, |chat| chat.clone())
-    }
-
-    fn reconnected(&self, chat: &Chat) -> Result<Connection<'a>> {
-        let mut connection = Connection::new(self.runtime, chat, &self.config)?;
-        connection.stop = self.stop.clone();
-        Ok(connection)
-    }
-
     fn refreshed(&self, chat_id: &str) -> Result<(Chat, Connection<'a>)> {
-        let chat = self.live_chat(chat_id)?;
-        let connection = self.reconnected(&chat)?;
+        let chat = self.runtime.with_chat(chat_id, |chat| chat.clone())?;
+        let mut connection = Connection::new(self.runtime, &chat, &self.config)?;
+        connection.stop = self.stop.clone();
         Ok((chat, connection))
     }
 
@@ -431,7 +415,7 @@ impl<'a> Connection<'a> {
     }
 
     fn ensure_context_size(&self, chat_id: &str) -> Result<()> {
-        let connection = self.reconnected(&self.live_chat(chat_id)?)?;
+        let connection = self.refreshed(chat_id)?.1;
         let config = &self.config;
         if effective_context_size(&connection.chat, config)?.is_some() {
             return Ok(());
@@ -475,13 +459,12 @@ impl<'a> Connection<'a> {
         shared.chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         shared.aborts.insert(chat_id.to_owned(), (connection.chat.clone(), connection.config.clone()));
         drop(shared);
-        Ok(Prepared { connection, request, snapshot, state, source_turn })
+        Ok(Prepared { connection, request, snapshot, state })
     }
 
     fn stream_message(&self, chat_id: &str, prepared: Prepared<'a>, mut message: Message, target: Target) {
-        let Prepared { connection, mut request, mut snapshot, mut state, source_turn } = prepared;
-        let generated =
-            connection.generate(chat_id, &target, source_turn, (&mut request, &mut snapshot, &mut state), &mut message);
+        let Prepared { connection, mut request, mut snapshot, mut state } = prepared;
+        let generated = connection.generate(chat_id, &target, (&mut request, &mut snapshot, &mut state), &mut message);
         let content_tokens = message.content_tokens.map_or_else(|| "uncounted".to_owned(), |tokens| tokens.to_string());
         let model = message.reply_mut();
         let summary = format!(
@@ -542,7 +525,6 @@ impl<'a> Connection<'a> {
         mut self,
         chat_id: &str,
         target: &Target,
-        source_turn: Option<Uuid>,
         (request, snapshot, state): (&mut Arc<Request>, &mut Snapshot, &mut GenerationState),
         message: &mut Message,
     ) -> Result<()> {
@@ -565,7 +547,7 @@ impl<'a> Connection<'a> {
                 break;
             }
             let (chat, connection) = self.refreshed(chat_id)?;
-            let recovered = connection.recover_overflow(&chat, &error, snapshot, source_turn);
+            let recovered = connection.recover_overflow(&chat, &error, snapshot);
             drop(chat);
             connection.stamp_counted();
             let Some((retry, retry_snapshot)) = recovered? else {
