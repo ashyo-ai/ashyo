@@ -210,6 +210,10 @@ pub fn sql(path: &Path, statement: &str, params: impl rusqlite::Params) {
     rusqlite::Connection::open(path).unwrap().execute(statement, params).unwrap();
 }
 
+pub fn scalar(path: &Path, sql: &str) -> i64 {
+    rusqlite::Connection::open(path).unwrap().query_row(sql, [], |row| row.get(0)).unwrap()
+}
+
 pub fn closed(runtime: &Runtime, id: &str) -> PathBuf {
     runtime.close_chat(id).unwrap();
     assert!(runtime.flush().is_empty());

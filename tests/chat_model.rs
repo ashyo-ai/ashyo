@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, Store, TreeViewKind, Turn,
-    Unsaved, hash,
+    Branched, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, Store, TreeViewKind, Turn, Unsaved, hash,
 };
 use ashyo::config::{Config, Kind};
 use serde_json::{Value, json};
@@ -11,7 +10,7 @@ use crate::bundle;
 use crate::json;
 use crate::scratch;
 
-use bundle::{generated, message, name, shared, ts, turn, user, uuid as id};
+use bundle::{contents, generated, message, name, shared, ts, turn, user, uuid as id};
 use json::map;
 use uuid::Uuid;
 
@@ -23,10 +22,6 @@ fn chat(mut turns: Vec<Turn>) -> Chat {
     chat.state.leaf = turns.last().map(|turn| turn.id);
     chat.turns = Arc::new(shared(turns));
     chat
-}
-
-fn contents(chat: &Chat) -> (Meta, State, Vec<Arc<Turn>>, String) {
-    (chat.meta(), chat.state.clone(), chat.turns.to_vec(), chat.draft.clone())
 }
 
 fn chat_of(ids: &[&str]) -> Chat {
@@ -574,17 +569,15 @@ fn a_bundle_reads_into_a_chat_ignoring_derived_metadata_and_selecting_defaults_f
     written.time_created = ts("2026-08-02T10:00:00.000000Z");
     written.time_modified = Some(ts("2026-08-02T10:04:00.000000Z"));
     written.name = Some("Tea".to_owned());
-    let bundle =
-        Bundle { meta: written.meta(), state: written.state, turns: written.turns.to_vec(), draft: written.draft };
+    let bundle = contents(&written);
     let chat = Chat::from_bundle(bundle.clone());
     assert_eq!((chat.id.as_str(), chat.name.as_deref()), ("c", Some("Tea")));
-    let stored = (bundle.meta.clone(), bundle.state.clone(), bundle.turns.clone(), bundle.draft.clone());
-    assert_eq!(contents(&chat), stored);
+    assert_eq!(contents(&chat), bundle);
     assert_ne!(Chat::from_bundle(bundle.clone()).revision(), chat.revision(), "equal content, its own revision");
     let mut stale = bundle.clone();
     stale.meta.duration = 99;
     stale.meta.last_message_excerpt = "stale".to_owned();
-    assert_eq!(contents(&Chat::from_bundle(stale)), stored);
+    assert_eq!(contents(&Chat::from_bundle(stale)), bundle);
     let mut unselected = bundle;
     for kind in [Kind::SystemPrompt, Kind::ContextTemplate, Kind::InstructTemplate] {
         unselected.state.select(kind, None);

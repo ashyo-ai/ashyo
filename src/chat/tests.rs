@@ -14,6 +14,7 @@ use crate::config::{Config, Kind, LoreSettings};
 use crate::support::bundle::{shared, ts};
 use crate::support::json::map;
 use crate::support::scratch;
+use crate::support::staging::scalar;
 
 pub(crate) fn committed(chat: &mut Chat, store: &Store) {
     let commit = chat.take_commit(store);
@@ -383,11 +384,8 @@ fn text_saved_past_the_first_dictionary_threshold_is_compressed_against_a_traine
         chat.register_turn(Turn::new(message));
     }
     committed(&mut chat, &store);
-    let count = |sql: &str| -> i64 {
-        rusqlite::Connection::open(store.path()).unwrap().query_row(sql, [], |row| row.get(0)).unwrap()
-    };
-    assert_eq!(count("SELECT count(*) FROM dictionary"), 1);
-    assert_ne!(count("SELECT count(*) FROM text WHERE dictionary = 1"), 0);
+    assert_eq!(scalar(store.path(), "SELECT count(*) FROM dictionary"), 1);
+    assert_ne!(scalar(store.path(), "SELECT count(*) FROM text WHERE dictionary = 1"), 0);
     assert_eq!(store.open().unwrap().turns, *chat.turns, "every row reads back through its dictionary");
 }
 

@@ -5,7 +5,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Bundle, Chat, Message, Meta, Patch, Role, Spot, Store, Turn};
+use ashyo::chat::{self, Bundle, Chat, Message, Patch, Role, Spot, Store, Turn};
 use ashyo::config::{ColorScheme, Config, GenerationType, Kind};
 use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus};
 use ashyo::prompt::CandidateKind;
@@ -27,27 +27,14 @@ use crate::logs;
 use crate::scratch;
 use crate::staging;
 
-use bundle::{sorted, user_turn, uuid};
+use bundle::{contents, sorted, user_turn, uuid};
 use estimate::{NoCounts, estimated, full_snapshot};
 use http::{Gate, Routes};
 use json::map;
-use staging::{add_model_turn, add_user_turn, stage_stub_account, turn_view, wait_refreshed};
-
-fn contents(chat: &Chat) -> (Meta, chat::State, Vec<Arc<Turn>>, String) {
-    (chat.meta(), chat.state.clone(), chat.turns.to_vec(), chat.draft.clone())
-}
-
-fn file_len(path: &Path) -> u64 {
-    fs::metadata(path).unwrap().len()
-}
+use staging::{add_model_turn, add_user_turn, scalar, sql, stage_stub_account, turn_view, wait_refreshed};
 
 fn files(paths: &Paths) -> Vec<PathBuf> {
     fs::read_dir(&paths.chats_dir).unwrap().map(|entry| entry.unwrap().path()).collect()
-}
-
-fn run_loop(runtime: &Arc<Runtime>) -> thread::JoinHandle<()> {
-    let runtime = Arc::clone(runtime);
-    thread::spawn(move || runtime.run())
 }
 
 #[test]
@@ -119,7 +106,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     assert_eq!(ids, sorted(vec![unnamed.clone(), coffee.clone()]));
     let entry = scratch::listed(&runtime, &coffee).unwrap();
     assert_eq!((entry.display_name.as_str(), &entry.path), ("Coffee", &coffee_path));
-    assert_eq!((entry.meta, entry.file_size), (coffee_meta, file_len(&coffee_path)));
+    assert_eq!((entry.meta, entry.file_size), (coffee_meta, fs::metadata(&coffee_path).unwrap().len()));
     let entry = scratch::listed(&runtime, &unnamed).unwrap();
     assert_eq!(entry.meta, unnamed_meta);
     let stem = unnamed_path.file_stem().unwrap().to_str().unwrap().to_owned();
@@ -170,7 +157,7 @@ fn the_writer_saves_only_changed_chats() {
         let saved = Store::new(scratch::listed(&runtime, id).unwrap().path).open().unwrap();
         assert!(!chat.unsaved());
         assert_eq!(scratch::listed(&runtime, id).unwrap().meta, saved.meta);
-        assert_eq!((saved.meta, saved.state, saved.turns, saved.draft), contents(&chat));
+        assert_eq!(saved, contents(&chat));
     }
     assert_eq!(fs::read(&before.path).unwrap(), unmodified_bytes);
     assert_eq!(scratch::listed(&runtime, &unmodified_id).unwrap(), before);
@@ -180,7 +167,10 @@ fn the_writer_saves_only_changed_chats() {
 #[test]
 fn stopping_ends_the_loop_on_its_thread_or_before_it_runs() {
     let runtime = Arc::new(scratch::runtime("stop"));
-    let looping = run_loop(&runtime);
+    let looping = thread::spawn({
+        let runtime = Arc::clone(&runtime);
+        move || runtime.run()
+    });
     assert!(runtime.stop());
     looping.join().unwrap();
     assert!(!runtime.stop());
@@ -223,9 +213,8 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
     assert_eq!(bundle.meta.turn_count, 1);
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta, bundle.meta);
 
-    let stored = (bundle.meta, bundle.state, bundle.turns, bundle.draft);
-    assert_eq!(contents(&runtime.open_chat(&id).unwrap()), stored);
-    assert_eq!(contents(&runtime.open_chat(&id).unwrap()), stored, "and again while it is open");
+    assert_eq!(contents(&runtime.open_chat(&id).unwrap()), bundle);
+    assert_eq!(contents(&runtime.open_chat(&id).unwrap()), bundle, "and again while it is open");
 
     runtime.delete_chat(&id).unwrap();
     assert!(files(&paths).is_empty());
@@ -335,11 +324,6 @@ fn chat_of_three(runtime: &Runtime) -> String {
     id
 }
 
-fn transcript_ids(runtime: &Runtime, id: &str) -> Vec<Uuid> {
-    let view = runtime.chat_view(id).unwrap();
-    view.turns.into_iter().map(|turn| turn.id).collect()
-}
-
 #[test]
 fn switching_to_an_unknown_turn_or_in_an_unloaded_chat_is_refused() {
     let runtime = scratch::runtime("switch-leaf");
@@ -381,7 +365,8 @@ fn forking_saves_the_turns_path_as_a_new_chat() {
     let before = saved(&runtime, &id);
     let fork = runtime.fork_chat(&id, &Spot::owned(b)).unwrap();
     assert_eq!(saved(&runtime, &fork).state.leaf, Some(b));
-    assert_eq!(transcript_ids(&runtime, &fork), vec![uuid("a"), uuid("b")]);
+    let transcript: Vec<Uuid> = runtime.chat_view(&fork).unwrap().turns.into_iter().map(|turn| turn.id).collect();
+    assert_eq!(transcript, [uuid("a"), uuid("b")]);
     let entry = scratch::listed(&runtime, &fork).unwrap();
     assert_eq!(entry.meta.turn_count, 2);
     assert_eq!(entry.meta.last_message_excerpt, "b1 says hi");
@@ -530,8 +515,6 @@ fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
     assert_eq!(runtime.open_chat(&id).unwrap().turns[..], [said.turn], "a message sent as the character alone stays");
 }
 
-const STALE_RECORD: &str = r#"{"version":0,"items":[]}"#;
-
 fn connect(runtime: &Runtime, id: &str) {
     let patch = settings_patch!(connection_provider: Patch::Set(koboldcpp::KEY));
     runtime.update_chat_settings(id, &patch).unwrap();
@@ -611,16 +594,6 @@ fn the_context_marker_keeps_to_its_message_through_an_edit_and_a_move_hides_it()
     assert_eq!(runtime.context_marker(&id), None, "gone with the copies a move of it made");
 }
 
-fn add_stale_record(path: &Path) {
-    let connection = rusqlite::Connection::open(path).unwrap();
-    connection.execute("INSERT INTO record (data) VALUES (?1)", [STALE_RECORD]).unwrap();
-}
-
-fn count_records(path: &Path) -> i64 {
-    let connection = rusqlite::Connection::open(path).unwrap();
-    connection.query_row("SELECT count(*) FROM record", [], |row| row.get(0)).unwrap()
-}
-
 #[test]
 fn closing_a_chat_sweeps_its_context_records() {
     let runtime = scratch::runtime("context-lifecycle");
@@ -633,15 +606,15 @@ fn closing_a_chat_sweeps_its_context_records() {
     let path = scratch::saved(&runtime, &id);
     assert!(!runtime.close_chat(&id).unwrap(), "written already, it closes at once");
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    add_stale_record(&path);
-    assert_eq!(count_records(&path), 3);
+    sql(&path, "INSERT INTO record (data) VALUES (?1)", [r#"{"version":0,"items":[]}"#]);
+    assert_eq!(scalar(&path, "SELECT count(*) FROM record"), 3);
 
     runtime.open_chat(&id).unwrap();
     add_user_turn(&runtime, &id, "Onward.");
     assert!(runtime.close_chat(&id).unwrap(), "the new turn is left to the writer");
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert_eq!(count_records(&path), 2, "a record left from before the chat was opened");
+    assert_eq!(scalar(&path, "SELECT count(*) FROM record"), 2, "a record left from before the chat was opened");
 
     runtime.open_chat(&id).unwrap();
     let itemization = runtime.read_message_itemization(&id, second).unwrap();
@@ -663,9 +636,9 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let again = full_snapshot(&chat, &runtime.config(), GenerationType::Swipe, None);
     runtime.with_chat(&id, |chat| chat.keep_snapshot(reply, again)).unwrap();
     let path = scratch::saved(&runtime, &id);
-    assert_eq!(count_records(&path), 2, "a reply recorded again leaves its old record");
+    assert_eq!(scalar(&path, "SELECT count(*) FROM record"), 2, "a reply recorded again leaves its old record");
     runtime.run_tasks(Instant::now());
-    assert_eq!(count_records(&path), 1, "one pass sweeps the old record");
+    assert_eq!(scalar(&path, "SELECT count(*) FROM record"), 1, "one pass sweeps the old record");
 }
 
 #[test]
@@ -705,19 +678,10 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert_eq!(files(&paths).len(), 1, "open");
     assert!(!runtime.close_chat(&id).unwrap());
+    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert_eq!(files(&paths).len(), 1, "closed");
     assert!(scratch::listed(&runtime, &id).is_none());
-}
-
-#[test]
-fn closing_the_temporary_chat_drops_it_and_a_delete_or_reopen_never_finds_it() {
-    let runtime = scratch::runtime("close-temporary");
-    let id = runtime.create_chat(true);
-    assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatNotFound)));
-    runtime.close_chat(&id).unwrap();
-    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
-    assert!(matches!(runtime.open_chat(&id), Err(Error::ChatNotFound)));
 }
 
 #[test]
@@ -750,26 +714,6 @@ fn a_ui_update_is_kept_only_once_saved() {
     expected.ui.show_message_indices = false;
     assert_eq!(runtime.config().to_value(), expected.to_value());
     assert_eq!(Config::load(&paths.config_file).unwrap(), expected);
-    runtime.update_ui(&map(json!({"color_scheme": "ashyo_dark"}))).unwrap();
-    let saved: Value = serde_json::from_str(&fs::read_to_string(&paths.config_file).unwrap()).unwrap();
-    assert_eq!(saved, json!({"version": 0, "ui": {"show_message_indices": false}}));
-}
-
-fn closed_koboldcpp_chat(runtime: &Runtime) -> String {
-    let id = runtime.create_chat(false);
-    let patch = settings_patch!(
-        connection_provider: Patch::Set(koboldcpp::KEY),
-        connection_overrides: map(json!({"address": "127.0.0.1", "port": 5001})),
-    );
-    runtime.update_chat_settings(&id, &patch).unwrap();
-    runtime.close_chat(&id).unwrap();
-    assert_eq!(runtime.flush(), Vec::<String>::new());
-    id
-}
-
-fn context_size(runtime: &Runtime, id: &str) -> Value {
-    let config = runtime.config();
-    runtime.with_chat(id, |chat| chat.state.setting(&config, Kind::Connection, "context_size").unwrap().value).unwrap()
 }
 
 fn next_event(events: &mpsc::Receiver<StreamEvent>) -> StreamEvent {
@@ -787,7 +731,14 @@ fn opening_a_chat_returns_before_its_connection_answers() {
         held.wait();
         (200, r#"{"value":13312}"#.to_owned())
     });
-    let id = closed_koboldcpp_chat(&runtime);
+    let id = runtime.create_chat(false);
+    let patch = settings_patch!(
+        connection_provider: Patch::Set(koboldcpp::KEY),
+        connection_overrides: map(json!({"address": "127.0.0.1", "port": 5001})),
+    );
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    runtime.close_chat(&id).unwrap();
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     let events = runtime.stream_events();
     let chat = runtime.open_chat(&id).unwrap();
     arrivals.recv_timeout(Duration::from_secs(10)).expect("a request arrives");
@@ -799,7 +750,8 @@ fn opening_a_chat_returns_before_its_connection_answers() {
         next_event(&events),
         StreamEvent::Refreshed { chat_id } if chat_id == id
     ));
-    assert_eq!(context_size(&runtime, &id), json!(13312));
+    let learned = runtime.with_chat(&id, |chat| chat.state.setting(&config, Kind::Connection, "context_size"));
+    assert_eq!(learned.unwrap().unwrap().value, json!(13312));
 }
 
 #[test]

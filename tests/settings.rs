@@ -9,6 +9,7 @@ use ashyo::view::{Control, LabeledOption, LibraryItem, Number, ui_fields, ungrou
 use serde_json::{Map, Value, json};
 use strum::IntoEnumIterator;
 
+use crate::bundle;
 use crate::json;
 use crate::scratch;
 use crate::staging;
@@ -994,17 +995,13 @@ fn a_settings_patch_saves_the_chat_and_config_it_changed() {
 fn a_failing_settings_patch_changes_nothing() {
     let (paths, runtime) = seeded("patch-fails", &config_value());
     let id = runtime.create_chat(false);
-    let contents = || {
-        let chat = live_chat(&runtime, &id);
-        (chat.meta(), chat.state, chat.turns, chat.draft)
-    };
-    let before = contents();
+    let before = bundle::contents(&live_chat(&runtime, &id));
     let patch = settings_patch!(
         global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()),
         character: Some("Nobody".to_owned()),
     );
     assert!(runtime.update_chat_settings(&id, &patch).is_err());
-    assert_eq!(contents(), before);
+    assert_eq!(bundle::contents(&live_chat(&runtime, &id)), before);
     assert_eq!(runtime.config().to_value(), config().to_value());
     assert_eq!(saved_config(&paths), config());
     assert_eq!(runtime.flush(), Vec::<String>::new());

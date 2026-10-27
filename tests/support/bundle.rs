@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use ashyo::chat::{Bundle, Message, Meta, ModelReply, Role, State, Timestamp, Timing, Turn};
+use ashyo::chat::{Bundle, Chat, Message, Meta, ModelReply, Role, State, Timestamp, Timing, Turn};
 use ashyo::config::Kind;
 use uuid::Uuid;
 
@@ -109,4 +109,8 @@ pub fn bundle(id: &str, persona: &str, character: &str, mut turns: Vec<Turn>) ->
         turns: shared(turns),
         draft: String::new(),
     }
+}
+
+pub fn contents(chat: &Chat) -> Bundle {
+    Bundle { meta: chat.meta(), state: chat.state.clone(), turns: chat.turns.to_vec(), draft: chat.draft.clone() }
 }

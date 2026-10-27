@@ -3,11 +3,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use ashyo::chat::Timestamp;
 use ashyo::config::Backend;
 use ashyo::provider::bearer;
 use ashyo::report::Chain;
-use ashyo::runtime::{Paths, Runtime};
+use ashyo::runtime::Runtime;
 use ashyo::transport::{Error, Request, Stop};
 use serde_json::{Value, json};
 
@@ -33,11 +32,6 @@ fn request(host: &str, read_timeout: i64) -> Request {
 
 fn on(name: &str, routes: &Routes) -> Runtime {
     scratch::prepare_on(scratch::paths(name), routes)
-}
-
-fn stepping(paths: Paths, routes: &Routes) -> Runtime {
-    let start = Timestamp::from_microsecond(1_800_000_000_000_000).unwrap();
-    scratch::prepare_on(paths, routes).stepping(start, Duration::from_secs(1))
 }
 
 #[test]
@@ -67,7 +61,7 @@ fn stalling<R: Into<Answer>>(
     routes.route(host, move |_, _| answer(&held));
     let paths = scratch::paths(name);
     scratch::write_json(&paths.config_file, &json!({"backend": {"read_timeout": 1}}));
-    (stepping(paths, &routes), gate)
+    (scratch::stepping(scratch::prepare_on(paths, &routes)), gate)
 }
 
 #[test]

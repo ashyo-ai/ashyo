@@ -26,7 +26,7 @@ use bundle::sorted;
 use chats::{chat, openrouter_chat, stage_context, stage_instruct};
 use estimate::{NoCounts, estimator, placed};
 use json::map;
-use staging::live_chat;
+use staging::{live_chat, scalar};
 use transcript::{add_model_turn, add_user_turn, model_message};
 
 fn config() -> Config {
@@ -184,13 +184,8 @@ fn record_item_field(store: &Store, record: &Value, key: &str) -> Vec<Value> {
     record_items(store, record).iter().map(|item| item[key].clone()).collect()
 }
 
-fn count_rows(store: &Store, table: &str) -> usize {
-    let sql = format!("SELECT count(*) FROM {table}");
-    connection(store).query_row(&sql, [], |row| row.get::<_, i64>(0)).unwrap() as usize
-}
-
-fn count_texts(store: &Store) -> usize {
-    count_rows(store, "text")
+fn count_texts(store: &Store) -> i64 {
+    scalar(store.path(), "SELECT count(*) FROM text")
 }
 
 fn record_ids(store: &Store) -> Vec<Uuid> {
@@ -318,7 +313,7 @@ fn record_of_a_message_in_no_turn_writes_nothing() {
     let snapshot = freeze(&chat, &config, GenerationType::Send, None);
     chat.keep_snapshot(Uuid::nil(), snapshot);
     save(&runtime, &mut chat);
-    assert_eq!(count_rows(&store, "record"), 0);
+    assert_eq!(scalar(store.path(), "SELECT count(*) FROM record"), 0);
 }
 
 #[test]
@@ -329,10 +324,10 @@ fn gc_record_collects_deleted_messages() {
     let third = exchange(&runtime, &config, &mut chat, "And then?", "The dragon woke.");
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6]);
     assert_eq!(count_texts(&store), 8);
-    assert_eq!(count_rows(&store, "record"), 3);
+    assert_eq!(scalar(store.path(), "SELECT count(*) FROM record"), 3);
     remove_messages(&runtime, &store, &mut chat, &[second]);
     sweep(&runtime, &store, &mut chat);
-    assert_eq!(count_rows(&store, "record"), 2);
+    assert_eq!(scalar(store.path(), "SELECT count(*) FROM record"), 2);
     assert_eq!(record_ids(&store), sorted(vec![first, third]));
 }
 
@@ -831,6 +826,6 @@ fn a_reply_kept_twice_before_its_write_writes_one_record() {
     chat.keep_snapshot(id, snapshot);
     chat.keep_snapshot(id, freeze(&chat, &config, GenerationType::Swipe, None));
     save(&runtime, &mut chat);
-    assert_eq!(count_rows(&store, "record"), 1);
+    assert_eq!(scalar(store.path(), "SELECT count(*) FROM record"), 1);
     assert_eq!(read_record(&store, id)["request_type"], "swipe");
 }

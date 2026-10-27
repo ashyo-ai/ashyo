@@ -13,7 +13,7 @@ use crate::settings_patch;
 use crate::support::http::{Answer, Gate, Routes};
 use crate::support::logs;
 use crate::support::scratch::{self, runtime};
-use crate::support::staging::{self, STUB_ACCOUNT, awaited, closed, sql, test_model_chat, wait_for};
+use crate::support::staging::{self, STUB_ACCOUNT, awaited, closed, scalar, sql, test_model_chat, wait_for};
 use crate::transcript::Format;
 use crate::view::Loading;
 
@@ -168,10 +168,7 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     let aside = said("Aside.");
     runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(leaf))).unwrap();
     let path = closed(&runtime, &id);
-    let records = || -> i64 {
-        let connection = rusqlite::Connection::open(&path).unwrap();
-        connection.query_row("SELECT count(*) FROM record", [], |row| row.get(0)).unwrap()
-    };
+    let records = "SELECT count(*) FROM record";
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (opening, reader) = rest.expect("a branch to read");
     let refused = |result: super::Result<()>| matches!(result, Err(Error::Chat(chat::Error::StillLoading)));
@@ -183,10 +180,10 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     assert!(runtime.flush().is_empty());
     sql(&path, "INSERT INTO record (data) VALUES ('{}')", []);
     runtime.sweep_open_chats();
-    assert_eq!(records(), 1, "the sweep waits for the branches");
+    assert_eq!(scalar(&path, records), 1, "the sweep waits for the branches");
     runtime.load_rest(&id, opening, reader).unwrap();
     runtime.sweep_open_chats();
-    assert_eq!(records(), 0, "and sweeps once they are in");
+    assert_eq!(scalar(&path, records), 0, "and sweeps once they are in");
     closed(&runtime, &id);
     sql(&path, "UPDATE turn SET active = 9 WHERE id = ?1", [&aside.as_bytes()[..]]);
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
@@ -349,8 +346,6 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     assert!(runtime.flush().is_empty());
     let path = runtime.catalog_entry(&id).unwrap().path;
     let run = |sql: &str| rusqlite::Connection::open(&path).unwrap().execute_batch(sql).unwrap();
-    let count =
-        |sql: &str| -> i64 { rusqlite::Connection::open(&path).unwrap().query_row(sql, [], |row| row.get(0)).unwrap() };
     let stale = || run("INSERT INTO record (data) VALUES ('{\"version\":0}')");
     let (records, free) = ("SELECT count(*) FROM record", "PRAGMA freelist_count");
     let marked = || runtime.lock().orphaned.contains(&id);
@@ -358,26 +353,33 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     run("CREATE TABLE junk (data); INSERT INTO junk VALUES (zeroblob(1048576)); DROP TABLE junk;");
     said("Again.");
     assert!(runtime.flush().is_empty());
-    assert!(!marked() && count(free) > 0, "a save that only appends leaves it unmarked, with free pages to return");
+    assert!(
+        !marked() && scalar(&path, free) > 0,
+        "a save that only appends leaves it unmarked, with free pages to return"
+    );
     runtime.sweep_open_chats();
-    assert_eq!((count(records), count(free)), (1, 0), "its sweep returns the free pages and skips the scan");
+    assert_eq!(
+        (scalar(&path, records), scalar(&path, free)),
+        (1, 0),
+        "its sweep returns the free pages and skips the scan"
+    );
     runtime.edit_message(&id, hello.0, hello.1, "Goodbye.").unwrap();
     assert!(runtime.flush().is_empty());
     assert!(marked(), "an edit of a saved message marks the chat");
     runtime.sweep_open_chats();
-    assert_eq!((count(records), marked()), (0, false), "its sweep scans");
+    assert_eq!((scalar(&path, records), marked()), (0, false), "its sweep scans");
     stale();
     runtime.sweep_open_chats();
-    assert_eq!(count(records), 1, "not again until it is written");
+    assert_eq!(scalar(&path, records), 1, "not again until it is written");
     runtime.edit_message(&id, hello.0, hello.1, "Farewell.").unwrap();
     assert!(runtime.flush().is_empty());
     let streaming = runtime.create_chat(false);
     runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
     runtime.sweep_open_chats();
-    assert_eq!(count(records), 1, "not while a reply streams");
+    assert_eq!(scalar(&path, records), 1, "not while a reply streams");
     runtime.with_chat(&streaming, |chat| chat.streaming = false).unwrap();
     runtime.sweep_open_chats();
-    assert_eq!(count(records), 0, "swept after the next write, once the reply ends");
+    assert_eq!(scalar(&path, records), 0, "swept after the next write, once the reply ends");
 }
 
 #[test]

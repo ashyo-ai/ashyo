@@ -217,6 +217,7 @@ mod tests {
     use crate::config::{Config, ProviderKey};
     use crate::context::Plan;
     use crate::prompt::Inputs;
+    use crate::support::bundle::contents;
     use crate::support::scratch;
 
     fn replied(name: &str, prompts: &[&str]) -> (Store, Chat, Uuid) {
@@ -290,12 +291,6 @@ mod tests {
         store.commit(&taken).unwrap();
         chat.land_commit(&taken);
         committed(&mut chat, &store);
-        let reopened = store.open().unwrap();
-        let stands = (chat.meta(), chat.state, chat.turns.to_vec(), chat.draft);
-        assert_eq!(
-            (reopened.meta, reopened.state, reopened.turns, reopened.draft),
-            stands,
-            "the file reopens as the chat stands"
-        );
+        assert_eq!(store.open().unwrap(), contents(&chat), "the file reopens as the chat stands");
     }
 }

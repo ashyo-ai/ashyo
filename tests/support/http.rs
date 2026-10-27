@@ -54,10 +54,6 @@ impl From<(u16, String)> for Answer {
     }
 }
 
-pub fn events(chunks: Vec<String>) -> Answer {
-    Answer::Events(chunks)
-}
-
 enum Piece {
     Head(u16),
     Chunk(String),

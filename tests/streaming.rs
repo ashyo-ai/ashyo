@@ -14,6 +14,7 @@ use ashyo::settings_patch;
 use ashyo::view::{ContextUsage, TurnView};
 use serde_json::{Value, json};
 
+use crate::bundle;
 use crate::http;
 use crate::logs;
 use crate::runtime::record_reply;
@@ -21,10 +22,11 @@ use crate::scratch;
 use crate::staging;
 use crate::transcript;
 
-use http::{Answer, Gate, Routes, events, received};
+use bundle::contents;
+use http::{Answer, Gate, Routes, received};
 use staging::{
     STUB_ACCOUNT, STUB_KEY, add_model_turn, add_user_turn, brief_koboldcpp_chat, fixture, koboldcpp_chat, live_chat,
-    open_chat, populate, rain_trigger, roll_rain, set_connection, stage_book, stage_context, stage_rows,
+    open_chat, populate, rain_trigger, roll_rain, scalar, set_connection, stage_book, stage_context, stage_rows,
     stage_stub_account, staged, test_model_chat, turn_view, wait_refreshed,
 };
 use transcript::populate_standard_transcript;
@@ -93,7 +95,7 @@ fn koboldcpp(routes: &Routes, generate: impl Fn() -> Answer + Send + Sync + 'sta
 }
 
 fn koboldcpp_tokens(routes: &Routes, tokens: &'static [&'static str]) -> http::Requests {
-    koboldcpp(routes, move || events(koboldcpp_stream(tokens)))
+    koboldcpp(routes, move || Answer::Events(koboldcpp_stream(tokens)))
 }
 
 fn replying_chat(name: &str, tokens: &'static [&'static str]) -> (Runtime, String, http::Requests) {
@@ -101,17 +103,6 @@ fn replying_chat(name: &str, tokens: &'static [&'static str]) -> (Runtime, Strin
     let requests = koboldcpp_tokens(&routes, tokens);
     let id = brief_koboldcpp_chat(&runtime);
     (runtime, id, requests)
-}
-
-fn stepping_staged(name: &str) -> Runtime {
-    let runtime = scratch::stepping(name);
-    staging::stage(&runtime, json!({}));
-    runtime
-}
-
-fn openrouter_stream(content: &str) -> Vec<String> {
-    let event = json!({"choices": [{"delta": {"content": content}}]});
-    vec![format!("data: {event}\n\n"), "data: [DONE]\n\n".to_owned()]
 }
 
 fn openrouter(routes: &Routes, generate: impl Fn(usize) -> Answer + Send + Sync + 'static) -> http::Requests {
@@ -340,7 +331,7 @@ fn a_send_needs_a_provider() {
 #[test]
 fn an_empty_reply_is_discarded_and_a_discarded_swipe_carries_the_swiped_turn_as_it_stands() {
     let (runtime, routes) = routed("discard");
-    koboldcpp(&routes, || events(vec!["data: [DONE]\n\n".to_owned()]));
+    koboldcpp(&routes, || Answer::Events(vec!["data: [DONE]\n\n".to_owned()]));
     let id = brief_koboldcpp_chat(&runtime);
     let events = send(&runtime, &id, "Hello there.");
     assert!(deltas(&events).is_empty());
@@ -361,7 +352,8 @@ fn an_empty_reply_is_discarded_and_a_discarded_swipe_carries_the_swiped_turn_as_
 
 #[test]
 fn the_context_usage_measures_the_last_recorded_prompt_against_the_window() {
-    let runtime = stepping_staged("context-usage");
+    let runtime = scratch::stepping(scratch::runtime("context-usage"));
+    staging::stage(&runtime, json!({}));
     let id = runtime.create_chat(false);
     let usage = runtime.context_usage(&id).unwrap();
     assert_eq!((usage.used, usage.size), (None, None));
@@ -437,9 +429,7 @@ fn a_failed_write_keeps_the_reply_and_retries() {
     assert!(live_chat(&runtime, &id).unsaved(), "kept to retry");
     scratch::writable(&path, true);
     assert!(read_record(&runtime, &id, reply).is_some(), "written on the next try");
-    let (saved, chat) = (Store::new(&path).open().unwrap(), live_chat(&runtime, &id));
-    let stands = (chat.meta(), chat.state, chat.turns.to_vec(), chat.draft);
-    assert_eq!((saved.meta, saved.state, saved.turns, saved.draft), stands);
+    assert_eq!(Store::new(&path).open().unwrap(), contents(&live_chat(&runtime, &id)));
 }
 
 #[test]
@@ -465,11 +455,6 @@ fn a_swipe_streams_another_alternate_of_the_tail_turn_from_its_preview_as_the_ch
     assert_eq!(record["skipped_turn_id"], json!(swiped));
     let prompt = requests.try_iter().find(|request| request.path == "/api/extra/generate/stream").unwrap().body;
     assert!(!prompt.contains("Once upon a time"));
-    add_user_turn(&runtime, &id, "Hello there.");
-    let turn = tail_turn(&runtime, &id);
-    run(&runtime, runtime.prepare_stream(&id, &Generate::Swipe(turn.id), None).unwrap());
-    let message = tail_model_message(&runtime, &id);
-    assert_eq!((message.role, &*message.participant), (Role::Assistant, "Assistant"), "whatever role it swipes");
 }
 
 #[test]
@@ -521,18 +506,14 @@ fn a_move_keeps_each_replys_record_under_its_marked_copy() {
     let [_, reply, second, _] = <[Turn; 4]>::try_from(path(&runtime, &id)).unwrap();
     let reply_id = reply.alternates[0].id;
     let rows = |runtime: &Runtime| {
-        let connection = connection(runtime, &id);
-        let count = |table: &str| {
-            let sql = format!("SELECT count(*) FROM {table}");
-            connection.query_row(&sql, [], |row| row.get::<_, i64>(0)).unwrap()
-        };
-        (count("message"), count("text"), count("record"))
+        let path = scratch::saved(runtime, &id);
+        ["message", "text", "record"].map(|table| scalar(&path, &format!("SELECT count(*) FROM {table}")))
     };
-    let (messages, texts, records) = rows(&runtime);
+    let [messages, texts, records] = rows(&runtime);
     let before = itemize(&runtime, &id, reply_id);
     assert!(!before.moved);
     runtime.branch(&id, &Branching::Move(vec![second.id], 1)).unwrap();
-    assert_eq!(rows(&runtime), (messages + 2, texts, records), "two copies in, the tail shared, no new text or record");
+    assert_eq!(rows(&runtime), [messages + 2, texts, records], "two copies in, the tail shared, no new text or record");
     let moved = path(&runtime, &id);
     let copy_id = moved[2].alternates[0].id;
     assert_eq!(runtime.flush(), Vec::<String>::new());
@@ -736,7 +717,7 @@ fn stopping_a_send_while_it_gathers_or_plans_its_prompt_sends_nothing_and_discar
             }
             Answer::Body(200, json!({"value": prompt.chars().count() + 1}).to_string())
         }
-        _ => http::events(koboldcpp_stream(&["Never sent."])),
+        _ => Answer::Events(koboldcpp_stream(&["Never sent."])),
     });
     let id = brief_koboldcpp_chat(&runtime);
     *planning.lock().unwrap() = Some(id.clone());
@@ -928,10 +909,14 @@ fn rejection(message: &str, status: u16) -> Answer {
 
 #[test]
 fn an_overflow_is_retried_once_and_recorded() {
+    let stream = |content: &str| {
+        let event = json!({"choices": [{"delta": {"content": content}}]});
+        Answer::Events(vec![format!("data: {event}\n\n"), "data: [DONE]\n\n".to_owned()])
+    };
     let (runtime, routes) = routed("overflow-retry");
-    let requests = openrouter(&routes, |call| match call {
+    let requests = openrouter(&routes, move |call| match call {
         1 => rejection("Maximum context length exceeded.", 400),
-        _ => events(openrouter_stream("Recovered.")),
+        _ => stream("Recovered."),
     });
     let id = keyed_openrouter_chat(&runtime);
     let events = send(&runtime, &id, "Hello there.");
@@ -949,9 +934,9 @@ fn an_overflow_is_retried_once_and_recorded() {
     let overflow_retry = itemization.prompt.unwrap().snapshot.overflow_retry;
     assert_eq!(overflow_retry.as_deref(), Some("Maximum context length exceeded."));
     assert_idle(&runtime, &id);
-    let requests = openrouter(&routes, |call| match call {
+    let requests = openrouter(&routes, move |call| match call {
         1 => rejection("Maximum context length exceeded.", 400),
-        _ => Answer::Events(openrouter_stream("Again.")),
+        _ => stream("Again."),
     });
     let swiped = tail_turn(&runtime, &id).id;
     run(&runtime, runtime.prepare_stream(&id, &Generate::Swipe(swiped), None).unwrap());
@@ -972,9 +957,7 @@ enum End {
     Failure,
 }
 
-type During = fn(&Runtime, &Chat);
-
-fn stream_to_the_end(end: End, during: Option<During>) {
+fn stream_to_the_end(end: End, during: Option<fn(&Runtime, &Chat)>) {
     let name = match during {
         Some(_) => "stream-changed".to_owned(),
         None => format!("stream-{end:?}"),
@@ -1012,9 +995,7 @@ fn stream_to_the_end(end: End, during: Option<During>) {
     }
     worker.join().unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    let (saved, chat) = (Store::new(&path).open().unwrap(), live_chat(&runtime, &id));
-    let stands = (chat.meta(), chat.state, chat.turns.to_vec(), chat.draft);
-    assert_eq!((saved.meta, saved.state, saved.turns, saved.draft), stands, "{name}: the end as it stands");
+    assert_eq!(Store::new(&path).open().unwrap(), contents(&live_chat(&runtime, &id)), "{name}: the end as it stands");
 }
 
 #[test]

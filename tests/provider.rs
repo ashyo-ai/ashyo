@@ -15,12 +15,14 @@ use ashyo::settings_patch;
 use ashyo::transport::Error as TransportError;
 use serde_json::{Map, Value, json};
 
+use crate::bundle;
 use crate::http;
 use crate::json;
 use crate::scratch;
 use crate::staging;
 use crate::transcript;
 
+use bundle::contents;
 use http::{Routes, received};
 use json::map;
 use scratch::{files, runtime};
@@ -457,15 +459,11 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
     runtime.save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &values).unwrap();
     let id = koboldcpp_chat(&runtime, Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
-    let contents = || {
-        let chat = runtime.open_chat(&id).unwrap();
-        (chat.meta(), chat.state, chat.turns, chat.draft)
-    };
-    let before = contents();
+    let before = contents(&runtime.open_chat(&id).unwrap());
     let inspection = runtime.inspect(&id, &Generate::Send("  And then?  ".to_owned())).unwrap().prompt;
     assert!(inspection.artifact.ends_with("User:\nAnd then?\n\nAssistant:\n"));
     assert_eq!(inspection.items.len(), 6);
-    assert_eq!(contents(), before);
+    assert_eq!(contents(&runtime.open_chat(&id).unwrap()), before);
     let blank = runtime.inspect(&id, &Generate::Send("   ".to_owned())).unwrap().prompt;
     let empty = inspect(&runtime, &id);
     assert_eq!((blank.artifact, blank.overview, blank.budget), (empty.artifact, empty.overview, empty.budget));
