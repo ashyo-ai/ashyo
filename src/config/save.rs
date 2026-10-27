@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use super::node::{DISPLAY_NAME, Item, Shipped, allow_all, save_node};
 use super::schema::ConnectionPreset;
-use super::{Config, Result, builtin, defaults};
+use super::{Config, Result, VERSION, builtin, defaults};
 use crate::files::{io_error, write_atomic};
 
 fn items<T: Item>(items: &[T], builtins: &[T]) -> Vec<Value> {
@@ -52,7 +52,7 @@ fn insert_shipped<T: Shipped>(out: &mut Map<String, Value>, shipped: &[T]) {
 impl Config {
     pub fn to_value(&self) -> Value {
         let mut out = Map::new();
-        out.insert("version".to_owned(), Value::from(self.version));
+        out.insert("version".to_owned(), Value::from(VERSION));
         insert_object(&mut out, "ui", save_node(&self.ui, None, &allow_all));
         insert_object(&mut out, "backend", save_node(&self.backend, None, &allow_all));
         insert_array(&mut out, "connection_presets", connection_presets(&self.connection_presets));
@@ -71,15 +71,11 @@ impl Config {
         Value::Object(out)
     }
 
-    pub fn to_json_string(&self) -> String {
-        serde_json::to_string_pretty(&self.to_value()).expect("a JSON value serializes")
-    }
-
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             fs::create_dir_all(dir).map_err(io_error(path))?;
         }
-        write_atomic(path, &self.to_json_string())?;
+        write_atomic(path, &serde_json::to_string_pretty(&self.to_value()).expect("a JSON value serializes"))?;
         info!("Saved the config to {}", path.display());
         Ok(())
     }

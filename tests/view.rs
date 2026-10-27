@@ -4,9 +4,9 @@ use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
-    ADD_CHARACTER, ADD_LORE_BOOK, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption,
-    LibraryConnection, LibraryField, LibraryItem, ListEntry, NEW_ENTRY, NEW_EXAMPLE, NamedOption, Number, ViewField,
-    display, lore_entry_fields, ui_fields, ungrouped,
+    ADD_CHARACTER, ADD_LORE_BOOK, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption, LibraryField,
+    LibraryItem, ListEntry, NEW_ENTRY, NEW_EXAMPLE, NamedOption, Number, ViewField, display, lore_entry_fields,
+    ui_fields, ungrouped,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -73,13 +73,6 @@ fn keys<V, X>(fields: &impl Fields<V, X>) -> Vec<&str> {
 
 fn find<'a, V, X>(fields: &'a impl Fields<V, X>, key: &str) -> &'a ViewField<V, X> {
     fields.all().into_iter().find(|field| field.key == key).unwrap_or_else(|| panic!("no field {key}"))
-}
-
-fn connection_item(runtime: &Runtime, name: &str) -> LibraryConnection {
-    match runtime.library_item(Kind::Connection, Some(name)).unwrap() {
-        LibraryItem::Connection(item) => item,
-        other => panic!("not a connection: {other:?}"),
-    }
 }
 
 fn samplers_item(runtime: &Runtime, kind: Kind) -> Vec<Group<ItemValue>> {
@@ -702,7 +695,7 @@ fn a_saved_routing_preset_shows_its_routing() {
         "allow_fallback_providers": false
     }));
     let name = runtime.save_library_object(Kind::Connection, None, "Routing preset", &values).unwrap();
-    let item = connection_item(&runtime, &name);
+    let LibraryItem::Connection(item) = runtime.library_item(Kind::Connection, Some(&name)).unwrap() else { panic!() };
     let providers = find(&item.groups, "model_providers");
     assert_eq!((&providers.value.value, providers.value.display.as_str()), (&json!(["chutes"]), "chutes"));
     assert!(item.groups.iter().any(|group| group.title == "Routing"));

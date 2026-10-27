@@ -24,8 +24,8 @@ use crate::transcript;
 use http::{Answer, Gate, Routes, events, received};
 use staging::{
     STUB_ACCOUNT, STUB_KEY, add_model_turn, add_user_turn, brief_koboldcpp_chat, fixture, koboldcpp_chat, live_chat,
-    open_chat, populate, rain_trigger, roll_rain, set_connection, stage_book, stage_context, stage_rain_book,
-    stage_rows, stage_stub_account, staged, test_model_chat, turn_view, wait_refreshed,
+    open_chat, populate, rain_trigger, roll_rain, set_connection, stage_book, stage_context, stage_rows,
+    stage_stub_account, staged, test_model_chat, turn_view, wait_refreshed,
 };
 use transcript::populate_standard_transcript;
 use uuid::Uuid;
@@ -291,7 +291,8 @@ fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_wind
     let reply = tail_model_message(&runtime, &id);
     assert_eq!(itemize(&runtime, &id, reply.id).prompt.unwrap().snapshot.id, preview.prompt.snapshot.id);
 
-    stage_rain_book(&runtime);
+    stage_rows(&runtime, &json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
+    stage_book(&runtime, &json!([{"constant": true, "probability": 30, "content": "Rain falls."}]));
     let id = koboldcpp_chat(&runtime, Some("Be brief."));
     let send = Generate::Send("Hi.".to_owned());
     let mut preview = runtime.inspect(&id, &send).unwrap();

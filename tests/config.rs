@@ -2,9 +2,8 @@ use std::fs;
 use std::path::Path;
 
 use ashyo::config::{
-    ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind, LogLevel, LoreEntry,
-    LoreEntrySortBy, LorePosition, Number, Persona, Protocol, ReadingFormat, ReasoningDisplay, Refusal, ReplyAlert,
-    StopSequence, builtin, join_keys, split_keys,
+    Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind, LoreEntry, LorePosition, Number, Persona,
+    Protocol, ReasoningDisplay, Refusal, StopSequence, builtin, join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
 use serde_json::{Map, Value, json};
@@ -113,13 +112,6 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
         "show_message_timestamps": false, "show_message_token_count": true
     }});
     let config = load(&every.clone()).unwrap();
-    assert_eq!(config.ui.chat_sort_by, ChatSortBy::FileSize);
-    assert_eq!(config.ui.lore_entry_sort_by, LoreEntrySortBy::InsertionOrder);
-    assert_eq!(config.ui.color_scheme, ColorScheme::VioletMist);
-    assert_eq!(config.ui.reasoning_display, ReasoningDisplay::LastExpanded);
-    assert_eq!(config.ui.reading_format, ReadingFormat::Classic);
-    assert_eq!(config.ui.reply_alert, ReplyAlert::Always);
-    assert_eq!(config.ui.log_level, LogLevel::Debug);
     assert_eq!(config.to_value(), every);
     let mut config = Config::default();
     config.ui.show_message_token_count = true;

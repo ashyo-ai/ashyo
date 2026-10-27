@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use crate::chat::State;
 
 pub use error::{Error, Field, Result};
-pub use helpers::{request_sampler_value, sampler_active};
+pub use helpers::{request_sampler_value, sampler_active, sampler_keys};
 pub use item::Kind;
 pub use item_file::ImportedItem;
 pub(crate) use lore::repoint;
@@ -34,13 +34,11 @@ pub const VERSION: i64 = 0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    pub version: i64,
     pub ui: Ui,
     pub backend: Backend,
     pub providers: Vec<Provider>,
     pub connection_presets: Vec<ConnectionPreset>,
     pub sampler_globals: SamplerGlobals,
-    pub sampler_defaults: SamplerDefaults,
     pub sampler_presets: SamplerPresets,
     pub context_templates: Vec<ContextTemplate>,
     pub instruct_templates: Vec<InstructTemplate>,
@@ -54,13 +52,11 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            version: VERSION,
             ui: Ui::default(),
             backend: Backend::default(),
             providers: builtin::providers(),
             connection_presets: Vec::new(),
             sampler_globals: SamplerGlobals::default(),
-            sampler_defaults: SamplerDefaults::default(),
             sampler_presets: SamplerPresets::default(),
             context_templates: sorted_builtins(),
             instruct_templates: sorted_builtins(),

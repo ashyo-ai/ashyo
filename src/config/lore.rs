@@ -91,12 +91,6 @@ impl Config {
         Cow::Owned(values)
     }
 
-    pub(super) fn repoint_character_filters(&mut self, name: &str, to: &str) {
-        for entry in self.lore_books.iter_mut().flat_map(|book| &mut book.entries) {
-            repoint(&mut entry.character_filter.names, name, to);
-        }
-    }
-
     pub fn update_lore_entry(&mut self, book: &str, index: usize, values: &Map<String, Value>) -> Result<()> {
         let at = index_of(&self.lore_books, Kind::LoreBook, book)?;
         let entries = &self.lore_books[at].entries;

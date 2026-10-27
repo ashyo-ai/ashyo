@@ -58,7 +58,7 @@ impl Field {
     }
 
     pub fn integer(self, integer: bool, min: Option<Number>, max: Option<Number>, step: Option<Number>) -> Field {
-        let signed = integer && min.is_none_or(Number::is_negative);
+        let signed = integer && min.is_none_or(|min| min.as_f64() < 0.0);
         Field { integer, signed, min, max, step, ..self }
     }
 

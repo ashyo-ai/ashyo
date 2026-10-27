@@ -458,12 +458,6 @@ fields! {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct SamplerDefaults {
-    pub text_completions: TextCompletionsSamplers,
-    pub chat_completions: ChatCompletionsSamplers,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SamplerPreset<S> {
     pub name: String,
@@ -829,12 +823,8 @@ nodes! {
 }
 
 impl ConnectionPreset {
-    pub fn is_known_field(key: &str) -> bool {
-        is_known::<Self>(key)
-    }
-
     pub fn is_universal_field(key: &str) -> bool {
-        Self::is_known_field(key)
+        is_known::<Self>(key)
             && !ProviderKey::all().any(|provider| provider.adapter().connection_fields().contains(&key))
     }
 

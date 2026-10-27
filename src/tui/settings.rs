@@ -88,7 +88,7 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
         Ok(setting_value(setting, Control::TextArea))
     };
     let descriptions = [description(Kind::Persona)?, description(Kind::Character)?];
-    Ok((settings, descriptions, ui_values(&config.ui.values())))
+    Ok((settings, descriptions, ui_values(&config.ui)))
 }
 
 fn without_learned(settings: &ChatSettings) -> ChatSettings {

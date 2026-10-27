@@ -5,7 +5,7 @@ use super::Macros;
 use crate::chat::{Chat, Error, Result};
 use crate::config::{
     Config, ConnectionPreset, ContextRow, InstructTemplate, Kind, PromptPostProcessing, Protocol, ProviderKey,
-    sampler_active,
+    sampler_active, sampler_keys,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,7 +32,7 @@ pub struct Inputs {
 fn samplers(chat: &Chat, config: &Config, provider: ProviderKey, protocol: Protocol) -> Result<Map<String, Value>> {
     let supported = provider.adapter().supported_samplers(protocol);
     let mut samplers = Map::new();
-    for key in config.sampler_keys(protocol) {
+    for key in sampler_keys(protocol) {
         let Some(&(_, name)) = supported.iter().find(|(sampler, _)| *sampler == key) else {
             continue;
         };

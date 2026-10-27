@@ -1,6 +1,7 @@
 use serde_json::{Map, Value};
+use strum::IntoEnumIterator;
 
-use super::item::{free_name, index_of, with_items};
+use super::item::{index_of, with_items};
 use super::load::check_preset_keys;
 use super::lore::number_entries;
 use super::node::{DISPLAY_NAME, Item, field_path, fields, is_known, load_fields, sort_by_name};
@@ -55,7 +56,13 @@ fn import<T: Item>(items: &mut Vec<T>, mut object: Map<String, Value>) -> Result
     if is_known::<T>(DISPLAY_NAME) {
         object.entry(DISPLAY_NAME).or_insert_with(|| Value::String(name.clone()));
     }
-    let name = free_name(items, &name);
+    let taken = |name: &str| items.iter().any(|item| item.name() == name);
+    #[expect(clippy::maybe_infinite_iter)]
+    let name = if taken(&name) {
+        (2..).map(|count| format!("{name} ({count})")).find(|name| !taken(name)).expect("a suffix is free")
+    } else {
+        name
+    };
     object.insert("name".to_owned(), Value::String(name.clone()));
     items.push(load_fields(&object, None, ROOT)?);
     sort_by_name(items);
@@ -69,7 +76,7 @@ impl Config {
             _ => return Err(Error::NotItemFile),
         };
         let named = object.shift_remove("kind").unwrap_or_default();
-        let kind = named.as_str().and_then(Kind::from_file_kind);
+        let kind = named.as_str().and_then(|name| Kind::iter().find(|kind| kind.file_kind() == name));
         let kind = kind.ok_or_else(|| Error::UnknownItemKind { kind: plain(&named) })?;
         if let Some(version) = object.shift_remove("version").filter(|version| version.as_i64() != Some(VERSION)) {
             return Err(Error::UnsupportedVersion { version: version.to_string() });

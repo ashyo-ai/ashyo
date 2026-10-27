@@ -322,7 +322,8 @@ impl Runtime {
 
     pub fn list_model_providers(&self, provider: &Provider) -> Result<Vec<ModelProvider>> {
         let unavailable = Error::ModelProvidersUnavailable(provider.key);
-        let url = provider.endpoint_url(EndpointIntent::ModelProviderList).ok_or(unavailable)?;
+        let endpoint = provider.endpoint(EndpointIntent::ModelProviderList).ok_or(unavailable)?;
+        let url = provider.url(&provider.field("address"), &provider.field("port"), endpoint);
         let body = self.http_get(&url, &[], "Model provider listing failed.", &Stop::never())?;
         Ok(provider.key.adapter().decode_model_provider_list(&body))
     }

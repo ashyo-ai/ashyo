@@ -73,12 +73,6 @@ fn update(chat: &mut Chat, config: &mut Config, patch: &SettingsPatch) -> chat::
     chat.update_settings(config, patch)
 }
 
-fn select_every_kind(chat: &mut Chat) {
-    for (kind, name) in PRESETS {
-        chat.state.select(kind, Some(name.to_owned()));
-    }
-}
-
 #[test]
 fn a_selected_preset_s_field_reads_through_its_override() {
     let mut config = config();
@@ -99,7 +93,9 @@ fn a_setting_reads_each_field_as_its_whole_preset_serializes_it() {
     let mut chat = Chat::new(None);
     for selected in [false, true] {
         if selected {
-            select_every_kind(&mut chat);
+            for (kind, name) in PRESETS {
+                chat.state.select(kind, Some(name.to_owned()));
+            }
         }
         for kind in Kind::iter() {
             for (key, value) in config.current_fields(kind, chat.state.selection(kind)).unwrap() {
@@ -798,8 +794,8 @@ fn config_item_changes_validate_names_values_and_defaults() {
     let mut config = config();
     let values = Map::new();
     assert!(matches!(config.create_item(Kind::Persona, None, "  ", &values), Err(config::Error::NameRequired)));
-    assert!(matches!(config.create_item(Kind::Persona, None, "Ada", &values), Err(config::Error::NameTaken { .. })));
-    assert!(matches!(config.rename_item(Kind::Persona, "Ada", "User"), Err(config::Error::NameTaken { .. })));
+    assert!(matches!(config.create_item(Kind::Persona, None, "Ada", &values), Err(config::Error::NameTaken)));
+    assert!(matches!(config.rename_item(Kind::Persona, "Ada", "User"), Err(config::Error::NameTaken)));
     assert!(matches!(config.rename_item(Kind::Persona, "Nobody", "X"), Err(config::Error::UnknownItem { .. })));
     assert!(matches!(
         config.update_item(Kind::Persona, "Ada", &map(json!({"name": "X"}))),
@@ -819,10 +815,6 @@ fn config_item_changes_validate_names_values_and_defaults() {
 
 fn saved_config(paths: &Paths) -> Config {
     Config::load(&paths.config_file).unwrap()
-}
-
-fn file_state(runtime: &Runtime, id: &str) -> chat::State {
-    Store::new(scratch::listed(runtime, id).unwrap().path).open().unwrap().state
 }
 
 fn saved_state(runtime: &Runtime, id: &str) -> chat::State {
@@ -1292,7 +1284,7 @@ impl Sites {
             ("saved defaults", saved_config(paths).defaults),
             ("temporary chat", live_chat(runtime, &self.temporary).state),
             ("open saved chat", live_chat(runtime, &self.saved).state),
-            ("saved chat's file", file_state(runtime, &self.saved)),
+            ("saved chat's file", saved_state(runtime, &self.saved)),
             ("open unsaved chat", live_chat(runtime, &self.unsaved).state),
         ]
     }

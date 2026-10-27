@@ -9,7 +9,7 @@ use crate::config::node::{self, DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
     self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, LoreSettings, Persona, Protocol,
-    Provider, ProviderEndpoint, ProviderKey, Refusal, StopSequence,
+    Provider, ProviderEndpoint, ProviderKey, Refusal, StopSequence, sampler_keys,
 };
 use crate::prompt::{Macros, apply_context_formatting};
 use crate::text::is_blank;
@@ -418,12 +418,8 @@ impl State {
         Ok(())
     }
 
-    fn check_sampler_keys<'a>(
-        config: &Config,
-        protocol: Protocol,
-        keys: impl IntoIterator<Item = &'a String>,
-    ) -> Result<()> {
-        let samplers = config.sampler_keys(protocol);
+    fn check_sampler_keys<'a>(protocol: Protocol, keys: impl IntoIterator<Item = &'a String>) -> Result<()> {
+        let samplers = sampler_keys(protocol);
         match keys.into_iter().find(|key| !samplers.contains(key)) {
             Some(key) => Err(unknown_key(Kind::samplers(protocol), key)),
             None => Ok(()),
@@ -451,15 +447,15 @@ impl State {
         if changed && patch.discard_sampler_overrides {
             self.clear_overrides(kind);
         }
-        Self::check_sampler_keys(config, protocol, &patch.sampler_resets)?;
+        Self::check_sampler_keys(protocol, &patch.sampler_resets)?;
         self.reset_values(config, kind, &patch.sampler_resets)?;
         if patch.use_sampler_defaults {
             let defaults = config.current_fields(kind, None)?;
-            for key in config.sampler_keys(protocol) {
+            for key in sampler_keys(protocol) {
                 self.set_value(config, kind, &key, &defaults[&key])?;
             }
         }
-        Self::check_sampler_keys(config, protocol, patch.sampler_overrides.keys())?;
+        Self::check_sampler_keys(protocol, patch.sampler_overrides.keys())?;
         for (key, value) in &patch.sampler_overrides {
             self.set_value(config, kind, key, value)?;
         }

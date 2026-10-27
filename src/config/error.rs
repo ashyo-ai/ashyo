@@ -34,7 +34,7 @@ pub enum Error {
     #[error("Name is required.")]
     NameRequired,
     #[error("Name already exists.")]
-    NameTaken { name: String },
+    NameTaken,
     #[error("Cannot override config key {key:?}.")]
     NotOverridable { key: String },
     #[error("Cannot delete the default {kind}.")]

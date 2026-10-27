@@ -44,22 +44,18 @@ fn state_value(state: &State) -> Value {
     serde_json::to_value(state).expect("a state serializes")
 }
 
-fn read_error(error: chat::Error) -> Error {
-    match error {
-        chat::Error::UnknownKey { path } => Error::UnknownKey { path },
-        chat::Error::MissingKey { path } => Error::MissingKey { path },
-        chat::Error::InvalidValue { path, reason } => Error::InvalidValue { path, reason, field: None },
-        other => unreachable!("the settings reader raises only validation errors: {other}"),
-    }
-}
-
 pub(super) fn load(root: &Map<String, Value>, config: &Config) -> Result<State> {
     let Some(value) = root.get("defaults") else {
         return Ok(State::default());
     };
     let mut object = state_value(&State::default());
     overlay(&mut object, value);
-    let mut defaults = parse_settings(&object, PATH).map_err(read_error)?;
+    let mut defaults = parse_settings(&object, PATH).map_err(|error| match error {
+        chat::Error::UnknownKey { path } => Error::UnknownKey { path },
+        chat::Error::MissingKey { path } => Error::MissingKey { path },
+        chat::Error::InvalidValue { path, reason } => Error::InvalidValue { path, reason, field: None },
+        other => unreachable!("the settings reader raises only validation errors: {other}"),
+    })?;
     defaults.validate(config, PATH)?;
     Ok(defaults)
 }

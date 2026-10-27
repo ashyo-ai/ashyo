@@ -1,9 +1,9 @@
 use serde_json::{Map, Value};
-use strum::{EnumProperty, IntoEnumIterator};
+use strum::EnumProperty;
 
 use super::node::{self, DISPLAY_NAME, Item, Node, default_fields, fields, sort_by_name};
 use super::registry::Lookup;
-use super::{Config, Error, Field, Protocol, ProviderKey, Result, builtin};
+use super::{Config, Error, Field, Protocol, ProviderKey, Result, builtin, repoint};
 use crate::text::trim_whitespace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, strum::Display, EnumProperty, strum::EnumIter)]
@@ -59,10 +59,6 @@ impl Kind {
 
     pub fn file_kind(self) -> &'static str {
         self.get_str("file").expect("every kind has an item file name")
-    }
-
-    pub fn from_file_kind(name: &str) -> Option<Kind> {
-        Kind::iter().find(|kind| kind.file_kind() == name)
     }
 }
 
@@ -156,7 +152,7 @@ fn validate_name<T: Item>(items: &[T], name: &str, allowed: Option<usize>) -> Re
     }
     let taken = items.iter().enumerate().any(|(index, item)| item.name() == name && Some(index) != allowed);
     if taken {
-        return Err(Error::NameTaken { name: name.to_owned() });
+        return Err(Error::NameTaken);
     }
     Ok(name.to_owned())
 }
@@ -174,15 +170,6 @@ pub(super) fn decode_values<T: Node>(
             Ok((key.clone(), value))
         })
         .collect()
-}
-
-#[expect(clippy::maybe_infinite_iter)]
-pub(super) fn free_name<T: Item>(items: &[T], name: &str) -> String {
-    let taken = |name: &str| position(items, name).is_some();
-    if !taken(name) {
-        return name.to_owned();
-    }
-    (2..).map(|count| format!("{name} ({count})")).find(|name| !taken(name)).expect("a suffix is free")
 }
 
 fn create<T: Item>(
@@ -315,7 +302,9 @@ impl Config {
     pub fn rename_item(&mut self, kind: Kind, name: &str, new_name: &str) -> Result<String> {
         let renamed = with_items!(self, kind, &mut items => rename(items, kind, name, new_name))?;
         if kind == Kind::Character {
-            self.repoint_character_filters(name, &renamed);
+            for entry in self.lore_books.iter_mut().flat_map(|book| &mut book.entries) {
+                repoint(&mut entry.character_filter.names, name, &renamed);
+            }
         }
         Ok(renamed)
     }

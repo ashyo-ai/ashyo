@@ -12,10 +12,6 @@ pub enum Number {
 }
 
 impl Number {
-    pub fn is_negative(self) -> bool {
-        self.as_f64() < 0.0
-    }
-
     #[expect(clippy::cast_precision_loss)]
     pub fn as_f64(self) -> f64 {
         match self {

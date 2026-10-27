@@ -8,12 +8,6 @@ use super::schema::{
 use super::{Config, Field, ProviderKey, Result};
 use crate::json::plain;
 
-impl Ui {
-    pub fn values(&self) -> Map<String, Value> {
-        fields(self)
-    }
-}
-
 impl Provider {
     pub fn connection_fields(&self) -> &'static [&'static str] {
         self.key.adapter().connection_fields()
@@ -46,11 +40,6 @@ impl Provider {
             port => format!("{scheme}://{}:{}", plain(address), plain(port)),
         };
         format!("{base}/{}", endpoint.path)
-    }
-
-    pub fn endpoint_url(&self, intent: EndpointIntent) -> Option<String> {
-        let endpoint = self.endpoint(intent)?;
-        Some(self.url(&self.field("address"), &self.field("port"), endpoint))
     }
 
     pub fn field(&self, key: &str) -> Value {
@@ -105,15 +94,6 @@ impl Config {
         (self.connection_presets.iter_mut())
             .filter(move |preset| preset.provider == provider && preset.account.as_deref() == Some(name))
     }
-
-    pub fn sampler_keys(&self, protocol: Protocol) -> Vec<String> {
-        let defaults = &self.sampler_defaults;
-        let fields = match protocol {
-            Protocol::ChatCompletions => fields(&defaults.chat_completions),
-            Protocol::TextCompletions => fields(&defaults.text_completions),
-        };
-        fields.into_iter().map(|(key, _)| key).collect()
-    }
 }
 
 impl ProviderCategory {
@@ -123,6 +103,14 @@ impl ProviderCategory {
             ProviderCategory::Subscription => true,
         }
     }
+}
+
+pub fn sampler_keys(protocol: Protocol) -> Vec<String> {
+    let fields = match protocol {
+        Protocol::ChatCompletions => fields(&ChatCompletionsSamplers::default()),
+        Protocol::TextCompletions => fields(&TextCompletionsSamplers::default()),
+    };
+    fields.into_iter().map(|(key, _)| key).collect()
 }
 
 pub fn request_sampler_value(protocol: Protocol, key: &str, value: &Value) -> Value {

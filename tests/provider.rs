@@ -25,9 +25,9 @@ use http::{Routes, received};
 use json::map;
 use scratch::{files, runtime};
 use staging::{
-    KOBOLDCPP_ERROR_BODY, STUB_ACCOUNT, add_model_turn, add_user_turn, compatible_chat, fixture, golden,
-    koboldcpp_chat, live_chat, llamacpp_chat, open_chat, openrouter_chat, populate, set_connection, stage,
-    stage_account, stage_stub_account, staged, test_model_chat,
+    STUB_ACCOUNT, add_model_turn, add_user_turn, compatible_chat, fixture, golden, koboldcpp_chat, live_chat,
+    llamacpp_chat, open_chat, openrouter_chat, populate, set_connection, stage, stage_account, stage_stub_account,
+    staged, test_model_chat,
 };
 use transcript::{SYSTEM_PROMPT, populate_standard_transcript};
 
@@ -203,7 +203,10 @@ fn each_provider_reads_its_error_message() {
     let openrouter = |json: &Value| openrouter::KEY.adapter().parse_error(json);
     let koboldcpp = |json: &Value| koboldcpp::KEY.adapter().parse_error(json);
     assert_eq!(openrouter(&decode(&fixture("openrouter/error.json"))), "No endpoints found matching your data policy.");
-    assert_eq!(koboldcpp(&decode(KOBOLDCPP_ERROR_BODY)), "Model failed to load.");
+    assert_eq!(
+        koboldcpp(&decode(r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#)),
+        "Model failed to load."
+    );
     assert_eq!(openrouter(&json!({})), "");
     assert_eq!(koboldcpp(&json!({})), "KoboldCPP returned an error.");
     assert_eq!(koboldcpp(&json!({"detail": "Not found."})), "Not found.");

@@ -7,9 +7,7 @@ use super::node::{
     Item, Node, Shipped, as_array, as_object, check_keys, decode, field_path, invalid, load_node, sort_by_name,
 };
 use super::refusal::Refusal;
-use super::schema::{
-    Backend, ConnectionPreset, LoreBook, Provider, SamplerDefaults, SamplerGlobals, SamplerPresets, Ui,
-};
+use super::schema::{Backend, ConnectionPreset, LoreBook, Provider, SamplerGlobals, SamplerPresets, Ui};
 use super::{Config, Error, Result, VERSION, builtin, defaults};
 use crate::chat::State;
 use crate::files::read_optional;
@@ -121,13 +119,11 @@ impl Config {
     pub fn from_value(value: &Value) -> Result<Config> {
         let root = as_object(value, "config")?;
         check_keys(root, "config", |key| TOP_LEVEL_KEYS.contains(&key))?;
-        let version = match root.get("version") {
-            Some(value) => match decode(value, "config", "version")? {
-                VERSION => VERSION,
-                _ => return Err(invalid(field_path("config", "version"), Refusal::WrongType)),
-            },
-            None => VERSION,
-        };
+        if let Some(value) = root.get("version")
+            && decode::<i64>(value, "config", "version")? != VERSION
+        {
+            return Err(invalid(field_path("config", "version"), Refusal::WrongType));
+        }
         let ui: Ui = singleton(root, "ui")?;
         let backend: Backend = singleton(root, "backend")?;
         let providers = builtin::providers();
@@ -140,13 +136,11 @@ impl Config {
         let mut lore_books: Vec<LoreBook> = items(root.get("lore_books"), "config.lore_books", Vec::new(), no_check)?;
         lore_books.iter_mut().for_each(LoreBook::raise_next_uid);
         let mut config = Config {
-            version,
             ui,
             backend,
             providers,
             connection_presets,
             sampler_globals,
-            sampler_defaults: SamplerDefaults::default(),
             sampler_presets,
             context_templates: shipped(root)?,
             instruct_templates: shipped(root)?,

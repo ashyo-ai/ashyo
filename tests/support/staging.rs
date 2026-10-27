@@ -37,8 +37,6 @@ pub fn stage_stub_account(runtime: &Runtime) {
     stage_account(runtime, openrouter::KEY, STUB_ACCOUNT, STUB_KEY);
 }
 
-pub const KOBOLDCPP_ERROR_BODY: &str = r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#;
-
 pub fn fixture(path: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(path);
     fs::read_to_string(path).unwrap()
@@ -83,11 +81,6 @@ pub fn stage_rows(runtime: &Runtime, rows: &Value) {
 pub fn stage_book(runtime: &Runtime, entries: &Value) {
     runtime.save_library_object(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
     runtime.update_defaults(&settings_patch!(lore_books: Some(vec!["World".to_owned()]))).unwrap();
-}
-
-pub fn stage_rain_book(runtime: &Runtime) {
-    stage_rows(runtime, &json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
-    stage_book(runtime, &json!([{"constant": true, "probability": 30, "content": "Rain falls."}]));
 }
 
 pub fn roll_rain(snapshot: &mut Snapshot, roll: i64) {
