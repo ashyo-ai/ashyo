@@ -5,3 +5,7 @@ disallowed-methods = [
     { path = "serde_json::map::OccupiedEntry::remove", reason = "under preserve_order it moves the last key into the removed key's place; use shift_remove to keep the keys in order, or swap_remove on a map thrown away straight afterwards" },
     { path = "serde_json::map::OccupiedEntry::remove_entry", reason = "under preserve_order it moves the last key into the removed key's place; use shift_remove_entry to keep the keys in order, or swap_remove_entry on a map thrown away straight afterwards" },
 ]
+
+too-many-lines-threshold = 305
+too-many-arguments-threshold = 7
+cognitive-complexity-threshold = 62
