@@ -296,7 +296,7 @@ impl Pane for Logs {
                 self.state.transition(TuiWidgetEvent::EscapeKey);
             }
             KeyCode::Esc => return Command::Back,
-            KeyCode::Tab | KeyCode::BackTab => return self.show(1 - self.current_tab()),
+            KeyCode::Tab if key.modifiers.is_empty() => return self.show(1 - self.current_tab()),
             _ if !self.on => {}
             _ if self.tab == Tab::Session => self.session_key(key),
             _ => return self.file_key(key, visible.saturating_sub(1)),

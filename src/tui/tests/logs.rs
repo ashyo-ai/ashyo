@@ -25,6 +25,7 @@ fn this_sessions_records_show_beside_their_targets_and_take_the_crates_keys() {
     command(&mut app, "/log");
     assert_eq!(box_title(&mut app), "Log viewer");
     assert_eq!(tab_bar(&mut app, 120, 30), (" This session   Log file".to_owned(), " This session ".to_owned()));
+    assert_shift_and_ctrl_tab_keep_the_view(&mut app);
     let buffer = draw(&mut app, 120, 30);
     let (info, warn) =
         (row_of(&buffer, "INFO  ashyo::runtime Opened the chat."), row_of(&buffer, "WARN  ureq A slow answer."));
@@ -155,7 +156,7 @@ fn the_log_file_tab_reads_ashyo_log_again_each_time_it_is_shown() {
     settle(&mut app);
     let path = app.runtime.data_dir().join(LOG_FILE);
     fs::remove_file(&path).unwrap();
-    press(&mut app, &[KeyCode::BackTab, KeyCode::BackTab]);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     let window = app.box_content().0;
     drag(&mut app, (window.x, window.y + 2), (window.x + 7, window.y + 2));
     assert_eq!(app.selected_text(), None, "a drag while it reads again selects nothing");

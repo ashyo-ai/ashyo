@@ -827,11 +827,7 @@ impl Pane for Tree {
         match key.code {
             KeyCode::Esc if self.search.is_empty() => return Command::Back,
             KeyCode::Esc => self.narrow(|this| this.search.clear()),
-            KeyCode::Tab | KeyCode::BackTab
-                if key.modifiers.is_empty() || key.code == KeyCode::BackTab && key.modifiers == KeyModifiers::SHIFT =>
-            {
-                return self.show(VIEWS[tabs::next(&TABS, index(self.view), true)].0);
-            }
+            KeyCode::Tab if key.modifiers.is_empty() => return self.show(VIEWS[tabs::next(&TABS, index(self.view))].0),
             _ if control('l') => {
                 if let Some(row) = chosen.filter(|row| row.node != ROOT) {
                     let label = self.label_of(row.node).unwrap_or_default().to_owned();

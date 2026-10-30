@@ -148,17 +148,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert_shows(&mut app, "the prompt");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(view(&mut app), ItemizationView::Overview, "tab cycles");
-    let (breakdown, overview, prompt) =
-        (ItemizationView::Breakdown, ItemizationView::Overview, ItemizationView::Prompt);
-    for (shown, why) in [
-        (prompt, "shift+tab from the overview: the last view"),
-        (breakdown, "back"),
-        (overview, "back again"),
-        (prompt, "wrapping"),
-    ] {
-        chord(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
-        assert_eq!(view(&mut app), shown, "{why}");
-    }
+    assert_shift_and_ctrl_tab_keep_the_view(&mut app);
 }
 
 #[test]

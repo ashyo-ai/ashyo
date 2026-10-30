@@ -106,8 +106,6 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
             "only the path, without forks or glyphs, its text where it stood",
         ),
         (&[KeyCode::Tab], View(TreeViewKind::All), "tab: back to all"),
-        (&[KeyCode::BackTab], View(TreeViewKind::ActiveBranch), "shift+tab toggles too"),
-        (&[KeyCode::BackTab], View(TreeViewKind::All), "and back"),
     ] {
         press(&mut app, keys);
         match after {
@@ -117,7 +115,8 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
             View(view) => assert_eq!(tree(&mut app).view, view, "{why}"),
         }
     }
-    chord(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
+    assert_shift_and_ctrl_tab_keep_the_view(&mut app);
+    press(&mut app, &[KeyCode::Tab]);
     type_text(&mut app, "second");
     assert_eq!(
         tree_box(&mut app).1,

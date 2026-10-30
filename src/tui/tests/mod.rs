@@ -972,6 +972,14 @@ fn tab_bar(app: &mut App, width: u16, height: u16) -> (String, String) {
     (row, band.iter().map(|&x| buffer[(x, window.y)].symbol()).collect())
 }
 
+fn assert_shift_and_ctrl_tab_keep_the_view(app: &mut App) {
+    let shown = tab_bar(app, 120, 30).1;
+    for (code, modifiers) in [(KeyCode::BackTab, KeyModifiers::SHIFT), (KeyCode::Tab, KeyModifiers::CONTROL)] {
+        chord(app, code, modifiers);
+        assert_eq!(tab_bar(app, 120, 30).1, shown, "{code:?} with {modifiers:?} keeps the view");
+    }
+}
+
 fn view(app: &mut App) -> ItemizationView {
     match app.boxes.last() {
         Some(Surface::Itemization(itemization)) => itemization.view,

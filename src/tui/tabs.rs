@@ -53,10 +53,8 @@ pub fn draw(buffer: &mut Buffer, row: Rect, tabs: &[(&str, bool)], current: usiz
     }
 }
 
-pub fn next(tabs: &[(&str, bool)], current: usize, forward: bool) -> usize {
-    let count = tabs.len();
-    let step = if forward { 1 } else { count - 1 };
-    (1..=count).map(|n| (current + n * step) % count).find(|&at| tabs[at].1).unwrap_or(current)
+pub fn next(tabs: &[(&str, bool)], current: usize) -> usize {
+    (1..=tabs.len()).map(|n| (current + n) % tabs.len()).find(|&at| tabs[at].1).unwrap_or(current)
 }
 
 pub fn hit(row: Rect, tabs: &[(&str, bool)], current: usize, x: u16, y: u16) -> Option<usize> {
