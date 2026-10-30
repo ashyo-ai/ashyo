@@ -46,7 +46,7 @@ fn the_library_lists_the_kinds_over_the_item_s_rows() {
     let note = with_row(&mut app, "Strip the character's name from replies", 0, |row| row.note.clone());
     let described = "Remove a leading “Name:” from the character's replies.";
     assert_eq!(note.as_deref(), Some(described), "a switch's description is its note");
-    esc_closes(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
 }
 
 #[test]

@@ -542,7 +542,7 @@ fn ctrl_q_stops_the_shown_reply_from_the_search_but_not_under_a_box_or_the_quit_
     ctrl(&mut app, 's');
     ctrl(&mut app, 'q');
     assert_eq!(take_report(&mut app), None, "a box keeps it");
-    esc_closes(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/quit");
     ctrl(&mut app, 'q');
     assert_eq!(take_report(&mut app), None, "so does the quit question");

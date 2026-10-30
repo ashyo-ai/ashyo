@@ -547,7 +547,7 @@ fn the_picker_opens_chats_and_runs_their_actions() {
 #[test]
 fn the_details_start_every_value_one_space_after_the_widest_label() {
     let (mut app, _events) = launch_on(stepping());
-    esc_closes(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
     saved_chat(&app, "Tea party");
     ctrl(&mut app, 's');
     run_act(&mut app, "Details");
@@ -571,7 +571,7 @@ fn the_details_start_every_value_one_space_after_the_widest_label() {
 #[test]
 fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
     let (mut app, _events) = launch_on(stepping());
-    esc_closes(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
     let garden = saved_chat(&app, "Garden");
     let tea = saved_chat(&app, "Tea party");
     saved_chat(&app, "Picnic");
@@ -621,7 +621,7 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
 #[test]
 fn alt_s_and_alt_angle_brackets_sort_the_chats_below_the_rule_and_save_the_choice() {
     let (mut app, _events) = launch_on(stepping());
-    esc_closes(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
     for name in ["beta", "Alpha", "gamma"] {
         saved_chat(&app, name);
     }

@@ -199,7 +199,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
 #[test]
 fn the_footer_notes_the_highlighted_row_s_times_message_number_and_model() {
     let (mut app, _events) = launch_on(stepping());
-    esc_closes(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
     let id = app.runtime.create_chat(false);
     let at = |text: &str| {
         ashyo::chat::Timestamp::from_jiff(format!("2026-10-02T{text}Z").parse::<jiff::Timestamp>().unwrap()).unwrap()
@@ -288,7 +288,7 @@ fn the_chat_row_starts_the_chat_over_beside_its_old_tree() {
 #[test]
 fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     let (mut app, _events) = launch_on(stepping());
-    esc_closes(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
     let (id, turns) = forked_chat(&mut app);
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home]);

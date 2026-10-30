@@ -82,7 +82,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert_shows(&mut app, "Nothing to show for this message.");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(view(&mut app), ItemizationView::Overview, "no views");
-    esc_closes(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
     app.boxes.push(itemized(synthetic_prompt(), false));
     assert_eq!(footer(&mut app), "esc: close");
     for text in [

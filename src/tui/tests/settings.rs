@@ -143,7 +143,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     app.runtime.update_chat_settings(&id, &settings_patch!(connection_preset: Patch::Clear)).unwrap();
     app.refresh();
     assert_eq!(settings_category(&mut app), Category::Connection, "the highlight leaves a tab no longer offered");
-    esc_closes(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "None");
     assert_shows(&mut app, "No saved presets.");
-    esc_closes(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
 }
 
 #[test]
