@@ -72,7 +72,7 @@ impl Logging {
         logging
     }
 
-    pub(crate) fn dispatch(&self) -> fern::Dispatch {
+    fn dispatch(&self) -> fern::Dispatch {
         let logging = self.clone();
         fern::Dispatch::new()
             .level(LevelFilter::Warn)
@@ -209,7 +209,7 @@ pub(crate) mod tests {
         assert!(entries_naming(mark, "the main thread panicked on purpose").is_empty());
     }
 
-    fn logger(data_dir: &Path) -> (Logging, Box<dyn log::Log>) {
+    pub(crate) fn logger(data_dir: &Path) -> (Logging, Box<dyn log::Log>) {
         let logging = Logging::new(data_dir);
         let (_, logger) = logging.dispatch().into_log();
         (logging, logger)

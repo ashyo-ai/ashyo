@@ -254,8 +254,8 @@ mod tests {
     use ashyo::runtime::{Error, Runtime};
 
     use super::*;
-    use crate::logging::tests::{send, session};
-    use crate::logging::{LOG_FILE, Logging};
+    use crate::logging::LOG_FILE;
+    use crate::logging::tests::{logger, send, session};
     use crate::support::http::Offline;
     use crate::support::scratch;
     use log::Level;
@@ -361,10 +361,6 @@ mod tests {
         prepared(Disk::at(root.join("data").join("chats"), root.join("data"))).unwrap();
     }
 
-    fn logged(logging: &Logging) -> Box<dyn log::Log> {
-        logging.dispatch().into_log().1
-    }
-
     fn log_file(disk: &Disk) -> Vec<String> {
         let text = fs::read_to_string(disk.data().join(LOG_FILE)).unwrap();
         text.lines().map(|line| line.split_once(' ').unwrap().1.to_owned()).collect()
@@ -373,8 +369,7 @@ mod tests {
     #[test]
     fn what_is_held_until_the_level_is_known_is_written_through_to_the_log_file_in_the_data_folder() {
         let disk = disk(&scratch::dir("held"));
-        let logging = Logging::new(disk.data());
-        let logger = logged(&logging);
+        let (logging, logger) = logger(disk.data());
         for (level, target, message) in [
             (Level::Info, "ashyo::runtime", "Kept, ours."),
             (Level::Debug, "ashyo::runtime", "Dropped, ours."),
@@ -392,8 +387,7 @@ mod tests {
     #[test]
     fn turning_logging_on_opens_the_log_file_and_turning_it_off_stops_both_outputs() {
         let disk = disk(&scratch::dir("toggled"));
-        let logging = Logging::new(disk.data());
-        let logger = logged(&logging);
+        let (logging, logger) = logger(disk.data());
         logging.apply(LogLevel::Off).unwrap();
         logging.apply(LogLevel::Debug).unwrap();
         send(&*logger, Level::Debug, "ashyo::tui", "On.");
