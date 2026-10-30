@@ -382,7 +382,7 @@ fn gc_blob_scrubs_superseded_content() {
 fn an_itemization_marks_scrubbed_content_superseded_and_keeps_its_items_and_estimates() {
     let (store, chat, third) = superseded();
     assert_eq!(itemized_contents(&store, &chat, third)[1], "[content unavailable: superseded by a later edit]");
-    let items = recorded(&store, &chat, third).items;
+    let items = itemized(&store, &chat, third).items;
     assert_eq!(items.len(), 6);
     assert!(items.iter().all(|item| item.candidate.estimate.value.unwrap() > 0));
 }
@@ -561,10 +561,6 @@ fn itemized(store: &Store, chat: &Chat, message_id: Uuid) -> ItemizedPrompt {
     itemize(store, chat, message_id).prompt.unwrap()
 }
 
-fn recorded(store: &Store, chat: &Chat, message_id: Uuid) -> ItemizedPrompt {
-    itemize(store, chat, message_id).prompt.unwrap()
-}
-
 fn contents(prompt: &ItemizedPrompt) -> Vec<String> {
     prompt.items.iter().map(|item| item.candidate.content.clone()).collect()
 }
@@ -598,8 +594,8 @@ fn reconfigured() -> Reconfigured {
 #[test]
 fn itemization_reads_the_record_back_after_a_settings_change() {
     let Reconfigured { store, chat, first, second } = reconfigured();
-    assert_eq!(artifact(&recorded(&store, &chat, first.0)), request_prompt(&first.1));
-    let prompt = recorded(&store, &chat, second.0);
+    assert_eq!(artifact(&itemized(&store, &chat, first.0)), request_prompt(&first.1));
+    let prompt = itemized(&store, &chat, second.0);
     assert_eq!(artifact(&prompt), request_prompt(&second.1));
     assert_eq!(prompt.overview.total, estimate_total(&second.1));
 }
@@ -619,7 +615,7 @@ fn a_recorded_itemization_lists_the_items_sent_under_their_headers() {
 #[test]
 fn every_recorded_item_carries_its_byte_class_estimate() {
     let Reconfigured { store, chat, second, .. } = reconfigured();
-    for item in &recorded(&store, &chat, second.0).items {
+    for item in &itemized(&store, &chat, second.0).items {
         let estimate = item.candidate.estimate;
         assert!(estimate.value.unwrap() > 0 && estimate.method == Method::ByteClasses, "{estimate:?}");
     }
@@ -782,7 +778,7 @@ fn mountain() -> (Runtime, Store, Config, Chat, (Uuid, Snapshot)) {
 #[test]
 fn a_chat_completions_record_reads_back_freezing_no_instruct_template() {
     let (_, store, _, chat, (message, snapshot)) = mountain();
-    let prompt = recorded(&store, &chat, message);
+    let prompt = itemized(&store, &chat, message);
     let inputs = &prompt.snapshot.inputs;
     let read = (inputs.protocol.label(), inputs.provider.label(), inputs.model.as_deref(), inputs.instruct.is_none());
     assert_eq!(read, ("Chat Completions", "OpenRouter", Some("test/model-1"), true));
@@ -806,7 +802,7 @@ fn recorded_budget() -> (ItemizedPrompt, PromptBudget) {
     let budget = Some(Budget::new(8192, 512, 0));
     let (message, _) = generate_priced(&runtime, &config, &mut chat, "Well met, traveler.", &NoCounts, budget);
     chat.set_setting(&config, Kind::Connection, "context_size", &json!(2048)).unwrap();
-    let prompt = recorded(&store, &chat, message);
+    let prompt = itemized(&store, &chat, message);
     let budget = prompt.budget.unwrap();
     (prompt, budget)
 }
@@ -840,7 +836,7 @@ fn the_measured_count_round_trips_through_the_record() {
     add_user_turn(&mut chat, "Hello there.");
     let counts = Counts(4321);
     let (message, _) = generate_priced(&runtime, &config, &mut chat, "A reply.", &counts, None);
-    let count = recorded(&store, &chat, message).snapshot.measured_count.unwrap();
+    let count = itemized(&store, &chat, message).snapshot.measured_count.unwrap();
     assert_eq!(count, Estimate::measured(4321, Method::TokenCount));
 }
 

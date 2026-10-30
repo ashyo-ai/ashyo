@@ -37,11 +37,6 @@ fn exported() -> Config {
     config
 }
 
-fn reimported(config: &mut Config, kind: Kind, name: &str) -> String {
-    let text = config.export_item(kind, name).unwrap();
-    config.import_item(text.as_bytes()).unwrap().name
-}
-
 #[test]
 fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
     let mut config = exported();
@@ -76,13 +71,14 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
 #[test]
 fn a_connection_preset_exports_its_own_providers_fields_and_imports_back_without_an_account() {
     let mut config = exported();
-    let preset = serde_json::from_str::<Value>(&config.export_item(Kind::Connection, "Local").unwrap()).unwrap();
+    let text = config.export_item(Kind::Connection, "Local").unwrap();
+    let preset = serde_json::from_str::<Value>(&text).unwrap();
     let keys: Vec<&str> = preset.as_object().unwrap().keys().map(String::as_str).collect();
     assert_eq!(
         keys.join(" "),
         "version kind name provider protocol address port context_size context_size_auto_update"
     );
-    let name = reimported(&mut config, Kind::Connection, "Local");
+    let name = config.import_item(text.as_bytes()).unwrap().name;
     let copy = config.connection_presets.iter().find(|preset| preset.name == name).unwrap();
     assert_eq!((copy.account.as_deref(), copy.port, copy.protocol), (None, Some(5001), Protocol::TextCompletions));
 }

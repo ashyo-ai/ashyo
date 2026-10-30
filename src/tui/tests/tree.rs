@@ -574,14 +574,12 @@ fn an_excerpt_collapses_its_space() {
     assert_eq!(tree_box(&mut app).1.last().unwrap(), "❯   user: late words");
 }
 
-type Hold = Arc<std::sync::Mutex<()>>;
-
 struct Held {
     app: App,
     events: mpsc::Sender<StreamEvent>,
     id: String,
     turns: Vec<Uuid>,
-    hold: Hold,
+    hold: Arc<std::sync::Mutex<()>>,
     stopped: Arc<std::sync::atomic::AtomicUsize>,
 }
 
