@@ -416,6 +416,13 @@ fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
 }
 
 #[test]
+fn a_chat_listed_with_its_size_and_modified_time_reads_as_unchanged_whatever_its_mode() {
+    let stamp = Stamp { size: 1, modified: Some(std::time::SystemTime::UNIX_EPOCH), mode: 0o100_600 };
+    assert!(catalog::unchanged(Stamp { mode: 0o100_644, ..stamp }, stamp), "a mode alone changed");
+    assert!(!catalog::unchanged(Stamp { size: 2, ..stamp }, stamp), "a size changed");
+}
+
+#[test]
 fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() {
     let runtime = runtime();
     let events = runtime.stream_events();

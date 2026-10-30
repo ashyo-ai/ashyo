@@ -25,6 +25,10 @@ pub(super) fn display_name(meta: &Meta) -> String {
     meta.name.clone().unwrap_or_else(|| chat::default_name(meta.time_created, &meta.id))
 }
 
+pub(super) fn unchanged(stamp: Stamp, listed: Stamp) -> bool {
+    listed.modified.is_some() && (stamp.size, stamp.modified) == (listed.size, listed.modified)
+}
+
 pub(super) fn entry_at(storage: &dyn Storage, meta: Meta, name: &str, stamp: Stamp) -> CatalogEntry {
     let path = storage.place(Name::Chat(name));
     CatalogEntry { display_name: display_name(&meta), meta, name: name.to_owned(), path, stamp }
@@ -38,7 +42,7 @@ pub(super) fn entry(storage: &dyn Storage, meta: Meta, name: &str, listed: Optio
 pub(super) fn scan(storage: &Arc<dyn Storage>, listed: impl Fn(&str) -> Option<CatalogEntry>) -> Result<Catalog> {
     let mut catalog = Catalog::new();
     for (name, stamp) in storage.chats()? {
-        let unchanged = listed(&name).filter(|entry| entry.stamp.modified.is_some() && entry.stamp == stamp);
+        let unchanged = listed(&name).filter(|entry| unchanged(stamp, entry.stamp));
         let read = || match Store::new(storage, &name).listing() {
             Ok(meta) => Some(entry_at(&**storage, meta, &name, stamp)),
             Err(failure) => {
@@ -77,7 +81,7 @@ impl Runtime {
 pub(super) fn merge(shared: &mut Shared, storage: &dyn Storage, mut scanned: Catalog) {
     let ids: HashSet<String> = shared.catalog.keys().chain(scanned.keys()).cloned().collect();
     let stored = |entry: &CatalogEntry| storage.exists(Name::Chat(&entry.name));
-    let fresh = |entry: &CatalogEntry| stored(entry) && storage.stamp(Name::Chat(&entry.name)) == entry.stamp;
+    let fresh = |entry: &CatalogEntry| stored(entry) && unchanged(storage.stamp(Name::Chat(&entry.name)), entry.stamp);
     let mut catalog = Catalog::new();
     for id in ids {
         let current = shared.catalog.get(&id);
