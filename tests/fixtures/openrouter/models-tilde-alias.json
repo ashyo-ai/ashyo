@@ -3,13 +3,20 @@
     {
       "id": "~moonshotai/kimi-latest",
       "name": "Kimi Latest",
-      "canonical_slug": "~moonshotai/kimi-latest",
       "context_length": 262144
+    },
+    {
+      "id": "~z-ai/glm-latest",
+      "name": "GLM Latest",
+      "context_length": 1048576,
+      "alias_target": {
+        "name": "GLM 5.3",
+        "slug": "z-ai/glm-5.3"
+      }
     },
     {
       "id": "moonshotai/kimi-k3",
       "name": "Kimi K3",
-      "canonical_slug": "moonshotai/kimi-k3-20260715",
       "context_length": 262144
     }
   ]

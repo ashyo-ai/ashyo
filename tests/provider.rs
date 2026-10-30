@@ -392,10 +392,10 @@ fn counting_backends_count_each_item_stamp_the_messages_again_when_stale_and_add
 }
 
 #[test]
-fn the_model_list_drops_unresolvable_aliases() {
+fn openrouter_lists_an_alias_only_when_it_names_a_target_model() {
     let models = openrouter::KEY.adapter().decode_model_list(&fixture("openrouter/models-tilde-alias.json"));
     let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
-    assert_eq!(ids, ["moonshotai/kimi-k3"]);
+    assert_eq!(ids, ["~z-ai/glm-latest", "moonshotai/kimi-k3"]);
 }
 
 #[test]

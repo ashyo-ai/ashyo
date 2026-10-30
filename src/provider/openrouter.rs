@@ -22,10 +22,6 @@ const WIRE: Wire = Wire { renamed: &[("reasoning_effort", "reasoning.effort")], 
 
 pub struct Openrouter;
 
-fn unresolvable_alias(id: &str, slug: Option<&str>) -> bool {
-    id.starts_with('~') && slug.is_none_or(|slug| slug.is_empty() || slug == id)
-}
-
 impl Adapter for Openrouter {
     fn key(&self) -> ProviderKey {
         KEY
@@ -132,7 +128,7 @@ impl Adapter for Openrouter {
             let Some(id) = non_empty(item, "id") else {
                 continue;
             };
-            if unresolvable_alias(id, value(item, "canonical_slug").and_then(Value::as_str)) {
+            if id.starts_with('~') && value(item, "alias_target").and_then(|alias| non_empty(alias, "slug")).is_none() {
                 continue;
             }
             let context_length = value(item, "top_provider")
