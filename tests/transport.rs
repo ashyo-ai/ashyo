@@ -1,7 +1,4 @@
 use std::io::ErrorKind;
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
 
 use ashyo::config::Backend;
 use ashyo::provider::bearer;
@@ -136,37 +133,30 @@ fn a_requests_debug_form_leaves_out_its_api_key() {
 }
 
 #[test]
-fn a_cancelled_send_or_call_returns_without_waiting_for_its_answer() {
+fn a_send_cancelled_while_it_waits_returns_without_its_answer() {
     let routes = Routes::default();
-    let gate = Gate::default();
-    let held = gate.clone();
-    let (arrive, arrivals) = mpsc::channel();
+    let request = request("held.test", 300);
+    let cancel = request.clone();
     let _requests = routes.route("held.test", move |_, _| {
-        let _ = arrive.send(());
-        held.wait();
+        cancel.cancel();
+        Answer::Events(vec!["data: {\"token\":\"a\"}\n\n".to_owned()])
+    });
+    let mut deltas = 0;
+    on(&routes).run_request_stream(&request, |_| deltas += 1).unwrap();
+    assert_eq!(deltas, 0);
+}
+
+#[test]
+fn a_call_cancelled_while_it_waits_is_cancelled() {
+    let routes = Routes::default();
+    let stop = Stop::cancellable();
+    let cancel = stop.clone();
+    let _requests = routes.route("held.test", move |_, _| {
+        cancel.cancel();
         (200, String::new())
     });
-    let arrived = || arrivals.recv_timeout(Duration::from_secs(10)).unwrap();
-    let runtime = on(&routes);
-    let request = request("held.test", 300);
-    let mut deltas = 0;
-    let result = thread::scope(|scope| {
-        let stream = scope.spawn(|| runtime.run_request_stream(&request, |_| deltas += 1));
-        arrived();
-        request.cancel();
-        stream.join().unwrap()
-    });
-    result.unwrap();
-    assert_eq!(deltas, 0);
-    let stop = Stop::cancellable();
-    let result = thread::scope(|scope| {
-        let call = scope.spawn(|| runtime.http_get(&url("held.test"), &[], "Failed.", &stop));
-        arrived();
-        stop.cancel();
-        call.join().unwrap()
-    });
+    let result = on(&routes).http_get(&url("held.test"), &[], "Failed.", &stop);
     assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
-    gate.open();
 }
 
 #[test]

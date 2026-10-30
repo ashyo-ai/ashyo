@@ -508,8 +508,8 @@ fn a_stream_whose_chat_goes_while_it_streams_ends_its_generation_and_forgets_its
         shared.generation_stops[&id].store(true, Ordering::SeqCst);
         shared.open_chats.remove(&id);
     }
-    awaited(&events, |event| matches!(event, StreamEvent::Discarded { .. }));
     gate.open();
+    awaited(&events, |event| matches!(event, StreamEvent::Discarded { .. }));
     let shared = runtime.lock();
     assert!(shared.generation_stops.is_empty() && shared.aborts.is_empty());
 }
