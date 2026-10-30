@@ -543,12 +543,9 @@ impl App {
     fn escape(&mut self) {
         if let Some(chat) = self.chat_mut().filter(|chat| chat.anchor.is_some()) {
             chat.anchor = None;
-            return;
-        }
-        if self.live().is_some() {
-            return self.perform(Action::Stop);
-        }
-        if self.focus == Focus::Composer && self.composer.text().is_empty() {
+        } else if self.live().is_some() {
+            self.perform(Action::Stop);
+        } else if self.focus == Focus::Composer && self.composer.text().is_empty() {
             self.open_tree();
         }
     }
