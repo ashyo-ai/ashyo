@@ -518,6 +518,7 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     open_chat(&mut app, &held);
     add_user_turn(&app, &held, "Hello.");
     command(&mut app, "/close");
+    app.runtime.wait_idle();
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.runtime.saving() == [held.clone()]);
     app.tick();
     let buffer = draw(&mut app, 120, 30);
