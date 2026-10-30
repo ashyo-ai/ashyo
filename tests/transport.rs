@@ -43,7 +43,7 @@ fn a_call_rejects_an_invalid_url() {
     assert!(matches!(result, Err(Error::InvalidUrl(_))));
 }
 
-fn assert_one_stall(mark: u64, host: &str) {
+fn assert_one_stall(mark: usize, host: &str) {
     let reports = logs::reports_since(mark, &format!("{host}:80 "));
     assert_eq!(
         reports,

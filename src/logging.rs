@@ -182,7 +182,7 @@ mod tests {
         previous_ran.load(Ordering::SeqCst)
     }
 
-    fn entries_naming(mark: u64, text: &str) -> Vec<String> {
+    fn entries_naming(mark: usize, text: &str) -> Vec<String> {
         logs::messages_since(mark).into_iter().filter(|e| e.contains(text)).collect()
     }
 
