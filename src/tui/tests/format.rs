@@ -553,38 +553,35 @@ fn a_streamed_crlf_reply_renders_its_lines() {
 
 const FENCED: &str = "Before the code.\n\n```rust\nlet a = 1;\nlet b = 2;\nlet c = 3;\n```\n\nAfter the code.";
 
-fn copied(said: &str, from: (&str, bool), to: (&str, bool)) -> String {
+fn copied(said: &str, from: &str, to: &str) -> String {
     let (mut app, _events) = start();
     reply_chat(&mut app, said);
     let buffer = draw(&mut app, 40, 30);
-    drag_copy(&mut app, reach(&buffer, from.0, from.1), reach(&buffer, to.0, to.1))
+    drag_copy(&mut app, reach(&buffer, from, false), reach(&buffer, to, true))
 }
 
 #[test]
 fn copying_a_whole_code_block_keeps_its_fences_and_short_of_it_drops_them() {
     let code = "let a = 1;\nlet b = 2;\nlet c = 3;";
-    assert_eq!(copied(FENCED, ("let a", false), ("let c = 3;", true)), format!("```rust\n{code}\n```"));
-    assert_eq!(copied(FENCED, ("let a", false), ("let b = 2;", true)), code[..21]);
+    assert_eq!(copied(FENCED, "let a", "let c = 3;"), format!("```rust\n{code}\n```"));
+    assert_eq!(copied(FENCED, "let a", "let b = 2;"), code[..21]);
 }
 
 #[test]
 fn copying_through_into_or_out_of_a_code_block_closes_its_fences() {
-    assert_eq!(copied(FENCED, ("Before", false), ("After the code.", true)), FENCED);
+    assert_eq!(copied(FENCED, "Before", "After the code."), FENCED);
     let into = "Before the code.\n\n```rust\nlet a = 1;\nlet b = 2;\n```";
-    assert_eq!(copied(FENCED, ("Before", false), ("let b = 2;", true)), into);
+    assert_eq!(copied(FENCED, "Before", "let b = 2;"), into);
     let out = "```rust\nlet b = 2;\nlet c = 3;\n```\n\nAfter the code.";
-    assert_eq!(copied(FENCED, ("let b", false), ("After the code.", true)), out);
+    assert_eq!(copied(FENCED, "let b", "After the code."), out);
 }
 
 #[test]
 fn a_copied_tilde_block_keeps_its_fence_and_an_unclosed_one_is_closed() {
     let tilde = "~~~python\nx = 1\ny = 2\n~~~";
-    assert_eq!(copied(tilde, ("x = 1", false), ("y = 2", true)), tilde);
+    assert_eq!(copied(tilde, "x = 1", "y = 2"), tilde);
     let unclosed = "Cut off.\n\n````rust extra\nlet a = 1;\nlet b = 2;";
-    assert_eq!(
-        copied(unclosed, ("let a", false), ("let b = 2;", true)),
-        "````rust extra\nlet a = 1;\nlet b = 2;\n````"
-    );
+    assert_eq!(copied(unclosed, "let a", "let b = 2;"), "````rust extra\nlet a = 1;\nlet b = 2;\n````");
 }
 
 #[test]

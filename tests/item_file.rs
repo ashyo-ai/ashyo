@@ -15,14 +15,6 @@ fn import(config: &mut Config, file: &Value) -> Result<(Kind, String), Error> {
     config.import_item(file.to_string().as_bytes()).map(|imported| (imported.kind, imported.name))
 }
 
-fn refusal(file: &Value) -> String {
-    let mut config = Config::default();
-    let error = import(&mut config, file).unwrap_err();
-    assert!(error.is_refusal(), "{error}");
-    assert_eq!(config, Config::default(), "a refused file changes nothing");
-    runtime::Error::from(error).to_string()
-}
-
 fn exported() -> Config {
     let mut config = Config::default();
     let local = json!({"provider": "koboldcpp", "protocol": "text_completions", "account": "Work", "port": 5001});
@@ -135,7 +127,11 @@ fn an_item_file_is_refused_for_anything_its_export_would_not_write() {
         cases.push((file, format!("Unknown key \"{key}\" in this connection preset.")));
     }
     for (file, refused) in cases {
-        assert_eq!(refusal(&file), refused, "{file}");
+        let mut config = Config::default();
+        let error = import(&mut config, &file).unwrap_err();
+        assert!(error.is_refusal(), "{error}");
+        assert_eq!(config, Config::default(), "a refused file changes nothing");
+        assert_eq!(runtime::Error::from(error).to_string(), refused, "{file}");
     }
 }
 

@@ -40,21 +40,15 @@ fn inspecting(path: &str) -> (App, Generate) {
     app.refresh();
     command(&mut app, "/inspect");
     let generate = if path == "send" { Generate::Send("Hi".to_owned()) } else { Generate::Swipe(tail.id) };
-    inspect(&mut app, path);
-    (app, generate)
-}
-
-fn inspect(app: &mut App, path: &str) {
     if path == "send" {
         app.focus = Focus::Composer;
-        if composer(app).is_empty() {
-            type_text(app, "Hi");
-        }
-        press(app, &[KeyCode::Enter]);
+        type_text(&mut app, "Hi");
+        press(&mut app, &[KeyCode::Enter]);
     } else {
-        mark(app, 1);
-        press(app, &[KeyCode::Right]);
+        mark(&mut app, 1);
+        press(&mut app, &[KeyCode::Right]);
     }
+    (app, generate)
 }
 
 #[test]

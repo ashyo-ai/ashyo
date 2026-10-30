@@ -698,11 +698,6 @@ fn start(runtime: &Runtime, generation: Generation) -> Receiver<StreamEvent> {
     events
 }
 
-fn held_stream(tokens: &[&str], gate: &Gate) -> Answer {
-    let chunks = tokens.iter().map(|token| format!("data: {}\n\n", json!({"token": token})));
-    Answer::Held(chunks.collect(), gate.clone())
-}
-
 fn koboldcpp_holding(routes: &Routes, tokens: &'static [&'static str]) -> (http::Requests, Gate) {
     let gate = Gate::default();
     let held = gate.clone();
@@ -710,7 +705,8 @@ fn koboldcpp_holding(routes: &Routes, tokens: &'static [&'static str]) -> (http:
         if path == "/api/extra/abort" {
             held.open();
         }
-        koboldcpp_answer(path, body).unwrap_or_else(|| held_stream(tokens, &held))
+        let chunks = tokens.iter().map(|token| format!("data: {}\n\n", json!({"token": token})));
+        koboldcpp_answer(path, body).unwrap_or_else(|| Answer::Held(chunks.collect(), held.clone()))
     });
     (requests, gate)
 }
