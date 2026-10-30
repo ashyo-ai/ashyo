@@ -113,16 +113,12 @@ impl Disk {
     pub fn data(&self) -> &Path {
         &self.data
     }
-
-    fn chats_folder(&self) -> PathBuf {
-        self.data.join("chats")
-    }
 }
 
 impl Storage for Disk {
     fn lock(&self) -> Result<(), FileError> {
         let mut folders: Vec<PathBuf> = Vec::new();
-        for dir in [self.config.clone(), self.chats_folder()] {
+        for dir in [self.config.clone(), self.place(Name::Chats)] {
             fs::create_dir_all(&dir).map_err(failed(&dir))?;
             let folder = fs::canonicalize(&dir).map_err(failed(&dir))?;
             if !folders.contains(&folder) {
@@ -143,7 +139,8 @@ impl Storage for Disk {
         match name {
             Name::Config => self.config.join("ashyo.json"),
             Name::Credentials => self.data.join("auth.json"),
-            Name::Chat(name) => self.chats_folder().join(name),
+            Name::Chats => self.data.join("chats"),
+            Name::Chat(name) => self.place(Name::Chats).join(name),
         }
     }
 
@@ -161,7 +158,7 @@ impl Storage for Disk {
     }
 
     fn chats(&self) -> Result<Vec<(String, Stamp)>, FileError> {
-        let dir = self.chats_folder();
+        let dir = self.place(Name::Chats);
         let mut names = Vec::new();
         for entry in fs::read_dir(&dir).map_err(failed(&dir))? {
             let path = entry.map_err(failed(&dir))?.path();

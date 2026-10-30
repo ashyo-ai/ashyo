@@ -203,8 +203,9 @@ impl Runtime {
         let auth = Arc::new(auth::Store::new(Arc::clone(&storage)));
         let catalog = catalog::scan(&storage, |_| None)?;
         info!(
-            "Prepared the runtime: config {}, {} chats cataloged",
+            "Prepared the runtime: config {}, chats {} ({} cataloged)",
             storage.place(Name::Config).display(),
+            storage.place(Name::Chats).display(),
             catalog.len()
         );
         Ok(Runtime {

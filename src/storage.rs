@@ -10,6 +10,7 @@ use crate::chat::Fault;
 pub enum Name<'a> {
     Config,
     Credentials,
+    Chats,
     Chat(&'a str),
 }
 

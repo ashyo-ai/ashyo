@@ -37,6 +37,7 @@ fn key(name: Name) -> String {
     match name {
         Name::Config => "ashyo.json".to_owned(),
         Name::Credentials => "auth.json".to_owned(),
+        Name::Chats => "chats".to_owned(),
         Name::Chat(name) => name.to_owned(),
     }
 }
@@ -160,7 +161,7 @@ impl Storage for Memory {
 
     fn chats(&self) -> Result<Vec<(String, Stamp)>, FileError> {
         if let Some(fault) = self.held().chats_fault.clone() {
-            return Err(FileError { path: PathBuf::from("chats"), source: io::Error::other(fault) });
+            return Err(FileError { path: self.place(Name::Chats), source: io::Error::other(fault) });
         }
         Ok(self.names().into_iter().map(|name| (name.clone(), self.stamp(Name::Chat(&name)))).collect())
     }
