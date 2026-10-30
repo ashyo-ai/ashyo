@@ -89,6 +89,19 @@ fn esc_leaves_scrollback_before_it_closes_and_each_opening_leaves_it() {
 }
 
 #[test]
+fn a_click_on_a_log_viewer_tab_switches_to_it() {
+    let mut app = session_log();
+    let buffer = draw(&mut app, 120, 30);
+    let window = app.box_content().0;
+    let tabs = cells(&buffer, window.y, window.x, window.right());
+    click(&mut app, window.x + column_of(&tabs, "Log file"), window.y);
+    settle(&mut app);
+    assert_eq!(tab_bar(&mut app, 120, 30).1, " Log file ");
+    click(&mut app, window.x + column_of(&tabs, "This session"), window.y);
+    assert_shows(&mut app, "╭Records");
+}
+
+#[test]
 fn h_hides_the_targets_until_the_viewer_is_opened_again() {
     let mut app = session_log();
     press(&mut app, &[KeyCode::Char('h')]);
