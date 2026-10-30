@@ -583,7 +583,7 @@ fn the_mouse_is_taken_and_released_even_on_a_panic() {
             })
         },
     ));
-    let panicked = std::thread::spawn(|| panic!("the interface panicked on purpose")).join();
+    let panicked = panic::catch_unwind(|| panic!("the interface panicked on purpose"));
     panic::set_hook(original);
     assert!(panicked.is_err());
     assert!(String::from_utf8(released.lock().unwrap().clone()).unwrap().contains(terminal::MOUSE_OFF));

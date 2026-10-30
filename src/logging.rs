@@ -159,27 +159,31 @@ pub(crate) mod tests {
     use crate::support::logs;
     use crate::support::staging::fixtures;
 
-    fn probe(name: &'static str, message: &'static str, main: bool) -> bool {
+    fn probe(message: &'static str, worker: bool) -> bool {
         let _hook = crate::PANIC_HOOK.lock().unwrap_or_else(PoisonError::into_inner);
         let previous_ran = Arc::new(AtomicBool::new(false));
         let original: Arc<dyn Fn(&PanicHookInfo) + Send + Sync> = Arc::from(panic::take_hook());
-        let this = thread::current().id();
+        let main = thread::current().id();
         panic::set_hook({
             let previous_ran = Arc::clone(&previous_ran);
             let original = Arc::clone(&original);
             Box::new(move |info| {
-                if thread::current().name() == Some(name) {
-                    let main = if main { thread::current().id() } else { this };
+                if info.payload_as_str() == Some(message) {
                     on_panic(info, main, &|_| previous_ran.store(true, Ordering::SeqCst));
                 } else {
                     original(info);
                 }
             })
         });
-        let joined = thread::Builder::new().name(name.to_owned()).spawn(move || panic!("{message}")).unwrap().join();
+        let panicked = if worker {
+            let spawned = thread::Builder::new().name("probe-worker".to_owned()).spawn(move || panic!("{message}"));
+            spawned.unwrap().join().is_err()
+        } else {
+            panic::catch_unwind(|| panic!("{message}")).is_err()
+        };
         drop(panic::take_hook());
         panic::set_hook(Box::new(move |info| original(info)));
-        assert!(joined.is_err());
+        assert!(panicked);
         previous_ran.load(Ordering::SeqCst)
     }
 
@@ -190,7 +194,7 @@ pub(crate) mod tests {
     #[test]
     fn a_worker_panic_is_logged_and_leaves_the_terminal() {
         let mark = logs::mark();
-        assert!(!probe("probe-worker", "a worker panicked on purpose", false));
+        assert!(!probe("a worker panicked on purpose", true));
         let entries = entries_naming(mark, "a worker panicked on purpose");
         assert_eq!(entries.len(), 1, "{entries:?}");
         let prefix = format!("ERROR Thread probe-worker panicked at {}:", file!());
@@ -201,7 +205,7 @@ pub(crate) mod tests {
     #[test]
     fn a_main_thread_panic_runs_the_previous_hook_unlogged() {
         let mark = logs::mark();
-        assert!(probe("probe-main", "the main thread panicked on purpose", true));
+        assert!(probe("the main thread panicked on purpose", false));
         assert!(entries_naming(mark, "the main thread panicked on purpose").is_empty());
     }
 

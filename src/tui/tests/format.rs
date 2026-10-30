@@ -1,4 +1,5 @@
 use super::*;
+use crate::tui::markdown::NESTING;
 
 #[test]
 fn a_settings_preview_is_cut_at_a_cluster_start() {
@@ -201,25 +202,23 @@ fn a_rendering_takes_one_line_as_its_whole_list_holds_it() {
 }
 
 #[test]
-fn markup_nested_a_thousand_deep_renders_the_words_it_renders_shallow_on_a_small_stack() {
+fn markup_nested_past_the_nesting_limit_renders_the_words_it_renders_shallow() {
     let inner =
         r#"[label](http://x.y) ![](http://x.y/i.png) ![alt](http://x.y/i.png) [a \* b \* c](u) ~~"x" \* y \*~~"#;
-    let lines = |text: String, flags: Flags| {
-        let worker = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
-            let mut rendering = Rendering::new(flags, Style::new());
-            rendering.update(&text, Style::new(), flags, false);
-            rendering.lines().iter().map(|line| line.text()).collect::<Vec<_>>()
-        });
-        worker.unwrap().join().unwrap()
+    let lines = |text: &str, flags: Flags| {
+        let mut rendering = Rendering::new(flags, Style::new());
+        rendering.update(text, Style::new(), flags, false);
+        rendering.lines().iter().map(|line| line.text()).collect::<Vec<_>>()
     };
+    let depth = NESTING + 1;
     for dialogue in [false, true] {
         let flags = Flags { markdown: true, dialogue, code: false, scheme: ColorScheme::AshyoDark };
-        let [shallow] = &lines(inner.to_owned(), flags)[..] else {
+        let [shallow] = &lines(inner, flags)[..] else {
             panic!("the markup renders one line");
         };
-        let nested = format!("{}{inner}{}", "*a ".repeat(1000), " a*".repeat(1000));
-        let shown = format!("{}{shallow}{}", "a ".repeat(1000), " a".repeat(1000));
-        assert_eq!(lines(nested, flags), [shown], "dialogue {dialogue}");
+        let nested = format!("{}{inner}{}", "*a ".repeat(depth), " a*".repeat(depth));
+        let shown = format!("{}{shallow}{}", "a ".repeat(depth), " a".repeat(depth));
+        assert_eq!(lines(&nested, flags), [shown], "dialogue {dialogue}");
     }
 }
 

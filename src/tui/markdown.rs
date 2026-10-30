@@ -20,7 +20,7 @@ use super::theme::{self, P, Syntax, fg};
 
 pub const CODE_THEME: &str = "base16-ocean.dark";
 
-const NESTING: usize = 32;
+pub(super) const NESTING: usize = 32;
 
 static CODE: LazyLock<(SyntaxSet, Theme)> = LazyLock::new(|| {
     let mut themes = ThemeSet::load_defaults();
