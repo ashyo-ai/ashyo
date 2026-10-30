@@ -56,8 +56,16 @@ pub fn enhanced() -> bool {
 }
 
 pub fn received(event: Event, enhanced: bool) -> Event {
-    let ctrl_h = Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
-    if !enhanced && event == ctrl_h { Event::Key(KeyCode::Backspace.into()) } else { event }
+    match event {
+        Event::Key(key)
+            if !enhanced
+                && key.code == KeyCode::Char('h')
+                && key.modifiers - KeyModifiers::ALT == KeyModifiers::CONTROL =>
+        {
+            Event::Key(KeyEvent { code: KeyCode::Backspace, modifiers: key.modifiers - KeyModifiers::CONTROL, ..key })
+        }
+        event => event,
+    }
 }
 
 pub fn init() -> io::Result<(Screen, bool)> {

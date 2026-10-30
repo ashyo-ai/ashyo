@@ -34,6 +34,13 @@ fn ctrl_h_deletes_only_as_the_backspace_of_a_terminal_without_the_enhanced_proto
 }
 
 #[test]
+fn alt_backspace_sent_as_ctrl_alt_h_reads_as_alt_backspace_without_the_enhanced_protocol() {
+    let ctrl_alt_h = Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL | KeyModifiers::ALT));
+    let alt_backspace = Event::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::ALT));
+    assert_eq!(terminal::received(ctrl_alt_h, false), alt_backspace, "a plain terminal's alt+backspace");
+}
+
+#[test]
 fn the_editor_steps_over_and_deletes_a_cluster_whole() {
     let heart = "\u{2665}\u{FE0F}";
     let mut editor = Editor::new(format!("a{heart}b"));
