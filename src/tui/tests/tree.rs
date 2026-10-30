@@ -491,8 +491,7 @@ fn a_label_popup_narrows_to_a_window_that_cannot_hold_it() {
     assert_eq!(width(&border), usize::from(content.width));
 }
 
-#[test]
-fn a_label_on_a_row_read_through_a_link_keeps_the_highlight_on_its_row() {
+fn linked_tree() -> App {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
     let first = add_user_turn(&app, &id, "first question").id;
@@ -504,24 +503,33 @@ fn a_label_on_a_row_read_through_a_link_keeps_the_highlight_on_its_row() {
     press(&mut app, &[KeyCode::Home, KeyCode::Right, KeyCode::End, KeyCode::Up]);
     ctrl(&mut app, 'l');
     submit(&mut app, "kept");
-    assert_eq!(
-        tree_box(&mut app).1,
-        [
-            "  ▼ chat",
-            "    ├─ user: first question",
-            "    │  assistant: first answer",
-            "    │  user: second question",
-            "❯   [kept] assistant: first answer",
-            "    user: second question",
-        ],
-        "the shared turn under each branch, the label on the active branch's own copy, highlighted"
-    );
+    app
+}
+
+#[test]
+fn a_label_on_a_row_read_through_a_link_keeps_the_highlight_on_its_row() {
+    let rows = [
+        "  ▼ chat",
+        "    ├─ user: first question",
+        "    │  assistant: first answer",
+        "    │  user: second question",
+        "❯   [kept] assistant: first answer",
+        "    user: second question",
+    ];
+    assert_eq!(tree_box(&mut linked_tree()).1, rows, "the label on the active branch's own copy, highlighted");
+}
+
+#[test]
+fn a_label_on_the_other_branchs_shared_turn_copies_the_active_one_as_it_was_and_the_app_shows_the_copy() {
+    let mut app = linked_tree();
     press(&mut app, &[KeyCode::Up]);
     ctrl(&mut app, 'l');
     submit(&mut app, "theirs");
-    let path: Vec<Uuid> = app.runtime.with_chat(&id, |chat| chat.path().iter().map(|turn| turn.id).collect()).unwrap();
-    let shown: Vec<Uuid> = shown_chat(&app).turns.iter().map(|turn| turn.id).collect();
-    assert_eq!(shown, path, "a label on the other branch's turn renames the active branch's copy of it as it was");
+    let rows =
+        ["❯   │  [theirs] user: second question", "    [kept] assistant: first answer", "    user: second question"];
+    assert_eq!(tree_box(&mut app).1[3..], rows);
+    let leaf = tree(&mut app).built.1;
+    assert_eq!(shown_chat(&app).turns.back().map(|turn| turn.id), leaf, "the shown path ends at the tree's leaf");
 }
 
 #[test]
