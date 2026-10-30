@@ -299,8 +299,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
         panic!("the picker is loading")
     };
     press(&mut app, &[KeyCode::Esc]);
-    let listed =
-        vec![ashyo::provider::Model { id: "late/model".to_owned(), name: "Late".to_owned(), context_length: None }];
+    let listed = vec![model("late/model", "Late", None)];
     events.send(StreamEvent::Answered { request, answer: ashyo::runtime::Answer::Models(listed) }).unwrap();
     app.drain_events();
     assert!(app.dock.is_none() && take_report(&mut app).is_none(), "an answer for a closed dock is dropped");
@@ -719,6 +718,48 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     assert_eq!(row(&draw(&mut app, 80, 24), 23), line, "set outright");
     command(&mut app, "/model two words");
     assert_eq!(refused(&mut app).as_deref(), Some("usage: /model <id>"));
+}
+
+#[test]
+fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
+    let (mut app, _events) = start();
+    let priced = |input, output, model| ashyo::provider::Model {
+        price: Some(ashyo::provider::Price { input, output }),
+        ..model
+    };
+    app.list_models = listing(vec![
+        priced(0.000_003, 0.000_015, model("test/model-1", "Model One", Some(262_144))),
+        model("openrouter/auto", "Auto Router", Some(2_000_000)),
+        priced(0.0, 0.0, model("test/model-3", "Model Three", None)),
+        priced(0.000_000_5, 0.000_001_25, model("test/model-4", "Model Four", Some(8192))),
+    ]);
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    alt(&mut app, 'm');
+    assert_eq!(
+        dock_rows(&mut app),
+        [
+            "❯ Model One      test/model-1                    $3/$15 per M   262144 context",
+            "  Auto Router    openrouter/auto                               2000000 context",
+            "  Model Three •  test/model-3                            free",
+            "  Model Four     test/model-4                $0.5/$1.25 per M     8192 context",
+        ],
+        "dollars per million tokens in and out, free at zero, none for a router, the context at the edge"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    open_settings(&mut app, Category::Connection);
+    open_row(&mut app, "Model");
+    settle(&mut app);
+    assert_eq!(
+        picker_box(&mut app).1[..4],
+        [
+            "  General       │  Model One  test/model-1             $3/$15 per M   262144 context",
+            "  Appearance    │  Auto Router  openrouter/auto                      2000000 context",
+            "  Connection    │❯ Model Three •  test/model-3                 free",
+            "  Samplers      │  Model Four  test/model-4        $0.5/$1.25 per M     8192 context",
+        ],
+        "the Model row lists them alike"
+    );
 }
 
 #[test]

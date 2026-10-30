@@ -4,6 +4,10 @@
       "id": "test/model-1",
       "name": "Model One",
       "context_length": 1000000,
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.000015"
+      },
       "top_provider": {
         "context_length": 262144
       }
@@ -12,6 +16,10 @@
       "id": "openrouter/auto",
       "name": "Auto Router",
       "context_length": 2000000,
+      "pricing": {
+        "prompt": "-1",
+        "completion": "-1"
+      },
       "top_provider": {
         "is_moderated": false
       }
@@ -19,7 +27,11 @@
     {
       "id": "test/model-3",
       "name": "Model Three",
-      "context_length": 8192
+      "context_length": 8192,
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      }
     }
   ]
 }

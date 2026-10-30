@@ -1084,7 +1084,7 @@ fn failed_listing() -> ListModels {
 const SETTINGS: &str = concat!("Settings — ", env!("ASHYO_VERSION"));
 
 fn model(id: &str, name: &str, context_length: Option<i64>) -> ashyo::provider::Model {
-    ashyo::provider::Model { id: id.to_owned(), name: name.to_owned(), context_length }
+    ashyo::provider::Model { id: id.to_owned(), name: name.to_owned(), context_length, price: None }
 }
 
 fn models() -> Vec<ashyo::provider::Model> {

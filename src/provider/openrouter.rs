@@ -1,8 +1,8 @@
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, Model, ModelProvider, ProviderKey, Wire, chat_messages, endpoint, maybe_parse, non_empty, parse_answer,
-    place_samplers, rows, value,
+    Adapter, Model, ModelProvider, Price, ProviderKey, Wire, chat_messages, endpoint, maybe_parse, non_empty,
+    parse_answer, place_samplers, rows, value,
 };
 use crate::chat::{Chat, Result};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderCategory};
@@ -139,10 +139,12 @@ impl Adapter for Openrouter {
                 .and_then(|top| value(top, "context_length"))
                 .or_else(|| value(item, "context_length"))
                 .and_then(Value::as_i64);
+            let price = |key| non_empty(value(item, "pricing")?, key)?.parse().ok().filter(|price: &f64| *price >= 0.0);
             models.push(Model {
                 id: id.to_owned(),
                 name: non_empty(item, "name").unwrap_or(id).to_owned(),
                 context_length,
+                price: price("prompt").zip(price("completion")).map(|(input, output)| Price { input, output }),
             });
         }
         models

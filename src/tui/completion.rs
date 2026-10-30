@@ -1,5 +1,5 @@
 use ashyo::chat::Input;
-use ashyo::provider::Model;
+use ashyo::provider::{Model, Price};
 use jiff::Timestamp;
 
 use super::commands::{COMMANDS, Command, RENAME, description, lookup};
@@ -32,20 +32,42 @@ impl<V> Choice<V> {
     }
 }
 
+fn price(model: &Model) -> String {
+    let dollars = |per_token: f64| {
+        let text = format!("{:.6}", per_token * 1e6);
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    match model.price {
+        None => String::new(),
+        Some(Price { input: 0.0, output: 0.0 }) => "free".to_owned(),
+        Some(Price { input, output }) => format!("${}/${} per M", dollars(input), dollars(output)),
+    }
+}
+
+fn context(model: &Model) -> String {
+    (model.context_length).map(|length| format!("{length} context")).unwrap_or_default()
+}
+
 impl Choice<String> {
     pub fn models<'a>(models: impl IntoIterator<Item = &'a Model>, current: &str) -> Vec<Choice<String>> {
-        (models.into_iter())
+        let models: Vec<&Model> = models.into_iter().collect();
+        let widest = |cell: fn(&Model) -> String| models.iter().map(|model| cell(model).len()).max().unwrap_or(0);
+        let (prices, contexts) = (widest(price), widest(context));
+        (models.iter())
             .map(|model| Choice {
                 value: model.id.clone(),
                 label: format!("{}{}", model.name, if model.id == current { CURRENT_MODEL } else { "" }),
                 description: if model.name == model.id { String::new() } else { model.id.clone() },
-                tail: (model.context_length).map(|length| format!("{length} context")).unwrap_or_default(),
+                tail: match prices {
+                    0 => context(model),
+                    _ => format!("{:>prices$}  {:>contexts$}", price(model), context(model)),
+                },
             })
             .collect()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Source {
     Commands,
     History,

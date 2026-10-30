@@ -239,6 +239,7 @@ impl<'a> Connection<'a> {
             id: String::new(),
             name: LOADED_MODEL.to_owned(),
             context_length: None,
+            price: None,
         });
         Ok(loaded.into_iter().chain(self.adapter().decode_model_list(&body)).collect())
     }

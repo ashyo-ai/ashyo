@@ -151,6 +151,7 @@ impl Adapter for OpenaiCompatible {
                     id: id.to_owned(),
                     name: id.to_owned(),
                     context_length: CONTEXT_KEYS.iter().find_map(window),
+                    price: None,
                 })
             })
             .collect()

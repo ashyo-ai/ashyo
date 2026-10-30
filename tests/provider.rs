@@ -9,7 +9,7 @@ use ashyo::context::{
     Estimate, ItemizedPrompt, Method, ProviderCounts, Snapshot, estimate_token_weight, measure_token_weight,
 };
 use ashyo::prompt::Inputs;
-use ashyo::provider::{ADAPTERS, ProviderKey, koboldcpp, openai_compatible, openrouter};
+use ashyo::provider::{ADAPTERS, Price, ProviderKey, koboldcpp, openai_compatible, openrouter};
 use ashyo::runtime::{Connection, Generate, Runtime};
 use ashyo::settings_patch;
 use ashyo::transport::Error as TransportError;
@@ -296,6 +296,14 @@ fn context_lengths(body: &str) -> Vec<Option<i64>> {
 #[test]
 fn openrouter_prefers_the_top_providers_window() {
     assert_eq!(context_lengths(&fixture("openrouter/models.json")), [Some(262_144), Some(2_000_000), Some(8192)]);
+}
+
+#[test]
+fn openrouter_prices_each_model_per_token_and_a_router_not_at_all() {
+    let models = openrouter::KEY.adapter().decode_model_list(&fixture("openrouter/models.json"));
+    let prices: Vec<Option<Price>> = models.into_iter().map(|model| model.price).collect();
+    let priced = |input, output| Some(Price { input, output });
+    assert_eq!(prices, [priced(0.000_003, 0.000_015), None, priced(0.0, 0.0)]);
 }
 
 #[test]
