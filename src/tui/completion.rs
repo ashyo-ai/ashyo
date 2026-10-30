@@ -33,14 +33,15 @@ impl<V> Choice<V> {
 }
 
 impl Choice<String> {
-    pub fn model(model: &Model, current: &str) -> Choice<String> {
-        let mark = if model.id == current { CURRENT_MODEL } else { "" };
-        Choice {
-            value: model.id.clone(),
-            label: format!("{}{mark}", model.name),
-            description: if model.name == model.id { String::new() } else { model.id.clone() },
-            tail: (model.context_length).map(|length| format!("{length} context")).unwrap_or_default(),
-        }
+    pub fn models<'a>(models: impl IntoIterator<Item = &'a Model>, current: &str) -> Vec<Choice<String>> {
+        (models.into_iter())
+            .map(|model| Choice {
+                value: model.id.clone(),
+                label: format!("{}{}", model.name, if model.id == current { CURRENT_MODEL } else { "" }),
+                description: if model.name == model.id { String::new() } else { model.id.clone() },
+                tail: (model.context_length).map(|length| format!("{length} context")).unwrap_or_default(),
+            })
+            .collect()
     }
 }
 
@@ -101,11 +102,10 @@ impl Dock {
 
     pub fn models(models: Vec<Model>, current: Option<String>, filter: &str) -> Dock {
         let filter = filter.trim().to_lowercase();
-        let rows = (models.iter())
+        let matching = (models.iter())
             .filter(|model| model.id.to_lowercase().contains(&filter) || model.name.to_lowercase().contains(&filter))
-            .take(MODEL_ROWS)
-            .map(|model| Choice::model(model, current.as_deref().unwrap_or_default()))
-            .collect();
+            .take(MODEL_ROWS);
+        let rows = Choice::models(matching, current.as_deref().unwrap_or_default());
         Dock::open(Source::Models(models, current), rows)
     }
 

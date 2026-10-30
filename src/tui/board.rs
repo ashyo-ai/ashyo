@@ -342,7 +342,7 @@ impl List {
     fn models(field: Field, models: &[Model], typed: bool) -> List {
         let current = field.value.as_str().unwrap_or_default().to_owned();
         let choices: Vec<Choice<Value>> =
-            models.iter().map(|model| Choice::model(model, &current).map(Value::String)).collect();
+            Choice::models(models, &current).into_iter().map(|choice| choice.map(Value::String)).collect();
         let cursor = (choices.iter().take(MODEL_ROWS))
             .position(|choice| choice.value == Value::String(current.clone()))
             .unwrap_or(0);
