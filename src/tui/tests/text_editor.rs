@@ -24,26 +24,40 @@ fn selected(app: &mut App) -> Option<String> {
     written(app).selected_text().map(str::to_owned)
 }
 
-fn description(app: &App) -> String {
-    let config = app.runtime.config();
-    config.personas.iter().find(|persona| persona.name == "Ada").unwrap().description.clone()
+fn description(app: &mut App) -> String {
+    value_of(app, "Description", 0).0
 }
 
-#[test]
-fn a_text_area_opens_in_the_whole_box_and_ctrl_s_saves_it() {
+fn persona_description() -> App {
     let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Participants);
     open_row(&mut app, "Description");
+    app
+}
+
+#[test]
+fn a_text_area_opens_in_the_whole_box_over_its_keys() {
+    let mut app = persona_description();
     let (_, rows) = picker_box(&mut app);
-    assert_eq!(rows[0], "A curious human.", "from the content's left edge, no pane beside it:\n{}", rows.join("\n"));
+    assert_eq!(rows[0], "A curious human.", "from the content's left edge:\n{}", rows.join("\n"));
     assert!(rows[1..].iter().all(String::is_empty), "nothing else in the box:\n{}", rows.join("\n"));
     assert_eq!(footer(&mut app), KEYS);
+}
+
+#[test]
+fn tab_types_nothing_in_a_text_area() {
+    let mut app = persona_description();
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(written(&mut app).text(), "A curious human.", "tab types nothing");
+    assert_eq!(written(&mut app).text(), "A curious human.");
+}
+
+#[test]
+fn ctrl_s_saves_a_text_area_and_brings_the_panes_back() {
+    let mut app = persona_description();
     ctrl(&mut app, 's');
     assert!(on_rows(&mut app));
-    assert_eq!(box_title(&mut app), SETTINGS, "the panes back");
+    assert_eq!(box_title(&mut app), SETTINGS);
 }
 
 #[test]
@@ -61,102 +75,185 @@ fn a_refused_save_keeps_the_editor_open_with_the_reason_in_the_footer() {
     assert_eq!(refused(&mut app), Some(reason), "the reason stays while typing");
 }
 
-#[test]
-fn esc_clears_a_selection_then_closes_or_asks_over_changes() {
+fn me() -> App {
     let (mut app, _events) = start();
     open_description(&mut app, "Me.");
+    app
+}
+
+fn changed() -> App {
+    let mut app = me();
+    type_text(&mut app, "x");
+    press(&mut app, &[KeyCode::Esc]);
+    app
+}
+
+#[test]
+fn esc_clears_a_selection_first() {
+    let mut app = me();
     ctrl(&mut app, 'a');
     assert_eq!(footer(&mut app), SELECTED_KEYS);
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!((selected(&mut app), footer(&mut app)), (None, KEYS.to_owned()), "esc clears the selection first");
+    assert_eq!((selected(&mut app), footer(&mut app)), (None, KEYS.to_owned()));
+}
+
+#[test]
+fn esc_closes_a_text_unchanged_or_typed_back_to_its_saved_text() {
+    let mut app = me();
     press(&mut app, &[KeyCode::Esc]);
-    assert!(on_rows(&mut app), "unchanged, esc closes");
+    assert!(on_rows(&mut app));
     press(&mut app, &[KeyCode::Enter]);
     type_text(&mut app, "x");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Esc]);
-    assert!(on_rows(&mut app), "typed back to the saved text is unchanged");
-    press(&mut app, &[KeyCode::Enter]);
-    type_text(&mut app, "x");
-    press(&mut app, &[KeyCode::Esc]);
+    assert!(on_rows(&mut app));
+}
+
+#[test]
+fn esc_over_changes_asks_in_a_popup_on_discard() {
+    let mut app = changed();
     let answers = ANSWERS.map(str::to_owned).to_vec();
     assert_eq!(asked(&app), (Some("Unsaved changes".to_owned()), Some(CLOSING.to_owned()), answers));
     assert_eq!(highlighted(&app).as_deref(), Some("Discard and close"));
     assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(popup(&app).is_none() && written(&mut app).text() == "Me.x", "esc goes back to the text");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
-    assert!(popup(&app).is_none() && written(&mut app).text() == "Me.x", "cancel goes back to the text");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Enter]);
-    assert!(on_rows(&mut app) && description(&app) == "Me.", "discard closes unsaved");
-    press(&mut app, &[KeyCode::Enter]);
-    type_text(&mut app, "y");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Enter]);
-    assert!(on_rows(&mut app) && description(&app) == "Me.y", "save then close");
 }
 
 #[test]
-fn the_text_editor_moves_and_selects_by_line_whole_text_and_screen() {
+fn esc_or_cancel_over_changes_goes_back_to_the_text() {
+    let mut app = changed();
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(popup(&app).is_none() && written(&mut app).text() == "Me.x", "esc");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
+    assert!(popup(&app).is_none() && written(&mut app).text() == "Me.x", "cancel");
+}
+
+#[test]
+fn discard_and_close_leaves_the_text_unsaved() {
+    let mut app = changed();
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(on_rows(&mut app) && description(&mut app) == "Me.");
+}
+
+#[test]
+fn save_then_close_saves_the_text() {
+    let mut app = changed();
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
+    assert!(on_rows(&mut app) && description(&mut app) == "Me.x");
+}
+
+fn forty_lines() -> (App, String) {
     let (mut app, _events) = start();
     let text: String = (0..40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
     open_description(&mut app, &text);
     draw(&mut app, 120, 30);
-    let visible = usize::from(app.box_content().0.height);
-    assert_eq!(cursor(&mut app), text.len(), "the cursor starts at the end");
-    let shift = KeyModifiers::SHIFT;
-    let control = KeyModifiers::CONTROL;
-    chord(&mut app, KeyCode::Home, shift);
-    assert_eq!(selected(&mut app).as_deref(), Some("line 39"), "shift+home selects to the line's start");
-    chord(&mut app, KeyCode::Home, control);
-    assert_eq!((cursor(&mut app), selected(&mut app)), (0, None), "ctrl+home goes to the text's start");
-    chord(&mut app, KeyCode::End, shift);
-    assert_eq!(selected(&mut app).as_deref(), Some("line 0"), "shift+end selects to the line's end");
-    chord(&mut app, KeyCode::End, control | shift);
-    assert_eq!(selected(&mut app), Some(text.clone()), "ctrl+shift+end selects to the text's end");
-    press(&mut app, &[KeyCode::Home]);
-    assert_eq!((cursor(&mut app), selected(&mut app)), (text.len() - "line 39".len(), None));
-    chord(&mut app, KeyCode::Home, control | shift);
-    assert_eq!(selected(&mut app).map(|text| text.len()), Some(text.len() - "line 39".len()));
-    draw(&mut app, 120, 30);
-    press(&mut app, &[KeyCode::PageDown]);
-    draw(&mut app, 120, 30);
-    assert_eq!((line(&mut app), written(&mut app).offset), (visible, visible), "a screen down, text and cursor");
-    chord(&mut app, KeyCode::PageDown, shift);
-    let rows = selected(&mut app).unwrap().matches('\n').count();
-    assert_eq!((line(&mut app), rows), (2 * visible, visible), "shift extends a screen of rows");
-    press(&mut app, &[KeyCode::PageUp]);
-    assert_eq!((line(&mut app), selected(&mut app)), (visible, None));
-    press(&mut app, &[KeyCode::PageUp, KeyCode::PageUp]);
-    assert_eq!(cursor(&mut app), 0, "the first row's page up goes to the start");
-    chord(&mut app, KeyCode::End, control);
-    press(&mut app, &[KeyCode::Home, KeyCode::PageDown]);
-    assert_eq!(cursor(&mut app), text.len(), "the last row's page down goes to the end");
+    (app, text)
 }
 
 #[test]
-fn the_text_editor_undoes_pastes_copies_and_cuts() {
+fn the_text_editors_cursor_starts_at_the_end_and_shift_home_selects_to_the_lines_start() {
+    let (mut app, text) = forty_lines();
+    assert_eq!(cursor(&mut app), text.len());
+    chord(&mut app, KeyCode::Home, KeyModifiers::SHIFT);
+    assert_eq!(selected(&mut app).as_deref(), Some("line 39"));
+}
+
+#[test]
+fn ctrl_home_goes_to_the_texts_start_and_shift_end_selects_to_the_lines_end() {
+    let (mut app, _) = forty_lines();
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    assert_eq!((cursor(&mut app), selected(&mut app)), (0, None));
+    chord(&mut app, KeyCode::End, KeyModifiers::SHIFT);
+    assert_eq!(selected(&mut app).as_deref(), Some("line 0"));
+}
+
+#[test]
+fn ctrl_shift_end_and_home_select_to_the_texts_ends() {
+    let (mut app, text) = forty_lines();
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    chord(&mut app, KeyCode::End, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    assert_eq!(selected(&mut app), Some(text.clone()));
+    press(&mut app, &[KeyCode::Home]);
+    assert_eq!((cursor(&mut app), selected(&mut app)), (text.len() - "line 39".len(), None));
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    assert_eq!(selected(&mut app).map(|text| text.len()), Some(text.len() - "line 39".len()));
+}
+
+#[test]
+fn page_down_moves_a_screen_shift_extends_it_and_page_up_comes_back() {
+    let (mut app, _) = forty_lines();
+    let visible = usize::from(app.box_content().0.height);
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    draw(&mut app, 120, 30);
+    press(&mut app, &[KeyCode::PageDown]);
+    draw(&mut app, 120, 30);
+    assert_eq!((line(&mut app), written(&mut app).offset), (visible, visible));
+    chord(&mut app, KeyCode::PageDown, KeyModifiers::SHIFT);
+    let rows = selected(&mut app).unwrap().matches('\n').count();
+    assert_eq!((line(&mut app), rows), (2 * visible, visible));
+    press(&mut app, &[KeyCode::PageUp]);
+    assert_eq!((line(&mut app), selected(&mut app)), (visible, None));
+}
+
+#[test]
+fn page_up_on_the_first_row_goes_to_the_start_and_page_down_on_the_last_to_the_end() {
+    let (mut app, text) = forty_lines();
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    press(&mut app, &[KeyCode::End, KeyCode::PageUp]);
+    assert_eq!(cursor(&mut app), 0);
+    chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+    press(&mut app, &[KeyCode::Home, KeyCode::PageDown]);
+    assert_eq!(cursor(&mut app), text.len());
+}
+
+fn me_hi() -> App {
     let (mut app, _events) = start();
     open_description(&mut app, "Me. Hi");
     type_text(&mut app, "!");
+    app
+}
+
+#[test]
+fn ctrl_z_undoes_and_ctrl_r_redoes_in_the_text_editor() {
+    let mut app = me_hi();
     ctrl(&mut app, 'z');
-    assert_eq!(written(&mut app).text(), "Me. Hi", "ctrl+z undoes");
+    assert_eq!(written(&mut app).text(), "Me. Hi");
     ctrl(&mut app, 'r');
-    assert_eq!(written(&mut app).text(), "Me. Hi!", "ctrl+r redoes");
+    assert_eq!(written(&mut app).text(), "Me. Hi!");
+}
+
+#[test]
+fn a_paste_in_the_text_editor_is_one_step_its_line_breaks_newlines() {
+    let mut app = me_hi();
     app.read_clipboard = Box::new(|| Ok("\r\none\rtwo".to_owned()));
     ctrl(&mut app, 'v');
-    assert_eq!(written(&mut app).text(), "Me. Hi!\none\ntwo", "ctrl+v pastes, its line breaks newlines");
+    assert_eq!(written(&mut app).text(), "Me. Hi!\none\ntwo");
     ctrl(&mut app, 'z');
-    assert_eq!(written(&mut app).text(), "Me. Hi!", "a paste is one step");
+    assert_eq!(written(&mut app).text(), "Me. Hi!");
+}
+
+#[test]
+fn ctrl_c_copies_the_text_editors_selection_and_drops_it() {
+    let mut app = me_hi();
     chord(&mut app, KeyCode::Left, KeyModifiers::SHIFT | KeyModifiers::CONTROL);
     ctrl(&mut app, 'c');
-    assert_eq!((app.output.pop(), selected(&mut app)), (Some(clipboard::copy("Hi!")), None), "copied");
+    assert_eq!((app.output.pop(), selected(&mut app)), (Some(clipboard::copy("Hi!")), None));
+}
+
+#[test]
+fn ctrl_x_cuts_the_text_editors_selection_in_one_step() {
+    let mut app = me_hi();
+    press(&mut app, &[KeyCode::Left, KeyCode::Left, KeyCode::Left]);
     chord(&mut app, KeyCode::Home, KeyModifiers::SHIFT);
     ctrl(&mut app, 'x');
-    assert_eq!(app.output.pop(), Some(clipboard::copy("Me. ")), "cut");
-    assert_eq!(written(&mut app).text(), "Hi!");
+    assert_eq!((app.output.pop(), written(&mut app).text()), (Some(clipboard::copy("Me. ")), "Hi!"));
     ctrl(&mut app, 'z');
-    assert_eq!(written(&mut app).text(), "Me. Hi!", "a cut is one step");
+    assert_eq!(written(&mut app).text(), "Me. Hi!");
+}
+
+#[test]
+fn ctrl_x_with_nothing_selected_cuts_nothing() {
+    let mut app = me_hi();
     ctrl(&mut app, 'x');
-    assert!(app.output.is_empty() && written(&mut app).text() == "Me. Hi!", "nothing to cut, nothing cut");
+    assert!(app.output.is_empty() && written(&mut app).text() == "Me. Hi!");
 }
 
 #[test]

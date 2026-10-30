@@ -9,9 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{LABEL_LIMIT, Message, Patch, Spot, Timing, TreeViewKind, Turn};
-use ashyo::config::{
-    ChatSortBy, ColorScheme, Config, ContextRow, GenerationType, Kind, PromptPostProcessing, Protocol,
-};
+use ashyo::config::{ChatSortBy, ColorScheme, Config, GenerationType, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin, Overview,
     OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, Snapshot,
@@ -1283,6 +1281,13 @@ fn base_of(buffer: &Buffer) -> Color {
 
 fn entry_text(app: &mut App) -> Option<String> {
     board(app).current().and_then(|row| row.entry.as_ref()).map(|entry| entry.text.clone())
+}
+
+fn sub_rows(app: &mut App, label: &str) -> Vec<(String, String)> {
+    (board(app).rows.iter().filter(|row| row.label == label))
+        .filter_map(|row| row.entry.as_ref())
+        .map(|entry| (entry.checkbox.clone(), entry.text.clone()))
+        .collect()
 }
 
 fn drawn_rows(app: &mut App) -> Vec<String> {
