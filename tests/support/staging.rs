@@ -205,14 +205,6 @@ pub fn awaited(events: &Receiver<StreamEvent>, done: impl Fn(&StreamEvent) -> bo
     }
 }
 
-pub fn wait_for(mut done: impl FnMut() -> bool, why: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !done() {
-        assert!(Instant::now() < deadline, "{why}");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
 pub fn sql(storage: &dyn Storage, chat: &str, statement: &str, params: impl rusqlite::Params) {
     storage.connect(Name::Chat(chat)).unwrap().execute(statement, params).unwrap();
 }

@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn a_panicking_worker_resumes_its_panic_in_the_waiter() {
         let runtime = runtime();
-        let mut worker = Worker::start("ashyo-test-worker", |_: Sender<()>| {
+        let mut worker = Worker::start("ashyo-request", |_: Sender<()>| {
             panic!("worker exploded");
         });
         let waited = panic::catch_unwind(AssertUnwindSafe(|| {

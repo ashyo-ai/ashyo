@@ -17,7 +17,7 @@ mod writer;
 
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -136,8 +136,6 @@ struct State {
     worker_finished: Condvar,
     settled: Condvar,
     writer: Mutex<()>,
-    reads: AtomicU64,
-    waits: AtomicU64,
 }
 
 impl State {
@@ -146,8 +144,7 @@ impl State {
     }
 
     fn wait_while(&self, busy: impl Fn(&Shared) -> bool) -> MutexGuard<'_, Shared> {
-        let waiting = |shared: &mut Shared| busy(shared).then(|| self.waits.fetch_add(1, Ordering::SeqCst)).is_some();
-        self.settled.wait_while(self.lock(), waiting).unwrap_or_else(PoisonError::into_inner)
+        self.settled.wait_while(self.lock(), |shared| busy(shared)).unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -240,8 +237,6 @@ impl Runtime {
                 worker_finished: Condvar::new(),
                 settled: Condvar::new(),
                 writer: Mutex::new(()),
-                reads: AtomicU64::new(0),
-                waits: AtomicU64::new(0),
             }),
             auth,
             network,
@@ -465,7 +460,6 @@ impl Runtime {
             let shared = self.lock();
             (shared.config.clone(), shared.revision)
         };
-        self.state.reads.fetch_add(1, Ordering::SeqCst);
         let (mut chat, reader) = match Chat::open(&store, &config, rows) {
             Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
             result => result?,

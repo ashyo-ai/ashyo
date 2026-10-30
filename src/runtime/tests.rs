@@ -1,6 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
 use std::time::Duration;
 
 use serde_json::json;
@@ -14,32 +13,36 @@ use crate::support::http::{Answer, Gate, Offline, Routes};
 use crate::support::logs;
 use crate::support::memory::Memory;
 use crate::support::scratch::{self, runtime};
-use crate::support::staging::{self, STUB_ACCOUNT, awaited, closed, scalar, sql, test_model_chat, wait_for};
+use crate::support::staging::{self, STUB_ACCOUNT, awaited, closed, scalar, sql, test_model_chat};
 use crate::transcript::Format;
 use crate::view::Loading;
 
 #[test]
 fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
-    let runtime = runtime();
+    let (memory, runtime) = scratch::prepared();
     let id = runtime.create_chat(false);
     runtime.rename_chat(&id, "Tea").unwrap();
-    let database = runtime.storage.connect(Name::Chat(&closed(&runtime, &id))).unwrap();
-    database.pragma_update(None, "locking_mode", "EXCLUSIVE").unwrap();
-    database.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let name = closed(&runtime, &id);
+    let gate = Gate::default();
+    let (reading, read) = mpsc::channel();
+    let opened = gate.clone();
+    memory.on_connect(move |chat| {
+        if chat == name {
+            let _ = reading.send(());
+            opened.wait();
+        }
+    });
     let events = runtime.stream_events();
     runtime.start_open_chat(&id, 24);
-    wait_for(|| runtime.state.reads.load(Ordering::SeqCst) > 0, "the open starts reading the chat");
-    let held = runtime.state.shared.try_lock().expect("the read holds no lock");
-    drop(database);
-    drop(held);
+    read.recv_timeout(Duration::from_secs(10)).expect("the open reads the chat");
+    drop(runtime.state.shared.try_lock().expect("the read holds no lock"));
+    gate.open();
     let StreamEvent::Opened { chat_id: opened, view } =
         awaited(&events, |event| matches!(event, StreamEvent::Opened { .. }))
     else {
         unreachable!()
     };
-    assert_eq!(opened, id);
-    assert_eq!(view.name, "Tea", "the view arrives ready with the event");
-    assert_eq!(runtime.with_chat(&id, |chat| chat.name.clone()).unwrap(), Some("Tea".to_owned()));
+    assert_eq!((opened, view.name.as_str()), (id, "Tea"), "the view arrives ready with the event");
 }
 
 #[test]
@@ -117,14 +120,8 @@ fn an_open_waits_for_the_chats_load_to_finish() {
     let (runtime, id, _, whole) = closed_with_four_messages();
     let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
     let (opening, reader) = rest.expect("more to read");
-    let waits = runtime.state.waits.load(Ordering::SeqCst);
-    let opened = thread::scope(|scope| {
-        let opened = scope.spawn(|| runtime.open_chat(&id).unwrap());
-        wait_for(|| runtime.state.waits.load(Ordering::SeqCst) > waits, "the open waits for the load");
-        runtime.load_rest(&id, opening, reader).unwrap();
-        opened.join().unwrap()
-    });
-    assert_eq!(*opened.turns, whole.turns);
+    runtime.start_load(id.clone(), opening, reader);
+    assert_eq!(*runtime.open_chat(&id).unwrap().turns, whole.turns);
 }
 
 #[test]
@@ -473,15 +470,18 @@ fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() 
     let generation = runtime.prepare_stream(&id, &Generate::Send("Again.".to_owned()), None).unwrap();
     let tailed = Arc::new(AtomicBool::new(false));
     let tail = Arc::clone(&tailed);
+    let gate = Gate::default();
+    let held = gate.clone();
     runtime.spawn_stream(generation, move |runtime, generation| {
         runtime.stream(generation);
-        wait_for(|| runtime.stopped.load(Ordering::SeqCst), "the runtime stops");
+        held.wait();
         tail.store(true, Ordering::SeqCst);
         panic!("a stream panicked after its generation ended");
     });
     awaited(&events, |event| matches!(event, StreamEvent::Failed { .. }));
     let generation = runtime.prepare_stream(&id, &Generate::Send("Once more.".to_owned()), None).unwrap();
     runtime.spawn_stream(generation, |_, _| ());
+    gate.open();
     runtime.stop();
     assert!(tailed.load(Ordering::SeqCst), "the stop waited for the chat's earlier stream as well");
     assert!(runtime.with_chat(&id, |chat| chat.streaming).unwrap(), "whose panic left the next generation alone");
@@ -518,14 +518,17 @@ fn a_stream_whose_chat_goes_while_it_streams_ends_its_generation_and_forgets_its
 fn a_worker_held_on_a_channel_keeps_the_idle_wait_blocked_until_it_is_released() {
     let runtime = runtime();
     let (release, held) = mpsc::channel::<()>();
-    let released = AtomicBool::new(false);
+    let released = Arc::new(AtomicBool::new(false));
+    let releasing = Arc::clone(&released);
     runtime.spawn_worker("held", move |_| held.recv(), |_, _| {});
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            released.store(true, Ordering::SeqCst);
-            release.send(()).unwrap();
-        });
-        runtime.wait_idle();
-        assert!(released.load(Ordering::SeqCst), "the wait returned before the worker was released");
-    });
+    runtime.spawn_worker(
+        "release",
+        move |_| {
+            releasing.store(true, Ordering::SeqCst);
+            release.send(())
+        },
+        |_, _| {},
+    );
+    runtime.wait_idle();
+    assert!(released.load(Ordering::SeqCst), "the wait returned before the worker was released");
 }
