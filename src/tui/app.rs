@@ -224,6 +224,14 @@ pub enum Capture {
     Arriving(String),
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub enum Until<'a> {
+    Answered(u64),
+    Opened(&'a str),
+    Idle,
+}
+
 #[derive(Debug)]
 pub enum Awaiting {
     Box,
@@ -275,6 +283,7 @@ pub struct App {
     pub output: Vec<String>,
     pub terminal_focused: bool,
     pub notify: Notifier,
+    pub search_workers: usize,
     pub size: (u16, u16),
     pub layout: super::frame::Layout,
     pub logging: Option<Logging>,
@@ -389,6 +398,7 @@ impl App {
             output: Vec::new(),
             terminal_focused: true,
             notify: Arc::new(alert::notify_send),
+            search_workers: thread::available_parallelism().map_or(1, usize::from),
             size: (80, 24),
             layout: super::frame::Layout::default(),
             logging: None,
@@ -1105,8 +1115,8 @@ impl App {
         self.laying.push((chat_id.to_owned(), laying));
     }
 
-    fn lay_down(&mut self) {
-        while let Some(at) = self.laying.iter().position(|(_, laying)| laying.is_finished()) {
+    fn lay_down(&mut self, wait: bool) {
+        while let Some(at) = self.laying.iter().position(|(_, laying)| wait || laying.is_finished()) {
             let (id, laying) = self.laying.remove(at);
             self.shown.iter_mut().for_each(|session| session.kept = None);
             let laid = laying.join().unwrap_or(Err(runtime::Error::Panicked("layout")));
@@ -1473,8 +1483,43 @@ impl App {
         if handled {
             self.recheck_confirmation();
         }
-        self.lay_down();
+        self.lay_down(false);
         self.merge_estimates();
+    }
+
+    #[cfg(test)]
+    pub fn wait(&mut self, until: Until<'_>) {
+        self.drain_events();
+        loop {
+            let waiting = match until {
+                Until::Answered(request) => self.pending.contains_key(&request),
+                Until::Opened(id) => self.opening.iter().any(|(opening, _)| opening == id),
+                Until::Idle => break,
+            };
+            if !waiting {
+                return;
+            }
+            let event = self.events.recv_timeout(Duration::from_secs(10)).expect("what the test waits for arrives");
+            self.deferred.push_back(event);
+            self.drain_events();
+            self.lay_down(true);
+        }
+        loop {
+            self.runtime.wait_idle();
+            self.deferred.extend(self.events.try_iter());
+            let estimating = self.estimating.take();
+            if self.deferred.is_empty() && self.laying.is_empty() && estimating.is_none() {
+                return;
+            }
+            if let Some((jobs, estimates)) = estimating {
+                drop(jobs);
+                for batch in estimates {
+                    self.merge(batch);
+                }
+            }
+            self.lay_down(true);
+            self.drain_events();
+        }
     }
 
     pub fn start_searches(&mut self) {
@@ -1791,6 +1836,8 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        #[cfg(test)]
+        self.runtime.wait_idle();
         if let Err(message) = self.shutdown() {
             let _ = writeln!(io::stderr(), "ashyo: {message}");
             error!("{message}");

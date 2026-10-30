@@ -548,13 +548,9 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Context size", 0).0, "None");
     open_row(&mut app, "Connection");
-    wait_for(
-        || {
-            app.refresh();
-            value_of(&mut app, "Context size", 0).0 == "13312"
-        },
-        "the test never learned it",
-    );
+    app.runtime.wait_idle();
+    app.refresh();
+    assert_eq!(value_of(&mut app, "Context size", 0).0, "13312", "the test learned it");
     assert!(settings(&mut app).testing.is_some(), "a re-read before the answer keeps the test");
     settle(&mut app);
     assert_eq!(value_of(&mut app, "Connection", 0), ("Connected".to_owned(), false));

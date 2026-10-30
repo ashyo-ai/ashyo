@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -1900,7 +1899,7 @@ impl Chat {
         Stamp { chat, revised: self.revised, flags, live: self.streamed(), edit: self.edited() }
     }
 
-    pub fn found(&self, query: &str, ui: &Ui) -> Matches {
+    pub fn found(&self, query: &str, ui: &Ui, workers: usize) -> Matches {
         let needle = folded(query);
         let mut found = Matches::default();
         if needle.is_empty() {
@@ -1931,9 +1930,8 @@ impl Chat {
                 }
             }
         }
-        let cores = thread::available_parallelism().map_or(1, NonZeroUsize::get);
         let searched =
-            spread(&fresh, cores, |(_, _, text, checked)| search_fresh(text, flags, (&needle, &bare), *checked));
+            spread(&fresh, workers, |(_, _, text, checked)| search_fresh(text, flags, (&needle, &bare), *checked));
         let mut answers = Vec::with_capacity(fresh.len());
         for ((message, version, ..), (kept, lines)) in fresh.iter().zip(searched) {
             bodies.entry(*message).or_default().searched = Some(Box::new(Searched { version: *version, folded: kept }));

@@ -2142,8 +2142,8 @@ fn a_search_finds_every_match_a_full_rendering_holds_under_each_setting() {
                         .map(|(at, nth)| (*turn, *message, at, nth))
                 })
                 .collect();
-            let first = listed(&chat::Chat::open(&app.runtime, id.clone()).unwrap().found(needle, &app.ui));
-            let again = listed(&shown_chat(&app).found(needle, &app.ui));
+            let first = listed(&chat::Chat::open(&app.runtime, id.clone()).unwrap().found(needle, &app.ui, 1));
+            let again = listed(&shown_chat(&app).found(needle, &app.ui, 1));
             assert_eq!((&first, &again), (&full, &full), "{needle:?}, markdown {markdown}, dialogue {dialogue}");
         }
     }

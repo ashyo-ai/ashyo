@@ -32,7 +32,9 @@ use ratatui::style::{Color, Modifier, Style};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::app::{Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Live, Report, Transcript};
+use super::app::{
+    Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Live, Report, Transcript, Until,
+};
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Act, Board, Content, DELETE_ENTRY, List, Mode as BoardMode, NAME_REQUIRED,
     NOTHING_TO_ADD,
@@ -63,7 +65,7 @@ use super::tree::Tree;
 use crate::support::http::{self, Gate, Routes};
 use crate::support::logs as logfile;
 use crate::support::scratch;
-use crate::support::staging::{self, STUB_ACCOUNT, sql, stage_stub_account, wait_for};
+use crate::support::staging::{self, STUB_ACCOUNT, sql, stage_stub_account};
 use crate::support::transcript::{model_message, tail_turn_id};
 
 fn config() -> Value {
@@ -144,6 +146,7 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     app.started = (queued().jiff(), now.get());
     app.read_clipboard = Box::new(|| Err("no tool".to_owned()));
     app.notify = Arc::new(|_| Ok(()));
+    app.search_workers = 1;
     CLOCKS.with(|clocks| clocks.borrow_mut().push(now));
     (app, sender)
 }
@@ -151,7 +154,7 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
 struct Forwarder {
     runtime: std::sync::Weak<Runtime>,
     to: mpsc::Sender<StreamEvent>,
-    thread: std::thread::JoinHandle<()>,
+    thread: std::thread::JoinHandle<usize>,
 }
 
 thread_local! {
@@ -160,28 +163,26 @@ thread_local! {
 
 fn forward(runtime: &Arc<Runtime>, to: mpsc::Sender<StreamEvent>) -> Forwarder {
     let (from_runtime, sending) = (runtime.stream_events(), to.clone());
-    let forwarding = move || {
-        for event in from_runtime {
-            if sending.send(event).is_err() {
-                return;
-            }
-        }
-    };
+    let forwarding =
+        move || from_runtime.into_iter().map(|event| sending.send(event).is_ok()).take_while(|&sent| sent).count();
     let thread = std::thread::Builder::new().name("forwarder".to_owned()).spawn(forwarding).unwrap();
     Forwarder { runtime: Arc::downgrade(runtime), to, thread }
 }
 
 fn quiet(app: &mut App) {
-    app.runtime.wait_idle();
-    let forwarded = FORWARDERS.with(|forwarders| {
-        let mut forwarders = forwarders.borrow_mut();
-        let at = (forwarders.iter().position(|forwarder| forwarder.runtime.as_ptr() == Arc::as_ptr(&app.runtime)))
-            .expect("the app's runtime forwards its events");
-        let next = forward(&app.runtime, forwarders[at].to.clone());
-        std::mem::replace(&mut forwarders[at], next)
-    });
-    forwarded.thread.join().unwrap();
-    app.drain_events();
+    loop {
+        app.wait(Until::Idle);
+        let forwarded = FORWARDERS.with(|forwarders| {
+            let mut forwarders = forwarders.borrow_mut();
+            let at = (forwarders.iter().position(|forwarder| forwarder.runtime.as_ptr() == Arc::as_ptr(&app.runtime)))
+                .expect("the app's runtime forwards its events");
+            let next = forward(&app.runtime, forwarders[at].to.clone());
+            std::mem::replace(&mut forwarders[at], next)
+        });
+        if forwarded.thread.join().unwrap() == 0 {
+            return;
+        }
+    }
 }
 
 fn start() -> (App, mpsc::Sender<StreamEvent>) {
@@ -271,6 +272,7 @@ fn box_at(app: &mut App, width: u16, height: u16) -> (String, Vec<String>) {
 }
 
 fn saved_chat(app: &App, name: &str) -> String {
+    app.runtime.wait_idle();
     let id = app.runtime.create_chat(false);
     app.runtime.rename_chat(&id, name).unwrap();
     app.runtime.close_chat(&id).unwrap();
@@ -417,17 +419,15 @@ fn assert_hides(app: &mut App, text: &str) {
 }
 
 fn wait_until(app: &mut App, done: impl Fn(&App) -> bool) {
-    wait_for(
-        || {
-            app.drain_events();
-            done(app)
-        },
-        "no answer arrived",
-    );
+    quiet(app);
+    assert!(done(app), "the app went quiet without it");
 }
 
 fn settle(app: &mut App) {
-    wait_until(app, |app| app.pending.is_empty());
+    app.drain_events();
+    while let Some(&request) = app.pending.keys().next() {
+        app.wait(Until::Answered(request));
+    }
 }
 
 fn take_report(app: &mut App) -> Option<Report> {

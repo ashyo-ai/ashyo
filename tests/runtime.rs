@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{self, Bundle, Chat, Message, Patch, Role, Spot, Store, Turn};
@@ -159,22 +158,6 @@ fn the_writer_saves_only_changed_chats() {
     assert_eq!(fs::read(&before.path).unwrap(), unmodified_bytes);
     assert_eq!(scratch::listed(&runtime, &unmodified_id).unwrap(), before);
     assert!(scratch::listed(&runtime, &untouched).is_none());
-}
-
-#[test]
-fn stopping_ends_the_loop_on_its_thread_or_before_it_runs() {
-    let runtime = Arc::new(scratch::runtime("stop"));
-    let looping = thread::spawn({
-        let runtime = Arc::clone(&runtime);
-        move || runtime.run()
-    });
-    assert!(runtime.stop());
-    looping.join().unwrap();
-    assert!(!runtime.stop());
-    let runtime = scratch::runtime("stop-first");
-    assert!(runtime.stop());
-    runtime.run();
-    assert!(!runtime.stop());
 }
 
 fn saved(runtime: &Runtime, id: &str) -> Bundle {

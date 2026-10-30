@@ -163,9 +163,11 @@ impl Runtime {
             if stop.stopped() {
                 return Ok(None);
             }
-            match worker.results.recv_timeout(WAIT_INTERVAL) {
+            let left = deadline.saturating_duration_since(self.source.instant());
+            match worker.results.recv_timeout(left.min(WAIT_INTERVAL)) {
                 Ok(_) if stop.stopped() => return Ok(None),
                 Ok(result) => return Ok(Some(result)),
+                Err(RecvTimeoutError::Timeout) if left.is_zero() => return Err(stall(label, read_timeout)),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     if let Some(Err(payload)) = worker.thread.take().map(JoinHandle::join) {
@@ -173,9 +175,6 @@ impl Runtime {
                     }
                     unreachable!("a worker sends before it exits");
                 }
-            }
-            if self.source.instant() >= deadline {
-                return Err(stall(label, read_timeout));
             }
         }
     }

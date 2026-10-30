@@ -193,7 +193,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
         assert_eq!(composer(&app), text, "{text}: the typed text stays");
     }
     app.runtime.flush();
-    opened(&mut app);
+    app.wait(Until::Opened(&id));
     let size = |app: &App| app.chat().and_then(|chat| chat.status.usage).and_then(|usage| usage.size);
     assert!(shown_chat(&app).id == id && size(&app).is_none());
     assert_eq!(composer(&app), "/tree", "opened, what was typed is still there");

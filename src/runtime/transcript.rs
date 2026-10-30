@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::thread;
 
 use log::info;
 
@@ -7,7 +6,7 @@ use crate::chat::{self, Chat, Store, collapse_extra_whitespace};
 use crate::files::write_atomic_unique;
 use crate::transcript::{self, Format};
 
-use super::{Error, Result, Runtime, SAVING_POLL, catalog};
+use super::{Error, Result, Runtime, catalog};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Imported {
@@ -31,9 +30,7 @@ impl Runtime {
                 Ok(chat.clone())
             };
         }
-        while self.lock().busy(id) {
-            thread::sleep(SAVING_POLL);
-        }
+        drop(self.state.wait_while(|shared| shared.busy(id)));
         match Store::new(self.listed_path(id)?).open() {
             Err(chat::Error::NotAChat { .. }) => Err(Error::ChatNotFound),
             bundle => Ok(Chat::from_bundle(bundle?)),

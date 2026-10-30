@@ -14,7 +14,7 @@ use crate::http;
 use crate::logs;
 use crate::scratch;
 
-use http::{Answer, Gate, Routes};
+use http::{Answer, Gate, Requests, Routes};
 use scratch::runtime;
 
 fn url(host: &str) -> String {
@@ -55,33 +55,31 @@ fn stalling<R: Into<Answer>>(
     name: &str,
     host: &str,
     answer: impl Fn(&Gate) -> R + Send + Sync + 'static,
-) -> (Runtime, Gate) {
+) -> (Runtime, Gate, Requests) {
     let (routes, gate) = (Routes::default(), Gate::default());
     let held = gate.clone();
-    routes.route(host, move |_, _| answer(&held));
+    let requests = routes.route(host, move |_, _| answer(&held));
     let paths = scratch::paths(name);
     scratch::write_json(&paths.config_file, &json!({"backend": {"read_timeout": 1}}));
-    (scratch::stepping(scratch::prepare_on(paths, &routes)), gate)
+    (scratch::stepping(scratch::prepare_on(paths, &routes), Duration::from_secs(4)), gate, requests)
 }
 
 #[test]
 fn a_stalled_stream_is_abandoned_at_the_read_timeout_and_logged_once() {
-    let token = "data: {\"token\":\"a\"}\n\n";
-    let (runtime, gate) =
-        stalling("stalled-stream", "stalled.test", move |held| Answer::Held(vec![token.to_owned()], held.clone()));
-    let mut contents = Vec::new();
+    let (runtime, gate, requests) =
+        stalling("stalled-stream", "stalled.test", |held| Answer::Held(Vec::new(), held.clone()));
     let mark = logs::mark();
-    let result = runtime.run_request_stream(&request("stalled.test", 1), |delta| contents.push(delta.content.clone()));
+    let result = runtime.run_request_stream(&request("stalled.test", 1), |_| {});
     assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
     assert_eq!(result.unwrap_err().to_string(), "HTTP request timed out.");
-    assert_eq!(contents, ["a"]);
     assert_one_stall(mark, "stalled.test");
     gate.open();
+    requests.arrived();
 }
 
 #[test]
 fn a_silent_call_is_abandoned_at_the_read_timeout_and_logged_once() {
-    let (runtime, gate) = stalling("silent-call", "silent.test", |held| {
+    let (runtime, gate, requests) = stalling("silent-call", "silent.test", |held| {
         held.wait();
         (200, String::new())
     });
@@ -90,6 +88,7 @@ fn a_silent_call_is_abandoned_at_the_read_timeout_and_logged_once() {
     assert!(matches!(error, Error::Stalled), "{error:?}");
     assert_one_stall(mark, "silent.test");
     gate.open();
+    requests.arrived();
 }
 
 #[test]

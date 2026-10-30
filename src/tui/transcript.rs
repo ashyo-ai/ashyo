@@ -449,6 +449,7 @@ impl App {
     }
 
     fn find(&mut self, query: &str) {
+        let workers = self.search_workers;
         let Some((session, look, visible)) = self.session() else {
             return;
         };
@@ -457,7 +458,7 @@ impl App {
         }
         let Session { chat, transcript: view, .. } = session;
         view.found = Some(chat.stamp(look.ui));
-        view.matches = chat.found(query, look.ui);
+        view.matches = chat.found(query, look.ui, workers);
     }
 
     fn step_from(&self, delta: isize) -> usize {

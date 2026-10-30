@@ -54,7 +54,6 @@ use uuid::Uuid;
 use view::{changed, view_turn};
 
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
-const SAVING_POLL: Duration = Duration::from_millis(5);
 const BATCH: (usize, usize) = (256, 8192);
 
 fn typed(chat: &Chat, config: &Config, content: &str) -> chat::Result<String> {
@@ -166,6 +165,7 @@ struct State {
     shared: Mutex<Shared>,
     workers: Mutex<usize>,
     worker_finished: Condvar,
+    settled: Condvar,
     writer: Mutex<()>,
     reads: AtomicU64,
     waits: AtomicU64,
@@ -174,6 +174,11 @@ struct State {
 impl State {
     fn lock(&self) -> MutexGuard<'_, Shared> {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wait_while(&self, busy: impl Fn(&Shared) -> bool) -> MutexGuard<'_, Shared> {
+        let waiting = |shared: &mut Shared| busy(shared).then(|| self.waits.fetch_add(1, Ordering::SeqCst)).is_some();
+        self.settled.wait_while(self.lock(), waiting).unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -292,6 +297,7 @@ impl Runtime {
                 }),
                 workers: Mutex::new(0),
                 worker_finished: Condvar::new(),
+                settled: Condvar::new(),
                 writer: Mutex::new(()),
                 reads: AtomicU64::new(0),
                 waits: AtomicU64::new(0),
@@ -323,7 +329,7 @@ impl Runtime {
         }
     }
 
-    pub fn stop(&self) -> bool {
+    pub fn stop(&self) {
         let was_running = !self.stopped.swap(true, Ordering::SeqCst);
         let streams = std::mem::take(&mut self.lock().generation_threads);
         for stream in streams.into_values() {
@@ -332,7 +338,6 @@ impl Runtime {
         if was_running {
             info!("Stopped the runtime");
         }
-        was_running
     }
 
     pub fn config(&self) -> Config {
@@ -419,15 +424,10 @@ impl Runtime {
         {
             return Err(self.fail_load(id, opening, error).unwrap_or(Error::ChatNotLoaded));
         }
-        while self
-            .lock()
-            .open_chat(id)
-            .is_some_and(|chat| chat.unloaded.as_ref().is_some_and(|unloaded| !unloaded.failed))
-        {
-            self.state.waits.fetch_add(1, Ordering::SeqCst);
-            thread::sleep(SAVING_POLL);
-        }
-        self.lock().open_chat(id).cloned().ok_or(Error::ChatNotLoaded)
+        let loaded = self.state.wait_while(|shared| {
+            shared.chat(id).and_then(|chat| chat.unloaded.as_ref()).is_some_and(|unloaded| !unloaded.failed)
+        });
+        loaded.chat(id).cloned().ok_or(Error::ChatNotLoaded)
     }
 
     fn start_load(&self, id: String, opening: u64, reader: chat::Reader) {
@@ -467,6 +467,7 @@ impl Runtime {
         };
         let rest = chat.land_load(finished);
         shared.publish(StreamEvent::Loaded { chat_id: id.to_owned() });
+        self.state.settled.notify_all();
         drop((shared, writer, rest));
         info!("Loaded chat {id}: {count} turns");
         Ok(())
@@ -486,6 +487,7 @@ impl Runtime {
         if let Some(unloaded) = &mut chat.unloaded {
             unloaded.failed = true;
         }
+        self.state.settled.notify_all();
         error!("Could not load the other branches of chat {id}: {}", Chain(&error));
         let name = catalog::display_name(&chat.meta());
         let reason = error.to_string();
@@ -517,16 +519,7 @@ impl Runtime {
         if self.normalize_if_open(id) {
             return reopened(self);
         }
-        loop {
-            let mut shared = self.lock();
-            if !shared.busy(id) {
-                shared.loading.push(id.to_owned());
-                break;
-            }
-            drop(shared);
-            self.state.waits.fetch_add(1, Ordering::SeqCst);
-            thread::sleep(SAVING_POLL);
-        }
+        self.state.wait_while(|shared| shared.busy(id)).loading.push(id.to_owned());
         let _loading = Loading { runtime: self, id: id.to_owned() };
         let store = Store::new(self.listed_path(id)?);
         let (mut config, mut revision) = {
@@ -604,6 +597,7 @@ impl Runtime {
     }
 
     fn put_away(&self, shared: &mut Shared, mut chat: Chat) -> bool {
+        self.state.settled.notify_all();
         chat.close_load();
         let id = chat.id.clone();
         let pending = chat.unwritten() || shared.writing.contains(&id);
@@ -643,6 +637,7 @@ impl Runtime {
         let shared = &mut *guard;
         deletable(shared)?;
         shared.open_chats.remove(id);
+        self.state.settled.notify_all();
         shared.catalog.remove(id);
         shared.cleanups.retain(|cleanup| cleanup != id);
         shared.unswept.remove(id);
@@ -800,6 +795,7 @@ impl Runtime {
         let stamp = catalog::stamp(store.path());
         let mut shared = self.lock();
         shared.writing.retain(|writing| writing != chat_id);
+        self.state.settled.notify_all();
         let entry = catalog::entry_at(renamed?, store.path().to_owned(), stamp);
         shared.catalog.insert(chat_id.to_owned(), entry);
         drop(shared);

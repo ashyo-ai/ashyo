@@ -115,9 +115,9 @@ pub fn runtime(name: &str) -> Runtime {
     prepared(name).1
 }
 
-pub fn stepping(runtime: Runtime) -> Runtime {
+pub fn stepping(runtime: Runtime, step: Duration) -> Runtime {
     let start = Timestamp::from_microsecond(1_800_000_000_000_000).unwrap();
-    runtime.stepping(start, Duration::from_secs(1))
+    runtime.stepping(start, step)
 }
 
 pub fn write_json(file: &Path, value: &Value) {

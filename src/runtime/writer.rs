@@ -74,6 +74,7 @@ impl Runtime {
                         chat.restore_commit(commit);
                     }
                 }
+                self.state.settled.notify_all();
                 shared.cleanups.extend(cleanups);
                 return failures;
             }
@@ -81,6 +82,7 @@ impl Runtime {
         }
         let swept = self.sweep_written(&cleanups);
         self.lock().cleanups.extend(cleanups[swept..].iter().cloned());
+        self.state.settled.notify_all();
         failures
     }
 
@@ -133,6 +135,7 @@ impl Runtime {
         let _writer = self.state.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let open: Vec<String> = self.lock().open_chats.keys().cloned().collect();
         self.sweep_written(&open);
+        self.state.settled.notify_all();
     }
 
     fn sweep_written(&self, ids: &[String]) -> usize {
