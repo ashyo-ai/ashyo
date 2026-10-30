@@ -621,17 +621,15 @@ fn a_stream_whose_chat_goes_while_it_streams_ends_its_generation_and_forgets_its
 fn a_worker_held_on_a_channel_keeps_the_idle_wait_blocked_until_it_is_released() {
     let runtime = runtime();
     let (release, held) = mpsc::channel::<()>();
-    let released = Arc::new(AtomicBool::new(false));
-    let releasing = Arc::clone(&released);
-    runtime.spawn_worker("held", move |_| held.recv(), |_, _| {});
-    runtime.spawn_worker(
-        "release",
-        move |_| {
-            releasing.store(true, Ordering::SeqCst);
-            release.send(())
-        },
-        |_, _| {},
-    );
+    let ended = Arc::new(AtomicBool::new(false));
+    let ending = Arc::clone(&ended);
+    let hold = move |_: &Runtime| {
+        let received = held.recv();
+        ending.store(true, Ordering::SeqCst);
+        received
+    };
+    runtime.spawn_worker("held", hold, |_, _| {});
+    runtime.spawn_worker("release", move |_| release.send(()), |_, _| {});
     runtime.wait_idle();
-    assert!(released.load(Ordering::SeqCst), "the wait returned before the worker was released");
+    assert!(ended.load(Ordering::SeqCst), "the wait returned before the held worker ended");
 }
