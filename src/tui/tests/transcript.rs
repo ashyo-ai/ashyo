@@ -1122,6 +1122,15 @@ fn a_message_popup_opens_at_the_header_inside_the_transcript() {
 }
 
 #[test]
+fn a_transcript_key_held_with_super_does_nothing() {
+    let (mut app, _events) = start();
+    chat_of(&mut app, &[User("first"), Model("Answer.", "")]);
+    mark(&mut app, 0);
+    chord(&mut app, KeyCode::Char('e'), KeyModifiers::SUPER);
+    assert!(shown_chat(&app).edit.is_none(), "super+e opens no edit");
+}
+
+#[test]
 fn a_message_is_edited_in_the_card() {
     let (mut app, _events) = start();
     chat_of(&mut app, &[User("first"), Model("Answer.", "")]);

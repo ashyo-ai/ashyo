@@ -55,7 +55,7 @@ pub fn inserted(key: &KeyEvent) -> Option<char> {
     match key.code {
         KeyCode::Enter if key.modifiers == KeyModifiers::SHIFT => Some('\n'),
         KeyCode::Char('j') if key.modifiers == KeyModifiers::CONTROL => Some('\n'),
-        KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => Some(c),
+        KeyCode::Char(c) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => Some(c),
         _ => None,
     }
 }

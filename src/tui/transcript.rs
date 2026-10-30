@@ -61,7 +61,7 @@ pub fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
 }
 
 fn plain(key: &KeyEvent) -> bool {
-    !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    (key.modifiers - KeyModifiers::SHIFT).is_empty()
 }
 
 fn anchored(old: &Blocks, new: &Blocks, anchor: Option<&(Key, usize)>, hint: usize) -> (usize, usize) {

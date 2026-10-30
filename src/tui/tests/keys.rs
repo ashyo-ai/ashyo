@@ -43,6 +43,14 @@ fn ctrl_j_with_another_modifier_held_breaks_no_line() {
 }
 
 #[test]
+fn a_letter_held_with_super_hyper_or_meta_types_nothing() {
+    let mut editor = Editor::default();
+    for held in [KeyModifiers::SUPER, KeyModifiers::HYPER, KeyModifiers::META] {
+        assert_eq!((editor.handle_key(KeyEvent::new(KeyCode::Char('j'), held)), editor.text()), (None, ""), "{held:?}");
+    }
+}
+
+#[test]
 fn ctrl_h_deletes_only_as_the_backspace_of_a_terminal_without_the_enhanced_protocol() {
     let ctrl_h = KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL);
     let mut editor = Editor::new("ab");
