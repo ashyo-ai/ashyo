@@ -102,7 +102,7 @@ fn a_click_on_a_log_viewer_tab_switches_to_it() {
 }
 
 #[test]
-fn h_hides_the_targets_until_the_viewer_is_opened_again() {
+fn h_hides_the_targets_and_they_stay_hidden_when_the_viewer_opens_again() {
     let mut app = session_log();
     press(&mut app, &[KeyCode::Char('h')]);
     assert_hides(&mut app, "╭Targets");
