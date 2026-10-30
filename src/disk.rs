@@ -28,28 +28,24 @@ fn failed(path: &Path) -> impl FnOnce(io::Error) -> FileError {
     move |source| FileError { path, source }
 }
 
-fn create_temp(path: &Path, mode: u32) -> io::Result<(File, PathBuf)> {
-    static WRITES: AtomicU64 = AtomicU64::new(0);
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let name = &name[..name.floor_char_boundary(TEMP_NAME_BYTES)];
-    loop {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
-        let count = WRITES.fetch_add(1, Ordering::Relaxed);
-        let temp = path.with_file_name(format!(".{name}-{}-{count}-{nanos}.tmp", process::id()));
-        match OpenOptions::new().write(true).create_new(true).mode(mode).open(&temp) {
-            Ok(file) => return Ok((file, temp)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-}
-
 fn folder(path: &Path) -> &Path {
     path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."))
 }
 
 pub fn write_atomic(path: &Path, text: &str, private: bool) -> io::Result<()> {
-    let (mut file, temp) = create_temp(path, if private { 0o600 } else { 0o666 })?;
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = &name[..name.floor_char_boundary(TEMP_NAME_BYTES)];
+    let (mut file, temp) = loop {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
+        let count = WRITES.fetch_add(1, Ordering::Relaxed);
+        let temp = path.with_file_name(format!(".{name}-{}-{count}-{nanos}.tmp", process::id()));
+        match OpenOptions::new().write(true).create_new(true).mode(if private { 0o600 } else { 0o666 }).open(&temp) {
+            Ok(file) => break (file, temp),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    };
     let result = (|| {
         if private {
             file.set_permissions(Permissions::from_mode(0o600))?;
