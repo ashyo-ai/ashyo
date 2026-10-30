@@ -72,15 +72,11 @@ fn the_composer_edits_undoes_and_redoes_as_gos() {
     chord(&mut app, KeyCode::Left, KeyModifiers::SHIFT);
     chord(&mut app, KeyCode::Left, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
     assert_eq!(app.composer.editor.selected_text(), Some("world"));
-    for (code, modifiers) in [
-        (KeyCode::Enter, KeyModifiers::SHIFT),
-        (KeyCode::Enter, KeyModifiers::ALT),
-        (KeyCode::Char('j'), KeyModifiers::CONTROL),
-    ] {
+    for (code, modifiers) in [(KeyCode::Enter, KeyModifiers::SHIFT), (KeyCode::Char('j'), KeyModifiers::CONTROL)] {
         press(&mut app, &[KeyCode::End]);
         chord(&mut app, code, modifiers);
     }
-    assert_eq!(composer(&app), " world\n\n\n", "three ways to break a line");
+    assert_eq!(composer(&app), " world\n\n", "two ways to break a line");
 
     let (mut app, _events) = start();
     app.focus = Focus::Composer;

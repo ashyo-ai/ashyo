@@ -9,7 +9,7 @@ fn editor_edits_by_key() {
     editor.handle_key(key(KeyCode::Backspace));
     assert_eq!(editor.text(), "hll");
     editor.handle_key(key(KeyCode::End));
-    editor.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+    editor.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
     editor.handle_key(key(KeyCode::Char('!')));
     assert_eq!(editor.text(), "hll\n!");
     assert_eq!(editor.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)), None);
@@ -21,6 +21,16 @@ fn editor_edits_by_key() {
     assert_eq!(editor.text(), "");
     let masked = Editor::new("key").masked();
     assert_eq!(masked.row(0..masked.text().len(), true).to_string(), "••• ");
+}
+
+#[test]
+fn enter_with_alt_or_with_shift_and_another_modifier_breaks_no_line() {
+    let (shift, control, alt) = (KeyModifiers::SHIFT, KeyModifiers::CONTROL, KeyModifiers::ALT);
+    let mut editor = Editor::default();
+    for modifiers in [alt, alt | shift, control | shift] {
+        editor.handle_key(KeyEvent::new(KeyCode::Enter, modifiers));
+        assert_eq!(editor.text(), "", "{modifiers:?}");
+    }
 }
 
 #[test]
