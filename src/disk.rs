@@ -105,21 +105,6 @@ fn remove_database(path: &Path) -> io::Result<()> {
     remove_sidecars(path)
 }
 
-fn credentials(path: &Path) -> io::Result<Option<String>> {
-    let metadata = match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        metadata => metadata?,
-    };
-    if !metadata.file_type().is_file() {
-        return Err(io::Error::other("the credentials file must be a regular file, not a symlink"));
-    }
-    let mode = metadata.mode() & 0o777;
-    if mode & 0o077 != 0 {
-        return Err(io::Error::other(format!("permissions {mode:04o} expose credentials; require 0600")));
-    }
-    fs::read_to_string(path).map(Some)
-}
-
 impl Disk {
     pub fn from_env() -> Result<Disk, &'static str> {
         let absolute = |name| env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
@@ -197,14 +182,22 @@ impl Storage for Disk {
 
     fn read(&self, name: Name) -> Result<Option<String>, FileError> {
         let path = self.place(name);
-        let read = match name {
-            Name::Credentials => credentials(&path),
-            _ => match fs::read_to_string(&path) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-                read => read.map(Some),
-            },
-        };
-        read.map_err(failed(&path))
+        let refused = |message: String| Err(FileError { path: path.clone(), source: io::Error::other(message) });
+        if name == Name::Credentials
+            && let Ok(metadata) = fs::symlink_metadata(&path)
+        {
+            let mode = metadata.mode() & 0o777;
+            if !metadata.file_type().is_file() {
+                return refused("the credentials file must be a regular file, not a symlink".to_owned());
+            }
+            if mode & 0o077 != 0 {
+                return refused(format!("permissions {mode:04o} expose credentials; require 0600"));
+            }
+        }
+        match fs::read_to_string(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            read => read.map(Some).map_err(failed(&path)),
+        }
     }
 
     fn write(&self, name: Name, text: &str) -> Result<(), FileError> {
