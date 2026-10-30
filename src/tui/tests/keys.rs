@@ -1074,6 +1074,7 @@ fn drafts() -> Drafts {
     let on_disk = app.runtime.create_chat(false);
     app.runtime.with_chat(&on_disk, |chat| chat.set_draft("Kept on disk.")).unwrap();
     app.runtime.close_chat(&on_disk).unwrap();
+    app.runtime.wait_idle();
     app.runtime.flush();
     let first = app.runtime.create_chat(false);
     app.focus = Focus::Composer;
@@ -1083,6 +1084,7 @@ fn drafts() -> Drafts {
 }
 
 fn next_starts_draft(app: &App, id: &str) -> String {
+    app.runtime.wait_idle();
     app.runtime.flush();
     let (mut next, _events) = launch_on(Arc::new(scratch::prepare_on(&memory(), &routes())));
     open_chat(&mut next, id);
