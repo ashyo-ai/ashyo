@@ -52,12 +52,10 @@ pub fn line_breaks(text: &str) -> String {
 }
 
 pub fn inserted(key: &KeyEvent) -> Option<char> {
-    let control = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
     match key.code {
         KeyCode::Enter if key.modifiers == KeyModifiers::SHIFT => Some('\n'),
-        KeyCode::Char('j') if control && !alt => Some('\n'),
-        KeyCode::Char(c) if !control && !alt => Some(c),
+        KeyCode::Char('j') if key.modifiers == KeyModifiers::CONTROL => Some('\n'),
+        KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => Some(c),
         _ => None,
     }
 }
