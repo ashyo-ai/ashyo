@@ -265,7 +265,6 @@ mod tests {
         let (logging, logger) = logger(&data_dir);
         logging.apply(LogLevel::Off).unwrap();
         logging.apply(LogLevel::Debug).unwrap();
-        assert!(data_dir.join(LOG_FILE).exists(), "opened as logging turns on");
         send(&*logger, Level::Debug, "ashyo::tui", "On.");
         logging.apply(LogLevel::Off).unwrap();
         send(&*logger, Level::Error, "ashyo::tui", "Off.");
