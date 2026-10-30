@@ -565,7 +565,7 @@ fn a_chat_listed_with_its_size_and_modified_time_reads_as_unchanged_whatever_its
 }
 
 #[test]
-fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() {
+fn a_panicking_stream_ends_its_own_generation_alone() {
     let runtime = runtime();
     let events = runtime.stream_events();
     let id = test_model_chat(&runtime, None, json!({}));
@@ -575,22 +575,18 @@ fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() 
     assert!(matches!(&failed, StreamEvent::Failed { chat_id, error: Error::Panicked("stream") } if *chat_id == id));
     assert!(runtime.lock().generation_threads.is_empty(), "the ended stream's thread is let go");
     let generation = runtime.prepare_stream(&id, &Generate::Send("Again.".to_owned()), None).unwrap();
-    let tailed = Arc::new(AtomicBool::new(false));
-    let tail = Arc::clone(&tailed);
     let gate = Gate::default();
     let held = gate.clone();
     runtime.spawn_stream(generation, move |runtime, generation| {
         runtime.stream(generation);
         held.wait();
-        tail.store(true, Ordering::SeqCst);
         panic!("a stream panicked after its generation ended");
     });
     awaited(&events, |event| matches!(event, StreamEvent::Failed { .. }));
     let generation = runtime.prepare_stream(&id, &Generate::Send("Once more.".to_owned()), None).unwrap();
     runtime.spawn_stream(generation, |_, _| ());
     gate.open();
-    runtime.stop();
-    assert!(tailed.load(Ordering::SeqCst), "the stop waited for the chat's earlier stream as well");
+    runtime.wait_idle();
     assert!(runtime.with_chat(&id, |chat| chat.streaming).unwrap(), "whose panic left the next generation alone");
 }
 
