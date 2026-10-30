@@ -223,6 +223,18 @@ impl transport::Network for Routes {
     }
 }
 
+pub struct Offline;
+
+impl transport::Network for Offline {
+    fn call(&self, _: &transport::Request, _: &Stop) -> transport::Result<Response> {
+        Err(Error::EndpointRefused { message: None })
+    }
+
+    fn stream(&self, _: &transport::Request, _: &Stop) -> transport::Result<Box<dyn Read + Send>> {
+        Err(Error::EndpointRefused { message: None })
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Gate(Arc<(Mutex<bool>, Condvar)>);
 

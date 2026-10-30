@@ -18,6 +18,8 @@ struct Database {
     anchor: Mutex<Connection>,
 }
 
+type Hook = Arc<dyn Fn(&str) + Send + Sync>;
+
 #[derive(Default)]
 struct Held {
     files: HashMap<String, String>,
@@ -25,6 +27,7 @@ struct Held {
     changes: HashMap<String, u64>,
     reads: HashMap<String, u64>,
     faults: HashMap<String, String>,
+    connecting: Option<Hook>,
 }
 
 #[derive(Clone, Default)]
@@ -92,6 +95,10 @@ impl Memory {
             None => held.faults.remove(&key),
         };
         held.change(&key);
+    }
+
+    pub fn on_connect(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
+        self.held().connecting = Some(Arc::new(hook));
     }
 
     pub fn store(&self, chat: &str) -> Store {
@@ -180,7 +187,11 @@ impl Storage for Memory {
             return Err(sqlite(ffi::SQLITE_IOERR, Some(fault)));
         }
         let database = held.databases.get(&key(name)).cloned().ok_or_else(|| sqlite(ffi::SQLITE_CANTOPEN, None))?;
+        let hook = held.connecting.clone();
         drop(held);
+        if let (Some(hook), Name::Chat(chat)) = (hook, name) {
+            hook(chat);
+        }
         let connection = open(&database.uri)?;
         connection.busy_timeout(Duration::from_secs(5))?;
         Ok(connection)

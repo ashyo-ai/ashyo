@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -10,7 +10,7 @@ use crate::chat::{self, Bundle, Chat};
 use crate::config::Kind;
 use crate::settings_patch;
 use crate::storage::{Name, Stamp};
-use crate::support::http::{Answer, Gate, Routes};
+use crate::support::http::{Answer, Gate, Offline, Routes};
 use crate::support::logs;
 use crate::support::memory::Memory;
 use crate::support::scratch::{self, runtime};
@@ -374,6 +374,32 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     runtime.with_chat(&streaming, |chat| chat.streaming = false).unwrap();
     runtime.sweep_open_chats();
     assert_eq!(scalar(records), 0, "swept after the next write, once the reply ends");
+}
+
+#[test]
+fn a_closed_chat_a_flush_wrote_stays_busy_until_its_sweep() {
+    let memory = Memory::default();
+    let runtime = Arc::new(Runtime::prepare(memory.storage(), Arc::new(Offline)).unwrap());
+    let mut ids = [runtime.create_chat(false), runtime.create_chat(false)];
+    ids.sort();
+    for id in &ids {
+        runtime.with_chat(id, Chat::mark_modified).unwrap();
+    }
+    assert!(runtime.flush().is_empty());
+    for id in &ids {
+        runtime.with_chat(id, Chat::mark_modified).unwrap();
+        runtime.close_chat(id).unwrap();
+    }
+    let (first, second) = (ids[0].clone(), runtime.catalog_entry(&ids[1]).unwrap().name);
+    let (seen, runtime_seen) = (Arc::new(Mutex::new(None)), Arc::downgrade(&runtime));
+    let seeing = Arc::clone(&seen);
+    memory.on_connect(move |chat| {
+        if let Some(runtime) = runtime_seen.upgrade().filter(|_| chat == second) {
+            seeing.lock().unwrap().get_or_insert(runtime.lock().busy(&first));
+        }
+    });
+    runtime.flush();
+    assert_eq!(*seen.lock().unwrap(), Some(true), "busy once written, while the next chat is written");
 }
 
 #[test]

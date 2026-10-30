@@ -70,13 +70,16 @@ impl Runtime {
                     }
                 }
                 self.state.settled.notify_all();
+                shared.sweeping.retain(|id| !cleanups.contains(id));
                 shared.cleanups.extend(cleanups);
                 return failures;
             }
             failures.extend(self.write_commit(&store, commit, &mut cleanups));
         }
         let swept = self.sweep_written(&cleanups);
-        self.lock().cleanups.extend(cleanups[swept..].iter().cloned());
+        let mut shared = self.lock();
+        shared.sweeping.retain(|id| !cleanups.contains(id));
+        shared.cleanups.extend(cleanups[swept..].iter().cloned());
         self.state.settled.notify_all();
         failures
     }
@@ -102,6 +105,7 @@ impl Runtime {
                 shared.catalog.insert(id.clone(), catalog::entry_at(&*self.storage, commit.meta, store.name(), stamp));
                 if shared.closed.get(&id).is_some_and(|chat| !chat.unwritten()) {
                     shared.closed.remove(&id);
+                    shared.sweeping.push(id.clone());
                     cleanups.push(id);
                     shared.publish(StreamEvent::Saved);
                 }

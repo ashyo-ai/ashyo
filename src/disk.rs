@@ -243,7 +243,6 @@ impl Storage for Disk {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
-    use std::io::Read;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::symlink;
     use std::sync::Arc;
@@ -251,23 +250,11 @@ mod tests {
     use ashyo::chat::Role;
     use ashyo::config::LogLevel;
     use ashyo::runtime::{Error, Runtime};
-    use ashyo::transport::{self, Network, Request, Response, Stop};
 
     use super::*;
     use crate::logging::{LOG_FILE, Logging};
+    use crate::support::http::Offline;
     use crate::support::scratch;
-
-    struct Offline;
-
-    impl Network for Offline {
-        fn call(&self, _: &Request, _: &Stop) -> transport::Result<Response> {
-            Err(transport::Error::EndpointRefused { message: None })
-        }
-
-        fn stream(&self, _: &Request, _: &Stop) -> transport::Result<Box<dyn Read + Send>> {
-            Err(transport::Error::EndpointRefused { message: None })
-        }
-    }
 
     fn disk(root: &Path) -> Disk {
         Disk::at(root.join("config"), root.join("data"))
