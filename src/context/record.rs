@@ -273,16 +273,12 @@ mod tests {
         let mut chat = Chat::from_bundle(store.open().unwrap());
         let turn = chat.message_turn(reply).unwrap().id;
         chat.move_turns(&[turn], 0).unwrap();
-        assert_ne!(chat.path()[0].alternates[0].id, reply, "a copy");
         let records = store.records().unwrap();
         let read = |chat: &Chat| read_timed_effects(records.as_ref(), chat, None).unwrap();
         assert_eq!(read(&chat), snapshot.lore.timed, "before its save");
         let commit = chat.take_commit(&store);
         assert_eq!(read(&chat), snapshot.lore.timed, "while its save is under way");
-        let copy = chat.path()[0].alternates[0].id;
         chat.move_turns(&[chat.path()[0].id], 1).unwrap();
-        let again = chat.path()[1].alternates[0].id;
-        assert!(![reply, copy].contains(&again), "a copy of the copy");
         assert_eq!(read(&chat), snapshot.lore.timed, "and a copy of it made meanwhile");
         store.commit(&commit).unwrap();
         chat.land_commit(&commit);

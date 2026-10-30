@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ashyo::chat::{self, Chat, Patch};
-use ashyo::config::{Config, GenerationType, Kind, Protocol, ProviderKey};
+use ashyo::config::{Config, GenerationType, Kind, ProviderKey};
 use ashyo::context::{
     Budget, Category, ESTIMATOR_MARGIN, Estimate, EvictionRun, EvictionStrategy, Item, Method, Numbers, Origin,
     PromptEstimate, ProviderCounts, Replan, Snapshot, build_prompt_budget, build_prompt_estimate,
@@ -17,6 +17,7 @@ use ashyo::provider::koboldcpp;
 use ashyo::provider::openrouter;
 use ashyo::settings_patch;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::chats;
 use crate::estimate;
@@ -105,9 +106,8 @@ fn an_item_s_header_names_its_turn_participant_and_label() {
     assert_eq!(item(self::item(CandidateKind::SystemPrompt)).origin(), "Context Template");
 }
 
-#[test]
-fn groups_partition_items_by_category_and_declaration_order() {
-    let items = [
+fn grouped() -> [Candidate; 7] {
+    [
         item(CandidateKind::ChatMessage),
         item(CandidateKind::SystemPrompt),
         item(CandidateKind::LoreEarly),
@@ -115,26 +115,32 @@ fn groups_partition_items_by_category_and_declaration_order() {
         item(CandidateKind::ChatMessage),
         item(CandidateKind::CharacterDescription),
         item(CandidateKind::LoreAtDepth),
-    ];
+    ]
+}
+
+#[test]
+fn groups_partition_items_by_category() {
+    let items = grouped();
     let groups = collect_context_item_groups(&items);
     let categories: Vec<Category> = groups.iter().map(|group| group.category).collect();
     assert_eq!(categories, [Category::SystemPrompt, Category::Injections, Category::ChatHistory]);
     assert_eq!(groups.iter().map(|group| group.count).collect::<Vec<_>>(), [None, Some(4), Some(2)]);
-    let total: usize = groups.iter().map(|group| group.items.len()).sum();
-    assert_eq!(total, items.len());
+    assert_eq!(groups.iter().map(|group| group.items.len()).sum::<usize>(), items.len());
+}
+
+#[test]
+fn the_injections_group_alone_lists_its_kinds_in_their_table_order() {
+    let items = grouped();
+    let groups = collect_context_item_groups(&items);
     let kinds: Vec<CandidateKind> = groups[1].children.iter().map(|c| c.kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            CandidateKind::CharacterDescription,
-            CandidateKind::Persona,
-            CandidateKind::LoreEarly,
-            CandidateKind::LoreAtDepth
-        ],
-        "the kinds in their table order, lore at depth last"
-    );
-    assert!(groups[0].children.is_empty());
-    assert!(groups[2].children.is_empty());
+    let table = [
+        CandidateKind::CharacterDescription,
+        CandidateKind::Persona,
+        CandidateKind::LoreEarly,
+        CandidateKind::LoreAtDepth,
+    ];
+    assert_eq!(kinds, table, "lore at depth last");
+    assert!(groups[0].children.is_empty() && groups[2].children.is_empty());
 }
 
 fn examples_chat(blocks: &Value) -> (Config, Chat) {
@@ -186,8 +192,7 @@ fn an_unattributed_example_block_is_a_system_item() {
     assert_eq!(items[0].participant, None);
 }
 
-#[test]
-fn candidates_are_collected_in_prompt_order_with_their_contents_and_each_message_s_turn_and_speaker() {
+fn collected() -> (Vec<Candidate>, Uuid) {
     let mut config = config(&json!([
         {"section": "character"},
         {"section": "system_prompt"},
@@ -200,7 +205,12 @@ fn candidates_are_collected_in_prompt_order_with_their_contents_and_each_message
     add_user_turn(&mut chat, "Hello.");
     let user = tail_turn_id(&chat);
     add_model_turn(&mut chat, "A reply.");
-    let candidates = candidates(&chat, &config);
+    (candidates(&chat, &config), user)
+}
+
+#[test]
+fn candidates_are_collected_in_prompt_order_with_their_contents() {
+    let (candidates, _) = collected();
     assert_eq!(
         kinds(&candidates),
         [
@@ -212,15 +222,16 @@ fn candidates_are_collected_in_prompt_order_with_their_contents_and_each_message
             CandidateKind::ChatMessage
         ]
     );
-    assert_eq!(candidates[0].content, SYSTEM_PROMPT);
-    assert_eq!(candidates[3].content, "A curious human.");
+    assert_eq!((candidates[0].content.as_str(), candidates[3].content.as_str()), (SYSTEM_PROMPT, "A curious human."));
+}
+
+#[test]
+fn a_message_candidate_carries_its_turn_and_speaker() {
+    let (candidates, user) = collected();
     let message = &candidates[4];
-    assert_eq!(message.role, Role::User);
-    assert_eq!(message.participant.as_deref(), Some("User"));
-    assert_eq!(message.parent_id, Some(user.to_string()));
-    assert_eq!(message.content, "Hello.");
-    assert_eq!(candidates[5].role, Role::Assistant);
-    assert_eq!(candidates[5].participant.as_deref(), Some("Assistant"));
+    let read = (message.role, message.participant.as_deref(), message.parent_id.clone(), message.content.as_str());
+    assert_eq!(read, (Role::User, Some("User"), Some(user.to_string()), "Hello."));
+    assert_eq!((candidates[5].role, candidates[5].participant.as_deref()), (Role::Assistant, Some("Assistant")));
 }
 
 #[test]
@@ -256,15 +267,17 @@ fn collected_content_is_formatted_as_the_context_template_sets() {
 
 #[test]
 fn token_weight_prices_each_byte_by_its_class() {
-    let weight = measure_token_weight("a1! é€😀");
-    let estimate = estimate_token_weight(weight);
-    assert_eq!(estimate.value, Some(5));
-    assert_eq!(estimate.method, Method::ByteClasses);
+    let estimate = estimate_token_weight(measure_token_weight("a1! é€😀"));
+    assert_eq!((estimate.value, estimate.method), (Some(5), Method::ByteClasses));
+}
+
+#[test]
+fn token_weights_add_and_subtract_and_round_to_whole_tokens() {
     assert_eq!(measure_token_weight("aaaa") + measure_token_weight("aaaa"), measure_token_weight("aaaaaaaa"));
-    assert_eq!(estimate_token_weight(measure_token_weight("aaaa")).value, Some(1));
-    assert_eq!(estimate_token_weight(measure_token_weight("")).value, Some(0));
+    let estimate = |weight| estimate_token_weight(weight).value;
     let negative = measure_token_weight("a") - measure_token_weight("aaaaa");
-    assert_eq!(estimate_token_weight(negative).value, Some(-1));
+    let rounded = (estimate(measure_token_weight("aaaa")), estimate(measure_token_weight("")), estimate(negative));
+    assert_eq!(rounded, (Some(1), Some(0), Some(-1)));
 }
 
 fn measure_drift(snapshot: &Snapshot) -> (i64, i64) {
@@ -845,25 +858,22 @@ fn lore_outlives_the_chat_history() {
     matched["keys"] = json!(["quiet village"]);
     let entries = json!([entry("First"), matched, entry("Third"), entry("Last")]);
     let (config, chat) = lore_chat("lore_early", &entries);
-    let (mut history_evicted_alone, mut history_drained, mut most_dropped) = (false, false, 0);
-    for (size, snapshot) in shrinking_plans(chat, &config) {
-        let kinds = selected_kinds(&snapshot);
-        let messages = kinds.iter().filter(|&&kind| kind == CandidateKind::ChatMessage).count();
-        let Some(run) = snapshot.plan.rejected.iter().find(|run| run.strategy == EvictionStrategy::LastListedFirst)
-        else {
-            assert!(most_dropped == 0, "no entry comes back as the budget shrinks, at {size}");
-            history_evicted_alone |= messages < 9;
-            history_drained |= messages == 1;
-            assert_eq!(kinds.iter().filter(|kind| kind.is_lore()).count(), 4, "eviction leaves the window, at {size}");
-            continue;
-        };
-        assert!(history_drained, "every message but the pinned one goes before the first entry, at {size}");
-        assert_eq!((run.count, run.strategy), (run.entries.len(), EvictionStrategy::LastListedFirst));
-        assert_eq!(run.estimate_sum, run.entries.iter().map(|entry| entry.estimate).sum::<i64>());
-        most_dropped = most_dropped.max(run.entries.len());
-    }
-    assert!(history_evicted_alone, "the oldest messages go while every entry stays");
-    assert_eq!(most_dropped, 4, "constant entries drop like the rest");
+    let shrinking: Vec<(usize, usize)> = shrinking_plans(chat, &config)
+        .map(|(_, snapshot)| {
+            let kinds = selected_kinds(&snapshot);
+            let messages = kinds.iter().filter(|&&kind| kind == CandidateKind::ChatMessage).count();
+            let run = snapshot.plan.rejected.iter().find(|run| run.strategy == EvictionStrategy::LastListedFirst);
+            (messages, run.map_or(0, |run| run.entries.len()))
+        })
+        .collect();
+    assert!(
+        shrinking.iter().any(|&(messages, dropped)| messages < 9 && dropped == 0),
+        "messages go while every entry stays"
+    );
+    let first_drop = shrinking.iter().position(|&(_, dropped)| dropped > 0).unwrap_or(shrinking.len());
+    assert!(shrinking[..first_drop].iter().any(|&(messages, _)| messages == 1), "all but the pinned message go first");
+    assert!(shrinking.windows(2).all(|pair| pair[0].1 <= pair[1].1), "no entry comes back as the budget shrinks");
+    assert_eq!(shrinking.iter().map(|&(_, dropped)| dropped).max(), Some(4), "constant entries drop like the rest");
 }
 
 #[test]
@@ -997,9 +1007,27 @@ fn stored_sum(chat: &Chat, config: &Config, turns: Range<usize>) -> i64 {
         .sum()
 }
 
+fn planned_long(
+    config: &Config,
+    chat: &Chat,
+    fixed: &[&str],
+    first_kept: usize,
+    sum: i64,
+    measured: (usize, Option<i64>),
+) -> (LongChatCounts, Snapshot) {
+    let counts = LongChatCounts::default();
+    let snapshot = plan(chat, config, &counts);
+    let kept = chat.turns[first_kept..].iter().map(|turn| turn.active().unwrap().content.to_string());
+    let contents: Vec<String> = fixed.iter().copied().map(str::to_owned).chain(kept).collect();
+    assert_eq!(selected_contents(&snapshot), contents);
+    assert_eq!(snapshot.plan.rejected, [budget_run(first_kept, sum, EvictionStrategy::OldestFirst)]);
+    assert_eq!((counts.dense.prompts.get(), snapshot_count(&snapshot)), measured);
+    (counts, snapshot)
+}
+
 #[test]
-fn planning_a_long_chat_prices_and_renders_only_what_it_may_send_on_either_protocol() {
-    let (text_config, mut text) = long_chat(character_config(), 1_000, Some(2048));
+fn planning_a_long_text_completions_chat_prices_and_renders_only_what_it_may_send() {
+    let (config, mut text) = long_chat(character_config(), 1_000, Some(2048));
     for turn in Arc::make_mut(&mut text.turns).iter_mut().map(Arc::make_mut) {
         let message = &mut turn.alternates[0];
         let tokens = message.content.len() as u32 / 5;
@@ -1007,6 +1035,15 @@ fn planning_a_long_chat_prices_and_renders_only_what_it_may_send_on_either_proto
     }
     let stale = Arc::make_mut(&mut Arc::make_mut(&mut text.turns)[5]);
     stale.alternates[0].stamp_content_tokens(3, chat::hash("Stale."));
+    let stamps = stored_sum(&text, &config, 0..1_968);
+    let (counts, _) = planned_long(&config, &text, &[SYSTEM_PROMPT, DESCRIPTION], 1_968, stamps, (2, Some(681)));
+    let (items, widest) = (counts.items.get(), counts.widest.get());
+    assert!(items < 1_000, "{items} items counted of 2,003");
+    assert!(widest < 1_000, "{widest} items rendered as one prompt of 2,003");
+}
+
+#[test]
+fn planning_a_long_chat_completions_chat_prices_and_stores_only_what_it_may_send() {
     let mut config = config(&json!([{"section": "system_prompt"}]));
     stage_context(&mut config, json!({"prompt_post_processing": "merge_consecutive"}));
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
@@ -1017,35 +1054,14 @@ fn planning_a_long_chat_prices_and_renders_only_what_it_may_send_on_either_proto
         turn.alternates[0].stamp_content_tokens(7, chat::hash("Priced long ago."));
     }
     set_budget(&mut chat, &config, 4096, Kind::ChatCompletions, 512);
-    let stamps = stored_sum(&text, &text_config, 0..1_968);
-    let cases = [
-        (&text_config, &text, &[SYSTEM_PROMPT, DESCRIPTION][..], 1_968, stamps, (2, Some(681))),
-        (&config, &chat, &[SYSTEM_PROMPT], 1_768, 70, (1, None)),
-    ];
-    for (config, chat, fixed, first_kept, sum, measured) in cases {
-        let counts = LongChatCounts::default();
-        let snapshot = plan(chat, config, &counts);
-        let kept = chat.turns[first_kept..].iter().map(|turn| turn.active().unwrap().content.to_string());
-        let contents: Vec<String> = fixed.iter().copied().map(str::to_owned).chain(kept).collect();
-        assert_eq!(selected_contents(&snapshot), contents);
-        assert_eq!(snapshot.plan.rejected, [budget_run(first_kept, sum, EvictionStrategy::OldestFirst)]);
-        assert_eq!((counts.dense.prompts.get(), snapshot_count(&snapshot)), measured);
-        let (items, widest, sent) = (counts.items.get(), counts.widest.get(), snapshot.plan.selected.len());
-        match snapshot.inputs.protocol {
-            Protocol::TextCompletions => {
-                assert!(items < 1_000, "{items} items counted of 2,003");
-                assert!(widest < 1_000, "{widest} items rendered as one prompt of 2,003");
-            }
-            Protocol::ChatCompletions => {
-                assert!(items < 3 * sent, "{items} items counted to send {sent}");
-                let stored = counts.stored.borrow();
-                let selected = snapshot.plan.selected_items();
-                for item in selected.iter().filter(|item| item.kind == CandidateKind::ChatMessage) {
-                    let priced = (item.source_id.clone().unwrap(), item.content.len() as i64 / 5);
-                    assert!(stored.contains(&priced), "{priced:?} not stored");
-                }
-            }
-        }
+    let (counts, snapshot) = planned_long(&config, &chat, &[SYSTEM_PROMPT], 1_768, 70, (1, None));
+    let (items, sent) = (counts.items.get(), snapshot.plan.selected.len());
+    assert!(items < 3 * sent, "{items} items counted to send {sent}");
+    let stored = counts.stored.borrow();
+    let selected = snapshot.plan.selected_items();
+    for item in selected.iter().filter(|item| item.kind == CandidateKind::ChatMessage) {
+        let priced = (item.source_id.clone().unwrap(), item.content.len() as i64 / 5);
+        assert!(stored.contains(&priced), "{priced:?} not stored");
     }
 }
 

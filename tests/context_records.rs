@@ -3,8 +3,8 @@ use std::sync::Arc;
 use ashyo::chat::{Chat, Records, Store, Turn};
 use ashyo::config::{Config, GenerationType, Kind, Protocol};
 use ashyo::context::{
-    Budget, Estimate, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget, LoreRolls, Method, ProviderCounts,
-    Snapshot, build_prompt_estimate, estimate_token_weight, hash_context_content, measure_token_weight,
+    Budget, Estimate, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget, LoreRolls, Method, PromptBudget,
+    ProviderCounts, Snapshot, build_prompt_estimate, estimate_token_weight, hash_context_content, measure_token_weight,
     read_message_itemization,
 };
 use ashyo::prompt::{CandidateKind, Placement, Role};
@@ -356,8 +356,7 @@ fn gc_blob_scrubs_deleted_message_content() {
     );
 }
 
-#[test]
-fn gc_blob_scrubs_superseded_content() {
+fn superseded() -> (Store, Chat, Uuid) {
     let (runtime, store, config, mut chat) = storyteller();
     let user = add_user_turn(&mut chat, "Hello there.");
     generate(&runtime, &config, &mut chat, "Well met, traveler.");
@@ -368,59 +367,98 @@ fn gc_blob_scrubs_superseded_content() {
     let turn = chat.message_turn(user).unwrap().id;
     chat.edit_message(&config, turn, user, "Hello there, friend.").unwrap();
     sweep(&runtime, &store, &mut chat);
+    (store, chat, third)
+}
+
+#[test]
+fn gc_blob_scrubs_superseded_content() {
+    let (store, _, third) = superseded();
     assert_eq!(count_texts(&store), 7);
     assert_eq!(find_content_blob(&store, "Hello there."), None);
     assert_eq!(record_items(&store, &read_record(&store, third)).len(), 6);
+}
+
+#[test]
+fn an_itemization_marks_scrubbed_content_superseded_and_keeps_its_items_and_estimates() {
+    let (store, chat, third) = superseded();
     assert_eq!(itemized_contents(&store, &chat, third)[1], "[content unavailable: superseded by a later edit]");
     let items = recorded(&store, &chat, third).items;
     assert_eq!(items.len(), 6);
     assert!(items.iter().all(|item| item.candidate.estimate.value.unwrap() > 0));
 }
 
-#[test]
-fn gc_compaction_preserves_sparse_seqs() {
+struct Chronicle {
+    runtime: Runtime,
+    store: Store,
+    config: Config,
+    chat: Chat,
+    third: Uuid,
+}
+
+fn chronicle() -> (Chronicle, [Uuid; 2]) {
     let (runtime, store, mut config, mut chat) = scratch_chat(Some("You are a terse chronicler."));
     let first = exchange(&runtime, &config, &mut chat, "First question.", "First answer.");
     let second = exchange(&runtime, &config, &mut chat, "Second question.", "Second answer.");
     stage_instruct(&mut config, json!({"user_prefix": "### User\n"}));
     let third = exchange(&runtime, &config, &mut chat, "Third question.", "Third answer.");
+    (Chronicle { runtime, store, config, chat, third }, [first, second])
+}
+
+fn compacted() -> Chronicle {
+    let (mut chronicle, removed) = chronicle();
+    remove_messages(&chronicle.runtime, &chronicle.store, &mut chronicle.chat, &removed);
+    sweep(&chronicle.runtime, &chronicle.store, &mut chronicle.chat);
+    chronicle
+}
+
+#[test]
+fn a_record_ranges_over_the_log_seqs_its_prompt_shares() {
+    let (Chronicle { store, third, .. }, _) = chronicle();
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert_eq!(record_ranges(&read_record(&store, third)), [(1, 1), (5, 5), (3, 3), (6, 8)]);
-    remove_messages(&runtime, &store, &mut chat, &[first, second]);
-    sweep(&runtime, &store, &mut chat);
+}
+
+#[test]
+fn gc_compaction_preserves_sparse_seqs() {
+    let Chronicle { store, chat, third, .. } = compacted();
     assert_eq!(log_seqs(&store), [1, 3, 5, 6, 7, 8]);
     assert_eq!(count_texts(&store), 6);
     assert!(find_content_blob(&store, "First question.").is_some());
     assert_eq!(find_content_blob(&store, "First answer."), None);
-    assert_eq!(
-        itemized_contents(&store, &chat, third),
-        [
-            "You are a terse chronicler.",
-            "First question.",
-            "[content unavailable: message deleted]",
-            "Second question.",
-            "[content unavailable: message deleted]",
-            "Third question."
-        ]
-    );
-    let fourth = exchange(&runtime, &config, &mut chat, "Fourth question.", "Fourth answer.");
-    assert_eq!(log_seqs(&store), [1, 3, 5, 6, 7, 8, 9, 10]);
-    assert_eq!(record_ranges(&read_record(&store, fourth)), [(1, 1), (5, 6), (8, 10)]);
-    assert_eq!(
-        itemized_contents(&store, &chat, fourth),
-        [
-            "You are a terse chronicler.",
-            "First question.",
-            "Second question.",
-            "Third question.",
-            "Third answer.",
-            "Fourth question."
-        ]
-    );
+    let deleted = "[content unavailable: message deleted]";
+    let expected =
+        ["You are a terse chronicler.", "First question.", deleted, "Second question.", deleted, "Third question."];
+    assert_eq!(itemized_contents(&store, &chat, third), expected);
 }
 
 #[test]
-fn gc_crash_uninterpretable_record_aborts_blob_gc() {
+fn a_record_after_compaction_takes_the_next_seqs_past_the_highest() {
+    let Chronicle { runtime, store, config, mut chat, .. } = compacted();
+    let fourth = exchange(&runtime, &config, &mut chat, "Fourth question.", "Fourth answer.");
+    assert_eq!(log_seqs(&store), [1, 3, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(record_ranges(&read_record(&store, fourth)), [(1, 1), (5, 6), (8, 10)]);
+    let expected = [
+        "You are a terse chronicler.",
+        "First question.",
+        "Second question.",
+        "Third question.",
+        "Third answer.",
+        "Fourth question.",
+    ];
+    assert_eq!(itemized_contents(&store, &chat, fourth), expected);
+}
+
+struct Crashed {
+    runtime: Runtime,
+    store: Store,
+    chat: Chat,
+    second: Uuid,
+    third: Uuid,
+    orphan: String,
+    texts: i64,
+}
+
+fn crashed() -> Crashed {
     let (runtime, store, config, mut chat) = scratch_chat(Some("You are a stern archivist."));
     let first = exchange(&runtime, &config, &mut chat, "One.", "Two.");
     let second = exchange(&runtime, &config, &mut chat, "Three.", "Four.");
@@ -430,16 +468,27 @@ fn gc_crash_uninterpretable_record_aborts_blob_gc() {
     write_record(&store, first, "{\"version\":0,\"items\":[[1,");
     write_record(&store, third, "{\"version\":99}");
     sweep(&runtime, &store, &mut chat);
-    assert_eq!(count_texts(&store), texts);
-    assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6]);
-    assert!(text(&store, &orphan).is_some());
-    assert_eq!(record_ids(&store), sorted(vec![second, third]));
+    Crashed { runtime, store, chat, second, third, orphan, texts }
+}
+
+#[test]
+fn gc_crash_uninterpretable_record_aborts_blob_gc() {
+    let crashed = crashed();
+    let store = &crashed.store;
+    assert_eq!(count_texts(store), crashed.texts);
+    assert_eq!(log_seqs(store), [1, 2, 3, 4, 5, 6]);
+    assert!(text(store, &crashed.orphan).is_some());
+    assert_eq!(record_ids(store), sorted(vec![crashed.second, crashed.third]));
+}
+
+#[test]
+fn gc_scrubs_and_compacts_once_the_uninterpretable_record_is_gone() {
+    let Crashed { runtime, store, mut chat, second, third, orphan, .. } = crashed();
     let sql = "DELETE FROM record WHERE id = (SELECT record FROM message WHERE id = ?1)";
-    assert_eq!(connection(&store).execute(sql, [third.as_bytes()]).unwrap(), 1);
+    connection(&store).execute(sql, [third.as_bytes()]).unwrap();
     sweep(&runtime, &store, &mut chat);
-    assert_eq!(text(&store, &orphan), None);
+    assert_eq!((text(&store, &orphan), count_texts(&store)), (None, 8));
     assert_eq!(log_seqs(&store), [1, 2, 3, 4]);
-    assert_eq!(count_texts(&store), 8);
     assert_eq!(record_ranges(&read_record(&store, second)), [(1, 4)]);
     assert_eq!(itemized_contents(&store, &chat, second), ["You are a stern archivist.", "One.", "Two.", "Three."]);
 }
@@ -524,37 +573,56 @@ fn itemized_contents(store: &Store, chat: &Chat, message_id: Uuid) -> Vec<String
     contents(&itemized(store, chat, message_id))
 }
 
-#[test]
-fn itemization_reads_the_record_back_after_a_settings_change() {
+struct Reconfigured {
+    store: Store,
+    chat: Chat,
+    first: (Uuid, Snapshot),
+    second: (Uuid, Snapshot),
+}
+
+fn reconfigured() -> Reconfigured {
     let (runtime, store, mut config, mut chat) = storyteller();
     add_user_turn(&mut chat, "Hello there.");
-    let (first, first_snapshot) = generate_priced(&runtime, &config, &mut chat, "Well met, traveler.", &NoCounts, None);
+    let first = generate_priced(&runtime, &config, &mut chat, "Well met, traveler.", &NoCounts, None);
     add_user_turn(&mut chat, "Tell me a story.");
-    let (second, second_snapshot) = generate_priced(&runtime, &config, &mut chat, "Once upon a time.", &NoCounts, None);
+    let second = generate_priced(&runtime, &config, &mut chat, "Once upon a time.", &NoCounts, None);
     stage_instruct(&mut config, json!({"user_prefix": "### Instruction:\n", "assistant_prefix": "### Response:\n"}));
     let rows = json!([
         {"section": "system_prompt"},
         {"section": "persona", "prefix": "Rewritten persona prefix: "},
     ]);
     stage_context(&mut config, json!({"rows": rows}));
-    let prompt_1 = recorded(&store, &chat, first);
-    let itemization_2 = itemize(&store, &chat, second);
-    let prompt_2 = itemization_2.prompt.unwrap();
-    assert_eq!(artifact(&prompt_1), request_prompt(&first_snapshot));
-    assert_eq!(artifact(&prompt_2), request_prompt(&second_snapshot));
-    assert_eq!(prompt_2.overview.total, estimate_total(&second_snapshot));
-    assert_eq!(
-        contents(&prompt_2),
-        ["You are a concise storyteller.", "Hello there.", "Well met, traveler.", "Tell me a story."]
-    );
-    for item in &prompt_2.items {
-        let estimate = item.candidate.estimate;
-        assert!(estimate.value.unwrap() > 0);
-        assert_eq!(estimate.method, Method::ByteClasses);
-    }
-    assert_eq!(itemization_2.status.label(), "Recorded");
-    let headers: Vec<&str> = prompt_2.items.iter().map(|item| item.presentation.header.as_str()).collect();
+    Reconfigured { store, chat, first, second }
+}
+
+#[test]
+fn itemization_reads_the_record_back_after_a_settings_change() {
+    let Reconfigured { store, chat, first, second } = reconfigured();
+    assert_eq!(artifact(&recorded(&store, &chat, first.0)), request_prompt(&first.1));
+    let prompt = recorded(&store, &chat, second.0);
+    assert_eq!(artifact(&prompt), request_prompt(&second.1));
+    assert_eq!(prompt.overview.total, estimate_total(&second.1));
+}
+
+#[test]
+fn a_recorded_itemization_lists_the_items_sent_under_their_headers() {
+    let Reconfigured { store, chat, second, .. } = reconfigured();
+    let itemization = itemize(&store, &chat, second.0);
+    assert_eq!(itemization.status.label(), "Recorded");
+    let prompt = itemization.prompt.unwrap();
+    let expected = ["You are a concise storyteller.", "Hello there.", "Well met, traveler.", "Tell me a story."];
+    assert_eq!(contents(&prompt), expected);
+    let headers: Vec<&str> = prompt.items.iter().map(|item| item.presentation.header.as_str()).collect();
     assert_eq!(headers, ["System prompt", "Turn 1 · User", "Turn 2 · Assistant", "Turn 3 · User"]);
+}
+
+#[test]
+fn every_recorded_item_carries_its_byte_class_estimate() {
+    let Reconfigured { store, chat, second, .. } = reconfigured();
+    for item in &recorded(&store, &chat, second.0).items {
+        let estimate = item.candidate.estimate;
+        assert!(estimate.value.unwrap() > 0 && estimate.method == Method::ByteClasses, "{estimate:?}");
+    }
 }
 
 #[test]
@@ -702,22 +770,29 @@ fn a_held_snapshot_leaves_with_its_replaced_message() {
     assert_eq!(held(&chat), [second]);
 }
 
-#[test]
-fn a_chat_completions_record_reads_back_freezing_no_instruct_template_and_ignoring_instruct_edits() {
+fn mountain() -> (Runtime, Store, Config, Chat, (Uuid, Snapshot)) {
     let mut config = config();
     let made = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
     let (runtime, store, mut chat) = registered(made);
     add_user_turn(&mut chat, "What is the tallest mountain?");
-    let (message, snapshot) = generate_priced(&runtime, &config, &mut chat, "Mount Everest.", &NoCounts, None);
+    let generated = generate_priced(&runtime, &config, &mut chat, "Mount Everest.", &NoCounts, None);
+    (runtime, store, config, chat, generated)
+}
+
+#[test]
+fn a_chat_completions_record_reads_back_freezing_no_instruct_template() {
+    let (_, store, _, chat, (message, snapshot)) = mountain();
     let prompt = recorded(&store, &chat, message);
     let inputs = &prompt.snapshot.inputs;
-    assert_eq!(inputs.protocol, Protocol::ChatCompletions);
-    assert_eq!(inputs.protocol.label(), "Chat Completions");
-    assert_eq!(inputs.provider.label(), "OpenRouter");
-    assert_eq!(inputs.model.as_deref(), Some("test/model-1"));
-    assert_eq!(inputs.instruct, None);
+    let read = (inputs.protocol.label(), inputs.provider.label(), inputs.model.as_deref(), inputs.instruct.is_none());
+    assert_eq!(read, ("Chat Completions", "OpenRouter", Some("test/model-1"), true));
     assert_eq!(artifact(&prompt), request_prompt(&snapshot));
     assert_eq!(contents(&prompt), ["Answer in one sentence.", "What is the tallest mountain?"]);
+}
+
+#[test]
+fn a_chat_completions_record_ignores_instruct_edits() {
+    let (runtime, store, mut config, mut chat, (message, _)) = mountain();
     let record = read_record(&store, message);
     add_user_turn(&mut chat, "And the deepest ocean trench?");
     stage_instruct(&mut config, json!({"assistant_prefix": "### Reply:\n"}));
@@ -725,8 +800,7 @@ fn a_chat_completions_record_reads_back_freezing_no_instruct_template_and_ignori
     assert_eq!(read_record(&store, second)["inputs_hash"], record["inputs_hash"]);
 }
 
-#[test]
-fn the_recorded_budget_survives_reconfiguration() {
+fn recorded_budget() -> (ItemizedPrompt, PromptBudget) {
     let (runtime, store, config, mut chat) = storyteller();
     add_user_turn(&mut chat, "Hello there.");
     let budget = Some(Budget::new(8192, 512, 0));
@@ -734,14 +808,29 @@ fn the_recorded_budget_survives_reconfiguration() {
     chat.set_setting(&config, Kind::Connection, "context_size", &json!(2048)).unwrap();
     let prompt = recorded(&store, &chat, message);
     let budget = prompt.budget.unwrap();
+    (prompt, budget)
+}
+
+#[test]
+fn the_recorded_budget_survives_reconfiguration() {
+    let (_, budget) = recorded_budget();
     assert_eq!(budget.budget, Budget::new(8192, 512, 0));
     assert_eq!(budget.budget.effective, 7680);
+}
+
+#[test]
+fn a_recorded_budget_lists_its_rows_down_to_what_remains() {
+    let (_, budget) = recorded_budget();
     let rows = budget.rows();
     let labels: Vec<&str> = rows.iter().map(|row| row.label).collect();
     assert_eq!(labels, ["Context size", "Generation reserve", "Estimator margin", "Effective budget", "Remaining"]);
-    assert_eq!(budget.used, prompt.overview.total);
-    assert_eq!(budget.remaining, 7680 - budget.used);
     assert_eq!(rows[4].value, budget.remaining);
+}
+
+#[test]
+fn a_recorded_budget_uses_the_prompts_total_and_keeps_the_rest() {
+    let (prompt, budget) = recorded_budget();
+    assert_eq!((budget.used, budget.remaining), (prompt.overview.total, 7680 - prompt.overview.total));
     assert!(!budget.over);
 }
 

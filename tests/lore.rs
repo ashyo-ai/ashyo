@@ -108,26 +108,37 @@ fn keys_match_by_the_default_matching_rules() {
     assert!(!contents.contains(&"A name and its message.".to_owned()), "messages are scanned without names");
 }
 
-#[test]
-fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
+fn dragon() -> (Config, Chat) {
     let entries = json!([keyed("Dragons.", &["dragon"]), {"constant": true, "content": "Always."}]);
-    let (mut config, mut chat) = book_chat(&entries, &["A dragon circles the tower."]);
+    let (config, mut chat) = book_chat(&entries, &["A dragon circles the tower."]);
     add_model_turn(&mut chat, "It lands on the wall.");
     add_user_turn(&mut chat, "Then?");
+    (config, chat)
+}
+
+#[test]
+fn the_scan_window_is_the_last_messages_the_chats_depth_sets() {
+    let (mut config, mut chat) = dragon();
     let send = GenerationType::Send;
     assert_eq!(fired(&chat, &config, send, None), ["Always."], "the oldest message is past the window");
     set_lore(&mut chat, &mut config, json!({"lore_scan_depth": 3}));
     assert_eq!(fired(&chat, &config, send, None), ["Dragons.", "Always."], "the chat's depth sets the window");
     set_lore(&mut chat, &mut config, json!({"lore_scan_depth": 0}));
     assert_eq!(fired(&chat, &config, send, None), ["Always."], "a depth of 0 fires only constants");
+}
+
+#[test]
+fn the_scan_window_holds_the_messages_the_prompt_is_built_from() {
+    let (mut config, mut chat) = dragon();
+    let send = GenerationType::Send;
     set_lore(&mut chat, &mut config, json!({"lore_scan_depth": 2}));
     Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).hidden = true;
     assert_eq!(fired(&chat, &config, send, None), ["Dragons.", "Always."], "a hidden turn is skipped");
     Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).hidden = false;
     add_model_turn(&mut chat, "The dragon roars.");
     let tail = tail_turn_id(&chat);
-    let swipe = GenerationType::Swipe;
-    assert_eq!(fired(&chat, &config, swipe, Some(tail)), ["Always."], "the message swiped is not scanned");
+    let swiped = fired(&chat, &config, GenerationType::Swipe, Some(tail));
+    assert_eq!(swiped, ["Always."], "the message swiped is not scanned");
     let draft =
         Turn { parent: chat.leaf(), ..Turn::new(Message::human(&chat, &config, "Is the dragon gone?".to_owned())) };
     Arc::make_mut(&mut chat.turns).pop();
@@ -380,19 +391,31 @@ fn entries_past_the_lore_budget_are_skipped_in_merge_order_and_only_those_ignori
     );
 }
 
+fn always() -> (Config, Chat) {
+    book_chat(&json!([{"constant": true, "content": "Always."}]), &["Hello."])
+}
+
 #[test]
 fn the_lore_budget_is_a_share_of_the_context_less_the_reply_rounded_and_capped() {
-    let (mut config, mut chat) = book_chat(&json!([{"constant": true, "content": "Always."}]), &["Hello."]);
+    let (mut config, mut chat) = always();
     let mut budget_of = |values: Value, budget: Budget| {
         set_lore(&mut chat, &mut config, values);
         framed(&chat, &config, Some(budget)).lore.budget.map(|lore| lore.budget)
     };
     let percent = |percent: i64| json!({"lore_budget_percent": percent, "lore_budget_cap": 0});
-    assert_eq!(budget_of(percent(25), Budget::new(8192, 512, 300)), Some(1920), "the margin stays in");
-    assert_eq!(budget_of(percent(25), Budget::new(606, 600, 0)), Some(2), "1.5 rounds up");
-    assert_eq!(budget_of(percent(1), Budget::new(1000, 990, 0)), Some(1), "at least one token");
-    let capped = json!({"lore_budget_percent": 25, "lore_budget_cap": 1000});
-    assert_eq!(budget_of(capped, Budget::new(8192, 512, 0)), Some(1000));
+    for (values, budget, expected, why) in [
+        (percent(25), Budget::new(8192, 512, 300), 1920, "the margin stays in"),
+        (percent(25), Budget::new(606, 600, 0), 2, "1.5 rounds up"),
+        (percent(1), Budget::new(1000, 990, 0), 1, "at least one token"),
+        (json!({"lore_budget_percent": 25, "lore_budget_cap": 1000}), Budget::new(8192, 512, 0), 1000, "capped"),
+    ] {
+        assert_eq!(budget_of(values, budget), Some(expected), "{why}");
+    }
+}
+
+#[test]
+fn no_context_size_or_no_book_scanned_sets_no_lore_budget() {
+    let (mut config, mut chat) = always();
     let unbudgeted = framed(&chat, &config, None);
     assert_eq!((unbudgeted.lore.budget, lore(&unbudgeted).len()), (None, 1), "no context size, no lore budget");
     chat.update_settings(&mut config, &settings_patch!(lore_books: Some(Vec::new()))).unwrap();
@@ -534,8 +557,7 @@ fn lost(label: &str, group: &str, winner: &str) -> (String, SkipReason) {
     (label.to_owned(), SkipReason::LostGroup { group: group.to_owned(), winner: winner.to_owned() })
 }
 
-#[test]
-fn one_member_of_a_group_fires_as_prioritized_or_by_weighted_pick_and_wins_its_other_groups() {
+fn tavern() -> (Config, Chat) {
     let prioritized = |order: i64| json!({"group_override": true, "insertion_order": order});
     let entries = json!([
         member("Inn", "tavern", "Tavern", json!({})),
@@ -547,11 +569,17 @@ fn one_member_of_a_group_fires_as_prioritized_or_by_weighted_pick_and_wins_its_o
         member("Hall too", "tavern", "Hall", prioritized(200)),
         member("Plain hall", "tavern", "Hall", json!({}))
     ]);
-    let (config, chat) = book_chat(&entries, &["The tavern."]);
+    book_chat(&entries, &["The tavern."])
+}
+
+const WON: &str = "Matched “tavern”, won group “Tavern” by weighted pick";
+
+#[test]
+fn one_member_of_a_group_fires_as_prioritized_or_by_weighted_pick_and_wins_its_other_groups() {
+    let (config, chat) = tavern();
     let brawl = rolled(&chat, &config, None, picked(&[("Tavern", 1, 1)]));
-    let won = "Matched “tavern”, won group “Tavern” by weighted pick";
     let placed = [
-        activated("Brawl.", &format!("{won}, won group “Noise” as kept by group “Tavern”")),
+        activated("Brawl.", &format!("{WON}, won group “Noise” as kept by group “Tavern”")),
         activated("Lone.", "Matched “tavern”"),
         activated("Great hall.", "Matched “tavern”, won group “Hall” as prioritized"),
     ];
@@ -565,16 +593,31 @@ fn one_member_of_a_group_fires_as_prioritized_or_by_weighted_pick_and_wins_its_o
         hall("Hall"),
     ];
     assert_eq!(skips(&brawl), losers);
+}
+
+#[test]
+fn the_groups_a_member_won_read_back_from_its_record() {
+    let (config, chat) = tavern();
+    let brawl = rolled(&chat, &config, None, picked(&[("Tavern", 1, 1)]));
     let groups = &brawl.plan.candidates.iter().find(|item| item.content == "Brawl.").unwrap().provenance.groups;
     let stored = json!([{"weighted_pick": "Tavern"}, {"kept": {"group": "Noise", "by": "Tavern"}}]);
     assert_eq!(serde_json::to_value(groups).unwrap(), stored);
-    assert_eq!(&serde_json::from_value::<Vec<GroupWin>>(stored).unwrap(), groups, "read back from a record");
+    assert_eq!(&serde_json::from_value::<Vec<GroupWin>>(stored).unwrap(), groups);
+}
+
+#[test]
+fn a_member_one_group_dropped_no_longer_competes_for_its_others() {
+    let (config, chat) = tavern();
     let inn = rolled(&chat, &config, None, picked(&[("Tavern", 1, 0)]));
-    let dropped = [activated("Inn.", won), activated("Bard.", "Matched “tavern”")];
-    assert_eq!(lore(&inn)[..2], dropped, "a member the Tavern group dropped no longer competes for Noise");
+    assert_eq!(lore(&inn)[..2], [activated("Inn.", WON), activated("Bard.", "Matched “tavern”")]);
+}
+
+#[test]
+fn a_build_keeps_the_pick_it_drew() {
+    let (config, chat) = tavern();
     let drawn = rolled(&chat, &config, None, LoreRolls::default());
     let (_, entry) = &drawn.lore.rolls.picks[&("Tavern".to_owned(), 1)];
-    assert_eq!(lore(&drawn)[0].0, ["Inn.", "Brawl."][*entry], "the build keeps the pick it drew");
+    assert_eq!(lore(&drawn)[0].0, ["Inn.", "Brawl."][*entry]);
 }
 
 #[test]
@@ -668,8 +711,7 @@ fn scan(chat: &mut Chat, config: &mut Config, values: Value) -> Vec<(String, Str
     lore(&full_snapshot(chat, config, GenerationType::Send, None))
 }
 
-#[test]
-fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
+fn widening() -> (Config, Chat) {
     let entries = json!([
         {"constant": true, "content": "Always."},
         keyed("Mara.", &["Mara"]),
@@ -678,39 +720,58 @@ fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
         {"keys": ["gulls"], "scan_depth": 2, "content": "Gulls."},
         {"keys": ["beacon"], "match_character_description": true, "content": "Beacon."}
     ]);
-    let (mut config, mut chat) =
-        book_chat(&entries, &["The harbor sleeps.", "A bell rings.", "Gulls cry.", "Mara waves.", "Hello.", "Hi."]);
-    let always = activated("Always.", "Constant");
-    let mara = activated("Mara.", "Matched “Mara” at depth 3 (minimum activations)");
-    let bell = activated("Bell.", "Matched “bell” at depth 5 (minimum activations)");
-    let harbor = activated("Harbor.", "Matched “harbor” at depth 6 (minimum activations)");
+    book_chat(&entries, &["The harbor sleeps.", "A bell rings.", "Gulls cry.", "Mara waves.", "Hello.", "Hi."])
+}
+
+fn widened(depth: usize, key: &str, content: &str) -> (String, String) {
+    activated(content, &format!("Matched “{key}” at depth {depth} (minimum activations)"))
+}
+
+#[test]
+fn too_few_activations_widen_the_scan_a_message_at_a_time_up_to_a_limit() {
+    let (mut config, mut chat) = widening();
+    let (always, mara, bell) =
+        (activated("Always.", "Constant"), widened(3, "Mara", "Mara."), widened(5, "bell", "Bell."));
     let three = vec![always.clone(), mara.clone(), bell.clone()];
-    assert_eq!(
-        scan(&mut chat, &mut config, json!({"lore_min_activations": 3})),
-        three,
-        "the constant counts, and Harbor is not needed"
-    );
+    let scanned = scan(&mut chat, &mut config, json!({"lore_min_activations": 3}));
+    assert_eq!(scanned, three, "the constant counts, and Harbor is not needed");
+    let capped = scan(&mut chat, &mut config, json!({"lore_min_activations_depth": 4}));
+    assert_eq!(capped, [always.clone(), mara.clone()], "the window stops at the minimum activations depth");
+    let whole = json!({"lore_min_activations": 10, "lore_min_activations_depth": 0, "lore_recursive": false});
+    let all = vec![always, mara, bell, widened(6, "harbor", "Harbor.")];
+    assert_eq!(scan(&mut chat, &mut config, whole), all, "the whole chat, recursion off, Gulls keeping its own depth");
+}
+
+#[test]
+fn a_minimum_activations_trigger_reads_back_from_its_record() {
+    let (mut config, mut chat) = widening();
+    scan(&mut chat, &mut config, json!({"lore_min_activations": 3}));
     let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     let found = snapshot.plan.candidates.iter().find(|item| item.content == "Bell.").unwrap();
     let stored = json!({"kind": "matched", "key": "bell", "found_in": {"depth": 5}});
     let trigger = &found.provenance.trigger;
     assert_eq!(serde_json::to_value(trigger).unwrap(), stored);
-    assert_eq!(&serde_json::from_value::<Trigger>(stored).unwrap(), trigger, "read back from a record");
-    let capped = scan(&mut chat, &mut config, json!({"lore_min_activations_depth": 4}));
-    assert_eq!(capped, [always.clone(), mara.clone()], "the window stops at the minimum activations depth");
-    let whole = json!({"lore_min_activations": 10, "lore_min_activations_depth": 0, "lore_recursive": false});
-    let all = vec![always.clone(), mara, bell, harbor];
-    assert_eq!(scan(&mut chat, &mut config, whole), all, "the whole chat, recursion off, Gulls keeping its own depth");
+    assert_eq!(&serde_json::from_value::<Trigger>(stored).unwrap(), trigger);
+}
+
+#[test]
+fn too_few_activations_make_no_wider_pass_once_the_lore_budget_overflowed() {
+    let (mut config, mut chat) = widening();
+    scan(&mut chat, &mut config, json!({"lore_min_activations": 3}));
     let cap = tokens("Always.") + 1;
     set_lore(&mut chat, &mut config, json!({"lore_budget_cap": cap}));
     let over = framed(&chat, &config, Some(Budget::new(8192, 512, 0)));
-    let skipped = [("Mara".to_owned(), SkipReason::OverBudget { budget: cap })];
-    assert_eq!(skips(&over), skipped, "no wider pass after the budget overflowed");
+    assert_eq!(skips(&over), [("Mara".to_owned(), SkipReason::OverBudget { budget: cap })]);
+}
+
+#[test]
+fn a_scan_depth_of_0_widens_to_one_message_and_the_fields_scanned_with_it() {
+    let (mut config, mut chat) = widening();
     let character = map(json!({"description": "The beacon."}));
     chat.update_settings(&mut config, &settings_patch!(character_overrides: character)).unwrap();
     let beacon = activated("Beacon.", "Matched “beacon” in the character description");
     let from_zero = scan(&mut chat, &mut config, json!({"lore_min_activations": 2, "lore_scan_depth": 0}));
-    assert_eq!(from_zero, [always, beacon], "a depth of 0 widens to one message and the fields it scans with them");
+    assert_eq!(from_zero, [activated("Always.", "Constant"), beacon]);
 }
 
 #[test]
