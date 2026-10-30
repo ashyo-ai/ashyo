@@ -146,11 +146,6 @@ fn a_drag_copies_unwrapped_on_its_release_and_a_click_copies_nothing() {
     assert!(app.output.is_empty(), "a click copies nothing");
     assert_eq!(app.focus, Focus::Transcript);
     hold(&mut app, (9, first), (14, first));
-    press(&mut app, &[KeyCode::Esc]);
-    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 14, first);
-    let dropped = (app.boxes.len(), app.output.len());
-    assert_eq!(dropped, (0, 0), "esc only takes a held selection down, so its release copies nothing");
-    hold(&mut app, (9, first), (14, first));
     press(&mut app, &[KeyCode::Delete]);
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 14, first);
     let copied = (app.confirmation().is_some(), app.output.pop());
@@ -341,36 +336,25 @@ fn every_failure_shows_above_the_composer_and_none_in_the_transcript() {
 }
 
 #[test]
-fn a_report_stays_until_esc_a_newer_report_a_submission_or_another_chat_is_shown() {
+fn a_report_stays_until_a_key_a_paste_a_newer_report_or_another_chat_is_shown() {
     let (mut app, _events) = start();
     let first = new_chat(&mut app);
     new_chat(&mut app);
     draw(&mut app, 80, 24);
     let failed = |text: &str| Some(Report::Failure(text.to_owned()));
     command(&mut app, "/nope");
-    type_text(&mut app, "abc");
-    app.handle_input(Event::Paste("def".to_owned()));
-    clear(&mut app);
     click(&mut app, 5, 2);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, 2);
     let kept = (app.notice.clone(), app.focus);
-    assert_eq!(kept, (failed("unknown command /nope"), Focus::Transcript), "typing, pasting and clicking keep it");
+    assert_eq!(kept, (failed("unknown command /nope"), Focus::Transcript), "a click and the wheel keep it");
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.notice.is_none() && app.boxes.is_empty(), "Esc on an empty composer dismisses it, nothing else");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))), "the next Esc opens the tree");
-    esc_closes(&mut app);
+    assert_eq!((app.notice.clone(), app.focus), (None, Focus::Composer), "a key dismisses it and still does its work");
+    app.perform(Action::Fail(Failure::refusal("Not now.")));
+    app.handle_input(Event::Paste("abc".to_owned()));
+    assert_eq!((app.notice.clone(), composer(&app)), (None, "abc"), "a paste dismisses it");
     command(&mut app, "/nope");
     app.perform(Action::Fail(Failure::refusal("Not now.")));
     assert_eq!(app.notice, failed("Not now."), "a newer report replaces it");
-    ctrl(&mut app, 's');
-    assert_eq!(app.notice, failed("Not now."), "opening a box keeps it");
-    esc_closes(&mut app);
-    assert_eq!(app.notice, None, "Esc over a box closes the box and dismisses it");
-    app.perform(Action::Fail(Failure::refusal("Not now.")));
-    command(&mut app, "/inspect");
-    assert_eq!(app.notice, None, "a submission dismisses it");
-    app.perform(Action::Fail(Failure::refusal("Not now.")));
     draw(&mut app, 80, 24);
     open_chat(&mut app, &first);
     assert_eq!(app.notice, None, "and so does showing another chat");
@@ -485,8 +469,6 @@ fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
     advance(35_000);
     let activity = row(&draw(&mut app, 80, 24), app.layout.transcript + 1);
     assert!(activity.ends_with(" Generating… 1m 05s"), "{activity}");
-    press(&mut app, &[KeyCode::Esc]);
-    assert_refused(&mut app, "esc asks the runtime to stop, which refuses since nothing streams there");
     app.report(Report::Failure("Busy.".to_owned()));
     events.send(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired }).unwrap();
     app.drain_events();
@@ -1308,7 +1290,7 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
     app.perform(Action::Generate(Generate::Send("Hi".to_owned())));
     while requests.arrived().path != "/api/extra/generate/stream" {}
     to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Esc]);
+    ctrl(&mut app, 'q');
     while requests.arrived().path != "/api/extra/abort" {}
     assert_eq!(take_report(&mut app), None, "the stop was taken");
     press(&mut app, &[KeyCode::Up]);
@@ -2479,12 +2461,10 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
         assert_eq!(composer(&app), text, "{text}: nothing, the text kept");
         assert!(app.boxes.is_empty() && refused(&mut app).is_none());
     }
-    clear(&mut app);
-    press(&mut app, &[KeyCode::Esc]);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Char('/'), KeyCode::Char('e'), KeyCode::Char('i'), KeyCode::Char('h')]);
     let nothing = app.boxes.is_empty() && app.search.is_none() && shown_chat(&app).edit.is_none();
-    assert!(nothing, "no tree, search, edit or itemization");
+    assert!(nothing, "no search, edit or itemization");
     assert!(shown_chat(&app).turns.iter().all(|turn| !turn.hidden), "no hide");
     ctrl(&mut app, 's');
     assert_eq!(picker(&mut app).chosen().map(|entry| entry.id.clone()), Some(id.clone()));

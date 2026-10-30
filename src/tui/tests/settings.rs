@@ -58,8 +58,6 @@ fn a_first_start_opens_the_connection_settings_over_the_picker() {
     assert_shows(&mut app, FIRST_RUN);
     app.report(Report::Notice("Imported 1 message.".to_owned()));
     assert_hides(&mut app, FIRST_RUN);
-    press(&mut app, &[KeyCode::Right]);
-    assert_hides(&mut app, FIRST_RUN);
     app.set_notice(None);
     assert_shows(&mut app, FIRST_RUN);
     press(&mut app, &[KeyCode::Esc]);

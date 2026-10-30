@@ -191,7 +191,8 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     assert!(window(&mut app)[1].starts_with("❯"), "dragged down to its first, under the tab bar");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "esc with nothing typed closes");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Home, KeyCode::Enter]);
+    command(&mut app, "/tree");
+    press(&mut app, &[KeyCode::Home, KeyCode::Enter]);
     assert!(app.boxes.is_empty() && transcript(&app).is_empty(), "the chat row starts over; no greetings, no path");
 }
 
@@ -249,7 +250,8 @@ fn the_footer_notes_the_highlighted_row_s_times_message_number_and_model() {
 fn a_switch_from_the_tree_makes_the_turn_the_leaf() {
     let (mut app, _events) = start();
     let (id, turns) = forked_chat(&mut app);
-    press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
+    command(&mut app, "/tree");
+    press(&mut app, &[KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
     assert!(app.boxes.is_empty(), "a switch closes the box");
     assert_eq!(transcript(&app), ["first question", "first answer"], "the path ends at the reply");
     let place = (app.focus, shown_chat(&app).marked(), shown_transcript(&app).pinned);
@@ -642,12 +644,10 @@ fn a_search_finds_its_words_in_order_and_a_capital_only_as_typed() {
 }
 
 #[test]
-fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
+fn the_tree_opens_by_command_and_closes_by_esc_and_enter_on_the_leaf() {
     let (mut app, _events) = start();
-    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-    assert!(app.boxes.is_empty(), "no chat, no tree");
     forked_chat(&mut app);
-    press(&mut app, &[KeyCode::Esc]);
+    command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Tab, KeyCode::Home, KeyCode::Right]);
     type_text(&mut app, "q");
     press(&mut app, &[KeyCode::Esc]);

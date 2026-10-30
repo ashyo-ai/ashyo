@@ -457,9 +457,6 @@ fn a_message_number_list_is_the_union_of_its_numbers_and_ranges() {
 #[test]
 fn only_the_quit_command_quits_asking_first_while_streaming_or_editing() {
     let (mut app, _events) = start();
-    ctrl(&mut app, 'c');
-    ctrl(&mut app, 'c');
-    assert!(!app.quit, "ctrl+c twice is no quit");
     command(&mut app, "/quit");
     assert!(app.quit, "with nothing running it leaves at once");
 
@@ -506,37 +503,54 @@ fn a_termination_request_leaves_mid_stream_without_the_question() {
 }
 
 #[test]
-fn esc_closes_one_thing_a_press_in_order() {
+fn esc_twice_within_300_ms_keeps_the_composer_s_text_in_its_history_and_clears_it() {
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 1);
     draw(&mut app, 80, 24);
-    type_text(&mut app, "/tree");
+    type_text(&mut app, "/t");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    assert_eq!((composer(&app), app.dock.is_none()), ("/t", true), "the esc that closes the dock is no first press");
+    replace(&mut app, "draft");
     chord(&mut app, KeyCode::Left, KeyModifiers::SHIFT);
-    assert!(app.dock.is_some() && app.composer.editor.selection().is_some());
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.composer.editor.selection().is_none() && app.dock.is_some(), "a selection first");
+    advance(301);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.dock.is_none() && composer(&app) == "/tree", "then the dock");
-    press(&mut app, &[KeyCode::Enter]);
+    let kept = (composer(&app), app.composer.editor.selected_text());
+    assert_eq!(kept, ("draft", Some("t")), "presses apart do nothing, the selection kept");
+    press(&mut app, &[KeyCode::End, KeyCode::Esc, KeyCode::Right, KeyCode::Esc]);
+    assert_eq!(composer(&app), "draft", "a key between them does nothing");
+    app.handle_input(Event::Paste("!".to_owned()));
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(composer(&app), "draft!", "nor does a terminal paste");
+    advance(300);
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(composer(&app), "", "within 300 ms the text goes");
+    ctrl(&mut app, 'z');
+    assert_eq!(composer(&app), "draft!", "in one undo step");
+    app.report(Report::Failure("Not now.".to_owned()));
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    assert_eq!((composer(&app), &app.notice), ("", &None), "the esc that dismisses a notice is the first press");
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(composer(&app), "draft!", "up recalls the text from the history");
+}
+
+#[test]
+fn ctrl_q_stops_the_shown_reply_from_the_search_but_not_under_a_box_or_the_quit_question() {
+    let (mut app, _events) = start();
+    chat_with_turns(&mut app, 1);
     set_live(&mut app, Generate::Send(String::new()));
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty(), "then a box");
-    assert_eq!(take_report(&mut app), None);
-    press(&mut app, &[KeyCode::Esc]);
-    assert_refused(&mut app, "then the generation, which the runtime refuses to stop");
-    shown_chat_mut(&mut app).live = None;
-    to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty(), "nothing to close or stop, composer empty, transcript focused: nothing");
-    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))), "and with the empty composer focused: turn tree");
+    ctrl(&mut app, 's');
+    ctrl(&mut app, 'q');
+    assert_eq!(take_report(&mut app), None, "a box keeps it");
     esc_closes(&mut app);
-    type_text(&mut app, "draft");
-    for _ in 0..2 {
-        press(&mut app, &[KeyCode::Esc]);
-        assert!(composer(&app) == "draft" && app.boxes.is_empty(), "a draft: nothing, press after press");
-    }
+    command(&mut app, "/quit");
+    ctrl(&mut app, 'q');
+    assert_eq!(take_report(&mut app), None, "so does the quit question");
+    press(&mut app, &[KeyCode::Esc]);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('/')]);
+    ctrl(&mut app, 'q');
+    assert_refused(&mut app, "the search lets it reach the runtime, which refuses since nothing streams there");
 }
 
 #[test]

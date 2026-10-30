@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ashyo::chat::INPUT_LIMIT;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use log::warn;
@@ -26,6 +28,8 @@ pub const NO_CHAT: &str = "no chat is open; press ctrl+s to pick a chat";
 pub const OPENING: &str = "the chat is still opening";
 
 pub const SAVING: &str = "the chat is still saving; try again in a moment";
+
+const DOUBLE_ESCAPE: Duration = Duration::from_millis(300);
 
 fn control(key: &KeyEvent, c: char) -> bool {
     key.code == KeyCode::Char(c)
@@ -114,17 +118,16 @@ impl App {
 
     pub fn handle_key(&mut self, key: KeyEvent) {
         self.shown.iter_mut().for_each(|session| session.kept = None);
+        let doubled = self.escaped.take().is_some_and(|at| self.now().saturating_duration_since(at) <= DOUBLE_ESCAPE);
         if self.capture_key(&key) || self.too_small() {
             return;
         }
-        if plain(&key, KeyCode::Esc) && self.notice.is_some() {
-            self.set_notice(None);
-            if self.boxes.is_empty() {
-                return;
-            }
-        }
+        self.set_notice(None);
         if self.quit_prompt {
             return self.quit_prompt_key(key);
+        }
+        if control(&key, 'q') && self.boxes.is_empty() && self.live().is_some() {
+            return self.perform(Action::Stop);
         }
         if self.selection_key(&key) {
             return;
@@ -163,7 +166,7 @@ impl App {
         match key.code {
             KeyCode::Up if chord => return self.step_focus(-1),
             KeyCode::Down if chord => return self.step_focus(1),
-            KeyCode::Esc if key.modifiers.is_empty() => return self.escape(),
+            KeyCode::Esc if key.modifiers.is_empty() => return self.escape(doubled),
             KeyCode::PageUp | KeyCode::PageDown if key.modifiers.is_empty() => {
                 return self.page(key);
             }
@@ -296,13 +299,12 @@ impl App {
     }
 
     fn selection_key(&mut self, key: &KeyEvent) -> bool {
-        let dragged = self.boxes.is_empty() && self.shown.as_ref().is_some_and(|session| session.selection.on);
-        if plain(key, KeyCode::Esc) && self.search.is_none() && (dragged || self.selected_text().is_some()) {
-            self.clear_selection();
-            return true;
-        }
         if self.selected_text().is_none() {
             return false;
+        }
+        if plain(key, KeyCode::Esc) && self.search.is_none() && !self.boxes.is_empty() {
+            self.clear_selection();
+            return true;
         }
         if copying(key) && (!self.boxes.is_empty() || self.focus == Focus::Composer) {
             self.copy();
@@ -503,6 +505,8 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str) {
+        self.set_notice(None);
+        self.escaped = None;
         if text.is_empty() {
             return;
         }
@@ -540,13 +544,15 @@ impl App {
         self.focus = focus;
     }
 
-    fn escape(&mut self) {
+    fn escape(&mut self, doubled: bool) {
         if let Some(chat) = self.chat_mut().filter(|chat| chat.anchor.is_some()) {
             chat.anchor = None;
-        } else if self.live().is_some() {
-            self.perform(Action::Stop);
-        } else if self.focus == Focus::Composer && self.composer.text().is_empty() {
-            self.open_tree();
+        } else if self.focus == Focus::Composer && !doubled {
+            self.escaped = Some(self.now());
+        } else if self.focus == Focus::Composer {
+            let text = self.composer.text().trim().to_owned();
+            self.record_input(&text);
+            self.put_composer(String::new());
         }
     }
 
@@ -625,7 +631,6 @@ impl App {
 
     fn submit(&mut self) {
         self.dock = None;
-        self.set_notice(None);
         let text = self.composer.text().trim().to_owned();
         if self.chat().is_none() && !self.opening.is_empty() && needs_chat(&text) {
             return self.fail(Failure::refusal(OPENING));

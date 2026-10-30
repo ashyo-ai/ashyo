@@ -251,6 +251,7 @@ pub struct App {
     pub focus: Focus,
     pub dock: Option<Dock>,
     pub recall: Option<(usize, String)>,
+    pub escaped: Option<Instant>,
     refresh_failed: Option<String>,
     refresh_logged: Option<String>,
     pub drag: Option<Drag>,
@@ -360,6 +361,7 @@ impl App {
             focus: Focus::Composer,
             dock: None,
             recall: None,
+            escaped: None,
             refresh_failed: None,
             refresh_logged: None,
             drag: None,
@@ -475,7 +477,7 @@ impl App {
     }
 
     pub fn open_tree(&mut self) {
-        let Some(Session { chat, .. }) = self.shown.as_mut().filter(|session| !session.chat.loading()) else {
+        let Some(Session { chat, .. }) = self.shown.as_mut() else {
             return;
         };
         let opened = self.runtime.tree_revision(&chat.id).and_then(|built| match chat.tree.take() {
