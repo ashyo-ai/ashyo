@@ -12,8 +12,6 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui_explorer::{File, FileExplorer, FileExplorerBuilder};
-use serde::Deserialize;
-use serde_json::json;
 
 use super::app::{Action, Command, logged};
 use super::board::{LOADING, NAME_REQUIRED};
@@ -23,7 +21,7 @@ use super::popup::{Outcome, Popup};
 use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
 use super::surface::{Answered, Pane};
 use super::theme::{P, band, bold, fg};
-use crate::disk::write_atomic;
+use crate::disk::{DialogState, write_atomic};
 
 pub const IMPORT_KEYS: &str = "enter: open or pick, backspace: parent, alt+h: hidden files, esc: back";
 
@@ -95,29 +93,6 @@ impl Pick {
         write_atomic(path, &text, false).map_err(|error| runtime::Error::Io { path: path.to_owned(), error })?;
         info!("Exported {what} to {}", path.display());
         Ok(())
-    }
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct DialogState {
-    pub directory: Option<PathBuf>,
-    pub hidden: bool,
-    #[serde(skip)]
-    file: PathBuf,
-}
-
-impl DialogState {
-    pub fn load(data: &Path) -> DialogState {
-        let file = data.join("file-dialog.json");
-        let saved = fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok());
-        DialogState { file, ..saved.unwrap_or_default() }
-    }
-
-    pub fn save(&self) -> runtime::Result<()> {
-        let directory = self.directory.as_ref().map(|directory| directory.to_string_lossy());
-        let text = json!({"directory": directory, "hidden": self.hidden}).to_string();
-        write_atomic(&self.file, &text, false).map_err(|error| runtime::Error::Io { path: self.file.clone(), error })
     }
 }
 

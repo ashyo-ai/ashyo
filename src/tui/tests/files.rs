@@ -1,9 +1,10 @@
 use ashyo::transcript::{self, Format};
 
 use super::super::board::LOADING;
-use super::super::files::{DialogState, EXPORT_KEYS, FILE_NAME, Files, IMPORT_KEYS, NO_DOTS, NO_SLASH};
+use super::super::files::{EXPORT_KEYS, FILE_NAME, Files, IMPORT_KEYS, NO_DOTS, NO_SLASH};
 use super::super::picker::EXPORT_AS;
 use super::*;
+use crate::disk::DialogState;
 
 fn files(app: &mut App) -> &mut Files {
     match app.boxes.last_mut() {

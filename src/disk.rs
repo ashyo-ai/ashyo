@@ -9,8 +9,11 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ashyo::chat::Fault;
+use ashyo::runtime;
 use ashyo::storage::{Build, FileError, Name, Stamp, Storage};
 use rusqlite::{Connection, OpenFlags};
+use serde::Deserialize;
+use serde_json::json;
 
 const TEMP_NAME_BYTES: usize = 128;
 
@@ -61,6 +64,29 @@ pub fn write_atomic(path: &Path, text: &str, private: bool) -> io::Result<()> {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct DialogState {
+    pub directory: Option<PathBuf>,
+    pub hidden: bool,
+    #[serde(skip)]
+    file: PathBuf,
+}
+
+impl DialogState {
+    pub fn load(data: &Path) -> DialogState {
+        let file = data.join("file-dialog.json");
+        let saved = fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok());
+        DialogState { file, ..saved.unwrap_or_default() }
+    }
+
+    pub fn save(&self) -> runtime::Result<()> {
+        let directory = self.directory.as_ref().map(|directory| directory.to_string_lossy());
+        let text = json!({"directory": directory, "hidden": self.hidden}).to_string();
+        write_atomic(&self.file, &text, false).map_err(|error| runtime::Error::Io { path: self.file.clone(), error })
+    }
 }
 
 fn remove_if_present(path: &Path) -> io::Result<()> {
@@ -230,10 +256,12 @@ mod tests {
     use std::sync::Arc;
 
     use ashyo::chat::Role;
+    use ashyo::config::LogLevel;
     use ashyo::runtime::{Error, Runtime};
     use ashyo::transport::{self, Network, Request, Response, Stop};
 
     use super::*;
+    use crate::logging::{LOG_FILE, Logging};
     use crate::support::scratch;
 
     struct Offline;
@@ -336,6 +364,23 @@ mod tests {
         assert_eq!(error.to_string(), "Another copy of Ashyo is already running.");
         drop(first);
         prepared(Disk::at(root.join("data").join("chats"), root.join("data"))).unwrap();
+    }
+
+    #[test]
+    fn the_log_file_opens_in_the_data_folder_once_logging_is_on() {
+        let disk = disk(&scratch::dir("log"));
+        Logging::new(disk.data()).apply(LogLevel::Info).unwrap();
+        assert!(disk.data().join(LOG_FILE).is_file());
+    }
+
+    #[test]
+    fn the_file_dialog_remembers_its_folder_in_the_data_folder() {
+        let data = scratch::made("dialog");
+        let mut state = DialogState::load(&data);
+        (state.directory, state.hidden) = (Some(data.clone()), true);
+        state.save().unwrap();
+        let remembered = DialogState::load(&data);
+        assert_eq!((remembered.directory, remembered.hidden), (Some(data), true));
     }
 
     #[test]

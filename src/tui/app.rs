@@ -25,7 +25,7 @@ use super::chat::{Batch, Blocks, Chat, Key, Look, Matches, Stamp};
 use super::completion::Dock;
 use super::composer::Composer;
 use super::field::{Field, Target};
-use super::files::{self, DialogState, Files, Pick};
+use super::files::{self, Files, Pick};
 use super::format;
 use super::inspector::{Inspector, Itemization};
 use super::logs::Logs;
@@ -35,6 +35,7 @@ use super::search::Search;
 use super::session::Session;
 use super::surface::{Answered, Surface};
 use super::tree::Tree;
+use crate::disk::DialogState;
 use crate::logging::{LOG_FILE, Logging};
 
 const DRAFT_PAUSE: Duration = Duration::from_secs(1);
