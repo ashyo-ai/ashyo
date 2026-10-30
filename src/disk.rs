@@ -152,7 +152,9 @@ impl Storage for Disk {
     }
 
     fn stamp(&self, name: Name) -> Stamp {
-        fs::metadata(self.place(name)).map_or_else(
+        let path = self.place(name);
+        let metadata = if name == Name::Credentials { fs::symlink_metadata(path) } else { fs::metadata(path) };
+        metadata.map_or_else(
             |_| Stamp::default(),
             |metadata| Stamp { size: metadata.len(), modified: metadata.modified().ok(), mode: metadata.mode() },
         )
@@ -316,6 +318,17 @@ mod tests {
         fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
         let linked = "the credentials file must be a regular file, not a symlink";
         assert_eq!([link, folder, refused()], [linked, linked, "permissions 0644 expose credentials; require 0600"]);
+    }
+
+    #[test]
+    fn a_link_put_in_place_of_the_credentials_changes_their_stamp() {
+        let root = scratch::dir("relinked");
+        let (disk, data) = (disk(&root), root.join("data"));
+        disk.write(Name::Credentials, "{}").unwrap();
+        let stamp = disk.stamp(Name::Credentials);
+        fs::rename(data.join("auth.json"), data.join("keys.json")).unwrap();
+        symlink("keys.json", data.join("auth.json")).unwrap();
+        assert_ne!(disk.stamp(Name::Credentials), stamp);
     }
 
     #[test]
