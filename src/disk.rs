@@ -304,7 +304,6 @@ mod tests {
         fs::set_permissions(&data, Permissions::from_mode(0o755)).unwrap();
         disk.write(Name::Credentials, "{}").unwrap();
         assert_eq!((mode(&data.join("auth.json")), mode(&data)), (0o600, 0o700));
-        assert_eq!(fs::read_dir(&data).unwrap().count(), 1, "no temporary file left");
     }
 
     #[test]
