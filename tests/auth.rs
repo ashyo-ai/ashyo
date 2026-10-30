@@ -67,12 +67,15 @@ fn what_the_store_does_not_interpret_is_written_back_unchanged() {
     let (memory, runtime) = seeded_credentials(&value);
     runtime.set_credential(openrouter::KEY, "Personal", api_key("sk")).unwrap();
     let written = read(&memory);
-    assert_eq!(written["providers"], go);
-    assert_eq!(written["extra"], json!([1]));
+    assert_eq!((&written["providers"], &written["extra"]), (&go, &json!([1])));
     assert_eq!(written["accounts"]["retired"], gone);
     assert_eq!(written["accounts"]["openrouter"]["Personal"], api_key("sk"));
-    let go_only = json!({"version": 1, "providers": go});
-    let (memory, runtime) = seeded_credentials(&go_only);
+}
+
+#[test]
+fn a_file_of_another_store_holds_no_account_and_keeps_its_providers_when_one_is_added() {
+    let go = json!({"openrouter": {"type": "api_key", "apiKey": "go-key"}});
+    let (memory, runtime) = seeded_credentials(&json!({"version": 1, "providers": go}));
     assert_eq!(runtime.accounts(openrouter::KEY).unwrap(), Vec::<String>::new());
     runtime.add_account(koboldcpp::KEY, "Home").unwrap();
     let written = read(&memory);
@@ -81,23 +84,39 @@ fn what_the_store_does_not_interpret_is_written_back_unchanged() {
 }
 
 #[test]
-fn accounts_are_named_under_the_preset_name_rules() {
-    let (memory, runtime) = scratch::prepared();
-    let provider = openrouter::KEY;
-    assert_eq!(runtime.add_account(provider, "  My \t Work  ").unwrap(), "My Work");
+fn an_account_name_is_collapsed_and_trimmed_and_free_per_provider() {
+    let (_, runtime) = scratch::prepared();
+    assert_eq!(runtime.add_account(openrouter::KEY, "  My \t Work  ").unwrap(), "My Work");
     assert_eq!(runtime.add_account(koboldcpp::KEY, "My Work").unwrap(), "My Work");
-    let taken = runtime.add_account(provider, "My  Work").unwrap_err();
+    let taken = runtime.add_account(openrouter::KEY, "My  Work").unwrap_err();
     assert!(matches!(taken, Error::Auth(auth::Error::NameTaken { .. })), "{taken}");
-    let blank = runtime.add_account(provider, " \t ").unwrap_err();
+    let blank = runtime.add_account(openrouter::KEY, " \t ").unwrap_err();
     assert!(matches!(blank, Error::Auth(auth::Error::NameRequired)));
-    runtime.set_credential(provider, "Personal", api_key("sk")).unwrap();
+}
+
+fn two_accounts() -> (Memory, Runtime) {
+    let (memory, runtime) = scratch::prepared();
+    runtime.add_account(openrouter::KEY, "My Work").unwrap();
+    runtime.set_credential(openrouter::KEY, "Personal", api_key("sk")).unwrap();
+    (memory, runtime)
+}
+
+#[test]
+fn an_added_account_holds_no_key_and_a_set_credential_holds_its_key() {
+    let (_, runtime) = two_accounts();
+    let provider = openrouter::KEY;
     assert_eq!(runtime.accounts(provider).unwrap(), ["My Work", "Personal"]);
     assert_eq!(runtime.credential(provider, "My Work").unwrap(), Some(json!({"type": "none"})));
     assert_eq!(runtime.api_key(provider, "My Work").unwrap(), None);
     assert_eq!(runtime.api_key(provider, "Personal").unwrap().as_deref(), Some("sk"));
     let unknown = runtime.api_key(provider, "Nobody").unwrap_err();
     assert_eq!(unknown.to_string(), "OpenRouter has no account named \"Nobody\".");
+}
 
+#[test]
+fn an_account_renamed_to_its_trimmed_name_keeps_its_key_unless_the_name_is_taken_or_unknown() {
+    let (_, runtime) = two_accounts();
+    let provider = openrouter::KEY;
     let taken = runtime.rename_account(provider, "My Work", "Personal").unwrap_err();
     assert!(matches!(taken, Error::Auth(auth::Error::NameTaken { .. })));
     let missing = runtime.rename_account(provider, "Nobody", "Somebody").unwrap_err();
@@ -105,14 +124,15 @@ fn accounts_are_named_under_the_preset_name_rules() {
     assert_eq!(runtime.rename_account(provider, "Personal", " Home ").unwrap(), "Home");
     assert_eq!(runtime.api_key(provider, "Home").unwrap().as_deref(), Some("sk"));
     assert_eq!(runtime.accounts(provider).unwrap(), ["Home", "My Work"]);
+}
 
-    runtime.remove_account(provider, "Home").unwrap();
-    let missing = runtime.remove_account(provider, "Home").unwrap_err();
+#[test]
+fn a_removed_account_leaves_the_file_and_cannot_be_removed_again() {
+    let (memory, runtime) = two_accounts();
+    runtime.remove_account(openrouter::KEY, "Personal").unwrap();
+    let missing = runtime.remove_account(openrouter::KEY, "Personal").unwrap_err();
     assert!(matches!(missing, Error::UnknownAccount { .. }));
-    assert_eq!(
-        read(&memory)["accounts"],
-        json!({"openrouter": {"My Work": {"type": "none"}}, "koboldcpp": {"My Work": {"type": "none"}}})
-    );
+    assert_eq!(read(&memory)["accounts"], json!({"openrouter": {"My Work": {"type": "none"}}}));
 }
 
 #[test]

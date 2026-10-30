@@ -2,8 +2,8 @@ use std::fs;
 use std::path::Path;
 
 use ashyo::config::{
-    Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind, LoreEntry, LorePosition, Number, Persona,
-    Protocol, ReasoningDisplay, Refusal, StopSequence, builtin, join_keys, split_keys,
+    Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind, LoreEntry, Number, Persona, Protocol,
+    ReasoningDisplay, Refusal, StopSequence, builtin, join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
 use ashyo::storage::{Name, Storage};
@@ -48,54 +48,77 @@ fn chatml(config: &mut Config) -> &mut InstructTemplate {
 }
 
 #[test]
-fn loading_fills_in_the_defaults_and_never_writes_the_file() {
+fn loading_a_missing_file_fills_in_the_defaults_and_writes_nothing() {
     let memory = Memory::default();
     let config = Config::load(&memory).unwrap();
     assert_eq!(config, Config::default());
-    assert!(!memory.exists(Name::Config), "nothing written for a missing file");
+    assert!(!memory.exists(Name::Config));
     assert_eq!(config.to_value(), json!({"version": 0}));
-    assert_eq!(load(&json!({"version": 0})).unwrap(), config);
-    assert_eq!(load(&json!({})).unwrap(), config);
-    let text = r#"{"backend": {"read_timeout": 60}}"#;
-    memory.write(Name::Config, text).unwrap();
-    let config = Config::load(&memory).unwrap();
-    assert_eq!(config.backend.read_timeout, 60);
-    assert_eq!(memory.file(Name::Config).as_deref(), Some(text), "never rewritten by a load");
+    assert_eq!((load(&json!({"version": 0})).unwrap(), load(&json!({})).unwrap()), (config.clone(), config));
 }
 
 #[test]
-fn the_chat_defaults_round_trip_and_write_only_what_differs() {
-    let items = json!({
+fn loading_a_file_never_rewrites_it() {
+    let text = r#"{"backend": {"read_timeout": 60}}"#;
+    let memory = scratch::holding(Name::Config, &serde_json::from_str(text).unwrap());
+    let config = Config::load(&memory).unwrap();
+    assert_eq!(config.backend.read_timeout, 60);
+    assert_eq!(memory.file(Name::Config).as_deref(), Some(r#"{"backend":{"read_timeout":60}}"#));
+}
+
+fn default_items() -> Value {
+    json!({
         "version": 0, "connection_presets": [kobold_preset(json!({}))],
         "sampler_presets": {"text_completions": [{"name": "Precise", "temperature": 0.5}]},
         "personas": [{"name": "Ada", "description": "Me."}]
-    });
-    let defaults = json!({
+    })
+}
+
+fn every_default() -> Value {
+    let mut every = default_items();
+    every["defaults"] = json!({
         "connection": {"preset": "Local", "overrides": {"port": 5002}},
         "chat_completions": {"overrides": {"temperature": 0.5}},
         "text_completions": {"preset": "Precise", "overrides": {"top_k": 40}},
         "system_prompt": {"preset": null, "overrides": {"content": "Be terse."}},
         "instruct_template": {"preset": "ChatML"}, "persona": {"preset": "Ada", "overrides": {"description": "Tired."}}
     });
-    let mut every = items.clone();
-    every["defaults"] = defaults;
-    let config = load(&every.clone()).unwrap();
+    every
+}
+
+#[test]
+fn the_chat_defaults_load_their_selections_and_overrides() {
+    let config = load(&every_default()).unwrap();
     let state = &config.defaults;
-    assert_eq!(state.selection(Kind::Connection), Some("Local"));
-    assert_eq!(state.overrides(Kind::Connection).unwrap()["port"], json!(5002));
-    assert_eq!(state.overrides(Kind::ChatCompletions).unwrap()["temperature"], json!(0.5));
-    assert_eq!(state.selection(Kind::ChatCompletions), None);
-    assert_eq!(state.selection(Kind::TextCompletions), Some("Precise"));
-    assert_eq!(state.selection(Kind::SystemPrompt), None);
-    assert_eq!(state.selection(Kind::ContextTemplate), Some(builtin::DEFAULT_CONTEXT_TEMPLATE));
-    assert_eq!(state.selection(Kind::Character), Some(builtin::DEFAULT_CHARACTER));
+    let selections = [Kind::Connection, Kind::ChatCompletions, Kind::TextCompletions, Kind::SystemPrompt]
+        .map(|kind| state.selection(kind));
+    assert_eq!(selections, [Some("Local"), None, Some("Precise"), None]);
+    let overrides = (state.overrides(Kind::Connection).unwrap(), state.overrides(Kind::ChatCompletions).unwrap());
+    assert_eq!((&overrides.0["port"], &overrides.1["temperature"]), (&json!(5002), &json!(0.5)));
+}
+
+#[test]
+fn the_chat_defaults_left_out_select_the_built_in_items() {
+    let config = load(&every_default()).unwrap();
+    let state = &config.defaults;
+    let selections = (state.selection(Kind::ContextTemplate), state.selection(Kind::Character));
+    assert_eq!(selections, (Some(builtin::DEFAULT_CONTEXT_TEMPLATE), Some(builtin::DEFAULT_CHARACTER)));
+}
+
+#[test]
+fn the_chat_defaults_round_trip() {
+    let every = every_default();
+    let config = load(&every).unwrap();
     assert_eq!(config.to_value(), every);
     assert_eq!(load(&config.to_value()).unwrap(), config);
+}
 
-    let mut config = load(&items.clone()).unwrap();
+#[test]
+fn the_chat_defaults_write_only_what_differs_from_the_built_in() {
+    let mut config = load(&default_items()).unwrap();
     config.defaults.select(Kind::Persona, Some("Ada".to_owned()));
     config.defaults.select(Kind::ContextTemplate, Some(builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned()));
-    let mut expected = items;
+    let mut expected = default_items();
     expected["defaults"] = json!({"persona": {"preset": "Ada"}});
     assert_eq!(config.to_value(), expected);
 }
@@ -475,7 +498,7 @@ fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
 }
 
 #[test]
-fn every_entry_of_a_book_holds_a_uid_of_its_own_and_a_new_one_takes_the_book_s_next() {
+fn every_entry_of_a_book_must_hold_a_uid_of_its_own() {
     let book = |entries: Value| json!({"lore_books": [{"name": "World", "entries": entries}]});
     let (error, path) = error_path(&book(json!([{"uid": 0}, {"content": "No uid."}])));
     assert!(matches!(error, Error::MissingKey { .. }));
@@ -483,84 +506,135 @@ fn every_entry_of_a_book_holds_a_uid_of_its_own_and_a_new_one_takes_the_book_s_n
     let (error, path) = error_path(&book(json!([{"uid": 4}, {"uid": 2}, {"uid": 4}])));
     assert!(matches!(error, Error::DuplicateUid { uid: 4, .. }));
     assert_eq!(path, "config.lore_books[0].entries[2].uid", "and refuses a repeat");
-    let highest = json!({"lore_books": [{"name": "World", "next_uid": 1, "entries": [{"uid": 2_147_483_646i64}]}]});
-    let raised = "a mark below an entry's uid is raised past it, the highest uid leaving it room";
-    assert_eq!(load(&highest).unwrap().lore_book("World").unwrap().next_uid, 2_147_483_647, "{raised}");
-    let (error, path) = error_path(&json!({"lore_books": [{"name": "World", "next_uid": 2_147_483_648i64}]}));
-    assert!(matches!(error, Error::InvalidValue { .. }));
-    assert_eq!(path, "config.lore_books[0].next_uid", "a mark past the bound is refused, so numbering never overflows");
-    let mut config = Config::default();
-    let entries = json!([{"uid": 5}, {}, {"uid": 2}, {}]);
-    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    let book = |config: &Config| {
-        let book = config.lore_book("World").unwrap();
-        (book.entries.iter().map(|entry| entry.uid).collect::<Vec<i64>>(), book.next_uid)
-    };
-    assert_eq!(book(&config), (vec![5, 6, 2, 7], 8), "past the highest given, in order");
-    let mut entries = config.current_fields(Kind::LoreBook, Some("World")).unwrap()["entries"].clone();
-    let list = entries.as_array_mut().unwrap();
-    list.swap(0, 3);
-    list.retain(|entry| entry["uid"] != 5);
-    list.push(json!({}));
-    config.update_item(Kind::LoreBook, "World", &map(json!({"entries": entries}))).unwrap();
-    assert_eq!(book(&config), (vec![7, 6, 2, 8], 9), "a move keeps them and a new entry takes the next");
-    let mut entries = config.current_fields(Kind::LoreBook, Some("World")).unwrap()["entries"].clone();
-    let list = entries.as_array_mut().unwrap();
-    list.pop();
-    list.push(json!({}));
-    config.update_item(Kind::LoreBook, "World", &map(json!({"entries": entries}))).unwrap();
-    assert_eq!(book(&config), (vec![7, 6, 2, 9], 10), "a deleted entry's uid is never given again");
 }
 
 #[test]
-fn an_entry_edit_changes_that_entry_and_refuses_a_bad_value_by_its_label() {
+fn a_books_next_uid_is_raised_past_its_highest_entry_and_refused_past_the_bound() {
+    let highest = json!({"lore_books": [{"name": "World", "next_uid": 1, "entries": [{"uid": 2_147_483_646i64}]}]});
+    assert_eq!(load(&highest).unwrap().lore_book("World").unwrap().next_uid, 2_147_483_647);
+    let (error, path) = error_path(&json!({"lore_books": [{"name": "World", "next_uid": 2_147_483_648i64}]}));
+    assert!(matches!(error, Error::InvalidValue { .. }));
+    assert_eq!(path, "config.lore_books[0].next_uid", "so numbering never overflows");
+}
+
+fn numbered() -> Config {
+    let mut config = Config::default();
+    let entries = json!([{"uid": 5}, {}, {"uid": 2}, {}]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config
+}
+
+fn uids(config: &Config) -> (Vec<i64>, i64) {
+    let book = config.lore_book("World").unwrap();
+    (book.entries.iter().map(|entry| entry.uid).collect(), book.next_uid)
+}
+
+fn edit_entries(config: &mut Config, edit: impl FnOnce(&mut Vec<Value>)) {
+    let mut entries = config.current_fields(Kind::LoreBook, Some("World")).unwrap()["entries"].clone();
+    edit(entries.as_array_mut().unwrap());
+    config.update_item(Kind::LoreBook, "World", &map(json!({"entries": entries}))).unwrap();
+}
+
+#[test]
+fn a_new_entry_takes_the_uid_past_the_highest_given_in_order() {
+    assert_eq!(uids(&numbered()), (vec![5, 6, 2, 7], 8));
+}
+
+#[test]
+fn a_moved_entry_keeps_its_uid_and_a_new_one_takes_the_next() {
+    let mut config = numbered();
+    edit_entries(&mut config, |list| {
+        list.swap(0, 3);
+        list.retain(|entry| entry["uid"] != 5);
+        list.push(json!({}));
+    });
+    assert_eq!(uids(&config), (vec![7, 6, 2, 8], 9));
+}
+
+#[test]
+fn a_deleted_entrys_uid_is_never_given_again() {
+    let mut config = numbered();
+    edit_entries(&mut config, |list| {
+        list.pop();
+        list.push(json!({}));
+    });
+    assert_eq!(uids(&config), (vec![5, 6, 2, 8], 9));
+}
+
+fn one_two() -> Config {
     let mut config = Config::default();
     let entries = json!([{"content": "One."}, {"content": "Two."}]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config
+}
+
+#[test]
+fn an_entry_edit_changes_that_entry_alone() {
+    let mut config = one_two();
     config.update_lore_entry("World", 1, &map(json!({"keys": ["mill"], "insertion_order": 4}))).unwrap();
     let world = config.lore_book("World").unwrap();
     assert_eq!((world.entries[1].keys.clone(), world.entries[1].insertion_order), (vec!["mill".to_owned()], 4));
     assert_eq!(world.entries[0].content, "One.");
-    let refusal = |config: &mut Config, index: usize, values: Value| {
-        let error = config.update_lore_entry("World", index, &map(values)).unwrap_err();
-        ashyo::runtime::Error::from(error).to_string()
-    };
-    assert_eq!(refusal(&mut config, 0, json!({"insertion_order": "high"})), "Insertion order must be an integer.");
-    assert_eq!(
-        refusal(&mut config, 0, json!({"position": "middle"})),
-        "Position must be one of: before_char, after_char, before_examples, after_examples, at_depth."
-    );
-    assert_eq!(refusal(&mut config, 0, json!({"scan_depth": 1001})), "Scan depth must be between 0 and 1000.");
-    assert_eq!(refusal(&mut config, 0, json!({"depth": 10_000})), "Depth must be between 0 and 9999.");
-    assert_eq!(refusal(&mut config, 0, json!({"role": "narrator"})), "Role must be one of: system, user, assistant.");
-    assert_eq!(refusal(&mut config, 2, json!({"insertion_order": 1})), "This lore book has no entry 3.");
 }
 
 #[test]
-fn an_entry_sent_to_another_book_lands_last_there_whole_under_that_book_s_next_uid() {
+fn an_entry_edit_refuses_a_bad_value_by_its_label_and_an_entry_past_the_end() {
+    let mut config = one_two();
+    for (index, values, refused) in [
+        (0, json!({"insertion_order": "high"}), "Insertion order must be an integer."),
+        (
+            0,
+            json!({"position": "middle"}),
+            "Position must be one of: before_char, after_char, before_examples, after_examples, at_depth.",
+        ),
+        (0, json!({"scan_depth": 1001}), "Scan depth must be between 0 and 1000."),
+        (0, json!({"depth": 10_000}), "Depth must be between 0 and 9999."),
+        (0, json!({"role": "narrator"}), "Role must be one of: system, user, assistant."),
+        (2, json!({"insertion_order": 1}), "This lore book has no entry 3."),
+    ] {
+        let error = config.update_lore_entry("World", index, &map(values)).unwrap_err();
+        assert_eq!(ashyo::runtime::Error::from(error).to_string(), refused);
+    }
+}
+
+fn two_books() -> Config {
     let mut config = Config::default();
     let entries = json!([{"comment": "Mill", "keys": ["mill"], "insertion_order": 3, "position": "after_char"}, {}]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
     let held = json!([{"uid": 4, "content": "Held."}]);
     config.create_item(Kind::LoreBook, None, "Kingdoms", &map(json!({"next_uid": 9, "entries": held}))).unwrap();
-    let book = |config: &Config, name: &str| config.lore_book(name).unwrap().clone();
-    let mill = book(&config, "World").entries[0].clone();
+    config
+}
+
+#[test]
+fn an_entry_copied_to_another_book_lands_last_there_whole_under_that_books_next_uid() {
+    let mut config = two_books();
+    let mill = config.lore_book("World").unwrap().entries[0].clone();
     assert_eq!(config.send_lore_entry("World", 0, "Kingdoms", false).unwrap(), "Mill", "the label, for the notice");
-    let kingdoms = book(&config, "Kingdoms");
-    assert_eq!(kingdoms.entries[1], LoreEntry { uid: 9, ..mill.clone() }, "every field, the next uid, last");
-    assert_eq!((kingdoms.next_uid, book(&config, "World").entries.len()), (10, 2), "a copy leaves the original");
+    let kingdoms = config.lore_book("Kingdoms").unwrap();
+    assert_eq!(kingdoms.entries[1], LoreEntry { uid: 9, ..mill });
+    assert_eq!((kingdoms.next_uid, config.lore_book("World").unwrap().entries.len()), (10, 2), "the original left");
+}
+
+#[test]
+fn an_entry_moved_to_another_book_leaves_its_own() {
+    let mut config = two_books();
     config.send_lore_entry("World", 0, "Kingdoms", true).unwrap();
-    let (world, kingdoms) = (book(&config, "World"), book(&config, "Kingdoms"));
-    assert_eq!(kingdoms.entries.iter().map(|entry| entry.uid).collect::<Vec<_>>(), [4, 9, 10]);
-    assert_eq!((kingdoms.entries[2].position, kingdoms.entries[2].insertion_order), (LorePosition::AfterChar, 3));
-    assert_eq!((world.entries.len(), world.entries[0].uid), (1, 1), "a move takes it out of its book");
-    let refusal = |config: &mut Config, index: usize, to: &str| {
+    let (world, kingdoms) = (config.lore_book("World").unwrap(), config.lore_book("Kingdoms").unwrap());
+    assert_eq!(kingdoms.entries.iter().map(|entry| entry.uid).collect::<Vec<_>>(), [4, 9]);
+    assert_eq!((world.entries.len(), world.entries[0].uid), (1, 1));
+}
+
+#[test]
+fn an_entry_sent_to_an_unknown_book_or_from_past_the_end_is_refused() {
+    let mut config = two_books();
+    let mut refusal = |index: usize, to: &str| {
         let error = config.send_lore_entry("World", index, to, true).unwrap_err();
         assert!(error.is_refusal());
         error.to_string()
     };
-    assert_eq!(refusal(&mut config, 0, "Realm"), "No lore book is named \"Realm\".");
-    assert_eq!(refusal(&mut config, 3, "Kingdoms"), "This lore book has no entry 4.");
+    assert_eq!(refusal(0, "Realm"), "No lore book is named \"Realm\".");
+    assert_eq!(refusal(3, "Kingdoms"), "This lore book has no entry 4.");
 }
 
 #[test]

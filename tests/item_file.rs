@@ -23,8 +23,7 @@ fn refusal(file: &Value) -> String {
     runtime::Error::from(error).to_string()
 }
 
-#[test]
-fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
+fn exported() -> Config {
     let mut config = Config::default();
     let local = json!({"provider": "koboldcpp", "protocol": "text_completions", "account": "Work", "port": 5001});
     config.create_item(Kind::Connection, None, "Local", &map(local)).unwrap();
@@ -35,6 +34,17 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
                        "character_filter": {"names": ["Aria"], "exclude": true}, "triggers": ["swipe"]});
     let world = json!({"entries": [entry]});
     config.create_item(Kind::LoreBook, None, "World", &map(world)).unwrap();
+    config
+}
+
+fn reimported(config: &mut Config, kind: Kind, name: &str) -> String {
+    let text = config.export_item(kind, name).unwrap();
+    config.import_item(text.as_bytes()).unwrap().name
+}
+
+#[test]
+fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
+    let mut config = exported();
     let items = [
         (Kind::Connection, "Local"),
         (Kind::ChatCompletions, "Warm"),
@@ -61,17 +71,28 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
         let copy = config.current_fields(kind, Some(&imported.name)).unwrap();
         assert_eq!(without(copy, &["name", "account"]), without(fields, &["name", "account"]), "{kind}");
     }
+}
+
+#[test]
+fn a_connection_preset_exports_its_own_providers_fields_and_imports_back_without_an_account() {
+    let mut config = exported();
     let preset = serde_json::from_str::<Value>(&config.export_item(Kind::Connection, "Local").unwrap()).unwrap();
     let keys: Vec<&str> = preset.as_object().unwrap().keys().map(String::as_str).collect();
     assert_eq!(
         keys.join(" "),
-        "version kind name provider protocol address port context_size context_size_auto_update",
-        "a preset's own provider's fields, no account"
+        "version kind name provider protocol address port context_size context_size_auto_update"
     );
-    let copy = config.connection_presets.iter().find(|preset| preset.name == "Local (2)").unwrap();
+    let name = reimported(&mut config, Kind::Connection, "Local");
+    let copy = config.connection_presets.iter().find(|preset| preset.name == name).unwrap();
     assert_eq!((copy.account.as_deref(), copy.port, copy.protocol), (None, Some(5001), Protocol::TextCompletions));
-    let mike = config.personas.iter().find(|persona| persona.name == "User (2)").unwrap();
-    assert_eq!(mike.display_name, "Mike", "the display name travels and keeps through the suffix");
+}
+
+#[test]
+fn a_display_name_travels_with_its_export_and_keeps_through_the_suffix() {
+    let mut config = exported();
+    let name = reimported(&mut config, Kind::Persona, "User");
+    let copy = config.personas.iter().find(|persona| persona.name == name).unwrap();
+    assert_eq!(copy.display_name, "Mike");
 }
 
 #[test]
@@ -88,39 +109,46 @@ fn an_imported_book_numbers_its_entries_without_a_uid_past_its_highest() {
 fn an_item_file_is_refused_for_anything_its_export_would_not_write() {
     let invalid = Config::default().import_item(b"{\"kind\": ").unwrap_err();
     assert_eq!(invalid.to_string(), "Not a valid item file.");
-    assert_eq!(refusal(&json!({})), "Not a valid item file.", "JSON without a kind");
-    assert_eq!(refusal(&json!({"kind": "lorebook", "name": "Lore"})), "Unknown item kind \"lorebook\".");
+    let preset =
+        json!({"kind": "connection_preset", "name": "Local", "provider": "koboldcpp", "protocol": "text_completions"});
+    let mut cases = vec![
+        (json!({}), "Not a valid item file.".to_owned()),
+        (json!({"kind": "lorebook", "name": "Lore"}), "Unknown item kind \"lorebook\".".to_owned()),
+        (
+            json!({"kind": "persona", "name": "Ada", "description": "", "colour.hue": "red"}),
+            "Unknown key \"colour.hue\" in this persona.".to_owned(),
+        ),
+        (
+            json!({"kind": "context_template", "name": "Rows", "rows": [{"section": "persona", "bogus": 1}]}),
+            "Unknown key \"bogus\" in this context template.".to_owned(),
+        ),
+        (json!({"kind": "persona", "name": "Ada"}), "Missing key \"description\" in this persona.".to_owned()),
+        (
+            json!({"kind": "context_template", "name": "Rows", "rows": [{"prefix": "x"}]}),
+            "Missing key \"section\" in this context template.".to_owned(),
+        ),
+        (
+            json!({"kind": "connection_preset", "name": "Local", "provider": "koboldcpp"}),
+            "Missing key \"protocol\" in this connection preset.".to_owned(),
+        ),
+        (json!({"kind": "system_prompt", "name": "  "}), "Name is required.".to_owned()),
+        (
+            json!({"kind": "chat_completions_sampler_preset", "name": "Hot", "temperature": 5}),
+            "Temperature must be between 0.0 and 2.0.".to_owned(),
+        ),
+    ];
     for (version, named) in [(json!(1), "1"), (json!("0"), "\"0\"")] {
         let file = json!({"version": version, "kind": "persona", "name": "Ada", "description": ""});
-        assert_eq!(refusal(&file), format!("Unsupported item file version {named}."));
+        cases.push((file, format!("Unsupported item file version {named}.")));
     }
-    assert_eq!(
-        refusal(&json!({"kind": "persona", "name": "Ada", "description": "", "colour.hue": "red"})),
-        "Unknown key \"colour.hue\" in this persona."
-    );
-    assert_eq!(
-        refusal(&json!({"kind": "context_template", "name": "Rows", "rows": [{"section": "persona", "bogus": 1}]})),
-        "Unknown key \"bogus\" in this context template."
-    );
-    assert_eq!(refusal(&json!({"kind": "persona", "name": "Ada"})), "Missing key \"description\" in this persona.");
-    assert_eq!(
-        refusal(&json!({"kind": "context_template", "name": "Rows", "rows": [{"prefix": "x"}]})),
-        "Missing key \"section\" in this context template."
-    );
-    let preset = json!({"kind": "connection_preset", "name": "Local", "provider": "koboldcpp"});
-    assert_eq!(refusal(&preset.clone()), "Missing key \"protocol\" in this connection preset.");
-    let mut preset = preset;
-    preset["protocol"] = json!("text_completions");
     for (key, value) in [("account", json!("Work")), ("api_key", json!("sk-1")), ("model", json!("m"))] {
         let mut file = preset.clone();
         file[key] = value;
-        assert_eq!(refusal(&file), format!("Unknown key \"{key}\" in this connection preset."));
+        cases.push((file, format!("Unknown key \"{key}\" in this connection preset.")));
     }
-    assert_eq!(refusal(&json!({"kind": "system_prompt", "name": "  "})), "Name is required.");
-    assert_eq!(
-        refusal(&json!({"kind": "chat_completions_sampler_preset", "name": "Hot", "temperature": 5})),
-        "Temperature must be between 0.0 and 2.0."
-    );
+    for (file, refused) in cases {
+        assert_eq!(refusal(&file), refused, "{file}");
+    }
 }
 
 #[test]
