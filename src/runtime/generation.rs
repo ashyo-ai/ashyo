@@ -353,12 +353,17 @@ mod tests {
     }
 
     #[test]
-    fn a_partial_delimiter_is_flushed_at_the_stream_s_end_to_its_side_and_nothing_splits_without_both_delimiters() {
+    fn a_partial_opening_delimiter_is_flushed_at_the_streams_end_as_content() {
         let (chat, config) = delimited("<think>", "</think>");
         let (mut state, mut message, mut snapshot) = generating(&chat, &config);
         assert_eq!(state.apply_delta(&mut message, &mut snapshot, &said("Hi <th"), at(0)), Some(split("Hi ", "")));
         assert_eq!(state.flush(&mut message, &mut snapshot), Some(split("<th", "")));
         assert_eq!(message.content.as_str(), "Hi <th");
+    }
+
+    #[test]
+    fn a_partial_closing_delimiter_is_flushed_at_the_streams_end_as_reasoning_and_counted() {
+        let (chat, config) = delimited("<think>", "</think>");
         let (mut state, mut message, mut snapshot) = generating(&chat, &config);
         for chunk in ["<think>", "</th"] {
             assert_eq!(state.apply_delta(&mut message, &mut snapshot, &said(chunk), at(0)), None);
@@ -367,6 +372,10 @@ mod tests {
         assert_eq!(state.flush(&mut message, &mut snapshot), Some(split("", "</th")));
         assert_eq!(message.reply_mut().reasoning.as_str(), "</th");
         assert!(snapshot.streamed_reasoning, "the reasoning held to the end is counted");
+    }
+
+    #[test]
+    fn nothing_splits_without_both_delimiters() {
         let (chat, config) = delimited("<think>", "");
         let (mut state, mut message, mut snapshot) = generating(&chat, &config);
         let shown = state.apply_delta(&mut message, &mut snapshot, &said("<think>Plan."), at(0));

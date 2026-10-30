@@ -94,81 +94,134 @@ mod tests {
         runtime.store(&runtime.catalog_entry(chat_id).unwrap().name).open().unwrap()
     }
 
-    #[test]
-    fn every_saved_change_reloads_as_the_chat_stands() {
+    fn reloads(runtime: &Runtime, chat_id: &str) {
+        let failed = runtime.flush();
+        let chat = runtime.with_chat(chat_id, |chat| chat.clone()).unwrap();
+        assert_eq!((failed, chat.unsaved(), saved(runtime, chat_id)), (Vec::new(), false, contents(&chat)));
+    }
+
+    fn tea() -> (Runtime, String) {
         let runtime = runtime();
         let greetings = json!({"description": "Cat.", "greetings": ["Hi.", "Back?"]});
         runtime.save_library_object(Kind::Character, None, "Nyx", greetings.as_object().unwrap()).unwrap();
         let chat_id = runtime.create_chat(false);
         runtime.rename_chat(&chat_id, "Tea").unwrap();
-        let check = |what: &str| {
-            assert!(runtime.flush().is_empty(), "{what}");
-            let chat = runtime.with_chat(&chat_id, |chat| chat.clone()).unwrap();
-            assert!(!chat.unsaved(), "{what}");
-            assert_eq!(saved(&runtime, &chat_id), contents(&chat), "{what}");
-        };
         add_turn(&runtime, &chat_id, "a", &["a1"], None);
-        check("a new turn");
         add_turn(&runtime, &chat_id, "b", &["b1"], None);
-        check("a new reply");
+        (runtime, chat_id)
+    }
+
+    fn modified(runtime: &Runtime, chat_id: &str) -> Option<crate::chat::Timestamp> {
+        runtime.with_chat(chat_id, |chat| chat.time_modified).unwrap()
+    }
+
+    #[test]
+    fn new_turns_reload_as_the_chat_stands() {
+        let (runtime, chat_id) = tea();
+        reloads(&runtime, &chat_id);
+    }
+
+    #[test]
+    fn hiding_a_turn_saves_the_toggled_turn_alone() {
+        let (runtime, chat_id) = tea();
+        runtime.flush();
         let name = runtime.catalog_entry(&chat_id).unwrap().name;
-        let label = |label: Option<&str>| {
-            sql(
-                &*runtime.storage,
-                &name,
-                "UPDATE turn SET label = ?1 WHERE id = ?2",
-                params![label, &uuid("b").as_bytes()[..]],
-            );
-        };
-        label(Some("untouched"));
+        let b = uuid("b");
+        sql(
+            &*runtime.storage,
+            &name,
+            "UPDATE turn SET label = ?1 WHERE id = ?2",
+            params!["untouched", &b.as_bytes()[..]],
+        );
         runtime.set_turns_hidden(&chat_id, &[uuid("a")], true).unwrap();
         runtime.flush();
         let turns = saved(&runtime, &chat_id).turns;
         let turn = |name: &str| turns.iter().find(|turn| turn.id == uuid(name)).unwrap();
-        assert!(turn("a").hidden && turn("b").label.as_deref() == Some("untouched"), "the toggled turn alone");
-        label(None);
-        check("a hidden turn");
+        assert_eq!((turn("a").hidden, turn("b").label.as_deref()), (true, Some("untouched")));
+    }
+
+    #[test]
+    fn a_hidden_and_an_unhidden_turn_reload_as_the_chat_stands() {
+        let (runtime, chat_id) = tea();
+        runtime.set_turns_hidden(&chat_id, &[uuid("a")], true).unwrap();
+        reloads(&runtime, &chat_id);
         runtime.set_turns_hidden(&chat_id, &[uuid("a")], false).unwrap();
-        check("an unhidden turn");
+        reloads(&runtime, &chat_id);
+    }
+
+    #[test]
+    fn an_edit_an_alternate_and_a_swipe_reload_as_the_chat_stands() {
+        let (runtime, chat_id) = tea();
         runtime.edit_message(&chat_id, uuid("a"), uuid("a1"), "Edited.").unwrap();
-        check("an edit");
+        reloads(&runtime, &chat_id);
         let alternate = |chat: &mut Chat| chat.append_message(uuid("b"), generated("b2", 0.0, 0.0)).unwrap();
         runtime.with_chat(&chat_id, alternate).unwrap();
-        check("a new alternate");
+        reloads(&runtime, &chat_id);
         runtime.swipe_turn(&chat_id, uuid("b"), Direction::Left).unwrap();
-        check("a swipe");
-        let modified = runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap();
-        let stamp = std::collections::HashMap::from([((uuid("a"), uuid("a1")), (3, crate::chat::hash("Edited.")))]);
-        assert!(runtime.with_chat(&chat_id, |chat| chat.stamp_content_tokens(&stamp)).unwrap());
-        assert_eq!(runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap(), modified, "stamp modifies nothing");
-        check("a token stamp");
+        reloads(&runtime, &chat_id);
+    }
+
+    #[test]
+    fn a_token_stamp_modifies_nothing_and_reloads_as_the_chat_stands() {
+        let (runtime, chat_id) = tea();
+        let before = modified(&runtime, &chat_id);
+        let stamp = std::collections::HashMap::from([((uuid("a"), uuid("a1")), (3, crate::chat::hash("a1 says hi")))]);
+        let stamped = runtime.with_chat(&chat_id, |chat| chat.stamp_content_tokens(&stamp)).unwrap();
+        assert_eq!((stamped, modified(&runtime, &chat_id)), (true, before));
+        reloads(&runtime, &chat_id);
+    }
+
+    #[test]
+    fn a_draft_modifies_nothing_and_reloads_as_the_chat_stands() {
+        let (runtime, chat_id) = tea();
+        let before = modified(&runtime, &chat_id);
         runtime.with_chat(&chat_id, |chat| chat.set_draft("Half a thought.")).unwrap();
-        let drafted = runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap();
-        assert_eq!(drafted, modified, "a draft modifies nothing");
-        check("a draft");
+        assert_eq!(modified(&runtime, &chat_id), before);
+        reloads(&runtime, &chat_id);
         runtime.with_chat(&chat_id, |chat| chat.set_draft("")).unwrap();
-        check("a cleared draft");
+        reloads(&runtime, &chat_id);
+    }
+
+    #[test]
+    fn a_kept_input_reloads_as_the_chat_stands() {
+        let (runtime, chat_id) = tea();
         runtime.with_chat(&chat_id, |chat| chat.keep_input("/inspect", 1)).unwrap();
-        check("an input");
+        reloads(&runtime, &chat_id);
+    }
+
+    #[test]
+    fn a_switched_leaf_and_tree_view_reload_as_the_chat_stands() {
+        let (runtime, chat_id) = tea();
         add_turn(&runtime, &chat_id, "c", &["c1"], None);
-        add_turn(&runtime, &chat_id, "d", &["d1"], None);
-        add_turn(&runtime, &chat_id, "x", &["x1"], Some("c"));
+        add_turn(&runtime, &chat_id, "x", &["x1"], Some("b"));
         runtime.switch_leaf(&chat_id, Some(&crate::chat::Spot::owned(uuid("x")))).unwrap();
         runtime.set_tree_view(&chat_id, TreeViewKind::ActiveBranch).unwrap();
-        check("a switched leaf and tree view");
+        reloads(&runtime, &chat_id);
+    }
+
+    #[test]
+    fn a_settings_change_and_a_restarts_greetings_reload_as_the_chat_stands() {
+        let (runtime, chat_id) = tea();
         runtime.update_chat_settings(&chat_id, &settings_patch!(character: Some("Nyx".to_owned()))).unwrap();
-        check("a settings change");
+        reloads(&runtime, &chat_id);
         runtime.restart_chat(&chat_id).unwrap();
-        check("a restart's greetings");
+        reloads(&runtime, &chat_id);
+    }
+
+    #[test]
+    fn a_learned_context_size_reloads_as_the_chat_stands() {
+        let (runtime, chat_id) = tea();
         let config = runtime.config();
         let size = |chat: &mut Chat| chat.set_setting(&config, Kind::Connection, "context_size", &json!(4096));
         runtime.with_chat(&chat_id, size).unwrap().unwrap();
-        check("a learned context size");
-        let leaf = runtime.with_chat(&chat_id, |chat| chat.leaf().unwrap()).unwrap();
-        let fork = runtime.fork_chat(&chat_id, &crate::chat::Spot::owned(leaf)).unwrap();
-        runtime.flush();
-        let forked = runtime.with_chat(&fork, |chat| chat.clone()).unwrap();
-        assert_eq!(saved(&runtime, &fork), contents(&forked), "a fork");
+        reloads(&runtime, &chat_id);
+    }
+
+    #[test]
+    fn a_fork_reloads_as_it_stands() {
+        let (runtime, chat_id) = tea();
+        let fork = runtime.fork_chat(&chat_id, &crate::chat::Spot::owned(uuid("b"))).unwrap();
+        reloads(&runtime, &fork);
     }
 
     #[test]

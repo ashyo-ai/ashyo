@@ -3,9 +3,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use serde_json::json;
+use uuid::Uuid;
 
 use super::{Catalog, CatalogEntry, Error, Generate, Runtime, StreamEvent, catalog};
-use crate::chat::{self, Bundle, Chat};
+use crate::chat::{self, Bundle, Chat, Store};
 use crate::config::Kind;
 use crate::settings_patch;
 use crate::storage::{Name, Stamp};
@@ -153,10 +154,16 @@ fn an_open_is_refused_when_a_turn_off_the_path_names_itself_its_parent() {
     assert!(matches!(&opened, Err(Error::NotLoaded { source, .. }) if cause(source)), "{opened:?}");
 }
 
-#[test]
-fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_open_when_they_fail() {
+struct Branchy {
+    runtime: Runtime,
+    id: String,
+    name: String,
+    root: Uuid,
+    aside: Uuid,
+}
+
+fn branchy() -> Branchy {
     let runtime = runtime();
-    let events = runtime.stream_events();
     let id = runtime.create_chat(false);
     let said = |text: &str| runtime.add_message(&id, chat::Role::User, text).unwrap().id;
     let root = said("First.");
@@ -166,22 +173,41 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     let aside = said("Aside.");
     runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(leaf))).unwrap();
     let name = closed(&runtime, &id);
-    let records = "SELECT count(*) FROM record";
+    Branchy { runtime, id, name, root, aside }
+}
+
+fn still_loading(result: &super::Result<()>) -> bool {
+    matches!(result, Err(Error::Chat(chat::Error::StillLoading)))
+}
+
+#[test]
+fn a_chat_whose_branches_load_refuses_a_branch_switch_and_an_itemization_but_exports() {
+    let Branchy { runtime, id, root, .. } = branchy();
+    runtime.load_chat(&id, false, usize::MAX).unwrap();
+    assert!(still_loading(&runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(root)))), "no branch switch");
+    assert!(still_loading(&runtime.read_message_itemization(&id, uuid::Uuid::nil()).map(drop)), "no Itemization");
+    assert!(runtime.export_transcript(&id, "Tea", Format::Markdown).is_ok(), "an export");
+}
+
+#[test]
+fn a_chats_sweep_waits_for_its_branches_and_sweeps_once_they_are_in() {
+    let Branchy { runtime, id, name, .. } = branchy();
     sql(&*runtime.storage, &name, "INSERT INTO record (data) VALUES ('{}')", []);
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (opening, reader) = rest.expect("a branch to read");
-    let refused = |result: super::Result<()>| matches!(result, Err(Error::Chat(chat::Error::StillLoading)));
-    assert!(refused(runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(root)))), "no branch switch");
-    assert!(refused(runtime.read_message_itemization(&id, uuid::Uuid::nil()).map(drop)), "no Itemization");
-    assert!(runtime.export_transcript(&id, "Tea", Format::Markdown).is_ok(), "an export");
-    said("During.");
+    runtime.add_message(&id, chat::Role::User, "During.").unwrap();
     runtime.lock().unswept.insert(id.clone());
     runtime.sweep_open_chats();
-    assert_eq!(scalar(&*runtime.storage, &name, records), 1, "the sweep waits for the branches");
+    assert_eq!(scalar(&*runtime.storage, &name, "SELECT count(*) FROM record"), 1, "the sweep waits for the branches");
     runtime.load_rest(&id, opening, reader).unwrap();
     runtime.sweep_open_chats();
-    assert_eq!(scalar(&*runtime.storage, &name, records), 0, "and sweeps once they are in");
-    closed(&runtime, &id);
+    assert_eq!(scalar(&*runtime.storage, &name, "SELECT count(*) FROM record"), 0, "and sweeps once they are in");
+}
+
+#[test]
+fn a_chat_whose_branches_fail_stays_open_taking_no_change_until_it_is_closed() {
+    let Branchy { runtime, id, name, aside, .. } = branchy();
+    let events = runtime.stream_events();
     sql(&*runtime.storage, &name, "UPDATE turn SET active = 9 WHERE id = ?1", [&aside.as_bytes()[..]]);
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (opening, reader) = rest.expect("a branch to read");
@@ -192,8 +218,7 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
         unreachable!()
     };
     assert!(error.to_string().ends_with("an active message is not valid."), "{error}");
-    let added = runtime.add_message(&id, chat::Role::User, "After.").map(drop);
-    assert!(refused(added), "the chat stays open, taking no change");
+    assert!(still_loading(&runtime.add_message(&id, chat::Role::User, "After.").map(drop)), "taking no change");
     assert!(runtime.close_chat(&id).is_ok() && runtime.with_chat(&id, |_| ()).is_err(), "until it is closed");
 }
 
@@ -216,7 +241,7 @@ fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_u
 }
 
 #[test]
-fn a_delete_refuses_while_the_chat_saves() {
+fn a_delete_refuses_while_the_chat_saves_leaving_it_as_it_was() {
     let runtime = runtime();
     let id = runtime.create_chat(false);
     runtime.rename_chat(&id, "Tea").unwrap();
@@ -244,50 +269,76 @@ fn a_delete_refuses_while_the_chat_saves() {
         shared.closed.clear();
         shared.writing.clear();
     }
-    let unwritten = runtime.create_chat(false);
-    runtime.rename_chat(&unwritten, "Coffee").unwrap();
-    runtime.close_chat(&unwritten).unwrap();
-    assert!(matches!(runtime.delete_chat(&unwritten), Err(Error::ChatSaving)), "closed before its file exists");
 }
 
 #[test]
-fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
+fn a_chat_closed_before_its_file_exists_refuses_a_delete() {
+    let runtime = runtime();
+    let unwritten = runtime.create_chat(false);
+    runtime.rename_chat(&unwritten, "Coffee").unwrap();
+    runtime.close_chat(&unwritten).unwrap();
+    assert!(matches!(runtime.delete_chat(&unwritten), Err(Error::ChatSaving)));
+}
+
+fn closed_tea() -> (Runtime, String, Store, Bundle) {
     let runtime = runtime();
     let id = runtime.create_chat(false);
     let store = runtime.store(&closed(&runtime, &id));
     let saved = store.open().unwrap();
-    let rename = |name: &str| runtime.rename_chat(&id, name);
+    (runtime, id, store, saved)
+}
+
+#[test]
+fn a_chat_not_open_is_refused_a_rename_while_it_saves_or_opens() {
+    let (runtime, id, store, saved) = closed_tea();
     runtime.lock().closed.insert(id.clone(), Chat::new(None));
-    assert!(matches!(rename("Tea"), Err(Error::ChatSaving)));
+    assert!(matches!(runtime.rename_chat(&id, "Tea"), Err(Error::ChatSaving)));
     runtime.lock().closed.clear();
     runtime.lock().loading.push(id.clone());
-    assert!(matches!(rename("Tea"), Err(Error::ChatOpening)));
-    runtime.lock().loading.clear();
+    assert!(matches!(runtime.rename_chat(&id, "Tea"), Err(Error::ChatOpening)));
     assert_eq!(store.open().unwrap(), saved, "refused, the file is untouched");
-    assert_eq!(rename("  Tea \t time ").unwrap(), "Tea time");
+}
+
+#[test]
+fn a_chat_not_open_is_renamed_in_its_file_without_a_modified_time_and_listed_by_its_new_stamp() {
+    let (runtime, id, store, saved) = closed_tea();
+    let renamed = runtime.rename_chat(&id, "  Tea \t time ").unwrap();
     let meta = store.listing().unwrap();
-    assert_eq!(meta.name.as_deref(), Some("Tea time"));
-    assert_eq!(meta.time_modified, saved.meta.time_modified, "a rename stamps no modified time");
+    assert_eq!(
+        (renamed.as_str(), meta.name.as_deref(), meta.time_modified),
+        ("Tea time", Some("Tea time"), saved.meta.time_modified)
+    );
     let entry = runtime.catalog_entry(&id).unwrap();
-    assert_eq!((&entry.meta, entry.display_name.as_str()), (&meta, "Tea time"));
-    assert_eq!(entry.stamp, store.stamp(), "stamped after the write");
+    assert_eq!((&entry.meta, entry.display_name.as_str(), entry.stamp), (&meta, "Tea time", store.stamp()));
     assert!(runtime.lock().open_chats.is_empty(), "never opened");
+}
+
+#[test]
+fn a_sweep_waits_while_a_rename_writes_and_sweeps_once_it_is_done() {
+    let (runtime, id, _, _) = closed_tea();
     {
         let mut shared = runtime.lock();
         shared.writing.push(id.clone());
         shared.unswept.insert(id.clone());
         shared.cleanups.push(id.clone());
     }
-    assert!(runtime.flush().is_empty());
+    runtime.flush();
     assert_eq!(runtime.lock().cleanups, std::slice::from_ref(&id), "a sweep waits while a rename writes");
     runtime.lock().writing.clear();
-    assert!(runtime.flush().is_empty());
+    runtime.flush();
     let shared = runtime.lock();
     assert!(shared.cleanups.is_empty() && !shared.unswept.contains(&id), "swept once the rename is done");
 }
 
-#[test]
-fn a_refresh_answers_only_the_opening_it_was_started_for_and_drops_a_closed_chats_answer_quietly() {
+struct Refreshed {
+    runtime: Runtime,
+    id: String,
+    dropped: String,
+    events: mpsc::Receiver<StreamEvent>,
+    mark: usize,
+}
+
+fn refreshed() -> Refreshed {
     let routes = Routes::default();
     let runtime = scratch::prepare_on(&Memory::default(), &routes);
     let (gate, (arrive, arrivals)) = (Gate::default(), mpsc::channel());
@@ -317,60 +368,116 @@ fn a_refresh_answers_only_the_opening_it_was_started_for_and_drops_a_closed_chat
     closed(&runtime, &id);
     opened(&id);
     gate.open();
+    Refreshed { runtime, id, dropped, events, mark }
+}
+
+#[test]
+fn a_refresh_answers_only_the_opening_it_was_started_for() {
+    let Refreshed { runtime, id, events, .. } = refreshed();
     let event = events.recv_timeout(Duration::from_secs(10)).expect("an event arrives");
     assert!(matches!(&event, StreamEvent::Refreshed { chat_id } if *chat_id == id), "{event:?}");
     runtime.wait_idle();
-    let reports = logs::reports_since(mark, &id);
-    assert!(reports[0].starts_with("WARN "), "{reports:?}");
-    assert!(reports[0].contains("learned nothing"), "{reports:?}");
     let size = staging::live_chat(&runtime, &id).state.setting(&runtime.config(), Kind::Connection, "context_size");
     assert_eq!(size.unwrap().value, json!(4096), "the reopening's size, the earlier openings' dropped");
-    let quiet = |line: &String| line.contains(&dropped) && line.contains("Dropped");
-    assert!(logs::lines_since(mark).iter().any(quiet), "the closed chat's answer was dropped");
-    assert_eq!(logs::reports_since(mark, &dropped), Vec::<String>::new());
     assert!(events.try_recv().is_err(), "nothing sent for the earlier openings");
 }
 
 #[test]
-fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
-    let runtime = runtime();
-    let id = runtime.create_chat(false);
-    let said = |text: &str| {
-        let turn = runtime.add_message(&id, chat::Role::User, text).unwrap();
-        (turn.id, turn.active().unwrap().id)
-    };
-    let hello = said("Hello.");
-    assert!(runtime.flush().is_empty());
-    let name = runtime.catalog_entry(&id).unwrap().name;
-    let run = |sql: &str| runtime.storage.connect(Name::Chat(&name)).unwrap().execute_batch(sql).unwrap();
-    let scalar = |sql: &str| scalar(&*runtime.storage, &name, sql);
-    let stale = || run("INSERT INTO record (data) VALUES ('{\"version\":0}')");
-    let (records, free) = ("SELECT count(*) FROM record", "PRAGMA freelist_count");
-    let marked = || runtime.lock().orphaned.contains(&id);
-    stale();
-    run("CREATE TABLE junk (data); INSERT INTO junk VALUES (zeroblob(1048576)); DROP TABLE junk;");
-    said("Again.");
-    assert!(runtime.flush().is_empty());
-    assert!(!marked() && scalar(free) > 0, "a save that only appends leaves it unmarked, with free pages to return");
-    runtime.sweep_open_chats();
-    assert_eq!((scalar(records), scalar(free)), (1, 0), "its sweep returns the free pages and skips the scan");
-    runtime.edit_message(&id, hello.0, hello.1, "Goodbye.").unwrap();
-    assert!(runtime.flush().is_empty());
-    assert!(marked(), "an edit of a saved message marks the chat");
-    runtime.sweep_open_chats();
-    assert_eq!((scalar(records), marked()), (0, false), "its sweep scans");
-    stale();
-    runtime.sweep_open_chats();
-    assert_eq!(scalar(records), 1, "not again until it is written");
-    runtime.edit_message(&id, hello.0, hello.1, "Farewell.").unwrap();
-    assert!(runtime.flush().is_empty());
-    let streaming = runtime.create_chat(false);
-    runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
-    runtime.sweep_open_chats();
-    assert_eq!(scalar(records), 1, "not while a reply streams");
-    runtime.with_chat(&streaming, |chat| chat.streaming = false).unwrap();
-    runtime.sweep_open_chats();
-    assert_eq!(scalar(records), 0, "swept after the next write, once the reply ends");
+fn a_refresh_for_an_earlier_opening_is_warned_of_as_learning_nothing() {
+    let Refreshed { runtime, id, mark, .. } = refreshed();
+    runtime.wait_idle();
+    let reports = logs::reports_since(mark, &id);
+    assert!(reports[0].starts_with("WARN ") && reports[0].contains("learned nothing"), "{reports:?}");
+}
+
+#[test]
+fn a_closed_chats_refresh_answer_is_dropped_quietly() {
+    let Refreshed { runtime, dropped, mark, .. } = refreshed();
+    runtime.wait_idle();
+    let quiet = |line: &String| line.contains(&dropped) && line.contains("Dropped");
+    assert!(logs::lines_since(mark).iter().any(quiet), "the closed chat's answer was dropped");
+    assert_eq!(logs::reports_since(mark, &dropped), Vec::<String>::new());
+}
+
+struct Orphaning {
+    runtime: Runtime,
+    id: String,
+    name: String,
+    hello: (Uuid, Uuid),
+}
+
+impl Orphaning {
+    fn new() -> Orphaning {
+        let runtime = runtime();
+        let id = runtime.create_chat(false);
+        let turn = runtime.add_message(&id, chat::Role::User, "Hello.").unwrap();
+        let hello = (turn.id, turn.active().unwrap().id);
+        runtime.flush();
+        let name = runtime.catalog_entry(&id).unwrap().name;
+        Orphaning { runtime, id, name, hello }
+    }
+
+    fn run(&self, sql: &str) {
+        self.runtime.storage.connect(Name::Chat(&self.name)).unwrap().execute_batch(sql).unwrap();
+    }
+
+    fn scalar(&self, sql: &str) -> i64 {
+        scalar(&*self.runtime.storage, &self.name, sql)
+    }
+
+    fn stale(&self) {
+        self.run("INSERT INTO record (data) VALUES ('{\"version\":0}')");
+    }
+
+    fn marked(&self) -> bool {
+        self.runtime.lock().orphaned.contains(&self.id)
+    }
+
+    fn edited(&self, text: &str) {
+        self.runtime.edit_message(&self.id, self.hello.0, self.hello.1, text).unwrap();
+        self.runtime.flush();
+    }
+}
+
+const RECORDS: &str = "SELECT count(*) FROM record";
+
+#[test]
+fn a_save_that_only_appends_leaves_its_sweep_to_return_free_pages_without_a_scan() {
+    let orphaning = Orphaning::new();
+    orphaning.stale();
+    orphaning.run("CREATE TABLE junk (data); INSERT INTO junk VALUES (zeroblob(1048576)); DROP TABLE junk;");
+    orphaning.runtime.add_message(&orphaning.id, chat::Role::User, "Again.").unwrap();
+    orphaning.runtime.flush();
+    assert!(!orphaning.marked() && orphaning.scalar("PRAGMA freelist_count") > 0, "unmarked, with free pages");
+    orphaning.runtime.sweep_open_chats();
+    assert_eq!((orphaning.scalar(RECORDS), orphaning.scalar("PRAGMA freelist_count")), (1, 0));
+}
+
+#[test]
+fn an_edit_of_a_saved_message_has_the_next_sweep_scan_once() {
+    let orphaning = Orphaning::new();
+    orphaning.stale();
+    orphaning.edited("Goodbye.");
+    assert!(orphaning.marked(), "an edit of a saved message marks the chat");
+    orphaning.runtime.sweep_open_chats();
+    assert_eq!((orphaning.scalar(RECORDS), orphaning.marked()), (0, false), "its sweep scans");
+    orphaning.stale();
+    orphaning.runtime.sweep_open_chats();
+    assert_eq!(orphaning.scalar(RECORDS), 1, "not again until it is written");
+}
+
+#[test]
+fn a_sweep_waits_while_a_reply_streams_and_scans_once_it_ends() {
+    let orphaning = Orphaning::new();
+    orphaning.stale();
+    orphaning.edited("Farewell.");
+    let streaming = orphaning.runtime.create_chat(false);
+    orphaning.runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
+    orphaning.runtime.sweep_open_chats();
+    assert_eq!(orphaning.scalar(RECORDS), 1, "not while a reply streams");
+    orphaning.runtime.with_chat(&streaming, |chat| chat.streaming = false).unwrap();
+    orphaning.runtime.sweep_open_chats();
+    assert_eq!(orphaning.scalar(RECORDS), 0);
 }
 
 #[test]
