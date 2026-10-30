@@ -60,10 +60,11 @@ fn loading_a_missing_file_fills_in_the_defaults_and_writes_nothing() {
 #[test]
 fn loading_a_file_never_rewrites_it() {
     let text = r#"{"backend": {"read_timeout": 60}}"#;
-    let memory = scratch::holding(Name::Config, &serde_json::from_str(text).unwrap());
+    let memory = Memory::default();
+    memory.write(Name::Config, text).unwrap();
     let config = Config::load(&memory).unwrap();
     assert_eq!(config.backend.read_timeout, 60);
-    assert_eq!(memory.file(Name::Config).as_deref(), Some(r#"{"backend":{"read_timeout":60}}"#));
+    assert_eq!(memory.file(Name::Config).as_deref(), Some(text));
 }
 
 fn default_items() -> Value {
