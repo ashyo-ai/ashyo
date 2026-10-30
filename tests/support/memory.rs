@@ -25,7 +25,6 @@ struct Held {
     changes: HashMap<String, u64>,
     reads: HashMap<String, u64>,
     faults: HashMap<String, String>,
-    chats_fault: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -64,8 +63,8 @@ impl Held {
     }
 
     fn fault(&self, name: Name) -> Option<String> {
-        let chats = matches!(name, Name::Chat(_)).then(|| self.chats_fault.clone()).flatten();
-        self.faults.get(&key(name)).cloned().or(chats)
+        let chats = || matches!(name, Name::Chat(_)).then(|| self.faults.get(&key(Name::Chats)).cloned()).flatten();
+        self.faults.get(&key(name)).cloned().or_else(chats)
     }
 
     fn refuse(&self, name: Name) -> Result<(), FileError> {
@@ -93,10 +92,6 @@ impl Memory {
             None => held.faults.remove(&key),
         };
         held.change(&key);
-    }
-
-    pub fn fail_chats(&self, fault: Option<&str>) {
-        self.held().chats_fault = fault.map(str::to_owned);
     }
 
     pub fn store(&self, chat: &str) -> Store {
@@ -160,9 +155,7 @@ impl Storage for Memory {
     }
 
     fn chats(&self) -> Result<Vec<(String, Stamp)>, FileError> {
-        if let Some(fault) = self.held().chats_fault.clone() {
-            return Err(FileError { path: self.place(Name::Chats), source: io::Error::other(fault) });
-        }
+        self.held().refuse(Name::Chats)?;
         Ok(self.names().into_iter().map(|name| (name.clone(), self.stamp(Name::Chat(&name)))).collect())
     }
 

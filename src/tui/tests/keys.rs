@@ -602,7 +602,7 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let named = format!("Could not save {}: ", shown_chat(&app).name);
-    memory().fail_chats(Some("the chats folder is gone"));
+    memory().fail(Name::Chats, Some("the chats folder is gone"));
     let message = app.shutdown().unwrap_err();
     assert!(message.starts_with(&named) && app.chat().is_none(), "{message}");
     assert!(app.runtime.saving().contains(&id), "still unwritten");
@@ -628,7 +628,7 @@ fn the_exit_message_names_a_failed_close_before_the_failed_saves() {
     assert!(app.quit, "no closed chat waits to be saved");
     app.runtime.with_chat(&streaming, |chat| chat.streaming = false).unwrap();
     add_user_turn(&app, &streaming, "Hello.");
-    memory().fail_chats(Some("the chats folder is gone"));
+    memory().fail(Name::Chats, Some("the chats folder is gone"));
     let message = app.shutdown().unwrap_err();
     assert!(message.starts_with(&named), "{message}");
 }
