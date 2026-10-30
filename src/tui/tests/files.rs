@@ -83,13 +83,13 @@ fn imports() -> (App, Written) {
     (app, written)
 }
 
-fn in_zed() -> App {
-    let (mut app, _) = imports();
+fn in_zed() -> (App, Written) {
+    let (mut app, written) = imports();
     press(&mut app, &[KeyCode::Right]);
     settle(&mut app);
     press(&mut app, &[KeyCode::Enter]);
     settle(&mut app);
-    app
+    (app, written)
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn right_or_enter_opens_a_folder_on_its_first_entry() {
 
 #[test]
 fn the_wheel_scrolls_the_file_listing_and_drags_the_highlight_along() {
-    let mut app = in_zed();
+    let (mut app, _) = in_zed();
     box_at(&mut app, 240, 18);
     mouse(&mut app, MouseEventKind::ScrollDown, 0, 0);
     assert_eq!(box_at(&mut app, 240, 18).1[1], "❯ 02.json");
@@ -157,7 +157,7 @@ fn the_wheel_scrolls_the_file_listing_and_drags_the_highlight_along() {
 
 #[test]
 fn backspace_opens_the_parent_on_the_folder_just_left() {
-    let mut app = in_zed();
+    let (mut app, _) = in_zed();
     press(&mut app, &[KeyCode::Backspace]);
     assert_eq!(listing(&mut app)[2], "❯ zed/");
     press(&mut app, &[KeyCode::Backspace]);
@@ -200,8 +200,7 @@ fn esc_returns_from_the_file_dialog_to_its_caller() {
 
 #[test]
 fn browsing_remembers_no_folder() {
-    let mut app = in_zed();
-    let written = recording(&mut app);
+    let (mut app, written) = in_zed();
     press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
     settle(&mut app);
     assert_eq!(remembered(&app, &written), None);
@@ -446,7 +445,9 @@ fn a_chat_export_suggests_the_chats_label_and_writes_where_the_dialog_points() {
 
 fn transcripts_picker() -> App {
     unsafe { std::env::set_var("HOME", dialog("transcripts")) };
-    launch().0
+    let (mut app, _events) = launch();
+    recording(&mut app);
+    app
 }
 
 fn transcripts() -> App {
