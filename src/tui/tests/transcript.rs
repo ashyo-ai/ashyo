@@ -2075,7 +2075,17 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
 
 #[test]
 fn messages_a_search_renders_on_two_workers_answer_in_the_order_they_were_given() {
-    assert_eq!(chat::spread(&[1, 2], 2, |&item| item * 10), [10, 20]);
+    let (first, second) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
+    let answers = chat::spread(&[0, 1, 2], 2, |&job| {
+        if job < 2 {
+            first.wait();
+        }
+        if job > 0 {
+            second.wait();
+        }
+        job * 10
+    });
+    assert_eq!(answers, [0, 10, 20], "job 1's worker answers after the other worker's jobs 0 and 2");
 }
 
 #[test]
