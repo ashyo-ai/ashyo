@@ -256,14 +256,17 @@ fn tree_bundle() -> Bundle {
 }
 
 #[test]
-fn a_tree_round_trips_with_its_leaf_and_tree_view_and_a_tree_view_of_all_reads_as_when_left_out() {
+fn a_tree_round_trips_with_its_leaf_and_tree_view() {
+    round_trip(&tree_bundle());
+}
+
+#[test]
+fn a_tree_view_of_all_written_out_reads_as_when_left_out() {
     let bundle = tree_bundle();
-    round_trip(&bundle);
-    let state = state_to_string(&bundle.state);
     let mut all = state_value();
     all["tree_view"] = json!("all");
-    assert_eq!(parse_state(&all.to_string()).unwrap(), self::state(), "all, written out, reads as when left out");
-    assert_eq!(parse_state(&state).unwrap(), bundle.state);
+    assert_eq!(parse_state(&all.to_string()).unwrap(), self::state());
+    assert_eq!(parse_state(&state_to_string(&bundle.state)).unwrap(), bundle.state);
 }
 
 #[test]
@@ -411,8 +414,7 @@ fn text_saved_past_the_first_dictionary_threshold_is_compressed_against_a_traine
     assert_eq!(store.open().unwrap().turns, *chat.turns, "every row reads back through its dictionary");
 }
 
-#[test]
-fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_content_or_reasoning() {
+fn repeating() -> Chat {
     let store = scratch::store();
     let mut chat = Chat::new(None);
     for (content, reasoning) in [("Why.", "Hmm."), ("Hmm.", "Why."), ("A.", ""), ("B.", "")] {
@@ -424,22 +426,38 @@ fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_co
         chat.register_turn(Turn::new(message));
     }
     committed(&mut chat, &store);
-    let loaded = reopened(&store, &Config::default());
-    let models: Vec<(&Message, &ModelReply)> = (loaded.turns.iter())
+    reopened(&store, &Config::default())
+}
+
+fn model_messages(chat: &Chat) -> Vec<(&Message, &ModelReply)> {
+    (chat.turns.iter())
         .map(|turn| match turn.active() {
             Some(message @ Message { reply: Some(model), .. }) => (message, &**model),
             message => panic!("not a model message: {message:?}"),
         })
-        .collect();
-    let [(first, first_model), (second, second_model), (_, third), (_, fourth)] = models[..] else {
-        panic!("four turns")
-    };
+        .collect()
+}
+
+#[test]
+fn a_load_shares_each_name_among_the_messages_that_repeat_it() {
+    let loaded = repeating();
+    let models = model_messages(&loaded);
+    let [(first, first_model), (second, second_model), ..] = models[..] else { panic!("four turns") };
     assert!(Arc::ptr_eq(&first.participant, &second.participant), "one participant name");
     let shared = |name: fn(&ModelReply) -> &Option<Arc<str>>| match (name(first_model), name(second_model)) {
         (Some(first), Some(second)) => Arc::ptr_eq(first, second),
         _ => false,
     };
     assert!(shared(|model| &model.provider) && shared(|model| &model.model), "one provider and model name");
+}
+
+#[test]
+fn a_load_shares_each_text_among_the_messages_that_repeat_it_as_content_or_reasoning() {
+    let loaded = repeating();
+    let models = model_messages(&loaded);
+    let [(first, first_model), (second, second_model), (_, third), (_, fourth)] = models[..] else {
+        panic!("four turns")
+    };
     assert!(Arc::ptr_eq(&first_model.reasoning, &second.content), "one text as reasoning and as content");
     assert!(Arc::ptr_eq(&first.content, &second_model.reasoning), "one text as content and as reasoning");
     assert_eq!((first.content.as_str(), first_model.reasoning.as_str()), ("Why.", "Hmm."));

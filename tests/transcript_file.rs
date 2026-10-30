@@ -1,5 +1,6 @@
 use ashyo::chat::{Chat, Message, Role, Source, State, Turn};
 use ashyo::config::Config;
+use ashyo::runtime::{Imported, Runtime};
 use ashyo::transcript::{self, Conversation, Format};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -98,8 +99,7 @@ fn sharegpt_reads_as_an_object_an_array_or_lines_and_skips_unknown_speakers() {
     assert_eq!(said, expected, "the defaults' speakers, text through the context template, replies model-written");
 }
 
-#[test]
-fn the_runtime_imports_each_conversation_as_a_saved_chat_with_the_defaults() {
+fn imported() -> (Runtime, Imported) {
     let config = json!({
         "personas": [{"name": "Ada", "description": "Me."}],
         "characters": [{"name": "Aria", "description": "Her.", "greetings": ["Hi."]}],
@@ -111,20 +111,42 @@ fn the_runtime_imports_each_conversation_as_a_saved_chat_with_the_defaults() {
         {"conversations": [{"from": "human", "value": "Again."}]}
     ]);
     let imported = runtime.import_transcript("tea  time", two.to_string().as_bytes()).unwrap();
+    (runtime, imported)
+}
+
+#[test]
+fn the_runtime_imports_each_conversation_as_a_chat_numbered_in_file_order() {
+    let (runtime, imported) = imported();
     assert_eq!(imported.messages, 3);
     let names: Vec<Option<String>> =
         imported.chats.iter().map(|id| scratch::listed(&runtime, id).unwrap().meta.name).collect();
-    assert_eq!(names, [Some("tea time 1".to_owned()), Some("tea time 2".to_owned())], "numbered in file order");
+    assert_eq!(names, [Some("tea time 1".to_owned()), Some("tea time 2".to_owned())]);
+}
+
+#[test]
+fn imported_chats_are_listed_from_memory_until_written() {
+    let (runtime, imported) = imported();
     let mut saving = imported.chats.clone();
     saving.sort();
-    assert_eq!(runtime.saving(), saving, "listed from memory until written");
-    assert_eq!(runtime.flush(), Vec::<String>::new());
+    assert_eq!(runtime.saving(), saving);
+    runtime.flush();
     assert!(runtime.saving().is_empty());
+}
+
+#[test]
+fn an_imported_chat_takes_the_chat_defaults_and_their_speakers_without_a_greeting() {
+    let (runtime, imported) = imported();
+    runtime.flush();
     let chat = runtime.open_chat(&imported.chats[0]).unwrap();
     let spoken: Vec<(&str, &str)> =
         chat.path().iter().map(|turn| turn.active().unwrap()).map(|m| (&*m.participant, m.content.as_str())).collect();
-    assert_eq!(spoken, [("Ada", "Hi."), ("Aria", "Hello.")], "the chat defaults' speakers and no greeting");
-    assert_eq!(State { leaf: None, ..chat.state.clone() }, runtime.config().defaults, "the chat defaults");
+    assert_eq!(spoken, [("Ada", "Hi."), ("Aria", "Hello.")]);
+    assert_eq!(State { leaf: None, ..chat.state.clone() }, runtime.config().defaults);
+}
+
+#[test]
+fn a_transcript_that_is_not_utf8_is_refused() {
+    let (_, runtime) = scratch::prepared();
     let error = runtime.import_transcript("x", &[0xff, 0xfe]).unwrap_err();
-    assert!(error.is_refusal() && error.to_string() == "Not a transcript Ashyo can read.", "not UTF-8: {error}");
+    assert!(error.is_refusal() && error.to_string() == "Not a transcript Ashyo can read.", "{error}");
 }

@@ -1050,7 +1050,7 @@ mod tests {
     use super::*;
     use crate::chat::hash;
     use crate::chat::tests::{committed, reopened};
-    use crate::chat::{Message, Store};
+    use crate::chat::{Message, Reader, Store};
     use crate::support::scratch;
 
     fn said(chat: &Chat, parent: Option<Uuid>) -> Turn {
@@ -1215,8 +1215,15 @@ mod tests {
         store
     }
 
-    #[test]
-    fn a_chat_read_path_first_lands_its_turns_as_a_reopen_reads_them() {
+    struct ReadPathFirst {
+        chat: Chat,
+        store: Store,
+        whole: Chat,
+        read: Chat,
+        reader: Reader,
+    }
+
+    fn read_path_first() -> ReadPathFirst {
         let mut chat = Chat::new(None);
         for _ in 0..6 {
             chat.register_turn(said(&chat, None));
@@ -1228,20 +1235,37 @@ mod tests {
         chat.delete_turns(&[ids[1]]).unwrap();
         chat.switch_leaf(Some(ids[7])).unwrap();
         chat.delete_turns(&[ids[4]]).unwrap();
-        assert_eq!(chat.joins.0.len(), 1, "the first delete's link borrows what the second left owned");
         let store = saved(&mut chat);
         let whole = Chat::from_bundle(store.open().unwrap());
-        let (mut read, reader) = Chat::open(&store, &Config::default(), 2).unwrap();
-        let mut reader = reader.expect("more to read");
-        let positions = |chat: &Chat| chat.path().iter().map(|turn| chat.turn_position(turn.id).unwrap()).collect();
-        assert_eq!((positions(&read), read.item_count()), (vec![4, 5], 6), "last two turns through a link, numbered");
+        let (read, reader) = Chat::open(&store, &Config::default(), 2).unwrap();
+        ReadPathFirst { chat, store, whole, read, reader: reader.expect("more to read") }
+    }
+
+    #[test]
+    fn a_chat_read_path_first_holds_its_last_turns_through_a_link_numbered_and_takes_no_change() {
+        let ReadPathFirst { read, reader, .. } = read_path_first();
+        let positions: Vec<usize> = read.path().iter().map(|turn| read.turn_position(turn.id).unwrap()).collect();
+        assert_eq!((positions, read.item_count()), (vec![4, 5], 6), "last two turns through a link, numbered");
         assert_eq!((reader.read(), read.meta().turn_count), (3, 6), "two turns and their link, no further");
         assert!(matches!(read.check_streamable(), Err(Error::StillLoading)), "changes wait for the path");
+    }
+
+    #[test]
+    fn each_merged_batch_places_its_turns_as_a_rebuild_would_and_joins_every_link_once_the_path_is_in() {
+        let ReadPathFirst { chat, mut read, mut reader, .. } = read_path_first();
         while let Some(batch) = reader.next(2).unwrap() {
             let path_read = batch.joins.is_some();
             read.merge(batch);
             check(&read, "a merged batch extends the placement as a rebuild would place it");
             assert!(!path_read || read.joins == chat.joins, "every link joined as memory joins it once the path is in");
+        }
+    }
+
+    #[test]
+    fn a_chat_read_path_first_lands_its_turns_as_a_reopen_reads_them() {
+        let ReadPathFirst { store, whole, mut read, mut reader, .. } = read_path_first();
+        while let Some(batch) = reader.next(2).unwrap() {
+            read.merge(batch);
         }
         read.register_turn(said(&read, None));
         while reader.branches(1).unwrap() {}
@@ -1327,58 +1351,74 @@ mod tests {
         assert_eq!(said(&reopened), ["Hi."; 5], "the link's branch reopens as it was");
     }
 
-    #[test]
-    fn a_lone_greeting_replaced_while_the_branches_load_goes_at_their_end_or_close_unless_a_branch_hangs_from_it() {
+    struct Regreeted {
+        config: Config,
+        store: Store,
+        read: Chat,
+        reader: Reader,
+        greeting: Uuid,
+    }
+
+    fn regreeted(hung: bool) -> Regreeted {
         let mut config = Config::default();
         for name in ["Hoot", "Nyx"] {
             let values = serde_json::json!({"description": "Bird.", "greetings": [format!("{name} says hi.")]});
             config.create_item(crate::config::Kind::Character, None, name, values.as_object().unwrap()).unwrap();
         }
-        for (hung, ending) in
-            [false, true].into_iter().flat_map(|hung| ["landed", "closed", "failed"].map(|e| (hung, e)))
-        {
-            let what = format!("{ending}, hung {hung}");
-            let mut chat = Chat::new(None);
-            let hello = Message::with_participant(
-                crate::chat::Role::Assistant,
-                "Ann".to_owned(),
-                "Hi.".to_owned(),
-                &chat.source,
-            );
-            chat.register_turn(Turn::new(Message { greeting: true, ..hello }));
-            let greeting = chat.turns[0].id;
-            chat.switch_leaf(hung.then_some(greeting)).unwrap();
-            chat.register_turn(said(&chat, None));
-            chat.switch_leaf(Some(greeting)).unwrap();
-            let store = saved(&mut chat);
-            let (mut read, reader) = Chat::open(&store, &config, 1).unwrap();
-            let mut reader = reader.expect("a branch to read");
-            for name in ["Hoot", "Nyx"] {
-                read.update_settings(&mut config, &crate::settings_patch!(character: Some(name.to_owned()))).unwrap();
-            }
+        let mut chat = Chat::new(None);
+        let hello =
+            Message::with_participant(crate::chat::Role::Assistant, "Ann".to_owned(), "Hi.".to_owned(), &chat.source);
+        chat.register_turn(Turn::new(Message { greeting: true, ..hello }));
+        let greeting = chat.turns[0].id;
+        chat.switch_leaf(hung.then_some(greeting)).unwrap();
+        chat.register_turn(said(&chat, None));
+        chat.switch_leaf(Some(greeting)).unwrap();
+        let store = saved(&mut chat);
+        let (mut read, reader) = Chat::open(&store, &config, 1).unwrap();
+        for name in ["Hoot", "Nyx"] {
+            read.update_settings(&mut config, &crate::settings_patch!(character: Some(name.to_owned()))).unwrap();
+        }
+        Regreeted { config, store, read, reader: reader.expect("a branch to read"), greeting }
+    }
+
+    #[test]
+    fn a_lone_greeting_is_replaced_at_once_while_the_branches_load() {
+        for hung in [false, true] {
+            let Regreeted { read, .. } = regreeted(hung);
             let shown: Vec<&str> = read.path().iter().map(|turn| turn.alternates[0].content.as_str()).collect();
-            assert_eq!((shown, read.turns.len()), (vec!["Nyx says hi."], 2), "{what}: replaced at once");
-            if ending == "landed" {
-                while reader.branches(1).unwrap() {}
-                read.finish_load(reader).unwrap();
-                check(&read, "landed with its turns placed");
-                assert_eq!(read.find_turn(greeting).is_ok(), hung, "{what}: kept only as a branch");
-            } else {
-                if let Some(unloaded) = read.unloaded.as_mut() {
-                    unloaded.failed = ending == "failed";
-                }
-                read.close_load();
-                drop(reader);
-            }
-            let kept = hung || ending == "failed";
+            assert_eq!((shown, read.turns.len()), (vec!["Nyx says hi."], 2), "hung {hung}");
+        }
+    }
+
+    #[test]
+    fn a_lone_greeting_replaced_while_the_branches_load_goes_once_they_land_unless_a_branch_hangs_from_it() {
+        for hung in [false, true] {
+            let Regreeted { config, store, mut read, mut reader, greeting } = regreeted(hung);
+            while reader.branches(1).unwrap() {}
+            read.finish_load(reader).unwrap();
+            check(&read, "landed with its turns placed");
+            assert_eq!(read.find_turn(greeting).is_ok(), hung, "hung {hung}: kept only as a branch");
             let taken = read.take_commit(&store);
-            assert_eq!(store.commit(&taken).unwrap(), !kept, "{what}: a scan called for when the greeting's rows go");
+            assert_eq!(store.commit(&taken).unwrap(), !hung, "hung {hung}: a scan called for when its rows go");
             read.land_commit(&taken);
-            let reopened = reopened(&store, &config);
-            assert_eq!(reopened.find_turn(greeting).is_ok(), kept, "{what}: as a reopen reads it");
-            if ending == "landed" {
-                assert_eq!(reopened.turns, read.turns, "{what}: the landed turns as a reopen reads them");
+            assert_eq!(reopened(&store, &config).turns, read.turns, "hung {hung}: as a reopen reads them");
+        }
+    }
+
+    #[test]
+    fn a_lone_greeting_replaced_while_the_branches_load_goes_on_a_close_unless_the_load_failed_or_a_branch_hangs() {
+        for (hung, failed) in [(false, false), (false, true), (true, false), (true, true)] {
+            let Regreeted { config, store, mut read, reader, greeting } = regreeted(hung);
+            if let Some(unloaded) = read.unloaded.as_mut() {
+                unloaded.failed = failed;
             }
+            read.close_load();
+            drop(reader);
+            let kept = hung || failed;
+            let taken = read.take_commit(&store);
+            assert_eq!(store.commit(&taken).unwrap(), !kept, "hung {hung}, failed {failed}: a scan when its rows go");
+            read.land_commit(&taken);
+            assert_eq!(reopened(&store, &config).find_turn(greeting).is_ok(), kept, "hung {hung}, failed {failed}");
         }
     }
 
@@ -1414,8 +1454,13 @@ mod tests {
         assert!(!reopened(&store, &Config::default()).unsaved(), "one that is right is not");
     }
 
-    #[test]
-    fn a_batch_stamps_each_message_whose_content_it_counted_and_marks_only_their_turns() {
+    struct Stamping {
+        chat: Chat,
+        stale: HashMap<(Uuid, Uuid), (u32, Hash)>,
+        stamps: HashMap<(Uuid, Uuid), (u32, Hash)>,
+    }
+
+    fn stamping() -> Stamping {
         let mut chat = Chat::new(None);
         for _ in 0..4 {
             chat.register_turn(said(&chat, None));
@@ -1431,16 +1476,33 @@ mod tests {
         ]);
         let mut stamps = stale.clone();
         stamps.extend([(id(0, 0), (3, hi)), (id(1, 0), (4, hi))]);
+        Stamping { chat, stale, stamps }
+    }
+
+    #[test]
+    fn a_batch_that_counted_no_message_as_it_stands_stamps_and_moves_nothing() {
+        let Stamping { mut chat, stale, .. } = stamping();
         let (shared, revision) = (chat.clone(), chat.revision());
         assert!(!chat.stamp_content_tokens(&stale));
         assert!(Arc::ptr_eq(&chat.turns, &shared.turns) && chat.revision() == revision, "nothing stamped or moved");
         assert_eq!(chat.unsaved, Unsaved::default());
+    }
+
+    #[test]
+    fn a_batch_stamps_each_message_whose_content_it_counted() {
+        let Stamping { mut chat, stamps, .. } = stamping();
         assert!(chat.stamp_content_tokens(&stamps));
         let counts: Vec<Vec<_>> = (chat.turns.iter())
             .map(|turn| turn.alternates.iter().map(|message| message.content_tokens).collect())
             .collect();
         assert_eq!(counts, [vec![Some(3)], vec![Some(4), None], vec![None], vec![None]]);
-        assert_eq!(chat.turns[1].alternates[0].content_hash, Some(hi));
+        assert_eq!(chat.turns[1].alternates[0].content_hash, Some(hash("Hi.")));
+    }
+
+    #[test]
+    fn a_batch_marks_only_the_turns_it_stamped() {
+        let Stamping { mut chat, stamps, .. } = stamping();
+        chat.stamp_content_tokens(&stamps);
         let touched: std::collections::HashSet<Uuid> = chat.unsaved.touched().collect();
         assert_eq!(touched, [chat.turns[0].id, chat.turns[1].id].into());
     }

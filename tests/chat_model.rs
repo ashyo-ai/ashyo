@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Branched, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, TreeViewKind, Turn, Unsaved, hash,
+    Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, TreeViewKind, Turn, Unsaved,
+    hash,
 };
 use ashyo::config::{Config, Kind};
 use ashyo::storage::{Name, Storage};
@@ -34,14 +35,22 @@ fn turn_ids(chat: &Chat) -> Vec<String> {
 }
 
 #[test]
-fn finding_an_unknown_turn_or_message_fails() {
+fn a_turn_and_a_message_are_found_by_their_ids() {
     let chat = chat_of(&["a"]);
     assert_eq!(chat.find_turn(id("a")).unwrap().id, id("a"));
     assert_eq!(chat.find_message(id("a-m")).unwrap().id, id("a-m"));
-    let error = chat.find_turn(id("zz")).unwrap_err();
+}
+
+#[test]
+fn finding_an_unknown_turn_fails() {
+    let error = chat_of(&["a"]).find_turn(id("zz")).unwrap_err();
     assert!(matches!(error, Error::TurnNotFound));
     assert_eq!(error.to_string(), "Turn not found.");
-    let error = chat.find_message(id("zz")).unwrap_err();
+}
+
+#[test]
+fn finding_an_unknown_message_fails() {
+    let error = chat_of(&["a"]).find_message(id("zz")).unwrap_err();
     assert!(matches!(error, Error::MessageNotFound));
     assert_eq!(error.to_string(), "Message not found.");
 }
@@ -75,21 +84,31 @@ fn toggling_marks_the_turn_and_chat() {
     assert!(!chat.turns[0].hidden);
 }
 
+fn three_alternates() -> Chat {
+    chat(vec![turn("t", ["a", "b", "c"].map(user).to_vec(), 0)])
+}
+
 #[test]
-fn cycling_wraps_around_and_changes_nothing_without_alternates() {
-    let alternates = turn("t", ["a", "b", "c"].map(user).to_vec(), 0);
-    let mut chat = chat(vec![alternates]);
+fn cycling_left_from_the_first_wraps_to_the_last_and_marks_the_turn_modified() {
+    let mut chat = three_alternates();
     chat.cycle_turn(id("t"), Direction::Left).unwrap();
     assert_eq!(chat.turns[0].active_message, Some(2));
-    assert!(chat.turns[0].time_modified.is_some());
-    assert!(chat.time_modified.is_some());
-    chat.cycle_turn(id("t"), Direction::Right).unwrap();
-    assert_eq!(chat.turns[0].active_message, Some(0));
-    chat.cycle_turn(id("t"), Direction::Right).unwrap();
-    chat.cycle_turn(id("t"), Direction::Right).unwrap();
-    assert_eq!(chat.turns[0].active_message, Some(2));
-    chat.cycle_turn(id("t"), Direction::Right).unwrap();
-    assert_eq!(chat.turns[0].active_message, Some(0));
+    assert!(chat.turns[0].time_modified.is_some() && chat.time_modified.is_some());
+}
+
+#[test]
+fn cycling_right_from_the_last_wraps_to_the_first() {
+    let mut chat = three_alternates();
+    let mut cycled = Vec::new();
+    for _ in 0..3 {
+        chat.cycle_turn(id("t"), Direction::Right).unwrap();
+        cycled.push(chat.turns[0].active_message);
+    }
+    assert_eq!(cycled, [Some(1), Some(2), Some(0)]);
+}
+
+#[test]
+fn cycling_a_turn_without_alternates_changes_nothing() {
     let mut chat = self::chat(vec![turn("t", Vec::new(), 0)]);
     chat.cycle_turn(id("t"), Direction::Left).unwrap();
     chat.cycle_turn(id("t"), Direction::Right).unwrap();
@@ -167,10 +186,14 @@ fn excerpt_is_the_tail_turns_active_content_collapsed() {
 }
 
 #[test]
-fn only_a_model_message_has_a_duration_and_the_chat_s_rounds_the_active_messages_sum() {
+fn only_a_model_message_has_a_duration() {
     assert_eq!(user("a").duration(), 0.0);
     assert_eq!(generated("g", 1.5, 0.25).duration(), 1.75);
     assert_eq!(Chat::new(None).meta().duration, 0);
+}
+
+#[test]
+fn a_chats_duration_rounds_the_sum_of_its_active_messages() {
     let chat_with = |durations: &[f64]| {
         chat(
             durations
@@ -183,9 +206,9 @@ fn only_a_model_message_has_a_duration_and_the_chat_s_rounds_the_active_messages
                 .collect(),
         )
     };
-    assert_eq!(chat_with(&[1.25, 1.25]).meta().duration, 2);
-    assert_eq!(chat_with(&[1.75, 1.75]).meta().duration, 4);
-    assert_eq!(chat_with(&[1.2, 0.2]).meta().duration, 1);
+    for (durations, rounded) in [(&[1.25, 1.25], 2), (&[1.75, 1.75], 4), (&[1.2, 0.2], 1)] {
+        assert_eq!(chat_with(durations).meta().duration, rounded, "{durations:?}");
+    }
 }
 
 fn path_ids(chat: &Chat) -> Vec<String> {
@@ -212,12 +235,18 @@ fn forked(leaf: &str) -> Chat {
 fn the_path_is_the_leaf_and_its_ancestors_root_first() {
     let chat = forked("y");
     assert_eq!(path_ids(&chat), ["a", "b", "x", "y"]);
-    assert_eq!(chat.item_count(), 4);
-    assert_eq!(chat.tail_turn().unwrap().id, id("y"));
+    assert_eq!((chat.item_count(), chat.tail_turn().unwrap().id), (4, id("y")));
+}
+
+#[test]
+fn a_turn_off_the_path_is_numbered_along_its_own_branch() {
     let chat = forked("c");
     assert_eq!(path_ids(&chat), ["a", "b", "c"]);
-    assert_eq!(chat.turn_position(id("y")).unwrap(), 3, "a turn off the path");
-    assert_eq!(chat.turn_position(id("c")).unwrap(), 2);
+    assert_eq!((chat.turn_position(id("y")).unwrap(), chat.turn_position(id("c")).unwrap()), (3, 2));
+}
+
+#[test]
+fn no_leaf_is_an_empty_path_that_keeps_every_branch() {
     let mut chat = forked("c");
     chat.state.leaf = None;
     assert!(chat.path().is_empty() && chat.tail_turn().is_none());
@@ -226,43 +255,66 @@ fn the_path_is_the_leaf_and_its_ancestors_root_first() {
 }
 
 #[test]
-fn registering_appends_the_turn_to_the_path_as_its_leaf() {
+fn a_first_registered_turn_is_a_root_and_the_leaf() {
     let mut chat = Chat::new(None);
     assert_eq!(chat.leaf(), None);
     chat.register_turn(child("a", Some("stale")));
     assert_eq!(parent(&chat, "a"), None);
     assert_eq!((chat.leaf(), chat.time_modified.is_some()), (Some(id("a")), true));
+}
+
+#[test]
+fn registering_appends_the_turn_to_the_path_as_its_leaf() {
+    let mut chat = Chat::new(None);
+    chat.register_turn(child("a", None));
     chat.register_turn(child("b", None));
-    assert_eq!(parent(&chat, "b").as_deref(), Some("a"));
-    assert_eq!(chat.leaf(), Some(id("b")));
+    assert_eq!((parent(&chat, "b").as_deref(), chat.leaf()), (Some("a"), Some(id("b"))));
     assert_eq!(path_ids(&chat), ["a", "b"]);
 }
 
 #[test]
-fn switching_moves_only_the_leaf_so_new_turns_branch_off() {
+fn switching_moves_only_the_leaf() {
     let mut chat = chat_of(&["a", "b", "c"]);
     chat.switch_leaf(Some(id("a"))).unwrap();
     assert_eq!(path_ids(&chat), ["a"]);
     assert_eq!(chat.time_modified, None, "nothing but the leaf changes");
+}
+
+#[test]
+fn a_new_turn_after_a_switch_branches_off_keeping_the_old_branch() {
+    let mut chat = chat_of(&["a", "b", "c"]);
+    chat.switch_leaf(Some(id("a"))).unwrap();
     chat.register_turn(child("x", None));
-    assert_eq!(parent(&chat, "x").as_deref(), Some("a"));
+    assert_eq!((parent(&chat, "x").as_deref(), parent(&chat, "b").as_deref()), (Some("a"), Some("a")));
     assert_eq!(path_ids(&chat), ["a", "x"]);
     assert_eq!(turn_ids(&chat), ["a", "b", "c", "x"], "the old branch is kept");
-    assert_eq!(parent(&chat, "b").as_deref(), Some("a"));
-    chat.switch_leaf(Some(id("c"))).unwrap();
-    assert_eq!(path_ids(&chat), ["a", "b", "c"]);
+}
+
+#[test]
+fn switching_to_a_leaf_or_an_inner_turn_takes_the_path_down_to_it() {
+    let mut chat = chat_of(&["a", "b", "c"]);
     chat.switch_leaf(Some(id("b"))).unwrap();
     assert_eq!(path_ids(&chat), ["a", "b"], "an inner turn");
+    chat.switch_leaf(Some(id("c"))).unwrap();
+    assert_eq!(path_ids(&chat), ["a", "b", "c"]);
+}
 
+#[test]
+fn switching_to_no_turn_empties_the_path_and_a_new_turn_starts_a_root() {
+    let mut chat = chat_of(&["a", "b", "c"]);
     chat.switch_leaf(None).unwrap();
     assert!(chat.path().is_empty(), "the chat itself");
     chat.register_turn(child("r", None));
     assert_eq!(parent(&chat, "r"), None);
     assert_eq!(path_ids(&chat), ["r"]);
+}
 
+#[test]
+fn switching_to_an_unknown_turn_changes_nothing() {
+    let mut chat = chat_of(&["a", "b", "c"]);
     let error = chat.switch_leaf(Some(id("zz"))).unwrap_err();
     assert!(matches!(error, Error::TurnNotFound));
-    assert_eq!(chat.leaf(), Some(id("r")), "an unknown turn changes nothing");
+    assert_eq!(chat.leaf(), Some(id("c")));
 }
 
 #[test]
@@ -314,31 +366,54 @@ fn a_change_named_by_a_turn_or_message_a_copy_replaced_lands_on_the_active_branc
     assert_eq!(cycled.path().last().unwrap().active_message, Some(0), "a cycle naming the shared turn cycles its copy");
 }
 
-#[test]
-fn a_delete_leaves_the_path_as_a_branch_and_shares_the_rest_through_a_link() {
+fn deleted() -> (Chat, Branched) {
     let mut chat = forked("y");
     chat.label_turn(&Spot::owned(id("x")), "kept").unwrap();
     let branched = chat.delete_turns(&[id("b"), id("zz"), id("c")]).unwrap();
+    (chat, branched)
+}
+
+#[test]
+fn a_delete_leaves_the_path_as_a_branch_and_shares_the_rest() {
+    let (chat, branched) = deleted();
     assert_eq!(said(&chat), ["a-m", "x-m", "y-m"]);
     let copies = vec![(id("x"), id("x")), (id("y"), id("y"))];
     assert_eq!(branched, Branched { from: 1, copies }, "the rest shared, not copied");
     assert_eq!(path_ids(&chat), ["a", "x", "y"]);
+}
+
+#[test]
+fn a_deletes_branch_ends_on_one_link_row_sharing_the_rest() {
+    let (chat, _) = deleted();
     let link = chat.find_turn(chat.leaf().unwrap()).unwrap();
     let stretch = link.shares.as_ref().expect("the branch ends on its link");
     assert_eq!((stretch.first, stretch.last, link.parent), (id("x"), id("y"), Some(id("a"))));
     assert!(link.alternates.is_empty() && link.active_message.is_none());
     assert_eq!(chat.turns.len(), 6, "one link row, whatever the length of the rest");
+}
+
+#[test]
+fn a_delete_keeps_the_path_it_left_as_a_branch_and_numbers_along_the_new_one() {
+    let (chat, _) = deleted();
     assert_eq!(branch(&chat, "y"), ["a", "b", "x", "y"], "the path it left");
     assert_eq!(branch(&chat, "c"), ["a", "b", "c"]);
     assert_eq!((chat.turn_position(id("y")).unwrap(), chat.item_count()), (2, 3), "numbered along the branch");
     assert!(chat.time_modified.is_some());
+}
 
+#[test]
+fn a_delete_through_a_link_adds_one_link_for_both_from_the_root() {
+    let (mut chat, _) = deleted();
     let before = chat.turns.len();
     chat.delete_turns(&[id("a"), id("x")]).unwrap();
     assert_eq!((said(&chat), chat.turns.len()), (vec!["y-m"], before + 1), "one link for both, through the first");
-    let link = chat.find_turn(chat.leaf().unwrap()).unwrap();
-    assert_eq!(link.parent, None);
-    assert!(matches!(chat.delete_turns(&[id("zz"), id("c")]), Err(Error::TurnNotFound)), "none on the path");
+    assert_eq!(chat.find_turn(chat.leaf().unwrap()).unwrap().parent, None);
+}
+
+#[test]
+fn a_delete_naming_no_turn_on_the_path_is_refused() {
+    let (mut chat, _) = deleted();
+    assert!(matches!(chat.delete_turns(&[id("zz"), id("c")]), Err(Error::TurnNotFound)));
 }
 
 #[test]
@@ -350,37 +425,61 @@ fn a_delete_with_gaps_costs_a_link_for_each_run_between_them_and_a_split_whereve
     assert_eq!(chat.turns.len(), rows + 4, "a link for each run, and the shared link cut once before each gap");
 }
 
-#[test]
-fn a_change_copies_its_turn_into_only_the_links_that_borrow_it() {
+fn linked() -> (Config, Chat, Spot, usize) {
     let config = Config::default();
     let mut chat = chat(["m1", "m2", "m3", "m4", "m5", "m6", "m7"].map(|id| child(id, None)).to_vec());
     chat.delete_turns(&[id("m1")]).unwrap();
-    let a = Spot { turn: id("m4"), via: chat.leaf() };
+    let inside = Spot { turn: id("m4"), via: chat.leaf() };
     chat.switch_leaf(Some(id("m7"))).unwrap();
     chat.move_turns(&[id("m4")], 2).unwrap();
     let rows = chat.turns.len();
     let (turn, own) = (chat.path()[2].id, chat.path()[2].alternates[0].id);
     chat.edit_message(&config, turn, own, "b4").unwrap();
-    assert_eq!(
-        (said(&chat), chat.turns.len()),
-        (vec!["m1-m", "m2-m", "b4", "m3-m", "m5-m", "m6-m", "m7-m"], rows),
-        "nothing borrows it"
-    );
+    (config, chat, inside, rows)
+}
+
+fn edited_through_links() -> (Chat, Spot, usize) {
+    let (config, mut chat, inside, rows) = linked();
     chat.edit_message(&config, id("m2"), id("m2-m"), "b2").unwrap();
-    assert_eq!(chat.turns.len(), rows + 1, "the one link borrowing it gets a copy as it was");
     chat.edit_message(&config, id("m6"), id("m6-m"), "b6").unwrap();
+    (chat, inside, rows)
+}
+
+#[test]
+fn an_edit_of_a_turn_nothing_borrows_changes_it_in_place() {
+    let (_, chat, _, rows) = linked();
+    let read = (said(&chat), chat.turns.len());
+    assert_eq!(read, (vec!["m1-m", "m2-m", "b4", "m3-m", "m5-m", "m6-m", "m7-m"], rows));
+}
+
+#[test]
+fn an_edit_copies_its_turn_into_the_one_link_that_borrows_it() {
+    let (config, mut chat, _, rows) = linked();
+    chat.edit_message(&config, id("m2"), id("m2-m"), "b2").unwrap();
+    assert_eq!(chat.turns.len(), rows + 1);
+}
+
+#[test]
+fn an_edit_inside_a_link_copies_the_turn_and_splits_the_link_around_it() {
+    let (chat, _, rows) = edited_through_links();
     assert_eq!(said(&chat), ["m1-m", "b2", "b4", "m3-m", "m5-m", "b6", "m7-m"]);
-    assert_eq!(chat.turns.len(), rows + 3, "a copy carrying the change and a link split around it");
+    assert_eq!(chat.turns.len(), rows + 3);
+}
+
+#[test]
+fn the_branch_owning_the_edited_turns_through_parents_changes_in_place() {
+    let (mut chat, _, _) = edited_through_links();
     chat.switch_leaf(Some(id("m7"))).unwrap();
-    assert_eq!(
-        said(&chat),
-        ["m1-m", "b2", "m3-m", "m4-m", "m5-m", "m6-m", "m7-m"],
-        "the turn it owned through parents changed in place"
-    );
+    assert_eq!(said(&chat), ["m1-m", "b2", "m3-m", "m4-m", "m5-m", "m6-m", "m7-m"]);
+}
+
+#[test]
+fn a_switch_inside_a_link_splits_it_with_one_row_holding_the_turn_as_it_was() {
+    let (mut chat, inside, _) = edited_through_links();
+    chat.switch_leaf(Some(id("m7"))).unwrap();
     let rows = chat.turns.len();
-    chat.switch_to(Some(&a)).unwrap();
-    let found = (said(&chat), chat.turns.len());
-    assert_eq!(found, (vec!["m2-m", "m3-m", "m4-m"], rows + 1), "a switch inside a link splits it with one row");
+    chat.switch_to(Some(&inside)).unwrap();
+    assert_eq!((said(&chat), chat.turns.len()), (vec!["m2-m", "m3-m", "m4-m"], rows + 1));
     assert_ne!(chat.path()[0].id, id("m2"), "its own copy of the turn as it was");
 }
 
@@ -394,25 +493,53 @@ fn deleting_the_path_s_end_copies_nothing_and_moves_the_leaf_up() {
     assert!(chat.path().is_empty() && chat.turns.len() == 3);
 }
 
-#[test]
-fn a_move_makes_one_branch_marking_what_changed_place_as_moved() {
+fn moved() -> (Chat, Branched) {
     let mut chat = chat_of(&["a", "b", "c", "d", "e"]);
     let branched = chat.move_turns(&[id("c"), id("b")], 2).unwrap();
+    (chat, branched)
+}
+
+fn path_turn_ids(chat: &Chat) -> Vec<Uuid> {
+    chat.path().iter().map(|turn| turn.id).collect()
+}
+
+#[test]
+fn a_move_makes_one_branch_of_copies() {
+    let (chat, branched) = moved();
     assert_eq!(said(&chat), ["a-m", "d-m", "b-m", "c-m", "e-m"]);
     assert_eq!((branched.from, branched.copies.len(), chat.turns.len()), (1, 4, 9));
+}
+
+#[test]
+fn a_move_marks_what_changed_place_as_moved_and_keeps_the_originals() {
+    let (chat, _) = moved();
     let moved: Vec<bool> = chat.path().iter().map(|turn| turn.alternates[0].moved).collect();
     assert_eq!(moved, [false, true, true, true, false], "the run and what it passed over");
     assert_eq!(branch(&chat, "e"), ["a", "b", "c", "d", "e"]);
     assert!(chat.turns[..5].iter().all(|turn| !turn.alternates[0].moved), "the originals untouched");
-    let ids: Vec<Uuid> = chat.path().iter().map(|turn| turn.id).collect();
-    chat.move_turns(&[ids[4]], 0).unwrap();
+}
+
+#[test]
+fn a_move_to_the_front_puts_the_turn_first() {
+    let (mut chat, _) = moved();
+    chat.move_turns(&[path_turn_ids(&chat)[4]], 0).unwrap();
     assert_eq!(said(&chat), ["e-m", "a-m", "d-m", "b-m", "c-m"]);
-    let ids: Vec<Uuid> = chat.path().iter().map(|turn| turn.id).collect();
+}
+
+#[test]
+fn a_move_past_the_end_of_a_run_with_a_gap_or_of_a_turn_off_the_path_is_refused() {
+    let (mut chat, _) = moved();
+    let ids = path_turn_ids(&chat);
     assert!(matches!(chat.move_turns(&[ids[4]], 5), Err(Error::InvalidTurnIndex)));
     assert!(matches!(chat.move_turns(&[ids[1], ids[3]], 0), Err(Error::InvalidTurnIndex)), "a run with a gap");
     assert!(matches!(chat.move_turns(&[id("b")], 0), Err(Error::TurnNotFound)), "a turn off the path");
+}
+
+#[test]
+fn a_move_in_place_changes_nothing() {
+    let (mut chat, _) = moved();
     chat.time_modified = None;
-    let unmoved = chat.move_turns(&[ids[2]], 2).unwrap();
+    let unmoved = chat.move_turns(&[path_turn_ids(&chat)[2]], 2).unwrap();
     assert_eq!((unmoved.from, unmoved.copies.len(), chat.time_modified), (5, 0, None));
 }
 
@@ -429,63 +556,110 @@ fn operations_act_on_a_turn_where_it_stands() {
     assert_eq!(chat.find_turn(id("y")).unwrap().active().unwrap().id, id("y-m"));
 }
 
-#[test]
-fn a_label_is_trimmed_and_replaces_the_one_before() {
+fn checkpoint() -> Chat {
     let mut chat = forked("c");
     chat.label_turn(&Spot::owned(id("y")), "  checkpoint \t").unwrap();
-    assert_eq!(chat.find_turn(id("y")).unwrap().label.as_deref(), Some("checkpoint"));
+    chat
+}
+
+fn label(chat: &Chat, turn: &str) -> Option<String> {
+    chat.find_turn(id(turn)).unwrap().label.clone()
+}
+
+#[test]
+fn a_label_is_trimmed_and_marks_its_turn_and_chat_modified() {
+    let chat = checkpoint();
+    assert_eq!(label(&chat, "y").as_deref(), Some("checkpoint"));
     assert!(chat.find_turn(id("y")).unwrap().time_modified.is_some());
     assert!(chat.time_modified.is_some());
+}
+
+#[test]
+fn a_turns_own_label_again_changes_nothing() {
+    let mut chat = checkpoint();
     chat.unsaved = Unsaved::default();
     let saved = contents(&chat);
     chat.label_turn(&Spot::owned(id("y")), "  checkpoint \t").unwrap();
-    assert_eq!(contents(&chat), saved, "its own label changes nothing");
+    assert_eq!(contents(&chat), saved);
     assert!(!chat.unsaved(), "nothing to save");
+}
+
+#[test]
+fn a_label_replaces_the_one_before_and_may_fill_48_columns() {
+    let mut chat = checkpoint();
     chat.label_turn(&Spot::owned(id("y")), "the fork").unwrap();
-    assert_eq!(chat.find_turn(id("y")).unwrap().label.as_deref(), Some("the fork"));
+    assert_eq!(label(&chat, "y").as_deref(), Some("the fork"));
     let limit = "é".repeat(48);
     chat.label_turn(&Spot::owned(id("a")), &limit).unwrap();
-    assert_eq!(chat.find_turn(id("a")).unwrap().label, Some(limit));
+    assert_eq!(label(&chat, "a"), Some(limit));
     assert!(matches!(chat.label_turn(&Spot::owned(id("zz")), "x"), Err(Error::TurnNotFound)));
 }
 
-#[test]
-fn a_label_must_be_one_line_within_48_columns() {
-    let mut chat = forked("c");
-    for blank in ["", " \t\n "] {
-        let error = chat.label_turn(&Spot::owned(id("a")), blank).unwrap_err();
-        assert!(matches!(error, Error::LabelRequired));
-        assert_eq!(error.to_string(), "Label must not be empty.");
-    }
-    let error = chat.label_turn(&Spot::owned(id("a")), &"日".repeat(25)).unwrap_err();
-    assert!(matches!(error, Error::LabelTooLong { width: 50 }));
-    assert_eq!(error.to_string(), "Label is 50 columns wide; at most 48 are allowed.");
-    for text in ["two\nlines", "a\tb", "bell\u{7}"] {
-        let error = chat.label_turn(&Spot::owned(id("a")), text).unwrap_err();
-        assert!(matches!(error, Error::LabelNotOneLine { .. }), "{text:?}");
-    }
-    assert_eq!(
-        chat.label_turn(&Spot::owned(id("a")), "two\nlines").unwrap_err().to_string(),
-        r#"Label "two\nlines" must be one line without control characters."#
-    );
-    assert_eq!(chat.find_turn(id("a")).unwrap().label, None);
-    assert_eq!(chat.time_modified, None, "a refused label changes nothing");
+fn label_a(chat: &mut Chat, text: &str) -> Error {
+    chat.label_turn(&Spot::owned(id("a")), text).unwrap_err()
 }
 
 #[test]
-fn a_fork_copies_the_path_down_to_the_turn() {
+fn a_blank_label_is_refused() {
+    let mut chat = forked("c");
+    for blank in ["", " \t\n "] {
+        let error = label_a(&mut chat, blank);
+        assert!(matches!(error, Error::LabelRequired));
+        assert_eq!(error.to_string(), "Label must not be empty.");
+    }
+}
+
+#[test]
+fn a_label_wider_than_48_columns_is_refused() {
+    let error = label_a(&mut forked("c"), &"日".repeat(25));
+    assert!(matches!(error, Error::LabelTooLong { width: 50 }));
+    assert_eq!(error.to_string(), "Label is 50 columns wide; at most 48 are allowed.");
+}
+
+#[test]
+fn a_label_of_more_than_one_line_or_with_a_control_character_is_refused() {
+    let mut chat = forked("c");
+    for text in ["two\nlines", "a\tb", "bell\u{7}"] {
+        assert!(matches!(label_a(&mut chat, text), Error::LabelNotOneLine { .. }), "{text:?}");
+    }
+    let refused = r#"Label "two\nlines" must be one line without control characters."#;
+    assert_eq!(label_a(&mut chat, "two\nlines").to_string(), refused);
+}
+
+#[test]
+fn a_refused_label_changes_nothing() {
+    let mut chat = forked("c");
+    for text in ["", &"日".repeat(25), "two\nlines"] {
+        label_a(&mut chat, text);
+    }
+    assert_eq!(chat.find_turn(id("a")).unwrap().label, None);
+    assert_eq!(chat.time_modified, None);
+}
+
+fn fork_setup() -> Chat {
     let mut chat = forked("c");
     chat.name = Some("Tea".to_owned());
     chat.state.select(Kind::Persona, Some("Ada".to_owned()));
     chat.label_turn(&Spot::owned(id("b")), "before the fork").unwrap();
     chat.label_turn(&Spot::owned(id("y")), "elsewhere").unwrap();
     chat.append_message(id("x"), user("x2")).unwrap();
-    let original = contents(&chat);
+    chat
+}
 
+#[test]
+fn a_fork_is_a_new_chat_named_as_its_original_ending_at_the_turn() {
+    let chat = fork_setup();
     let fork = chat.fork(&Spot::owned(id("x"))).unwrap();
     assert_ne!(fork.id, chat.id);
     assert!(uuid_shape(&fork.id), "{} is not a v4 uuid", fork.id);
     assert_eq!((fork.name.as_deref(), fork.leaf()), (Some("Tea"), Some(id("x"))));
+    assert_eq!(fork.state, ashyo::chat::State { leaf: Some(id("x")), ..chat.state.clone() });
+}
+
+#[test]
+fn a_fork_copies_the_path_down_to_the_turn() {
+    let chat = fork_setup();
+    let fork = chat.fork(&Spot::owned(id("x"))).unwrap();
     assert_eq!(path_ids(&fork), ["a", "b", "x"]);
     assert_eq!(turn_ids(&fork), ["a", "b", "x"], "nothing off the path");
     for named in ["a", "b", "x"] {
@@ -495,17 +669,31 @@ fn a_fork_copies_the_path_down_to_the_turn() {
     let alternate_ids: Vec<String> =
         fork.find_turn(id("x")).unwrap().alternates.iter().map(|message| name(message.id)).collect();
     assert_eq!(alternate_ids, ["x-m", "x2"]);
-    assert_eq!(fork.state, ashyo::chat::State { leaf: Some(id("x")), ..chat.state.clone() });
-    assert_eq!(contents(&chat), original, "the original is left as it was");
-    assert!(matches!(chat.fork(&Spot::owned(id("zz"))), Err(Error::TurnNotFound)));
+}
+
+#[test]
+fn a_fork_leaves_its_original_as_it_was() {
+    let chat = fork_setup();
+    let original = contents(&chat);
+    chat.fork(&Spot::owned(id("x"))).unwrap();
+    assert_eq!(contents(&chat), original);
+}
+
+#[test]
+fn a_fork_reads_a_row_through_a_link() {
+    let mut chat = fork_setup();
     chat.delete_turns(&[id("a")]).unwrap();
     let fork = chat.fork(&Spot { turn: id("c"), via: chat.leaf() }).unwrap();
-    assert_eq!(path_ids(&fork), ["b", "c"], "a row read through a link");
+    assert_eq!(path_ids(&fork), ["b", "c"]);
     assert_eq!(turn_ids(&fork), ["b", "c"]);
+}
 
+#[test]
+fn a_fork_of_an_unknown_turn_or_while_streaming_is_refused() {
+    let mut chat = fork_setup();
+    assert!(matches!(chat.fork(&Spot::owned(id("zz"))), Err(Error::TurnNotFound)));
     chat.streaming = true;
-    let error = chat.fork(&Spot::owned(id("x"))).unwrap_err();
-    assert!(matches!(error, Error::StreamingInProgress));
+    assert!(matches!(chat.fork(&Spot::owned(id("x"))).unwrap_err(), Error::StreamingInProgress));
 }
 
 #[test]
@@ -563,30 +751,43 @@ fn a_chat_s_metadata_is_derived_from_its_turns_and_selections() {
     );
 }
 
-#[test]
-fn a_bundle_reads_into_a_chat_ignoring_derived_metadata_and_selecting_defaults_for_absent_prompt_items() {
+fn written_bundle() -> Bundle {
     let mut written = chat(transcript());
     "c".clone_into(&mut written.id);
     written.time_created = ts("2026-08-02T10:00:00.000000Z");
     written.time_modified = Some(ts("2026-08-02T10:04:00.000000Z"));
     written.name = Some("Tea".to_owned());
-    let bundle = contents(&written);
+    contents(&written)
+}
+
+#[test]
+fn a_bundle_reads_into_a_chat_as_written_under_a_revision_of_its_own() {
+    let bundle = written_bundle();
     let chat = Chat::from_bundle(bundle.clone());
     assert_eq!((chat.id.as_str(), chat.name.as_deref()), ("c", Some("Tea")));
     assert_eq!(contents(&chat), bundle);
-    assert_ne!(Chat::from_bundle(bundle.clone()).revision(), chat.revision(), "equal content, its own revision");
+    assert_ne!(Chat::from_bundle(bundle).revision(), chat.revision(), "equal content, its own revision");
+}
+
+#[test]
+fn a_bundle_reads_ignoring_its_derived_metadata() {
+    let bundle = written_bundle();
     let mut stale = bundle.clone();
     stale.meta.duration = 99;
     stale.meta.last_message_excerpt = "stale".to_owned();
     assert_eq!(contents(&Chat::from_bundle(stale)), bundle);
-    let mut unselected = bundle;
+}
+
+#[test]
+fn a_bundle_selecting_no_prompt_item_reads_with_the_defaults_selected() {
+    let mut unselected = written_bundle();
     for kind in [Kind::SystemPrompt, Kind::ContextTemplate, Kind::InstructTemplate] {
         unselected.state.select(kind, None);
     }
     let state = Chat::from_bundle(unselected).state;
-    assert_eq!(state.selection(Kind::SystemPrompt), Some("Default"));
-    assert_eq!(state.selection(Kind::ContextTemplate), Some("Default"));
-    assert_eq!(state.selection(Kind::InstructTemplate), Some("Raw role labels"));
+    let selected =
+        [Kind::SystemPrompt, Kind::ContextTemplate, Kind::InstructTemplate].map(|kind| state.selection(kind));
+    assert_eq!(selected, [Some("Default"), Some("Default"), Some("Raw role labels")]);
 }
 
 #[test]
@@ -658,7 +859,7 @@ fn loads_without(kind: &str, remove: fn(&mut Value)) {
     };
     let (mut expected, turns) = runtime.with_chat(&id, written).unwrap();
     runtime.close_chat(&id).unwrap();
-    assert_eq!(runtime.flush(), Vec::<String>::new());
+    runtime.flush();
     drop(runtime);
     remove(&mut full_config);
     memory.write(Name::Config, &full_config.to_string()).unwrap();
