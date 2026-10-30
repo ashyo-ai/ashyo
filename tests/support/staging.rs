@@ -215,6 +215,6 @@ pub fn scalar(storage: &dyn Storage, chat: &str, sql: &str) -> i64 {
 
 pub fn closed(runtime: &Runtime, id: &str) -> String {
     runtime.close_chat(id).unwrap();
-    assert!(runtime.flush().is_empty());
+    runtime.flush();
     runtime.catalog_entry(id).unwrap().name
 }

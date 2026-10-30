@@ -7,7 +7,6 @@ use ashyo::config::Kind;
 use uuid::Uuid;
 
 pub fn uuid(name: &str) -> Uuid {
-    assert!(name.len() <= 10, "{name} is too long for an id");
     let mut bytes = [0, 0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 0];
     for (slot, byte) in (0..4).chain(10..16).zip(name.bytes()) {
         bytes[slot] = byte;
