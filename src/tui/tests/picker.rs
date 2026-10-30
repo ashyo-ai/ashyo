@@ -579,6 +579,7 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
     new_chat(&mut app);
     let default = shown_chat(&app).name.clone();
     ctrl(&mut app, 's');
+    app.runtime.wait_idle();
     type_text(&mut app, "t");
     run_act(&mut app, "Rename");
     assert_eq!(
