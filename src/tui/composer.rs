@@ -120,10 +120,7 @@ impl Composer {
 
     pub fn step_key(&mut self, key: &KeyEvent) -> bool {
         let control = key.modifiers == KeyModifiers::CONTROL;
-        let shifted = key.modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT;
         let forward = match key.code {
-            KeyCode::Char('z') if shifted => true,
-            KeyCode::Char('Z') if control || shifted => true,
             KeyCode::Char('r') if control => true,
             KeyCode::Char('z') if control => false,
             _ => return false,

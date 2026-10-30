@@ -91,10 +91,10 @@ fn the_composer_edits_undoes_and_redoes_as_gos() {
         ('z', control, "hello ", "a word a step"),
         ('z', control, "", ""),
         ('z', control, "", "nothing left to undo"),
-        ('z', shifted, "hello ", "ctrl+shift+z redoes"),
-        ('Z', control, "hello world", "as does the shifted letter a terminal may report"),
-        ('z', control, "hello ", ""),
-        ('r', control, "hello world", "as does ctrl+r"),
+        ('z', shifted, "", "ctrl+shift+z no longer redoes"),
+        ('Z', control, "", "nor does the shifted letter a terminal may report"),
+        ('r', control, "hello ", "ctrl+r redoes"),
+        ('r', control, "hello world", ""),
         ('r', control, "hello world", "nothing left to redo"),
     ] {
         chord(&mut app, KeyCode::Char(c), modifiers);
@@ -102,7 +102,7 @@ fn the_composer_edits_undoes_and_redoes_as_gos() {
     }
     ctrl(&mut app, 'z');
     type_text(&mut app, "there");
-    chord(&mut app, KeyCode::Char('z'), shifted);
+    ctrl(&mut app, 'r');
     assert_eq!(composer(&app), "hello there", "an edit after an undo drops the redo");
     replace(&mut app, "abc");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);

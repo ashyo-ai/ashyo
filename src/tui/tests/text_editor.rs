@@ -139,8 +139,8 @@ fn the_text_editor_undoes_pastes_copies_and_cuts() {
     type_text(&mut app, "!");
     ctrl(&mut app, 'z');
     assert_eq!(written(&mut app).text(), "Me. Hi", "ctrl+z undoes");
-    chord(&mut app, KeyCode::Char('z'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
-    assert_eq!(written(&mut app).text(), "Me. Hi!", "ctrl+shift+z redoes");
+    ctrl(&mut app, 'r');
+    assert_eq!(written(&mut app).text(), "Me. Hi!", "ctrl+r redoes");
     app.read_clipboard = Box::new(|| Ok("\r\none\rtwo".to_owned()));
     ctrl(&mut app, 'v');
     assert_eq!(written(&mut app).text(), "Me. Hi!\none\ntwo", "ctrl+v pastes, its line breaks newlines");

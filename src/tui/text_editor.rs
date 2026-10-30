@@ -8,7 +8,7 @@ use super::popup::{Outcome, Popup, draw_field};
 use super::scroll::moved;
 use super::settings::UNSAVED_CHANGES;
 
-pub const KEYS: &str = "ctrl+s: save, ctrl+z: undo, ctrl+shift+z: redo, esc: close";
+pub const KEYS: &str = "ctrl+s: save, ctrl+z: undo, ctrl+r: redo, esc: close";
 
 pub const SELECTED_KEYS: &str = "ctrl+c: copy, ctrl+x: cut, esc: clear";
 

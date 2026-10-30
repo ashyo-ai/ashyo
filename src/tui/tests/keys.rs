@@ -60,7 +60,7 @@ fn the_editor_steps_over_and_deletes_a_cluster_whole() {
 #[test]
 fn the_composer_undoes_every_step_back_to_its_first_without_splitting_a_character() {
     let undo = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL);
-    let redo = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    let redo = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
     let mut composer = Composer::default();
     for c in "a ".repeat(600).chars() {
         composer.handle_key(key(KeyCode::Char(c)));
