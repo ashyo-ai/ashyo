@@ -403,6 +403,18 @@ fn a_closed_chat_a_flush_wrote_stays_busy_until_its_sweep() {
 }
 
 #[test]
+fn a_flush_leaves_unswept_a_closed_chat_an_open_is_reading() {
+    let runtime = Runtime::prepare(Memory::default().storage(), Arc::new(Offline)).unwrap();
+    let id = runtime.create_chat(false);
+    runtime.with_chat(&id, Chat::mark_modified).unwrap();
+    assert!(runtime.flush().is_empty());
+    assert!(!runtime.close_chat(&id).unwrap(), "written already, it closes at once");
+    runtime.lock().loading.push(id.clone());
+    assert!(runtime.flush().is_empty());
+    assert!(runtime.lock().unswept.contains(&id), "no sweep starts while its open reads it");
+}
+
+#[test]
 fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
     let runtime = runtime();
     let id = runtime.create_chat(false);

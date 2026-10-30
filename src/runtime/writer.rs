@@ -148,7 +148,8 @@ impl Runtime {
                     shared.cleanups.push(id.clone());
                     continue;
                 }
-                let loading = shared.open_chats.get(id).is_some_and(|chat| chat.unloaded.is_some());
+                let loading = shared.loading.contains(id)
+                    || shared.open_chats.get(id).is_some_and(|chat| chat.unloaded.is_some());
                 if loading || !shared.unswept.remove(id) {
                     continue;
                 }
