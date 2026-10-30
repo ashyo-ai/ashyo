@@ -97,9 +97,11 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 }
 
 fn remove_sidecars(path: &Path) -> io::Result<()> {
-    ["-wal", "-shm"]
-        .iter()
-        .try_for_each(|suffix| remove_if_present(&PathBuf::from(format!("{}{suffix}", path.display()))))
+    ["-wal", "-shm"].iter().try_for_each(|suffix| {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        remove_if_present(Path::new(&sidecar))
+    })
 }
 
 fn remove_database(path: &Path) -> io::Result<()> {
@@ -251,7 +253,9 @@ impl Storage for Disk {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::io::Read;
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::symlink;
     use std::sync::Arc;
 
@@ -343,6 +347,18 @@ mod tests {
         fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
         let linked = "the credentials file must be a regular file, not a symlink";
         assert_eq!([link, folder, refused()], [linked, linked, "permissions 0644 expose credentials; require 0600"]);
+    }
+
+    #[test]
+    fn a_removed_chat_takes_its_sidecars_from_a_folder_whose_name_is_not_text() {
+        let data = scratch::dir("sidecars").join(OsStr::from_bytes(b"data\xff"));
+        let chats = data.join("chats");
+        fs::create_dir_all(&chats).unwrap();
+        for name in ["chat.db", "chat.db-wal", "chat.db-shm"] {
+            fs::write(chats.join(name), "").unwrap();
+        }
+        Disk::at(data.join("config"), data).remove(Name::Chat("chat.db")).unwrap();
+        assert_eq!(fs::read_dir(&chats).unwrap().count(), 0);
     }
 
     #[test]
