@@ -24,6 +24,16 @@ fn editor_edits_by_key() {
 }
 
 #[test]
+fn ctrl_h_deletes_only_as_the_backspace_of_a_terminal_without_the_enhanced_protocol() {
+    let ctrl_h = KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL);
+    let mut editor = Editor::new("ab");
+    assert_eq!((editor.handle_key(ctrl_h), editor.text()), (None, "ab"), "ctrl+h is no edit of its own");
+    let read = |enhanced| terminal::received(Event::Key(ctrl_h), enhanced);
+    assert_eq!(read(false), Event::Key(key(KeyCode::Backspace)), "a plain terminal sends backspace as ctrl+h");
+    assert_eq!(read(true), Event::Key(ctrl_h), "an enhanced terminal tells them apart");
+}
+
+#[test]
 fn the_editor_steps_over_and_deletes_a_cluster_whole() {
     let heart = "\u{2665}\u{FE0F}";
     let mut editor = Editor::new(format!("a{heart}b"));
@@ -162,7 +172,6 @@ fn a_search_is_edited_at_its_cursor_in_the_tree() {
         (KeyCode::Char('b'), none, "🔍 b|"),
         (KeyCode::Char('j'), control, "🔍 b|"),
         (KeyCode::Char('c'), none, "🔍 bc|"),
-        (KeyCode::Char('h'), control, "🔍 b|"),
     ];
     for (code, modifiers, shown) in edits {
         chord(&mut app, code, modifiers);

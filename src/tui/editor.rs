@@ -276,11 +276,6 @@ impl Editor {
                 self.anchor = Some(0);
                 self.cursor = self.text.len();
             }
-            KeyCode::Char('h') if control && !alt => {
-                let to = self.previous_boundary(self.cursor);
-                self.delete_to(to);
-                return Some(EditKind::Delete);
-            }
             KeyCode::Backspace => {
                 let to = if word { self.word_backward(self.cursor) } else { self.previous_boundary(self.cursor) };
                 self.delete_to(to);
