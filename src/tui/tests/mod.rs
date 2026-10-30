@@ -160,13 +160,14 @@ thread_local! {
 
 fn forward(runtime: &Arc<Runtime>, to: mpsc::Sender<StreamEvent>) -> Forwarder {
     let (from_runtime, sending) = (runtime.stream_events(), to.clone());
-    let thread = std::thread::spawn(move || {
+    let forwarding = move || {
         for event in from_runtime {
             if sending.send(event).is_err() {
                 return;
             }
         }
-    });
+    };
+    let thread = std::thread::Builder::new().name("forwarder".to_owned()).spawn(forwarding).unwrap();
     Forwarder { runtime: Arc::downgrade(runtime), to, thread }
 }
 
