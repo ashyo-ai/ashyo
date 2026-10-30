@@ -4,14 +4,11 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read};
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ashyo::transport::{self, Error, Response, Stop};
-
-const SLICE: Duration = Duration::from_millis(10);
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -54,75 +51,41 @@ impl From<(u16, String)> for Answer {
     }
 }
 
-enum Piece {
-    Head(u16),
+enum Step {
     Chunk(String),
+    Wait(Gate),
     Reset,
 }
 
-fn play(pieces: &Sender<Piece>, answer: Answer) {
-    let send = |chunks: Vec<String>| {
-        for chunk in chunks {
-            let _ = pieces.send(Piece::Chunk(chunk));
-        }
-    };
-    let status = if let Answer::Body(status, _) = answer { status } else { 200 };
-    let _ = pieces.send(Piece::Head(status));
-    match answer {
-        Answer::Body(_, body) => send(vec![body]),
-        Answer::Events(chunks) => send(chunks),
-        Answer::Held(chunks, gate) => {
-            send(chunks);
-            gate.wait();
-        }
-        Answer::Paused(chunks, gate, rest) => {
-            send(chunks);
-            gate.wait();
-            send(rest);
-        }
-        Answer::CutOff(chunks) => {
-            send(chunks);
-            let _ = pieces.send(Piece::Reset);
-        }
-    }
-}
-
-struct Tap {
-    pieces: Receiver<Piece>,
-    stop: Stop,
-    timeout: Duration,
+struct Playback {
+    steps: VecDeque<Step>,
     chunk: VecDeque<u8>,
 }
 
-impl Tap {
-    fn piece(&self) -> io::Result<Option<Piece>> {
-        let deadline = Instant::now().checked_add(self.timeout);
-        let mut wait = Duration::ZERO;
-        loop {
-            match self.pieces.recv_timeout(wait) {
-                Ok(piece) => return Ok(Some(piece)),
-                Err(RecvTimeoutError::Disconnected) => return Ok(None),
-                Err(RecvTimeoutError::Timeout) => {}
+impl Answer {
+    fn play(self) -> (u16, Playback) {
+        let chunks = |chunks: Vec<String>| chunks.into_iter().map(Step::Chunk);
+        let (status, steps): (u16, VecDeque<Step>) = match self {
+            Answer::Body(status, body) => (status, VecDeque::from([Step::Chunk(body)])),
+            Answer::Events(events) => (200, chunks(events).collect()),
+            Answer::Held(events, gate) => (200, chunks(events).chain([Step::Wait(gate)]).collect()),
+            Answer::Paused(events, gate, rest) => {
+                (200, chunks(events).chain([Step::Wait(gate)]).chain(chunks(rest)).collect())
             }
-            if self.stop.stopped() {
-                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "the request was cancelled"));
-            }
-            let left = deadline.map_or(SLICE, |deadline| deadline.saturating_duration_since(Instant::now()));
-            if left.is_zero() {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            wait = left.min(SLICE);
-        }
+            Answer::CutOff(events) => (200, chunks(events).chain([Step::Reset]).collect()),
+        };
+        (status, Playback { steps, chunk: VecDeque::new() })
     }
 }
 
-impl Read for Tap {
+impl Read for Playback {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         while self.chunk.is_empty() {
-            match self.piece()? {
-                Some(Piece::Chunk(chunk)) => self.chunk.extend(chunk.into_bytes()),
-                Some(Piece::Reset) => return Err(io::ErrorKind::ConnectionReset.into()),
-                Some(Piece::Head(_)) | None => return Ok(0),
+            match self.steps.pop_front() {
+                Some(Step::Chunk(chunk)) => self.chunk.extend(chunk.into_bytes()),
+                Some(Step::Wait(gate)) => gate.wait(),
+                Some(Step::Reset) => return Err(io::ErrorKind::ConnectionReset.into()),
+                None => return Ok(0),
             }
         }
         let taken = buffer.len().min(self.chunk.len());
@@ -130,13 +93,6 @@ impl Read for Tap {
             *slot = byte;
         }
         Ok(taken)
-    }
-}
-
-fn failure(error: &io::Error) -> Error {
-    match error.kind() {
-        io::ErrorKind::TimedOut => Error::Stalled,
-        _ => Error::Transport(error.to_string()),
     }
 }
 
@@ -181,7 +137,7 @@ impl Routes {
         self.0.requests.load(Ordering::SeqCst)
     }
 
-    fn ask(&self, request: &transport::Request, stop: &Stop) -> transport::Result<(u16, Tap)> {
+    fn ask(&self, request: &transport::Request) -> transport::Result<(u16, Playback)> {
         self.0.requests.fetch_add(1, Ordering::SeqCst);
         let rest = request.url.split_once("://").map_or(request.url.as_str(), |(_, rest)| rest);
         let (host, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
@@ -189,37 +145,28 @@ impl Routes {
         let Some(route) = self.found(host) else {
             return Err(Error::EndpointRefused { message: None });
         };
-        let (pieces, answer) = mpsc::channel();
-        let asked = Request { path, body: request.prompt.clone() };
-        thread::spawn(move || {
-            let reply = (route.handler)(&asked.path, &asked.body);
-            let _ = route.log.send(asked);
-            play(&pieces, reply);
-        });
-        let tap = Tap { pieces: answer, stop: stop.clone(), timeout: request.read_timeout, chunk: VecDeque::new() };
-        match tap.piece().map_err(|error| failure(&error))? {
-            Some(Piece::Head(status)) => Ok((status, tap)),
-            _ => Err(Error::Transport("the connection closed before an answer".to_owned())),
-        }
+        let answer = (route.handler)(&path, &request.prompt);
+        let _ = route.log.send(Request { path, body: request.prompt.clone() });
+        Ok(answer.play())
     }
 }
 
 impl transport::Network for Routes {
-    fn call(&self, request: &transport::Request, stop: &Stop) -> transport::Result<Response> {
-        let (status, mut tap) = self.ask(request, stop)?;
+    fn call(&self, request: &transport::Request, _: &Stop) -> transport::Result<Response> {
+        let (status, mut playback) = self.ask(request)?;
         let mut body = String::new();
-        tap.read_to_string(&mut body).map_err(|error| failure(&error))?;
+        playback.read_to_string(&mut body).map_err(|error| Error::Transport(error.to_string()))?;
         Ok(Response { status, body })
     }
 
-    fn stream(&self, request: &transport::Request, stop: &Stop) -> transport::Result<Box<dyn Read + Send>> {
-        let (status, mut tap) = self.ask(request, stop)?;
+    fn stream(&self, request: &transport::Request, _: &Stop) -> transport::Result<Box<dyn Read + Send>> {
+        let (status, mut playback) = self.ask(request)?;
         if status >= 400 {
             let mut body = String::new();
-            let _ = tap.read_to_string(&mut body);
+            let _ = playback.read_to_string(&mut body);
             return Err(Error::RequestFailed { message: String::new(), status, body });
         }
-        Ok(Box::new(tap))
+        Ok(Box::new(playback))
     }
 }
 
