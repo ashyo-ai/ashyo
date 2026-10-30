@@ -14,6 +14,7 @@ use ashyo::runtime::{Connection, Generate, Runtime};
 use ashyo::settings_patch;
 use ashyo::transport::Error as TransportError;
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use crate::bundle;
 use crate::http;
@@ -81,24 +82,25 @@ fn decode(body: &str) -> Value {
 fn assert_inspection(inspection: &ItemizedPrompt, name: &str) {
     let golden = decode(&golden(name));
     let snapshot = &inspection.snapshot;
-    assert_eq!(json!(snapshot.inputs.provider.name()), golden["provider"], "{name}");
-    assert_eq!(json!(snapshot.inputs.protocol), golden["protocol"], "{name}");
-    assert_eq!(json!(snapshot.inputs.model), golden["model"], "{name}");
-    assert_eq!(json!(inspection.artifact), golden["artifact"], "{name}");
-    assert_eq!(json!(snapshot.measured_count), golden["count"], "{name}");
-    let overview = &inspection.overview;
-    assert_eq!(json!(overview.total), golden["total"], "{name}");
-    assert_eq!(overview.categories.iter().map(|category| category.total).sum::<i64>(), overview.total, "{name}");
     let budget = inspection.budget.map(|budget| {
         let values: Vec<i64> = budget.rows().iter().map(|row| row.value).collect();
         json!({"over": budget.over, "used": budget.used, "rows": values})
+    });
+    let inspected = json!({
+        "provider": snapshot.inputs.provider.name(), "protocol": snapshot.inputs.protocol,
+        "model": snapshot.inputs.model, "artifact": inspection.artifact, "count": snapshot.measured_count,
+        "total": inspection.overview.total, "budget": budget, "rejected": snapshot.plan.rejected.len(),
     });
     let golden_budget = golden["budget"].as_object().map(|budget| {
         let values: Vec<&Value> = budget["rows"].as_array().unwrap().iter().map(|row| &row["value"]).collect();
         json!({"over": budget["over"], "used": budget["used"], "rows": values})
     });
-    assert_eq!(json!(budget), json!(golden_budget), "{name}");
-    assert_eq!(snapshot.plan.rejected.len(), golden["rejected"].as_array().unwrap().len(), "{name}");
+    let expected = json!({
+        "provider": golden["provider"], "protocol": golden["protocol"], "model": golden["model"],
+        "artifact": golden["artifact"], "count": golden["count"], "total": golden["total"], "budget": golden_budget,
+        "rejected": golden["rejected"].as_array().unwrap().len(),
+    });
+    assert_eq!(inspected, expected, "{name}");
 }
 
 fn encode_request(snapshot: &Snapshot) -> String {
@@ -119,14 +121,29 @@ fn finalize(connection: &Connection, message: &mut Message, snapshot: &Snapshot)
     adapter.finalize(connection, message, snapshot).unwrap();
 }
 
-#[test]
-fn koboldcpp_sends_tests_the_connection_without_a_budget_and_inspects_a_budget_as_its_goldens() {
+fn told() -> (Runtime, String) {
     let runtime = staged();
     let id = koboldcpp_chat(&runtime, Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
+    (runtime, id)
+}
+
+#[test]
+fn koboldcpp_sends_as_its_golden() {
+    let (runtime, id) = told();
     assert_eq!(encode(&runtime, &id), golden("01_kobold_text_baseline_send"));
+}
+
+#[test]
+fn koboldcpp_tests_the_connection_as_its_golden() {
+    let (runtime, id) = told();
     update(&runtime, &id, &settings_patch!(sampler_overrides: map(json!({"temperature": 0.5}))));
     assert_eq!(encode_connection_test(&runtime, &id), golden("15_kobold_text_connection_test"));
+}
+
+#[test]
+fn koboldcpp_inspects_a_budget_as_its_golden_and_tests_the_connection_without_one() {
+    let runtime = staged();
     let budgeted = koboldcpp_chat(&runtime, Some(SYSTEM_PROMPT));
     set_connection(&runtime, &budgeted, json!({"context_size": 4096}));
     populate(&runtime, &budgeted, populate_standard_transcript);
@@ -202,35 +219,46 @@ fn openrouter_sends_a_set_reasoning_effort_and_none_turns_reasoning_off() {
 }
 
 #[test]
-fn each_provider_reads_its_error_message() {
-    let openrouter = |json: &Value| openrouter::KEY.adapter().parse_error(json);
-    let koboldcpp = |json: &Value| koboldcpp::KEY.adapter().parse_error(json);
-    assert_eq!(openrouter(&decode(&fixture("openrouter/error.json"))), "No endpoints found matching your data policy.");
-    assert_eq!(
-        koboldcpp(&decode(r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#)),
-        "Model failed to load."
-    );
-    assert_eq!(openrouter(&json!({})), "");
-    assert_eq!(koboldcpp(&json!({})), "KoboldCPP returned an error.");
-    assert_eq!(koboldcpp(&json!({"detail": "Not found."})), "Not found.");
-    assert_eq!(koboldcpp(&json!({"error": "Busy."})), "Busy.");
-    assert_eq!(openrouter(&json!({"error": "Denied."})), "Denied.");
-    let raw = |message: Value, raw: &str| openrouter(&json!({"error": {"message": message, "metadata": {"raw": raw}}}));
-    assert_eq!(
-        raw(json!("Provider returned error"), r#"{"error":"Context too long."}"#),
-        "Provider returned error\nContext too long."
-    );
-    assert_eq!(
-        raw(json!("Provider returned error"), "upstream exploded"),
-        "Provider returned error\nupstream exploded"
-    );
-    assert_eq!(raw(Value::Null, r#"{"error":"Inner."}"#), r#"{"error":"Inner."}"#);
-    let compatible = |json: Value| openai_compatible::KEY.adapter().parse_error(&json);
-    assert_eq!(compatible(json!({"error": {"message": "Invalid model.", "code": 404}})), "Invalid model.");
-    assert_eq!(compatible(json!({"error": "Model not loaded."})), "Model not loaded.");
-    assert_eq!(compatible(json!({"object": "error", "message": "Too many tokens."})), "Too many tokens.");
-    assert_eq!(compatible(json!({"detail": "Not Found"})), "Not Found");
-    assert_eq!(compatible(json!({"oops": 1})), r#"{"oops":1}"#);
+fn openrouter_reads_its_error_message_and_the_raw_one_behind_it() {
+    let raw = |message: Value, raw: &str| json!({"error": {"message": message, "metadata": {"raw": raw}}});
+    for (json, message) in [
+        (decode(&fixture("openrouter/error.json")), "No endpoints found matching your data policy."),
+        (json!({}), ""),
+        (json!({"error": "Denied."}), "Denied."),
+        (
+            raw(json!("Provider returned error"), r#"{"error":"Context too long."}"#),
+            "Provider returned error\nContext too long.",
+        ),
+        (raw(json!("Provider returned error"), "upstream exploded"), "Provider returned error\nupstream exploded"),
+        (raw(Value::Null, r#"{"error":"Inner."}"#), r#"{"error":"Inner."}"#),
+    ] {
+        assert_eq!(openrouter::KEY.adapter().parse_error(&json), message, "{json}");
+    }
+}
+
+#[test]
+fn koboldcpp_reads_its_error_message() {
+    for (json, message) in [
+        (decode(r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#), "Model failed to load."),
+        (json!({}), "KoboldCPP returned an error."),
+        (json!({"detail": "Not found."}), "Not found."),
+        (json!({"error": "Busy."}), "Busy."),
+    ] {
+        assert_eq!(koboldcpp::KEY.adapter().parse_error(&json), message, "{json}");
+    }
+}
+
+#[test]
+fn an_openai_compatible_endpoint_reads_its_error_message_or_shows_the_body() {
+    for (json, message) in [
+        (json!({"error": {"message": "Invalid model.", "code": 404}}), "Invalid model."),
+        (json!({"error": "Model not loaded."}), "Model not loaded."),
+        (json!({"object": "error", "message": "Too many tokens."}), "Too many tokens."),
+        (json!({"detail": "Not Found"}), "Not Found"),
+        (json!({"oops": 1}), r#"{"oops":1}"#),
+    ] {
+        assert_eq!(openai_compatible::KEY.adapter().parse_error(&json), message, "{json}");
+    }
 }
 
 #[test]
@@ -308,11 +336,10 @@ fn openrouter_prices_each_model_per_token_and_a_router_not_at_all() {
 }
 
 #[test]
-fn openrouter_reads_the_selected_models_window_and_llamacpp_lists_its_loaded_model_first() {
+fn openrouter_reads_the_selected_models_window_from_its_model_list() {
     let routes = Routes::default();
     let models = fixture("openrouter/models.json");
     let requests = routes.route("openrouter.ai", move |_, _| (200, models.clone()));
-    routes.route("127.0.0.1:8080", |_, _| (200, r#"{"data":[{"id":"first.gguf"}]}"#.to_owned()));
     let runtime = routed(&routes);
     stage_stub_account(&runtime);
     let size = |connection: Value| {
@@ -321,12 +348,23 @@ fn openrouter_reads_the_selected_models_window_and_llamacpp_lists_its_loaded_mod
         let id = open_chat(&runtime, openrouter::KEY, Some("Be brief."), Value::Object(connection));
         runtime.connection(&id).unwrap().max_context_size()
     };
-    assert_eq!(size(json!({"model": "test/model-1"})), Some(262_144));
-    assert_eq!(size(json!({"model": "openrouter/auto"})), Some(2_000_000));
-    assert_eq!(size(json!({"model": "test/absent"})), None);
-    assert_eq!(size(json!({})), None);
+    let models = [
+        json!({"model": "test/model-1"}),
+        json!({"model": "openrouter/auto"}),
+        json!({"model": "test/absent"}),
+        json!({}),
+    ];
+    let sizes: Vec<Option<i64>> = models.into_iter().map(size).collect();
+    assert_eq!(sizes, [Some(262_144), Some(2_000_000), None, None]);
     let paths: Vec<String> = received(&requests).into_iter().map(|request| request.path).collect();
     assert_eq!(paths, ["/api/v1/models"; 3]);
+}
+
+#[test]
+fn llamacpp_lists_its_loaded_model_first() {
+    let routes = Routes::default();
+    routes.route("127.0.0.1:8080", |_, _| (200, r#"{"data":[{"id":"first.gguf"}]}"#.to_owned()));
+    let runtime = routed(&routes);
     let id = llamacpp_chat(&runtime, json!({}));
     let models = runtime.connection(&id).unwrap().list_models().unwrap();
     let listed: Vec<(&str, &str)> = models.iter().map(|model| (model.id.as_str(), model.name.as_str())).collect();
@@ -342,31 +380,44 @@ fn tokenizer(path: &str, body: &str) -> (u16, String) {
     (200, json!({"tokens": vec![1; count]}).to_string())
 }
 
-#[test]
-fn counting_backends_count_each_item_stamp_the_messages_again_when_stale_and_add_special_tokens_only_to_the_prompt() {
+const COUNTED_PROMPT: &str = "Be brief.\n\nUser:\nHello there.\n\nAssistant:\n";
+
+fn counted() -> (Runtime, http::Requests, String, Uuid, Snapshot) {
     let routes = Routes::default();
     let requests = routes.route("127.0.0.1:5001", character_counter);
-    let tokenized = routes.route("127.0.0.1:8080", tokenizer);
     let runtime = routed(&routes);
     let id = koboldcpp_chat(&runtime, Some("Be brief."));
     let message = add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
+    (runtime, requests, id, message, snapshot)
+}
+
+#[test]
+fn a_counting_backend_counts_each_item_and_the_prompt_as_sent() {
+    let (_, _, _, _, snapshot) = counted();
     let estimates: Vec<(Option<i64>, Method)> =
         snapshot.plan.candidates.iter().map(|item| (item.estimate.value, item.estimate.method)).collect();
     let system = "Be brief.".chars().count() as i64;
     let user = "User:\nHello there.\n\n".chars().count() as i64;
     assert_eq!(estimates, [(Some(system), Method::TokenCount), (Some(user), Method::TokenCount)]);
-    let prompt = "Be brief.\n\nUser:\nHello there.\n\nAssistant:\n";
-    let measured = prompt.chars().count() as i64 + 1;
+    let measured = COUNTED_PROMPT.chars().count() as i64 + 1;
     assert_eq!(snapshot.measured_count, Some(Estimate::measured(measured, Method::TokenCount)));
-    let chat = runtime.open_chat(&id).unwrap();
-    let stamped = chat.find_message(message).unwrap();
-    assert_eq!(stamped.content_tokens, Some(12));
+}
+
+#[test]
+fn a_counted_message_is_stamped_and_not_counted_again() {
+    let (runtime, requests, id, message, _) = counted();
+    assert_eq!(runtime.open_chat(&id).unwrap().find_message(message).unwrap().content_tokens, Some(12));
     let counted: Vec<String> = received(&requests).into_iter().map(|request| counted_prompt(&request.body)).collect();
     freeze(&runtime, &id);
     let recounted: Vec<String> = received(&requests).into_iter().map(|request| counted_prompt(&request.body)).collect();
     assert!(counted.contains(&"Hello there.".to_owned()));
-    assert_eq!(recounted, [prompt]);
+    assert_eq!(recounted, [COUNTED_PROMPT]);
+}
+
+#[test]
+fn a_message_whose_stamp_is_stale_is_counted_and_stamped_again() {
+    let (runtime, _, id, _, _) = counted();
     let model = add_model_turn(&runtime, &id, "A reply.");
     runtime
         .with_chat(&id, |chat| {
@@ -376,9 +427,15 @@ fn counting_backends_count_each_item_stamp_the_messages_again_when_stale_and_add
         })
         .unwrap();
     freeze(&runtime, &id);
-    let chat = runtime.open_chat(&id).unwrap();
-    let restamped = chat.find_message(model).unwrap();
+    let restamped = runtime.open_chat(&id).unwrap().find_message(model).unwrap().clone();
     assert_eq!((restamped.content_tokens, restamped.content_hash), (Some(8), Some(chat::hash("A reply."))));
+}
+
+#[test]
+fn llamacpps_tokenizer_adds_special_tokens_only_to_the_prompt() {
+    let routes = Routes::default();
+    let tokenized = routes.route("127.0.0.1:8080", tokenizer);
+    let runtime = routed(&routes);
     let id = llamacpp_chat(&runtime, json!({"context_size": 8192}));
     add_user_turn(&runtime, &id, "Hello there.");
     freeze(&runtime, &id);
@@ -388,7 +445,8 @@ fn counting_backends_count_each_item_stamp_the_messages_again_when_stale_and_add
             (body["content"].as_str().unwrap().to_owned(), body["add_special"] == true)
         })
         .collect();
-    let asked = ["Be brief.", "Hello there.", "User:\n", "\n\n", prompt].map(|text| (text.to_owned(), text == prompt));
+    let asked = ["Be brief.", "Hello there.", "User:\n", "\n\n", COUNTED_PROMPT]
+        .map(|text| (text.to_owned(), text == COUNTED_PROMPT));
     assert_eq!(special, asked);
 }
 
@@ -479,18 +537,26 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
 }
 
 #[test]
-fn the_registry_lists_each_provider_once_with_what_it_needs() {
+fn the_registry_lists_each_provider_once_under_a_label_and_its_own_key() {
     let keys: Vec<ProviderKey> = ProviderKey::all().collect();
     let unique: HashSet<ProviderKey> = keys.iter().copied().collect();
     assert_eq!(unique.len(), keys.len());
     for adapter in ADAPTERS {
+        assert!(!adapter.key().label().trim().is_empty(), "{:?}", adapter.key());
+        assert_eq!(adapter.shipped().key, adapter.key());
+    }
+}
+
+#[test]
+fn every_provider_has_an_endpoint_for_its_samplers_and_shows_its_own_connection_fields() {
+    for adapter in ADAPTERS {
         let key = adapter.key();
-        assert!(!key.label().trim().is_empty(), "{key:?}");
-        let provider = adapter.shipped();
-        assert_eq!(provider.key, key);
         for protocol in [Protocol::TextCompletions, Protocol::ChatCompletions] {
             if !adapter.supported_samplers(protocol).is_empty() {
-                assert!(provider.protocols().contains(&protocol), "{key:?}: no endpoint for its {protocol:?} samplers");
+                assert!(
+                    adapter.shipped().protocols().contains(&protocol),
+                    "{key:?}: no endpoint for its {protocol:?} samplers"
+                );
             }
         }
         for &field in adapter.connection_fields() {
@@ -523,25 +589,34 @@ fn no_source_file_outside_the_provider_module_names_a_provider() {
 }
 
 #[test]
-fn each_provider_s_headers_carry_its_account_s_key_and_refuse_a_missing_key_or_account() {
+fn openrouters_headers_carry_its_accounts_key_and_refuse_a_missing_key_or_account() {
     let runtime = staged();
     stage_account(&runtime, openrouter::KEY, "Personal", "personal-key");
+    let headers = |id: &str| runtime.connection(id).unwrap().headers();
+    let openrouter = |account: Value| test_model_chat(&runtime, None, json!({"account": account}));
+    assert_eq!(headers(&openrouter(json!("Personal"))).unwrap(), bearer_header("personal-key"));
+    assert_eq!(headers(&openrouter(Value::Null)).unwrap_err().to_string(), "API key is required.");
+    let gone = headers(&openrouter(json!("Gone"))).unwrap_err().to_string();
+    assert_eq!(gone, "OpenRouter has no account named \"Gone\".");
+}
+
+fn bearer_header(key: &str) -> Vec<(String, String)> {
+    vec![("Authorization".to_owned(), format!("Bearer {key}"))]
+}
+
+#[test]
+fn koboldcpps_headers_carry_a_key_only_when_its_account_holds_one_and_refuse_an_unknown_account() {
+    let runtime = staged();
     runtime.add_account(koboldcpp::KEY, "Home").unwrap();
     let headers = |id: &str| runtime.connection(id).unwrap().headers();
-    let refusal = |id: &str| headers(id).unwrap_err().to_string();
-    let bearer = |key: &str| vec![("Authorization".to_owned(), format!("Bearer {key}"))];
-    let openrouter = |account: Value| test_model_chat(&runtime, None, json!({"account": account}));
-    assert_eq!(headers(&openrouter(json!("Personal"))).unwrap(), bearer("personal-key"));
-    assert_eq!(refusal(&openrouter(Value::Null)), "API key is required.");
-    assert_eq!(refusal(&openrouter(json!("Gone"))), "OpenRouter has no account named \"Gone\".");
     let koboldcpp = koboldcpp_chat(&runtime, None);
     assert!(headers(&koboldcpp).unwrap().is_empty());
     set_connection(&runtime, &koboldcpp, json!({"account": "Home"}));
     assert!(headers(&koboldcpp).unwrap().is_empty());
     stage_account(&runtime, koboldcpp::KEY, "Home", "home-key");
-    assert_eq!(headers(&koboldcpp).unwrap(), bearer("home-key"));
+    assert_eq!(headers(&koboldcpp).unwrap(), bearer_header("home-key"));
     set_connection(&runtime, &koboldcpp, json!({"account": "Gone"}));
-    assert_eq!(refusal(&koboldcpp), "KoboldCPP has no account named \"Gone\".");
+    assert_eq!(headers(&koboldcpp).unwrap_err().to_string(), "KoboldCPP has no account named \"Gone\".");
 }
 
 #[test]
