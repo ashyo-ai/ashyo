@@ -61,7 +61,7 @@ fn stalling<R: Into<Answer>>(
     let requests = routes.route(host, move |_, _| answer(&held));
     let paths = scratch::paths(name);
     scratch::write_json(&paths.config_file, &json!({"backend": {"read_timeout": 1}}));
-    (scratch::stepping(scratch::prepare_on(paths, &routes), Duration::from_secs(4)), gate, requests)
+    (scratch::stepping(scratch::prepare_on(paths, &routes)), gate, requests)
 }
 
 #[test]

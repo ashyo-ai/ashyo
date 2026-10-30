@@ -1491,6 +1491,7 @@ impl App {
     pub fn wait(&mut self, until: Until<'_>) {
         self.drain_events();
         loop {
+            self.lay_down(true);
             let waiting = match until {
                 Until::Answered(request) => self.pending.contains_key(&request),
                 Until::Opened(id) => self.opening.iter().any(|(opening, _)| opening == id),
@@ -1502,7 +1503,6 @@ impl App {
             let event = self.events.recv_timeout(Duration::from_secs(10)).expect("what the test waits for arrives");
             self.deferred.push_back(event);
             self.drain_events();
-            self.lay_down(true);
         }
         loop {
             self.runtime.wait_idle();
@@ -1837,7 +1837,9 @@ impl App {
 impl Drop for App {
     fn drop(&mut self) {
         #[cfg(test)]
-        self.runtime.wait_idle();
+        if !thread::panicking() {
+            self.runtime.wait_idle();
+        }
         if let Err(message) = self.shutdown() {
             let _ = writeln!(io::stderr(), "ashyo: {message}");
             error!("{message}");

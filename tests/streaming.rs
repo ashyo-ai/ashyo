@@ -352,7 +352,7 @@ fn an_empty_reply_is_discarded_and_a_discarded_swipe_carries_the_swiped_turn_as_
 
 #[test]
 fn the_context_usage_measures_the_last_recorded_prompt_against_the_window() {
-    let runtime = scratch::stepping(scratch::runtime("context-usage"), Duration::from_secs(1));
+    let runtime = scratch::stepping(scratch::runtime("context-usage"));
     staging::stage(&runtime, json!({}));
     let id = runtime.create_chat(false);
     let usage = runtime.context_usage(&id).unwrap();
