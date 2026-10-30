@@ -35,9 +35,10 @@ impl<V> Choice<V> {
     }
 
     pub fn tail_within(&self, columns: usize) -> String {
-        let fits = |tail: &String| width(tail) + 2 + NAME_FLOOR <= columns;
-        let first = || self.tail.first().cloned().unwrap_or_default();
-        (2..=self.tail.len()).rev().map(|kept| self.tail[..kept].join("  ")).find(fits).unwrap_or_else(first)
+        let whole = self.tail.join("  ");
+        let fits = width(&whole) + 2 + NAME_FLOOR <= columns;
+        let tail = if fits { whole } else { self.tail.first().cloned().unwrap_or_default() };
+        tail.trim_start().to_owned()
     }
 }
 
@@ -67,10 +68,11 @@ impl Choice<String> {
                 value: model.id.clone(),
                 label: format!("{}{}", model.name, if model.id == current { CURRENT_MODEL } else { "" }),
                 description: if model.name == model.id { String::new() } else { model.id.clone() },
-                tail: match prices {
-                    0 => vec![context(model)],
-                    _ => vec![format!("{:>prices$}", price(model)), format!("{:>contexts$}", context(model))],
-                },
+                tail: [(prices, price(model)), (contexts, context(model))]
+                    .into_iter()
+                    .filter(|(column, _)| *column > 0)
+                    .map(|(column, cell)| format!("{cell:>column$}"))
+                    .collect(),
             })
             .collect()
     }

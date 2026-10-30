@@ -791,12 +791,23 @@ fn a_model_list_too_narrow_for_the_price_and_the_context_drops_the_context() {
     assert_eq!(
         priced_model_row(&mut app, 80),
         [
-            "  General       │  Model One  test/…      $3/$15 per M",
-            "  Appearance    │  Auto Router  ope…",
-            "  Connection    │❯ Model Three •  t…              free",
+            "  General       │  Model One  test/mode…  $3/$15 per M",
+            "  Appearance    │  Auto Router  openrouter/auto",
+            "  Connection    │❯ Model Three •  test/model-3    free",
             "  Samplers      │  Model Four  test…  $0.5/$1.25 per M",
         ],
-        "and of an 80-column Model row, which keeps 17 columns of name"
+        "and of an 80-column Model row, each name keeping what its own price leaves"
+    );
+}
+
+#[test]
+fn a_priced_list_with_no_context_puts_the_price_at_the_edge() {
+    let mut app = priced_dock();
+    replace(&mut app, "three");
+    assert_eq!(
+        dock_rows(&mut app),
+        ["❯ Model Three •  test/model-3                                             free"],
+        "at the right edge where the context would end"
     );
 }
 
