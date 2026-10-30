@@ -1092,7 +1092,7 @@ pub(crate) struct Reader {
     walker: Walker<Uuid>,
     linked: bool,
     positions: usize,
-    joins: Option<Joins>,
+    pub(crate) joins: Option<Joins>,
     seen: HashSet<Uuid>,
     after: i64,
     walked: Vec<Walked>,
@@ -1178,10 +1178,6 @@ impl Reader {
 
     pub(crate) fn path_read(&self) -> bool {
         self.linked
-    }
-
-    pub(crate) fn take_joins(&mut self) -> Option<Joins> {
-        self.joins.take()
     }
 
     pub(crate) fn next(&mut self, count: usize) -> Result<Option<Batch>> {

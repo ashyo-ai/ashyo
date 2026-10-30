@@ -127,7 +127,7 @@ impl Chat {
             stored: bundle.meta.duration,
             pending: Vec::new(),
         };
-        let joins = reader.take_joins().unwrap_or_default();
+        let joins = reader.joins.take().unwrap_or_default();
         let mut chat = Chat { unloaded: Some(unloaded), joins, ..Chat::from_bundle(bundle) };
         let reader = if reader.read() < reader.total {
             Some(reader)
