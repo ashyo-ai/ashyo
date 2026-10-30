@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::bundle;
 use crate::http;
 use crate::json;
+use crate::memory::Memory;
 use crate::scratch;
 use crate::staging;
 use crate::transcript;
@@ -34,8 +35,8 @@ use staging::{
 use transcript::{SYSTEM_PROMPT, populate_standard_transcript};
 
 #[track_caller]
-fn routed(name: &str, routes: &Routes) -> Runtime {
-    let runtime = scratch::prepare_on(scratch::paths(name), routes);
+fn routed(routes: &Routes) -> Runtime {
+    let runtime = scratch::prepare_on(&Memory::default(), routes);
     stage(&runtime, json!({}));
     runtime
 }
@@ -120,7 +121,7 @@ fn finalize(connection: &Connection, message: &mut Message, snapshot: &Snapshot)
 
 #[test]
 fn koboldcpp_sends_tests_the_connection_without_a_budget_and_inspects_a_budget_as_its_goldens() {
-    let runtime = staged("golden-baseline");
+    let runtime = staged();
     let id = koboldcpp_chat(&runtime, Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("01_kobold_text_baseline_send"));
@@ -135,7 +136,7 @@ fn koboldcpp_sends_tests_the_connection_without_a_budget_and_inspects_a_budget_a
 
 #[test]
 fn a_text_request_bans_the_global_tokens_before_the_presets() {
-    let runtime = staged("ban-merge");
+    let runtime = staged();
     let id = koboldcpp_chat(&runtime, None);
     let patch = settings_patch!(
         global_banned_tokens: Some(vec!["GlobalBan".to_owned()]),
@@ -148,7 +149,7 @@ fn a_text_request_bans_the_global_tokens_before_the_presets() {
 
 #[test]
 fn openrouter_sends_as_its_golden() {
-    let runtime = staged("golden-openrouter-baseline");
+    let runtime = staged();
     let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("16_openrouter_chat_baseline_send"));
@@ -156,7 +157,7 @@ fn openrouter_sends_as_its_golden() {
 
 #[test]
 fn routing_follows_the_api_shape() {
-    let runtime = staged("routing-shape");
+    let runtime = staged();
     let id = test_model_chat(&runtime, None, json!({}));
     let routing = |values: Value| {
         set_connection(&runtime, &id, values);
@@ -173,7 +174,7 @@ fn routing_follows_the_api_shape() {
 
 #[test]
 fn the_context_size_never_reaches_the_openrouter_request() {
-    let runtime = staged("budget-request");
+    let runtime = staged();
     let id = test_model_chat(&runtime, Some("Answer in one sentence."), json!({}));
     add_user_turn(&runtime, &id, "What is the tallest mountain?");
     set_connection(&runtime, &id, json!({"context_size": 32768}));
@@ -188,7 +189,7 @@ fn the_context_size_never_reaches_the_openrouter_request() {
 
 #[test]
 fn openrouter_sends_a_set_reasoning_effort_and_none_turns_reasoning_off() {
-    let runtime = staged("openrouter-reasoning");
+    let runtime = staged();
     let id = test_model_chat(&runtime, None, json!({}));
     add_user_turn(&runtime, &id, "Hello there.");
     let reasoning = |effort: Value| {
@@ -242,7 +243,7 @@ fn a_passing_connection_test_refreshes_the_context_size() {
             (200, "data: [DONE]\n\n".to_owned())
         }
     });
-    let runtime = routed("connection-test-passes", &routes);
+    let runtime = routed(&routes);
     let id = koboldcpp_chat(&runtime, Some("Be brief."));
     runtime.test_chat_connection(&id).unwrap();
     let paths: Vec<String> = received(&requests).into_iter().map(|request| request.path).collect();
@@ -259,7 +260,7 @@ fn refusal(status: u16, body: &str) -> TransportError {
 
 #[test]
 fn each_provider_replans_only_a_refusal_it_reads_as_an_overflow() {
-    let runtime = staged("overflow-recognition");
+    let runtime = staged();
     let chat = |id: String| {
         add_user_turn(&runtime, &id, "Hello there.");
         id
@@ -312,7 +313,7 @@ fn openrouter_reads_the_selected_models_window_and_llamacpp_lists_its_loaded_mod
     let models = fixture("openrouter/models.json");
     let requests = routes.route("openrouter.ai", move |_, _| (200, models.clone()));
     routes.route("127.0.0.1:8080", |_, _| (200, r#"{"data":[{"id":"first.gguf"}]}"#.to_owned()));
-    let runtime = routed("retrieval-openrouter", &routes);
+    let runtime = routed(&routes);
     stage_stub_account(&runtime);
     let size = |connection: Value| {
         let mut connection = map(connection);
@@ -346,7 +347,7 @@ fn counting_backends_count_each_item_stamp_the_messages_again_when_stale_and_add
     let routes = Routes::default();
     let requests = routes.route("127.0.0.1:5001", character_counter);
     let tokenized = routes.route("127.0.0.1:8080", tokenizer);
-    let runtime = routed("counts-koboldcpp", &routes);
+    let runtime = routed(&routes);
     let id = koboldcpp_chat(&runtime, Some("Be brief."));
     let message = add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
@@ -403,7 +404,7 @@ fn openrouter_lists_its_model_providers_by_their_names_or_else_their_slugs() {
     let routes = Routes::default();
     let providers = fixture("openrouter/providers.json");
     routes.route("openrouter.ai", move |_, _| (200, providers.clone()));
-    let runtime = routed("listing-model-providers", &routes);
+    let runtime = routed(&routes);
     let config = runtime.config();
     let listed: Vec<(String, String)> = runtime
         .list_model_providers(config.provider(openrouter::KEY))
@@ -417,7 +418,7 @@ fn openrouter_lists_its_model_providers_by_their_names_or_else_their_slugs() {
 
 #[test]
 fn koboldcpp_lists_no_models_or_model_providers() {
-    let runtime = runtime("listing-koboldcpp");
+    let runtime = runtime();
     let id = koboldcpp_chat(&runtime, None);
     let adapter = runtime.connection(&id).unwrap();
     assert_eq!(
@@ -433,7 +434,7 @@ fn koboldcpp_lists_no_models_or_model_providers() {
 
 #[test]
 fn a_library_connection_lists_its_models_with_its_values_applied() {
-    let runtime = runtime("listing-library");
+    let runtime = runtime();
     assert_eq!(
         runtime.list_library_connection_models(None, &Map::new()).unwrap_err().to_string(),
         "Choose a connection provider first."
@@ -462,7 +463,7 @@ fn inspect(runtime: &Runtime, id: &str) -> ItemizedPrompt {
 
 #[test]
 fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
-    let runtime = staged("inspect-send");
+    let runtime = staged();
     let values = map(json!({"rows": [{"section": "system_prompt"}], "trim_spaces": true}));
     runtime.save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &values).unwrap();
     let id = koboldcpp_chat(&runtime, Some(SYSTEM_PROMPT));
@@ -523,7 +524,7 @@ fn no_source_file_outside_the_provider_module_names_a_provider() {
 
 #[test]
 fn each_provider_s_headers_carry_its_account_s_key_and_refuse_a_missing_key_or_account() {
-    let runtime = staged("account-headers");
+    let runtime = staged();
     stage_account(&runtime, openrouter::KEY, "Personal", "personal-key");
     runtime.add_account(koboldcpp::KEY, "Home").unwrap();
     let headers = |id: &str| runtime.connection(id).unwrap().headers();
@@ -545,7 +546,7 @@ fn each_provider_s_headers_carry_its_account_s_key_and_refuse_a_missing_key_or_a
 
 #[test]
 fn a_remote_provider_prices_every_item_by_its_byte_classes_and_measures_no_prompt() {
-    let runtime = staged("byte-class-plans");
+    let runtime = staged();
     for id in [
         openrouter_chat(&runtime, "meta-llama/llama-3.1-8b-instruct", Some("Be brief."), json!({})),
         compatible_chat(&runtime, json!({"model": "meta-llama/llama-3.1-8b-instruct"})),
@@ -561,7 +562,7 @@ fn a_remote_provider_prices_every_item_by_its_byte_classes_and_measures_no_promp
 
 #[test]
 fn openai_compatible_sends_its_golden_and_merges_its_extra_request_fields_last() {
-    let runtime = staged("golden-openai-compatible");
+    let runtime = staged();
     let id = compatible_chat(&runtime, json!({"model": "deepseek-chat"}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("28_openai_compatible_chat_baseline_send"));
@@ -595,7 +596,7 @@ fn openai_compatible_reads_each_models_window_under_any_of_its_keys() {
 
 #[test]
 fn openai_compatible_counts_a_reply_without_usage_by_its_byte_classes() {
-    let runtime = staged("openai-compatible-reply-counts");
+    let runtime = staged();
     let id = compatible_chat(&runtime, json!({"model": "local-model"}));
     add_user_turn(&runtime, &id, "Hello there.");
     let adapter = runtime.connection(&id).unwrap();
@@ -621,7 +622,7 @@ fn openai_compatible_counts_a_reply_without_usage_by_its_byte_classes() {
 
 #[test]
 fn openai_compatible_sends_its_text_golden_with_each_sampler_under_its_shared_names() {
-    let runtime = staged("golden-openai-compatible-text");
+    let runtime = staged();
     let connection = json!({"protocol": "text_completions", "model": "local-model"});
     let id = compatible_chat(&runtime, connection);
     populate(&runtime, &id, populate_standard_transcript);

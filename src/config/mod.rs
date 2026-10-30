@@ -13,9 +13,6 @@ mod save;
 mod schema;
 pub(crate) mod value;
 
-use std::env;
-use std::path::PathBuf;
-
 use crate::chat::State;
 
 pub use error::{Error, Field, Result};
@@ -73,12 +70,4 @@ fn sorted_builtins<T: node::Shipped>() -> Vec<T> {
     let mut items = T::builtins();
     node::sort_by_name(&mut items);
     items
-}
-
-pub fn default_path() -> Result<PathBuf> {
-    let absolute = |name| env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
-    let base = absolute("XDG_CONFIG_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".config")))
-        .ok_or(Error::NoConfigDir)?;
-    Ok(base.join("ashyo").join("ashyo.json"))
 }

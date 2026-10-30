@@ -16,7 +16,7 @@ fn ordered(by: ChatSortBy, a: &CatalogEntry, b: &CatalogEntry) -> Ordering {
         ChatSortBy::TimeModified => modified(&a.meta).cmp(&modified(&b.meta)),
         ChatSortBy::TurnCount => a.meta.turn_count.cmp(&b.meta.turn_count),
         ChatSortBy::Duration => a.meta.duration.cmp(&b.meta.duration),
-        ChatSortBy::FileSize => a.file_size.cmp(&b.file_size),
+        ChatSortBy::FileSize => a.stamp.size.cmp(&b.stamp.size),
     }
 }
 
@@ -35,6 +35,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::storage::Stamp;
     use crate::support::bundle::{bundle, ts, uuid};
 
     #[test]
@@ -56,7 +57,9 @@ mod tests {
                     _ => {}
                 }
                 let display_name = name.to_owned();
-                (meta.id.clone(), CatalogEntry { meta, display_name, path: PathBuf::new(), file_size, modified: None })
+                let (name, path, stamp) =
+                    (String::new(), PathBuf::new(), Stamp { size: file_size, ..Stamp::default() });
+                (meta.id.clone(), CatalogEntry { meta, display_name, name, path, stamp })
             })
             .collect();
         let named = |id: String| ["a", "b", "c", "d"].into_iter().find(|name| uuid(name).to_string() == id).unwrap();

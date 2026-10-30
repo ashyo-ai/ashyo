@@ -1,16 +1,16 @@
-use std::fs;
-
-use ashyo::chat::{self, Chat, Direction, Patch, Setting, SettingsPatch, Store};
+use ashyo::chat::{self, Chat, Direction, Patch, Setting, SettingsPatch};
 use ashyo::config::{self, Config, EndpointIntent, Kind, Protocol, StopSequence, builtin, sampler_active};
 use ashyo::provider::{koboldcpp, openai_compatible, openrouter};
-use ashyo::runtime::{self, Paths, Runtime};
+use ashyo::runtime::{self, Runtime};
 use ashyo::settings_patch;
+use ashyo::storage::{Name, Storage};
 use ashyo::view::{Control, LabeledOption, LibraryItem, Number, ui_fields, ungrouped};
 use serde_json::{Map, Value, json};
 use strum::IntoEnumIterator;
 
 use crate::bundle;
 use crate::json;
+use crate::memory::Memory;
 use crate::scratch;
 use crate::staging;
 
@@ -708,7 +708,7 @@ fn endpoint_urls_use_the_connections_fields_the_provider_shares() {
 fn loading_derives_the_protocol_and_drops_a_provider_naming_none() {
     let mut value = config_value();
     value["connection_presets"][0]["protocol"] = json!("chat_completions");
-    let (_, runtime) = seeded("derive", &value);
+    let (memory, runtime) = seeded(&value);
     let closed = |overrides: Value| {
         let id = runtime.create_chat(false);
         let select = |chat: &mut Chat| {
@@ -725,7 +725,7 @@ fn loading_derives_the_protocol_and_drops_a_provider_naming_none() {
     let loaded = runtime.open_chat(&id).unwrap();
     let expected = map(json!({"protocol": "text_completions"}));
     assert_eq!(*loaded.state.overrides(Kind::Connection).unwrap(), expected);
-    let state = saved_state(&runtime, &id);
+    let state = saved_state(&memory, &runtime, &id);
     assert_eq!(*state.overrides(Kind::Connection).unwrap(), expected);
 
     let id = closed(json!({"provider": "nobody", "port": 7000}));
@@ -814,12 +814,12 @@ fn config_item_changes_validate_names_values_and_defaults() {
     assert_eq!(config, self::config());
 }
 
-fn saved_config(paths: &Paths) -> Config {
-    Config::load(&paths.config_file).unwrap()
+fn saved_config(memory: &Memory) -> Config {
+    Config::load(memory).unwrap()
 }
 
-fn saved_state(runtime: &Runtime, id: &str) -> chat::State {
-    Store::new(scratch::saved(runtime, id)).open().unwrap().state
+fn saved_state(memory: &Memory, runtime: &Runtime, id: &str) -> chat::State {
+    memory.store(&scratch::saved(runtime, id)).open().unwrap().state
 }
 
 fn chat_error(error: runtime::Error) -> chat::Error {
@@ -866,7 +866,7 @@ fn cases(label: &str, min: Option<Number>, max: Option<Number>, options: &[Label
 
 #[test]
 fn every_refusal_uses_its_field_label_through_every_path() {
-    let (_paths, runtime) = seeded("refusal-wording", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let item = |kind, name| runtime.library_item(kind, Some(name)).unwrap();
     let mut checked = 0;
     for (preset, samplers, presets) in
@@ -981,19 +981,19 @@ fn every_refusal_uses_its_field_label_through_every_path() {
 
 #[test]
 fn a_settings_patch_saves_the_chat_and_config_it_changed() {
-    let (paths, runtime) = seeded("patch", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     let id = runtime.create_chat(false);
     let patch = settings_patch!(global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()));
     runtime.update_chat_settings(&id, &patch).unwrap();
-    assert_eq!(saved_config(&paths).sampler_globals.banned_tokens, ["ban"]);
-    assert_eq!(runtime.config().to_value(), saved_config(&paths).to_value());
-    assert_eq!(saved_state(&runtime, &id).selection(Kind::Persona), Some("Ada"));
+    assert_eq!(saved_config(&memory).sampler_globals.banned_tokens, ["ban"]);
+    assert_eq!(runtime.config().to_value(), saved_config(&memory).to_value());
+    assert_eq!(saved_state(&memory, &runtime, &id).selection(Kind::Persona), Some("Ada"));
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.persona, "Ada");
 }
 
 #[test]
 fn a_failing_settings_patch_changes_nothing() {
-    let (paths, runtime) = seeded("patch-fails", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     let id = runtime.create_chat(false);
     let before = bundle::contents(&live_chat(&runtime, &id));
     let patch = settings_patch!(
@@ -1003,19 +1003,19 @@ fn a_failing_settings_patch_changes_nothing() {
     assert!(runtime.update_chat_settings(&id, &patch).is_err());
     assert_eq!(bundle::contents(&live_chat(&runtime, &id)), before);
     assert_eq!(runtime.config().to_value(), config().to_value());
-    assert_eq!(saved_config(&paths), config());
+    assert_eq!(saved_config(&memory), config());
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert!(scratch::listed(&runtime, &id).is_none());
 }
 
 #[test]
 fn a_character_selection_saves_its_greetings_to_the_transcript() {
-    let (_, runtime) = seeded("greetings", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     let values = map(json!({"description": "Cat.", "greetings": ["Hi, {{user}}.", "Back?"]}));
     runtime.save_library_object(Kind::Character, None, "Nyx", &values).unwrap();
     let id = runtime.create_chat(false);
     runtime.update_chat_settings(&id, &select("Nyx")).unwrap();
-    let bundle = Store::new(scratch::saved(&runtime, &id)).open().unwrap();
+    let bundle = memory.store(&scratch::saved(&runtime, &id)).open().unwrap();
     assert_eq!(bundle.turns.len(), 1, "the greetings' turn");
     assert_eq!(bundle.turns, *live_chat(&runtime, &id).turns);
     assert_eq!(contents(&bundle.turns[0]), ["Hi, User.", "Back?"]);
@@ -1023,17 +1023,17 @@ fn a_character_selection_saves_its_greetings_to_the_transcript() {
 
 #[test]
 fn saving_a_preset_writes_the_overrides_into_it() {
-    let (paths, runtime) = seeded("save-preset", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     let id = runtime.create_chat(false);
     let patch = settings_patch!(system_prompt_preset: set("Neutral"), system_prompt: set("Be terse."));
     runtime.update_chat_settings(&id, &patch).unwrap();
     runtime.save_preset(&id, Kind::SystemPrompt).unwrap();
-    let saved = saved_config(&paths);
+    let saved = saved_config(&memory);
     let neutral = saved.system_prompts.iter().find(|prompt| prompt.name == "Neutral").unwrap();
     assert_eq!(neutral.content, "Be terse.");
     assert_eq!(runtime.config().to_value(), saved.to_value());
     assert!(live_chat(&runtime, &id).state.overrides(Kind::SystemPrompt).unwrap().is_empty());
-    assert!(saved_state(&runtime, &id).overrides(Kind::SystemPrompt).unwrap().is_empty());
+    assert!(saved_state(&memory, &runtime, &id).overrides(Kind::SystemPrompt).unwrap().is_empty());
 
     let error = runtime.save_preset(&id, Kind::Connection).unwrap_err();
     assert!(matches!(chat_error(error), chat::Error::NoProvider));
@@ -1047,7 +1047,7 @@ fn saving_a_preset_writes_the_overrides_into_it() {
 
 #[test]
 fn saving_a_preset_as_a_new_item_selects_it() {
-    let (paths, runtime) = seeded("save-as", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     let id = runtime.create_chat(false);
     let patch = settings_patch!(
         connection_provider: Patch::Set(koboldcpp::KEY), connection_overrides: map(json!({"port": 6000})),
@@ -1055,7 +1055,7 @@ fn saving_a_preset_as_a_new_item_selects_it() {
     runtime.update_chat_settings(&id, &patch).unwrap();
     let name = runtime.save_preset_as(&id, Kind::Connection, "  Mine  ").unwrap();
     assert_eq!(name, "Mine");
-    let saved = saved_config(&paths);
+    let saved = saved_config(&memory);
     let mine = saved.connection_presets.iter().find(|preset| preset.name == "Mine").unwrap();
     assert_eq!(mine.provider, koboldcpp::KEY);
     assert_eq!(mine.protocol, Protocol::TextCompletions);
@@ -1072,11 +1072,11 @@ fn saving_a_preset_as_a_new_item_selects_it() {
 
 #[test]
 fn a_temporary_chat_changes_settings_without_saving() {
-    let (paths, runtime) = seeded("temporary", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     let id = runtime.create_chat(true);
     let patch = settings_patch!(global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()));
     runtime.update_chat_settings(&id, &patch).unwrap();
-    assert_eq!(saved_config(&paths).sampler_globals.banned_tokens, ["ban"]);
+    assert_eq!(saved_config(&memory).sampler_globals.banned_tokens, ["ban"]);
     assert_eq!(live_chat(&runtime, &id).state.selection(Kind::Persona), Some("Ada"));
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert!(scratch::listed(&runtime, &id).is_none());
@@ -1084,7 +1084,7 @@ fn a_temporary_chat_changes_settings_without_saving() {
 
 #[test]
 fn library_objects_are_created_or_renamed_and_updated() {
-    let (paths, runtime) = seeded("library", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     let name = runtime
         .save_library_object(
             Kind::Character,
@@ -1098,7 +1098,7 @@ fn library_objects_are_created_or_renamed_and_updated() {
         .save_library_object(Kind::Character, Some("Nyx"), "Nyx 2", &map(json!({"example_messages": ["Sly."]})))
         .unwrap();
     assert_eq!(name, "Nyx 2");
-    let saved = saved_config(&paths);
+    let saved = saved_config(&memory);
     let nyx = saved.characters.iter().find(|character| character.name == "Nyx 2").unwrap();
     let read = (nyx.description.as_str(), nyx.display_name.as_str(), nyx.example_messages.as_slice());
     assert_eq!(read, ("Cat.", "Night", &["Sly.".to_owned()][..]));
@@ -1121,7 +1121,7 @@ fn a_built_in_item_can_be_edited_but_not_renamed() {
 
 #[test]
 fn every_new_chat_starts_with_the_default_settings() {
-    let (_, runtime) = seeded("defaults-new", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     let before = runtime.create_chat(false);
     let patch = settings_patch!(
         connection_preset: set("Local"), sampler_preset: set("Precise"),
@@ -1138,12 +1138,12 @@ fn every_new_chat_starts_with_the_default_settings() {
     assert_eq!(live_chat(&runtime, &temporary).state, defaults);
     assert_eq!(live_chat(&runtime, &before).state, Chat::new(None).state);
     runtime.close_chat(&id).unwrap();
-    assert_eq!(saved_state(&runtime, &id), defaults);
+    assert_eq!(saved_state(&memory, &runtime, &id), defaults);
 }
 
 #[test]
 fn every_new_chat_opens_with_the_default_character_s_greeting() {
-    let (_, runtime) = seeded("defaults-greeting", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let values = map(json!({"description": "Cat.", "greetings": ["Hi, {{user}}.", "Back?"]}));
     runtime.save_library_object(Kind::Character, None, "Nyx", &values).unwrap();
     let patch = SettingsPatch { persona: Some("Ada".to_owned()), ..select("Nyx") };
@@ -1159,7 +1159,7 @@ fn every_new_chat_opens_with_the_default_character_s_greeting() {
 
 #[test]
 fn a_changed_default_reaches_no_existing_chat() {
-    let (_, runtime) = seeded("defaults-existing", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     let open_id = runtime.create_chat(false);
     let closed_id = runtime.create_chat(false);
     runtime.close_chat(&closed_id).unwrap();
@@ -1169,49 +1169,50 @@ fn a_changed_default_reaches_no_existing_chat() {
     let fresh = Chat::new(None).state;
     assert_eq!(live_chat(&runtime, &open_id).state, fresh);
     assert_eq!(live_chat(&runtime, &temporary).state, fresh);
-    assert_eq!(saved_state(&runtime, &closed_id), fresh);
+    assert_eq!(saved_state(&memory, &runtime, &closed_id), fresh);
     assert_eq!(runtime.open_chat(&closed_id).unwrap().state, fresh);
     assert_eq!(runtime.config().defaults.selection(Kind::Persona), Some("Ada"));
 }
 
 #[test]
 fn a_patch_on_the_defaults_is_saved_and_kept() {
-    let (paths, runtime) = seeded("defaults-patch", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     runtime.update_defaults(&settings_patch!(character: Some("Aria".to_owned()))).unwrap();
-    assert_eq!(runtime.config().to_value(), saved_config(&paths).to_value());
+    assert_eq!(runtime.config().to_value(), saved_config(&memory).to_value());
 }
 
 #[test]
 fn a_patch_on_the_defaults_that_fails_keeps_nothing() {
-    let (paths, runtime) = seeded("defaults-patch-fails", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     let patch = settings_patch!(
         global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()),
         character: Some("Nobody".to_owned()),
     );
     assert!(runtime.update_defaults(&patch).is_err());
     assert_eq!(runtime.config().to_value(), config().to_value());
-    assert_eq!(saved_config(&paths), config());
+    assert_eq!(saved_config(&memory), config());
 
     let patch = settings_patch!(sampler_overrides: map(json!({"temperature": 0.25})));
     let error = runtime.update_defaults(&patch).unwrap_err();
     assert!(matches!(chat_error(error), chat::Error::NoProvider));
     assert_eq!(runtime.config().to_value(), config().to_value());
 
-    fs::create_dir_all(paths.config_file.with_extension("tmp")).unwrap();
+    memory.fail(Name::Config, Some("blocked"));
     let patch = settings_patch!(persona: Some("Ada".to_owned()));
     let error = runtime.update_defaults(&patch).unwrap_err();
     assert!(matches!(error, runtime::Error::Config(_)), "{error}");
     assert_eq!(runtime.config().to_value(), config().to_value());
-    assert_eq!(saved_config(&paths), config());
+    memory.fail(Name::Config, None);
+    assert_eq!(saved_config(&memory), config());
 }
 
 #[test]
 fn a_preset_saved_from_the_defaults_takes_their_overrides() {
-    let (paths, runtime) = seeded("defaults-save-preset", &config_value());
+    let (memory, runtime) = seeded(&config_value());
     let patch = settings_patch!(system_prompt_preset: set("Neutral"), system_prompt: set("Be terse."));
     runtime.update_defaults(&patch).unwrap();
     runtime.save_default_preset(Kind::SystemPrompt).unwrap();
-    let saved = saved_config(&paths);
+    let saved = saved_config(&memory);
     assert_eq!(runtime.config().to_value(), saved.to_value());
     let neutral = (saved.system_prompts.iter()).find(|prompt| prompt.name == "Neutral").unwrap();
     assert_eq!(neutral.content, "Be terse.");
@@ -1224,7 +1225,7 @@ fn a_preset_saved_from_the_defaults_takes_their_overrides() {
     let selected = saved.defaults.selection(Kind::ContextTemplate).unwrap().to_owned();
     let saved_as = runtime.save_default_preset_as(Kind::ContextTemplate, "Copy").unwrap();
     assert_eq!(saved_as, "Copy");
-    let saved = saved_config(&paths);
+    let saved = saved_config(&memory);
     assert_eq!(runtime.config().to_value(), saved.to_value());
     assert_eq!(template(&saved, "Copy"), template(&saved, &selected), "a template is copied as it is");
     assert_eq!(saved.defaults.selection(Kind::ContextTemplate), Some("Copy"));
@@ -1242,14 +1243,14 @@ const PRESETS: [(Kind, &str); 8] = [
 ];
 
 struct Sites {
-    paths: Paths,
+    memory: Memory,
     runtime: Runtime,
     temporary: String,
     saved: String,
     unsaved: String,
 }
 
-fn sites(test: &str) -> Sites {
+fn sites() -> Sites {
     let mut value = config_value();
     value["defaults"] = json!({
         "connection": {"preset": "Local"},
@@ -1260,28 +1261,28 @@ fn sites(test: &str) -> Sites {
         "persona": {"preset": "Ada", "overrides": {"description": "Tired."}},
         "character": {"preset": "Aria", "overrides": {"description": "Tea."}}, "lore": {"books": ["World", "Kingdoms"]}
     });
-    chat_sites(seeded(test, &value))
+    chat_sites(seeded(&value))
 }
 
-fn chat_sites((paths, runtime): (Paths, Runtime)) -> Sites {
+fn chat_sites((memory, runtime): (Memory, Runtime)) -> Sites {
     let saved = runtime.create_chat(false);
     runtime.rename_chat(&saved, "Saved").unwrap();
     let unsaved = runtime.create_chat(false);
     let temporary = runtime.create_chat(true);
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    Sites { paths, runtime, temporary, saved, unsaved }
+    Sites { memory, runtime, temporary, saved, unsaved }
 }
 
 impl Sites {
     fn states(&self) -> Vec<(&'static str, chat::State)> {
-        let (paths, runtime) = (&self.paths, &self.runtime);
+        let (memory, runtime) = (&self.memory, &self.runtime);
         runtime.flush();
         vec![
             ("defaults", runtime.config().defaults),
-            ("saved defaults", saved_config(paths).defaults),
+            ("saved defaults", saved_config(memory).defaults),
             ("temporary chat", live_chat(runtime, &self.temporary).state),
             ("open saved chat", live_chat(runtime, &self.saved).state),
-            ("saved chat's file", saved_state(runtime, &self.saved)),
+            ("saved chat's file", saved_state(memory, runtime, &self.saved)),
             ("open unsaved chat", live_chat(runtime, &self.unsaved).state),
         ]
     }
@@ -1292,7 +1293,7 @@ impl Sites {
         }
         assert!(scratch::listed(&self.runtime, &self.unsaved).is_none(), "{kind:?} saved the unsaved chat");
         let listed = scratch::listed(&self.runtime, &self.saved).unwrap();
-        for meta in [Store::new(&listed.path).open().unwrap().meta, listed.meta] {
+        for meta in [self.memory.store(&listed.name).open().unwrap().meta, listed.meta] {
             let summary = (Some(meta.persona.as_str()), Some(meta.character.as_str()));
             assert_eq!(summary, (expected.selection(Kind::Persona), expected.selection(Kind::Character)));
         }
@@ -1300,14 +1301,14 @@ impl Sites {
 }
 
 fn renamed(kind: Kind, name: &str) {
-    let sites = sites(&format!("propagate-rename-of-{kind:?}"));
+    let sites = sites();
     let runtime = &sites.runtime;
     let mut expected = runtime.config().defaults;
     assert_eq!(expected.selection(kind), Some(name));
     let saved = runtime.rename_preset(kind, name, &format!(" {name} 2 ")).unwrap();
     let new_name = format!("{name} 2");
     assert_eq!(saved, new_name);
-    for config in [runtime.config(), saved_config(&sites.paths)] {
+    for config in [runtime.config(), saved_config(&sites.memory)] {
         assert!(config.item_exists(kind, &new_name));
         assert!(!config.item_exists(kind, name));
     }
@@ -1316,11 +1317,11 @@ fn renamed(kind: Kind, name: &str) {
 }
 
 fn deleted(kind: Kind, name: &str) {
-    let sites = sites(&format!("propagate-delete-of-{kind:?}"));
+    let sites = sites();
     let runtime = &sites.runtime;
     let mut expected = runtime.config().defaults;
     runtime.delete_preset(kind, name).unwrap();
-    for config in [runtime.config(), saved_config(&sites.paths)] {
+    for config in [runtime.config(), saved_config(&sites.memory)] {
         assert!(!config.item_exists(kind, name));
     }
     expected.select(kind, kind.default_name().map(str::to_owned));
@@ -1354,7 +1355,7 @@ scenarios! { a_delete_resolves_every_reference_to_the_preset:
 
 #[test]
 fn a_book_rename_and_delete_reach_every_chat_list_naming_it() {
-    let sites = sites("propagate-lore-book");
+    let sites = sites();
     let runtime = &sites.runtime;
     let closed = runtime.create_chat(false);
     runtime.close_chat(&closed).unwrap();
@@ -1404,7 +1405,7 @@ fn a_chat_s_lore_books_name_books_of_the_library() {
 
 #[test]
 fn a_connection_delete_keeps_and_refreshes_the_connection_overrides() {
-    let sites = sites("propagate-delete-connection");
+    let sites = sites();
     let runtime = &sites.runtime;
     let patch = settings_patch!(connection_overrides: map(json!({"provider": "openrouter"})));
     runtime.update_chat_settings(&sites.saved, &patch).unwrap();
@@ -1412,12 +1413,12 @@ fn a_connection_delete_keeps_and_refreshes_the_connection_overrides() {
     let connection = live_chat(runtime, &sites.saved).state.selections[&Kind::Connection].clone();
     assert_eq!(connection.preset, None);
     assert_eq!(connection.overrides, map(json!({"provider": "openrouter", "protocol": "chat_completions"})));
-    assert_eq!(saved_state(&sites.runtime, &sites.saved).selections[&Kind::Connection], connection);
+    assert_eq!(saved_state(&sites.memory, &sites.runtime, &sites.saved).selections[&Kind::Connection], connection);
 }
 
 #[test]
 fn an_open_chat_is_written_from_memory() {
-    let sites = sites("propagate-memory");
+    let sites = sites();
     let runtime = &sites.runtime;
     let tune = |chat: &mut Chat| {
         *chat.state.overrides_mut(Kind::ChatCompletions).unwrap() = map(json!({"temperature": 0.5}));
@@ -1428,12 +1429,12 @@ fn an_open_chat_is_written_from_memory() {
     runtime.rename_preset(Kind::Persona, "Ada", "Augusta").unwrap();
     let state = live_chat(runtime, &sites.saved).state;
     assert_eq!(state.selection(Kind::Persona), Some("Augusta"));
-    assert_eq!(saved_state(runtime, &sites.saved), state);
+    assert_eq!(saved_state(&sites.memory, runtime, &sites.saved), state);
     runtime.delete_preset(Kind::Character, "Aria").unwrap();
     let state = live_chat(runtime, &sites.saved).state;
     assert_eq!(state.selection(Kind::Character), Some(builtin::DEFAULT_CHARACTER));
     assert_eq!(*state.overrides(Kind::ChatCompletions).unwrap(), map(json!({"temperature": 0.5})));
-    assert_eq!(saved_state(runtime, &sites.saved), state);
+    assert_eq!(saved_state(&sites.memory, runtime, &sites.saved), state);
     let unsaved = live_chat(runtime, &sites.unsaved).state;
     assert_eq!(unsaved.selection(Kind::Character), Some(builtin::DEFAULT_CHARACTER));
     for id in [&sites.unsaved, &sites.temporary] {
@@ -1443,10 +1444,10 @@ fn an_open_chat_is_written_from_memory() {
 
 #[test]
 fn a_rename_to_the_same_name_touches_nothing() {
-    let sites = sites("propagate-same-name");
+    let sites = sites();
     let runtime = &sites.runtime;
     let before = sites.states();
-    let read = || fs::read(scratch::listed(runtime, &sites.saved).unwrap().path).unwrap();
+    let read = || sites.memory.stamp(Name::Chat(&scratch::listed(runtime, &sites.saved).unwrap().name));
     let files = read();
     for (kind, name) in PRESETS {
         let saved = runtime.rename_preset(kind, name, &format!(" {name} ")).unwrap();
@@ -1458,7 +1459,7 @@ fn a_rename_to_the_same_name_touches_nothing() {
     assert!(read() == files, "no file is written");
 }
 
-fn account_sites(test: &str) -> (Sites, String) {
+fn account_sites() -> (Sites, String) {
     let mut value = config_value();
     value["connection_presets"] = json!([
         {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions", "account": "Personal"},
@@ -1466,7 +1467,7 @@ fn account_sites(test: &str) -> (Sites, String) {
         {"name": "Router B", "provider": "openrouter", "protocol": "chat_completions", "account": "Personal"}
     ]);
     value["defaults"] = json!({"connection": {"preset": "Router", "overrides": {"account": "Work"}}});
-    let (paths, runtime) = seeded(test, &value);
+    let (memory, runtime) = seeded(&value);
     runtime.set_credential(openrouter::KEY, "Personal", api_key("personal")).unwrap();
     runtime.set_credential(openrouter::KEY, "Work", api_key("work")).unwrap();
     runtime.set_credential(koboldcpp::KEY, "Personal", api_key("local")).unwrap();
@@ -1475,7 +1476,7 @@ fn account_sites(test: &str) -> (Sites, String) {
     runtime.update_chat_settings(&local, &patch).unwrap();
     let patch = settings_patch!(connection_overrides: map(json!({"account": "Work"})));
     runtime.update_chat_settings(&local, &patch).unwrap();
-    (chat_sites((paths, runtime)), local)
+    (chat_sites((memory, runtime)), local)
 }
 
 fn preset_accounts(config: &Config) -> Vec<(String, Option<String>)> {
@@ -1490,12 +1491,12 @@ fn assert_local_untouched(sites: &Sites, local: &str) {
     let expected = map(json!({"account": "Work"}));
     let connection = live_chat(&sites.runtime, local).state.selections[&Kind::Connection].clone();
     assert_eq!(connection.overrides, expected);
-    assert_eq!(*saved_state(&sites.runtime, local).overrides(Kind::Connection).unwrap(), expected);
+    assert_eq!(*saved_state(&sites.memory, &sites.runtime, local).overrides(Kind::Connection).unwrap(), expected);
 }
 
 #[test]
 fn an_account_rename_follows_every_reference_to_it() {
-    let (sites, local) = account_sites("propagate-account-rename");
+    let (sites, local) = account_sites();
     let runtime = &sites.runtime;
     let mut expected = runtime.config().defaults;
     let renamed = runtime.rename_account(openrouter::KEY, "Work", " Office  Two ").unwrap();
@@ -1506,7 +1507,7 @@ fn an_account_rename_follows_every_reference_to_it() {
 
     runtime.rename_account(openrouter::KEY, "Personal", "Home").unwrap();
     let presets = named_accounts([("Local", Some("Personal")), ("Router", Some("Home")), ("Router B", Some("Home"))]);
-    for config in [runtime.config(), saved_config(&sites.paths)] {
+    for config in [runtime.config(), saved_config(&sites.memory)] {
         assert_eq!(preset_accounts(&config), presets);
     }
     sites.assert_every_site(Kind::Connection, &expected);
@@ -1514,7 +1515,7 @@ fn an_account_rename_follows_every_reference_to_it() {
 
 #[test]
 fn an_account_delete_leaves_every_reference_to_it_naming_none() {
-    let (sites, local) = account_sites("propagate-account-delete");
+    let (sites, local) = account_sites();
     let runtime = &sites.runtime;
     let mut expected = runtime.config().defaults;
     runtime.remove_account(openrouter::KEY, "Work").unwrap();
@@ -1527,7 +1528,7 @@ fn an_account_delete_leaves_every_reference_to_it_naming_none() {
 
     runtime.remove_account(openrouter::KEY, "Personal").unwrap();
     let presets = named_accounts([("Local", Some("Personal")), ("Router", None), ("Router B", None)]);
-    for config in [runtime.config(), saved_config(&sites.paths)] {
+    for config in [runtime.config(), saved_config(&sites.memory)] {
         assert_eq!(preset_accounts(&config), presets);
     }
     sites.assert_every_site(Kind::Connection, &expected);
@@ -1535,7 +1536,7 @@ fn an_account_delete_leaves_every_reference_to_it_naming_none() {
 
 #[test]
 fn a_chat_that_opens_naming_an_account_its_provider_lacks_names_none() {
-    let (sites, _) = account_sites("account-gone-while-closed");
+    let (sites, _) = account_sites();
     let runtime = &sites.runtime;
     let closed = runtime.create_chat(false);
     runtime.close_chat(&closed).unwrap();
@@ -1544,12 +1545,12 @@ fn a_chat_that_opens_naming_an_account_its_provider_lacks_names_none() {
     let opened = runtime.open_chat(&closed).unwrap().state;
     let setting = opened.setting(&runtime.config(), Kind::Connection, "account").unwrap();
     assert_eq!((setting.value, setting.base), (Value::Null, json!("Personal")), "not the renamed Office");
-    assert_eq!(saved_state(runtime, &closed), opened);
+    assert_eq!(saved_state(&sites.memory, runtime, &closed), opened);
 }
 
 #[test]
 fn a_preset_whose_provider_changes_names_no_account() {
-    let (sites, _) = account_sites("account-provider-change");
+    let (sites, _) = account_sites();
     let runtime = &sites.runtime;
     let values = map(json!({"provider": "koboldcpp", "protocol": "text_completions"}));
     runtime.save_library_object(Kind::Connection, Some("Router B"), "Router B", &values).unwrap();

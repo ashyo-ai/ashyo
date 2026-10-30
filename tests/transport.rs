@@ -7,11 +7,13 @@ use ashyo::config::Backend;
 use ashyo::provider::bearer;
 use ashyo::report::Chain;
 use ashyo::runtime::Runtime;
+use ashyo::storage::Name;
 use ashyo::transport::{Error, Request, Stop};
 use serde_json::{Value, json};
 
 use crate::http;
 use crate::logs;
+use crate::memory::Memory;
 use crate::scratch;
 
 use http::{Answer, Gate, Requests, Routes};
@@ -30,13 +32,13 @@ fn request(host: &str, read_timeout: i64) -> Request {
     Request::new(&backend, "Stub", &url(host), bearer("key"), r#"{"prompt":"hi"}"#.to_owned(), parse_error)
 }
 
-fn on(name: &str, routes: &Routes) -> Runtime {
-    scratch::prepare_on(scratch::paths(name), routes)
+fn on(routes: &Routes) -> Runtime {
+    scratch::prepare_on(&Memory::default(), routes)
 }
 
 #[test]
 fn a_call_rejects_an_invalid_url() {
-    let runtime = runtime("gate-refusals");
+    let runtime = runtime();
     let result = runtime.http_get("not a url", &[], "Failed.", &Stop::never());
     assert!(matches!(result, Err(Error::InvalidUrl(_))));
 }
@@ -52,22 +54,19 @@ fn assert_one_stall(mark: u64, host: &str) {
 }
 
 fn stalling<R: Into<Answer>>(
-    name: &str,
     host: &str,
     answer: impl Fn(&Gate) -> R + Send + Sync + 'static,
 ) -> (Runtime, Gate, Requests) {
     let (routes, gate) = (Routes::default(), Gate::default());
     let held = gate.clone();
     let requests = routes.route(host, move |_, _| answer(&held));
-    let paths = scratch::paths(name);
-    scratch::write_json(&paths.config_file, &json!({"backend": {"read_timeout": 1}}));
-    (scratch::stepping(scratch::prepare_on(paths, &routes)), gate, requests)
+    let memory = scratch::holding(Name::Config, &json!({"backend": {"read_timeout": 1}}));
+    (scratch::stepping(scratch::prepare_on(&memory, &routes)), gate, requests)
 }
 
 #[test]
 fn a_stalled_stream_is_abandoned_at_the_read_timeout_and_logged_once() {
-    let (runtime, gate, requests) =
-        stalling("stalled-stream", "stalled.test", |held| Answer::Held(Vec::new(), held.clone()));
+    let (runtime, gate, requests) = stalling("stalled.test", |held| Answer::Held(Vec::new(), held.clone()));
     let mark = logs::mark();
     let result = runtime.run_request_stream(&request("stalled.test", 1), |_| {});
     assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
@@ -79,7 +78,7 @@ fn a_stalled_stream_is_abandoned_at_the_read_timeout_and_logged_once() {
 
 #[test]
 fn a_silent_call_is_abandoned_at_the_read_timeout_and_logged_once() {
-    let (runtime, gate, requests) = stalling("silent-call", "silent.test", |held| {
+    let (runtime, gate, requests) = stalling("silent.test", |held| {
         held.wait();
         (200, String::new())
     });
@@ -118,7 +117,7 @@ fn an_error_that_names_its_cause_chains_it_once() {
 fn a_stream_cut_off_mid_body_says_so_and_keeps_its_cause() {
     let routes = Routes::default();
     let _requests = routes.route("stub.test", |_, _| Answer::CutOff(vec!["data: {\"token\":\"a\"}\n\n".to_owned()]));
-    let runtime = on("stream-cut-off", &routes);
+    let runtime = on(&routes);
     let mut contents = Vec::new();
     let error = runtime
         .run_request_stream(&request("stub.test", 300), |delta| contents.push(delta.content.clone()))
@@ -148,7 +147,7 @@ fn a_cancelled_send_or_call_returns_without_waiting_for_its_answer() {
         (200, String::new())
     });
     let arrived = || arrivals.recv_timeout(Duration::from_secs(10)).unwrap();
-    let runtime = on("cancel-releases", &routes);
+    let runtime = on(&routes);
     let request = request("held.test", 300);
     let mut deltas = 0;
     let result = thread::scope(|scope| {
@@ -174,7 +173,7 @@ fn a_cancelled_send_or_call_returns_without_waiting_for_its_answer() {
 fn a_send_or_call_cancelled_before_it_starts_sends_nothing() {
     let routes = Routes::default();
     let _requests = routes.route("stub.test", |_, _| (200, String::new()));
-    let runtime = on("cancelled-before", &routes);
+    let runtime = on(&routes);
     let request = request("stub.test", 300);
     request.cancel();
     assert!(runtime.send_request(&request).unwrap().is_none());

@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use log::error;
 use serde_json::Value;
 use uuid::Uuid;
@@ -109,9 +107,9 @@ impl Runtime {
                 let Some(turn) = held.or(chat.temporary.then_some(None)) else {
                     chat.context_marker = Some(ContextMarker::Reading(reply));
                     let sources = chat.unsaved.origins(reply).collect();
-                    let path = self.chat_path(shared, shared.chat(chat_id)?);
+                    let store = self.store(&Runtime::chat_name(shared, shared.chat(chat_id)?));
                     drop(guard);
-                    self.start_context_marker_read(chat_id, reply, path, sources);
+                    self.start_context_marker_read(chat_id, reply, store, sources);
                     return None;
                 };
                 chat.context_marker = Some(ContextMarker::Read(reply, turn));
@@ -121,9 +119,9 @@ impl Runtime {
         chat.standing_turn(turn?)
     }
 
-    fn start_context_marker_read(&self, chat_id: &str, reply: Uuid, path: PathBuf, sources: Vec<Uuid>) {
+    fn start_context_marker_read(&self, chat_id: &str, reply: Uuid, store: Store, sources: Vec<Uuid>) {
         let read = move |_: &Runtime| -> Result<Option<Uuid>> {
-            let Some(records) = Store::new(path).records()? else {
+            let Some(records) = store.records()? else {
                 return Ok(None);
             };
             for source in sources {

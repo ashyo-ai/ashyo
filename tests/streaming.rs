@@ -1,22 +1,23 @@
-use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use ashyo::chat::{self, Chat, Message, Patch, Role, Spot, Store, Turn};
+use ashyo::chat::{self, Chat, Message, Patch, Role, Spot, Turn};
 use ashyo::config::{GenerationType, Kind};
 use ashyo::context::{Itemization, ItemizationStatus};
 use ashyo::provider::{koboldcpp, openai_compatible};
 use ashyo::runtime::{Branching, Connection, Error, Generate, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
+use ashyo::storage::{Name, Storage};
 use ashyo::view::{ContextUsage, TurnView};
 use serde_json::{Value, json};
 
 use crate::bundle;
 use crate::http;
 use crate::logs;
+use crate::memory::Memory;
 use crate::runtime::record_reply;
 use crate::scratch;
 use crate::staging;
@@ -36,21 +37,21 @@ const KOBOLDCPP: &str = "127.0.0.1:5001";
 
 const OPENROUTER: &str = "openrouter.ai";
 
-fn routed(name: &str) -> (Runtime, Routes) {
+fn routed() -> (Runtime, Routes) {
     let routes = Routes::default();
-    let runtime = scratch::prepare_on(scratch::paths(name), &routes);
+    let runtime = scratch::prepare_on(&Memory::default(), &routes);
     staging::stage(&runtime, json!({}));
     (runtime, routes)
 }
 
 fn connection(runtime: &Runtime, chat_id: &str) -> rusqlite::Connection {
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    rusqlite::Connection::open(scratch::listed(runtime, chat_id).unwrap().path).unwrap()
+    scratch::backing().connection(&scratch::listed(runtime, chat_id).unwrap().name)
 }
 
 fn read_record(runtime: &Runtime, chat_id: &str, message_id: Uuid) -> Option<Value> {
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    Store::new(scratch::listed(runtime, chat_id)?.path).records().unwrap()?.record(message_id).unwrap()
+    scratch::backing().store(&scratch::listed(runtime, chat_id)?.name).records().unwrap()?.record(message_id).unwrap()
 }
 
 fn itemize(runtime: &Runtime, chat_id: &str, message_id: Uuid) -> Itemization {
@@ -98,8 +99,8 @@ fn koboldcpp_tokens(routes: &Routes, tokens: &'static [&'static str]) -> http::R
     koboldcpp(routes, move || Answer::Events(koboldcpp_stream(tokens)))
 }
 
-fn replying_chat(name: &str, tokens: &'static [&'static str]) -> (Runtime, String, http::Requests) {
-    let (runtime, routes) = routed(name);
+fn replying_chat(tokens: &'static [&'static str]) -> (Runtime, String, http::Requests) {
+    let (runtime, routes) = routed();
     let requests = koboldcpp_tokens(&routes, tokens);
     let id = brief_koboldcpp_chat(&runtime);
     (runtime, id, requests)
@@ -203,7 +204,7 @@ fn assert_idle(runtime: &Runtime, id: &str) {
 
 #[test]
 fn a_send_streams_a_new_turn_in_order_restamping_but_not_copying_earlier_turns_and_an_empty_one_replies_to_the_chat() {
-    let (runtime, id, requests) = replying_chat("send", &["Hello", " there."]);
+    let (runtime, id, requests) = replying_chat(&["Hello", " there."]);
     let stale = add_user_turn(&runtime, &id, "Earlier.");
     populate(&runtime, &id, |chat| {
         let turn = Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[0]);
@@ -265,7 +266,7 @@ fn a_send_streams_a_new_turn_in_order_restamping_but_not_copying_earlier_turns_a
 
 #[test]
 fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_window_keeping_its_lore_rolls() {
-    let (runtime, id, requests) = replying_chat("preview-send", &["OK."]);
+    let (runtime, id, requests) = replying_chat(&["OK."]);
     let rolled = settings_patch!(system_prompt: Patch::Set("Roll {{roll::1d1000000000}}.".to_owned()));
     runtime.update_chat_settings(&id, &rolled).unwrap();
     let send = Generate::Send("I roll {{roll::1d1000000000}}.".to_owned());
@@ -298,7 +299,7 @@ fn enter_in_the_preview_sends_the_prompt_it_froze_unless_it_froze_without_a_wind
 
 #[test]
 fn a_reopened_chat_reads_its_lore_periods_from_the_file_for_previews_and_sends() {
-    let runtime = staged("lore-timed-reopen");
+    let runtime = staged();
     stage_rows(&runtime, &json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
     stage_book(&runtime, &json!([{"keys": ["dragon"], "sticky": 4, "content": "A dragon circles."}]));
     let id = brief_koboldcpp_chat(&runtime);
@@ -321,7 +322,7 @@ fn a_reopened_chat_reads_its_lore_periods_from_the_file_for_previews_and_sends()
 
 #[test]
 fn a_send_needs_a_provider() {
-    let runtime = scratch::runtime("send-no-provider");
+    let runtime = scratch::runtime();
     let id = runtime.create_chat(false);
     let error = runtime.prepare_stream(&id, &Generate::Send("Hi.".to_owned()), None).unwrap_err();
     assert_eq!(error.to_string(), "Choose a connection provider first.");
@@ -330,7 +331,7 @@ fn a_send_needs_a_provider() {
 
 #[test]
 fn an_empty_reply_is_discarded_and_a_discarded_swipe_carries_the_swiped_turn_as_it_stands() {
-    let (runtime, routes) = routed("discard");
+    let (runtime, routes) = routed();
     koboldcpp(&routes, || Answer::Events(vec!["data: [DONE]\n\n".to_owned()]));
     let id = brief_koboldcpp_chat(&runtime);
     let events = send(&runtime, &id, "Hello there.");
@@ -352,7 +353,7 @@ fn an_empty_reply_is_discarded_and_a_discarded_swipe_carries_the_swiped_turn_as_
 
 #[test]
 fn the_context_usage_measures_the_last_recorded_prompt_against_the_window() {
-    let runtime = scratch::stepping(scratch::runtime("context-usage"));
+    let runtime = scratch::stepping(scratch::runtime());
     staging::stage(&runtime, json!({}));
     let id = runtime.create_chat(false);
     let usage = runtime.context_usage(&id).unwrap();
@@ -392,7 +393,7 @@ fn the_context_usage_measures_the_last_recorded_prompt_against_the_window() {
 
 #[test]
 fn the_sent_content_and_the_finished_reply_are_formatted_while_the_stream_stays_raw() {
-    let (runtime, routes) = routed("send-formatting");
+    let (runtime, routes) = routed();
     let formatting = json!({"normalize_whitespace": true, "trim_spaces": true, "trim_incomplete_sentences": true});
     stage_context(&runtime, formatting);
     koboldcpp_tokens(&routes, &["Answer. And th"]);
@@ -405,17 +406,17 @@ fn the_sent_content_and_the_finished_reply_are_formatted_while_the_stream_stays_
 
 #[test]
 fn a_failed_write_keeps_the_reply_and_retries() {
-    let runtime = staged("write-failure");
+    let runtime = staged();
     let id = brief_koboldcpp_chat(&runtime);
-    let path = scratch::saved(&runtime, &id);
-    scratch::writable(&path, false);
+    let name = scratch::saved(&runtime, &id);
+    scratch::backing().fail(Name::Chat(&name), Some("unwritable"));
     add_user_turn(&runtime, &id, "Hi.");
     let reply = record_reply(&runtime, &id, "Kept.");
     let events = runtime.stream_events();
     let mark = logs::mark();
     let failures = runtime.flush();
     assert_eq!(failures.len(), 1, "{failures:?}");
-    let named = format!("Could not save {}: ", path.file_stem().unwrap().to_str().unwrap());
+    let named = format!("Could not save {}: ", name.trim_end_matches(".db"));
     assert!(failures[0].starts_with(&named), "{}", failures[0]);
     let failed = events.try_iter().find_map(|event| match event {
         StreamEvent::WriteFailed { chat_id, error } => Some((chat_id, error.to_string())),
@@ -427,14 +428,14 @@ fn a_failed_write_keeps_the_reply_and_retries() {
     assert!(!reported, "and reported once until a write succeeds");
     assert_eq!(logs::reports_since(mark, &id).len(), 1, "and logged once");
     assert!(live_chat(&runtime, &id).unsaved(), "kept to retry");
-    scratch::writable(&path, true);
+    scratch::backing().fail(Name::Chat(&name), None);
     assert!(read_record(&runtime, &id, reply).is_some(), "written on the next try");
-    assert_eq!(Store::new(&path).open().unwrap(), contents(&live_chat(&runtime, &id)));
+    assert_eq!(scratch::backing().store(&name).open().unwrap(), contents(&live_chat(&runtime, &id)));
 }
 
 #[test]
 fn a_swipe_streams_another_alternate_of_the_tail_turn_from_its_preview_as_the_character() {
-    let (runtime, id, requests) = replying_chat("swipe", &["Another", " take."]);
+    let (runtime, id, requests) = replying_chat(&["Another", " take."]);
     populate(&runtime, &id, populate_standard_transcript);
     let ids = turn_ids(&runtime, &id);
     let &[ref earlier @ .., swiped] = &ids[..] else {
@@ -459,7 +460,7 @@ fn a_swipe_streams_another_alternate_of_the_tail_turn_from_its_preview_as_the_ch
 
 #[test]
 fn a_swipe_no_longer_at_the_tail_finishes_unsent() {
-    let (runtime, routes) = routed("swipe-not-tail");
+    let (runtime, routes) = routed();
     let id = brief_koboldcpp_chat(&runtime);
     add_user_turn(&runtime, &id, "Hello there.");
     add_model_turn(&runtime, &id, "First take.");
@@ -488,8 +489,8 @@ fn moved_chat(runtime: &Runtime) -> String {
     id
 }
 
-fn replying_moved_chat(name: &str) -> (Runtime, String) {
-    let (runtime, routes) = routed(name);
+fn replying_moved_chat() -> (Runtime, String) {
+    let (runtime, routes) = routed();
     koboldcpp_tokens(&routes, &["Hi."]);
     let id = moved_chat(&runtime);
     (runtime, id)
@@ -501,13 +502,14 @@ fn path(runtime: &Runtime, id: &str) -> Vec<Turn> {
 
 #[test]
 fn a_move_keeps_each_replys_record_under_its_marked_copy() {
-    let runtime = staged("move-copies");
+    let runtime = staged();
     let id = moved_chat(&runtime);
     let [_, reply, second, _] = <[Turn; 4]>::try_from(path(&runtime, &id)).unwrap();
     let reply_id = reply.alternates[0].id;
     let rows = |runtime: &Runtime| {
-        let path = scratch::saved(runtime, &id);
-        ["message", "text", "record"].map(|table| scalar(&path, &format!("SELECT count(*) FROM {table}")))
+        let name = scratch::saved(runtime, &id);
+        ["message", "text", "record"]
+            .map(|table| scalar(&scratch::backing(), &name, &format!("SELECT count(*) FROM {table}")))
     };
     let [messages, texts, records] = rows(&runtime);
     let before = itemize(&runtime, &id, reply_id);
@@ -524,7 +526,7 @@ fn a_move_keeps_each_replys_record_under_its_marked_copy() {
     assert_eq!((copied.snapshot, copied.artifact), (before.snapshot, before.artifact));
     let record = read_record(&runtime, &id, copy_id).unwrap();
     assert_eq!(record, read_record(&runtime, &id, reply_id).unwrap(), "the copy shares the original's record");
-    let bundle = Store::new(scratch::saved(&runtime, &id)).open().unwrap();
+    let bundle = scratch::backing().store(&scratch::saved(&runtime, &id)).open().unwrap();
     let messages = bundle.turns.iter().flat_map(|turn| &turn.alternates);
     let saved_marks: Vec<(Uuid, bool)> = messages.map(|message| (message.id, message.moved)).collect();
     assert!(saved_marks.contains(&(copy_id, true)));
@@ -533,7 +535,7 @@ fn a_move_keeps_each_replys_record_under_its_marked_copy() {
 #[test]
 fn a_swipe_of_a_shared_turn_changes_only_the_active_branch_s_copy_and_leaves_a_moved_copy_marked() {
     let said = |turn: &Turn| turn.alternates.iter().map(|message| message.content.to_string()).collect::<Vec<_>>();
-    let (runtime, id) = replying_moved_chat("shared-target");
+    let (runtime, id) = replying_moved_chat();
     let reply = path(&runtime, &id)[1].id;
     runtime.branch(&id, &Branching::Delete(vec![reply])).unwrap();
     let shared = path(&runtime, &id).remove(2);
@@ -542,7 +544,7 @@ fn a_swipe_of_a_shared_turn_changes_only_the_active_branch_s_copy_and_leaves_a_m
     assert!(own.id != shared.id && said(&own) != said(&shared), "the change on a copy");
     let left = live_chat(&runtime, &id).find_turn(shared.id).unwrap().clone();
     assert_eq!(said(&left), said(&shared), "the branch it was shared with as it was");
-    let (runtime, id) = replying_moved_chat("move-generation");
+    let (runtime, id) = replying_moved_chat();
     let reply = path(&runtime, &id)[1].id;
     runtime.branch(&id, &Branching::Move(vec![reply], 3)).unwrap();
     let moved = path(&runtime, &id).remove(3);
@@ -574,8 +576,8 @@ fn koboldcpp_holding(routes: &Routes, tokens: &'static [&'static str]) -> http::
     })
 }
 
-fn holding_chat(name: &str, tokens: &'static [&'static str]) -> (Arc<Runtime>, Routes, String, http::Requests) {
-    let (runtime, routes) = routed(name);
+fn holding_chat(tokens: &'static [&'static str]) -> (Arc<Runtime>, Routes, String, http::Requests) {
+    let (runtime, routes) = routed();
     let requests = koboldcpp_holding(&routes, tokens);
     let id = brief_koboldcpp_chat(&runtime);
     (Arc::new(runtime), routes, id, requests)
@@ -605,7 +607,7 @@ fn until_delta(events: &Receiver<StreamEvent>) -> Vec<StreamEvent> {
 
 #[test]
 fn stopping_keeps_the_partial_reply_and_aborts_the_backend_and_discards_a_reply_stopped_before_any_text() {
-    let (runtime, routes, id, requests) = holding_chat("stop", &["Partial reply."]);
+    let (runtime, routes, id, requests) = holding_chat(&["Partial reply."]);
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
     let mut received = until_delta(&events);
     let streaming = live_chat(&runtime, &id);
@@ -642,7 +644,7 @@ fn stopping_keeps_the_partial_reply_and_aborts_the_backend_and_discards_a_reply_
 
 #[test]
 fn a_reply_reaching_a_line_the_persona_speaks_ends_there_finished_and_aborts_the_backend() {
-    let (runtime, _routes, id, requests) = holding_chat("persona-line", &["Hi.", "\nUser", ": More.", " Even more."]);
+    let (runtime, _routes, id, requests) = holding_chat(&["Hi.", "\nUser", ": More.", " Even more."]);
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(deltas(&events), [("Hi.", "")]);
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
@@ -653,7 +655,7 @@ fn a_reply_reaching_a_line_the_persona_speaks_ends_there_finished_and_aborts_the
 
 #[test]
 fn stopping_a_swipe_still_preparing_sends_nothing_and_leaves_the_chat_as_it_was() {
-    let (runtime, routes) = routed("stop-preparing");
+    let (runtime, routes) = routed();
     let id = brief_koboldcpp_chat(&runtime);
     add_user_turn(&runtime, &id, "Hello there.");
     add_model_turn(&runtime, &id, "First take.");
@@ -676,7 +678,7 @@ fn stopping_a_swipe_still_preparing_sends_nothing_and_leaves_the_chat_as_it_was(
 
 #[test]
 fn stopping_a_send_while_it_gathers_or_plans_its_prompt_sends_nothing_and_discards_it_at_once() {
-    let (runtime, routes) = routed("stop-gathering");
+    let (runtime, routes) = routed();
     let runtime = Arc::new(runtime);
     let ((arrive, arrivals), held) = (mpsc::channel(), Gate::default());
     let holding = held.clone();
@@ -731,7 +733,7 @@ fn stopping_a_send_while_it_gathers_or_plans_its_prompt_sends_nothing_and_discar
 
 #[test]
 fn a_streaming_chat_refuses_another_generation_a_switch_a_restart_and_closing() {
-    let runtime = staged("streaming-refusals");
+    let runtime = staged();
     let id = brief_koboldcpp_chat(&runtime);
     add_user_turn(&runtime, &id, "Hello there.");
     add_model_turn(&runtime, &id, "Hi.");
@@ -757,7 +759,7 @@ fn a_streaming_chat_refuses_another_generation_a_switch_a_restart_and_closing() 
 
 #[test]
 fn deleting_a_streaming_chat_stops_it_first() {
-    let (runtime, _routes, id, requests) = holding_chat("streaming-delete", &["Partial."]);
+    let (runtime, _routes, id, requests) = holding_chat(&["Partial."]);
     add_user_turn(&runtime, &id, "Hello there.");
     runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
@@ -775,7 +777,7 @@ fn deleting_a_streaming_chat_stops_it_first() {
 
 #[test]
 fn closing_a_streaming_temporary_chat_that_lost_its_provider_aborts_its_backend_and_drops_it() {
-    let (runtime, routes) = routed("streaming-unprovided");
+    let (runtime, routes) = routed();
     let runtime = Arc::new(runtime);
     let requests = koboldcpp_holding(&routes, &["Partial."]);
     let id = runtime.create_chat(true);
@@ -803,7 +805,7 @@ fn assert_quiet_stop(events: &Receiver<StreamEvent>) {
 
 #[test]
 fn shutting_down_ends_a_stream_quietly() {
-    let (runtime, _routes, id, requests) = holding_chat("streaming-shutdown", &["Partial."]);
+    let (runtime, _routes, id, requests) = holding_chat(&["Partial."]);
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
     until_delta(&events);
     let mark = logs::mark();
@@ -819,7 +821,7 @@ fn shutting_down_ends_a_stream_quietly() {
 
 #[test]
 fn shutting_down_ends_a_stopped_replys_count_on_a_dead_backend() {
-    let (runtime, routes) = routed("stopped-count-shutdown");
+    let (runtime, routes) = routed();
     let runtime = Arc::new(runtime);
     let dead = Arc::new(AtomicBool::new(false));
     let (hung, hangs) = mpsc::channel();
@@ -854,7 +856,7 @@ fn shutting_down_ends_a_stopped_replys_count_on_a_dead_backend() {
 
 #[test]
 fn a_refusal_fails_the_generation_with_the_providers_message_unretried_and_logged_once_without_the_api_key() {
-    let (runtime, routes) = routed("failure-refusal");
+    let (runtime, routes) = routed();
     let error = fixture("openrouter/error.json");
     let requests = openrouter(&routes, move |_| Answer::Body(404, error.clone()));
     let mark = logs::mark();
@@ -872,7 +874,7 @@ fn a_refusal_fails_the_generation_with_the_providers_message_unretried_and_logge
 
 #[test]
 fn a_send_fills_a_missing_context_size_and_fails_without_a_window() {
-    let (runtime, routes) = routed("retrieval-send");
+    let (runtime, routes) = routed();
     koboldcpp_tokens(&routes, &["OK."]);
     let id = koboldcpp_chat(&runtime, Some("Be brief."));
     let events = send(&runtime, &id, "Hello there.");
@@ -897,7 +899,7 @@ fn a_send_fills_a_missing_context_size_and_fails_without_a_window() {
 
 #[test]
 fn a_send_without_a_base_url_fails_before_its_window_is_sought() {
-    let runtime = staged("base-url-refuses");
+    let runtime = staged();
     let id = open_chat(&runtime, openai_compatible::KEY, None, json!({"model": "m"}));
     assert_eq!(failure(&send(&runtime, &id, "Hello there.")), "Base URL is required.");
     assert_idle(&runtime, &id);
@@ -913,7 +915,7 @@ fn an_overflow_is_retried_once_and_recorded() {
         let event = json!({"choices": [{"delta": {"content": content}}]});
         Answer::Events(vec![format!("data: {event}\n\n"), "data: [DONE]\n\n".to_owned()])
     };
-    let (runtime, routes) = routed("overflow-retry");
+    let (runtime, routes) = routed();
     let requests = openrouter(&routes, move |call| match call {
         1 => rejection("Maximum context length exceeded.", 400),
         _ => stream("Recovered."),
@@ -962,7 +964,7 @@ fn stream_to_the_end(end: End, during: Option<fn(&Runtime, &Chat)>) {
         Some(_) => "stream-changed".to_owned(),
         None => format!("stream-{end:?}"),
     };
-    let (runtime, routes) = routed(&name);
+    let (runtime, routes) = routed();
     let runtime = Arc::new(runtime);
     let last = match end {
         End::Failure => r#"data: {"error":{"message":"The model fell over."}}"#.to_owned() + "\n\n",
@@ -980,22 +982,24 @@ fn stream_to_the_end(end: End, during: Option<fn(&Runtime, &Chat)>) {
     });
     let id = brief_koboldcpp_chat(&runtime);
     populate(&runtime, &id, populate_standard_transcript);
-    let path = scratch::saved(&runtime, &id);
-    let before = fs::read(&path).unwrap();
+    let chat = scratch::saved(&runtime, &id);
+    let stamp = || scratch::backing().stamp(Name::Chat(&chat));
+    let before = stamp();
     let (events, worker) = spawn_send(&runtime, &id, "Shine on.");
     until_delta(&events);
     if let Some(during) = during {
         during(&runtime, &live_chat(&runtime, &id));
     }
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert!(fs::read(&path).unwrap() == before, "{name}: nothing written mid-stream");
+    assert!(stamp() == before, "{name}: nothing written mid-stream");
     match end {
         End::Stop => runtime.stop_streaming(&id).unwrap(),
         End::Finish | End::Failure => gate.open(),
     }
     worker.join().unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert_eq!(Store::new(&path).open().unwrap(), contents(&live_chat(&runtime, &id)), "{name}: the end as it stands");
+    let ended = scratch::backing().store(&chat).open().unwrap();
+    assert_eq!(ended, contents(&live_chat(&runtime, &id)), "{name}: the end as it stands");
 }
 
 #[test]

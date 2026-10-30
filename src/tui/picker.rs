@@ -330,7 +330,7 @@ impl Picker {
             ("Persona", none(&meta.persona)),
             ("Character", none(&meta.character)),
             ("Turns", meta.turn_count.to_string()),
-            ("Size", format::size(entry.file_size)),
+            ("Size", format::size(entry.stamp.size)),
             ("Path", shown_path(&entry.path)),
             ("Created", format::time(meta.time_created)),
             ("Modified", format::maybe_time(meta.time_modified)),

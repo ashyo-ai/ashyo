@@ -1,14 +1,12 @@
-use std::fs;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Map, Value, json};
 
 use super::{Error, NO_CREDENTIAL, Result, VERSION};
 use crate::chat::collapse_extra_whitespace;
-use crate::files::{create_dir_with_mode, io_error, read_optional, write_atomic_with_mode};
 use crate::provider::ProviderKey;
+use crate::storage::{Name, Storage};
 
 const ACCOUNTS: &str = "accounts";
 
@@ -102,42 +100,26 @@ fn unknown(provider: ProviderKey, account: &str) -> Error {
 }
 
 pub struct Store {
-    path: PathBuf,
+    storage: Arc<dyn Storage>,
     writing: Mutex<()>,
 }
 
 impl Store {
-    pub fn new(path: PathBuf) -> Store {
-        Store { path, writing: Mutex::new(()) }
+    pub fn new(storage: Arc<dyn Storage>) -> Store {
+        Store { storage, writing: Mutex::new(()) }
     }
 
     pub fn load(&self) -> Result<Sidecar> {
-        let path = &self.path;
-        let metadata = match fs::symlink_metadata(path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Sidecar::default());
-            }
-            result => result.map_err(io_error(path))?,
-        };
-        if !metadata.file_type().is_file() {
-            return Err(Error::NotRegular { path: path.to_owned() });
-        }
-        let mode = metadata.mode() & 0o777;
-        if mode & 0o077 != 0 {
-            return Err(Error::Permissions { path: path.to_owned(), mode });
-        }
-        let Some(text) = read_optional(path)? else {
+        let Some(text) = self.storage.read(Name::Credentials)? else {
             return Ok(Sidecar::default());
         };
-        let value = serde_json::from_str(&text).map_err(|error| Error::Parse { path: path.to_owned(), error })?;
-        envelope(value, path)
+        let path = self.storage.place(Name::Credentials);
+        let value = serde_json::from_str(&text).map_err(|error| Error::Parse { path: path.clone(), error })?;
+        envelope(value, &path)
     }
 
     pub fn write(&self, sidecar: &Sidecar) -> Result<()> {
-        if let Some(dir) = self.path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-            create_dir_with_mode(dir, 0o700)?;
-        }
-        Ok(write_atomic_with_mode(&self.path, &sidecar.to_text(), 0o600)?)
+        Ok(self.storage.write(Name::Credentials, &sidecar.to_text())?)
     }
 
     fn lock(&self) -> MutexGuard<'_, ()> {

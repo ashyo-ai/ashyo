@@ -191,7 +191,7 @@ impl Chat {
     }
 
     pub(crate) fn take_commit(&mut self, store: &Store) -> Commit {
-        let whole = !store.path().exists();
+        let whole = !store.stored();
         let meta = self.meta();
         let unsaved = self.unsaved.take();
         let records = (unsaved.records.iter())
@@ -237,7 +237,7 @@ mod tests {
     use crate::support::bundle::contents;
     use crate::support::scratch;
 
-    fn replied(name: &str, prompts: &[&str]) -> (Store, Chat, Uuid) {
+    fn replied(prompts: &[&str]) -> (Store, Chat, Uuid) {
         let mut config = Config::default();
         let mut chat = Chat::new(None);
         let provider = Patch::from(ProviderKey::all().next());
@@ -252,7 +252,7 @@ mod tests {
         let reply = message.id;
         chat.register_turn(Turn::new(message));
         chat.keep_snapshot(reply, prompt);
-        (scratch::store(name), chat, reply)
+        (scratch::store(), chat, reply)
     }
 
     fn moved(chat: &mut Chat, from: usize, to: usize) -> Uuid {
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_reply_moved_while_its_failed_write_was_under_way_keeps_its_record_under_its_copy() {
-        let (store, mut chat, reply) = replied("record-moved-landing", &["Hello there."]);
+        let (store, mut chat, reply) = replied(&["Hello there."]);
         let commit = chat.take_commit(&store);
         let reply_turn = chat.message_turn(reply).unwrap().id;
         chat.move_turns(&[reply_turn], 0).unwrap();
@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn a_copy_of_a_copy_made_while_the_first_copys_write_failed_keeps_the_record() {
-        let (store, mut chat, _) = replied("record-copy-chain", &["Hello there.", "Go on."]);
+        let (store, mut chat, _) = replied(&["Hello there.", "Go on."]);
         committed(&mut chat, &store);
         moved(&mut chat, 2, 1);
         let commit = chat.take_commit(&store);
@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn a_save_takes_only_the_touched_turns_and_leaves_the_chats_turn_list_its_own() {
-        let store = scratch::store("touched");
+        let store = scratch::store();
         let mut chat = Chat::new(None);
         let said = |chat: &mut Chat| {
             chat.register_turn(Turn::new(Message::human(chat, &Config::default(), "Hi.".to_owned())));

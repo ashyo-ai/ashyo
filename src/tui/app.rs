@@ -25,7 +25,7 @@ use super::chat::{Batch, Blocks, Chat, Key, Look, Matches, Stamp};
 use super::completion::Dock;
 use super::composer::Composer;
 use super::field::{Field, Target};
-use super::files::{self, Files, Pick};
+use super::files::{self, DialogState, Files, Pick};
 use super::format;
 use super::inspector::{Inspector, Itemization};
 use super::logs::Logs;
@@ -35,7 +35,7 @@ use super::search::Search;
 use super::session::Session;
 use super::surface::{Answered, Surface};
 use super::tree::Tree;
-use crate::logging::Logging;
+use crate::logging::{LOG_FILE, Logging};
 
 const DRAFT_PAUSE: Duration = Duration::from_secs(1);
 
@@ -287,6 +287,7 @@ pub struct App {
     pub size: (u16, u16),
     pub layout: super::frame::Layout,
     pub logging: Option<Logging>,
+    pub data: PathBuf,
     log_view: Arc<TuiWidgetState>,
 }
 
@@ -351,7 +352,7 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Failure> {
 }
 
 impl App {
-    pub fn new(runtime: Arc<Runtime>, events: Receiver<StreamEvent>) -> App {
+    pub fn new(runtime: Arc<Runtime>, events: Receiver<StreamEvent>, data: PathBuf) -> App {
         let ui = runtime.config().ui;
         let mut app = App {
             runtime,
@@ -402,6 +403,7 @@ impl App {
             size: (80, 24),
             layout: super::frame::Layout::default(),
             logging: None,
+            data,
             log_view: Arc::new(TuiWidgetState::new()),
         };
         app.open_picker();
@@ -936,7 +938,7 @@ impl App {
             }
             Action::ReadLogFile => {
                 if let Some(Surface::Logs(logs)) = self.boxes.last_mut() {
-                    self.pending.insert(logs.read(&runtime), Awaiting::Box);
+                    self.pending.insert(logs.read(&runtime, self.data.join(LOG_FILE)), Awaiting::Box);
                 }
             }
             Action::Find => self.search = self.search_line().map(|_| Search::default()),
@@ -948,7 +950,7 @@ impl App {
                 }
             }
             Action::OpenFiles(pick) => {
-                let state = runtime.file_dialog();
+                let state = DialogState::load(&self.data);
                 let (dir, fallback) = match state.directory.clone() {
                     Some(dir) => (dir, Some(files::home())),
                     None => (files::home(), None),

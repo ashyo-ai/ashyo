@@ -194,10 +194,7 @@ mod tests {
         snapshot
     }
 
-    fn replied(name: &str, prompts: &[&str]) -> (Store, Config, Chat, Uuid) {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp").join(name);
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn replied(prompts: &[&str]) -> (Store, Config, Chat, Uuid) {
         let mut config = Config::default();
         let mut chat = Chat::new(None);
         let provider = Patch::from(ProviderKey::all().next());
@@ -211,7 +208,7 @@ mod tests {
         let reply = message.id;
         chat.register_turn(Turn::new(message));
         chat.keep_snapshot(reply, prompt);
-        (Store::new(dir.join("chat.db")), config, chat, reply)
+        (crate::support::scratch::store(), config, chat, reply)
     }
 
     #[test]
@@ -239,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_reply_shows_its_held_prompt_until_its_record_is_written() {
-        let (store, config, mut chat, id) = replied("record-landing", &["Hello there."]);
+        let (store, config, mut chat, id) = replied(&["Hello there."]);
         committed(&mut chat, &store);
         let swiped = snapshot(&chat, &config, GenerationType::Swipe);
         chat.keep_snapshot(id, swiped);
@@ -259,7 +256,7 @@ mod tests {
 
     #[test]
     fn a_reply_copied_again_while_its_first_copy_s_write_is_under_way_numbers_along_the_path_it_was_made_for() {
-        let (store, _, mut chat, _) = replied("record-copied-twice", &["One.", "Two.", "Three."]);
+        let (store, _, mut chat, _) = replied(&["One.", "Two.", "Three."]);
         moved(&mut chat, 3, 1);
         let commit = chat.take_commit(&store);
         store.commit(&commit).unwrap();

@@ -1,15 +1,14 @@
-use std::fs;
-use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Bundle, Chat, Message, Patch, Role, Spot, Store, Turn};
+use ashyo::chat::{self, Bundle, Chat, Message, Patch, Role, Spot, Turn};
 use ashyo::config::{ColorScheme, Config, GenerationType, Kind};
 use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus};
 use ashyo::prompt::CandidateKind;
 use ashyo::provider::{koboldcpp, openrouter};
-use ashyo::runtime::{Answer, Branching, Direction, Error, Paths, Runtime, StreamEvent};
+use ashyo::runtime::{Answer, Branching, Direction, Error, Runtime, StreamEvent};
 use ashyo::settings_patch;
+use ashyo::storage::{Name, Storage};
 use ashyo::transcript::Format;
 use ashyo::view::GreetingChange;
 use serde_json::{Value, json};
@@ -20,6 +19,7 @@ use crate::estimate;
 use crate::http;
 use crate::json;
 use crate::logs;
+use crate::memory::Memory;
 use crate::scratch;
 use crate::staging;
 
@@ -29,107 +29,84 @@ use http::{Gate, Routes};
 use json::map;
 use staging::{add_model_turn, add_user_turn, scalar, sql, stage_stub_account, turn_view, wait_refreshed};
 
-fn files(paths: &Paths) -> Vec<PathBuf> {
-    fs::read_dir(&paths.chats_dir).unwrap().map(|entry| entry.unwrap().path()).collect()
-}
-
 #[test]
-fn prepare_creates_the_directories_and_loads_defaults() {
-    let (paths, runtime) = scratch::prepared("prepare");
-    assert!(paths.config_file.parent().unwrap().is_dir());
-    assert!(paths.chats_dir.parent().unwrap().is_dir());
-    assert!(paths.chats_dir.is_dir());
-    assert!(!paths.config_file.exists());
+fn prepare_loads_the_defaults_on_a_first_run() {
+    let (memory, runtime) = scratch::prepared();
+    assert!(!memory.exists(Name::Config));
     assert_eq!(runtime.config().to_value(), Config::default().to_value());
     assert!(runtime.list_chats().is_empty());
     assert!(runtime.first_run(), "no config file");
 }
 
 #[test]
-fn a_second_runtime_on_the_same_folders_is_refused_until_the_first_is_dropped() {
-    let (paths, runtime) = scratch::prepared("one-copy");
-    let network = Arc::new(http::Routes::default());
-    let Err(error) = Runtime::prepare(paths.clone(), network) else { panic!("a second runtime shared the folders") };
-    assert!(matches!(error, Error::AlreadyRunning), "{error}");
-    assert_eq!(error.to_string(), "Another copy of Ashyo is already running.");
-    drop(runtime);
-    drop(scratch::prepare(paths.clone()));
-    scratch::prepare(Paths { config_file: paths.data_dir().join("ashyo.json"), ..paths });
-}
-
-#[test]
 fn prepare_fails_on_an_invalid_config() {
-    let paths = scratch::paths("invalid-config");
-    fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-    fs::write(&paths.config_file, "{").unwrap();
-    assert!(Runtime::prepare(paths, Arc::new(http::Routes::default())).is_err());
+    let memory = Memory::default();
+    memory.write(Name::Config, "{").unwrap();
+    assert!(Runtime::prepare(memory.storage(), Arc::new(http::Routes::default())).is_err());
 }
 
 #[test]
 fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
-    let (paths, runtime) = scratch::prepared("catalog");
+    let (memory, runtime) = scratch::prepared();
     let (unnamed, damaged) = (runtime.create_chat(false), runtime.create_chat(false));
     let coffee = runtime.create_chat(false);
     runtime.rename_chat(&coffee, "Coffee").unwrap();
     for id in [&unnamed, &damaged, &coffee] {
         runtime.close_chat(id).unwrap();
     }
-    let path = |id: &str| scratch::saved(&runtime, id);
-    let (unnamed_path, damaged_path, written_coffee) = (path(&unnamed), path(&damaged), path(&coffee));
+    let name = |id: &str| scratch::saved(&runtime, id);
+    let (unnamed_name, damaged_name, written_coffee) = (name(&unnamed), name(&damaged), name(&coffee));
     drop(runtime);
-    let coffee_path = paths.chats_dir.join("coffee.db");
-    fs::rename(written_coffee, &coffee_path).unwrap();
-    let newer = paths.chats_dir.join("newer.db");
-    rusqlite::Connection::open(&newer).unwrap().pragma_update(None, "user_version", 10).unwrap();
-    fs::write(paths.chats_dir.join("broken.db"), "not a database, though long enough to have a header").unwrap();
+    memory.rename(&written_coffee, "coffee.db");
+    let version = |connection: rusqlite::Connection| Ok(connection.pragma_update(None, "user_version", 10)?);
+    memory.publish(Name::Chat("newer.db"), Box::new(version)).unwrap();
+    memory.publish(Name::Chat("broken.db"), Box::new(|_| Ok(()))).unwrap();
+    memory.fail(Name::Chat("broken.db"), Some("file is not a database"));
     let capitals = "UPDATE chat SET state = json_set(state, '$.leaf', ?1)";
     let leaf = uuid("leaf").to_string().to_uppercase();
-    rusqlite::Connection::open(&damaged_path).unwrap().execute(capitals, [leaf]).unwrap();
-    let [unnamed_meta, coffee_meta] = [&unnamed_path, &coffee_path].map(|path| Store::new(path).open().unwrap().meta);
+    memory.connection(&damaged_name).execute(capitals, [leaf]).unwrap();
+    let [unnamed_meta, coffee_meta] =
+        [unnamed_name.as_str(), "coffee.db"].map(|name| memory.store(name).open().unwrap().meta);
 
     let mark = logs::mark();
-    let runtime = scratch::prepare(paths.clone());
-    let skipped =
-        format!("Skipped chat newer.db: chat {} has format version 10, not the 9 this app reads", newer.display());
-    assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
+    let runtime = scratch::prepare(&memory);
+    let skipped = "Skipped chat newer.db: chat newer.db has format version 10, not the 9 this app reads";
+    assert_eq!(logs::reports_since(mark, skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     assert_eq!(logs::reports_since(mark, "Skipped chat broken.db: chat database").len(), 1);
-    let damaged_file = damaged_path.file_name().unwrap().display();
-    let skipped = logs::reports_since(mark, &format!("Skipped chat {damaged_file}: "));
+    let skipped = logs::reports_since(mark, &format!("Skipped chat {damaged_name}: "));
     let named = |report: &String| report.ends_with("invalid value for chat field at state.leaf");
     assert!(matches!(&skipped[..], [report] if named(report)), "a leaf in capitals: {skipped:?}");
     let mut ids: Vec<String> = runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect();
     ids.sort_unstable();
     assert_eq!(ids, sorted(vec![unnamed.clone(), coffee.clone()]));
     let entry = scratch::listed(&runtime, &coffee).unwrap();
-    assert_eq!((entry.display_name.as_str(), &entry.path), ("Coffee", &coffee_path));
-    assert_eq!((entry.meta, entry.file_size), (coffee_meta, fs::metadata(&coffee_path).unwrap().len()));
+    assert_eq!((entry.display_name.as_str(), entry.name.as_str()), ("Coffee", "coffee.db"));
+    assert_eq!((entry.meta, entry.stamp), (coffee_meta, memory.stamp(Name::Chat("coffee.db"))));
     let entry = scratch::listed(&runtime, &unnamed).unwrap();
     assert_eq!(entry.meta, unnamed_meta);
-    let stem = unnamed_path.file_stem().unwrap().to_str().unwrap().to_owned();
+    let stem = unnamed_name.trim_end_matches(".db").to_owned();
     assert_eq!((entry.meta.name, entry.display_name), (None, stem), "unnamed, its file name without .db, never saved");
 }
 
 #[test]
 fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_and_a_rename() {
-    let (paths, runtime) = scratch::prepared("other-version");
+    let (memory, runtime) = scratch::prepared();
     let id = runtime.create_chat(false);
     runtime.close_chat(&id).unwrap();
-    let path = scratch::saved(&runtime, &id);
-    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 8).unwrap();
-    let refused = format!("chat {} has format version 8, not the 9 this app reads", path.display());
+    let name = scratch::saved(&runtime, &id);
+    memory.connection(&name).pragma_update(None, "user_version", 8).unwrap();
+    let refused = format!("chat {name} has format version 8, not the 9 this app reads");
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     assert!(matches!(&opened, Err(error) if error.to_string() == refused), "{opened:?}");
-    let export = paths.data_dir().join("Tea.md");
-    let exported = runtime.export_transcript(&id, "Tea", Format::Markdown, &export);
+    let exported = runtime.export_transcript(&id, "Tea", Format::Markdown);
     assert!(matches!(&exported, Err(error) if error.to_string() == refused), "{exported:?}");
-    assert!(!export.exists());
     let renamed = runtime.rename_chat(&id, "Coffee");
     assert!(matches!(&renamed, Err(error) if error.to_string() == refused), "{renamed:?}");
 }
 
 #[test]
 fn the_writer_saves_only_changed_chats() {
-    let (paths, runtime) = scratch::prepared("snapshot");
+    let (memory, runtime) = scratch::prepared();
     let (modified_id, unmodified_id) = (runtime.create_chat(false), runtime.create_chat(false));
     for id in [&modified_id, &unmodified_id] {
         runtime.close_chat(id).unwrap();
@@ -137,12 +114,12 @@ fn the_writer_saves_only_changed_chats() {
     assert_eq!(runtime.flush(), Vec::<String>::new());
     drop(runtime);
 
-    let runtime = scratch::prepare(paths.clone());
+    let runtime = scratch::prepare(&memory);
     runtime.open_chat(&modified_id).unwrap();
     runtime.open_chat(&unmodified_id).unwrap();
     runtime.with_chat(&modified_id, Chat::mark_modified).unwrap();
     let before = scratch::listed(&runtime, &unmodified_id).unwrap();
-    let unmodified_bytes = fs::read(&before.path).unwrap();
+    let unmodified = memory.stamp(Name::Chat(&before.name));
     let never_saved = runtime.create_chat(false);
     runtime.with_chat(&never_saved, Chat::mark_modified).unwrap();
     let untouched = runtime.create_chat(false);
@@ -150,27 +127,27 @@ fn the_writer_saves_only_changed_chats() {
 
     for id in [modified_id.as_str(), never_saved.as_str()] {
         let chat = runtime.open_chat(id).unwrap();
-        let saved = Store::new(scratch::listed(&runtime, id).unwrap().path).open().unwrap();
+        let saved = memory.store(&scratch::listed(&runtime, id).unwrap().name).open().unwrap();
         assert!(!chat.unsaved());
         assert_eq!(scratch::listed(&runtime, id).unwrap().meta, saved.meta);
         assert_eq!(saved, contents(&chat));
     }
-    assert_eq!(fs::read(&before.path).unwrap(), unmodified_bytes);
+    assert_eq!(memory.stamp(Name::Chat(&before.name)), unmodified);
     assert_eq!(scratch::listed(&runtime, &unmodified_id).unwrap(), before);
     assert!(scratch::listed(&runtime, &untouched).is_none());
 }
 
 fn saved(runtime: &Runtime, id: &str) -> Bundle {
-    Store::new(scratch::saved(runtime, id)).open().unwrap()
+    scratch::backing().store(&scratch::saved(runtime, id)).open().unwrap()
 }
 
 #[test]
 fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
-    let (paths, runtime) = scratch::prepared("lifecycle");
+    let (memory, runtime) = scratch::prepared();
     runtime.close_chat("nothing").unwrap();
     let id = runtime.create_chat(false);
     let created = runtime.open_chat(&id).unwrap();
-    assert!(files(&paths).is_empty());
+    assert!(memory.names().is_empty());
     assert!(runtime.list_chats().is_empty());
     assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatNotFound)), "unsaved, there is nothing to delete");
     assert!(runtime.open_chat(&id).is_ok());
@@ -189,7 +166,7 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     let bundle = saved(&runtime, &id);
     let name = format!("{}_{}.db", created.time_created.jiff().strftime("%Y-%m-%d_%H-%M-%SZ"), &id[..8]);
-    assert_eq!(files(&paths), [paths.chats_dir.join(name)], "named for its creation in UTC and its id");
+    assert_eq!(memory.names(), [name], "named for its creation in UTC and its id");
     assert_eq!(bundle.meta.turn_count, 1);
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta, bundle.meta);
 
@@ -197,7 +174,7 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
     assert_eq!(contents(&runtime.open_chat(&id).unwrap()), bundle, "and again while it is open");
 
     runtime.delete_chat(&id).unwrap();
-    assert!(files(&paths).is_empty());
+    assert!(memory.names().is_empty());
     assert!(runtime.list_chats().is_empty());
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     for error in [runtime.delete_chat(&id).unwrap_err(), runtime.open_chat(&id).unwrap_err()] {
@@ -208,7 +185,7 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
 
 #[test]
 fn opening_normalizes_the_chat_and_writes_its_state_unless_temporary() {
-    let (paths, runtime) = scratch::prepared("open-normalizes");
+    let (memory, runtime) = scratch::prepared();
     let a = runtime.create_chat(false);
     runtime
         .with_chat(&a, |chat| {
@@ -252,12 +229,12 @@ fn opening_normalizes_the_chat_and_writes_its_state_unless_temporary() {
     assert_eq!(chat.state.selection(Kind::Persona), Some("User"));
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert!(scratch::listed(&runtime, &id).is_none(), "temporary, normalized in memory only");
-    assert_eq!(files(&paths).len(), 2);
+    assert_eq!(memory.names().len(), 2);
 }
 
 #[test]
 fn operations_that_save_write_the_chat() {
-    let runtime = scratch::runtime("saving-operations");
+    let runtime = scratch::runtime();
     let id = chat_of_three(&runtime);
     let [a, b, c] = ["a", "b", "c"].map(uuid);
 
@@ -306,7 +283,7 @@ fn chat_of_three(runtime: &Runtime) -> String {
 
 #[test]
 fn switching_to_an_unknown_turn_or_in_an_unloaded_chat_is_refused() {
-    let runtime = scratch::runtime("switch-leaf");
+    let runtime = scratch::runtime();
     let id = chat_of_three(&runtime);
     let error = runtime.switch_leaf(&id, Some(&Spot::owned(Uuid::nil()))).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
@@ -315,7 +292,7 @@ fn switching_to_an_unknown_turn_or_in_an_unloaded_chat_is_refused() {
 
 #[test]
 fn a_turn_a_copy_replaced_is_hidden_and_unhidden_through_its_copy() {
-    let runtime = scratch::runtime("hide-replaced");
+    let runtime = scratch::runtime();
     let id = chat_of_three(&runtime);
     let (a, c) = (uuid("a"), uuid("c"));
     runtime.branch(&id, &Branching::Delete(vec![a])).unwrap();
@@ -329,7 +306,7 @@ fn a_turn_a_copy_replaced_is_hidden_and_unhidden_through_its_copy() {
 
 #[test]
 fn labeling_a_turn_answers_with_its_spot_and_refuses_a_blank_label() {
-    let runtime = scratch::runtime("label-turn");
+    let runtime = scratch::runtime();
     let id = chat_of_three(&runtime);
     let b = uuid("b");
     assert_eq!(runtime.label_turn(&id, &Spot::owned(b), "  start ").unwrap().spot, Spot::owned(b));
@@ -339,7 +316,7 @@ fn labeling_a_turn_answers_with_its_spot_and_refuses_a_blank_label() {
 
 #[test]
 fn forking_saves_the_turns_path_as_a_new_chat() {
-    let runtime = scratch::runtime("fork");
+    let runtime = scratch::runtime();
     let id = chat_of_three(&runtime);
     let b = uuid("b");
     let before = saved(&runtime, &id);
@@ -357,7 +334,7 @@ fn forking_saves_the_turns_path_as_a_new_chat() {
 
 #[test]
 fn editing_a_message_formats_it() {
-    let runtime = scratch::runtime("edit-message");
+    let runtime = scratch::runtime();
     let id = runtime.create_chat(false);
     let [a, a1] = ["a", "a1"].map(uuid);
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("a", &["a1"]))).unwrap();
@@ -372,7 +349,7 @@ fn editing_a_message_formats_it() {
 
 #[test]
 fn an_added_message_takes_its_role_and_the_formatting() {
-    let runtime = scratch::runtime("add-message");
+    let runtime = scratch::runtime();
     let id = runtime.create_chat(false);
     let (config, state) = (runtime.config(), runtime.open_chat(&id).unwrap().state);
     let persona = state.speaker(&config, Kind::Persona);
@@ -401,7 +378,7 @@ fn an_added_message_takes_its_role_and_the_formatting() {
 
 #[test]
 fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
-    let runtime = scratch::runtime("turn-operations");
+    let runtime = scratch::runtime();
     let [a, a1] = ["a", "a1"].map(uuid);
     let id = runtime.create_chat(false);
     runtime
@@ -412,7 +389,7 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
         .unwrap();
     runtime.rename_chat(&id, "Tea").unwrap();
     let saved_before = saved(&runtime, &id);
-    let path = scratch::listed(&runtime, &id).unwrap().path;
+    let store = scratch::backing().store(&scratch::listed(&runtime, &id).unwrap().name);
     let active = |runtime: &Runtime| runtime.open_chat(&id).unwrap().turns[0].active_message;
 
     let left = runtime.swipe_turn(&id, a, Direction::Left).unwrap();
@@ -436,7 +413,7 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     assert!(twice.len() == 1 && turn_view(&runtime, &id, a).hidden, "a turn listed twice set once");
     runtime.set_turns_hidden(&id, std::slice::from_ref(&a), false).unwrap();
 
-    assert_eq!(Store::new(&path).open().unwrap(), saved_before);
+    assert_eq!(store.open().unwrap(), saved_before);
     let chat = runtime.open_chat(&id).unwrap();
     assert!(chat.unsaved(), "left for the writer");
 
@@ -453,7 +430,7 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
 
 #[test]
 fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
-    let runtime = scratch::runtime("settings-seeding");
+    let runtime = scratch::runtime();
     let values = serde_json::json!({"description": "Cat.", "greetings": ["Hi.", "Back?"]});
     let values = values.as_object().unwrap();
     runtime.save_library_object(ashyo::config::Kind::Character, None, "Nyx", values).unwrap();
@@ -531,7 +508,7 @@ fn said_turns(runtime: &Runtime, id: &str, count: usize) -> Vec<Uuid> {
 
 #[test]
 fn the_context_marker_names_the_oldest_message_the_latest_reply_s_prompt_kept() {
-    let runtime = scratch::runtime("context-marker");
+    let runtime = scratch::runtime();
     let id = runtime.create_chat(false);
     let turns = said_turns(&runtime, &id, 4);
     assert_eq!(runtime.context_marker(&id), None, "no reply yet");
@@ -557,7 +534,7 @@ fn the_context_marker_names_the_oldest_message_the_latest_reply_s_prompt_kept() 
 
 #[test]
 fn the_context_marker_keeps_to_its_message_through_an_edit_and_a_move_hides_it() {
-    let runtime = scratch::runtime("context-marker-copies");
+    let runtime = scratch::runtime();
     let id = runtime.create_chat(false);
     let turns = said_turns(&runtime, &id, 4);
     record_evicting_reply(&runtime, &id, 2, EvictionStrategy::OldestFirst);
@@ -576,25 +553,26 @@ fn the_context_marker_keeps_to_its_message_through_an_edit_and_a_move_hides_it()
 
 #[test]
 fn closing_a_chat_sweeps_its_context_records() {
-    let runtime = scratch::runtime("context-lifecycle");
+    let runtime = scratch::runtime();
     let id = runtime.create_chat(false);
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Begin.");
     record_reply(&runtime, &id, "Very well.");
     add_user_turn(&runtime, &id, "Continue.");
     let second = record_reply(&runtime, &id, "As you wish.");
-    let path = scratch::saved(&runtime, &id);
+    let name = scratch::saved(&runtime, &id);
+    let records = || scalar(&scratch::backing(), &name, "SELECT count(*) FROM record");
     assert!(!runtime.close_chat(&id).unwrap(), "written already, it closes at once");
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    sql(&path, "INSERT INTO record (data) VALUES (?1)", [r#"{"version":0,"items":[]}"#]);
-    assert_eq!(scalar(&path, "SELECT count(*) FROM record"), 3);
+    sql(&scratch::backing(), &name, "INSERT INTO record (data) VALUES (?1)", [r#"{"version":0,"items":[]}"#]);
+    assert_eq!(records(), 3);
 
     runtime.open_chat(&id).unwrap();
     add_user_turn(&runtime, &id, "Onward.");
     assert!(runtime.close_chat(&id).unwrap(), "the new turn is left to the writer");
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert_eq!(scalar(&path, "SELECT count(*) FROM record"), 2, "a record left from before the chat was opened");
+    assert_eq!(records(), 2, "a record left from before the chat was opened");
 
     runtime.open_chat(&id).unwrap();
     let itemization = runtime.read_message_itemization(&id, second).unwrap();
@@ -606,7 +584,7 @@ fn closing_a_chat_sweeps_its_context_records() {
 
 #[test]
 fn the_context_gc_task_sweeps_the_records_of_open_chats() {
-    let runtime = scratch::runtime("context-gc");
+    let runtime = scratch::runtime();
     let id = runtime.create_chat(false);
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Begin.");
@@ -615,19 +593,20 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let chat = runtime.open_chat(&id).unwrap();
     let again = full_snapshot(&chat, &runtime.config(), GenerationType::Swipe, None);
     runtime.with_chat(&id, |chat| chat.keep_snapshot(reply, again)).unwrap();
-    let path = scratch::saved(&runtime, &id);
-    assert_eq!(scalar(&path, "SELECT count(*) FROM record"), 2, "a reply recorded again leaves its old record");
+    let name = scratch::saved(&runtime, &id);
+    let records = || scalar(&scratch::backing(), &name, "SELECT count(*) FROM record");
+    assert_eq!(records(), 2, "a reply recorded again leaves its old record");
     runtime.run_tasks(Instant::now());
-    assert_eq!(scalar(&path, "SELECT count(*) FROM record"), 1, "one pass sweeps the old record");
+    assert_eq!(records(), 1, "one pass sweeps the old record");
 }
 
 #[test]
 fn a_failed_sweep_is_logged_once() {
-    let runtime = scratch::runtime("task-failure");
+    let runtime = scratch::runtime();
     let id = runtime.create_chat(false);
     runtime.with_chat(&id, Chat::mark_modified).unwrap();
-    let path = scratch::saved(&runtime, &id);
-    fs::write(&path, "not a database, though long enough to have a header").unwrap();
+    let name = scratch::saved(&runtime, &id);
+    scratch::backing().fail(Name::Chat(&name), Some("file is not a database"));
     let mark = logs::mark();
     let now = Instant::now();
     runtime.run_tasks(now);
@@ -640,7 +619,7 @@ fn a_failed_sweep_is_logged_once() {
 
 #[test]
 fn a_temporary_chat_is_never_saved_and_records_nothing() {
-    let (paths, runtime) = scratch::prepared("temporary");
+    let (memory, runtime) = scratch::prepared();
     let id = runtime.create_chat(true);
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Hello.");
@@ -656,17 +635,17 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
     let saved = runtime.create_chat(false);
     runtime.with_chat(&saved, Chat::mark_modified).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert_eq!(files(&paths).len(), 1, "open");
+    assert_eq!(memory.names().len(), 1, "open");
     assert!(!runtime.close_chat(&id).unwrap());
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert_eq!(files(&paths).len(), 1, "closed");
+    assert_eq!(memory.names().len(), 1, "closed");
     assert!(scratch::listed(&runtime, &id).is_none());
 }
 
 #[test]
 fn a_ui_update_is_kept_only_once_saved() {
-    let (paths, runtime) = scratch::prepared("ui-update");
+    let (memory, runtime) = scratch::prepared();
     let cases = [
         (json!({"render_markdown": false, "color_scheme": "red"}), "config.ui.color_scheme"),
         (json!({"render_markdown": false, "message_font_size": "large"}), "config.ui.message_font_size"),
@@ -679,21 +658,20 @@ fn a_ui_update_is_kept_only_once_saved() {
         };
         assert_eq!(error.path(), Some(path));
         assert_eq!(runtime.config().to_value(), Config::default().to_value());
-        assert!(!paths.config_file.exists());
+        assert!(!memory.exists(Name::Config));
     }
-    let blocking = paths.config_file.with_extension("tmp");
-    fs::create_dir_all(&blocking).unwrap();
+    memory.fail(Name::Config, Some("blocked"));
     let error = runtime.update_ui(&map(json!({"render_markdown": false}))).unwrap_err();
     assert!(matches!(error, Error::Config(_)), "{error}");
     assert_eq!(runtime.config().to_value(), Config::default().to_value(), "unsaved, unkept");
-    assert!(!paths.config_file.exists());
-    fs::remove_dir(blocking).unwrap();
+    assert!(!memory.exists(Name::Config));
+    memory.fail(Name::Config, None);
     runtime.update_ui(&map(json!({"color_scheme": "rose_mist", "show_message_indices": false}))).unwrap();
     let mut expected = Config::default();
     expected.ui.color_scheme = ColorScheme::RoseMist;
     expected.ui.show_message_indices = false;
     assert_eq!(runtime.config().to_value(), expected.to_value());
-    assert_eq!(Config::load(&paths.config_file).unwrap(), expected);
+    assert_eq!(Config::load(&memory).unwrap(), expected);
 }
 
 fn next_event(events: &mpsc::Receiver<StreamEvent>) -> StreamEvent {
@@ -703,7 +681,7 @@ fn next_event(events: &mpsc::Receiver<StreamEvent>) -> StreamEvent {
 #[test]
 fn opening_a_chat_returns_before_its_connection_answers() {
     let routes = Routes::default();
-    let runtime = scratch::prepare_on(scratch::paths("open-unanswered"), &routes);
+    let runtime = scratch::prepare_on(&Memory::default(), &routes);
     let (gate, (arrive, arrivals)) = (Gate::default(), mpsc::channel());
     let held = gate.clone();
     routes.route("127.0.0.1:5001", move |_, _| {
@@ -736,7 +714,7 @@ fn opening_a_chat_returns_before_its_connection_answers() {
 
 #[test]
 fn a_panicking_worker_is_logged_and_the_runtime_goes_on() {
-    let runtime = scratch::runtime("worker-panic");
+    let runtime = scratch::runtime();
     let events = runtime.stream_events();
     let mark = logs::mark();
     let panicked = runtime.start_request("listing", |_| panic!("a worker panicked on purpose"));
@@ -761,30 +739,25 @@ fn a_panicking_worker_is_logged_and_the_runtime_goes_on() {
 }
 
 #[test]
-fn a_chat_s_status_reuses_a_passed_settings_check_until_they_or_the_auth_file_s_stat_change() {
-    let paths = scratch::paths("chat-status");
-    let runtime = scratch::prepare(paths.clone());
+fn a_chat_s_status_reuses_a_passed_settings_check_until_they_or_the_auth_file_s_stamp_change() {
+    let (memory, runtime) = scratch::prepared();
     let id = runtime.create_chat(false);
     stage_stub_account(&runtime);
     let connection = map(json!({"model": "m", "account": "Stub"}));
     let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: connection);
     runtime.update_chat_settings(&id, &patch).unwrap();
     let status = runtime.chat_status(&id).unwrap();
-    let named = (status.character.as_str(), status.model.as_deref());
-    assert_eq!(named, ("Assistant", Some("m")));
-    let file = &paths.credentials_file;
-    let (text, modified) = (fs::read_to_string(file).unwrap(), fs::metadata(file).unwrap().modified().unwrap());
-    let rewrite = |contents: &str, at: std::time::SystemTime| {
-        fs::write(file, contents).unwrap();
-        fs::File::options().write(true).open(file).unwrap().set_modified(at).unwrap();
-    };
-    rewrite(&"x".repeat(text.len()), modified);
-    assert_eq!(runtime.chat_status(&id).unwrap(), status, "the auth file unread while its stat stands");
+    let reads = || memory.reads(Name::Credentials);
+    let read = reads();
+    assert_eq!((runtime.chat_status(&id).unwrap(), reads()), (status, read), "unread while its stamp stands");
     runtime.update_chat_settings(&id, &chat::SettingsPatch::default()).unwrap();
+    let read = reads();
+    runtime.chat_status(&id).unwrap();
+    assert!(reads() > read, "read again once the settings change");
+    memory.write(Name::Credentials, "x").unwrap();
     let (built, error) = (runtime.chat_settings(&id).unwrap_err(), runtime.chat_status(&id).unwrap_err());
     assert_eq!((error.to_string(), error.is_refusal()), (built.to_string(), built.is_refusal()), "as the build");
-    rewrite(&text, modified);
-    assert_eq!(runtime.chat_status(&id).unwrap(), status, "a failure checked again whatever the stat");
-    rewrite(&"x".repeat(text.len()), modified + Duration::from_secs(1));
-    assert!(runtime.chat_status(&id).is_err(), "rechecked once the auth file changed");
+    let read = reads();
+    runtime.chat_status(&id).unwrap_err();
+    assert!(reads() > read, "a failure checked again whatever the stamp");
 }

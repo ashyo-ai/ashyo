@@ -1,3 +1,4 @@
+mod disk;
 mod logging;
 mod network;
 mod tui;
@@ -13,7 +14,7 @@ use std::thread;
 
 use ashyo::config::LogLevel;
 use ashyo::report::Chain;
-use ashyo::runtime::{Paths, Runtime};
+use ashyo::runtime::Runtime;
 
 #[cfg(test)]
 static PANIC_HOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -36,15 +37,16 @@ fn main() -> ExitCode {
         let _ = writeln!(io::stdout(), "{}", env!("ASHYO_VERSION"));
         return ExitCode::SUCCESS;
     }
-    let paths = match Paths::from_env() {
-        Ok(paths) => paths,
+    let disk = match disk::Disk::from_env() {
+        Ok(disk) => disk,
         Err(error) => {
             let _ = writeln!(io::stderr(), "ashyo: {error}");
             return ExitCode::FAILURE;
         }
     };
-    let logging = logging::Logging::install(paths.data_dir());
-    let runtime = match Runtime::prepare(paths, Arc::new(network::Sockets::new())) {
+    let data = disk.data().to_owned();
+    let logging = logging::Logging::install(&data);
+    let runtime = match Runtime::prepare(Arc::new(disk), Arc::new(network::Sockets::new())) {
         Ok(runtime) => Arc::new(runtime),
         Err(error) => {
             fail(&error, Chain(&error));
@@ -76,7 +78,7 @@ fn main() -> ExitCode {
     logging::install_panic_hook();
     let termination = tui::terminal::catch_termination();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        let mut app = tui::App::new(Arc::clone(&runtime), events);
+        let mut app = tui::App::new(Arc::clone(&runtime), events, data);
         app.logging = Some(logging);
         let result = tui::run(&mut screen, &mut app, &termination, enhanced);
         (result, app.shutdown())
@@ -109,6 +111,7 @@ mod support {
     pub(crate) mod json;
     #[path = "log.rs"]
     pub(crate) mod logs;
+    pub(crate) mod memory;
     pub(crate) mod scratch;
     pub(crate) mod staging;
     pub(crate) mod transcript;

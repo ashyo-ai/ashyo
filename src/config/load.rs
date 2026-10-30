@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use serde_json::{Map, Value};
 
 use super::ProviderKey;
@@ -10,7 +8,7 @@ use super::refusal::Refusal;
 use super::schema::{Backend, ConnectionPreset, LoreBook, Provider, SamplerGlobals, SamplerPresets, Ui};
 use super::{Config, Error, Result, VERSION, builtin, defaults};
 use crate::chat::State;
-use crate::files::read_optional;
+use crate::storage::{Name, Storage};
 
 const TOP_LEVEL_KEYS: &[&str] = &[
     "version",
@@ -109,8 +107,8 @@ fn sampler_presets(root: &Map<String, Value>) -> Result<SamplerPresets> {
 }
 
 impl Config {
-    pub fn load(path: &Path) -> Result<Config> {
-        match read_optional(path)? {
+    pub fn load(storage: &dyn Storage) -> Result<Config> {
+        match storage.read(Name::Config)? {
             Some(text) => Config::from_value(&serde_json::from_str(&text).map_err(Error::Parse)?),
             None => Ok(Config::default()),
         }

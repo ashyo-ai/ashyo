@@ -45,7 +45,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::chat::{Bundle, Chat, Store, TreeViewKind, Turn};
+    use crate::chat::{Bundle, Chat, TreeViewKind, Turn};
     use crate::config::Kind;
     use crate::runtime::writer::WRITE_INTERVAL;
     use crate::runtime::{Direction, StreamEvent};
@@ -67,7 +67,7 @@ mod tests {
     #[test]
     fn a_panicking_task_is_logged_and_the_next_still_runs() {
         let mark = logs::mark();
-        let runtime = runtime("panicking-task");
+        let runtime = runtime();
         run_task(&runtime, &("panic-holding-lock", panic_holding_lock), Instant::now());
         run_task(&runtime, &("panic-with-string", panic_with_string), Instant::now());
         run_task(&runtime, &("context-gc", context_gc), Instant::now());
@@ -92,12 +92,12 @@ mod tests {
     }
 
     fn saved(runtime: &Runtime, chat_id: &str) -> Bundle {
-        Store::new(runtime.catalog_entry(chat_id).unwrap().path).open().unwrap()
+        runtime.store(&runtime.catalog_entry(chat_id).unwrap().name).open().unwrap()
     }
 
     #[test]
     fn every_saved_change_reloads_as_the_chat_stands() {
-        let runtime = runtime("writes");
+        let runtime = runtime();
         let greetings = json!({"description": "Cat.", "greetings": ["Hi.", "Back?"]});
         runtime.save_library_object(Kind::Character, None, "Nyx", greetings.as_object().unwrap()).unwrap();
         let chat_id = runtime.create_chat(false);
@@ -112,9 +112,14 @@ mod tests {
         check("a new turn");
         add_turn(&runtime, &chat_id, "b", &["b1"], None);
         check("a new reply");
-        let path = runtime.catalog_entry(&chat_id).unwrap().path;
+        let name = runtime.catalog_entry(&chat_id).unwrap().name;
         let label = |label: Option<&str>| {
-            sql(&path, "UPDATE turn SET label = ?1 WHERE id = ?2", params![label, &uuid("b").as_bytes()[..]]);
+            sql(
+                &*runtime.storage,
+                &name,
+                "UPDATE turn SET label = ?1 WHERE id = ?2",
+                params![label, &uuid("b").as_bytes()[..]],
+            );
         };
         label(Some("untouched"));
         runtime.set_turns_hidden(&chat_id, &[uuid("a")], true).unwrap();
@@ -169,7 +174,7 @@ mod tests {
 
     #[test]
     fn the_writer_commits_on_a_fixed_clock() {
-        let runtime = runtime("writer-clock");
+        let runtime = runtime();
         let chat_id = runtime.create_chat(false);
         let tick = runtime.lock().next_write;
         runtime.rename_chat(&chat_id, "Tea").unwrap();
@@ -183,7 +188,7 @@ mod tests {
 
     #[test]
     fn an_open_waits_for_the_closed_chats_pending_write() {
-        let runtime = runtime("pending-open");
+        let runtime = runtime();
         let events = runtime.stream_events();
         let chat_id = runtime.create_chat(false);
         add_turn(&runtime, &chat_id, "a", &["a1"], None);

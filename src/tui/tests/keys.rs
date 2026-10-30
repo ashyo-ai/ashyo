@@ -602,9 +602,7 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let named = format!("Could not save {}: ", shown_chat(&app).name);
-    let chats = paths().chats_dir;
-    fs::remove_dir_all(&chats).unwrap();
-    fs::write(&chats, "").unwrap();
+    memory().fail_chats(Some("the chats folder is gone"));
     let message = app.shutdown().unwrap_err();
     assert!(message.starts_with(&named) && app.chat().is_none(), "{message}");
     assert!(app.runtime.saving().contains(&id), "still unwritten");
@@ -630,9 +628,7 @@ fn the_exit_message_names_a_failed_close_before_the_failed_saves() {
     assert!(app.quit, "no closed chat waits to be saved");
     app.runtime.with_chat(&streaming, |chat| chat.streaming = false).unwrap();
     add_user_turn(&app, &streaming, "Hello.");
-    let chats = paths().chats_dir;
-    fs::remove_dir_all(&chats).unwrap();
-    fs::write(&chats, "").unwrap();
+    memory().fail_chats(Some("the chats folder is gone"));
     let message = app.shutdown().unwrap_err();
     assert!(message.starts_with(&named), "{message}");
 }
@@ -766,7 +762,7 @@ fn each_chat_keeps_its_own_draft_handed_over_on_a_switch_a_pause_a_send_and_a_qu
     type_text(&mut app, "Later.");
     app.terminate();
     wait_until(&mut app, |app| app.quit);
-    let saved = Store::new(app.runtime.catalog_entry(&first).unwrap().path).open().unwrap();
+    let saved = memory().store(&app.runtime.catalog_entry(&first).unwrap().name).open().unwrap();
     assert_eq!(saved.draft, "Later.", "a quit saves it");
 }
 
@@ -812,7 +808,7 @@ fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
     let (mut app, _events) = start();
     let shown = new_chat(&mut app);
     on_openrouter_defaults(&app);
-    chmod_auth(0o644);
+    auth_at_mode(0o644);
     for text in ["/new", "/temp"] {
         command(&mut app, text);
         assert_eq!(app.chat().map(|chat| &chat.id), Some(&shown), "{text} leaves the shown chat");

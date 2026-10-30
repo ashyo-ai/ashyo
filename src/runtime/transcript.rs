@@ -1,9 +1,6 @@
-use std::path::Path;
-
 use log::info;
 
-use crate::chat::{self, Chat, Store, collapse_extra_whitespace};
-use crate::files::write_atomic_unique;
+use crate::chat::{self, Chat, collapse_extra_whitespace};
 use crate::transcript::{self, Format};
 
 use super::{Error, Result, Runtime, catalog};
@@ -15,11 +12,8 @@ pub struct Imported {
 }
 
 impl Runtime {
-    pub fn export_transcript(&self, id: &str, title: &str, format: Format, path: &Path) -> Result<()> {
-        let chat = self.chat_to_export(id)?;
-        write_atomic_unique(path, &transcript::export(&chat, title, format))?;
-        info!("Exported chat {id} as {} to {}", format.label(), path.display());
-        Ok(())
+    pub fn export_transcript(&self, id: &str, title: &str, format: Format) -> Result<String> {
+        Ok(transcript::export(&self.chat_to_export(id)?, title, format))
     }
 
     fn chat_to_export(&self, id: &str) -> Result<Chat> {
@@ -31,7 +25,7 @@ impl Runtime {
             };
         }
         drop(self.state.wait_while(|shared| shared.busy(id)));
-        match Store::new(self.listed_path(id)?).open() {
+        match self.listed_store(id)?.open() {
             Err(chat::Error::NotAChat { .. }) => Err(Error::ChatNotFound),
             bundle => Ok(Chat::from_bundle(bundle?)),
         }
@@ -50,7 +44,7 @@ impl Runtime {
             let chat = transcript::chat(conversation, &config, named, self.source.clone())?;
             let id = chat.id.clone();
             let mut shared = self.lock();
-            let entry = catalog::entry(chat.meta(), self.chat_path(&shared, &chat), None);
+            let entry = catalog::entry(&*self.storage, chat.meta(), &Runtime::chat_name(&shared, &chat), None);
             shared.catalog.insert(id.clone(), entry);
             shared.closed.insert(id.clone(), chat);
             drop(shared);

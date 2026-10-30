@@ -1,13 +1,10 @@
-use std::fs;
-use std::path::Path;
-
 use log::info;
 use serde_json::{Map, Value};
 
 use super::node::{DISPLAY_NAME, Item, Shipped, allow_all, save_node};
 use super::schema::ConnectionPreset;
 use super::{Config, Result, VERSION, builtin, defaults};
-use crate::files::{io_error, write_atomic};
+use crate::storage::{Name, Storage};
 
 fn items<T: Item>(items: &[T], builtins: &[T]) -> Vec<Value> {
     items
@@ -71,12 +68,10 @@ impl Config {
         Value::Object(out)
     }
 
-    pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-            fs::create_dir_all(dir).map_err(io_error(path))?;
-        }
-        write_atomic(path, &serde_json::to_string_pretty(&self.to_value()).expect("a JSON value serializes"))?;
-        info!("Saved the config to {}", path.display());
+    pub fn save(&self, storage: &dyn Storage) -> Result<()> {
+        storage
+            .write(Name::Config, &serde_json::to_string_pretty(&self.to_value()).expect("a JSON value serializes"))?;
+        info!("Saved the config to {}", storage.place(Name::Config).display());
         Ok(())
     }
 }

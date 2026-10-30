@@ -91,7 +91,7 @@ fn fields_item(runtime: &Runtime, kind: Kind, name: Option<&str>) -> Vec<Library
 
 #[test]
 fn a_chat_without_a_connection_has_no_fields() {
-    let (_, runtime) = seeded("no-provider", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let id = runtime.create_chat(false);
     let settings = runtime.chat_settings(&id).unwrap();
     assert!(settings.connection.is_empty() && settings.samplers.is_empty() && settings.sampler_presets.is_empty());
@@ -99,7 +99,7 @@ fn a_chat_without_a_connection_has_no_fields() {
 
 #[test]
 fn chat_completions_sampler_fields_are_grouped_and_bounded() {
-    let (_, runtime) = seeded("chat-completions-samplers", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let fields = samplers_item(&runtime, Kind::ChatCompletions);
     let titles: Vec<&str> = fields.iter().map(|group| group.title).collect();
     assert_eq!(titles, ["Output", "Sampling", "Penalties", "Model behavior", "Misc."]);
@@ -160,7 +160,7 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
             locked,
             actions: actions.to_vec(),
         };
-    let (_, runtime) = seeded("checkbox-lists", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let item = fields_item(&runtime, Kind::ContextTemplate, Some("Story"));
     let rows = find(&item, "rows");
     assert_eq!((rows.control, rows.value.display.as_str()), (Control::CheckboxList, "1 of 1 enabled"));
@@ -227,7 +227,7 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
 #[test]
 fn a_lore_book_lists_its_entries_and_an_entry_hides_secondary_logic_and_shows_its_default_depth_and_triggers() {
     use EntryAction::{CopyToBook, Delete, Duplicate, Edit, MoveDown, MoveToBook, MoveUp};
-    let (_, runtime) = seeded("lore-book", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let entries = json!([{"comment": "The mill", "keys": ["mill"]}, {"keys": ["road", "ford"], "enabled": false}]);
     runtime.save_library_object(Kind::LoreBook, None, "Mill", &map(json!({"entries": entries}))).unwrap();
     let book = fields_item(&runtime, Kind::LoreBook, Some("Mill"));
@@ -260,7 +260,7 @@ fn a_lore_book_lists_its_entries_and_an_entry_hides_secondary_logic_and_shows_it
 #[test]
 fn a_lore_book_s_entries_follow_the_chosen_sort_ties_keeping_book_order() {
     use EntryAction::{CopyToBook, Delete, Duplicate, Edit, MoveToBook};
-    let (_, runtime) = seeded("lore-sort", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let entries = json!([
         {"comment": "beta", "insertion_order": 5},
         {"keys": ["Alpha"], "insertion_order": 1},
@@ -364,14 +364,14 @@ fn every_ui_option_saves_as_a_ui_preference() {
 
 #[test]
 fn an_unknown_library_item_is_refused() {
-    let (_, runtime) = seeded("unknown-item", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let error = runtime.library_item(Kind::Persona, Some("Nobody")).unwrap_err();
     assert_eq!(error.to_string(), "No persona is named \"Nobody\".");
 }
 
 #[test]
 fn chat_connection_fields_carry_their_override_and_inherited_values() {
-    let (_, runtime) = seeded("chat-connection", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let id = chat(&runtime, "Router");
     let patch = settings_patch!(
         connection_overrides: map(json!({"model": "m/two", "account": "Work"})),
@@ -407,7 +407,7 @@ fn chat_connection_fields_carry_their_override_and_inherited_values() {
 
 #[test]
 fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_display_theirs() {
-    let (_, runtime) = seeded("chat-samplers", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let id = chat(&runtime, "Local");
     let patch = settings_patch!(
         sampler_preset: Patch::Set("Precise".to_owned()),
@@ -437,7 +437,7 @@ fn chat_sampler_fields_carry_the_preset_and_override_values_and_library_fields_d
 
 #[test]
 fn chat_settings_list_the_choices() {
-    let (_, runtime) = seeded("chat-settings", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let id = chat(&runtime, "Router");
     let patch = settings_patch!(
         system_prompt_preset: Patch::Set("Neutral".to_owned()),
@@ -513,7 +513,7 @@ fn closed(runtime: &Runtime, turns: Vec<Turn>) -> String {
 #[test]
 fn a_chat_view_lists_its_path_s_turns_and_their_active_message() {
     let [t1, t2, m1, m2, m3] = ["t1", "t2", "m1", "m2", "m3"].map(uuid);
-    let (_, runtime) = seeded("chat-view", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let turns = vec![turn(t1, vec![human(m1, "Hello.")]), turn(t2, vec![model(m2, "Hi."), model(m3, "Hey.")])];
     let c1 = closed(&runtime, turns);
     runtime.open_chat(&c1).unwrap();
@@ -532,7 +532,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
     type Row = (Uuid, Option<Uuid>, String, Option<String>);
     let [t0, t1, t2, t3, x1, m0, m1, m2, m3, m4, m5] =
         ["t0", "t1", "t2", "t3", "x1", "m0", "m1", "m2", "m3", "m4", "m5"].map(uuid);
-    let (_, runtime) = seeded("tree-view", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let mut empty = turn(t0, vec![human(m0, "unused")]);
     empty.alternates.clear();
     empty.active_message = None;
@@ -615,7 +615,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
 
 #[test]
 fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
-    let (_, runtime) = seeded("tree-cut-order", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let id = runtime.create_chat(false);
     let names = ["t1", "t2", "t3", "t4", "t5", "n"];
     let ids = names.map(uuid);
@@ -655,7 +655,7 @@ fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
 
 #[test]
 fn the_temporary_chat_is_marked() {
-    let (_, runtime) = seeded("temporary", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let id = runtime.create_chat(true);
     let view = runtime.chat_view(&id).unwrap();
     assert!(view.temporary && view.turns.is_empty());
@@ -664,7 +664,7 @@ fn the_temporary_chat_is_marked() {
 
 #[test]
 fn a_chat_shows_the_connection_fields_its_provider_takes() {
-    let (_, runtime) = seeded("gating", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let local = runtime.chat_settings(&chat(&runtime, "Local")).unwrap();
     let fields = &local.connection;
     assert_eq!(keys(fields), ["address", "port", "account", "context_size", "context_size_auto_update"]);
@@ -687,7 +687,7 @@ fn a_chat_shows_the_connection_fields_its_provider_takes() {
 
 #[test]
 fn a_saved_routing_preset_shows_its_routing() {
-    let (_, runtime) = seeded("routing-preset", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let values = map(json!({
         "provider": "openrouter",
         "protocol": "chat_completions",
@@ -703,7 +703,7 @@ fn a_saved_routing_preset_shows_its_routing() {
 
 #[test]
 fn context_template_fields_mark_their_protocol() {
-    let (_, runtime) = seeded("template-fields", &config_value());
+    let (_, runtime) = seeded(&config_value());
     let settings = runtime.chat_settings(&runtime.create_chat(false)).unwrap();
     let marked = |key| find(&settings.context_template_fields, key).extra;
     assert_eq!(marked("chat_start"), Some(Protocol::TextCompletions));

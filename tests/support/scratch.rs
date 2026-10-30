@@ -1,18 +1,20 @@
 #![allow(dead_code)]
 
+use std::cell::RefCell;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::os::unix::fs::PermissionsExt;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use ashyo::chat::{Store, Timestamp};
-use ashyo::runtime::{CatalogEntry, Paths, Runtime};
+use ashyo::runtime::{CatalogEntry, Runtime};
+use ashyo::storage::{Name, Storage};
 use serde_json::Value;
 
 use super::http::Routes;
+use super::memory::Memory;
 
 const TMPDIR: &str = match option_env!("CARGO_TARGET_TMPDIR") {
     Some(dir) => dir,
@@ -31,15 +33,6 @@ fn root(name: &str) -> PathBuf {
     tmpdir().join(file).join(name)
 }
 
-pub fn layout(root: &Path) -> Paths {
-    Paths {
-        config_file: root.join("config").join("ashyo").join("ashyo.json"),
-        chats_dir: root.join("data").join("ashyo").join("chats"),
-        credentials_file: root.join("data").join("ashyo").join("auth.json"),
-        durable: false,
-    }
-}
-
 #[track_caller]
 pub fn dir(name: &str) -> PathBuf {
     let dir = root(name);
@@ -54,65 +47,50 @@ pub fn made(name: &str) -> PathBuf {
     dir
 }
 
-#[track_caller]
-pub fn store(name: &str) -> Store {
-    Store::unsynced(made(name).join("chat.db"))
+thread_local! {
+    static BACKING: RefCell<Memory> = RefCell::default();
 }
 
-#[track_caller]
-pub fn paths(name: &str) -> Paths {
-    layout(&dir(name))
+pub fn backing() -> Memory {
+    BACKING.with_borrow(Memory::clone)
 }
 
-pub fn prepare(paths: Paths) -> Runtime {
-    prepare_on(paths, &Routes::default())
+pub fn stored() -> (Memory, Store) {
+    let memory = Memory::default();
+    let store = Store::new(&memory.storage(), "chat.db");
+    (memory, store)
 }
 
-pub fn prepare_on(paths: Paths, network: &Routes) -> Runtime {
-    Runtime::prepare(paths, Arc::new(network.clone())).unwrap()
+pub fn store() -> Store {
+    stored().1
+}
+
+pub fn prepare(memory: &Memory) -> Runtime {
+    prepare_on(memory, &Routes::default())
+}
+
+pub fn prepare_on(memory: &Memory, network: &Routes) -> Runtime {
+    BACKING.set(memory.clone());
+    Runtime::prepare(memory.storage(), Arc::new(network.clone())).unwrap()
 }
 
 pub fn listed(runtime: &Runtime, id: &str) -> Option<CatalogEntry> {
     runtime.list_chats().into_iter().find(|entry| entry.meta.id == id)
 }
 
-pub fn aside(path: &Path) -> PathBuf {
-    path.with_extension("db.aside")
-}
-
-pub fn writable(path: &Path, writable: bool) {
-    let moved = |from: &Path, to: &Path| {
-        for suffix in ["", "-wal", "-shm"] {
-            let from = PathBuf::from(format!("{}{suffix}", from.display()));
-            if from.exists() {
-                fs::rename(&from, format!("{}{suffix}", to.display())).unwrap();
-            }
-        }
-    };
-    if writable {
-        fs::remove_dir(path).unwrap();
-        moved(&aside(path), path);
-    } else {
-        moved(path, &aside(path));
-        fs::create_dir(path).unwrap();
-    }
-}
-
-pub fn saved(runtime: &Runtime, id: &str) -> PathBuf {
+pub fn saved(runtime: &Runtime, id: &str) -> String {
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    listed(runtime, id).unwrap().path
+    listed(runtime, id).unwrap().name
 }
 
-#[track_caller]
-pub fn prepared(name: &str) -> (Paths, Runtime) {
-    let paths = paths(name);
-    let runtime = prepare(paths.clone());
-    (paths, runtime)
+pub fn prepared() -> (Memory, Runtime) {
+    let memory = Memory::default();
+    let runtime = prepare(&memory);
+    (memory, runtime)
 }
 
-#[track_caller]
-pub fn runtime(name: &str) -> Runtime {
-    prepared(name).1
+pub fn runtime() -> Runtime {
+    prepared().1
 }
 
 pub fn stepping(runtime: Runtime) -> Runtime {
@@ -120,26 +98,22 @@ pub fn stepping(runtime: Runtime) -> Runtime {
     runtime.stepping(start, Duration::from_secs(4))
 }
 
-pub fn write_json(file: &Path, value: &Value) {
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(file, value.to_string()).unwrap();
+pub fn holding(name: Name, value: &Value) -> Memory {
+    let memory = Memory::default();
+    memory.write(name, &value.to_string()).unwrap();
+    memory
 }
 
-#[track_caller]
-pub fn seeded(name: &str, config: &Value) -> (Paths, Runtime) {
-    let paths = paths(name);
-    write_json(&paths.config_file, config);
-    let runtime = prepare(paths.clone());
-    (paths, runtime)
+pub fn seeded(config: &Value) -> (Memory, Runtime) {
+    let memory = holding(Name::Config, config);
+    let runtime = prepare(&memory);
+    (memory, runtime)
 }
 
-#[track_caller]
-pub fn seeded_credentials(name: &str, credentials: &Value) -> (Paths, Runtime) {
-    let paths = paths(name);
-    write_json(&paths.credentials_file, credentials);
-    fs::set_permissions(&paths.credentials_file, fs::Permissions::from_mode(0o600)).unwrap();
-    let runtime = prepare(paths.clone());
-    (paths, runtime)
+pub fn seeded_credentials(credentials: &Value) -> (Memory, Runtime) {
+    let memory = holding(Name::Credentials, credentials);
+    let runtime = prepare(&memory);
+    (memory, runtime)
 }
 
 pub fn files(dir: &Path) -> Vec<PathBuf> {

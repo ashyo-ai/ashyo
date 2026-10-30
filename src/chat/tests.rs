@@ -1,4 +1,3 @@
-use std::fs;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -150,8 +149,8 @@ fn full_bundle() -> Bundle {
     }
 }
 
-fn round_trip(name: &str, bundle: &Bundle) {
-    let store = scratch::store(name);
+fn round_trip(bundle: &Bundle) {
+    let (memory, store) = scratch::stored();
     let mut chat = Chat::from_bundle(bundle.clone());
     committed(&mut chat, &store);
     let saved = store.open().unwrap();
@@ -160,7 +159,7 @@ fn round_trip(name: &str, bundle: &Bundle) {
     assert!(fitted, "each turn's messages are held in a list sized to them");
     let (draft, inputs) = (bundle.draft.clone(), bundle.inputs.clone());
     assert_eq!((saved.meta, saved.state, saved.draft, saved.inputs), (chat.meta(), chat.state, draft, inputs));
-    let connection = rusqlite::Connection::open(store.path()).unwrap();
+    let connection = memory.connection(store.name());
     let draft: Option<String> = connection.query_row("SELECT draft FROM chat", [], |row| row.get(0)).unwrap();
     assert_eq!(draft, Some(bundle.draft.clone()).filter(|draft| !draft.is_empty()), "an empty draft is stored as NULL");
     let hidden: Vec<i64> = (connection.prepare("SELECT hidden FROM turn ORDER BY seq").unwrap())
@@ -173,10 +172,10 @@ fn round_trip(name: &str, bundle: &Bundle) {
 
 #[test]
 fn a_token_count_past_the_largest_a_message_holds_reads_as_the_largest() {
-    let store = scratch::store("huge-token-counts");
+    let (memory, store) = scratch::stored();
     committed(&mut Chat::from_bundle(full_bundle()), &store);
     let huge = "UPDATE message SET content_tokens = ?1, completion_tokens = ?1, reasoning_tokens = ?1 WHERE generated";
-    rusqlite::Connection::open(store.path()).unwrap().execute(huge, [1_i64 << 40]).unwrap();
+    memory.connection(store.name()).execute(huge, [1_i64 << 40]).unwrap();
     let saved = store.open().unwrap();
     let message = &saved.turns[2].alternates[0];
     let Some(model) = &message.reply else {
@@ -210,25 +209,25 @@ fn nulls_round_trip() {
         draft: String::new(),
         inputs: Vec::new(),
     };
-    round_trip("nulls", &null_bundle);
+    round_trip(&null_bundle);
 }
 
 #[test]
 fn a_system_message_is_written_and_read_under_the_system_role() {
     let turns = vec![turn(false, Some(0), vec![human(Role::System, "System", "The storm passes.")])];
-    round_trip("system", &Bundle { turns: shared(turns), ..full_bundle() });
+    round_trip(&Bundle { turns: shared(turns), ..full_bundle() });
 }
 
 #[test]
 fn a_greeting_is_written_and_read_as_a_greeting() {
     let greeting = Message { greeting: true, ..human(Role::Assistant, "Assistant", "The scene opens.") };
     let turns = vec![turn(false, Some(0), vec![greeting, human(Role::Assistant, "Assistant", "Welcome back.")])];
-    round_trip("greeting", &Bundle { turns: shared(turns), ..full_bundle() });
+    round_trip(&Bundle { turns: shared(turns), ..full_bundle() });
 }
 
 #[test]
 fn a_chat_keeps_its_newest_distinct_inputs_up_to_its_limit_across_a_reopen() {
-    let store = scratch::store("inputs");
+    let store = scratch::store();
     let mut chat = Chat::with_source(None, source().clone());
     for text in ["one", "two", "one", ""] {
         chat.keep_input(text, 3);
@@ -259,7 +258,7 @@ fn tree_bundle() -> Bundle {
 #[test]
 fn a_tree_round_trips_with_its_leaf_and_tree_view_and_a_tree_view_of_all_reads_as_when_left_out() {
     let bundle = tree_bundle();
-    round_trip("tree", &bundle);
+    round_trip(&bundle);
     let state = state_to_string(&bundle.state);
     let mut all = state_value();
     all["tree_view"] = json!("all");
@@ -274,7 +273,7 @@ fn the_leaf_must_name_a_turn_of_the_chat() {
     let error = parse_state(&state.to_string()).unwrap_err();
     assert_eq!(error.path(), Some("state.leaf"));
 
-    let store = scratch::store("stray-leaf");
+    let store = scratch::store();
     let mut bundle = tree_bundle();
     bundle.state.leaf = Some(parsed("a38c453f-749b-4fdd-9b10-1fc566c03e12"));
     committed(&mut Chat::from_bundle(bundle), &store);
@@ -391,7 +390,7 @@ fn text_saved_past_the_first_dictionary_threshold_is_compressed_against_a_traine
         "lantern", "river", "quietly", "the", "mill", "beyond", "copper", "village", "wind", "and", "stone", "night",
         "a", "bridge", "under", "climbs", "old", "pass", "warm", "of", "glass", "slowly", "tower", "over",
     ];
-    let store = scratch::store("dictionary");
+    let (memory, store) = scratch::stored();
     let mut chat = Chat::new(None);
     let passages = usize::try_from(FIRST_DICTIONARY).unwrap().div_ceil(PASSAGE) + 1;
     for seed in 0..passages {
@@ -407,14 +406,14 @@ fn text_saved_past_the_first_dictionary_threshold_is_compressed_against_a_traine
         chat.register_turn(Turn::new(message));
     }
     committed(&mut chat, &store);
-    assert_eq!(scalar(store.path(), "SELECT count(*) FROM dictionary"), 1);
-    assert_ne!(scalar(store.path(), "SELECT count(*) FROM text WHERE dictionary = 1"), 0);
+    assert_eq!(scalar(&memory, store.name(), "SELECT count(*) FROM dictionary"), 1);
+    assert_ne!(scalar(&memory, store.name(), "SELECT count(*) FROM text WHERE dictionary = 1"), 0);
     assert_eq!(store.open().unwrap().turns, *chat.turns, "every row reads back through its dictionary");
 }
 
 #[test]
 fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_content_or_reasoning() {
-    let store = scratch::store("shared-names");
+    let store = scratch::store();
     let mut chat = Chat::new(None);
     for (content, reasoning) in [("Why.", "Hmm."), ("Hmm.", "Why."), ("A.", ""), ("B.", "")] {
         let mut message = Message::model(&chat, &Config::default());
@@ -449,7 +448,6 @@ fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_co
 
 #[test]
 fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
-    let store = scratch::store("database-loop");
     let mut chat = Chat::new(None);
     for text in ["Hello.", "Again.", "Bye."] {
         let message = Message::human(&chat, &Config::default(), text.to_owned());
@@ -457,12 +455,11 @@ fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
     }
     let first = chat.turns[0].id;
     chat.delete_turns(&[first]).unwrap();
-    committed(&mut chat, &store);
     let corrupted = |sql: &str| {
-        let backup = store.path().with_extension("backup");
-        fs::copy(store.path(), &backup).unwrap();
-        rusqlite::Connection::open(&backup).unwrap().execute(sql, []).unwrap();
-        Store::new(&backup).open().unwrap_err().to_string()
+        let (memory, store) = scratch::stored();
+        committed(&mut chat.clone(), &store);
+        memory.connection(store.name()).execute(sql, []).unwrap();
+        store.open().unwrap_err().to_string()
     };
     let error = corrupted("UPDATE turn SET parent = id");
     assert!(error.contains("a turn's parent is not valid"), "{error}");
@@ -477,7 +474,7 @@ fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
 
 #[test]
 fn a_chat_whose_file_name_another_chat_holds_is_refused_and_leaves_that_chats_file_as_it_was() {
-    let store = scratch::store("file-name-taken");
+    let store = scratch::store();
     let chat = |id: &str| {
         let meta = Meta { id: id.to_owned(), ..meta() };
         let turns = shared(Vec::new());

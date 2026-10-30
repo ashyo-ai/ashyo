@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -7,11 +6,13 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::{Catalog, CatalogEntry, Error, Generate, Runtime, StreamEvent, catalog};
-use crate::chat::{self, Bundle, Chat, Store};
+use crate::chat::{self, Bundle, Chat};
 use crate::config::Kind;
 use crate::settings_patch;
+use crate::storage::{Name, Stamp};
 use crate::support::http::{Answer, Gate, Routes};
 use crate::support::logs;
+use crate::support::memory::Memory;
 use crate::support::scratch::{self, runtime};
 use crate::support::staging::{self, STUB_ACCOUNT, awaited, closed, scalar, sql, test_model_chat, wait_for};
 use crate::transcript::Format;
@@ -19,10 +20,10 @@ use crate::view::Loading;
 
 #[test]
 fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
-    let runtime = runtime("off-lock");
+    let runtime = runtime();
     let id = runtime.create_chat(false);
     runtime.rename_chat(&id, "Tea").unwrap();
-    let database = rusqlite::Connection::open(closed(&runtime, &id)).unwrap();
+    let database = runtime.storage.connect(Name::Chat(&closed(&runtime, &id))).unwrap();
     database.pragma_update(None, "locking_mode", "EXCLUSIVE").unwrap();
     database.execute_batch("BEGIN EXCLUSIVE").unwrap();
     let events = runtime.stream_events();
@@ -43,7 +44,7 @@ fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
 
 #[test]
 fn the_context_marker_reads_no_record_until_every_branch_has_loaded() {
-    let runtime = runtime("marker-loading");
+    let runtime = runtime();
     let id = runtime.create_chat(false);
     for n in 0..3 {
         staging::add_user_turn(&runtime, &id, &format!("Message {n}."));
@@ -60,8 +61,8 @@ fn the_context_marker_reads_no_record_until_every_branch_has_loaded() {
     assert!(read(&runtime), "the latest reply's record once it is in");
 }
 
-fn closed_with_four_messages(name: &str) -> (Runtime, String, PathBuf, Bundle) {
-    let runtime = runtime(name);
+fn closed_with_four_messages() -> (Runtime, String, String, Bundle) {
+    let runtime = runtime();
     let values = json!({"description": "Gone soon."});
     runtime.save_library_object(Kind::Persona, None, "Ghost", values.as_object().unwrap()).unwrap();
     let id = runtime.create_chat(false);
@@ -71,14 +72,14 @@ fn closed_with_four_messages(name: &str) -> (Runtime, String, PathBuf, Bundle) {
     }
     runtime.flush();
     runtime.close_chat(&id).unwrap();
-    let path = runtime.catalog_entry(&id).unwrap().path;
-    let whole = Store::new(&path).open().unwrap();
-    (runtime, id, path, whole)
+    let name = runtime.catalog_entry(&id).unwrap().name;
+    let whole = runtime.store(&name).open().unwrap();
+    (runtime, id, name, whole)
 }
 
 #[test]
 fn a_chat_shows_its_last_turns_and_loads_the_rest_after() {
-    let (runtime, id, _, whole) = closed_with_four_messages("in-parts");
+    let (runtime, id, _, whole) = closed_with_four_messages();
     let events = runtime.stream_events();
     let count = whole.turns.len();
     runtime.start_open_chat(&id, 2);
@@ -98,10 +99,10 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after() {
 
 #[test]
 fn a_chat_still_loading_exports_nothing_and_stops_loading_once_it_closes() {
-    let (runtime, id, path, _) = closed_with_four_messages("still-loading");
+    let (runtime, id, _, _) = closed_with_four_messages();
     let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
     let (opening, reader) = rest.expect("more to read");
-    let exported = runtime.export_transcript(&id, "Tea", Format::Markdown, &path.with_extension("md"));
+    let exported = runtime.export_transcript(&id, "Tea", Format::Markdown);
     assert!(matches!(exported, Err(Error::Chat(chat::Error::StillLoading))), "no export until it is in: {exported:?}");
     let message = runtime.with_chat(&id, |chat| chat.turns[0].alternates[0].id).unwrap();
     let itemized = runtime.read_message_itemization(&id, message).map(|_| ());
@@ -113,7 +114,7 @@ fn a_chat_still_loading_exports_nothing_and_stops_loading_once_it_closes() {
 
 #[test]
 fn an_open_waits_for_the_chats_load_to_finish() {
-    let (runtime, id, _, whole) = closed_with_four_messages("open-waits");
+    let (runtime, id, _, whole) = closed_with_four_messages();
     let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
     let (opening, reader) = rest.expect("more to read");
     let waits = runtime.state.waits.load(Ordering::SeqCst);
@@ -128,28 +129,28 @@ fn an_open_waits_for_the_chats_load_to_finish() {
 
 #[test]
 fn a_chat_that_fails_to_open_closes_committing_what_is_pending() {
-    let (runtime, id, path, _) = closed_with_four_messages("failed-open");
+    let (runtime, id, name, _) = closed_with_four_messages();
     let events = runtime.stream_events();
     runtime.delete_preset(Kind::Persona, "Ghost").unwrap();
-    sql(&path, "UPDATE turn SET active = 9 WHERE seq = 0", []);
+    sql(&*runtime.storage, &name, "UPDATE turn SET active = 9 WHERE seq = 0", []);
     runtime.start_open_chat(&id, 2);
     let failed = awaited(&events, |event| matches!(event, StreamEvent::LoadFailed { .. }));
     assert!(matches!(failed, StreamEvent::LoadFailed { error: Error::NotLoaded { .. }, .. }), "{failed:?}");
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)), "the chat closes");
     assert_eq!(runtime.saving(), std::slice::from_ref(&id), "with the persona reset it took on opening");
     assert!(runtime.flush().is_empty());
-    assert_ne!(Store::new(&path).listing().unwrap().persona, "Ghost", "committed");
+    assert_ne!(runtime.store(&name).listing().unwrap().persona, "Ghost", "committed");
 }
 
 #[test]
 fn an_open_is_refused_when_a_turn_off_the_path_names_itself_its_parent() {
-    let (runtime, id, path, whole) = closed_with_four_messages("looped-branch");
+    let (runtime, id, name, whole) = closed_with_four_messages();
     let count = whole.turns.len();
     let fork = runtime.open_chat(&id).unwrap().turns[count - 2].id;
     runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(fork))).unwrap();
     runtime.close_chat(&id).unwrap();
     runtime.flush();
-    sql(&path, &format!("UPDATE turn SET parent = id WHERE seq = {}", count - 1), []);
+    sql(&*runtime.storage, &name, &format!("UPDATE turn SET parent = id WHERE seq = {}", count - 1), []);
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     let cause = |error: &Error| error.to_string().contains("a turn's parent");
     assert!(matches!(&opened, Err(Error::NotLoaded { source, .. }) if cause(source)), "{opened:?}");
@@ -157,7 +158,7 @@ fn an_open_is_refused_when_a_turn_off_the_path_names_itself_its_parent() {
 
 #[test]
 fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_open_when_they_fail() {
-    let runtime = runtime("branches");
+    let runtime = runtime();
     let events = runtime.stream_events();
     let id = runtime.create_chat(false);
     let said = |text: &str| runtime.add_message(&id, chat::Role::User, text).unwrap().id;
@@ -167,25 +168,24 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(root))).unwrap();
     let aside = said("Aside.");
     runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(leaf))).unwrap();
-    let path = closed(&runtime, &id);
+    let name = closed(&runtime, &id);
     let records = "SELECT count(*) FROM record";
+    sql(&*runtime.storage, &name, "INSERT INTO record (data) VALUES ('{}')", []);
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (opening, reader) = rest.expect("a branch to read");
     let refused = |result: super::Result<()>| matches!(result, Err(Error::Chat(chat::Error::StillLoading)));
     assert!(refused(runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(root)))), "no branch switch");
     assert!(refused(runtime.read_message_itemization(&id, uuid::Uuid::nil()).map(drop)), "no Itemization");
-    let markdown = path.with_extension("md");
-    assert!(runtime.export_transcript(&id, "Tea", Format::Markdown, &markdown).is_ok(), "an export");
+    assert!(runtime.export_transcript(&id, "Tea", Format::Markdown).is_ok(), "an export");
     said("During.");
-    assert!(runtime.flush().is_empty());
-    sql(&path, "INSERT INTO record (data) VALUES ('{}')", []);
+    runtime.lock().unswept.insert(id.clone());
     runtime.sweep_open_chats();
-    assert_eq!(scalar(&path, records), 1, "the sweep waits for the branches");
+    assert_eq!(scalar(&*runtime.storage, &name, records), 1, "the sweep waits for the branches");
     runtime.load_rest(&id, opening, reader).unwrap();
     runtime.sweep_open_chats();
-    assert_eq!(scalar(&path, records), 0, "and sweeps once they are in");
+    assert_eq!(scalar(&*runtime.storage, &name, records), 0, "and sweeps once they are in");
     closed(&runtime, &id);
-    sql(&path, "UPDATE turn SET active = 9 WHERE id = ?1", [&aside.as_bytes()[..]]);
+    sql(&*runtime.storage, &name, "UPDATE turn SET active = 9 WHERE id = ?1", [&aside.as_bytes()[..]]);
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (opening, reader) = rest.expect("a branch to read");
     runtime.start_load(id.clone(), opening, reader);
@@ -202,7 +202,7 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
 
 #[test]
 fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_unloaded_turns() {
-    let runtime = runtime("swipe-loading");
+    let runtime = runtime();
     let id = test_model_chat(&runtime, None, json!({}));
     let first = runtime.add_message(&id, chat::Role::User, "First.").unwrap().id;
     let turn = runtime.add_message(&id, chat::Role::Assistant, "Second.").unwrap().id;
@@ -220,12 +220,12 @@ fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_u
 
 #[test]
 fn a_delete_refuses_while_the_chat_saves() {
-    let runtime = runtime("saving");
+    let runtime = runtime();
     let id = runtime.create_chat(false);
     runtime.rename_chat(&id, "Tea").unwrap();
     runtime.flush();
-    let path = runtime.catalog_entry(&id).unwrap().path;
-    let bundle = Store::new(&path).open().unwrap();
+    let store = runtime.store(&runtime.catalog_entry(&id).unwrap().name);
+    let bundle = store.open().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     runtime.lock().generation_stops.insert(id.clone(), Arc::clone(&stop));
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
@@ -241,7 +241,7 @@ fn a_delete_refuses_while_the_chat_saves() {
         assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatSaving)), "closed {closed}");
         assert!(runtime.with_chat(&id, |_| ()).is_ok(), "closed {closed}: still registered");
         assert!(runtime.catalog_entry(&id).is_some(), "closed {closed}: still cataloged");
-        assert_eq!(Store::new(&path).open().unwrap(), bundle, "closed {closed}: the file is untouched");
+        assert_eq!(store.open().unwrap(), bundle, "closed {closed}: the file is untouched");
         assert!(!stop.load(Ordering::SeqCst), "closed {closed}: the reply streams on");
         let mut shared = runtime.lock();
         shared.closed.clear();
@@ -255,10 +255,10 @@ fn a_delete_refuses_while_the_chat_saves() {
 
 #[test]
 fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
-    let runtime = runtime("rename-listed");
+    let runtime = runtime();
     let id = runtime.create_chat(false);
-    let path = closed(&runtime, &id);
-    let saved = Store::new(&path).open().unwrap();
+    let store = runtime.store(&closed(&runtime, &id));
+    let saved = store.open().unwrap();
     let rename = |name: &str| runtime.rename_chat(&id, name);
     runtime.lock().closed.insert(id.clone(), Chat::new(None));
     assert!(matches!(rename("Tea"), Err(Error::ChatSaving)));
@@ -266,14 +266,14 @@ fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
     runtime.lock().loading.push(id.clone());
     assert!(matches!(rename("Tea"), Err(Error::ChatOpening)));
     runtime.lock().loading.clear();
-    assert_eq!(Store::new(&path).open().unwrap(), saved, "refused, the file is untouched");
+    assert_eq!(store.open().unwrap(), saved, "refused, the file is untouched");
     assert_eq!(rename("  Tea \t time ").unwrap(), "Tea time");
-    let meta = Store::new(&path).listing().unwrap();
+    let meta = store.listing().unwrap();
     assert_eq!(meta.name.as_deref(), Some("Tea time"));
     assert_eq!(meta.time_modified, saved.meta.time_modified, "a rename stamps no modified time");
     let entry = runtime.catalog_entry(&id).unwrap();
     assert_eq!((&entry.meta, entry.display_name.as_str()), (&meta, "Tea time"));
-    assert_eq!((entry.file_size, entry.modified), catalog::stamp(&path), "stamped after the write");
+    assert_eq!(entry.stamp, store.stamp(), "stamped after the write");
     assert!(runtime.lock().open_chats.is_empty(), "never opened");
     {
         let mut shared = runtime.lock();
@@ -292,7 +292,7 @@ fn a_chat_not_open_is_renamed_in_its_file_unless_it_saves_or_opens() {
 #[test]
 fn a_refresh_answers_only_the_opening_it_was_started_for_and_drops_a_closed_chats_answer_quietly() {
     let routes = Routes::default();
-    let runtime = scratch::prepare_on(scratch::paths("refresh-opening"), &routes);
+    let runtime = scratch::prepare_on(&Memory::default(), &routes);
     let (gate, (arrive, arrivals)) = (Gate::default(), mpsc::channel());
     let (held, arrived) = (gate.clone(), AtomicUsize::new(0));
     routes.route("openrouter.ai", move |_, _| {
@@ -336,7 +336,7 @@ fn a_refresh_answers_only_the_opening_it_was_started_for_and_drops_a_closed_chat
 
 #[test]
 fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
-    let runtime = runtime("written");
+    let runtime = runtime();
     let id = runtime.create_chat(false);
     let said = |text: &str| {
         let turn = runtime.add_message(&id, chat::Role::User, text).unwrap();
@@ -344,8 +344,9 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     };
     let hello = said("Hello.");
     assert!(runtime.flush().is_empty());
-    let path = runtime.catalog_entry(&id).unwrap().path;
-    let run = |sql: &str| rusqlite::Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+    let name = runtime.catalog_entry(&id).unwrap().name;
+    let run = |sql: &str| runtime.storage.connect(Name::Chat(&name)).unwrap().execute_batch(sql).unwrap();
+    let scalar = |sql: &str| scalar(&*runtime.storage, &name, sql);
     let stale = || run("INSERT INTO record (data) VALUES ('{\"version\":0}')");
     let (records, free) = ("SELECT count(*) FROM record", "PRAGMA freelist_count");
     let marked = || runtime.lock().orphaned.contains(&id);
@@ -353,38 +354,31 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     run("CREATE TABLE junk (data); INSERT INTO junk VALUES (zeroblob(1048576)); DROP TABLE junk;");
     said("Again.");
     assert!(runtime.flush().is_empty());
-    assert!(
-        !marked() && scalar(&path, free) > 0,
-        "a save that only appends leaves it unmarked, with free pages to return"
-    );
+    assert!(!marked() && scalar(free) > 0, "a save that only appends leaves it unmarked, with free pages to return");
     runtime.sweep_open_chats();
-    assert_eq!(
-        (scalar(&path, records), scalar(&path, free)),
-        (1, 0),
-        "its sweep returns the free pages and skips the scan"
-    );
+    assert_eq!((scalar(records), scalar(free)), (1, 0), "its sweep returns the free pages and skips the scan");
     runtime.edit_message(&id, hello.0, hello.1, "Goodbye.").unwrap();
     assert!(runtime.flush().is_empty());
     assert!(marked(), "an edit of a saved message marks the chat");
     runtime.sweep_open_chats();
-    assert_eq!((scalar(&path, records), marked()), (0, false), "its sweep scans");
+    assert_eq!((scalar(records), marked()), (0, false), "its sweep scans");
     stale();
     runtime.sweep_open_chats();
-    assert_eq!(scalar(&path, records), 1, "not again until it is written");
+    assert_eq!(scalar(records), 1, "not again until it is written");
     runtime.edit_message(&id, hello.0, hello.1, "Farewell.").unwrap();
     assert!(runtime.flush().is_empty());
     let streaming = runtime.create_chat(false);
     runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
     runtime.sweep_open_chats();
-    assert_eq!(scalar(&path, records), 1, "not while a reply streams");
+    assert_eq!(scalar(records), 1, "not while a reply streams");
     runtime.with_chat(&streaming, |chat| chat.streaming = false).unwrap();
     runtime.sweep_open_chats();
-    assert_eq!(scalar(&path, records), 0, "swept after the next write, once the reply ends");
+    assert_eq!(scalar(records), 0, "swept after the next write, once the reply ends");
 }
 
 #[test]
 fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
-    let runtime = runtime("close");
+    let runtime = runtime();
     let id = runtime.create_chat(false);
     runtime.rename_chat(&id, "Tea").unwrap();
     assert!(runtime.flush().is_empty());
@@ -395,7 +389,7 @@ fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
 
 #[test]
 fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
-    let runtime = runtime("rescan-merge");
+    let runtime = runtime();
     let saved = |name: &str| {
         let id = runtime.create_chat(false);
         runtime.rename_chat(&id, name).unwrap();
@@ -404,12 +398,15 @@ fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
         id
     };
     let (tea, coffee) = (saved("Tea"), saved("Coffee"));
-    let stale =
-        CatalogEntry { display_name: "Stale".to_owned(), file_size: 0, ..runtime.catalog_entry(&coffee).unwrap() };
+    let stale = CatalogEntry {
+        display_name: "Stale".to_owned(),
+        stamp: Stamp::default(),
+        ..runtime.catalog_entry(&coffee).unwrap()
+    };
     let mut gone = runtime.catalog_entry(&coffee).unwrap();
-    (gone.meta.id, gone.path) = ("gone".to_owned(), runtime.paths.chats_dir.join("gone.db"));
+    (gone.meta.id, gone.name) = ("gone".to_owned(), "gone.db".to_owned());
     let scanned = Catalog::from([(coffee.clone(), stale), ("gone".to_owned(), gone)]);
-    catalog::merge(&mut runtime.lock(), scanned);
+    catalog::merge(&mut runtime.lock(), &*runtime.storage, scanned);
     let mut listed: Vec<(String, String)> =
         runtime.list_chats().into_iter().map(|entry| (entry.meta.id, entry.display_name)).collect();
     listed.sort();
@@ -420,7 +417,7 @@ fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
 
 #[test]
 fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() {
-    let runtime = runtime("stream-panic");
+    let runtime = runtime();
     let events = runtime.stream_events();
     let id = test_model_chat(&runtime, None, json!({}));
     let generation = runtime.prepare_stream(&id, &Generate::Send("Hi.".to_owned()), None).unwrap();
@@ -448,7 +445,7 @@ fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() 
 #[test]
 fn a_stream_whose_chat_goes_while_it_streams_ends_its_generation_and_forgets_its_abort() {
     let routes = Routes::default();
-    let runtime = scratch::prepare_on(scratch::paths("stream-gone"), &routes);
+    let runtime = scratch::prepare_on(&Memory::default(), &routes);
     staging::stage(&runtime, json!({}));
     let gate = Gate::default();
     let held = gate.clone();
@@ -474,7 +471,7 @@ fn a_stream_whose_chat_goes_while_it_streams_ends_its_generation_and_forgets_its
 
 #[test]
 fn a_worker_held_on_a_channel_keeps_the_idle_wait_blocked_until_it_is_released() {
-    let runtime = runtime("idle-wait");
+    let runtime = runtime();
     let (release, held) = mpsc::channel::<()>();
     let released = AtomicBool::new(false);
     runtime.spawn_worker("held", move |_| held.recv(), |_, _| {});

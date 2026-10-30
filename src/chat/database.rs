@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -9,9 +8,7 @@ use std::time::Duration;
 
 use log::{info, warn};
 use rusqlite::types::{FromSql, Value as Column};
-use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, Params, Row, Statement, Transaction, params, params_from_iter,
-};
+use rusqlite::{Connection, OptionalExtension, Params, Row, Statement, Transaction, params, params_from_iter};
 use serde_json::Value;
 use uuid::Uuid;
 use xxhash_rust::xxh3::xxh3_128;
@@ -25,6 +22,7 @@ use super::{
     Bundle, Error, Hash, Input, Message, Meta, ModelReply, Result, Role, SWIPE_LIMIT, State, Stretch, Text, Timestamp,
     Timing, Turn, parse_state, state_to_string, token_count,
 };
+use crate::storage::{Name, Stamp, Storage};
 
 const SCHEMA: &str = "
 CREATE TABLE chat (
@@ -112,7 +110,7 @@ const SAMPLES: i64 = 20_000;
 const EMPTY_HASH: &str = "99aa06d3014798d86001c324468d497f";
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum Fault {
+pub enum Fault {
     #[error(transparent)]
     Sql(#[from] rusqlite::Error),
     #[error(transparent)]
@@ -265,27 +263,6 @@ fn check_version(connection: &Connection, path: &Path) -> Done<()> {
 
 fn close(connection: Connection) -> Done<()> {
     connection.close().map_err(|(_, error)| error.into())
-}
-
-fn sidecars(path: &Path) -> [PathBuf; 2] {
-    let name = path.as_os_str().to_owned();
-    ["-wal", "-shm"].map(|suffix| {
-        let mut name = name.clone();
-        name.push(suffix);
-        PathBuf::from(name)
-    })
-}
-
-fn remove_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
-}
-
-fn remove_files(path: &Path) -> io::Result<()> {
-    remove_if_present(path)?;
-    sidecars(path).iter().try_for_each(|sidecar| remove_if_present(sidecar))
 }
 
 fn taken() -> Fault {
@@ -639,74 +616,64 @@ fn free_pages(connection: &Connection) -> Done<()> {
 
 #[derive(Clone)]
 pub struct Store {
-    path: PathBuf,
-    durable: bool,
+    storage: Arc<dyn Storage>,
+    name: String,
 }
 
 impl Store {
-    pub fn new(path: impl Into<PathBuf>) -> Store {
-        Store { path: path.into(), durable: true }
+    pub fn new(storage: &Arc<dyn Storage>, name: &str) -> Store {
+        Store { storage: Arc::clone(storage), name: name.to_owned() }
     }
 
-    pub fn unsynced(path: impl Into<PathBuf>) -> Store {
-        Store { path: path.into(), durable: false }
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
+    pub fn stored(&self) -> bool {
+        self.storage.exists(Name::Chat(&self.name))
+    }
+
+    pub(crate) fn stamp(&self) -> Stamp {
+        self.storage.stamp(Name::Chat(&self.name))
+    }
+
+    fn path(&self) -> PathBuf {
+        self.storage.place(Name::Chat(&self.name))
     }
 
     fn done<T>(&self, done: Done<T>) -> Result<T> {
-        done.map_err(|fault| fault.at(&self.path))
+        done.map_err(|fault| fault.at(&self.path()))
     }
 
-    fn connect(&self, path: &Path, flags: OpenFlags) -> Done<Connection> {
-        let connection = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    fn connect(&self) -> Done<Connection> {
+        let connection = self.storage.connect(Name::Chat(&self.name))?;
         connection.busy_timeout(Duration::from_secs(5))?;
-        if !self.durable {
-            connection.pragma_update(None, "synchronous", "OFF")?;
-        }
         Ok(connection)
     }
 
     fn create<T>(&self, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
-        if self.path.exists() {
+        if self.stored() {
             return Err(taken());
         }
-        let temp = self.path.with_extension("db.tmp");
-        remove_files(&temp)?;
-        let built = self.build(&temp, write);
-        if built.is_err() {
-            let _ = remove_files(&temp);
-        }
-        built
-    }
-
-    fn build<T>(&self, temp: &Path, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
-        let mut connection = self.connect(temp, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)?;
-        connection.pragma_update(None, "auto_vacuum", 2)?;
-        connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
-        let tx = connection.transaction()?;
-        tx.execute_batch(SCHEMA)?;
-        tx.pragma_update(None, "user_version", VERSION)?;
-        let value = write(&tx)?;
-        tx.commit()?;
-        close(connection)?;
-        if self.durable {
-            File::open(temp)?.sync_all()?;
-        }
-        for sidecar in sidecars(&self.path) {
-            remove_if_present(&sidecar)?;
-        }
-        fs::rename(temp, &self.path)?;
-        if let Some(dir) = self.path.parent().filter(|_| self.durable) {
-            File::open(dir)?.sync_all()?;
-        }
-        Ok(value)
+        let mut value = None;
+        self.storage.publish(
+            Name::Chat(&self.name),
+            Box::new(|mut connection| {
+                connection.pragma_update(None, "auto_vacuum", 2)?;
+                connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
+                let tx = connection.transaction()?;
+                tx.execute_batch(SCHEMA)?;
+                tx.pragma_update(None, "user_version", VERSION)?;
+                value = Some(write(&tx)?);
+                tx.commit()?;
+                close(connection)
+            }),
+        )?;
+        Ok(value.expect("a published chat was built"))
     }
 
     fn update<T>(&self, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
-        let mut connection = self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let mut connection = self.connect()?;
         let tx = connection.transaction()?;
         let value = write(&tx)?;
         tx.commit()?;
@@ -724,8 +691,8 @@ impl Store {
 
     fn read<T>(&self, read: impl FnOnce(&Connection) -> Done<T>) -> Result<T> {
         self.done((|| {
-            let connection = self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-            check_version(&connection, &self.path)?;
+            let connection = self.connect()?;
+            check_version(&connection, &self.path())?;
             let value = read(&connection)?;
             close(connection)?;
             Ok(value)
@@ -738,7 +705,7 @@ impl Store {
 
     pub(crate) fn rename(&self, name: &str) -> Result<Meta> {
         self.done(self.update(|tx| {
-            check_version(tx, &self.path)?;
+            check_version(tx, &self.path())?;
             tx.execute("UPDATE chat SET name = ?1", [name])?;
             Ok(read_chat(tx)?.0)
         }))
@@ -746,7 +713,7 @@ impl Store {
 
     pub fn sweep(&self, id: &str) -> Result<()> {
         let swept = self.done((|| {
-            let mut connection = self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let mut connection = self.connect()?;
             let tx = connection.transaction()?;
             let swept = records::sweep(&tx)?;
             tx.commit()?;
@@ -760,32 +727,28 @@ impl Store {
 
     pub(crate) fn vacuum(&self) -> Result<()> {
         self.done((|| {
-            let connection = self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let connection = self.connect()?;
             free_pages(&connection)?;
             close(connection)
         })())
     }
 
-    pub(crate) fn remove_files(&self) -> io::Result<()> {
-        remove_files(&self.path)
+    fn check_stored(&self) -> Result<()> {
+        if self.stored() { Ok(()) } else { Err(Error::NotAChat { dir: self.path() }) }
     }
 
     pub fn open(&self) -> Result<Bundle> {
-        if !self.path.is_file() {
-            return Err(Error::NotAChat { dir: self.path.clone() });
-        }
+        self.check_stored()?;
         self.read(read_bundle)
     }
 
     pub(crate) fn reader(&self, rows: usize) -> Result<(Bundle, Reader)> {
-        if !self.path.is_file() {
-            return Err(Error::NotAChat { dir: self.path.clone() });
-        }
+        self.check_stored()?;
         self.done((|| {
-            let connection = self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let connection = self.connect()?;
             connection.pragma_update(None, "cache_size", READER_CACHE)?;
             connection.execute_batch("BEGIN")?;
-            check_version(&connection, &self.path)?;
+            check_version(&connection, &self.path())?;
             let (meta, state) = read_chat(&connection)?;
             let draft = read_draft(&connection)?;
             let inputs = read_inputs(&connection)?;
@@ -811,10 +774,10 @@ impl Store {
     }
 
     pub fn records(&self) -> Result<Option<Records>> {
-        if !self.path.is_file() {
+        if !self.stored() {
             return Ok(None);
         }
-        let connection = self.done(self.connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE))?;
+        let connection = self.done(self.connect())?;
         Ok(Some(Records { store: self.clone(), connection, decoder: RefCell::default() }))
     }
 }
@@ -1451,12 +1414,12 @@ mod tests {
         let provider =
             SettingsPatch { connection_provider: Patch::from(ProviderKey::all().next()), ..Default::default() };
         chat.update_settings(&mut config, &provider).unwrap();
-        let store = crate::support::scratch::store("changes");
+        let (memory, store) = crate::support::scratch::stored();
         let saved = |chat: &mut Chat, what: &str, expected: (bool, &str)| {
             let taken = chat.take_commit(&store);
             let orphaning = store.commit(&taken).unwrap();
             chat.land_commit(&taken);
-            let mut connection = Connection::open(store.path()).unwrap();
+            let mut connection = memory.connection(store.name());
             let tx = connection.transaction().unwrap();
             let swept = records::sweep(&tx).unwrap().to_string();
             tx.commit().unwrap();

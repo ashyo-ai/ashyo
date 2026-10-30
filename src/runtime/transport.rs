@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn a_panicking_worker_resumes_its_panic_in_the_waiter() {
-        let runtime = runtime("worker-panics");
+        let runtime = runtime();
         let mut worker = Worker::start("ashyo-test-worker", |_: Sender<()>| {
             panic!("worker exploded");
         });

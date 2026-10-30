@@ -1,28 +1,17 @@
-use std::fs;
-use std::io;
-use std::os::unix::fs::MetadataExt;
-use std::path::Path;
-
 use uuid::Uuid;
 
 use crate::chat::{self, Chat};
 use crate::config::Kind;
+use crate::storage::{Name, Stamp};
 use crate::view::{self, ChatSettings, ChatStatus, ChatView, LibraryItem, LoadView, TreeView, TurnView};
 
 use super::{CatalogEntry, Error, Result, Runtime};
-
-type Stat = Result<(i64, i64, u64, u32), io::ErrorKind>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Checked {
     opening: u64,
     revision: u64,
-    auth: Stat,
-}
-
-fn stat(path: &Path) -> Stat {
-    let metadata = fs::symlink_metadata(path).map_err(|error| error.kind())?;
-    Ok((metadata.mtime(), metadata.mtime_nsec(), metadata.size(), metadata.mode()))
+    auth: Stamp,
 }
 
 pub(super) fn view_turn(chat: &Chat, turn_id: Uuid) -> chat::Result<TurnView> {
@@ -76,7 +65,7 @@ impl Runtime {
     }
 
     pub fn chat_status(&self, id: &str) -> Result<ChatStatus> {
-        let auth = stat(&self.paths.credentials_file);
+        let auth = self.storage.stamp(Name::Credentials);
         let (checked, built) = {
             let shared = self.lock();
             let chat = shared.chat(id).ok_or(Error::ChatNotLoaded)?;

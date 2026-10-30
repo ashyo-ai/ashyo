@@ -1,8 +1,7 @@
-use ashyo::runtime::DialogState;
 use ashyo::transcript::{self, Format};
 
 use super::super::board::LOADING;
-use super::super::files::{EXPORT_KEYS, FILE_NAME, Files, IMPORT_KEYS, NO_DOTS, NO_SLASH};
+use super::super::files::{DialogState, EXPORT_KEYS, FILE_NAME, Files, IMPORT_KEYS, NO_DOTS, NO_SLASH};
 use super::super::picker::EXPORT_AS;
 use super::*;
 
@@ -24,13 +23,19 @@ fn cwd(app: &mut App) -> PathBuf {
     files(app).explorer.as_ref().expect("a listing").cwd().clone()
 }
 
+fn remember(app: &App, directory: PathBuf) {
+    let mut state = DialogState::load(&app.data);
+    (state.directory, state.hidden) = (Some(directory), false);
+    state.save().unwrap();
+}
+
 fn imports_in(app: &App) -> PathBuf {
     let imports = root().join("imports");
     fs::create_dir_all(imports.join("sub")).unwrap();
     fs::write(imports.join("Nova.JSON"), r#"{"kind": "character", "name": "Nova", "description": "A star."}"#).unwrap();
     fs::write(imports.join("bad.json"), r#"{"description": "No name."}"#).unwrap();
     fs::write(imports.join("sub/deep.json"), "").unwrap();
-    app.runtime.save_file_dialog(&DialogState { directory: Some(imports.clone()), hidden: false }).unwrap();
+    remember(app, imports.clone());
     imports
 }
 
@@ -86,7 +91,7 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
     assert_eq!(listing(&mut app)[2], "❯ sub/", "the directory just left");
     alt(&mut app, 'h');
     assert_eq!(listing(&mut app)[1..], ["  ../", "❯ sub/", "  .secret.json", "  Nova.JSON", "  bad.json"]);
-    assert!(app.runtime.file_dialog().hidden, "the toggle saved");
+    assert!(DialogState::load(&app.data).hidden, "the toggle saved");
     press(&mut app, &[KeyCode::Up, KeyCode::Up]);
     assert_eq!(listing(&mut app)[1], "❯ ../", "no wrap at the top");
     press(&mut app, &[KeyCode::End]);
@@ -97,7 +102,7 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
     assert!(parent.contains(&"❯ imports/".to_owned()), "on the directory just left: {parent:?}");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.last().and_then(content::<Library>).is_some(), "esc returns to the caller");
-    assert_eq!(app.runtime.file_dialog().directory, Some(imports), "browsing moves no start");
+    assert_eq!(DialogState::load(&app.data).directory, Some(imports), "browsing moves no start");
 }
 
 #[test]
@@ -105,7 +110,7 @@ fn a_picked_file_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     let (mut app, _events) = start();
     unsafe { std::env::set_var("HOME", root()) };
     let imports = imports_in(&app);
-    app.runtime.save_file_dialog(&DialogState { directory: Some(imports.join("sub")), hidden: false }).unwrap();
+    remember(&app, imports.join("sub"));
     let mark = logfile::mark();
     import_character(&mut app);
     settle(&mut app);
@@ -126,7 +131,7 @@ fn a_picked_file_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
         (Some(gone), 0),
         "a file gone since its listing"
     );
-    let saved = app.runtime.file_dialog();
+    let saved = DialogState::load(&app.data);
     assert_eq!(saved.directory.as_ref(), Some(&imports), "a refused pick moves the start");
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     settle(&mut app);
@@ -135,7 +140,7 @@ fn a_picked_file_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     fs::write(imports.join("warm.json"), preset.to_string()).unwrap();
     run_act(&mut app, "Import");
     settle(&mut app);
-    let remembered = paths().chats_dir.with_file_name("file-dialog.json");
+    let remembered = app.data.join("file-dialog.json");
     fs::remove_file(&remembered).unwrap();
     fs::create_dir(&remembered).unwrap();
     press(&mut app, &[KeyCode::End, KeyCode::Enter]);
@@ -154,7 +159,7 @@ fn exports_in(app: &App) -> PathBuf {
     fs::create_dir_all(exports.join("old")).unwrap();
     fs::write(exports.join("notes.txt"), "").unwrap();
     fs::write(exports.join("photo.jpg"), "").unwrap();
-    app.runtime.save_file_dialog(&DialogState { directory: Some(exports.clone()), hidden: false }).unwrap();
+    remember(app, exports.clone());
     exports
 }
 
@@ -199,7 +204,7 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     assert_eq!(app.notice, Some(Report::Notice(format!("Exported to {}.", file.display()))));
     let exported = |app: &App| app.runtime.config().export_item(Kind::Persona, "Ada").unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), exported(&app));
-    assert_eq!(app.runtime.file_dialog().directory, Some(exports.join("old")), "the save moved the start");
+    assert_eq!(DialogState::load(&app.data).directory, Some(exports.join("old")), "the save moved the start");
     write_field(&mut app, "Description", 0, "Changed.");
     let before = fs::read_to_string(&file).unwrap();
     select_row(&mut app, "Persona", 0);
@@ -283,7 +288,7 @@ fn alt_i_imports_a_transcript_from_any_picker_list_into_a_highlighted_new_chat()
     fs::write(dir.join("one.json"), conversation(&["Hi."]).to_string()).unwrap();
     fs::write(dir.join("tea.jsonl"), conversation(&["Tea?", "Yes."]).to_string()).unwrap();
     fs::write(dir.join("two.json"), json!([conversation(&["A."]), conversation(&["B."])]).to_string()).unwrap();
-    app.runtime.save_file_dialog(&DialogState { directory: Some(dir.clone()), hidden: false }).unwrap();
+    remember(&app, dir.clone());
     alt(&mut app, 'i');
     assert_eq!(listing(&mut app)[1..], ["  ../", "❯ bad.json", "  one.json", "  tea.jsonl", "  two.json"]);
     assert_eq!((box_title(&mut app), footer(&mut app)), ("Import".to_owned(), IMPORT_KEYS.to_owned()));

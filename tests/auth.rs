@@ -1,24 +1,21 @@
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ashyo::auth::{self, Store};
 use ashyo::provider::{koboldcpp, openrouter};
-use ashyo::runtime::{Error, Paths, Runtime};
+use ashyo::runtime::{Error, Runtime};
+use ashyo::storage::{Name, Storage};
 use serde_json::{Value, json};
 
+use crate::memory::Memory;
 use crate::scratch;
 use crate::staging;
 
 use scratch::{files, seeded_credentials};
 use staging::api_key;
 
-fn mode(path: &Path) -> u32 {
-    fs::metadata(path).unwrap().permissions().mode() & 0o777
-}
-
-fn read(path: &Path) -> Value {
-    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+fn read(memory: &Memory) -> Value {
+    serde_json::from_str(&memory.file(Name::Credentials).unwrap()).unwrap()
 }
 
 fn refused(runtime: &Runtime) -> auth::Error {
@@ -29,87 +26,13 @@ fn refused(runtime: &Runtime) -> auth::Error {
 }
 
 #[test]
-fn the_file_lives_in_the_data_directory_beside_the_chats() {
-    let root = scratch::dir("path");
-    let data = root.join("data");
-    unsafe {
-        std::env::set_var("XDG_DATA_HOME", &data);
-        std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-    }
-    let paths = Paths::from_env().unwrap();
-    assert_eq!(paths.credentials_file, data.join("ashyo").join("auth.json"));
-    assert_eq!(paths.credentials_file.parent(), paths.chats_dir.parent(), "beside the chats");
-    let paths = scratch::paths("path-scratch");
-    assert_eq!(paths.credentials_file, paths.chats_dir.parent().unwrap().join("auth.json"), "under its scratch root");
-    assert_eq!(Paths::credentials_file(&paths.chats_dir), paths.credentials_file);
-}
-
-#[test]
-fn the_file_is_owner_only_in_an_owner_only_directory() {
-    let (paths, runtime) = scratch::prepared("modes");
-    let file = &paths.credentials_file;
-    let dir = file.parent().unwrap();
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(!file.exists());
-    runtime.add_account(openrouter::KEY, "Personal").unwrap();
-    assert_eq!(mode(file), 0o600);
-    assert_eq!(mode(dir), 0o700, "an existing directory chmodded");
-    let left: Vec<_> = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
-    assert!(!left.iter().any(|name| name.to_string_lossy().ends_with(".tmp")), "no temporary left: {left:?}");
-    let fresh = scratch::dir("modes-fresh").join("a").join("auth.json");
-    Store::new(fresh.clone()).write(&auth::Sidecar::default()).unwrap();
-    assert_eq!(mode(&fresh), 0o600);
-    assert_eq!(mode(fresh.parent().unwrap()), 0o700, "a new directory");
-}
-
-#[test]
-fn a_planted_symlink_neither_diverts_nor_blocks_a_save() {
-    let (paths, runtime) = scratch::prepared("temporary-symlink");
-    let file = &paths.credentials_file;
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let target = file.with_file_name("planted.json");
-    fs::write(&target, "planted").unwrap();
-    let planted = file.with_extension("tmp");
-    symlink(&target, &planted).unwrap();
-    runtime.set_credential(openrouter::KEY, "Personal", api_key("sk")).unwrap();
-    assert_eq!(fs::read_to_string(&target).unwrap(), "planted", "not followed");
-    assert!(fs::symlink_metadata(&planted).unwrap().file_type().is_symlink());
-    let metadata = fs::symlink_metadata(file).unwrap();
-    assert!(metadata.file_type().is_file(), "no symlink renamed into place");
-    assert_eq!(mode(file), 0o600);
-    assert_eq!(read(file)["accounts"]["openrouter"]["Personal"], api_key("sk"));
-}
-
-#[test]
 fn an_absent_file_holds_no_account() {
-    let (paths, runtime) = scratch::prepared("absent");
+    let (memory, runtime) = scratch::prepared();
     assert_eq!(runtime.accounts(openrouter::KEY).unwrap(), Vec::<String>::new());
     assert_eq!(runtime.credential(openrouter::KEY, "Personal").unwrap(), None);
-    let store = Store::new(paths.credentials_file.clone());
+    let store = Store::new(memory.storage());
     assert_eq!(store.load().unwrap(), auth::Sidecar::default());
-    assert!(!paths.credentials_file.exists(), "reading writes nothing");
-}
-
-#[test]
-fn a_symlink_a_directory_or_a_readable_file_is_refused() {
-    let (paths, runtime) = scratch::prepared("refusals");
-    let file = &paths.credentials_file;
-    let target: PathBuf = file.with_file_name("elsewhere.json");
-    fs::write(&target, json!({"version": 1}).to_string()).unwrap();
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
-    symlink(&target, file).unwrap();
-    assert!(matches!(refused(&runtime), auth::Error::NotRegular { .. }));
-    fs::remove_file(file).unwrap();
-    fs::create_dir(file).unwrap();
-    assert!(matches!(refused(&runtime), auth::Error::NotRegular { .. }));
-    fs::remove_dir(file).unwrap();
-    fs::write(file, json!({"version": 1}).to_string()).unwrap();
-    fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
-    let error = refused(&runtime);
-    assert!(matches!(error, auth::Error::Permissions { mode: 0o644, .. }), "{error}");
-    assert!(error.to_string().ends_with("permissions 0644 expose credentials; require 0600"));
-    assert!(runtime.add_account(openrouter::KEY, "Personal").is_err(), "nothing written over it");
-    assert_eq!(mode(file), 0o644);
+    assert!(!memory.exists(Name::Credentials), "reading writes nothing");
 }
 
 #[test]
@@ -126,8 +49,8 @@ fn a_body_that_is_not_the_envelope_is_refused() {
             "accounts.openrouter.Personal",
         ),
     ];
-    for (index, (value, at)) in cases.into_iter().enumerate() {
-        let (_, runtime) = seeded_credentials(&format!("envelope-{index}"), &value);
+    for (value, at) in cases {
+        let (_, runtime) = seeded_credentials(&value);
         match refused(&runtime) {
             auth::Error::Version { .. } => assert_eq!(at, "version"),
             auth::Error::Envelope { at: found, .. } => assert_eq!(found, at),
@@ -141,25 +64,25 @@ fn what_the_store_does_not_interpret_is_written_back_unchanged() {
     let go = json!({"openrouter": {"type": "api_key", "apiKey": "go-key"}});
     let gone = json!({"Old": {"type": "api_key", "api_key": "old-key", "note": 1}});
     let value = json!({"version": 1, "providers": go, "accounts": {"retired": gone}, "extra": [1]});
-    let (paths, runtime) = seeded_credentials("unknown", &value);
+    let (memory, runtime) = seeded_credentials(&value);
     runtime.set_credential(openrouter::KEY, "Personal", api_key("sk")).unwrap();
-    let written = read(&paths.credentials_file);
+    let written = read(&memory);
     assert_eq!(written["providers"], go);
     assert_eq!(written["extra"], json!([1]));
     assert_eq!(written["accounts"]["retired"], gone);
     assert_eq!(written["accounts"]["openrouter"]["Personal"], api_key("sk"));
     let go_only = json!({"version": 1, "providers": go});
-    let (paths, runtime) = seeded_credentials("unknown-go-only", &go_only);
+    let (memory, runtime) = seeded_credentials(&go_only);
     assert_eq!(runtime.accounts(openrouter::KEY).unwrap(), Vec::<String>::new());
     runtime.add_account(koboldcpp::KEY, "Home").unwrap();
-    let written = read(&paths.credentials_file);
+    let written = read(&memory);
     assert_eq!(written["providers"], go);
     assert_eq!(written["accounts"], json!({"koboldcpp": {"Home": {"type": "none"}}}));
 }
 
 #[test]
 fn accounts_are_named_under_the_preset_name_rules() {
-    let (paths, runtime) = scratch::prepared("names");
+    let (memory, runtime) = scratch::prepared();
     let provider = openrouter::KEY;
     assert_eq!(runtime.add_account(provider, "  My \t Work  ").unwrap(), "My Work");
     assert_eq!(runtime.add_account(koboldcpp::KEY, "My Work").unwrap(), "My Work");
@@ -187,15 +110,14 @@ fn accounts_are_named_under_the_preset_name_rules() {
     let missing = runtime.remove_account(provider, "Home").unwrap_err();
     assert!(matches!(missing, Error::UnknownAccount { .. }));
     assert_eq!(
-        read(&paths.credentials_file)["accounts"],
+        read(&memory)["accounts"],
         json!({"openrouter": {"My Work": {"type": "none"}}, "koboldcpp": {"My Work": {"type": "none"}}})
     );
 }
 
 #[test]
 fn only_the_allowed_source_files_read_the_environment() {
-    const ALLOWED: [&str; 6] =
-        ["config/mod.rs", "chat/mod.rs", "main.rs", "tui/clipboard.rs", "tui/files.rs", "tui/tests/files.rs"];
+    const ALLOWED: [&str; 5] = ["disk.rs", "main.rs", "tui/clipboard.rs", "tui/files.rs", "tui/tests/files.rs"];
     const READS: [&str; 4] = ["env::var", "var_os", "std::env::", "use std::env"];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut reading = Vec::new();

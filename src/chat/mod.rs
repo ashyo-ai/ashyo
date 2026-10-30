@@ -17,8 +17,6 @@ mod walk;
 mod write;
 
 use std::collections::BTreeMap;
-use std::env;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -29,8 +27,8 @@ use uuid::Uuid;
 use crate::config::{Kind, LoreSettings};
 
 pub use content::Text;
+pub use database::{Fault, Records, Store, hash};
 pub(crate) use database::{Reader, default_name, hex};
-pub use database::{Records, Store, hash};
 pub(crate) use domain::chat_name;
 pub use domain::{Branched, Chat, LABEL_LIMIT, collapse_extra_whitespace};
 pub use error::{Error, Result};
@@ -205,12 +203,4 @@ pub struct Tokens {
     pub content: Option<u32>,
     pub completion: Option<u32>,
     pub reasoning: Option<u32>,
-}
-
-pub fn default_chats_dir() -> Result<PathBuf> {
-    let absolute = |name| env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
-    let base = absolute("XDG_DATA_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".local").join("share")))
-        .ok_or(Error::NoDataDir)?;
-    Ok(base.join("ashyo").join("chats"))
 }

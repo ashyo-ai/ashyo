@@ -17,8 +17,6 @@ pub enum Error {
     Io { path: PathBuf, error: io::Error },
     #[error("config file is not valid JSON: {0}")]
     Parse(serde_json::Error),
-    #[error("neither XDG_CONFIG_HOME nor HOME is set")]
-    NoConfigDir,
     #[error("invalid value for config field at {path}")]
     InvalidValue { path: String, reason: Refusal, field: Option<Field> },
     #[error("missing required config key at {path}")]
@@ -74,7 +72,6 @@ impl Error {
             Error::InvalidValue { field, .. } => field.is_some(),
             Error::Io { .. }
             | Error::Parse(_)
-            | Error::NoConfigDir
             | Error::MissingKey { .. }
             | Error::DuplicateName { .. }
             | Error::DuplicateUid { .. }

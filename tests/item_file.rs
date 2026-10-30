@@ -1,5 +1,3 @@
-use std::fs;
-
 use ashyo::config::{Config, Error, Kind, Protocol};
 use ashyo::runtime;
 use serde_json::{Map, Value, json};
@@ -140,31 +138,12 @@ fn an_absent_field_takes_its_type_s_default_and_a_display_name_the_file_s_own_na
 
 #[test]
 fn the_runtime_saves_an_import_and_logs_it() {
-    let (paths, runtime) = scratch::prepared("item-import");
+    let (memory, runtime) = scratch::prepared();
     let mark = logs::mark();
     let file = json!({"kind": "persona", "name": "Ada", "description": "Me."});
     runtime.import_item(file.to_string().as_bytes()).unwrap();
     let logged = "INFO ashyo::runtime Imported library item Persona \"Ada\"";
     assert!(logs::lines_since(mark).iter().any(|line| line == logged), "{logged}");
-    let saved = Config::load(&paths.config_file).unwrap();
+    let saved = Config::load(&memory).unwrap();
     assert!(saved.personas.iter().any(|persona| persona.name == "Ada"), "the import is saved in the config");
-}
-
-#[test]
-fn the_runtime_writes_an_export_through_a_temporary_file_of_its_own() {
-    let (paths, runtime) = scratch::prepared("item-file");
-    fs::create_dir_all(paths.data_dir()).unwrap();
-    let path = paths.data_dir().join("User.json");
-    let planted = paths.data_dir().join("User.tmp");
-    fs::write(&planted, "Mine.").unwrap();
-    runtime.export_item(Kind::Persona, "User", &path).unwrap();
-    let text = fs::read_to_string(&path).unwrap();
-    assert_eq!(text, runtime.config().export_item(Kind::Persona, "User").unwrap());
-    assert_eq!(fs::read_to_string(&planted).unwrap(), "Mine.", "a sibling the export does not own is left alone");
-    let names = fs::read_dir(paths.data_dir()).unwrap().map(|entry| entry.unwrap().file_name());
-    let left: Vec<_> = names.filter(|name| name.to_string_lossy().ends_with(".tmp")).collect();
-    assert_eq!(left, ["User.tmp"], "no temporary file left");
-    let longest = paths.data_dir().join(format!("{}.json", "é".repeat(125)));
-    runtime.export_item(Kind::Persona, "User", &longest).unwrap();
-    assert_eq!(fs::read_to_string(&longest).unwrap(), text, "a file name of 255 bytes");
 }

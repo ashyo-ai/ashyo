@@ -1,0 +1,348 @@
+use std::env;
+use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use ashyo::chat::Fault;
+use ashyo::storage::{Build, FileError, Name, Stamp, Storage};
+use rusqlite::{Connection, OpenFlags};
+
+const TEMP_NAME_BYTES: usize = 128;
+
+pub struct Disk {
+    config: PathBuf,
+    data: PathBuf,
+    locks: Mutex<Vec<File>>,
+}
+
+fn failed(path: &Path) -> impl FnOnce(io::Error) -> FileError {
+    let path = path.to_owned();
+    move |source| FileError { path, source }
+}
+
+fn create_temp(path: &Path, mode: u32) -> io::Result<(File, PathBuf)> {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = &name[..name.floor_char_boundary(TEMP_NAME_BYTES)];
+    loop {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
+        let count = WRITES.fetch_add(1, Ordering::Relaxed);
+        let temp = path.with_file_name(format!(".{name}-{}-{count}-{nanos}.tmp", process::id()));
+        match OpenOptions::new().write(true).create_new(true).mode(mode).open(&temp) {
+            Ok(file) => return Ok((file, temp)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn folder(path: &Path) -> &Path {
+    path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
+pub fn write_atomic(path: &Path, text: &str, private: bool) -> io::Result<()> {
+    let (mut file, temp) = create_temp(path, if private { 0o600 } else { 0o666 })?;
+    let result = (|| {
+        if private {
+            file.set_permissions(Permissions::from_mode(0o600))?;
+        }
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, path)?;
+        File::open(folder(path))?.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn remove_sidecars(path: &Path) -> io::Result<()> {
+    ["-wal", "-shm"]
+        .iter()
+        .try_for_each(|suffix| remove_if_present(&PathBuf::from(format!("{}{suffix}", path.display()))))
+}
+
+fn remove_database(path: &Path) -> io::Result<()> {
+    remove_if_present(path)?;
+    remove_sidecars(path)
+}
+
+fn credentials(path: &Path) -> io::Result<Option<String>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        metadata => metadata?,
+    };
+    if !metadata.file_type().is_file() {
+        return Err(io::Error::other("the credentials file must be a regular file, not a symlink"));
+    }
+    let mode = metadata.mode() & 0o777;
+    if mode & 0o077 != 0 {
+        return Err(io::Error::other(format!("permissions {mode:04o} expose credentials; require 0600")));
+    }
+    fs::read_to_string(path).map(Some)
+}
+
+impl Disk {
+    pub fn from_env() -> Result<Disk, &'static str> {
+        let absolute = |name| env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
+        let home = |under: &str| absolute("HOME").map(|home| home.join(under));
+        let data = absolute("XDG_DATA_HOME").or_else(|| home(".local/share"));
+        let data = data.ok_or("neither XDG_DATA_HOME nor HOME is set")?;
+        let config = absolute("XDG_CONFIG_HOME").or_else(|| home(".config"));
+        Ok(Disk::at(config.ok_or("neither XDG_CONFIG_HOME nor HOME is set")?.join("ashyo"), data.join("ashyo")))
+    }
+
+    pub fn at(config: PathBuf, data: PathBuf) -> Disk {
+        Disk { config, data, locks: Mutex::default() }
+    }
+
+    pub fn data(&self) -> &Path {
+        &self.data
+    }
+
+    fn chats_folder(&self) -> PathBuf {
+        self.data.join("chats")
+    }
+}
+
+impl Storage for Disk {
+    fn lock(&self) -> Result<(), FileError> {
+        let mut folders: Vec<PathBuf> = Vec::new();
+        for dir in [self.config.clone(), self.chats_folder()] {
+            fs::create_dir_all(&dir).map_err(failed(&dir))?;
+            let folder = fs::canonicalize(&dir).map_err(failed(&dir))?;
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        let mut locks = Vec::new();
+        for folder in folders {
+            let file = File::open(&folder).map_err(failed(&folder))?;
+            file.try_lock().map_err(|error| failed(&folder)(error.into()))?;
+            locks.push(file);
+        }
+        *self.locks.lock().unwrap_or_else(PoisonError::into_inner) = locks;
+        Ok(())
+    }
+
+    fn place(&self, name: Name) -> PathBuf {
+        match name {
+            Name::Config => self.config.join("ashyo.json"),
+            Name::Credentials => self.data.join("auth.json"),
+            Name::Chat(name) => self.chats_folder().join(name),
+        }
+    }
+
+    fn exists(&self, name: Name) -> bool {
+        self.place(name).is_file()
+    }
+
+    fn stamp(&self, name: Name) -> Stamp {
+        fs::metadata(self.place(name)).map_or_else(
+            |_| Stamp::default(),
+            |metadata| Stamp { size: metadata.len(), modified: metadata.modified().ok(), mode: metadata.mode() },
+        )
+    }
+
+    fn chats(&self) -> Result<Vec<(String, Stamp)>, FileError> {
+        let dir = self.chats_folder();
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&dir).map_err(failed(&dir))? {
+            let path = entry.map_err(failed(&dir))?.path();
+            let name = path.file_name().and_then(|name| name.to_str()).map(str::to_owned);
+            if let Some(name) = name.filter(|_| path.is_file() && path.extension().is_some_and(|ext| ext == "db")) {
+                names.push(name);
+            }
+        }
+        names.sort_unstable();
+        Ok(names.into_iter().map(|name| (name.clone(), self.stamp(Name::Chat(&name)))).collect())
+    }
+
+    fn read(&self, name: Name) -> Result<Option<String>, FileError> {
+        let path = self.place(name);
+        let read = match name {
+            Name::Credentials => credentials(&path),
+            _ => match fs::read_to_string(&path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                read => read.map(Some),
+            },
+        };
+        read.map_err(failed(&path))
+    }
+
+    fn write(&self, name: Name, text: &str) -> Result<(), FileError> {
+        let path = self.place(name);
+        let (dir, private) = (folder(&path), name == Name::Credentials);
+        let made = DirBuilder::new().recursive(true).mode(if private { 0o700 } else { 0o777 }).create(dir);
+        let owned = |()| if private { fs::set_permissions(dir, Permissions::from_mode(0o700)) } else { Ok(()) };
+        made.and_then(owned).map_err(failed(dir))?;
+        write_atomic(&path, text, private).map_err(failed(&path))
+    }
+
+    fn connect(&self, name: Name) -> rusqlite::Result<Connection> {
+        Connection::open_with_flags(
+            self.place(name),
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+    }
+
+    fn publish(&self, name: Name, build: Build) -> Result<(), Fault> {
+        let path = self.place(name);
+        let temp = path.with_extension("db.tmp");
+        remove_database(&temp)?;
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let built = (|| {
+            build(Connection::open_with_flags(&temp, flags)?)?;
+            File::open(&temp)?.sync_all()?;
+            remove_sidecars(&path)?;
+            fs::rename(&temp, &path)?;
+            Ok(File::open(folder(&path))?.sync_all()?)
+        })();
+        if built.is_err() {
+            let _ = remove_database(&temp);
+        }
+        built
+    }
+
+    fn remove(&self, name: Name) -> Result<(), FileError> {
+        let path = self.place(name);
+        remove_database(&path).map_err(failed(&path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+    use std::os::unix::fs::symlink;
+    use std::sync::Arc;
+
+    use ashyo::chat::Role;
+    use ashyo::runtime::{Error, Runtime};
+    use ashyo::transport::{self, Network, Request, Response, Stop};
+
+    use super::*;
+    use crate::support::scratch;
+
+    struct Offline;
+
+    impl Network for Offline {
+        fn call(&self, _: &Request, _: &Stop) -> transport::Result<Response> {
+            Err(transport::Error::EndpointRefused { message: None })
+        }
+
+        fn stream(&self, _: &Request, _: &Stop) -> transport::Result<Box<dyn Read + Send>> {
+            Err(transport::Error::EndpointRefused { message: None })
+        }
+    }
+
+    fn disk(root: &Path) -> Disk {
+        Disk::at(root.join("config"), root.join("data"))
+    }
+
+    fn prepared(disk: Disk) -> Result<Runtime, Error> {
+        Runtime::prepare(Arc::new(disk), Arc::new(Offline))
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().mode() & 0o777
+    }
+
+    #[test]
+    fn a_chat_written_through_a_runtime_reopens_in_the_next() {
+        let root = scratch::dir("reopened");
+        let runtime = prepared(disk(&root)).unwrap();
+        let id = runtime.create_chat(false);
+        runtime.add_message(&id, Role::User, "Hello.").unwrap();
+        runtime.close_chat(&id).unwrap();
+        assert!(runtime.flush().is_empty());
+        let written = runtime.list_chats();
+        drop(runtime);
+        let runtime = prepared(disk(&root)).unwrap();
+        assert_eq!(runtime.list_chats(), written, "scanned from the folder as it was written");
+        assert_eq!(runtime.open_chat(&id).unwrap().turns[0].alternates[0].content.as_str(), "Hello.");
+    }
+
+    #[test]
+    fn the_chats_listing_holds_the_regular_db_files_in_name_order() {
+        let root = scratch::dir("listing");
+        let chats = root.join("data").join("chats");
+        fs::create_dir_all(chats.join("folder.db")).unwrap();
+        for (name, text) in [("b.db", "Bee."), ("a.db", "A."), ("notes.txt", "")] {
+            fs::write(chats.join(name), text).unwrap();
+        }
+        let listed = disk(&root).chats().unwrap();
+        let sizes: Vec<(&str, u64)> = listed.iter().map(|(name, stamp)| (name.as_str(), stamp.size)).collect();
+        assert_eq!(sizes, [("a.db", 2), ("b.db", 4)]);
+    }
+
+    #[test]
+    fn the_credentials_are_written_owner_only_in_an_owner_only_folder() {
+        let root = scratch::made("modes");
+        let (disk, data) = (disk(&root), root.join("data"));
+        fs::create_dir_all(&data).unwrap();
+        fs::set_permissions(&data, Permissions::from_mode(0o755)).unwrap();
+        disk.write(Name::Credentials, "{}").unwrap();
+        assert_eq!((mode(&data.join("auth.json")), mode(&data)), (0o600, 0o700));
+        assert_eq!(fs::read_dir(&data).unwrap().count(), 1, "no temporary file left");
+    }
+
+    #[test]
+    fn credentials_behind_a_link_in_a_folder_or_readable_by_others_are_refused() {
+        let root = scratch::made("refusals");
+        let (disk, file) = (disk(&root), root.join("data").join("auth.json"));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let refused = || disk.read(Name::Credentials).unwrap_err().source.to_string();
+        symlink(root.join("elsewhere.json"), &file).unwrap();
+        let link = refused();
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        let folder = refused();
+        fs::remove_dir(&file).unwrap();
+        fs::write(&file, "{}").unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
+        let linked = "the credentials file must be a regular file, not a symlink";
+        assert_eq!([link, folder, refused()], [linked, linked, "permissions 0644 expose credentials; require 0600"]);
+    }
+
+    #[test]
+    fn a_second_runtime_on_the_same_folders_is_refused_until_the_first_is_dropped() {
+        let root = scratch::dir("one-copy");
+        let first = prepared(disk(&root)).unwrap();
+        let Err(error) = prepared(disk(&root)) else { panic!("a second runtime shared the folders") };
+        assert_eq!(error.to_string(), "Another copy of Ashyo is already running.");
+        drop(first);
+        prepared(Disk::at(root.join("data").join("chats"), root.join("data"))).unwrap();
+    }
+
+    #[test]
+    fn a_write_goes_through_a_temporary_file_of_its_own() {
+        let root = scratch::made("export");
+        let planted = root.join("User.tmp");
+        fs::write(&planted, "Mine.").unwrap();
+        write_atomic(&root.join("User.json"), "Yours.", false).unwrap();
+        let longest = root.join(format!("{}.json", "é".repeat(125)));
+        write_atomic(&longest, "Long.", false).unwrap();
+        let mut names: Vec<String> = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        let longest = longest.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(names, ["User.json", "User.tmp", &longest], "a sibling left alone and no temporary file left");
+        assert_eq!(fs::read_to_string(&planted).unwrap(), "Mine.");
+    }
+}

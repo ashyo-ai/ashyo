@@ -239,21 +239,15 @@ pub fn read_timed_effects(records: Option<&Records>, chat: &Chat, skipped_turn: 
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::Path;
-
     use super::*;
     use crate::chat::tests::committed;
-    use crate::chat::{Message, Patch, SettingsPatch, Store, Turn};
+    use crate::chat::{Message, Patch, SettingsPatch, Turn};
     use crate::config::{Config, ProviderKey};
     use crate::context::{LoreRolls, TimedEffect, Transcript};
     use crate::prompt::Macros;
 
     #[test]
     fn the_nearest_recorded_reply_is_read_and_one_copied_since_the_last_save_reads_its_origin_s_record() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp").join("record-timed-copy");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
         let mut config = Config::default();
         let mut chat = Chat::new(None);
         let provider = Patch::from(ProviderKey::all().next());
@@ -274,7 +268,7 @@ mod tests {
         chat.keep_snapshot(reply, snapshot.clone());
         chat.register_turn(Turn::new(Message::human(&chat, &config, "Two.".to_owned())));
         chat.register_turn(Turn::new(Message::model(&chat, &config)));
-        let store = Store::unsynced(dir.join("chat.db"));
+        let store = crate::support::scratch::store();
         committed(&mut chat, &store);
         let mut chat = Chat::from_bundle(store.open().unwrap());
         let turn = chat.message_turn(reply).unwrap().id;

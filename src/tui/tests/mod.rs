@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{LABEL_LIMIT, Message, Patch, Spot, Store, Timing, TreeViewKind, Turn};
+use ashyo::chat::{LABEL_LIMIT, Message, Patch, Spot, Timing, TreeViewKind, Turn};
 use ashyo::config::{
     ChatSortBy, ColorScheme, Config, ContextRow, GenerationType, Kind, PromptPostProcessing, Protocol,
 };
@@ -20,8 +20,9 @@ use ashyo::context::{
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::ModelProvider;
 use ashyo::provider::{koboldcpp, llamacpp, openai_compatible, openrouter};
-use ashyo::runtime::{Answer, Error, Paths, Preview, Runtime, StreamEvent};
+use ashyo::runtime::{Answer, Error, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
+use ashyo::storage::{Name, Storage};
 use ashyo::view::{ContextUsage, Control, Loading, Number, TurnView};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
@@ -64,6 +65,7 @@ use super::theme::{P, palette};
 use super::tree::Tree;
 use crate::support::http::{self, Gate, Routes};
 use crate::support::logs as logfile;
+use crate::support::memory::Memory;
 use crate::support::scratch;
 use crate::support::staging::{self, STUB_ACCOUNT, sql, stage_stub_account};
 use crate::support::transcript::{model_message, tail_turn_id};
@@ -79,22 +81,24 @@ fn config() -> Value {
     })
 }
 
-thread_local! {
-    static ROOTS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-fn fresh_root() -> PathBuf {
+fn data() -> PathBuf {
     let thread = std::thread::current();
     let mut names = thread.name().expect("the test thread is named").rsplit("::");
     let (test, module) = (names.next().unwrap(), names.next().unwrap_or("tui"));
-    ROOTS.with(|roots| {
-        let mut roots = roots.borrow_mut();
-        let name = if roots.is_empty() { test.to_owned() } else { format!("{test}-{}", roots.len() + 1) };
-        let root = scratch::tmpdir().join("tui").join(module).join(name);
+    scratch::tmpdir().join("tui").join(module).join(test)
+}
+
+thread_local! {
+    static EMPTIED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn root() -> PathBuf {
+    let root = data();
+    if !EMPTIED.replace(true) {
         let _ = fs::remove_dir_all(&root);
-        roots.push(root.clone());
-        root
-    })
+        fs::create_dir_all(&root).unwrap();
+    }
+    root
 }
 
 thread_local! {
@@ -105,12 +109,8 @@ fn routes() -> Routes {
     ROUTES.with(Routes::clone)
 }
 
-fn root() -> PathBuf {
-    ROOTS.with(|roots| roots.borrow().last().cloned().expect("a runtime was started"))
-}
-
-fn paths() -> Paths {
-    scratch::layout(&root())
+fn memory() -> Memory {
+    scratch::backing()
 }
 
 fn runtime_with(config: impl Into<Option<Value>>) -> Arc<Runtime> {
@@ -122,11 +122,8 @@ fn stepping() -> Arc<Runtime> {
 }
 
 fn prepared(config: impl Into<Option<Value>>) -> Runtime {
-    let paths = scratch::layout(&fresh_root());
-    if let Some(config) = config.into() {
-        scratch::write_json(&paths.config_file, &config);
-    }
-    scratch::prepare_on(paths, &routes())
+    let memory = config.into().map_or_else(Memory::default, |config| scratch::holding(Name::Config, &config));
+    scratch::prepare_on(&memory, &routes())
 }
 
 fn launch() -> (App, mpsc::Sender<StreamEvent>) {
@@ -138,7 +135,7 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     let (sender, receiver) = mpsc::channel();
     let forwarder = forward(&runtime, sender.clone());
     FORWARDERS.with(|forwarders| forwarders.borrow_mut().push(forwarder));
-    let mut app = App::new(runtime, receiver);
+    let mut app = App::new(runtime, receiver, data());
     super::theme::show(app.scheme());
     let now = Rc::new(Cell::new(Instant::now()));
     let clock = Rc::clone(&now);
@@ -1104,9 +1101,9 @@ fn models() -> Vec<ashyo::provider::Model> {
     ]
 }
 
-fn chmod_auth(mode: u32) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(paths().credentials_file, fs::Permissions::from_mode(mode)).unwrap();
+fn auth_at_mode(mode: u32) {
+    let refusal = format!("permissions {mode:04o} expose credentials; require 0600");
+    memory().fail(Name::Credentials, (mode & 0o077 != 0).then_some(refusal.as_str()));
 }
 
 fn on_openrouter(app: &mut App, model: &str) {

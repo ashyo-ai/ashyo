@@ -20,8 +20,6 @@ pub enum Error {
     FormatVersion { path: PathBuf, version: i64 },
     #[error("chat id {id:?} is not a UUID")]
     InvalidId { id: String },
-    #[error("neither XDG_DATA_HOME nor HOME is set")]
-    NoDataDir,
     #[error("state is not valid JSON: {0}")]
     Parse(serde_json::Error),
     #[error("invalid value for chat field at {path}")]
@@ -82,7 +80,6 @@ impl Error {
             | Error::Database { .. }
             | Error::FormatVersion { .. }
             | Error::InvalidId { .. }
-            | Error::NoDataDir
             | Error::Parse(_)
             | Error::InvalidValue { .. }
             | Error::MissingKey { .. }

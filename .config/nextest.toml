@@ -16,7 +16,7 @@ default-filter = 'test(/^tui::/) | test(/^logging::/) | test(/^flags::/) | test(
 default-filter = 'test(/^chat::/) | test(/^chat_model::/) | test(/^transcript_file::/)'
 
 [profile.runtime]
-default-filter = 'test(/^runtime::/) | test(/^streaming::/) | test(/^view::/)'
+default-filter = 'test(/^runtime::/) | test(/^streaming::/) | test(/^view::/) | test(/^disk::/)'
 
 [profile.provider]
 default-filter = 'test(/^provider::/) | test(/^transport::/) | test(/^auth::/) | test(/^network::/)'

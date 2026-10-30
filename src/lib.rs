@@ -16,12 +16,12 @@ pub mod auth;
 pub mod chat;
 pub mod config;
 pub mod context;
-mod files;
 mod json;
 pub mod prompt;
 pub mod provider;
 pub mod report;
 pub mod runtime;
+pub mod storage;
 pub mod text;
 pub mod transcript;
 pub mod transport;
@@ -38,6 +38,7 @@ mod support {
     pub(crate) mod json;
     #[path = "log.rs"]
     pub(crate) mod logs;
+    pub(crate) mod memory;
     pub(crate) mod scratch;
     pub(crate) mod staging;
     pub(crate) mod transcript;

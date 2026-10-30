@@ -4,13 +4,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ashyo::config::Kind;
-use ashyo::runtime::{self, Answer, DialogState, Runtime, Saved};
+use ashyo::runtime::{self, Answer, Runtime, Saved};
 use ashyo::transcript::Format;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use log::info;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui_explorer::{File, FileExplorer, FileExplorerBuilder};
+use serde::Deserialize;
+use serde_json::json;
 
 use super::app::{Action, Command, logged};
 use super::board::{LOADING, NAME_REQUIRED};
@@ -20,6 +23,7 @@ use super::popup::{Outcome, Popup};
 use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
 use super::surface::{Answered, Pane};
 use super::theme::{P, band, bold, fg};
+use crate::disk::write_atomic;
 
 pub const IMPORT_KEYS: &str = "enter: open or pick, backspace: parent, alt+h: hidden files, esc: back";
 
@@ -79,13 +83,41 @@ impl Pick {
     }
 
     fn write(&self, runtime: &Runtime, path: &Path) -> runtime::Result<()> {
-        match self {
-            Pick::Export(kind, name) => runtime.export_item(*kind, name, path),
-            Pick::ExportTranscript(ChatExport { chat, label, format }) => {
-                runtime.export_transcript(chat, label, *format, path)
+        let (text, what) = match self {
+            Pick::Export(kind, name) => {
+                (runtime.config().export_item(*kind, name)?, format!("library item {kind:?} {name:?}"))
             }
-            Pick::Import | Pick::ImportTranscript => Ok(()),
-        }
+            Pick::ExportTranscript(ChatExport { chat, label, format }) => {
+                (runtime.export_transcript(chat, label, *format)?, format!("chat {chat} as {}", format.label()))
+            }
+            Pick::Import | Pick::ImportTranscript => return Ok(()),
+        };
+        write_atomic(path, &text, false).map_err(|error| runtime::Error::Io { path: path.to_owned(), error })?;
+        info!("Exported {what} to {}", path.display());
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct DialogState {
+    pub directory: Option<PathBuf>,
+    pub hidden: bool,
+    #[serde(skip)]
+    file: PathBuf,
+}
+
+impl DialogState {
+    pub fn load(data: &Path) -> DialogState {
+        let file = data.join("file-dialog.json");
+        let saved = fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok());
+        DialogState { file, ..saved.unwrap_or_default() }
+    }
+
+    pub fn save(&self) -> runtime::Result<()> {
+        let directory = self.directory.as_ref().map(|directory| directory.to_string_lossy());
+        let text = json!({"directory": directory, "hidden": self.hidden}).to_string();
+        write_atomic(&self.file, &text, false).map_err(|error| runtime::Error::Io { path: self.file.clone(), error })
     }
 }
 
@@ -294,7 +326,7 @@ impl Files {
             _ => runtime.start_request("file read", read(path)),
         };
         self.loading = Some(request);
-        (request, runtime.save_file_dialog(&self.state))
+        (request, self.state.save())
     }
 
     pub fn save(&mut self, runtime: &Runtime, path: PathBuf, replace: bool) -> (u64, runtime::Result<()>) {
@@ -302,7 +334,7 @@ impl Files {
         self.writing = true;
         let request = runtime.start_request("export", export(self.pick.clone(), path, replace));
         self.loading = Some(request);
-        (request, runtime.save_file_dialog(&self.state))
+        (request, self.state.save())
     }
 
     fn saved(&mut self, saved: Saved) -> Option<PathBuf> {
@@ -494,7 +526,7 @@ impl Pane for Files {
                 let hidden = self.state.hidden;
                 self.listed(listed);
                 if self.state.hidden != hidden
-                    && let Err(e) = runtime.save_file_dialog(&self.state)
+                    && let Err(e) = self.state.save()
                 {
                     return Answered::Failed(e);
                 }

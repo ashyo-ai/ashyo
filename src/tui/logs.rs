@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ashyo::runtime::{self, Answer, Runtime};
@@ -126,13 +126,10 @@ impl Logs {
         }
     }
 
-    pub fn read(&mut self, runtime: &Runtime) -> u64 {
-        let request = runtime.start_request("log file read", |runtime| {
-            let path = runtime.data_dir().join(LOG_FILE);
-            match tail(&path, LINES) {
-                Ok((text, cut)) => Ok(Answer::Tail { text, cut }),
-                Err(error) => Err(runtime::Error::Io { path, error }),
-            }
+    pub fn read(&mut self, runtime: &Runtime, path: PathBuf) -> u64 {
+        let request = runtime.start_request("log file read", move |_| match tail(&path, LINES) {
+            Ok((text, cut)) => Ok(Answer::Tail { text, cut }),
+            Err(error) => Err(runtime::Error::Io { path, error }),
         });
         (self.loading, self.failure) = (Some(request), None);
         (self.text, self.cut, self.matches) = (String::new(), false, Vec::new());

@@ -7,10 +7,6 @@ use crate::provider::ProviderKey;
 pub enum Error {
     #[error("{}: {error}", .path.display())]
     Io { path: PathBuf, error: io::Error },
-    #[error("{}: the credentials file must be a regular file, not a symlink", .path.display())]
-    NotRegular { path: PathBuf },
-    #[error("{}: permissions {mode:04o} expose credentials; require 0600", .path.display())]
-    Permissions { path: PathBuf, mode: u32 },
     #[error("{}: {error}", .path.display())]
     Parse { path: PathBuf, error: serde_json::Error },
     #[error("{}: unsupported credentials file version; require {}", .path.display(), super::VERSION)]

@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Branched, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, Store, TreeViewKind, Turn, Unsaved, hash,
+    Branched, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, TreeViewKind, Turn, Unsaved, hash,
 };
 use ashyo::config::{Config, Kind};
+use ashyo::storage::{Name, Storage};
 use serde_json::{Value, json};
 
 use crate::bundle;
@@ -646,7 +647,7 @@ fn loads_without(kind: &str, remove: fn(&mut Value)) {
         vec![message("a", Role::User, "Ada"), message("b", Role::Assistant, "Aria"), generated("c", 1.0, 0.5)],
         0,
     )];
-    let (paths, runtime) = scratch::seeded(&format!("only-{kind}"), &full_config);
+    let (memory, runtime) = scratch::seeded(&full_config);
     let id = runtime.create_chat(false);
     let written = |chat: &mut Chat| {
         chat.state = full_state;
@@ -660,8 +661,8 @@ fn loads_without(kind: &str, remove: fn(&mut Value)) {
     assert_eq!(runtime.flush(), Vec::<String>::new());
     drop(runtime);
     remove(&mut full_config);
-    scratch::write_json(&paths.config_file, &full_config);
-    let runtime = scratch::prepare(paths);
+    memory.write(Name::Config, &full_config.to_string()).unwrap();
+    let runtime = scratch::prepare(&memory);
     let chat = runtime.open_chat(&id).unwrap();
     let reset = |expected: &mut State, key: &str| {
         let (kind, preset) = match key {
@@ -688,7 +689,7 @@ fn loads_without(kind: &str, remove: fn(&mut Value)) {
     assert_eq!(*chat.state.overrides(Kind::Connection).unwrap(), map(json!({"port": port})), "kept");
     assert_eq!(*chat.turns, turns);
     assert_eq!(chat.unsaved(), kind != "none", "a normalized state is left to write");
-    let written = Store::new(scratch::saved(&runtime, &id)).open().unwrap();
+    let written = memory.store(&scratch::saved(&runtime, &id)).open().unwrap();
     assert_eq!((written.state, written.turns), (expected, turns));
 }
 
@@ -702,7 +703,6 @@ scenarios! { loading_resets_only_the_selections_whose_items_are_absent:
 }
 
 #[test]
-fn opening_a_directory_without_a_chat_fails() {
-    let dir = scratch::dir("missing");
-    assert!(matches!(Store::new(dir).open(), Err(Error::NotAChat { .. })));
+fn opening_a_name_without_a_chat_fails() {
+    assert!(matches!(scratch::store().open(), Err(Error::NotAChat { .. })));
 }

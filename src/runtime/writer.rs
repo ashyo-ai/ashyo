@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
@@ -12,10 +11,6 @@ use super::{Error, Runtime, StreamEvent, catalog};
 pub(super) const WRITE_INTERVAL: Duration = Duration::from_secs(3);
 
 impl Runtime {
-    fn store(&self, path: PathBuf) -> Store {
-        if self.paths.durable { Store::new(path) } else { Store::unsynced(path) }
-    }
-
     pub(super) fn write_due(&self, now: Instant) {
         {
             let mut shared = self.lock();
@@ -45,14 +40,14 @@ impl Runtime {
                 return Vec::new();
             }
             let unsaved = shared.open_chats.values().filter(|chat| !chat.temporary && chat.unsaved());
-            let mut paths: Vec<(String, PathBuf)> = (unsaved.chain(shared.closed.values()))
-                .map(|chat| (chat.id.clone(), self.chat_path(shared, chat)))
+            let mut names: Vec<(String, String)> = (unsaved.chain(shared.closed.values()))
+                .map(|chat| (chat.id.clone(), Runtime::chat_name(shared, chat)))
                 .collect();
-            paths.sort_unstable();
-            let commits: Vec<(Store, Commit)> = (paths.into_iter())
-                .filter_map(|(id, path)| {
+            names.sort_unstable();
+            let commits: Vec<(Store, Commit)> = (names.into_iter())
+                .filter_map(|(id, name)| {
                     let chat = shared.open_chats.get_mut(&id).or(shared.closed.get_mut(&id))?;
-                    let store = self.store(path);
+                    let store = self.store(&name);
                     let commit = chat.take_commit(&store);
                     Some((store, commit))
                 })
@@ -89,7 +84,7 @@ impl Runtime {
     fn write_commit(&self, store: &Store, commit: Commit, cleanups: &mut Vec<String>) -> Option<String> {
         let id = commit.meta.id.clone();
         let written = store.commit(&commit);
-        let stamp = catalog::stamp(store.path());
+        let stamp = store.stamp();
         let mut guard = self.lock();
         let shared = &mut *guard;
         shared.writing.retain(|writing| *writing != id);
@@ -104,7 +99,7 @@ impl Runtime {
                 if let Some(chat) = shared.open_chats.get_mut(&id).or(shared.closed.get_mut(&id)) {
                     chat.land_commit(&commit);
                 }
-                shared.catalog.insert(id.clone(), catalog::entry_at(commit.meta, store.path().to_owned(), stamp));
+                shared.catalog.insert(id.clone(), catalog::entry_at(&*self.storage, commit.meta, store.name(), stamp));
                 if shared.closed.get(&id).is_some_and(|chat| !chat.unwritten()) {
                     shared.closed.remove(&id);
                     cleanups.push(id);
@@ -140,7 +135,7 @@ impl Runtime {
 
     fn sweep_written(&self, ids: &[String]) -> usize {
         for (index, id) in ids.iter().enumerate() {
-            let (path, scan) = {
+            let (name, scan) = {
                 let mut shared = self.lock();
                 if shared.streams() {
                     return index;
@@ -154,9 +149,9 @@ impl Runtime {
                     continue;
                 }
                 shared.sweeping.push(id.clone());
-                (shared.catalog.get(id).map(|entry| entry.path.clone()), shared.orphaned.remove(id))
+                (shared.catalog.get(id).map(|entry| entry.name.clone()), shared.orphaned.remove(id))
             };
-            let swept = match path.filter(|path| path.is_file()).map(|path| self.store(path)) {
+            let swept = match name.map(|name| self.store(&name)).filter(Store::stored) {
                 Some(store) if scan => store.sweep(id),
                 Some(store) => store.vacuum(),
                 None => Ok(()),

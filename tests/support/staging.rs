@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -13,6 +13,7 @@ use ashyo::context::{LoreRolls, Snapshot};
 use ashyo::provider::{koboldcpp, llamacpp, openai_compatible, openrouter};
 use ashyo::runtime::{Runtime, StreamEvent};
 use ashyo::settings_patch;
+use ashyo::storage::{Name, Storage};
 use ashyo::view::TurnView;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -97,9 +98,8 @@ pub fn stage(runtime: &Runtime, values: Value) {
     stage_rows(runtime, &json!([{"section": "system_prompt"}]));
 }
 
-#[track_caller]
-pub fn staged(name: &str) -> Runtime {
-    let runtime = scratch::runtime(name);
+pub fn staged() -> Runtime {
+    let runtime = scratch::runtime();
     stage(&runtime, json!({}));
     runtime
 }
@@ -206,16 +206,16 @@ pub fn wait_for(mut done: impl FnMut() -> bool, why: &str) {
     }
 }
 
-pub fn sql(path: &Path, statement: &str, params: impl rusqlite::Params) {
-    rusqlite::Connection::open(path).unwrap().execute(statement, params).unwrap();
+pub fn sql(storage: &dyn Storage, chat: &str, statement: &str, params: impl rusqlite::Params) {
+    storage.connect(Name::Chat(chat)).unwrap().execute(statement, params).unwrap();
 }
 
-pub fn scalar(path: &Path, sql: &str) -> i64 {
-    rusqlite::Connection::open(path).unwrap().query_row(sql, [], |row| row.get(0)).unwrap()
+pub fn scalar(storage: &dyn Storage, chat: &str, sql: &str) -> i64 {
+    storage.connect(Name::Chat(chat)).unwrap().query_row(sql, [], |row| row.get(0)).unwrap()
 }
 
-pub fn closed(runtime: &Runtime, id: &str) -> PathBuf {
+pub fn closed(runtime: &Runtime, id: &str) -> String {
     runtime.close_chat(id).unwrap();
     assert!(runtime.flush().is_empty());
-    runtime.catalog_entry(id).unwrap().path
+    runtime.catalog_entry(id).unwrap().name
 }

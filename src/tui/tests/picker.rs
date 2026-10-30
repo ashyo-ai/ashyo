@@ -875,17 +875,16 @@ fn opening_the_picker_rescans_the_chats_folder() {
     let (mut app, _events) = start();
     let kept = saved_chat(&app, "Kept");
     let gone = saved_chat(&app, "Gone");
-    let path =
-        |app: &App, id: &str| app.runtime.list_chats().into_iter().find(|entry| entry.meta.id == id).unwrap().path;
-    let (kept, gone) = (path(&app, &kept), path(&app, &gone));
-    fs::remove_file(&gone).unwrap();
-    sql(&kept, "UPDATE chat SET name = 'Renamed'", []);
-    fs::File::open(&kept).unwrap().set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
-    let elsewhere = runtime_with(None);
+    let name =
+        |app: &App, id: &str| app.runtime.list_chats().into_iter().find(|entry| entry.meta.id == id).unwrap().name;
+    let (kept, gone, memory) = (name(&app, &kept), name(&app, &gone), memory());
+    memory.remove(Name::Chat(&gone)).unwrap();
+    sql(&memory, &kept, "UPDATE chat SET name = 'Renamed'", []);
+    let elsewhere = scratch::prepare(&memory);
     let arrived = elsewhere.create_chat(false);
     elsewhere.rename_chat(&arrived, "Arrived").unwrap();
     elsewhere.close_chat(&arrived).unwrap();
-    fs::copy(scratch::saved(&elsewhere, &arrived), kept.with_file_name("arrived.db")).unwrap();
+    scratch::saved(&elsewhere, &arrived);
     command(&mut app, "/chat");
     let shows = |app: &App, label: &str| match app.boxes.last() {
         Some(Surface::Picker(picker)) => {

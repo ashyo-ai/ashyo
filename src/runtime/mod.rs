@@ -1,6 +1,5 @@
 mod accounts;
 mod catalog;
-mod dialog;
 mod error;
 mod generation;
 mod inspection;
@@ -17,8 +16,7 @@ mod worker;
 mod writer;
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, TryLockError};
-use std::path::{Path, PathBuf};
+use std::io::ErrorKind;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -30,16 +28,15 @@ use serde_json::{Map, Value};
 
 use crate::auth;
 use crate::chat::{self, Chat, Message, Records, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
-use crate::config::{self, Config, ImportedItem, Kind};
-use crate::files::{io_error, write_atomic_unique};
+use crate::config::{Config, ImportedItem, Kind};
 use crate::prompt::{Macros, apply_context_formatting};
 use crate::report::Chain;
+use crate::storage::{Name, Storage};
 use crate::transport::Network;
 use crate::view::{BranchView, ChatView, GreetingChange, TurnView};
 
 pub use crate::chat::Direction;
 pub use catalog::{Catalog, CatalogEntry};
-pub use dialog::DialogState;
 pub use error::{Error, Result};
 pub use inspection::{Generate, Preview};
 pub use provider::Connection;
@@ -72,34 +69,6 @@ pub enum Branching {
 pub struct Labelled {
     pub spot: Spot,
     pub turn: Option<TurnView>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Paths {
-    pub config_file: PathBuf,
-    pub chats_dir: PathBuf,
-    pub credentials_file: PathBuf,
-    pub durable: bool,
-}
-
-impl Paths {
-    pub fn from_env() -> Result<Paths> {
-        let chats_dir = chat::default_chats_dir()?;
-        Ok(Paths {
-            config_file: config::default_path()?,
-            credentials_file: Paths::credentials_file(&chats_dir),
-            chats_dir,
-            durable: true,
-        })
-    }
-
-    pub fn credentials_file(chats_dir: &Path) -> PathBuf {
-        chats_dir.parent().unwrap_or(chats_dir).join(auth::FILE)
-    }
-
-    pub fn data_dir(&self) -> &Path {
-        self.chats_dir.parent().unwrap_or(&self.chats_dir)
-    }
 }
 
 struct Shared {
@@ -184,42 +153,13 @@ impl State {
 
 #[derive(Clone)]
 pub struct Runtime {
-    paths: Paths,
+    storage: Arc<dyn Storage>,
     stopped: Arc<AtomicBool>,
     state: Arc<State>,
     auth: Arc<auth::Store>,
     network: Arc<dyn Network>,
-    _folder_locks: Arc<[File]>,
     first_run: bool,
     source: chat::Source,
-}
-
-fn folder(path: &Path) -> &Path {
-    path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."))
-}
-
-fn create_dir(dir: &Path) -> Result<()> {
-    Ok(fs::create_dir_all(dir).map_err(io_error(dir))?)
-}
-
-fn lock_folder(dir: &Path) -> Result<File> {
-    let folder = File::open(dir).map_err(io_error(dir))?;
-    match folder.try_lock() {
-        Ok(()) => Ok(folder),
-        Err(TryLockError::WouldBlock) => Err(Error::AlreadyRunning),
-        Err(TryLockError::Error(error)) => Err(io_error(dir)(error).into()),
-    }
-}
-
-fn lock_folders(dirs: [&Path; 2]) -> Result<Arc<[File]>> {
-    let mut folders = Vec::new();
-    for dir in dirs {
-        let folder = fs::canonicalize(dir).map_err(io_error(dir))?;
-        if !folders.contains(&folder) {
-            folders.push(folder);
-        }
-    }
-    folders.iter().map(|dir| lock_folder(dir)).collect()
 }
 
 type Opened = (Option<ChatView>, Option<(u64, chat::Reader)>);
@@ -253,22 +193,22 @@ impl Drop for Teardown<'_> {
 }
 
 impl Runtime {
-    pub fn prepare(paths: Paths, network: Arc<dyn Network>) -> Result<Runtime> {
-        create_dir(folder(&paths.config_file))?;
-        create_dir(&paths.chats_dir)?;
-        let folder_locks = lock_folders([folder(&paths.config_file), folder(&paths.chats_dir)])?;
-        let first_run = !paths.config_file.exists();
-        let config = Config::load(&paths.config_file)?;
-        let auth = Arc::new(auth::Store::new(paths.credentials_file.clone()));
-        let catalog = catalog::scan(&paths.chats_dir, |_| None)?;
+    pub fn prepare(storage: Arc<dyn Storage>, network: Arc<dyn Network>) -> Result<Runtime> {
+        storage.lock().map_err(|error| match error.source.kind() {
+            ErrorKind::WouldBlock => Error::AlreadyRunning,
+            _ => error.into(),
+        })?;
+        let first_run = !storage.exists(Name::Config);
+        let config = Config::load(&*storage)?;
+        let auth = Arc::new(auth::Store::new(Arc::clone(&storage)));
+        let catalog = catalog::scan(&storage, |_| None)?;
         info!(
-            "Prepared the runtime: config {}, chats {} ({} cataloged)",
-            paths.config_file.display(),
-            paths.chats_dir.display(),
+            "Prepared the runtime: config {}, {} chats cataloged",
+            storage.place(Name::Config).display(),
             catalog.len()
         );
         Ok(Runtime {
-            paths,
+            storage,
             stopped: Arc::new(AtomicBool::new(false)),
             state: Arc::new(State {
                 shared: Mutex::new(Shared {
@@ -304,7 +244,6 @@ impl Runtime {
             }),
             auth,
             network,
-            _folder_locks: folder_locks,
             first_run,
             source: chat::Source::default(),
         })
@@ -348,10 +287,6 @@ impl Runtime {
         self.first_run
     }
 
-    pub fn data_dir(&self) -> &Path {
-        self.paths.data_dir()
-    }
-
     pub fn catalog_entry(&self, id: &str) -> Option<CatalogEntry> {
         let mut shared = self.lock();
         let mut entry = shared.catalog.get(id)?.clone();
@@ -362,23 +297,26 @@ impl Runtime {
         Some(entry)
     }
 
-    fn chat_path(&self, shared: &Shared, chat: &Chat) -> PathBuf {
-        let listed = shared.catalog.get(&chat.id).map(|entry| entry.path.clone());
-        listed.unwrap_or_else(|| {
-            self.paths.chats_dir.join(format!("{}.db", chat::default_name(chat.time_created, &chat.id)))
-        })
+    fn chat_name(shared: &Shared, chat: &Chat) -> String {
+        let listed = shared.catalog.get(&chat.id).map(|entry| entry.name.clone());
+        listed.unwrap_or_else(|| format!("{}.db", chat::default_name(chat.time_created, &chat.id)))
+    }
+
+    fn store(&self, name: &str) -> Store {
+        Store::new(&self.storage, name)
     }
 
     pub(super) fn chat_records(&self, id: &str) -> Result<Option<Records>> {
-        let path = {
+        let name = {
             let shared = self.lock();
-            shared.chat(id).filter(|chat| !chat.temporary).map(|chat| self.chat_path(&shared, chat))
+            shared.chat(id).filter(|chat| !chat.temporary).map(|chat| Runtime::chat_name(&shared, chat))
         };
-        Ok(path.map(|path| Store::new(path).records()).transpose()?.flatten())
+        Ok(name.map(|name| self.store(&name).records()).transpose()?.flatten())
     }
 
-    fn listed_path(&self, id: &str) -> Result<PathBuf> {
-        self.lock().catalog.get(id).map(|entry| entry.path.clone()).ok_or(Error::ChatNotFound)
+    fn listed_store(&self, id: &str) -> Result<Store> {
+        let name = self.lock().catalog.get(id).map(|entry| entry.name.clone()).ok_or(Error::ChatNotFound)?;
+        Ok(self.store(&name))
     }
 
     pub fn create_chat(&self, temporary: bool) -> String {
@@ -521,7 +459,7 @@ impl Runtime {
         }
         self.state.wait_while(|shared| shared.busy(id)).loading.push(id.to_owned());
         let _loading = Loading { runtime: self, id: id.to_owned() };
-        let store = Store::new(self.listed_path(id)?);
+        let store = self.listed_store(id)?;
         let (mut config, mut revision) = {
             let shared = self.lock();
             (shared.config.clone(), shared.revision)
@@ -543,7 +481,7 @@ impl Runtime {
                 self.normalize_if_open(id);
                 return reopened(self);
             }
-            if !store.path().exists() {
+            if !store.stored() {
                 return Err(Error::ChatNotFound);
             }
             if shared.revision != revision {
@@ -603,7 +541,8 @@ impl Runtime {
         let pending = chat.unwritten() || shared.writing.contains(&id);
         if pending {
             chat.prompt_total = None;
-            let entry = catalog::entry(chat.meta(), self.chat_path(shared, &chat), shared.catalog.get(&id));
+            let name = Runtime::chat_name(shared, &chat);
+            let entry = catalog::entry(&*self.storage, chat.meta(), &name, shared.catalog.get(&id));
             shared.catalog.insert(id.clone(), entry);
             shared.closed.insert(id, chat);
         } else {
@@ -619,10 +558,10 @@ impl Runtime {
     }
 
     pub fn delete_chat(&self, id: &str) -> Result<()> {
-        let path = self.lock().catalog.get(id).map(|entry| entry.path.clone());
+        let store = self.listed_store(id);
         let deletable = |shared: &Shared| if shared.busy(id) { Err(Error::ChatSaving) } else { Ok(()) };
         deletable(&self.lock())?;
-        let Some(path) = path.filter(|path| path.exists()) else {
+        let Some(store) = store.ok().filter(Store::stored) else {
             return Err(Error::ChatNotFound);
         };
         let streaming = {
@@ -643,7 +582,7 @@ impl Runtime {
         shared.unswept.remove(id);
         shared.orphaned.remove(id);
         shared.failing.remove(id);
-        Store::new(&path).remove_files().map_err(io_error(&path))?;
+        self.storage.remove(Name::Chat(store.name()))?;
         info!("Deleted chat {id}");
         Ok(())
     }
@@ -784,19 +723,19 @@ impl Runtime {
             if shared.loading.iter().any(|loading| loading == chat_id) {
                 return Err(Error::ChatOpening);
             }
-            let listed = shared.catalog.get(chat_id).map(|entry| entry.path.clone());
-            let Some(path) = listed.filter(|path| path.exists()) else {
+            let listed = shared.catalog.get(chat_id).map(|entry| self.store(&entry.name));
+            let Some(store) = listed.filter(Store::stored) else {
                 return Err(Error::ChatNotFound);
             };
             shared.writing.push(chat_id.to_owned());
-            Store::new(path)
+            store
         };
         let renamed = store.rename(&name);
-        let stamp = catalog::stamp(store.path());
+        let stamp = store.stamp();
         let mut shared = self.lock();
         shared.writing.retain(|writing| writing != chat_id);
         self.state.settled.notify_all();
-        let entry = catalog::entry_at(renamed?, store.path().to_owned(), stamp);
+        let entry = catalog::entry_at(&*self.storage, renamed?, store.name(), stamp);
         shared.catalog.insert(chat_id.to_owned(), entry);
         drop(shared);
         info!("Renamed chat {chat_id}");
@@ -817,7 +756,7 @@ impl Runtime {
             chat.unsaved.change_state();
         }
         if config != shared.config {
-            config.save(&self.paths.config_file)?;
+            config.save(&*self.storage)?;
             shared.config = config;
         }
         *shared.open_chat(chat_id).expect("the chat is open") = chat;
@@ -876,13 +815,6 @@ impl Runtime {
         Ok(imported)
     }
 
-    pub fn export_item(&self, kind: Kind, name: &str, path: &Path) -> Result<()> {
-        let text = self.lock().config.export_item(kind, name)?;
-        write_atomic_unique(path, &text)?;
-        info!("Exported library item {kind:?} {name:?} to {}", path.display());
-        Ok(())
-    }
-
     pub fn update_ui(&self, values: &Map<String, Value>) -> Result<()> {
         self.change_config(|config| config.update_ui(values))
     }
@@ -901,7 +833,7 @@ impl Runtime {
     ) -> Result<R> {
         let mut config = shared.config.clone();
         let result = change(&mut config).map_err(Into::into)?;
-        config.save(&self.paths.config_file)?;
+        config.save(&*self.storage)?;
         shared.config = config;
         shared.revise();
         Ok(result)

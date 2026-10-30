@@ -79,7 +79,7 @@ fn log_file_tab() -> (App, mpsc::Sender<StreamEvent>) {
     let (mut app, events) = start();
     let mut text: Vec<u8> = (1..=260).flat_map(|n| format!("Line {n} of the log.\n").into_bytes()).collect();
     text.extend(b"A bad \xff byte.\n");
-    fs::write(app.runtime.data_dir().join(LOG_FILE), &text).unwrap();
+    fs::write(root().join(LOG_FILE), &text).unwrap();
     command(&mut app, "/log");
     press(&mut app, &[KeyCode::Tab]);
     draw(&mut app, 120, 30);
@@ -154,7 +154,7 @@ fn n_and_shift_n_step_through_the_log_file_tabs_matches_wrapping_both_ways() {
 fn the_log_file_tab_reads_ashyo_log_again_each_time_it_is_shown() {
     let (mut app, _events) = log_file_tab();
     settle(&mut app);
-    let path = app.runtime.data_dir().join(LOG_FILE);
+    let path = root().join(LOG_FILE);
     fs::remove_file(&path).unwrap();
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     let window = app.box_content().0;

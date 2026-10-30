@@ -6,9 +6,11 @@ use ashyo::config::{
     Protocol, ReasoningDisplay, Refusal, StopSequence, builtin, join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
+use ashyo::storage::{Name, Storage};
 use serde_json::{Map, Value, json};
 
 use crate::json::map;
+use crate::memory::Memory;
 use crate::scratch;
 
 fn load(value: &Value) -> Result<Config, Error> {
@@ -47,20 +49,18 @@ fn chatml(config: &mut Config) -> &mut InstructTemplate {
 
 #[test]
 fn loading_fills_in_the_defaults_and_never_writes_the_file() {
-    let dir = scratch::dir("load");
-    let path = dir.join("ashyo.json");
-    let config = Config::load(&path).unwrap();
+    let memory = Memory::default();
+    let config = Config::load(&memory).unwrap();
     assert_eq!(config, Config::default());
-    assert!(!dir.exists(), "nothing written for a missing file");
+    assert!(!memory.exists(Name::Config), "nothing written for a missing file");
     assert_eq!(config.to_value(), json!({"version": 0}));
     assert_eq!(load(&json!({"version": 0})).unwrap(), config);
     assert_eq!(load(&json!({})).unwrap(), config);
-    fs::create_dir_all(&dir).unwrap();
     let text = r#"{"backend": {"read_timeout": 60}}"#;
-    fs::write(&path, text).unwrap();
-    let config = Config::load(&path).unwrap();
+    memory.write(Name::Config, text).unwrap();
+    let config = Config::load(&memory).unwrap();
     assert_eq!(config.backend.read_timeout, 60);
-    assert_eq!(fs::read_to_string(&path).unwrap(), text, "never rewritten by a load");
+    assert_eq!(memory.file(Name::Config).as_deref(), Some(text), "never rewritten by a load");
 }
 
 #[test]
@@ -124,16 +124,14 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
 }
 
 #[test]
-fn save_writes_pretty_sparse_json_atomically() {
-    let dir = scratch::dir("save");
-    let path = dir.join("nested").join("ashyo.json");
+fn save_writes_pretty_sparse_json() {
+    let memory = Memory::default();
     let mut config = Config::default();
     config.backend.connect_timeout = 10;
-    config.save(&path).unwrap();
-    let text = fs::read_to_string(&path).unwrap();
+    config.save(&memory).unwrap();
+    let text = memory.file(Name::Config).unwrap();
     assert_eq!(text, "{\n  \"version\": 0,\n  \"backend\": {\n    \"connect_timeout\": 10\n  }\n}");
-    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
-    assert_eq!(Config::load(&path).unwrap(), config);
+    assert_eq!(Config::load(&memory).unwrap(), config);
 }
 
 #[test]
@@ -452,9 +450,9 @@ fn connection_preset_keys_outside_the_provider_field_set_are_errors() {
 }
 #[test]
 fn parse_errors_and_non_object_roots_are_reported() {
-    let path = scratch::made("parse").join("ashyo.json");
-    fs::write(&path, "{").unwrap();
-    assert!(matches!(Config::load(&path), Err(Error::Parse(_))));
+    let memory = Memory::default();
+    memory.write(Name::Config, "{").unwrap();
+    assert!(matches!(Config::load(&memory), Err(Error::Parse(_))));
     assert_eq!(error_path(&json!([])).1, "config");
 }
 
