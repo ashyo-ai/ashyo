@@ -981,23 +981,23 @@ mod tests {
 
     #[test]
     fn a_lowercasing_fills_a_kept_slot_whole_and_leaves_a_thrown_away_one_empty() {
-        let turn = |text: &str| TreeTurnView {
-            id: Uuid::new_v4(),
+        let stamp = Timestamp::from_microsecond(1_800_000_000_000_000).unwrap();
+        let turn = |id: u128, text: &str| TreeTurnView {
+            id: Uuid::from_u128(id),
             parent: None,
             shares: None,
             role: None,
             content: Arc::new(text.into()),
             label: None,
-            time_created: Timestamp::now(),
+            time_created: stamp,
             time_modified: None,
             active_message: None,
             message_count: 0,
             provider: None,
             model: None,
         };
-        let turns = vec![turn("Ab"), turn("CD")];
-        let tree =
-            TreeView { turns, names: Vec::new(), leaf: None, kind: TreeViewKind::All, time_created: Timestamp::now() };
+        let turns = vec![turn(1, "Ab"), turn(2, "CD")];
+        let tree = TreeView { turns, names: Vec::new(), leaf: None, kind: TreeViewKind::All, time_created: stamp };
         let kept = Lowercase::default();
         let texts = kept.0.lowered(&tree).map(|lowered| lowered.texts.iter().map(String::as_str).collect());
         assert_eq!(texts, Some(vec!["ab", "cd"]), "a kept slot holds every text");
