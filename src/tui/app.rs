@@ -35,7 +35,7 @@ use super::search::Search;
 use super::session::Session;
 use super::surface::{Answered, Surface};
 use super::tree::Tree;
-use crate::disk::DialogState;
+use crate::disk::{DialogState, Writer, write_atomic};
 use crate::logging::{LOG_FILE, Logging};
 
 const DRAFT_PAUSE: Duration = Duration::from_secs(1);
@@ -289,6 +289,7 @@ pub struct App {
     pub layout: super::frame::Layout,
     pub logging: Option<Logging>,
     pub data: PathBuf,
+    pub write: Writer,
     log_view: Arc<TuiWidgetState>,
 }
 
@@ -405,6 +406,7 @@ impl App {
             layout: super::frame::Layout::default(),
             logging: None,
             data,
+            write: Arc::new(|path, text| write_atomic(path, text, false)),
             log_view: Arc::new(TuiWidgetState::new()),
         };
         app.open_picker();
@@ -959,7 +961,7 @@ impl App {
                 let listing = files::list(dir, fallback, state.hidden, pick.extensions());
                 let request = runtime.start_request("directory listing", listing);
                 self.pending.insert(request, Awaiting::Box);
-                self.open_box(Surface::Files(Box::new(Files::new(pick, state, request))));
+                self.open_box(Surface::Files(Box::new(Files::new(pick, state, request, Arc::clone(&self.write)))));
             }
             Action::Browse(dir, hidden) => {
                 if let Some(Surface::Files(files)) = self.boxes.last_mut() {

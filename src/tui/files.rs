@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ashyo::config::Kind;
 use ashyo::runtime::{self, Answer, Runtime, Saved};
@@ -21,7 +22,7 @@ use super::popup::{Outcome, Popup};
 use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
 use super::surface::{Answered, Pane};
 use super::theme::{P, band, bold, fg};
-use crate::disk::{DialogState, write_atomic};
+use crate::disk::{DialogState, Writer};
 
 pub const IMPORT_KEYS: &str = "enter: open or pick, backspace: parent, alt+h: hidden files, esc: back";
 
@@ -80,7 +81,7 @@ impl Pick {
         Some(format!("{}.{extension}", name.replace(['/', '\0'], "_")))
     }
 
-    fn write(&self, runtime: &Runtime, path: &Path) -> runtime::Result<()> {
+    fn write(&self, runtime: &Runtime, path: &Path, write: &Writer) -> runtime::Result<()> {
         let (text, what) = match self {
             Pick::Export(kind, name) => {
                 (runtime.config().export_item(*kind, name)?, format!("library item {kind:?} {name:?}"))
@@ -90,7 +91,7 @@ impl Pick {
             }
             Pick::Import | Pick::ImportTranscript => return Ok(()),
         };
-        write_atomic(path, &text, false).map_err(|error| runtime::Error::Io { path: path.to_owned(), error })?;
+        write(path, &text).map_err(|error| runtime::Error::Io { path: path.to_owned(), error })?;
         info!("Exported {what} to {}", path.display());
         Ok(())
     }
@@ -177,12 +178,13 @@ fn export(
     pick: Pick,
     path: PathBuf,
     replace: bool,
+    write: Writer,
 ) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
     move |runtime| {
         let saved = if !replace && fs::symlink_metadata(&path).is_ok_and(|entry| !entry.is_dir()) {
             Saved::Exists(path)
         } else {
-            match pick.write(runtime, &path) {
+            match pick.write(runtime, &path, &write) {
                 Ok(()) => Saved::Written(path),
                 Err(runtime::Error::Io { error, .. }) => Saved::Failed(path, error.to_string()),
                 Err(error) => return Err(error),
@@ -218,7 +220,6 @@ fn heading(path: &str, columns: usize) -> String {
     format!("…{}", &path[at..])
 }
 
-#[derive(Default)]
 pub struct Files {
     pub pick: Pick,
     pub state: DialogState,
@@ -229,11 +230,13 @@ pub struct Files {
     pub asking: Option<Asking>,
     pub writing: bool,
     wanted: Option<PathBuf>,
+    write: Writer,
 }
 
 impl Files {
-    pub fn new(pick: Pick, state: DialogState, request: u64) -> Files {
-        Files { pick, state, loading: Some(request), ..Files::default() }
+    pub fn new(pick: Pick, state: DialogState, request: u64, write: Writer) -> Files {
+        let (explorer, note, asking, wanted) = (None, None, None, None);
+        Files { pick, state, explorer, loading: Some(request), note, offset: 0, asking, writing: false, wanted, write }
     }
 
     fn set_note(&mut self, text: String, refusal: bool) {
@@ -301,15 +304,16 @@ impl Files {
             _ => runtime.start_request("file read", read(path)),
         };
         self.loading = Some(request);
-        (request, self.state.save())
+        (request, self.state.save(&self.write))
     }
 
     pub fn save(&mut self, runtime: &Runtime, path: PathBuf, replace: bool) -> (u64, runtime::Result<()>) {
         self.state.directory = path.parent().map(Path::to_owned);
         self.writing = true;
-        let request = runtime.start_request("export", export(self.pick.clone(), path, replace));
+        let request =
+            runtime.start_request("export", export(self.pick.clone(), path, replace, Arc::clone(&self.write)));
         self.loading = Some(request);
-        (request, self.state.save())
+        (request, self.state.save(&self.write))
     }
 
     fn saved(&mut self, saved: Saved) -> Option<PathBuf> {
@@ -501,7 +505,7 @@ impl Pane for Files {
                 let hidden = self.state.hidden;
                 self.listed(listed);
                 if self.state.hidden != hidden
-                    && let Err(e) = self.state.save()
+                    && let Err(e) = self.state.save(&self.write)
                 {
                     return Answered::Failed(e);
                 }

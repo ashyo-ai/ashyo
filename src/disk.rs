@@ -5,7 +5,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ashyo::chat::Fault;
@@ -62,6 +62,8 @@ pub fn write_atomic(path: &Path, text: &str, private: bool) -> io::Result<()> {
     result
 }
 
+pub type Writer = Arc<dyn Fn(&Path, &str) -> io::Result<()> + Send + Sync>;
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct DialogState {
@@ -78,10 +80,10 @@ impl DialogState {
         DialogState { file, ..saved.unwrap_or_default() }
     }
 
-    pub fn save(&self) -> runtime::Result<()> {
+    pub fn save(&self, write: &Writer) -> runtime::Result<()> {
         let directory = self.directory.as_ref().map(|directory| directory.to_string_lossy());
         let text = json!({"directory": directory, "hidden": self.hidden}).to_string();
-        write_atomic(&self.file, &text, false).map_err(|error| runtime::Error::Io { path: self.file.clone(), error })
+        write(&self.file, &text).map_err(|error| runtime::Error::Io { path: self.file.clone(), error })
     }
 }
 
@@ -409,7 +411,8 @@ mod tests {
         let data = scratch::made("dialog");
         let mut state = DialogState::load(&data);
         (state.directory, state.hidden) = (Some(data.clone()), true);
-        state.save().unwrap();
+        let write: Writer = Arc::new(|path: &Path, text: &str| write_atomic(path, text, false));
+        state.save(&write).unwrap();
         let remembered = DialogState::load(&data);
         assert_eq!((remembered.directory, remembered.hidden), (Some(data), true));
     }

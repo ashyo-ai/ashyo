@@ -1,7 +1,6 @@
 use std::any::Any;
 use std::cell::Cell;
 use std::fmt::Write;
-use std::fs;
 use std::panic;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -86,19 +85,6 @@ fn data() -> PathBuf {
     let mut names = thread.name().expect("the test thread is named").rsplit("::");
     let (test, module) = (names.next().unwrap(), names.next().unwrap_or("tui"));
     scratch::tmpdir().join("tui").join(module).join(test)
-}
-
-thread_local! {
-    static EMPTIED: Cell<bool> = const { Cell::new(false) };
-}
-
-fn root() -> PathBuf {
-    let root = data();
-    if !EMPTIED.replace(true) {
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-    }
-    root
 }
 
 thread_local! {
