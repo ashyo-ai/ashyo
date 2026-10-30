@@ -44,7 +44,7 @@ pub use app::App;
 
 const TICK: Duration = Duration::from_millis(50);
 
-pub fn run(screen: &mut terminal::Screen, app: &mut App, termination: &AtomicBool) -> io::Result<()> {
+pub fn run(screen: &mut terminal::Screen, app: &mut App, termination: &AtomicBool, enhanced: bool) -> io::Result<()> {
     let mut terminated = false;
     while !app.quit {
         app.tick();
@@ -54,11 +54,10 @@ pub fn run(screen: &mut terminal::Screen, app: &mut App, termination: &AtomicBoo
             out.write_all(escape.as_bytes())?;
         }
         out.flush()?;
-        if event::poll(TICK)? {
-            app.handle_input(event::read()?);
-            while event::poll(Duration::ZERO)? {
-                app.handle_input(event::read()?);
-            }
+        let mut wait = TICK;
+        while event::poll(wait)? {
+            app.handle_input(terminal::received(event::read()?, enhanced));
+            wait = Duration::ZERO;
         }
         if !terminated && termination.load(Ordering::SeqCst) {
             terminated = true;

@@ -78,7 +78,7 @@ fn main() -> ExitCode {
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut app = tui::App::new(Arc::clone(&runtime), events);
         app.logging = Some(logging);
-        let result = tui::run(&mut screen, &mut app, &termination);
+        let result = tui::run(&mut screen, &mut app, &termination, enhanced);
         (result, app.shutdown())
     }));
     tui::terminal::restore(enhanced);
