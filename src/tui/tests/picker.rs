@@ -720,8 +720,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     assert_eq!(refused(&mut app).as_deref(), Some("usage: /model <id>"));
 }
 
-#[test]
-fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
+fn priced_dock() -> App {
     let (mut app, _events) = start();
     let priced = |input, output, model| ashyo::provider::Model {
         price: Some(ashyo::provider::Price { input, output }),
@@ -736,6 +735,21 @@ fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     alt(&mut app, 'm');
+    settle(&mut app);
+    app
+}
+
+fn priced_model_row(app: &mut App, width: u16) -> Vec<String> {
+    press(app, &[KeyCode::Esc]);
+    open_settings(app, Category::Connection);
+    open_row(app, "Model");
+    settle(app);
+    box_at(app, width, 30).1[..4].to_vec()
+}
+
+#[test]
+fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
+    let mut app = priced_dock();
     assert_eq!(
         dock_rows(&mut app),
         [
@@ -746,12 +760,8 @@ fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
         ],
         "dollars per million tokens in and out, free at zero, none for a router, the context at the edge"
     );
-    press(&mut app, &[KeyCode::Esc]);
-    open_settings(&mut app, Category::Connection);
-    open_row(&mut app, "Model");
-    settle(&mut app);
     assert_eq!(
-        picker_box(&mut app).1[..4],
+        priced_model_row(&mut app, 120),
         [
             "  General       │  Model One  test/model-1             $3/$15 per M   262144 context",
             "  Appearance    │  Auto Router  openrouter/auto                      2000000 context",
@@ -759,6 +769,34 @@ fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
             "  Samplers      │  Model Four  test/model-4        $0.5/$1.25 per M     8192 context",
         ],
         "the Model row lists them alike"
+    );
+}
+
+#[test]
+fn a_model_list_too_narrow_for_the_price_and_the_context_drops_the_context() {
+    let mut app = priced_dock();
+    let buffer = draw(&mut app, 36, 24);
+    let top = app.layout.dock_top();
+    let rows: Vec<String> = (top..top + app.layout.dock).map(|y| row(&buffer, y)).collect();
+    assert_eq!(
+        rows,
+        [
+            "❯ Model One           $3/$15 per M",
+            "  Auto Router",
+            "  Model Three •               free",
+            "  Model Four      $0.5/$1.25 per M",
+        ],
+        "the price takes the right edge of a dock too narrow for both"
+    );
+    assert_eq!(
+        priced_model_row(&mut app, 80),
+        [
+            "  General       │  Model One  test/…      $3/$15 per M",
+            "  Appearance    │  Auto Router  ope…",
+            "  Connection    │❯ Model Three •  t…              free",
+            "  Samplers      │  Model Four  test…  $0.5/$1.25 per M",
+        ],
+        "and of an 80-column Model row, which keeps 17 columns of name"
     );
 }
 

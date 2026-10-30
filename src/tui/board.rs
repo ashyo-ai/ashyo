@@ -413,7 +413,8 @@ impl List {
         }
         let lead = lines.len();
         lines.extend(shown.iter().map(|choice| {
-            let tail = width(&choice.tail);
+            let text = choice.tail_within(columns);
+            let tail = width(&text);
             let room = columns.saturating_sub(if tail > 0 { tail + 2 } else { 0 });
             let label = format::truncate(&choice.label, room);
             let mut taken = width(&label);
@@ -426,7 +427,7 @@ impl List {
             }
             if tail > 0 && columns >= taken + tail {
                 spans.push(Span::raw(" ".repeat(columns - taken - tail)));
-                spans.push(Span::styled(choice.tail.clone(), fg(P.muted)));
+                spans.push(Span::styled(text, fg(P.muted)));
             }
             Line::from(spans)
         }));

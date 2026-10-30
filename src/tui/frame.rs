@@ -544,14 +544,14 @@ impl App {
             buffer.set_line(2, top, &Line::styled(why, fg(P.muted)), text as u16);
             return;
         }
-        let tail_width = dock.rows.iter().map(|row| width(&row.tail)).max();
-        let tail_width = tail_width.unwrap_or(0);
+        let tails: Vec<String> = dock.rows.iter().map(|row| row.tail_within(text)).collect();
+        let tail_width = tails.iter().map(|tail| width(tail)).max().unwrap_or(0);
         let tail_column = if tail_width > 0 { gap + tail_width } else { 0 };
         let names = dock.rows.iter().map(|row| width(&row.label));
         let name_width = (names.max().unwrap_or(0)).min(text.saturating_sub(tail_column).max(1));
         let description_width = text.saturating_sub(name_width + gap + tail_column);
-        let lines: Vec<Line> = (dock.rows.iter().enumerate())
-            .map(|(i, row)| {
+        let lines: Vec<Line> = (dock.rows.iter().zip(tails).enumerate())
+            .map(|(i, (row, tail))| {
                 let chosen = i == dock.cursor;
                 let name = truncate(&row.label, name_width);
                 let pad = " ".repeat(name_width.saturating_sub(width(&name)));
@@ -564,8 +564,8 @@ impl App {
                 }
                 if tail_column > 0 {
                     let taken = spans_width(&spans);
-                    let tail = format!("{:>tail_width$}", row.tail);
-                    spans.push(Span::raw(" ".repeat((text - tail_width).saturating_sub(taken))));
+                    let tail = format!("{tail:>tail_width$}");
+                    spans.push(Span::raw(" ".repeat(text.saturating_sub(tail_width + taken))));
                     spans.push(Span::styled(tail, fg(P.muted)));
                 }
                 Line::from(spans)

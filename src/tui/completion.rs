@@ -3,6 +3,7 @@ use ashyo::provider::{Model, Price};
 use jiff::Timestamp;
 
 use super::commands::{COMMANDS, Command, RENAME, description, lookup};
+use super::format::width;
 use super::scroll::{drag_row, follow_row, moved};
 use super::search::no_matches;
 
@@ -14,21 +15,29 @@ pub const LOADING_MODELS: &str = "Loading models…";
 
 pub const CURRENT_MODEL: &str = " •";
 
+const NAME_FLOOR: usize = 12;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice<V> {
     pub value: V,
     pub label: String,
     pub description: String,
-    pub tail: String,
+    pub tail: Vec<String>,
 }
 
 impl<V> Choice<V> {
     pub fn new(value: V, label: impl Into<String>) -> Choice<V> {
-        Choice { value, label: label.into(), description: String::new(), tail: String::new() }
+        Choice { value, label: label.into(), description: String::new(), tail: Vec::new() }
     }
 
     pub fn map<W>(self, value: impl FnOnce(V) -> W) -> Choice<W> {
         Choice { value: value(self.value), label: self.label, description: self.description, tail: self.tail }
+    }
+
+    pub fn tail_within(&self, columns: usize) -> String {
+        let fits = |tail: &String| width(tail) + 2 + NAME_FLOOR <= columns;
+        let first = || self.tail.first().cloned().unwrap_or_default();
+        (2..=self.tail.len()).rev().map(|kept| self.tail[..kept].join("  ")).find(fits).unwrap_or_else(first)
     }
 }
 
@@ -59,8 +68,8 @@ impl Choice<String> {
                 label: format!("{}{}", model.name, if model.id == current { CURRENT_MODEL } else { "" }),
                 description: if model.name == model.id { String::new() } else { model.id.clone() },
                 tail: match prices {
-                    0 => context(model),
-                    _ => format!("{:>prices$}  {:>contexts$}", price(model), context(model)),
+                    0 => vec![context(model)],
+                    _ => vec![format!("{:>prices$}", price(model)), format!("{:>contexts$}", context(model))],
                 },
             })
             .collect()
@@ -115,7 +124,7 @@ impl Dock {
         let rows: Vec<Choice<String>> = (inputs.iter())
             .filter(|input| input.text.to_lowercase().contains(&filter))
             .map(|input| Choice {
-                tail: entry_age(input.at.jiff(), now),
+                tail: vec![entry_age(input.at.jiff(), now)],
                 ..Choice::new(input.text.clone(), history_line(&input.text))
             })
             .collect();
