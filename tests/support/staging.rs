@@ -38,9 +38,12 @@ pub fn stage_stub_account(runtime: &Runtime) {
     stage_account(runtime, openrouter::KEY, STUB_ACCOUNT, STUB_KEY);
 }
 
+pub fn fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
 pub fn fixture(path: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(path);
-    fs::read_to_string(path).unwrap()
+    fs::read_to_string(fixtures().join(path)).unwrap()
 }
 
 pub fn golden(name: &str) -> String {

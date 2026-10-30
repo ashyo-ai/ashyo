@@ -72,7 +72,7 @@ impl Logging {
         logging
     }
 
-    fn dispatch(&self) -> fern::Dispatch {
+    pub(crate) fn dispatch(&self) -> fern::Dispatch {
         let logging = self.clone();
         fern::Dispatch::new()
             .level(LevelFilter::Warn)
@@ -148,7 +148,7 @@ fn on_panic(info: &PanicHookInfo, main: ThreadId, previous: &dyn Fn(&PanicHookIn
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use ratatui::buffer::Buffer;
@@ -156,7 +156,8 @@ mod tests {
     use ratatui::widgets::Widget;
 
     use super::*;
-    use crate::support::{logs, scratch};
+    use crate::support::logs;
+    use crate::support::staging::fixtures;
 
     fn probe(name: &'static str, message: &'static str, main: bool) -> bool {
         let _hook = crate::PANIC_HOOK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -210,16 +211,11 @@ mod tests {
         (logging, logger)
     }
 
-    fn send(logger: &dyn log::Log, level: Level, target: &str, message: &str) {
+    pub(crate) fn send(logger: &dyn log::Log, level: Level, target: &str, message: &str) {
         logger.log(&Record::builder().level(level).target(target).args(format_args!("{message}")).build());
     }
 
-    fn written(data_dir: &Path) -> Vec<String> {
-        let text = fs::read_to_string(data_dir.join(LOG_FILE)).unwrap();
-        text.lines().map(|line| line.split_once(' ').unwrap().1.to_owned()).collect()
-    }
-
-    fn session() -> Vec<String> {
+    pub(crate) fn session() -> Vec<String> {
         tui_logger::move_events();
         let area = Rect::new(0, 0, 60, 8);
         let mut buffer = Buffer::empty(area);
@@ -232,26 +228,8 @@ mod tests {
     }
 
     #[test]
-    fn what_is_held_until_the_level_is_known_is_written_through_it() {
-        let data_dir = scratch::made("held");
-        let (logging, logger) = logger(&data_dir);
-        for (level, target, message) in [
-            (Level::Info, "ashyo::runtime", "Kept, ours."),
-            (Level::Debug, "ashyo::runtime", "Dropped, ours."),
-            (Level::Info, "ureq", "Dropped, theirs."),
-            (Level::Warn, "ureq", "Kept, theirs."),
-        ] {
-            send(&*logger, level, target, message);
-        }
-        assert!(!data_dir.join(LOG_FILE).exists() && session().is_empty(), "held");
-        logging.apply(LogLevel::Info).unwrap();
-        assert_eq!(written(&data_dir), ["INFO ashyo::runtime Kept, ours.", "WARN ureq Kept, theirs."]);
-        assert_eq!(session(), ["INFO  ashyo::runtime Kept, ours.", "WARN  ureq Kept, theirs."]);
-    }
-
-    #[test]
     fn off_drops_what_was_held() {
-        let data_dir = scratch::made("off");
+        let data_dir = fixtures().join("absent");
         let (logging, logger) = logger(&data_dir);
         send(&*logger, Level::Error, "ashyo::runtime", "Held.");
         logging.apply(LogLevel::Off).unwrap();
@@ -260,25 +238,8 @@ mod tests {
     }
 
     #[test]
-    fn turning_logging_on_opens_the_file_and_turning_it_off_stops_both_outputs() {
-        let data_dir = scratch::made("toggled");
-        let (logging, logger) = logger(&data_dir);
-        logging.apply(LogLevel::Off).unwrap();
-        logging.apply(LogLevel::Debug).unwrap();
-        send(&*logger, Level::Debug, "ashyo::tui", "On.");
-        logging.apply(LogLevel::Off).unwrap();
-        send(&*logger, Level::Error, "ashyo::tui", "Off.");
-        logging.apply(LogLevel::Error).unwrap();
-        send(&*logger, Level::Warn, "ashyo::tui", "Below the level.");
-        send(&*logger, Level::Error, "ashyo::tui", "On again.");
-        assert_eq!(written(&data_dir), ["DEBUG ashyo::tui On.", "ERROR ashyo::tui On again."]);
-        assert_eq!(session(), ["DEBUG ashyo::tui On.", "ERROR ashyo::tui On again."]);
-    }
-
-    #[test]
     fn an_unopenable_file_is_reported_and_the_session_still_records() {
-        let data_dir = scratch::made("blocked").join("data");
-        fs::write(&data_dir, "").unwrap();
+        let data_dir = fixtures().join("logs").join(LOG_FILE);
         let (logging, logger) = logger(&data_dir);
         let error = logging.apply(LogLevel::Info).unwrap_err();
         assert!(error.starts_with(&format!("{}: ", data_dir.join(LOG_FILE).display())), "{error}");

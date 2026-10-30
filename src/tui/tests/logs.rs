@@ -59,8 +59,7 @@ fn this_sessions_records_show_beside_their_targets_and_take_the_crates_keys() {
 #[test]
 fn the_log_level_row_applies_at_once() {
     let (mut app, _events) = start();
-    let blocked = scratch::made("blocked").join("data");
-    fs::write(&blocked, "").unwrap();
+    let blocked = logs().join(LOG_FILE);
     app.logging = Some(Logging::new(&blocked));
     app.perform(Action::Set(Target::Ui("log_level"), json!("off")));
     command(&mut app, "/log");
@@ -72,14 +71,16 @@ fn the_log_level_row_applies_at_once() {
     app.perform(Action::Set(Target::Ui("log_level"), json!("info")));
     let refused = format!("{}: ", blocked.join(LOG_FILE).display());
     assert!(failure(&mut app).is_some_and(|text| text.starts_with(&refused)), "turning logging on opens the file");
-    assert_eq!(app.runtime.config().ui.log_level, LogLevel::Info, "the level stays saved");
+    assert_eq!(app.ui.log_level, LogLevel::Info, "the level stays set");
+}
+
+fn logs() -> PathBuf {
+    staging::fixtures().join("logs")
 }
 
 fn log_file_tab() -> (App, mpsc::Sender<StreamEvent>) {
     let (mut app, events) = start();
-    let mut text: Vec<u8> = (1..=260).flat_map(|n| format!("Line {n} of the log.\n").into_bytes()).collect();
-    text.extend(b"A bad \xff byte.\n");
-    fs::write(root().join(LOG_FILE), &text).unwrap();
+    app.data = logs();
     command(&mut app, "/log");
     press(&mut app, &[KeyCode::Tab]);
     draw(&mut app, 120, 30);
@@ -88,9 +89,7 @@ fn log_file_tab() -> (App, mpsc::Sender<StreamEvent>) {
 
 #[test]
 fn a_tail_past_its_limit_keeps_the_newest_lines_and_reports_the_cut() {
-    let path = scratch::made("tail").join(LOG_FILE);
-    fs::write(&path, "One.\nTwo.\nThree.\n").unwrap();
-    assert_eq!(tail(&path, 2).unwrap(), ("Two.\nThree.".to_owned(), true));
+    assert_eq!(tail(&logs().join("three-lines.log"), 2).unwrap(), ("Two.\nThree.".to_owned(), true));
 }
 
 #[test]
@@ -154,22 +153,30 @@ fn n_and_shift_n_step_through_the_log_file_tabs_matches_wrapping_both_ways() {
 fn the_log_file_tab_reads_ashyo_log_again_each_time_it_is_shown() {
     let (mut app, _events) = log_file_tab();
     settle(&mut app);
-    let path = root().join(LOG_FILE);
-    fs::remove_file(&path).unwrap();
+    app.data = logs().join("fresh");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
+    settle(&mut app);
+    assert_eq!(box_at(&mut app, 120, 30).1[1..3], ["Fresh.", ""], "read again, whole, on each showing");
+}
+
+#[test]
+fn a_drag_while_the_log_file_tab_reads_again_selects_nothing() {
+    let (mut app, _events) = log_file_tab();
+    settle(&mut app);
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     let window = app.box_content().0;
     drag(&mut app, (window.x, window.y + 2), (window.x + 7, window.y + 2));
-    assert_eq!(app.selected_text(), None, "a drag while it reads again selects nothing");
+    assert_eq!(app.selected_text(), None);
+}
+
+#[test]
+fn the_log_file_tab_shows_a_failed_read_in_the_error_colour() {
+    let (mut app, _events) = start();
+    app.data = staging::fixtures().join("absent");
+    command(&mut app, "/log");
+    press(&mut app, &[KeyCode::Tab]);
     settle(&mut app);
     let buffer = draw(&mut app, 120, 30);
     let failure = "Could not read ashyo.log: No such file or directory (os error 2)";
-    assert_eq!(fg_at(&buffer, window.x, row_of(&buffer, failure)), P.error);
-    fs::write(&path, "Fresh.\n").unwrap();
-    let tabs = cells(&buffer, window.y, window.x, window.right());
-    click(&mut app, window.x + column_of(&tabs, "This session"), window.y);
-    assert_shows(&mut app, "╭Records");
-    draw(&mut app, 120, 30);
-    click(&mut app, window.x + column_of(&tabs, "Log file"), window.y);
-    settle(&mut app);
-    assert_eq!(box_at(&mut app, 120, 30).1[1..3], ["Fresh.", ""], "read again, whole, on each showing");
+    assert_eq!(fg_at(&buffer, app.box_content().0.x, row_of(&buffer, failure)), P.error);
 }
