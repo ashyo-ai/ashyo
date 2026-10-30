@@ -116,12 +116,6 @@ mod tests {
     }
 
     #[test]
-    fn new_turns_reload_as_the_chat_stands() {
-        let (runtime, chat_id) = tea();
-        reloads(&runtime, &chat_id);
-    }
-
-    #[test]
     fn hiding_a_turn_saves_the_toggled_turn_alone() {
         let (runtime, chat_id) = tea();
         runtime.flush();

@@ -159,12 +159,6 @@ fn assert_an_edit_at_its_start_narrows(app: &mut App, word: &str) {
     assert_ne!(edited, nothing);
 }
 
-fn assert_ctrl_v_reads_no_clipboard(app: &mut App) {
-    let all = unmarked(app);
-    ctrl(app, 'v');
-    assert_eq!((unmarked(app), app.capture.clone()), (all, None));
-}
-
 fn assert_a_paste_narrows_as_typing(app: &mut App, word: &str) {
     let typed = narrowed(app, word);
     app.handle_input(Event::Paste(format!("{word}\n")));
@@ -239,7 +233,9 @@ fn an_edit_at_the_start_of_a_settings_lists_search_narrows_its_rows() {
 #[test]
 fn ctrl_v_reads_no_clipboard_into_a_search() {
     for mut app in [searched_tree(), searched_picker(), searched_model_list()] {
-        assert_ctrl_v_reads_no_clipboard(&mut app);
+        let all = unmarked(&mut app);
+        ctrl(&mut app, 'v');
+        assert_eq!((unmarked(&mut app), app.capture.clone()), (all, None));
     }
 }
 

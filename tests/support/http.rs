@@ -62,22 +62,6 @@ struct Playback {
     chunk: VecDeque<u8>,
 }
 
-impl Answer {
-    fn play(self) -> (u16, Playback) {
-        let chunks = |chunks: Vec<String>| chunks.into_iter().map(Step::Chunk);
-        let (status, steps): (u16, VecDeque<Step>) = match self {
-            Answer::Body(status, body) => (status, VecDeque::from([Step::Chunk(body)])),
-            Answer::Events(events) => (200, chunks(events).collect()),
-            Answer::Held(events, gate) => (200, chunks(events).chain([Step::Wait(gate)]).collect()),
-            Answer::Paused(events, gate, rest) => {
-                (200, chunks(events).chain([Step::Wait(gate)]).chain(chunks(rest)).collect())
-            }
-            Answer::CutOff(events) => (200, chunks(events).chain([Step::Reset]).collect()),
-        };
-        (status, Playback { steps, chunk: VecDeque::new() })
-    }
-}
-
 impl Read for Playback {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         while self.chunk.is_empty() {
@@ -147,7 +131,17 @@ impl Routes {
         };
         let answer = (route.handler)(&path, &request.prompt);
         let _ = route.log.send(Request { path, body: request.prompt.clone() });
-        Ok(answer.play())
+        let chunks = |chunks: Vec<String>| chunks.into_iter().map(Step::Chunk);
+        let (status, steps): (u16, VecDeque<Step>) = match answer {
+            Answer::Body(status, body) => (status, VecDeque::from([Step::Chunk(body)])),
+            Answer::Events(events) => (200, chunks(events).collect()),
+            Answer::Held(events, gate) => (200, chunks(events).chain([Step::Wait(gate)]).collect()),
+            Answer::Paused(events, gate, rest) => {
+                (200, chunks(events).chain([Step::Wait(gate)]).chain(chunks(rest)).collect())
+            }
+            Answer::CutOff(events) => (200, chunks(events).chain([Step::Reset]).collect()),
+        };
+        Ok((status, Playback { steps, chunk: VecDeque::new() }))
     }
 }
 

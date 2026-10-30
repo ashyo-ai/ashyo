@@ -3101,19 +3101,6 @@ fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
     assert!(shown, "the mark's header in the window:\n{}", rows(&buffer).join("\n"));
 }
 
-fn needles() -> App {
-    let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
-    for n in 0..5 {
-        add_user_turn(&app, &id, &format!("needle {n}"));
-    }
-    open_chat(&mut app, &id);
-    draw(&mut app, 80, 24);
-    to_transcript(&mut app);
-    find(&mut app, "needle");
-    app
-}
-
 fn message_of(app: &App, said: &str) -> Uuid {
     let turn = shown_chat(app).turns.iter().find(|turn| turn.id == turn_id(app, said)).cloned();
     turn.unwrap().active().unwrap().id
@@ -3124,7 +3111,15 @@ fn matched(app: &App, id: Uuid) -> usize {
 }
 
 fn deleted_needle() -> (App, Uuid) {
-    let mut app = needles();
+    let (mut app, _events) = start();
+    let id = app.runtime.create_chat(false);
+    for n in 0..5 {
+        add_user_turn(&app, &id, &format!("needle {n}"));
+    }
+    open_chat(&mut app, &id);
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    find(&mut app, "needle");
     let deleted = message_of(&app, "needle 2");
     app.transcript_mut().expect("a chat is shown").current = 4;
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "needle 2")]));

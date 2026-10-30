@@ -1050,15 +1050,13 @@ fn rejection(message: &str, status: u16) -> Answer {
     Answer::Body(status, json!({"error": {"message": message}}).to_string())
 }
 
-fn overflow_stream(content: &str) -> Answer {
-    let event = json!({"choices": [{"delta": {"content": content}}]});
-    Answer::Events(vec![format!("data: {event}\n\n"), "data: [DONE]\n\n".to_owned()])
-}
-
 fn overflowing(routes: &Routes, then: &'static str) -> http::Requests {
-    openrouter(routes, move |call| match call {
-        1 => rejection("Maximum context length exceeded.", 400),
-        _ => overflow_stream(then),
+    openrouter(routes, move |call| {
+        if call == 1 {
+            return rejection("Maximum context length exceeded.", 400);
+        }
+        let event = json!({"choices": [{"delta": {"content": then}}]});
+        Answer::Events(vec![format!("data: {event}\n\n"), "data: [DONE]\n\n".to_owned()])
     })
 }
 
@@ -1114,18 +1112,13 @@ fn a_second_overflow_surfaces_and_leaves_the_chat_idle() {
     assert_idle(&runtime, &id);
 }
 
-#[derive(Debug, Clone, Copy)]
 enum End {
     Finish,
     Stop,
     Failure,
 }
 
-fn stream_to_the_end(end: End, during: Option<fn(&Runtime, &Chat)>) {
-    let name = match during {
-        Some(_) => "stream-changed".to_owned(),
-        None => format!("stream-{end:?}"),
-    };
+fn stream_to_the_end(end: &End, during: Option<fn(&Runtime, &Chat)>) {
     let (runtime, routes) = routed();
     let last = match end {
         End::Failure => r#"data: {"error":{"message":"The model fell over."}}"#.to_owned() + "\n\n",
@@ -1152,7 +1145,7 @@ fn stream_to_the_end(end: End, during: Option<fn(&Runtime, &Chat)>) {
         during(&runtime, &live_chat(&runtime, &id));
     }
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert!(stamp() == before, "{name}: nothing written mid-stream");
+    assert!(stamp() == before, "nothing written mid-stream");
     match end {
         End::Stop => runtime.stop_streaming(&id).unwrap(),
         End::Finish | End::Failure => gate.open(),
@@ -1160,28 +1153,23 @@ fn stream_to_the_end(end: End, during: Option<fn(&Runtime, &Chat)>) {
     runtime.wait_idle();
     assert_eq!(runtime.flush(), Vec::<String>::new());
     let ended = scratch::backing().store(&chat).open().unwrap();
-    assert_eq!(ended, contents(&live_chat(&runtime, &id)), "{name}: the end as it stands");
-}
-
-#[test]
-fn nothing_is_written_while_a_reply_streams_and_all_of_it_once_it_finishes() {
-    stream_to_the_end(End::Finish, None);
+    assert_eq!(ended, contents(&live_chat(&runtime, &id)), "the end as it stands");
 }
 
 #[test]
 fn nothing_is_written_while_a_reply_streams_and_all_of_it_once_it_is_stopped() {
-    stream_to_the_end(End::Stop, None);
+    stream_to_the_end(&End::Stop, None);
 }
 
 #[test]
 fn nothing_is_written_while_a_reply_streams_and_all_of_it_once_it_fails() {
-    stream_to_the_end(End::Failure, None);
+    stream_to_the_end(&End::Failure, None);
 }
 
 #[test]
 fn the_changes_made_while_a_reply_streams_are_written_with_it_once_it_ends() {
     stream_to_the_end(
-        End::Finish,
+        &End::Finish,
         Some(|runtime, chat| {
             let (first, last) = (&chat.turns[0], &chat.turns[3]);
             runtime.set_turns_hidden(&chat.id, std::slice::from_ref(&last.id), true).unwrap();

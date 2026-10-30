@@ -8,17 +8,13 @@ fn ashyo(args: &[&str]) -> (Option<i32>, String, String) {
     (output.status.code(), text(output.stdout), text(output.stderr))
 }
 
-fn unheard() -> Option<i32> {
+#[test]
+fn a_missing_home_fails_with_status_1_when_stderr_is_closed() {
     let (reader, writer) = io::pipe().unwrap();
     drop(reader);
     let mut command = Command::new(env!("CARGO_BIN_EXE_ashyo"));
     command.env_clear().stdin(Stdio::null()).stdout(Stdio::null()).stderr(writer);
-    command.status().unwrap().code()
-}
-
-#[test]
-fn a_missing_home_fails_with_status_1_when_stderr_is_closed() {
-    assert_eq!(unheard(), Some(1));
+    assert_eq!(command.status().unwrap().code(), Some(1));
 }
 
 #[test]

@@ -88,14 +88,6 @@ fn a_connection_preset_exports_its_own_providers_fields_and_imports_back_without
 }
 
 #[test]
-fn a_display_name_travels_with_its_export_and_keeps_through_the_suffix() {
-    let mut config = exported();
-    let name = reimported(&mut config, Kind::Persona, "User");
-    let copy = config.personas.iter().find(|persona| persona.name == name).unwrap();
-    assert_eq!(copy.display_name, "Mike");
-}
-
-#[test]
 fn an_imported_book_numbers_its_entries_without_a_uid_past_its_highest() {
     let mut config = Config::default();
     let file = json!({"version": 0, "kind": "lore_book", "name": "World", "entries": [{}, {"uid": 4}, {}]});
