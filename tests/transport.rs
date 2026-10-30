@@ -61,7 +61,7 @@ fn stalling<R: Into<Answer>>(
     let held = gate.clone();
     let requests = routes.route(host, move |_, _| answer(&held));
     let memory = scratch::holding(Name::Config, &json!({"backend": {"read_timeout": 1}}));
-    (scratch::stepping(scratch::prepare_on(&memory, &routes)), gate, requests)
+    (scratch::prepare_on(&memory, &routes), gate, requests)
 }
 
 #[test]

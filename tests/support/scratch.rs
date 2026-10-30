@@ -71,7 +71,8 @@ pub fn prepare(memory: &Memory) -> Runtime {
 
 pub fn prepare_on(memory: &Memory, network: &Routes) -> Runtime {
     BACKING.set(memory.clone());
-    Runtime::prepare(memory.storage(), Arc::new(network.clone())).unwrap()
+    let start = Timestamp::from_microsecond(1_800_000_000_000_000).unwrap();
+    Runtime::prepare(memory.storage(), Arc::new(network.clone())).unwrap().stepping(start, Duration::from_secs(4))
 }
 
 pub fn listed(runtime: &Runtime, id: &str) -> Option<CatalogEntry> {
@@ -91,11 +92,6 @@ pub fn prepared() -> (Memory, Runtime) {
 
 pub fn runtime() -> Runtime {
     prepared().1
-}
-
-pub fn stepping(runtime: Runtime) -> Runtime {
-    let start = Timestamp::from_microsecond(1_800_000_000_000_000).unwrap();
-    runtime.stepping(start, Duration::from_secs(4))
 }
 
 pub fn holding(name: Name, value: &Value) -> Memory {

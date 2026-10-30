@@ -1,5 +1,5 @@
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ashyo::chat::{self, Bundle, Chat, Message, Patch, Role, Spot, Turn};
 use ashyo::config::{ColorScheme, Config, GenerationType, Kind};
@@ -112,9 +112,6 @@ fn the_writer_saves_only_changed_chats() {
         runtime.close_chat(id).unwrap();
     }
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    drop(runtime);
-
-    let runtime = scratch::prepare(&memory);
     runtime.open_chat(&modified_id).unwrap();
     runtime.open_chat(&unmodified_id).unwrap();
     runtime.with_chat(&modified_id, Chat::mark_modified).unwrap();
@@ -596,7 +593,7 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let name = scratch::saved(&runtime, &id);
     let records = || scalar(&scratch::backing(), &name, "SELECT count(*) FROM record");
     assert_eq!(records(), 2, "a reply recorded again leaves its old record");
-    runtime.run_tasks(Instant::now());
+    runtime.run_tasks(staging::instant());
     assert_eq!(records(), 1, "one pass sweeps the old record");
 }
 
@@ -608,7 +605,7 @@ fn a_failed_sweep_is_logged_once() {
     let name = scratch::saved(&runtime, &id);
     scratch::backing().fail(Name::Chat(&name), Some("file is not a database"));
     let mark = logs::mark();
-    let now = Instant::now();
+    let now = staging::instant();
     runtime.run_tasks(now);
     runtime.run_tasks(now + Duration::from_secs(3600));
     let reports = logs::reports_since(mark, &id);

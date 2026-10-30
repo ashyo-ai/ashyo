@@ -68,9 +68,10 @@ mod tests {
     fn a_panicking_task_is_logged_and_the_next_still_runs() {
         let mark = logs::mark();
         let runtime = runtime();
-        run_task(&runtime, &("panic-holding-lock", panic_holding_lock), Instant::now());
-        run_task(&runtime, &("panic-with-string", panic_with_string), Instant::now());
-        run_task(&runtime, &("context-gc", context_gc), Instant::now());
+        let now = runtime.source.instant();
+        run_task(&runtime, &("panic-holding-lock", panic_holding_lock), now);
+        run_task(&runtime, &("panic-with-string", panic_with_string), now);
+        run_task(&runtime, &("context-gc", context_gc), now);
         assert!(runtime.lock().context_gc_last_run.is_some());
         let panics: Vec<_> = logs::messages_since(mark).into_iter().filter(|e| e.contains("panicked")).collect();
         assert_eq!(

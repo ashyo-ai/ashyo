@@ -881,7 +881,7 @@ fn opening_the_picker_rescans_the_chats_folder() {
     let (kept, gone, memory) = (name(&app, &kept), name(&app, &gone), memory());
     memory.remove(Name::Chat(&gone)).unwrap();
     sql(&memory, &kept, "UPDATE chat SET name = 'Renamed'", []);
-    let elsewhere = scratch::prepare(&memory);
+    let elsewhere = Runtime::prepare(memory.storage(), Arc::new(http::Offline)).unwrap();
     let arrived = elsewhere.create_chat(false);
     elsewhere.rename_chat(&arrived, "Arrived").unwrap();
     elsewhere.close_chat(&arrived).unwrap();
