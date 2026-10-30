@@ -16,43 +16,85 @@ fn highlighted_target(buffer: &Buffer, target: &str) -> bool {
     buffer[(column_of(&row(buffer, y), &listed) + 1, y)].bg == P.selected_bg
 }
 
-#[test]
-fn this_sessions_records_show_beside_their_targets_and_take_the_crates_keys() {
+fn session_log() -> App {
     let (mut app, _events) = start();
     record(log::Level::Info, "ashyo::runtime", "Opened the chat.");
     record(log::Level::Warn, "ureq", "A slow answer.");
     app.tick();
     command(&mut app, "/log");
+    app
+}
+
+#[test]
+fn the_log_viewer_opens_on_this_sessions_tab() {
+    let mut app = session_log();
     assert_eq!(box_title(&mut app), "Log viewer");
     assert_eq!(tab_bar(&mut app, 120, 30), (" This session   Log file".to_owned(), " This session ".to_owned()));
-    assert_shift_and_ctrl_tab_keep_the_view(&mut app);
+}
+
+#[test]
+fn shift_and_ctrl_tab_keep_the_log_viewers_tab() {
+    assert_shift_and_ctrl_tab_keep_the_view(&mut session_log());
+}
+
+#[test]
+fn this_sessions_records_show_oldest_first_in_the_themes_colours() {
+    let mut app = session_log();
     let buffer = draw(&mut app, 120, 30);
     let (info, warn) =
         (row_of(&buffer, "INFO  ashyo::runtime Opened the chat."), row_of(&buffer, "WARN  ureq A slow answer."));
-    assert_eq!(warn, info + 1, "time, level, target and message, oldest first");
+    assert_eq!(warn, info + 1, "time, level, target and message");
     let warning = column_of(&row(&buffer, warn), "WARN");
-    assert_eq!((fg_at(&buffer, warning, info), fg_at(&buffer, warning, warn)), (P.text, P.warning), "theme's colours");
-    assert!(row(&buffer, row_of(&buffer, "╭Targets")).contains("╭Records"), "the two panes, named");
+    assert_eq!((fg_at(&buffer, warning, info), fg_at(&buffer, warning, warn)), (P.text, P.warning));
+}
+
+#[test]
+fn this_sessions_records_show_beside_their_targets_the_first_highlighted() {
+    let mut app = session_log();
+    let buffer = draw(&mut app, 120, 30);
+    assert!(row(&buffer, row_of(&buffer, "╭Targets")).contains("╭Records"));
     assert!(highlighted_target(&buffer, "ashyo::runtime") && !highlighted_target(&buffer, "ureq"));
-    let rule = "─".repeat(usize::from(app.box_content().1.width));
+}
+
+#[test]
+fn this_sessions_footer_notes_the_crates_keys_between_its_rule_and_esc() {
+    let mut app = session_log();
     let keys = footer_rows(&mut app);
+    let rule = "─".repeat(usize::from(app.box_content().1.width));
     assert_eq!((keys[0].as_str(), keys.last().unwrap().as_str()), (rule.as_str(), "esc: close"));
-    assert_eq!(keys[1..keys.len() - 1].join(" "), SESSION_KEYS, "the crate's keys noted");
+    assert_eq!(keys[1..keys.len() - 1].join(" "), SESSION_KEYS);
+}
+
+#[test]
+fn the_wheel_moves_no_target_and_down_picks_the_next() {
+    let mut app = session_log();
     mouse(&mut app, MouseEventKind::ScrollDown, 30, 10);
-    assert!(highlighted_target(&draw(&mut app, 120, 30), "ashyo::runtime"), "the wheel is ignored");
+    assert!(highlighted_target(&draw(&mut app, 120, 30), "ashyo::runtime"));
     press(&mut app, &[KeyCode::Down]);
-    assert!(highlighted_target(&draw(&mut app, 120, 30), "ureq"), "down picks the next target");
-    press(&mut app, &[KeyCode::Char('h')]);
-    assert_hides(&mut app, "╭Targets");
-    press(&mut app, &[KeyCode::PageUp]);
+    assert!(highlighted_target(&draw(&mut app, 120, 30), "ureq"));
+}
+
+#[test]
+fn esc_leaves_scrollback_before_it_closes_and_each_opening_leaves_it() {
+    let mut app = session_log();
+    press(&mut app, &[KeyCode::Char('h'), KeyCode::PageUp]);
     assert_eq!(footer(&mut app), "esc: leave scrollback");
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!((footer(&mut app), app.boxes.len()), ("esc: close".to_owned(), 1), "esc leaves scrollback first");
+    assert_eq!((footer(&mut app), app.boxes.len()), ("esc: close".to_owned(), 1));
     press(&mut app, &[KeyCode::PageUp, KeyCode::Tab, KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "esc closes the box from the log file");
     settle(&mut app);
     command(&mut app, "/log");
-    assert_eq!(footer(&mut app), "esc: close", "each opening leaves scrollback");
+    assert_eq!(footer(&mut app), "esc: close");
+}
+
+#[test]
+fn h_hides_the_targets_until_the_viewer_is_opened_again() {
+    let mut app = session_log();
+    press(&mut app, &[KeyCode::Char('h')]);
+    assert_hides(&mut app, "╭Targets");
+    press(&mut app, &[KeyCode::Esc]);
+    command(&mut app, "/log");
     assert_hides(&mut app, "╭Targets");
 }
 

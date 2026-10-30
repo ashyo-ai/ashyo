@@ -229,13 +229,21 @@ mod tests {
 
     #[test]
     fn wrap_breaks_at_words_and_long_words() {
-        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
-        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
-        assert_eq!(wrap("a\n\nb", 10), ["a", "", "b"]);
-        assert_eq!(wrap("a  b", 10), ["a  b"]);
-        assert_eq!(wrap(" b", 10), [" b"], "a line keeps the spaces it begins with");
-        assert_eq!(wrap("a\n  b c", 4), ["a", "  b", "c"]);
-        assert_eq!(wrap("   ", 2), ["  ", " "]);
+        for (text, width, rows) in [
+            ("one two three", 7, &["one two", "three"][..]),
+            ("abcdefghij", 4, &["abcd", "efgh", "ij"]),
+            ("a\n\nb", 10, &["a", "", "b"]),
+            ("a  b", 10, &["a  b"]),
+            (" b", 10, &[" b"]),
+            ("a\n  b c", 4, &["a", "  b", "c"]),
+            ("   ", 2, &["  ", " "]),
+        ] {
+            assert_eq!(wrap(text, width), rows, "{text:?} at {width}");
+        }
+    }
+
+    #[test]
+    fn wrap_ranges_are_the_byte_ranges_of_the_wrapped_rows() {
         assert_eq!(wrap_ranges("one two\nthree", 4), [0..3, 4..7, 8..12, 12..13]);
     }
 

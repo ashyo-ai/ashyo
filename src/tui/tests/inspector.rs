@@ -1,89 +1,128 @@
 use super::*;
 
+fn inspect_row(app: &mut App) -> String {
+    type_text(app, "/insp");
+    let row = app.dock.as_ref().unwrap().rows[0].clone();
+    clear(app);
+    format!("{} {}", row.value, row.description)
+}
+
 #[test]
-fn the_inspector_shows_each_generation_before_it_sends_it() {
+fn the_dock_names_the_inspectors_state_and_the_command_flips_it() {
     let (mut app, _events) = start();
     new_chat(&mut app);
-    type_text(&mut app, "/insp");
-    assert_eq!(app.dock.as_ref().unwrap().rows[0].value, "/inspect");
-    assert_eq!(app.dock.as_ref().unwrap().rows[0].description, "Inspector: off");
+    assert_eq!(inspect_row(&mut app), "/inspect Inspector: off");
     command(&mut app, "/inspect");
     assert!(shown_chat(&app).inspector);
-    type_text(&mut app, "/insp");
-    assert_eq!(app.dock.as_ref().unwrap().rows[0].description, "Inspector: on");
+    assert_eq!(inspect_row(&mut app), "/inspect Inspector: on");
+}
+
+#[test]
+fn the_old_inspector_command_is_unknown_and_changes_nothing() {
+    let (mut app, _events) = start();
+    new_chat(&mut app);
     command(&mut app, "/inspector");
     assert_eq!(refused(&mut app).as_deref(), Some("unknown command /inspector"));
-    assert!(shown_chat(&app).inspector, "the old name leaves the inspector as it was");
+    assert!(!shown_chat(&app).inspector);
+}
 
-    for path in ["send", "swipe"] {
-        let (mut app, _events) = start();
-        let id = app.runtime.create_chat(false);
-        add_user_turn(&app, &id, "Go on.");
-        let tail = add_model_turn(&app, &id, "It was late.", "");
-        open_chat(&mut app, &id);
-        connect(&mut app);
-        let model = settings_patch!(connection_overrides: Map::from_iter([("model".to_owned(), json!("tiny"))]));
-        app.runtime.update_chat_settings(&id, &model).unwrap();
-        app.refresh();
-        command(&mut app, "/inspect");
-        let generate = if path == "send" { Generate::Send("Hi".to_owned()) } else { Generate::Swipe(tail.id) };
-        let open = |app: &mut App| {
-            if path == "send" {
-                app.focus = Focus::Composer;
-                if composer(app).is_empty() {
-                    type_text(app, "Hi");
-                }
-                press(app, &[KeyCode::Enter]);
-            } else {
-                mark(app, 1);
-                press(app, &[KeyCode::Right]);
-            }
-        };
-        open(&mut app);
+const PATHS: [&str; 2] = ["send", "swipe"];
+
+fn inspecting(path: &str) -> (App, Generate) {
+    let (mut app, _events) = start();
+    let id = app.runtime.create_chat(false);
+    add_user_turn(&app, &id, "Go on.");
+    let tail = add_model_turn(&app, &id, "It was late.", "");
+    open_chat(&mut app, &id);
+    connect(&mut app);
+    let model = settings_patch!(connection_overrides: Map::from_iter([("model".to_owned(), json!("tiny"))]));
+    app.runtime.update_chat_settings(&id, &model).unwrap();
+    app.refresh();
+    command(&mut app, "/inspect");
+    let generate = if path == "send" { Generate::Send("Hi".to_owned()) } else { Generate::Swipe(tail.id) };
+    inspect(&mut app, path);
+    (app, generate)
+}
+
+fn inspect(app: &mut App, path: &str) {
+    if path == "send" {
+        app.focus = Focus::Composer;
+        if composer(app).is_empty() {
+            type_text(app, "Hi");
+        }
+        press(app, &[KeyCode::Enter]);
+    } else {
+        mark(app, 1);
+        press(app, &[KeyCode::Right]);
+    }
+}
+
+#[test]
+fn a_send_or_a_swipe_opens_the_inspector_on_its_generation() {
+    for path in PATHS {
+        let (mut app, generate) = inspecting(path);
         assert_eq!(failure(&mut app), None, "{path}");
         let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("{path} opens the inspector") };
         assert_eq!(inspector.generate, generate);
         let (title, window) = box_at(&mut app, 120, 40);
-        assert_eq!(title, "Prompt inspector");
         let rule = "─".repeat(usize::from(app.box_content().1.width));
-        assert_eq!(footer_rows(&mut app), [rule, "enter: send, esc: cancel".to_owned()], "the rule and the keys");
+        assert_eq!(
+            (title, footer_rows(&mut app)),
+            ("Prompt inspector".to_owned(), vec![rule, "enter: send, esc: cancel".to_owned()])
+        );
         assert!(window.iter().any(|row| row.contains("Go on.")), "{window:?}");
+    }
+}
+
+#[test]
+fn esc_cancels_an_inspection_keeping_the_text() {
+    for path in PATHS {
+        let (mut app, _) = inspecting(path);
         press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
-        assert!(app.boxes.is_empty() && app.live().is_none(), "esc cancels");
-        if path == "send" {
-            assert_eq!(composer(&app), "Hi", "the text stays");
-        }
-        open(&mut app);
+        assert!(app.boxes.is_empty() && app.live().is_none(), "{path}");
+        assert!(path != "send" || composer(&app) == "Hi", "the text stays");
+    }
+}
+
+#[test]
+fn enter_sends_the_prompt_the_preview_froze() {
+    for path in PATHS {
+        let (mut app, generate) = inspecting(path);
         settle(&mut app);
         let Some(Surface::Inspector(inspector)) = app.boxes.last_mut() else { panic!("{path} opens the inspector") };
         let preview = inspector.preview.clone().unwrap();
         let sent = inspector.handle_key(KeyEvent::from(KeyCode::Enter), 10);
         let carried =
             matches!(&sent, Command::Do(Action::Previewed(sent, frozen)) if *sent == generate && *frozen == preview);
-        assert!(carried, "{path}: enter sends the prompt the preview froze");
+        assert!(carried, "{path}");
         press(&mut app, &[KeyCode::Enter]);
-        assert!(app.boxes.is_empty(), "enter sends");
-        assert_eq!(app.live().map(|live| &live.generate), Some(&generate));
-        if path == "send" {
-            assert_eq!(composer(&app), "");
-        }
+        assert!(app.boxes.is_empty() && app.live().map(|live| &live.generate) == Some(&generate), "{path}");
+        assert!(path != "send" || composer(&app).is_empty(), "the composer emptied");
     }
 }
 
 #[test]
-fn the_itemization_cycles_its_three_views_by_tab() {
+fn an_unrecorded_itemization_shows_nothing_and_has_no_views() {
     let (mut app, _events) = start();
     reply_chat(&mut app, "Answer.");
     mark(&mut app, 0);
     press(&mut app, &[KeyCode::Char('i')]);
-    assert_eq!(box_title(&mut app), "Prompt itemization");
-    assert_eq!(footer(&mut app), "esc: close");
+    assert_eq!((box_title(&mut app), footer(&mut app)), ("Prompt itemization".to_owned(), "esc: close".to_owned()));
     assert_shows(&mut app, "Not recorded");
     assert_shows(&mut app, "Nothing to show for this message.");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(view(&mut app), ItemizationView::Overview, "no views");
-    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(view(&mut app), ItemizationView::Overview);
+}
+
+fn recorded() -> App {
+    let (mut app, _events) = start();
     app.boxes.push(itemized(synthetic_prompt(), false));
+    app
+}
+
+#[test]
+fn a_recorded_itemizations_overview_lists_its_counts_and_evictions() {
+    let mut app = recorded();
     assert_eq!(footer(&mut app), "esc: close");
     for text in [
         "Recorded",
@@ -101,10 +140,24 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     ] {
         assert_shows(&mut app, text);
     }
-    let screen = rows(&draw(&mut app, 160, 60));
+}
+
+fn overview(app: &mut App) -> Vec<String> {
+    rows(&draw(app, 160, 60))
+}
+
+fn consecutive(screen: &[String], texts: &[&str]) -> bool {
     let at = |text: &str| screen.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("no {text:?}"));
-    let consecutive = |texts: &[&str]| texts.windows(2).all(|pair| at(pair[1]) == at(pair[0]) + 1);
-    assert!(consecutive(&["Effective budget: 4000", "Lore budget: 340 of 1920", "Remaining: 3200"]), "{screen:#?}");
+    texts.windows(2).all(|pair| at(pair[1]) == at(pair[0]) + 1)
+}
+
+#[test]
+fn the_overviews_budget_rows_and_skipped_lore_rows_run_together() {
+    let screen = overview(&mut recorded());
+    assert!(
+        consecutive(&screen, &["Effective budget: 4000", "Lore budget: 340 of 1920", "Remaining: 3200"]),
+        "{screen:#?}"
+    );
     let skipped = [
         "  Lore (early) · Dragons: 120 tokens",
         "Skipped lore entries (8)",
@@ -117,20 +170,39 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         "  Lore (late) · Gale: Delayed until the chat holds 10 messages",
         "  Lore after examples · Duel: The example messages are not in the prompt",
     ];
-    assert!(consecutive(&skipped), "directly after the evicted lore rows, with no token total: {screen:#?}");
+    assert!(consecutive(&screen, &skipped), "after the evicted lore rows, with no token total: {screen:#?}");
+}
+
+#[test]
+fn an_overview_row_as_wide_as_the_box_stays_whole_and_a_wider_one_hangs_its_wrap() {
+    let mut app = recorded();
     let exact = draw(&mut app, 58, 50);
-    let whole = (row_of(&exact, "│ Chat history (3):"), row_of(&exact, "1000 tokens (83%) "));
-    assert_eq!(whole.0, whole.1, "a row exactly as wide as the box stays on one line");
+    assert_eq!(row_of(&exact, "│ Chat history (3):"), row_of(&exact, "1000 tokens (83%) "));
     let narrow = draw(&mut app, 64, 50);
     for (first, next) in [
         ("  Lore (late) · Wyverns: Over the lore", "    budget (1920 tokens)"),
         ("  Evicted oldest-first to fit the", "    context budget."),
     ] {
-        assert_eq!(row_of(&narrow, next), row_of(&narrow, first) + 1, "{first:?} wraps under a hanging indent");
+        assert_eq!(row_of(&narrow, next), row_of(&narrow, first) + 1, "{first:?}");
     }
+}
+
+#[test]
+fn the_overviews_bar_shows_the_share_of_the_limit_the_count_is_held_to() {
+    let screen = overview(&mut recorded());
     let bar = screen.iter().find(|line| line.contains('█')).unwrap();
-    assert!(bar.trim_end_matches(['│', ' ']).ends_with(" 27%"), "the share of the limit the count is held to: {bar:?}");
+    assert!(bar.trim_end_matches(['│', ' ']).ends_with(" 27%"), "{bar:?}");
+}
+
+fn breakdown() -> App {
+    let mut app = recorded();
     press(&mut app, &[KeyCode::Tab]);
+    app
+}
+
+#[test]
+fn the_breakdown_lists_folded_rows_that_open_on_enter_over_their_source() {
+    let mut app = breakdown();
     assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Breakdown, "enter: open, esc: close".to_owned()));
     assert_shows(&mut app, "▶ System prompt Be kind. ");
     assert_shows(&mut app, "A long reply. A long r");
@@ -138,51 +210,86 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     let open = draw(&mut app, 160, 50);
     let source = row_of(&open, "Context Template · Eviction: Never · Always included");
     assert_eq!(row_of(&open, "  Be kind."), source + 1);
-    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
+}
+
+#[test]
+fn an_opened_lore_rows_trigger_line_wraps() {
+    let mut app = breakdown();
+    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
     assert_shows(&mut app, "Lore book “World” · Eviction: On overflow · Matched “rain”, rolled 23 of 30%");
     let narrow = draw(&mut app, 80, 50);
     let trigger = row_of(&narrow, "  Lore book “World” · Eviction: On overflow · Matched");
-    assert_eq!(row_of(&narrow, "  “rain”, rolled 23 of 30%"), trigger + 1, "the trigger line wraps");
+    assert_eq!(row_of(&narrow, "  “rain”, rolled 23 of 30%"), trigger + 1);
+}
+
+#[test]
+fn tab_reaches_the_prompt_as_sent_and_cycles_back() {
+    let mut app = breakdown();
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Prompt, "esc: close".to_owned()));
     assert_shows(&mut app, "the prompt");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(view(&mut app), ItemizationView::Overview, "tab cycles");
-    assert_shift_and_ctrl_tab_keep_the_view(&mut app);
+    assert_eq!(view(&mut app), ItemizationView::Overview);
 }
 
 #[test]
-fn the_itemization_shows_its_views_as_tabs_atop_the_window() {
+fn shift_and_ctrl_tab_keep_the_itemizations_view() {
+    assert_shift_and_ctrl_tab_keep_the_view(&mut recorded());
+}
+
+fn tabbed(artifact: &str) -> App {
     let (mut app, _events) = start();
     app.ui.color_scheme = ColorScheme::VioletMist;
-    let p = palette(ColorScheme::VioletMist);
-    let open = |app: &mut App, artifact: &str| {
-        let mut prompt = synthetic_prompt();
-        prompt.artifact = artifact.to_owned();
-        app.boxes = vec![itemized(prompt, false)];
-    };
-    open(&mut app, "the prompt");
-    let bar = |band: &str| (" Overview   Breakdown   Prompt as sent".to_owned(), band.to_owned());
-    assert_eq!(tab_bar(&mut app, 120, 30), bar(" Overview "), "the first content row, the current on the accent");
-    assert_eq!(box_at(&mut app, 120, 30).1[1], "Recorded", "the view beneath it");
+    let mut prompt = synthetic_prompt();
+    prompt.artifact = artifact.to_owned();
+    app.boxes = vec![itemized(prompt, false)];
+    app
+}
+
+fn bar(band: &str) -> (String, String) {
+    (" Overview   Breakdown   Prompt as sent".to_owned(), band.to_owned())
+}
+
+#[test]
+fn the_itemizations_tabs_band_the_current_view_above_it() {
+    let mut app = tabbed("the prompt");
+    assert_eq!(tab_bar(&mut app, 120, 30), bar(" Overview "));
+    assert_eq!(box_at(&mut app, 120, 30).1[1], "Recorded");
+}
+
+#[test]
+fn tab_moves_the_band_and_a_narrow_bar_keeps_the_current_tab_in_view() {
+    let mut app = tabbed("the prompt");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(tab_bar(&mut app, 120, 30), bar(" Breakdown "), "tab moves the band");
+    assert_eq!(tab_bar(&mut app, 120, 30), bar(" Breakdown "));
     press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(tab_bar(&mut app, 30, 20), (" Prompt as sent".to_owned(), " Prompt as sent ".to_owned()));
+}
+
+#[test]
+fn a_click_on_a_tab_switches_to_it_and_takes_the_selection_down() {
+    let mut app = tabbed("the prompt");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     ctrl(&mut app, 'a');
-    assert_eq!(tab_bar(&mut app, 30, 20), (" Prompt as sent".to_owned(), " Prompt as sent ".to_owned()), "in view");
     let buffer = draw(&mut app, 120, 30);
     let window = app.box_content().0;
     let tabs = cells(&buffer, window.y, window.x, window.right());
     click(&mut app, window.x + column_of(&tabs, "Breakdown"), window.y);
-    assert_eq!(view(&mut app), ItemizationView::Breakdown, "a click on Breakdown switches to it");
-    assert!(app.selected_text().is_none(), "and takes the prompt's selection down");
-    open(&mut app, "");
+    assert_eq!((view(&mut app), app.selected_text().is_none()), (ItemizationView::Breakdown, true));
+}
+
+#[test]
+fn without_an_artifact_the_prompt_tab_is_muted_and_skipped() {
+    let mut app = tabbed("");
     let buffer = draw(&mut app, 120, 30);
+    let window = app.box_content().0;
+    let tabs = cells(&buffer, window.y, window.x, window.right());
     let colors = ["Overview", "Breakdown", "Prompt as sent"]
         .map(|label| fg_at(&buffer, window.x + column_of(&tabs, label), window.y));
-    assert_eq!(colors, [p.on_accent, p.dim, p.muted], "with no artifact, Prompt as sent unavailable");
+    let p = palette(ColorScheme::VioletMist);
+    assert_eq!(colors, [p.on_accent, p.dim, p.muted]);
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
-    assert_eq!(view(&mut app), ItemizationView::Overview, "and skipped by tab");
+    assert_eq!(view(&mut app), ItemizationView::Overview);
 }
 
 #[test]
@@ -240,53 +347,92 @@ fn a_drag_on_a_cluster_in_the_prompt_as_sent_takes_it_whole() {
     assert_eq!(drag_select(&mut app, (x - 1, y), (x + 1, y)), format!("a{heart}"), "its second cell takes it whole");
 }
 
-#[test]
-fn the_prompt_as_sent_selects_and_copies_exactly() {
+const ARTIFACT: &str = "  Leading spaces.\n\nA line long enough to wrap across the box at its width.\nEnd.";
+
+struct AsSent {
+    app: App,
+    buffer: Buffer,
+    window: Rect,
+    long: u16,
+}
+
+fn as_sent() -> AsSent {
     let (mut app, _events) = start();
     app.ui.color_scheme = ColorScheme::AshyoDark;
-    let selection = palette(ColorScheme::AshyoDark).selection;
-    let artifact = "  Leading spaces.\n\nA line long enough to wrap across the box at its width.\nEnd.";
     let mut prompt = synthetic_prompt();
-    prompt.artifact = artifact.to_owned();
+    prompt.artifact = ARTIFACT.to_owned();
     app.boxes.push(itemized(prompt, false));
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     ctrl(&mut app, 'a');
     let buffer = draw(&mut app, 60, 24);
     let window = app.box_areas().2;
-    let (lead, long) = (row_of(&buffer, "  Leading spaces."), row_of(&buffer, "A line long"));
-    let band = |buffer: &Buffer, y: u16| {
+    let long = row_of(&buffer, "A line long");
+    AsSent { app, buffer, window, long }
+}
+
+#[test]
+fn select_all_bands_the_text_and_its_leading_spaces_but_no_padding_or_bare_row() {
+    let AsSent { buffer, window, long, .. } = as_sent();
+    let selection = palette(ColorScheme::AshyoDark).selection;
+    let lead = row_of(&buffer, "  Leading spaces.");
+    let band = |y: u16| {
         let x: Vec<u16> = (0..buffer.area.width).filter(|&x| buffer[(x, y)].bg == selection).collect();
         x.first().map(|&from| (from, x.len() as u16))
     };
-    let shown = cells(&buffer, long, window.x, window.right()).trim_end().to_owned();
+    let shown = cells(&buffer, long, window.x, window.right()).trim_end().chars().count() as u16;
     assert_eq!(
-        (band(&buffer, lead), band(&buffer, lead + 1), band(&buffer, long), band(&buffer, lead - 1)),
-        (Some((window.x, 17)), None, Some((window.x, shown.chars().count() as u16)), None),
-        "the leading spaces and the text banded, the padding, the blank row, and the status lines bare"
+        (band(lead), band(lead + 1), band(long), band(lead - 1)),
+        (Some((window.x, 17)), None, Some((window.x, shown)), None)
     );
+}
+
+#[test]
+fn ctrl_c_copies_the_whole_artifact_byte_for_byte_and_drops_the_selection() {
+    let AsSent { mut app, .. } = as_sent();
     ctrl(&mut app, 'c');
-    assert_eq!(app.output.last(), Some(&clipboard::copy(artifact)), "the whole artifact, byte for byte");
+    assert_eq!(app.output.last(), Some(&clipboard::copy(ARTIFACT)));
     assert!(app.selected_text().is_none() && app.boxes.len() == 1);
-    let next = cells(&buffer, long + 1, window.x, window.right()).trim_end().to_owned();
-    let (from, to) = (artifact.find("long").unwrap(), artifact.find(next.as_str()).unwrap() + 3);
-    assert_eq!(&artifact[to - 4..to - 3], " ", "the wrap consumed a space");
-    let start = column_of(&row(&buffer, long), "long");
-    let backward = drag_select(&mut app, (window.x + 2, long + 1), (start, long));
-    assert_eq!(backward, &artifact[from..to], "both ends' characters, whichever comes first");
-    assert_eq!(drag_select(&mut app, (start, long), (window.x + 2, long + 1)), &artifact[from..to]);
-    draw(&mut app, 90, 30);
-    assert_eq!(app.selected_text(), Some(&artifact[from..to]), "a resize keeps the text");
-    ctrl(&mut app, 'c');
-    assert_eq!(app.output.last(), Some(&clipboard::copy(&artifact[from..to])));
-    ctrl(&mut app, 'a');
+}
+
+fn wrapped_span(sent: &AsSent) -> (u16, std::ops::Range<usize>) {
+    let next = cells(&sent.buffer, sent.long + 1, sent.window.x, sent.window.right()).trim_end().to_owned();
+    let (from, to) = (ARTIFACT.find("long").unwrap(), ARTIFACT.find(next.as_str()).unwrap() + 3);
+    (column_of(&row(&sent.buffer, sent.long), "long"), from..to)
+}
+
+#[test]
+fn a_drag_across_a_wrap_selects_both_ends_characters_whichever_comes_first() {
+    let mut sent = as_sent();
+    let (start, span) = wrapped_span(&sent);
+    assert_eq!(&ARTIFACT[span.end - 4..span.end - 3], " ", "the wrap consumed a space");
+    let (long, x) = (sent.long, sent.window.x + 2);
+    assert_eq!(drag_select(&mut sent.app, (x, long + 1), (start, long)), &ARTIFACT[span.clone()]);
+    assert_eq!(drag_select(&mut sent.app, (start, long), (x, long + 1)), &ARTIFACT[span]);
+}
+
+#[test]
+fn a_resize_keeps_the_selected_text_and_it_copies() {
+    let mut sent = as_sent();
+    let (start, span) = wrapped_span(&sent);
+    let (long, x) = (sent.long, sent.window.x + 2);
+    drag_select(&mut sent.app, (start, long), (x, long + 1));
+    draw(&mut sent.app, 90, 30);
+    assert_eq!(sent.app.selected_text(), Some(&ARTIFACT[span.clone()]));
+    ctrl(&mut sent.app, 'c');
+    assert_eq!(sent.app.output.last(), Some(&clipboard::copy(&ARTIFACT[span])));
+}
+
+#[test]
+fn another_view_or_the_first_esc_takes_the_selection_down_and_the_next_esc_closes() {
+    let AsSent { mut app, .. } = as_sent();
     press(&mut app, &[KeyCode::Tab]);
-    assert!(app.selected_text().is_none(), "another view takes it down");
+    assert!(app.selected_text().is_none(), "another view");
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     ctrl(&mut app, 'a');
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.selected_text().is_none() && app.boxes.len() == 1, "the first esc takes it down");
+    assert!(app.selected_text().is_none() && app.boxes.len() == 1, "the first esc");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty(), "the next closes the box");
+    assert!(app.boxes.is_empty());
 }
 
 #[test]
