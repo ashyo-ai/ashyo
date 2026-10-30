@@ -3,7 +3,6 @@ mod catalog;
 mod dialog;
 mod error;
 mod generation;
-mod history;
 mod inspection;
 mod provider;
 mod references;
@@ -42,7 +41,6 @@ pub use crate::chat::Direction;
 pub use catalog::{Catalog, CatalogEntry};
 pub use dialog::DialogState;
 pub use error::{Error, Result};
-pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
 pub use inspection::{Generate, Preview};
 pub use provider::Connection;
 pub use streaming::{Generation, StreamEvent};
@@ -347,10 +345,6 @@ impl Runtime {
 
     pub fn data_dir(&self) -> &Path {
         self.paths.data_dir()
-    }
-
-    pub fn history(&self) -> History {
-        History::new(self.paths.data_dir().join(history::FILE))
     }
 
     pub fn catalog_entry(&self, id: &str) -> Option<CatalogEntry> {

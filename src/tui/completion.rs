@@ -1,5 +1,5 @@
+use ashyo::chat::Input;
 use ashyo::provider::Model;
-use ashyo::runtime::HistoryEntry;
 use jiff::Timestamp;
 
 use super::commands::{COMMANDS, Command, RENAME, description, lookup};
@@ -87,13 +87,13 @@ impl Dock {
         Dock { source, rows, cursor: 0, offset: 0 }
     }
 
-    pub fn history(entries: &[HistoryEntry], filter: &str, now: Timestamp) -> Option<Dock> {
+    pub fn history(inputs: &[Input], filter: &str, now: Timestamp) -> Option<Dock> {
         let filter = filter.to_lowercase();
-        let rows: Vec<Choice<String>> = (entries.iter())
-            .filter(|entry| entry.text.to_lowercase().contains(&filter))
-            .map(|entry| Choice {
-                tail: entry_age(entry.at, now),
-                ..Choice::new(entry.text.clone(), history_line(&entry.text))
+        let rows: Vec<Choice<String>> = (inputs.iter())
+            .filter(|input| input.text.to_lowercase().contains(&filter))
+            .map(|input| Choice {
+                tail: entry_age(input.at.jiff(), now),
+                ..Choice::new(input.text.clone(), history_line(&input.text))
             })
             .collect();
         (!rows.is_empty()).then(|| Dock::open(Source::History, rows))

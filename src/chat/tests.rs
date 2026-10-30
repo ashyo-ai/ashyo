@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use super::database::FIRST_DICTIONARY;
 use super::{
-    Bundle, Chat, Error, Message, Meta, ModelReply, Role, SLOTS, Selection, Source, State, Store, Timestamp, Timing,
-    TreeViewKind, Turn, parse_state, state_to_string,
+    Bundle, Chat, Error, Input, Message, Meta, ModelReply, Role, SLOTS, Selection, Source, State, Store, Timestamp,
+    Timing, TreeViewKind, Turn, parse_state, state_to_string,
 };
 use crate::config::{Config, Kind, LoreSettings};
 use crate::support::bundle::{shared, ts};
@@ -143,6 +143,10 @@ fn full_bundle() -> Bundle {
             turn(true, Some(0), vec![human(Role::User, "Ünïcödé", "日本語のテキスト — ✓ 🍵")]),
         ]),
         draft: "Half a thought — ✓\n🍵".to_owned(),
+        inputs: vec![
+            Input { text: "Hello.".to_owned(), at: ts("2026-08-02T10:04:16.000002Z") },
+            Input { text: "/rename Tea — ✓\n🍵".to_owned(), at: ts("2026-08-02T10:04:15.000003Z") },
+        ],
     }
 }
 
@@ -154,7 +158,8 @@ fn round_trip(name: &str, bundle: &Bundle) {
     assert_eq!(saved.turns, bundle.turns);
     let fitted = saved.turns.iter().all(|turn| turn.alternates.capacity() == turn.alternates.len());
     assert!(fitted, "each turn's messages are held in a list sized to them");
-    assert_eq!((saved.meta, saved.state, saved.draft), (chat.meta(), chat.state, bundle.draft.clone()));
+    let (draft, inputs) = (bundle.draft.clone(), bundle.inputs.clone());
+    assert_eq!((saved.meta, saved.state, saved.draft, saved.inputs), (chat.meta(), chat.state, draft, inputs));
     let connection = rusqlite::Connection::open(store.path()).unwrap();
     let draft: Option<String> = connection.query_row("SELECT draft FROM chat", [], |row| row.get(0)).unwrap();
     assert_eq!(draft, Some(bundle.draft.clone()).filter(|draft| !draft.is_empty()), "an empty draft is stored as NULL");
@@ -203,6 +208,7 @@ fn nulls_round_trip() {
             Turn { time_modified: None, ..turn(false, Some(0), vec![null_model, null_human]) },
         ]),
         draft: String::new(),
+        inputs: Vec::new(),
     };
     round_trip("nulls", &null_bundle);
 }
@@ -220,6 +226,23 @@ fn a_greeting_is_written_and_read_as_a_greeting() {
     round_trip("greeting", &Bundle { turns: shared(turns), ..full_bundle() });
 }
 
+#[test]
+fn a_chat_keeps_its_newest_distinct_inputs_up_to_its_limit_across_a_reopen() {
+    let store = scratch::store("inputs");
+    let mut chat = Chat::with_source(None, source().clone());
+    for text in ["one", "two", "one", ""] {
+        chat.keep_input(text, 3);
+    }
+    committed(&mut chat, &store);
+    for text in ["three", "two", "four"] {
+        chat.keep_input(text, 3);
+    }
+    committed(&mut chat, &store);
+    let texts: Vec<&str> = chat.inputs.iter().map(|input| input.text.as_str()).collect();
+    assert_eq!(texts, ["four", "two", "three"], "a repeat moves to the front and the oldest past the limit goes");
+    assert_eq!(reopened(&store, &Config::default()).inputs, chat.inputs, "read back as kept");
+}
+
 fn tree_bundle() -> Bundle {
     let mut turns = vec![
         turn(false, Some(0), vec![human(Role::User, "User", "Hello.")]),
@@ -230,7 +253,7 @@ fn tree_bundle() -> Bundle {
     turns[1].copy_of = Some(parsed("a38c453f-749b-4fdd-9b10-1fc566c03e19"));
     turns[1].alternates[0].moved = true;
     let state = State { leaf: Some(turns[1].id), tree_view: TreeViewKind::ActiveBranch, ..state() };
-    Bundle { meta: meta(), state, turns: shared(turns), draft: String::new() }
+    Bundle { meta: meta(), state, turns: shared(turns), draft: String::new(), inputs: Vec::new() }
 }
 
 #[test]
@@ -457,7 +480,8 @@ fn a_chat_whose_file_name_another_chat_holds_is_refused_and_leaves_that_chats_fi
     let store = scratch::store("file-name-taken");
     let chat = |id: &str| {
         let meta = Meta { id: id.to_owned(), ..meta() };
-        Chat::from_bundle(Bundle { meta, state: State::default(), turns: shared(Vec::new()), draft: String::new() })
+        let turns = shared(Vec::new());
+        Chat::from_bundle(Bundle { meta, state: State::default(), turns, draft: String::new(), inputs: Vec::new() })
     };
     let (mut first, mut second) =
         (chat("8c7f5c1e-2d0b-4f6e-9a51-3b1f0e6d2c4a"), chat("8c7f5c1e-0000-4000-8000-000000000001"));

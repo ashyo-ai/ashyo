@@ -22,8 +22,8 @@ use super::records::{self, write_record};
 use super::unsaved::Commit;
 use super::walk::{self, Joined, Linked, Reached, Shape, Walker};
 use super::{
-    Bundle, Error, Hash, Message, Meta, ModelReply, Result, Role, SWIPE_LIMIT, State, Stretch, Text, Timestamp, Timing,
-    Turn, parse_state, state_to_string, token_count,
+    Bundle, Error, Hash, Input, Message, Meta, ModelReply, Result, Role, SWIPE_LIMIT, State, Stretch, Text, Timestamp,
+    Timing, Turn, parse_state, state_to_string, token_count,
 };
 
 const SCHEMA: &str = "
@@ -92,6 +92,7 @@ CREATE INDEX message_turn ON message (turn);
 CREATE TABLE record (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE item (seq INTEGER PRIMARY KEY, key BLOB NOT NULL, entry TEXT NOT NULL);
 CREATE INDEX item_key ON item (key);
+CREATE TABLE input (seq INTEGER PRIMARY KEY, text INTEGER NOT NULL UNIQUE, at INTEGER NOT NULL);
 ";
 
 const CHAT_COLUMNS: &str =
@@ -102,7 +103,7 @@ const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant,
                                completion_tokens, reasoning_tokens, reasoning_hash, content_duration, \
                                reasoning_duration, reply_received_time, greeting";
 
-pub(crate) const VERSION: i64 = 8;
+pub(crate) const VERSION: i64 = 9;
 
 const LEVEL: i32 = 3;
 pub(crate) const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
@@ -434,6 +435,15 @@ fn read_draft(connection: &Connection) -> Done<String> {
     Ok(draft.unwrap_or_default())
 }
 
+fn read_inputs(connection: &Connection) -> Done<Vec<Input>> {
+    let mut decoder = Decoder::default();
+    let sql = "SELECT t.size, t.dictionary, t.data, i.at FROM input i JOIN text t ON t.id = i.text ORDER BY i.seq DESC";
+    rows(connection, sql, [], |row| {
+        let data: Vec<u8> = row.get(2)?;
+        Ok(Input { text: decoder.text(connection, row.get(1)?, row.get(0)?, &data)?, at: time(row.get(3)?)? })
+    })
+}
+
 fn read_chat(connection: &Connection) -> Done<(Meta, State)> {
     let read = |row: &Row| {
         let meta = Meta {
@@ -608,6 +618,13 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
         let sql = format!("UPDATE chat SET {}", assignments.join(", "));
         tx.execute(&sql, params_from_iter(chat_values(&commit.meta, &commit.state)?))?;
     }
+    for input in commit.inputs.iter().rev() {
+        let text = texts.put_hashed(tx, &input.text, hash(&input.text))?;
+        let sql = "INSERT OR REPLACE INTO input (text, at) VALUES (?1, ?2)";
+        tx.execute(sql, params![text, input.at.as_microsecond()])?;
+    }
+    let past = "DELETE FROM input WHERE seq <= (SELECT seq FROM input ORDER BY seq DESC LIMIT 1 OFFSET ?1)";
+    orphaning |= tx.execute(past, [commit.input_count as i64])? > 0;
     let draft = Some(commit.draft.as_str()).filter(|draft| !draft.is_empty());
     tx.execute("UPDATE chat SET text_size = ?1, draft = ?2", params![texts.size, draft])?;
     Ok(orphaning || texts.orphaning)
@@ -771,6 +788,7 @@ impl Store {
             check_version(&connection, &self.path)?;
             let (meta, state) = read_chat(&connection)?;
             let draft = read_draft(&connection)?;
+            let inputs = read_inputs(&connection)?;
             let total: i64 = connection.query_row("SELECT count(*) FROM turn", [], |row| row.get(0))?;
             let mut reader = Reader {
                 store: self.clone(),
@@ -788,7 +806,7 @@ impl Store {
                 total: usize::try_from(total).map_err(|_| corrupt("a count"))?,
             };
             let turns = reader.path_turns(rows)?;
-            Ok((Bundle { meta, state, turns, draft }, reader))
+            Ok((Bundle { meta, state, turns, draft, inputs }, reader))
         })())
     }
 
@@ -1065,7 +1083,8 @@ fn read_bundle(connection: &Connection) -> Done<Bundle> {
     {
         return Err(corrupt("the leaf"));
     }
-    Ok(Bundle { meta, state, turns: turns.into_iter().map(Arc::new).collect(), draft: read_draft(connection)? })
+    let turns = turns.into_iter().map(Arc::new).collect();
+    Ok(Bundle { meta, state, turns, draft: read_draft(connection)?, inputs: read_inputs(connection)? })
 }
 
 pub(crate) struct Batch {
@@ -1501,5 +1520,9 @@ mod tests {
         let drafted = turn(&chat, draft);
         chat.edit_message(&config, drafted, draft, "Final.").unwrap();
         saved(&mut chat, "a prompt naming a message as it was before its first save", (true, ONE_TEXT));
+        chat.keep_input("Typed.", 1);
+        saved(&mut chat, "an input kept", (false, NOTHING));
+        chat.keep_input("Retyped.", 1);
+        saved(&mut chat, "an input past the limit", (true, ONE_TEXT));
     }
 }

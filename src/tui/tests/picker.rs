@@ -711,7 +711,8 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     settle(&mut app);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(shown_chat(&app).status.model.as_deref(), Some("test/model-1"));
-    assert_eq!(app.history[0].text, "/model", "the command is recorded; the chord is not");
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(composer(&app), "/model", "the command is kept; the chord is not");
     command(&mut app, "/model some/unlisted-model");
     assert!(app.dock.is_none() && composer(&app).is_empty());
     let line = format!("{} · openrouter/some/unlisted-model", shown_chat(&app).name);

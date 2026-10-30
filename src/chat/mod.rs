@@ -50,6 +50,8 @@ pub use write::state_to_string;
 
 pub const SWIPE_LIMIT: usize = u16::MAX as usize;
 
+pub const INPUT_LIMIT: usize = 1000;
+
 pub type Hash = [u8; 16];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +60,13 @@ pub struct Bundle {
     pub state: State,
     pub turns: Vec<Arc<Turn>>,
     pub draft: String,
+    pub inputs: Vec<Input>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Input {
+    pub text: String,
+    pub at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1,3 +1,4 @@
+use ashyo::chat::{Input, Timestamp};
 use ashyo::config::ReasoningDisplay;
 
 use super::*;
@@ -1373,38 +1374,17 @@ fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
 }
 
 #[test]
-fn the_history_logs_a_sent_text_trimmed_and_reads_each_entry_s_age() {
+fn the_history_keeps_a_sent_text_trimmed_and_reads_each_entry_s_age() {
     let (mut app, _events) = start();
-    send_all(&mut app, &["  hello  "]);
-    assert_eq!(app.history[0].text, "hello", "trimmed before it is logged");
+    new_chat(&mut app);
+    command(&mut app, "  /inspect  ");
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(composer(&app), "/inspect", "trimmed before it is kept");
     let age = |seconds: i64| super::completion::entry_age(ago(&app, seconds), app.wall_now());
     assert_eq!(
         [age(0), age(9), age(10), age(59), age(60), age(3599), age(3600), age(86_399), age(86_400), age(365 * 86_400)],
         ["now", "now", "10s", "59s", "1m", "59m", "1h", "23h", "1d", "1y"]
     );
-}
-
-#[test]
-fn a_history_failure_is_reported_once_until_a_write_succeeds() {
-    let (mut app, _events) = start();
-    let mark = logfile::mark();
-    new_chat(&mut app);
-    let file = paths().chats_dir.with_file_name("history.jsonl");
-    fs::remove_file(&file).unwrap();
-    fs::create_dir(&file).unwrap();
-    command(&mut app, "/inspect");
-    let Some(Report::Failure(text)) = app.notice.clone() else { panic!("the failure is shown: {:?}", app.notice) };
-    assert!(text.starts_with("input history: "), "{text}");
-    assert_eq!(logfile::errors_since(mark, &text).len(), 1, "and logged");
-    command(&mut app, "/inspect");
-    assert_eq!((app.notice.is_some(), logfile::errors_since(mark, &text).len()), (false, 1), "a repeat is dropped");
-    fs::remove_dir(&file).unwrap();
-    command(&mut app, "/inspect");
-    fs::remove_file(&file).unwrap();
-    fs::create_dir(&file).unwrap();
-    command(&mut app, "/inspect");
-    let shown = (app.notice.is_some(), logfile::errors_since(mark, &text).len());
-    assert_eq!(shown, (true, 2), "a successful write clears it");
 }
 
 #[test]
@@ -1520,9 +1500,11 @@ fn a_settings_failure_is_reported_once_in_each_chat_until_its_message_changes_or
 #[test]
 fn up_and_down_walk_the_history_from_an_empty_composer() {
     let (mut app, _events) = start();
+    new_chat(&mut app);
     press(&mut app, &[KeyCode::Up]);
     assert_eq!(composer(&app), "", "nothing to recall");
     send_all(&mut app, &["first", "second\nline", "third"]);
+    app.composer.take();
     for (keys, text, why) in [
         (&[KeyCode::Up][..], "third", "up recalls the newest"),
         (
@@ -1545,6 +1527,7 @@ fn up_and_down_walk_the_history_from_an_empty_composer() {
     press(&mut app, &[KeyCode::Up]);
     assert!(composer(&app) == "third!" && app.recall.is_none(), "an edit ends the walk");
     command(&mut app, "fourth");
+    app.composer.take();
     press(&mut app, &[KeyCode::Up]);
     assert_eq!(composer(&app), "fourth", "a send ends the walk and leads it");
     to_transcript(&mut app);
@@ -1554,14 +1537,28 @@ fn up_and_down_walk_the_history_from_an_empty_composer() {
 }
 
 #[test]
+fn each_chat_recalls_only_what_was_sent_while_it_showed() {
+    let (mut app, _events) = start();
+    command(&mut app, "/tree");
+    let first = new_chat(&mut app);
+    command(&mut app, "/inspect");
+    new_chat(&mut app);
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(composer(&app), "", "nothing was sent while this chat showed");
+    open_chat(&mut app, &first);
+    alt(&mut app, 'h');
+    assert_eq!(dock_values(&mut app), ["/new", "/inspect"], "and nothing sent with no chat shown");
+}
+
+#[test]
 fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
     let (mut app, _events) = start();
+    let id = new_chat(&mut app);
     alt(&mut app, 'h');
     assert!(app.dock.is_none(), "no entry, no dock");
-    let history = app.runtime.history();
-    for (text, seconds) in [("two\nlines", 3 * 86_400), ("minutes", 180), ("just now", 2)] {
-        history.append(text, ago(&app, seconds), 1000).unwrap();
-    }
+    let inputs = [("just now", 2), ("minutes", 180), ("two\nlines", 3 * 86_400)]
+        .map(|(text, seconds)| Input { text: text.to_owned(), at: Timestamp::from_jiff(ago(&app, seconds)).unwrap() });
+    app.runtime.with_chat(&id, |chat| chat.inputs = inputs.to_vec()).unwrap();
     to_transcript(&mut app);
     alt(&mut app, 'h');
     assert!(app.dock.is_none(), "only with the composer focused");
@@ -1574,7 +1571,7 @@ fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
             "  minutes                                                                   3m",
             "  two lines                                                                 3d",
         ],
-        "read again from the file, newest first, each on one line with its age"
+        "the shown chat's inputs, newest first, each on one line with its age"
     );
     type_text(&mut app, "ES");
     assert_eq!(dock_values(&mut app), ["minutes", "two\nlines"], "a substring, any case");

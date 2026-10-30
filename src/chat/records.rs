@@ -132,7 +132,8 @@ pub(super) fn sweep(connection: &Connection) -> Done<Swept> {
             }
         }
         let mut live: HashSet<i64> = HashSet::new();
-        each_row(connection, "SELECT content, reasoning FROM message", [], |row| {
+        let held = "SELECT content, reasoning FROM message UNION ALL SELECT text, NULL FROM input";
+        each_row(connection, held, [], |row| {
             live.extend([row.get::<_, Option<i64>>(0)?, row.get(1)?].into_iter().flatten());
             Ok(())
         })?;

@@ -74,7 +74,7 @@ impl Finished {
 
 impl Chat {
     pub fn from_bundle(bundle: Bundle) -> Chat {
-        let Bundle { meta, mut state, turns, draft } = bundle;
+        let Bundle { meta, mut state, turns, draft, inputs } = bundle;
         for kind in [Kind::SystemPrompt, Kind::ContextTemplate, Kind::InstructTemplate] {
             if state.selection(kind).is_none() {
                 state.select(kind, kind.default_name().map(str::to_owned));
@@ -89,6 +89,7 @@ impl Chat {
             turns: Arc::new(turns),
             unsaved: Unsaved::default(),
             draft,
+            inputs,
             ..Chat::new(None)
         }
     }

@@ -1,4 +1,4 @@
-use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
+use ashyo::chat::INPUT_LIMIT;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use log::warn;
 use ratatui::layout::{Position, Rect};
@@ -406,7 +406,7 @@ impl App {
         let source = self.dock.take().map(|dock| dock.source);
         let text = self.composer.text();
         self.dock = match source {
-            Some(Source::History) => Dock::history(&self.history, text, self.wall_now()),
+            Some(Source::History) => self.history_dock(text),
             Some(Source::Models(models, current)) => Some(Dock::models(models, current, text)),
             Some(Source::Loading(request)) => Some(Dock::loading(request)),
             _ => Dock::derive(text, temporary, inspector),
@@ -420,14 +420,14 @@ impl App {
         if self.focus != Focus::Composer || self.dock.as_ref().is_some_and(Dock::is_history) || self.dock_room() == 0 {
             return;
         }
-        match self.runtime.history().read() {
-            Ok(history) => self.history = history,
-            Err(e) => self.history_failure(&e),
-        }
-        let text = self.composer.text();
-        if let Some(dock) = Dock::history(&self.history, text, self.wall_now()) {
+        if let Some(dock) = self.history_dock(self.composer.text()) {
             self.dock = Some(dock);
         }
+    }
+
+    fn history_dock(&self, text: &str) -> Option<Dock> {
+        let now = self.wall_now();
+        self.runtime.with_chat(&self.chat()?.id, |chat| Dock::history(&chat.inputs, text, now)).ok().flatten()
     }
 
     fn request_model_picker(&mut self) {
@@ -450,9 +450,6 @@ impl App {
     }
 
     fn history_key(&mut self, up: bool) -> bool {
-        if (self.recall.as_ref()).is_some_and(|(index, _)| *index >= self.history.len()) {
-            self.recall = None;
-        }
         let text = self.composer.text();
         if self.recall.as_ref().is_none_or(|(_, recalled)| recalled != text) {
             self.recall = None;
@@ -462,48 +459,35 @@ impl App {
         }
         let index = self.recall.as_ref().map(|(index, _)| *index);
         match (up, index) {
-            (true, _) => {
-                let next = index.map_or(0, |index| index + 1);
-                if next >= self.history.len() {
-                    return index.is_some();
-                }
-                self.recall_entry(next);
-            }
+            (true, _) => return self.recall_entry(index.map_or(0, |index| index + 1)) || index.is_some(),
             (false, None) => return false,
             (false, Some(0)) => {
                 self.recall = None;
                 self.put_composer(String::new());
             }
-            (false, Some(index)) => self.recall_entry(index - 1),
+            (false, Some(index)) => _ = self.recall_entry(index - 1),
         }
         true
     }
 
-    fn recall_entry(&mut self, index: usize) {
-        let text = self.history[index].text.clone();
+    fn recall_entry(&mut self, index: usize) -> bool {
+        let Some(chat) = self.chat() else {
+            return false;
+        };
+        let input = self.runtime.with_chat(&chat.id, |chat| chat.inputs.get(index).map(|input| input.text.clone()));
+        let Some(text) = input.ok().flatten() else {
+            return false;
+        };
         self.dock = None;
         self.put_composer(text.clone());
         self.recall = Some((index, text));
+        true
     }
 
     fn record_input(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
         self.recall = None;
-        let at = self.wall_now();
-        match self.runtime.history().append(text, at, HISTORY_LIMIT) {
-            Ok(history) => {
-                self.history = history;
-                self.history_written();
-            }
-            Err(e) => {
-                self.history.retain(|entry| entry.text != text);
-                let text = text.to_owned();
-                self.history.insert(0, HistoryEntry { text, at });
-                self.history.truncate(HISTORY_LIMIT);
-                self.history_failure(&e);
-            }
+        if let Some(chat) = self.chat() {
+            let _ = self.runtime.with_chat(&chat.id, |chat| chat.keep_input(text, INPUT_LIMIT));
         }
     }
 

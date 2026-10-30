@@ -108,9 +108,11 @@ pub fn bundle(id: &str, persona: &str, character: &str, mut turns: Vec<Turn>) ->
         state,
         turns: shared(turns),
         draft: String::new(),
+        inputs: Vec::new(),
     }
 }
 
 pub fn contents(chat: &Chat) -> Bundle {
-    Bundle { meta: chat.meta(), state: chat.state.clone(), turns: chat.turns.to_vec(), draft: chat.draft.clone() }
+    let (turns, draft, inputs) = (chat.turns.to_vec(), chat.draft.clone(), chat.inputs.clone());
+    Bundle { meta: chat.meta(), state: chat.state.clone(), turns, draft, inputs }
 }

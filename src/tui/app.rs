@@ -11,7 +11,7 @@ use ashyo::chat::{Patch, Role, SettingsPatch, Spot, Timing, TreeViewKind};
 use ashyo::config::{ImportedItem, Kind, LogLevel, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 pub use ashyo::runtime::Generate;
-use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Preview, Runtime, StreamEvent};
+use ashyo::runtime::{self, Answer, Branching, Direction, Preview, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::{ChatView, TurnView};
 use log::{error, info};
@@ -250,9 +250,7 @@ pub struct App {
     typing: (u64, Option<Instant>),
     pub focus: Focus,
     pub dock: Option<Dock>,
-    pub history: Vec<HistoryEntry>,
     pub recall: Option<(usize, String)>,
-    history_failed: Option<String>,
     refresh_failed: Option<String>,
     refresh_logged: Option<String>,
     pub drag: Option<Drag>,
@@ -361,9 +359,7 @@ impl App {
             typing: (0, None),
             focus: Focus::Composer,
             dock: None,
-            history: Vec::new(),
             recall: None,
-            history_failed: None,
             refresh_failed: None,
             refresh_logged: None,
             drag: None,
@@ -396,10 +392,6 @@ impl App {
             logging: None,
             log_view: Arc::new(TuiWidgetState::new()),
         };
-        match app.runtime.history().read() {
-            Ok(history) => app.history = history,
-            Err(e) => app.history_failure(&e),
-        }
         app.open_picker();
         if app.runtime.first_run() {
             match Board::first_run(&app.runtime) {
@@ -414,17 +406,6 @@ impl App {
         let (wall, instant) = self.started;
         let elapsed = self.now().saturating_duration_since(instant);
         wall.checked_add(elapsed).unwrap_or(wall)
-    }
-
-    pub fn history_failure(&mut self, error: &runtime::Error) {
-        let text = format!("input history: {error}; messages are sent as usual and nothing is recalled");
-        if let Some(failure) = unseen(&mut self.history_failed, Some(Failure { text, refusal: error.is_refusal() })) {
-            self.fail(failure);
-        }
-    }
-
-    pub fn history_written(&mut self) {
-        self.history_failed = None;
     }
 
     pub fn chat(&self) -> Option<&Chat> {
@@ -645,6 +626,7 @@ impl App {
             self.keep_draft();
             self.composer.take();
             self.dock = None;
+            self.recall = None;
             self.typing.0 = self.composer.editor.changed();
         }
     }

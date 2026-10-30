@@ -144,6 +144,8 @@ mod tests {
         check("a draft");
         runtime.with_chat(&chat_id, |chat| chat.set_draft("")).unwrap();
         check("a cleared draft");
+        runtime.with_chat(&chat_id, |chat| chat.keep_input("/inspect", 1)).unwrap();
+        check("an input");
         add_turn(&runtime, &chat_id, "c", &["c1"], None);
         add_turn(&runtime, &chat_id, "d", &["d1"], None);
         add_turn(&runtime, &chat_id, "x", &["x1"], Some("c"));

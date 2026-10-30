@@ -4,7 +4,7 @@ use std::{iter, mem};
 
 use uuid::Uuid;
 
-use super::{Chat, Meta, State, Store, Turn};
+use super::{Chat, Input, Meta, State, Store, Turn};
 use crate::context::Snapshot;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -17,6 +17,7 @@ pub struct Unsaved {
     copies: HashMap<Uuid, Uuid>,
     state: bool,
     draft: bool,
+    inputs: usize,
     fresh: bool,
     landing: Vec<Uuid>,
     landing_copies: HashMap<Uuid, Uuid>,
@@ -105,6 +106,7 @@ impl Unsaved {
             && self.copies.is_empty()
             && !self.state
             && !self.draft
+            && self.inputs == 0
     }
 
     fn take(&mut self) -> Unsaved {
@@ -136,6 +138,7 @@ impl Unsaved {
         self.copies.extend(failed.copies);
         self.state |= failed.state;
         self.draft |= failed.draft;
+        self.inputs += failed.inputs;
         self.fresh |= failed.fresh;
     }
 }
@@ -150,6 +153,8 @@ pub(crate) struct Commit {
     pub(crate) unsaved: Unsaved,
     pub(crate) records: Vec<(Uuid, Uuid, Arc<Snapshot>)>,
     pub(crate) draft: String,
+    pub(crate) inputs: Vec<Input>,
+    pub(crate) input_count: usize,
 }
 
 impl Chat {
@@ -166,6 +171,16 @@ impl Chat {
             draft.clone_into(&mut self.draft);
             self.unsaved.draft = true;
         }
+    }
+
+    pub fn keep_input(&mut self, text: &str, limit: usize) {
+        if text.is_empty() {
+            return;
+        }
+        self.inputs.retain(|input| input.text != text);
+        self.inputs.insert(0, Input { text: text.to_owned(), at: self.source.now() });
+        self.inputs.truncate(limit);
+        self.unsaved.inputs += 1;
     }
 
     pub fn keep_snapshot(&mut self, message_id: Uuid, snapshot: Snapshot) {
@@ -197,7 +212,9 @@ impl Chat {
             (Arc::new(touched.into_iter().map(|index| Arc::clone(&self.turns[index])).collect()), removed)
         };
         let (state, draft) = (self.state.clone(), self.draft.clone());
-        Commit { meta, state, whole, turns, removed, unsaved, records, draft }
+        let inputs = self.inputs.iter().take(if whole { usize::MAX } else { unsaved.inputs }).cloned().collect();
+        let input_count = self.inputs.len();
+        Commit { meta, state, whole, turns, removed, unsaved, records, draft, inputs, input_count }
     }
 
     pub(crate) fn land_commit(&mut self, commit: &Commit) {

@@ -1,6 +1,5 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,9 +9,7 @@ use ashyo::config::{ColorScheme, Config, GenerationType, Kind};
 use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus};
 use ashyo::prompt::CandidateKind;
 use ashyo::provider::{koboldcpp, openrouter};
-use ashyo::runtime::{
-    Answer, Branching, Direction, Error, HISTORY_LIMIT, History, HistoryEntry, Paths, Runtime, StreamEvent,
-};
+use ashyo::runtime::{Answer, Branching, Direction, Error, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transcript::Format;
 use ashyo::view::GreetingChange;
@@ -84,7 +81,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let coffee_path = paths.chats_dir.join("coffee.db");
     fs::rename(written_coffee, &coffee_path).unwrap();
     let newer = paths.chats_dir.join("newer.db");
-    rusqlite::Connection::open(&newer).unwrap().pragma_update(None, "user_version", 9).unwrap();
+    rusqlite::Connection::open(&newer).unwrap().pragma_update(None, "user_version", 10).unwrap();
     fs::write(paths.chats_dir.join("broken.db"), "not a database, though long enough to have a header").unwrap();
     let capitals = "UPDATE chat SET state = json_set(state, '$.leaf', ?1)";
     let leaf = uuid("leaf").to_string().to_uppercase();
@@ -94,7 +91,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let mark = logs::mark();
     let runtime = scratch::prepare(paths.clone());
     let skipped =
-        format!("Skipped chat newer.db: chat {} has format version 9, not the 8 this app reads", newer.display());
+        format!("Skipped chat newer.db: chat {} has format version 10, not the 9 this app reads", newer.display());
     assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     assert_eq!(logs::reports_since(mark, "Skipped chat broken.db: chat database").len(), 1);
     let damaged_file = damaged_path.file_name().unwrap().display();
@@ -119,8 +116,8 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
     let id = runtime.create_chat(false);
     runtime.close_chat(&id).unwrap();
     let path = scratch::saved(&runtime, &id);
-    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 7).unwrap();
-    let refused = format!("chat {} has format version 7, not the 8 this app reads", path.display());
+    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 8).unwrap();
+    let refused = format!("chat {} has format version 8, not the 9 this app reads", path.display());
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     assert!(matches!(&opened, Err(error) if error.to_string() == refused), "{opened:?}");
     let export = paths.data_dir().join("Tea.md");
@@ -778,79 +775,6 @@ fn a_panicking_worker_is_logged_and_the_runtime_goes_on() {
     ));
     let id = runtime.create_chat(false);
     assert!(runtime.with_chat(&id, |_| ()).is_ok(), "the runtime's lock is taken still");
-}
-
-fn history(name: &str) -> (PathBuf, History) {
-    let path = scratch::dir(name).join("history.jsonl");
-    (path.clone(), History::new(path))
-}
-
-fn at(n: usize) -> jiff::Timestamp {
-    format!("2026-08-02T10:00:{n:02}Z").parse().unwrap()
-}
-
-fn texts(entries: &[HistoryEntry]) -> Vec<&str> {
-    entries.iter().map(|entry| entry.text.as_str()).collect()
-}
-
-fn lines(path: &Path) -> Vec<String> {
-    (fs::read_to_string(path).unwrap().lines())
-        .map(|line| serde_json::from_str::<Value>(line).unwrap()["text"].as_str().unwrap().to_owned())
-        .collect()
-}
-
-#[test]
-fn sends_are_logged_and_a_repeat_reads_at_its_newest() {
-    let (path, history) = history("history-line");
-    assert!(history.read().unwrap().is_empty());
-    assert!(history.append("  ", at(0), HISTORY_LIMIT).unwrap().is_empty());
-    assert!(!path.exists(), "reading and a blank send touch nothing");
-    history.append("hello\nthere", at(1), HISTORY_LIMIT).unwrap();
-    let entries = history.append("hello\nthere", at(2), HISTORY_LIMIT).unwrap();
-    assert_eq!(entries, [HistoryEntry { text: "hello\nthere".to_owned(), at: at(2) }]);
-    assert_eq!(history.read().unwrap(), entries);
-    let file = fs::read_to_string(&path).unwrap();
-    let lines: Vec<Value> = file.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-    assert_eq!(lines.len(), 2, "every send a line");
-    for (line, second) in lines.iter().zip(1..) {
-        let keys: Vec<&String> = line.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["text", "at"]);
-        assert_eq!(line["text"], "hello\nthere");
-        assert_eq!(line["at"].as_str().unwrap().parse::<jiff::Timestamp>().unwrap(), at(second));
-    }
-    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600, "only the owner reads and writes");
-}
-
-#[test]
-fn a_torn_last_line_is_skipped_and_never_appended_to() {
-    let (path, history) = history("history-torn");
-    history.append("one", at(0), HISTORY_LIMIT).unwrap();
-    let whole = fs::read_to_string(&path).unwrap();
-    fs::write(&path, format!("{whole}{{\"text\":\"torn")).unwrap();
-    assert_eq!(texts(&history.read().unwrap()), ["one"]);
-    let entries = history.append("two", at(1), HISTORY_LIMIT).unwrap();
-    assert_eq!(texts(&entries), ["two", "one"]);
-    assert!(fs::read_to_string(&path).unwrap().contains("torn\n{\"text\":\"two\""));
-}
-
-#[test]
-fn past_its_limit_the_history_keeps_the_newest_entries() {
-    type Case<'a> = (&'a [&'a str], usize, &'a [&'a str], &'a [&'a str]);
-    let cases: &[Case] = &[
-        (&["one", "two", "three", "one"], 4, &["one", "three", "two"], &["one", "two", "three", "one"]),
-        (&["a", "b", "a", "c"], 3, &["c", "a", "b"], &["b", "a", "c"]),
-        (&["a", "a", "a", "a"], 3, &["a"], &["a"]),
-    ];
-    for (case, &(sends, limit, entries, lines_after)) in cases.iter().enumerate() {
-        let (path, history) = history(&format!("history-limit-{case}"));
-        let mut returned = Vec::new();
-        for (n, text) in sends.iter().enumerate() {
-            returned = history.append(text, at(n), limit).unwrap();
-        }
-        assert_eq!(texts(&returned), entries, "{sends:?} returned");
-        assert_eq!(texts(&history.read().unwrap()), entries, "{sends:?} read");
-        assert_eq!(lines(&path), lines_after, "{sends:?} on file");
-    }
 }
 
 #[test]
