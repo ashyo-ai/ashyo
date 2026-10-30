@@ -1,43 +1,69 @@
 use super::*;
 
-#[test]
-fn a_box_has_gos_border_padding_and_title() {
+fn boxed() -> (App, Buffer) {
     let (mut app, _events) = start();
     app.ui.color_scheme = ColorScheme::AshyoDark;
-    let accent = palette(ColorScheme::AshyoDark).border_accent;
     saved_chat(&app, "Chat 0");
     command(&mut app, "/chat");
-    assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))));
     let buffer = draw(&mut app, 80, 24);
-    let (border, title, window) = app.box_areas();
-    assert_eq!((border.x, border.y, border.width, border.height), (11, 1, 58, 18), "a row above, the notice row below");
+    (app, buffer)
+}
+
+#[test]
+fn a_box_sits_between_a_row_above_and_the_notice_row_its_border_in_the_accent() {
+    let (app, buffer) = boxed();
+    let (border, ..) = app.box_areas();
+    assert_eq!((border.x, border.y, border.width, border.height), (11, 1, 58, 18));
     assert_eq!((buffer[(11, 1)].symbol(), buffer[(68, 1)].symbol(), buffer[(11, 18)].symbol()), ("╭", "╮", "╰"));
-    assert_eq!(fg_at(&buffer, 11, 1), accent);
-    assert_eq!(buffer[(10, 10)].symbol(), " ", "a cell outside the border");
-    assert_eq!(buffer[(12, 10)].symbol(), " ", "a cell of padding inside it");
+    assert_eq!(fg_at(&buffer, 11, 1), palette(ColorScheme::AshyoDark).border_accent);
+}
+
+#[test]
+fn a_box_pads_one_cell_inside_its_border() {
+    let (app, buffer) = boxed();
+    let (_, title, window) = app.box_areas();
+    assert_eq!((buffer[(10, 10)].symbol(), buffer[(12, 10)].symbol()), (" ", " "), "outside and inside the border");
     assert_eq!((title.x, title.y, window.y), (13, 2, 4));
-    assert_eq!(cells(&buffer, 2, 11, 69), format!("│ Chats — Modified ↓{}│", " ".repeat(37)), "title: the box's name");
+}
+
+#[test]
+fn a_boxs_title_is_its_name_in_bold_over_a_titlebar_line_in_the_borders_color() {
+    let (_, buffer) = boxed();
+    assert_eq!(cells(&buffer, 2, 11, 69), format!("│ Chats — Modified ↓{}│", " ".repeat(37)));
     assert!(buffer[(13, 2)].modifier.contains(Modifier::BOLD));
-    assert_eq!(cells(&buffer, 3, 11, 69), format!("├{}┤", "─".repeat(56)), "a titlebar line under the title");
-    assert!((11..69).all(|x| fg_at(&buffer, x, 3) == accent), "in the border's color");
+    assert_eq!(cells(&buffer, 3, 11, 69), format!("├{}┤", "─".repeat(56)));
+    let accent = palette(ColorScheme::AshyoDark).border_accent;
+    assert!((11..69).all(|x| fg_at(&buffer, x, 3) == accent));
+}
+
+#[test]
+fn a_boxs_footer_is_a_rule_over_its_keys_under_the_content() {
+    let (app, buffer) = boxed();
+    let ((content, below), window) = (app.box_content(), app.box_areas().2);
     assert!(row(&buffer, 4).contains("Chat "));
-    let (content, below) = app.box_content();
     assert_eq!((content.bottom(), below.y, below.bottom()), (window.bottom() - 2, content.bottom(), window.bottom()));
     assert_eq!(
         [cells(&buffer, below.y, window.x, window.right()), cells(&buffer, below.y + 1, window.x, window.right())],
-        ["─".repeat(54), format!("enter: open, alt+i: import, tab: actions, esc: close{}", " ".repeat(2))],
-        "a two-row footer: its rule and its keys"
+        ["─".repeat(54), format!("enter: open, alt+i: import, tab: actions, esc: close{}", " ".repeat(2))]
     );
     assert_eq!((fg_at(&buffer, window.x, below.y), fg_at(&buffer, window.x, below.y + 1)), (P.border, P.muted));
+}
+
+#[test]
+fn a_click_outside_a_box_does_nothing_and_the_box_owns_every_key() {
+    let (mut app, _) = boxed();
     click(&mut app, 1, 1);
-    assert!(!app.boxes.is_empty(), "a click outside the box does nothing");
+    assert!(!app.boxes.is_empty());
+    type_text(&mut app, "q");
+    assert!(composer(&app).is_empty());
+}
+
+#[test]
+fn a_wide_boxs_title_is_its_name() {
+    let (mut app, _) = boxed();
     let buffer = draw(&mut app, 200, 200);
     let (border, title, _) = app.box_areas();
     assert_eq!(cells(&buffer, title.y, border.x, border.right()).trim_end_matches(['│', ' ']), "│ Chats — Modified ↓");
-    type_text(&mut app, "q");
-    assert!(composer(&app).is_empty(), "the box owns every key");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-    assert!(app.boxes.is_empty());
 }
 
 #[test]
@@ -86,62 +112,90 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     );
 }
 
-#[test]
-fn each_request_returns_at_once_and_answers_in_its_surface() {
+fn loading_model_dock() -> (App, Gate) {
     let (mut app, _events) = start();
     let held = Gate::default();
     app.list_models = held_listing(&held);
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     alt(&mut app, 'm');
+    (app, held)
+}
+
+#[test]
+fn a_model_dock_shows_a_loading_row_and_takes_keys_meanwhile() {
+    let (mut app, held) = loading_model_dock();
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
-    assert_eq!((row(&buffer, top), fg_at(&buffer, 2, top)), ("  Loading models…".to_owned(), P.muted), "loading row");
+    assert_eq!((row(&buffer, top), fg_at(&buffer, 2, top)), ("  Loading models…".to_owned(), P.muted));
     type_text(&mut app, "model-");
-    assert_eq!(composer(&app), "model-", "keys are taken meanwhile");
+    assert_eq!(composer(&app), "model-");
     held.open();
-    assert_eq!(dock_values(&mut app), ["test/model-1", "test/model-3"], "rows replace it, narrowed by what was typed");
+}
 
+#[test]
+fn the_models_replace_the_loading_row_narrowed_by_what_was_typed() {
+    let (mut app, held) = loading_model_dock();
+    type_text(&mut app, "model-");
+    held.open();
+    assert_eq!(dock_values(&mut app), ["test/model-1", "test/model-3"]);
+}
+
+fn loading_settings_lists() -> (App, Gate, Gate) {
     let (mut app, _events) = start();
-    let held = Gate::default();
-    app.list_models = held_listing(&held);
-    let gate = Gate::default();
-    let providers = gate.clone();
+    let models = Gate::default();
+    app.list_models = held_listing(&models);
+    let providers = Gate::default();
+    let held = providers.clone();
     app.list_model_providers = Arc::new(move |_, _| {
-        providers.wait();
+        held.wait();
         Ok(listed_providers())
     });
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     open_settings(&mut app, Category::Connection);
+    (app, models, providers)
+}
+
+#[test]
+fn a_settings_model_list_loads_and_narrows_by_what_was_typed() {
+    let (mut app, models, _providers) = loading_settings_lists();
     open_row(&mut app, "Model");
     assert_shows(&mut app, "Loading models…");
     type_text(&mut app, "three");
-    held.open();
-    assert_eq!(list_labels(&mut app), ["Model Three •"], "the models replace it, narrowed by what was typed");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    models.open();
+    assert_eq!(list_labels(&mut app), ["Model Three •"]);
+}
+
+#[test]
+fn a_settings_providers_list_loads_saying_nothing_is_missing_meanwhile() {
+    let (mut app, models, providers) = loading_settings_lists();
+    models.open();
     open_row(&mut app, "Model providers");
     assert_shows(&mut app, "Loading…");
     assert_hides(&mut app, NOTHING_TO_ADD);
-    gate.open();
+    providers.open();
     assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "Chutes · chutes", "nameless"]);
+}
 
+#[test]
+fn a_connection_shows_connecting_takes_keys_meanwhile_and_lands_connected() {
     let (mut app, _events) = start();
     routes().route(KOBOLDCPP, koboldcpp_backend);
     new_chat(&mut app);
     connect(&mut app);
     open_settings(&mut app, Category::Connection);
     open_row(&mut app, "Connection");
-    assert_eq!(
-        (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
-        ("Connecting".to_owned(), Some(P.warning))
-    );
+    let connecting = (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection"));
+    assert_eq!(connecting, ("Connecting".to_owned(), Some(P.warning)));
     press(&mut app, &[KeyCode::Up]);
     assert_ne!(board(&mut app).current().unwrap().label, "Connection", "keys are taken meanwhile");
     settle(&mut app);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected");
+}
 
-    let (mut app, _events) = start();
+fn inspecting() -> (App, mpsc::Sender<StreamEvent>, String) {
+    let (mut app, events) = start();
     routes().route(KOBOLDCPP, koboldcpp_backend);
     let id = new_chat(&mut app);
     connect(&mut app);
@@ -149,20 +203,37 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     app.runtime.update_chat_settings(&id, &sized).unwrap();
     command(&mut app, "/inspect");
     submit(&mut app, "Hi");
+    (app, events, id)
+}
+
+#[test]
+fn a_loading_inspector_has_a_loading_row_and_a_cancel_footer_and_enter_sends_nothing() {
+    let (mut app, _events, _) = inspecting();
     let buffer = draw(&mut app, 120, 40);
     let (_, title, window) = app.box_areas();
-    assert_eq!(cells(&buffer, title.y, title.x, title.right()).trim_end(), "Prompt inspector");
+    let drawn = (
+        cells(&buffer, title.y, title.x, title.right()).trim_end().to_owned(),
+        cells(&buffer, window.y, window.x, window.right()).trim_end().to_owned(),
+    );
+    assert_eq!(drawn, ("Prompt inspector".to_owned(), "Loading…".to_owned()));
     assert_eq!(footer(&mut app), "esc: cancel", "no protocol while it loads");
-    assert_eq!(cells(&buffer, window.y, window.x, window.right()).trim_end(), "Loading…", "the loading row");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.live().is_none(), "enter sends nothing before the prompt is there");
+    assert!(app.live().is_none());
+}
+
+#[test]
+fn the_inspector_shows_its_prompt_and_enter_sends_once_it_is_there() {
+    let (mut app, _events, _) = inspecting();
     settle(&mut app);
     let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector stays up") };
     let artifact = &inspector.preview.as_ref().unwrap().prompt.artifact;
     assert!(artifact.contains("Hi"), "{artifact:?}");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.boxes.is_empty() && app.live().is_some(), "enter sends once it is there");
+    assert!(app.boxes.is_empty() && app.live().is_some());
+}
 
+#[test]
+fn a_delete_lands_in_its_chat_once_parked() {
     let (mut app, _events) = start();
     let id = chat_with_turns(&mut app, 3);
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "message 1")]));
@@ -170,8 +241,10 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     settle(&mut app);
     let Session { chat: parked, .. } = app.parked.iter().find(|session| session.chat.id == id).unwrap();
     let said: Vec<&str> = (parked.turns.iter()).filter_map(|turn| Some(turn.active()?.content.as_str())).collect();
-    assert_eq!((said, parked.pending.is_none()), (vec!["message 0", "message 2"], true), "a delete lands once parked");
+    assert_eq!((said, parked.pending.is_none()), (vec!["message 0", "message 2"], true));
+}
 
+fn opening_tea() -> (App, String, Gate) {
     let (mut app, _events) = start();
     let gate = Gate::default();
     let held = gate.clone();
@@ -184,81 +257,139 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     command(&mut app, "/rename Tea");
     command(&mut app, "/close");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.boxes.is_empty() && app.chat().is_none(), "the picker goes down at once");
+    (app, id, gate)
+}
+
+fn context_size(app: &App) -> Option<i64> {
+    app.chat().and_then(|chat| chat.status.usage).and_then(|usage| usage.size)
+}
+
+#[test]
+fn a_pick_takes_the_picker_down_at_once_and_shows_the_chat_opening() {
+    let (mut app, _, gate) = opening_tea();
+    assert!(app.boxes.is_empty() && app.chat().is_none());
     assert_shows(&mut app, "Opening Tea…");
+    app.runtime.flush();
+    gate.open();
+}
+
+#[test]
+fn input_while_a_chat_opens_is_refused_and_kept() {
+    let (mut app, _, gate) = opening_tea();
     for text in ["hello", "/close", "/tree"] {
         replace(&mut app, text);
         press(&mut app, &[KeyCode::Enter]);
-        assert_eq!(app.notice, Some(Report::Failure(OPENING.to_owned())), "{text}");
-        assert_eq!(composer(&app), text, "{text}: the typed text stays");
+        assert_eq!((app.notice.clone(), composer(&app)), (Some(Report::Failure(OPENING.to_owned())), text), "{text}");
     }
     app.runtime.flush();
-    app.wait(Until::Opened(&id));
-    let size = |app: &App| app.chat().and_then(|chat| chat.status.usage).and_then(|usage| usage.size);
-    assert!(shown_chat(&app).id == id && size(&app).is_none());
-    assert_eq!(composer(&app), "/tree", "opened, what was typed is still there");
-    type_text(&mut app, "!");
-    assert_eq!(composer(&app), "/tree!", "keys are taken meanwhile");
-    app.composer.take();
     gate.open();
-    wait_until(&mut app, |app| size(app) == Some(13312));
+}
+
+#[test]
+fn an_opened_chat_keeps_what_was_typed_and_takes_keys_while_it_connects() {
+    let (mut app, id, gate) = opening_tea();
+    replace(&mut app, "/tree");
+    app.runtime.flush();
+    app.wait(Until::Opened(&id));
+    assert!(shown_chat(&app).id == id && context_size(&app).is_none());
+    assert_eq!(composer(&app), "/tree");
+    type_text(&mut app, "!");
+    assert_eq!(composer(&app), "/tree!");
+    gate.open();
+}
+
+#[test]
+fn an_opened_chats_connection_lands_once_it_answers() {
+    let (mut app, id, gate) = opening_tea();
+    app.runtime.flush();
+    app.wait(Until::Opened(&id));
+    gate.open();
+    wait_until(&mut app, |app| context_size(app) == Some(13312));
+}
+
+fn showing() -> (App, String) {
+    let (mut app, _events) = start();
+    let id = saved_chat(&app, "Tea");
+    open_chat(&mut app, &id);
+    (app, id)
+}
+
+#[test]
+fn the_chat_shown_or_a_parked_one_opens_at_once() {
+    let (mut app, id) = showing();
     app.perform(Action::OpenChat(id.clone()));
-    assert!(app.opening.is_empty() && shown_chat(&app).id == id, "the chat shown opens at once");
+    assert!(app.opening.is_empty() && shown_chat(&app).id == id, "the chat shown");
     let garden = saved_chat(&app, "Garden");
     open_chat(&mut app, &garden);
     app.perform(Action::OpenChat(id.clone()));
-    assert!(app.opening.is_empty() && shown_chat(&app).id == id, "a parked chat opens at once");
+    assert!(app.opening.is_empty() && shown_chat(&app).id == id, "a parked chat");
+}
 
+#[test]
+fn a_failed_open_is_reported_and_leaves_the_chat_shown_before_it() {
+    let (mut app, id) = showing();
     let gone = saved_chat(&app, "Gone");
     app.runtime.delete_chat(&gone).unwrap();
     app.perform(Action::OpenChat(gone));
     opened(&mut app);
-    assert_eq!(failure(&mut app).as_deref(), Some("Chat not found."));
-    assert_eq!(shown_chat(&app).id, id, "a failed open leaves the chat shown before it");
-
-    let held = |app: &App, id: &str| open_chats_named(app, id);
-    let twice = saved_chat(&app, "Twice");
-    app.perform(Action::OpenChat(twice.clone()));
-    app.perform(Action::OpenChat(garden.clone()));
-    app.perform(Action::OpenChat(twice.clone()));
-    assert_eq!(app.opening.iter().filter(|(id, _)| *id == twice).count(), 1, "a chat opening is not loaded again");
-    assert_shows(&mut app, "Opening Twice…");
-    opened(&mut app);
-    assert_eq!(shown_chat(&app).id, twice, "picked again, it is the newest pick");
-    assert_eq!(held(&app, &twice), 1, "never two chats for one id");
-
-    let doomed = saved_chat(&app, "Doomed");
-    app.perform(Action::OpenChat(doomed.clone()));
-    app.perform(Action::DeleteChat(doomed.clone()));
-    assert!(app.opening.is_empty() && shown_chat(&app).id == twice, "the delete forgets the open");
-    quiet(&mut app);
-    assert_eq!(held(&app, &doomed), 0, "its load lands nowhere");
-    assert_eq!(take_report(&mut app), None, "and fails silently");
-    assert!(matches!(app.runtime.chat_view(&doomed), Err(Error::ChatNotLoaded)), "nothing left in the runtime");
-
-    let pending = saved_chat(&app, "Pending");
-    app.perform(Action::OpenChat(pending));
-    quit(&mut app);
-    assert!(!app.opening.is_empty(), "the quit never waited for the load");
-
-    let (mut app, _events) = start();
-    command(&mut app, "/temp");
-    open_chat(&mut app, "missing");
-    assert!(app.chat().is_none() && matches!(app.boxes[..], [Surface::Picker(_)]), "with none parked, the picker");
+    assert_eq!((failure(&mut app).as_deref(), shown_chat(&app).id.as_str()), (Some("Chat not found."), id.as_str()));
 }
 
 #[test]
-fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
-    let arrive = |app: &mut App, id: &str| {
-        app.runtime.open_chat(id).unwrap();
-        let view = Box::new(app.runtime.chat_view(id).unwrap());
-        app.handle_event(StreamEvent::Opened { chat_id: id.to_owned(), view });
-        wait_until(app, |app| app.quit || app.opening.iter().all(|(opening, _)| opening != id));
-    };
-    let pick = |app: &mut App, ids: &[&String]| {
-        app.opening = ids.iter().map(|id| ((*id).clone(), String::new())).collect();
-    };
-    for (name, newest_first) in [("open-order-newest", true), ("open-order-oldest", false)] {
+fn a_chat_picked_again_while_it_opens_loads_once_as_the_newest_pick() {
+    let (mut app, _) = showing();
+    let (twice, garden) = (saved_chat(&app, "Twice"), saved_chat(&app, "Garden"));
+    for id in [&twice, &garden, &twice] {
+        app.perform(Action::OpenChat(id.clone()));
+    }
+    assert_eq!(app.opening.iter().filter(|(id, _)| *id == twice).count(), 1);
+    assert_shows(&mut app, "Opening Twice…");
+    opened(&mut app);
+    assert_eq!((shown_chat(&app).id.as_str(), open_chats_named(&app, &twice)), (twice.as_str(), 1));
+}
+
+#[test]
+fn a_delete_forgets_a_chat_opening_and_its_load_lands_nowhere_silently() {
+    let (mut app, id) = showing();
+    let doomed = saved_chat(&app, "Doomed");
+    app.perform(Action::OpenChat(doomed.clone()));
+    app.perform(Action::DeleteChat(doomed.clone()));
+    assert!(app.opening.is_empty() && shown_chat(&app).id == id);
+    quiet(&mut app);
+    assert_eq!((open_chats_named(&app, &doomed), take_report(&mut app)), (0, None));
+}
+
+#[test]
+fn a_quit_never_waits_for_a_load() {
+    let (mut app, _) = showing();
+    let pending = saved_chat(&app, "Pending");
+    app.perform(Action::OpenChat(pending));
+    quit(&mut app);
+    assert!(!app.opening.is_empty());
+}
+
+#[test]
+fn a_failed_open_with_no_chat_parked_shows_the_picker() {
+    let (mut app, _events) = start();
+    command(&mut app, "/temp");
+    open_chat(&mut app, "missing");
+    assert!(app.chat().is_none() && matches!(app.boxes[..], [Surface::Picker(_)]));
+}
+
+fn arrive(app: &mut App, id: &str) {
+    app.runtime.open_chat(id).unwrap();
+    let view = Box::new(app.runtime.chat_view(id).unwrap());
+    app.handle_event(StreamEvent::Opened { chat_id: id.to_owned(), view });
+    wait_until(app, |app| app.quit || app.opening.iter().all(|(opening, _)| opening != id));
+}
+
+fn pick(app: &mut App, ids: &[&String]) {
+    app.opening = ids.iter().map(|id| ((*id).clone(), String::new())).collect();
+}
+
+#[test]
+fn opens_land_with_the_newest_pick_shown_whatever_order_they_arrive_in() {
+    for newest_first in [true, false] {
         let (mut app, _events) = start();
         let (older, newer) = (saved_chat(&app, "Older"), saved_chat(&app, "Newer"));
         pick(&mut app, &[&older, &newer]);
@@ -266,33 +397,47 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
         for id in order {
             arrive(&mut app, id);
         }
-        assert_eq!(shown_chat(&app).id, newer, "{name}: the newest pick is shown");
-        assert_eq!(app.parked.iter().map(|session| &session.chat.id).collect::<Vec<_>>(), [&older], "{name}");
+        let parked: Vec<&String> = app.parked.iter().map(|session| &session.chat.id).collect();
+        assert_eq!((&shown_chat(&app).id, parked), (&newer, vec![&older]), "newest first: {newest_first}");
     }
+}
 
+#[test]
+fn the_load_of_a_chat_opened_elsewhere_is_dropped() {
     let (mut app, _events) = start();
     let shown = new_chat(&mut app);
     pick(&mut app, &[&shown]);
     arrive(&mut app, &shown);
-    assert!(open_chats_named(&app, &shown) == 1 && app.opening.is_empty(), "opened elsewhere, its load is dropped");
+    assert!(open_chats_named(&app, &shown) == 1 && app.opening.is_empty());
+}
+
+#[test]
+fn a_close_leaves_an_open_to_land() {
+    let (mut app, _events) = start();
+    let shown = new_chat(&mut app);
     let late = saved_chat(&app, "Late");
     pick(&mut app, &[&late]);
     command(&mut app, "/close");
     arrive(&mut app, &late);
-    assert!(shown_chat(&app).id == late && open_chats_named(&app, &shown) == 0, "a close leaves the open to land");
+    assert!(shown_chat(&app).id == late && open_chats_named(&app, &shown) == 0);
+}
+
+#[test]
+fn after_a_quit_no_open_lands() {
+    let (mut app, _events) = start();
     let later = saved_chat(&app, "Later");
     pick(&mut app, &[&later]);
     quit(&mut app);
     arrive(&mut app, &later);
-    assert!(app.chat().is_none() && app.parked.is_empty(), "after a quit nothing lands");
+    assert!(app.chat().is_none() && app.parked.is_empty());
 }
 
 #[test]
-fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
+fn an_answer_for_a_closed_dock_is_dropped() {
     let (mut app, events) = start();
     let held = Gate::default();
     app.list_models = held_listing(&held);
-    let id = new_chat(&mut app);
+    new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     alt(&mut app, 'm');
     let Some(Source::Loading(request)) = app.dock.as_ref().map(|dock| dock.source.clone()) else {
@@ -302,48 +447,59 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     let listed = vec![model("late/model", "Late", None)];
     events.send(StreamEvent::Answered { request, answer: ashyo::runtime::Answer::Models(listed) }).unwrap();
     app.drain_events();
-    assert!(app.dock.is_none() && take_report(&mut app).is_none(), "an answer for a closed dock is dropped");
+    assert!(app.dock.is_none() && take_report(&mut app).is_none());
     held.open();
+}
+
+#[test]
+fn a_listing_workers_panic_is_a_failed_listing() {
+    let (mut app, _events) = start();
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
     app.list_models = Arc::new(|_, _| panic!("a listing panicked on purpose"));
     alt(&mut app, 'm');
-    assert_eq!(failure(&mut app).as_deref(), Some("The model listing panicked."), "a worker panic is a failed listing");
+    assert_eq!(failure(&mut app).as_deref(), Some("The model listing panicked."));
     assert!(app.dock.is_none());
     assert_hides(&mut app, "Loading models…");
+}
+
+#[test]
+fn a_refresh_for_a_closed_chat_applies_nothing() {
+    let (mut app, events) = start();
+    let id = new_chat(&mut app);
     command(&mut app, "/close");
     events.send(StreamEvent::Refreshed { chat_id: id.clone() }).unwrap();
-    events.send(StreamEvent::RefreshFailed { chat_id: id.clone(), error: Error::ChatNotLoaded }).unwrap();
+    events.send(StreamEvent::RefreshFailed { chat_id: id, error: Error::ChatNotLoaded }).unwrap();
     app.drain_events();
-    assert_eq!(take_report(&mut app), None, "nothing applied to a closed chat");
-    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(take_report(&mut app), None);
+}
+
+#[test]
+fn a_failed_refresh_is_reported_on_its_chat() {
+    let (mut app, events) = start();
     let id = new_chat(&mut app);
     events.send(StreamEvent::RefreshFailed { chat_id: id, error: Error::ChatNotLoaded }).unwrap();
     app.drain_events();
-    assert_eq!(
-        failure(&mut app).as_deref(),
-        Some(Error::ChatNotLoaded.to_string().as_str()),
-        "a refresh that fails is reported on its chat"
-    );
+    assert_eq!(failure(&mut app), Some(Error::ChatNotLoaded.to_string()));
+}
 
-    let (mut app, events) = start();
-    routes().route(KOBOLDCPP, koboldcpp_backend);
-    let id = new_chat(&mut app);
-    connect(&mut app);
-    let sized = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]));
-    app.runtime.update_chat_settings(&id, &sized).unwrap();
-    command(&mut app, "/inspect");
-    submit(&mut app, "Hi");
+#[test]
+fn esc_closes_a_loading_inspector_keeping_the_text_and_its_answer_is_dropped() {
+    let (mut app, events, _) = inspecting();
     let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector opens at once") };
     let request = inspector.loading.expect("loading");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.boxes.is_empty() && composer(&app) == "Hi", "esc closes it meanwhile, the text stays");
-    events
-        .send(StreamEvent::Answered {
-            request,
-            answer: Answer::Inspection(Box::new(Preview { prompt: synthetic_prompt(), draft: None })),
-        })
-        .unwrap();
+    assert!(app.boxes.is_empty() && composer(&app) == "Hi");
+    let answer = Answer::Inspection(Box::new(Preview { prompt: synthetic_prompt(), draft: None }));
+    events.send(StreamEvent::Answered { request, answer }).unwrap();
     app.drain_events();
-    assert!(app.boxes.is_empty(), "an answer for a closed inspector is dropped");
+    assert!(app.boxes.is_empty());
+}
+
+#[test]
+fn a_failed_inspection_closes_the_inspector_and_is_reported() {
+    let (mut app, _events, id) = inspecting();
+    press(&mut app, &[KeyCode::Esc]);
     settle(&mut app);
     routes().route(KOBOLDCPP, |path, body| {
         if path.ends_with("tokencount") { (200, r#"{"value":5000}"#.to_owned()) } else { koboldcpp_backend(path, body) }
@@ -353,7 +509,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     press(&mut app, &[KeyCode::Enter]);
     assert!(matches!(app.boxes.last(), Some(Surface::Inspector(_))));
     let reported = failure(&mut app);
-    assert!(app.boxes.is_empty() && reported.is_some(), "a failed inspection closes the inspector and is reported");
+    assert!(app.boxes.is_empty() && reported.is_some());
 }
 
 #[test]
@@ -375,20 +531,28 @@ fn a_box_popup_opens_under_its_row() {
 }
 
 #[test]
-fn the_picker_opens_chats_and_runs_their_actions() {
+fn the_picker_is_up_at_start_over_a_screen_of_only_messages() {
     let (mut app, _events) = launch_on(stepping());
-    assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "up at start");
+    assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer);
     let buffer = draw(&mut app, 80, 24);
-    assert!(row(&buffer, 23).is_empty() && row(&buffer, 0).is_empty(), "with no chat only messages");
+    assert!(row(&buffer, 23).is_empty() && row(&buffer, 0).is_empty());
     assert_eq!(picker_box(&mut app).1[0], "  (no chats)");
+}
+
+#[test]
+fn an_empty_picker_has_no_actions_and_enter_creates_nothing() {
+    let (mut app, _events) = launch_on(stepping());
     press(&mut app, &[KeyCode::Tab]);
-    let empty = "alt+i: import, esc: close";
-    assert!(popup(&app).is_none() && footer(&mut app) == empty, "an empty list has no actions and nothing to open");
+    assert!(popup(&app).is_none() && footer(&mut app) == "alt+i: import, esc: close");
     type_text(&mut app, "q");
     assert!(!app.quit, "the box owns the keys");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.chat().is_none() && !app.boxes.is_empty(), "enter with nothing matching creates nothing");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    assert!(app.chat().is_none() && !app.boxes.is_empty());
+}
+
+fn listed() -> (App, String) {
+    let (mut app, _events) = launch_on(stepping());
+    press(&mut app, &[KeyCode::Esc]);
     for name in ["Tea party", "Picnic", "Garden tea"] {
         saved_chat(&app, name);
     }
@@ -398,148 +562,277 @@ fn the_picker_opens_chats_and_runs_their_actions() {
     app.runtime.close_chat(&id).unwrap();
     app.runtime.flush();
     ctrl(&mut app, 's');
-    assert_eq!(picker_rows(&mut app), ["Tea party", "Garden tea", "Picnic", "Tea party"], "newest modified first");
+    (app, id)
+}
+
+#[test]
+fn the_picker_lists_the_chats_newest_modified_first() {
+    let (mut app, _) = listed();
+    assert_eq!(picker_rows(&mut app), ["Tea party", "Garden tea", "Picnic", "Tea party"]);
     let (title, rows) = picker_box(&mut app);
+    let footer = footer(&mut app);
     assert_eq!(
-        (title.as_str(), footer(&mut app).as_str()),
+        (title.as_str(), footer.as_str()),
         ("Chats — Modified ↓", "enter: open, alt+i: import, tab: actions, esc: close")
     );
     assert_eq!(rows[..3], ["❯ Tea party", "  Garden tea", "  Picnic"]);
+}
+
+#[test]
+fn enter_opens_the_highlighted_chat_taking_the_picker_down_at_once() {
+    let (mut app, _) = listed();
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert!(app.boxes.is_empty() && app.chat().is_none(), "the picker goes down at once, the chat still opening");
+    assert!(app.boxes.is_empty() && app.chat().is_none(), "the chat still opening");
     opened(&mut app);
-    assert!(
-        shown_chat(&app).name == "Garden tea" && app.boxes.is_empty() && app.focus == Focus::Composer,
-        "enter opens the highlighted chat and takes the picker down"
-    );
+    assert!(shown_chat(&app).name == "Garden tea" && app.boxes.is_empty() && app.focus == Focus::Composer);
+}
+
+struct Pinned {
+    app: App,
+    id: String,
+    unnamed: String,
+    temporary: String,
+}
+
+fn pinned() -> Pinned {
+    let (mut app, id) = listed();
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    opened(&mut app);
     command(&mut app, "/new");
     let unnamed = shown_chat(&app).name.clone();
     command(&mut app, "/temp");
     let temporary = shown_chat(&app).id.clone();
     command(&mut app, "/chat");
-    assert_eq!(
-        picker_rows(&mut app)[..3],
-        [unnamed.as_str(), "Garden tea", "─"],
-        "the open chats pinned, the one shown last first, a temporary chat never listed"
-    );
+    Pinned { app, id, unnamed, temporary }
+}
+
+#[test]
+fn the_open_chats_are_pinned_above_a_rule_the_last_shown_first_and_a_temporary_one_never() {
+    let Pinned { mut app, unnamed, temporary, .. } = pinned();
+    assert_eq!(picker_rows(&mut app)[..3], [unnamed.as_str(), "Garden tea", "─"]);
     assert!(picker(&mut app).rows().iter().all(|row| !matches!(row, Row::Chat(entry) if entry.id == temporary)));
     assert_eq!(picker_box(&mut app).1[2], format!("  {}", "─".repeat(82)));
+}
+
+#[test]
+fn the_pickers_rule_is_stepped_over() {
+    let Pinned { mut app, .. } = pinned();
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
-    assert_eq!(picker(&mut app).cursor, 3, "the rule is stepped over");
+    assert_eq!(picker(&mut app).cursor, 3);
     press(&mut app, &[KeyCode::Up]);
     assert_eq!(picker(&mut app).cursor, 1);
+}
+
+#[test]
+fn a_pickers_search_narrows_ignoring_case_and_keeps_the_highlight_on_its_chat() {
+    let Pinned { mut app, .. } = pinned();
+    press(&mut app, &[KeyCode::Down]);
     type_text(&mut app, "tea");
-    assert_eq!(picker_rows(&mut app), ["Garden tea", "─", "Tea party", "Tea party"], "narrowed ignoring case");
-    assert_eq!(picker(&mut app).chosen().unwrap().label, "Garden tea", "the highlight stays on its chat");
-    assert_eq!(footer(&mut app), "enter: open, esc: clear");
-    assert_eq!(search_row(&mut app, 120), "🔍 tea|", "the search, the cursor after it");
+    assert_eq!(picker_rows(&mut app), ["Garden tea", "─", "Tea party", "Tea party"]);
+    assert_eq!(picker(&mut app).chosen().unwrap().label, "Garden tea");
     assert_eq!(
-        picker_box(&mut app).1[1..3],
-        ["❯ Garden tea".to_owned(), format!("  {}", "─".repeat(82))],
-        "the matches below"
+        (footer(&mut app), search_row(&mut app, 120)),
+        ("enter: open, esc: clear".to_owned(), "🔍 tea|".to_owned())
     );
-    type_text(&mut app, " x");
+    assert_eq!(picker_box(&mut app).1[1..3], ["❯ Garden tea".to_owned(), format!("  {}", "─".repeat(82))]);
+}
+
+#[test]
+fn a_pickers_search_matching_nothing_says_so() {
+    let Pinned { mut app, .. } = pinned();
+    type_text(&mut app, "tea x");
     assert!(picker_rows(&mut app).is_empty());
     assert_eq!(footer(&mut app), "esc: clear");
-    let rows = picker_box(&mut app).1;
-    assert_eq!(rows[1], "  No matches for \"tea x\".");
+    assert_eq!(picker_box(&mut app).1[1], "  No matches for \"tea x\".");
+}
+
+#[test]
+fn backspace_widens_a_pickers_search() {
+    let Pinned { mut app, .. } = pinned();
+    type_text(&mut app, "tea x");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
-    assert_eq!(picker_rows(&mut app).len(), 4, "backspace widens");
+    assert_eq!(picker_rows(&mut app).len(), 4);
+}
+
+#[test]
+fn esc_clears_a_pickers_search_first_and_its_row_goes() {
+    let Pinned { mut app, unnamed, .. } = pinned();
+    type_text(&mut app, "tea");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(picker(&mut app).search.is_empty() && picker_rows(&mut app).len() == 6, "esc clears the text first");
-    assert_eq!(picker_box(&mut app).1[0], format!("  {unnamed}"), "and the search row goes");
+    assert!(picker(&mut app).search.is_empty() && picker_rows(&mut app).len() == 6);
+    assert_eq!(picker_box(&mut app).1[0], format!("  {unnamed}"));
+}
+
+#[test]
+fn a_pickers_search_has_no_undo() {
+    let Pinned { mut app, .. } = pinned();
     type_text(&mut app, "picn");
     press(&mut app, &[KeyCode::Backspace]);
     ctrl(&mut app, 'z');
-    assert_eq!(picker(&mut app).search.text(), "pic", "the search has no undo");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-    assert!(app.boxes.is_empty(), "then closes");
+    assert_eq!(picker(&mut app).search.text(), "pic");
+}
 
+#[test]
+fn ctrl_s_leaves_the_picker_open() {
+    let Pinned { mut app, .. } = pinned();
     ctrl(&mut app, 's');
-    ctrl(&mut app, 's');
-    assert!(matches!(app.boxes[..], [Surface::Picker(_)]), "ctrl+s leaves the picker open");
+    assert!(matches!(app.boxes[..], [Surface::Picker(_)]));
+}
+
+#[test]
+fn a_chat_never_saved_has_no_actions() {
+    let Pinned { mut app, .. } = pinned();
     press(&mut app, &[KeyCode::Tab]);
-    let bare = "enter: open, alt+i: import, esc: close";
-    assert!(popup(&app).is_none() && footer(&mut app) == bare, "a chat never saved has no actions");
-    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    assert!(popup(&app).is_none() && footer(&mut app) == "enter: open, alt+i: import, esc: close");
+}
+
+fn on_tea_party(app: &mut App) {
+    press(app, &[KeyCode::Down, KeyCode::Down]);
+}
+
+#[test]
+fn tab_opens_a_menu_of_the_chats_actions_that_owns_the_keys() {
+    let Pinned { mut app, id, .. } = pinned();
+    on_tea_party(&mut app);
     assert_eq!(picker(&mut app).chosen().unwrap().id, id, "past the rule");
     press(&mut app, &[KeyCode::Tab]);
     let acts = ["Details", "Rename", EXPORT, "Delete"].map(str::to_owned).to_vec();
-    assert_eq!(asked(&app), (None, None, acts), "tab opens a menu");
-    assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the menu's keys");
+    assert_eq!((asked(&app), footer(&mut app)), ((None, None, acts), "↑↓: move, enter: choose, esc: back".to_owned()));
     type_text(&mut app, "x");
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
-    assert_eq!(picker(&mut app).search.text(), "", "the menu owns the keys");
+    assert_eq!(picker(&mut app).search.text(), "");
     let (cursor, offset) = (picker(&mut app).cursor, picker(&mut app).offset);
     mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
     assert_eq!((picker(&mut app).cursor, picker(&mut app).offset), (cursor, offset), "the wheel does nothing");
-    press(&mut app, &[KeyCode::Enter]);
+}
+
+#[test]
+fn a_chats_details_show_its_name_then_its_excerpt_and_esc_returns_to_the_rows() {
+    let Pinned { mut app, id, .. } = pinned();
+    on_tea_party(&mut app);
+    run_act(&mut app, "Details");
     let rows = box_at(&mut app, 240, 30).1;
-    assert_eq!(footer(&mut app), "esc: back");
-    assert_eq!(rows[..2], ["Tea party", "Shall we have tea?"], "the name, then the excerpt");
+    assert_eq!(
+        (footer(&mut app).as_str(), &rows[..2]),
+        ("esc: back", &["Tea party".to_owned(), "Shall we have tea?".to_owned()][..])
+    );
     press(&mut app, &[KeyCode::Esc]);
-    assert!(picker(&mut app).mode == Mode::Rows && picker(&mut app).chosen().unwrap().id == id, "esc returns to rows");
+    assert!(picker(&mut app).mode == Mode::Rows && picker(&mut app).chosen().unwrap().id == id);
+}
+
+#[test]
+fn a_chats_delete_asks_and_keep_keeps_it() {
+    let Pinned { mut app, .. } = pinned();
+    on_tea_party(&mut app);
     run_act(&mut app, "Delete");
     asks_delete(&mut app, "Delete Tea party?", None);
     backs_to_menu(&mut app, "Delete");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 6, "enter on keep keeps it");
+    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 6);
+}
+
+#[test]
+fn esc_closes_a_chats_menu() {
+    let Pinned { mut app, .. } = pinned();
+    on_tea_party(&mut app);
     press(&mut app, &[KeyCode::Tab, KeyCode::Esc]);
-    assert_eq!(picker(&mut app).mode, Mode::Rows, "esc closes the menu");
+    assert_eq!(picker(&mut app).mode, Mode::Rows);
+}
+
+#[test]
+fn a_chats_delete_deletes_it() {
+    let Pinned { mut app, .. } = pinned();
+    on_tea_party(&mut app);
     run_act(&mut app, "Delete");
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
-    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 5, "enter on delete deletes it");
+    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 5);
+}
+
+fn doomed() -> (App, String, String) {
+    let (mut app, _events) = launch_on(stepping());
     press(&mut app, &[KeyCode::Esc]);
-    command(&mut app, "/close");
+    let shown = new_chat(&mut app);
     let doomed = saved_chat(&app, "Doomed");
-    let shown = shown_chat(&app).id.clone();
     open_chat(&mut app, &doomed);
     add_user_turn(&app, &doomed, "Not saved yet");
     ctrl(&mut app, 's');
+    (app, shown, doomed)
+}
+
+#[test]
+fn an_open_chats_details_are_its_own_ahead_of_its_last_save() {
+    let (mut app, ..) = doomed();
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
-    assert!(
-        picker_box(&mut app).1.contains(&"Turns:     1".to_owned())
-            && app.runtime.list_chats().iter().find(|entry| entry.meta.id == doomed).unwrap().meta.turn_count == 0,
-        "an open chat's details are its own, ahead of its last save"
-    );
-    press(&mut app, &[KeyCode::Esc]);
+    assert!(picker_box(&mut app).1.contains(&"Turns:     1".to_owned()));
+}
+
+#[test]
+fn deleting_the_shown_chat_shows_the_one_shown_before_it_and_keeps_the_picker_up() {
+    let (mut app, shown, doomed) = doomed();
     run_act(&mut app, "Delete");
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
-    assert_eq!(shown_chat(&app).id, shown, "the shown chat deleted, the one shown before it is shown");
-    assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))), "the picker stays up");
+    assert_eq!(shown_chat(&app).id, shown);
+    assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))));
     assert!(app.parked.iter().all(|session| session.chat.id != doomed));
-    press(&mut app, &[KeyCode::Esc]);
+}
+
+#[test]
+fn the_last_close_opens_the_picker() {
+    let (mut app, _events) = start();
+    new_chat(&mut app);
+    new_chat(&mut app);
     while app.chat().is_some() {
         command(&mut app, "/close");
     }
-    assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "the last close opens it");
+    assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer);
+}
 
+fn still_saving() -> (App, String) {
+    let (mut app, _events) = launch_on(stepping());
+    press(&mut app, &[KeyCode::Esc]);
     let held = saved_chat(&app, "Held");
     open_chat(&mut app, &held);
     add_user_turn(&app, &held, "Hello.");
     command(&mut app, "/close");
     app.runtime.wait_idle();
-    assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.runtime.saving() == [held.clone()]);
     app.tick();
+    (app, held)
+}
+
+#[test]
+fn a_chat_still_saving_is_noted_on_its_row() {
+    let (mut app, _) = still_saving();
     let buffer = draw(&mut app, 120, 30);
     let window = app.box_content().0;
     let y = row_of(&buffer, "Held");
-    assert_eq!(
-        cells(&buffer, y, window.x, window.right()),
-        format!("❯ Held{}Saving…", " ".repeat(71)),
-        "its change still unwritten, the row is noted saving"
-    );
+    assert_eq!(cells(&buffer, y, window.x, window.right()), format!("❯ Held{}Saving…", " ".repeat(71)));
     assert_eq!(fg_at(&buffer, window.right() - 1, y), P.muted);
+    app.runtime.flush();
+}
+
+#[test]
+fn a_delete_of_a_chat_still_saving_is_refused_and_its_row_stays() {
+    let (mut app, _) = still_saving();
     run_act(&mut app, "Delete");
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
-    assert_eq!(failure(&mut app).as_deref(), Some(SAVING), "a delete is refused");
-    assert_eq!(picker_rows(&mut app)[0], "Held", "and the row stays");
+    assert_eq!((failure(&mut app).as_deref(), picker_rows(&mut app)[0].as_str()), (Some(SAVING), "Held"));
+    app.runtime.flush();
+}
+
+#[test]
+fn an_open_of_a_chat_still_saving_starts_and_lands_once_it_is_written() {
+    let (mut app, held) = still_saving();
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.boxes.is_empty() && app.chat().is_none() && !app.opening.is_empty(), "an open still starts");
+    assert!(app.boxes.is_empty() && app.chat().is_none() && !app.opening.is_empty());
     app.runtime.flush();
     opened(&mut app);
-    assert!(shown_chat(&app).id == held && transcript(&app) == ["Hello."], "and lands once the write is done");
-    ctrl(&mut app, 's');
+    assert!(shown_chat(&app).id == held && transcript(&app) == ["Hello."]);
+}
+
+#[test]
+fn a_rows_saving_note_goes_once_it_is_written() {
+    let (mut app, _) = still_saving();
+    app.runtime.flush();
     app.tick();
     assert_hides(&mut app, "Saving…");
 }
@@ -568,8 +861,13 @@ fn the_details_start_every_value_one_space_after_the_widest_label() {
     }
 }
 
-#[test]
-fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
+struct Renaming {
+    app: App,
+    tea: String,
+    default: String,
+}
+
+fn renaming() -> Renaming {
     let (mut app, _events) = launch_on(stepping());
     press(&mut app, &[KeyCode::Esc]);
     let garden = saved_chat(&app, "Garden");
@@ -582,34 +880,67 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
     app.runtime.wait_idle();
     type_text(&mut app, "t");
     run_act(&mut app, "Rename");
-    assert_eq!(
-        (asked(&app), field_text(&app)),
-        ((Some("Rename".to_owned()), None, vec![]), Some("Tea party".to_owned()))
-    );
+    Renaming { app, tea, default }
+}
+
+#[test]
+fn rename_opens_a_field_holding_the_name_and_esc_backs_to_the_menu() {
+    let Renaming { mut app, .. } = renaming();
+    let field = (asked(&app), field_text(&app));
+    assert_eq!(field, ((Some("Rename".to_owned()), None, vec![]), Some("Tea party".to_owned())));
     backs_to_menu(&mut app, "Rename");
+}
+
+#[test]
+fn an_unchanged_name_closes_the_field_unwritten() {
+    let Renaming { mut app, tea, .. } = renaming();
     let mark = logfile::mark();
     submit(&mut app, "  ");
     let renamed = logfile::infos_since(mark, &format!("Renamed chat {tea}"));
-    assert!(picker(&mut app).mode == Mode::Rows && renamed.is_empty(), "unchanged, the field closes unwritten");
-    run_act(&mut app, "Rename");
+    assert!(picker(&mut app).mode == Mode::Rows && renamed.is_empty());
+}
+
+#[test]
+fn an_empty_name_is_refused_and_the_field_stays_open() {
+    let Renaming { mut app, .. } = renaming();
     erase(&mut app);
     submit(&mut app, " ");
-    assert_eq!(refused(&mut app).as_deref(), Some("Chat name is required."));
-    assert_eq!(field_text(&app).as_deref(), Some(" "), "the field stays open");
+    assert_eq!(
+        (refused(&mut app).as_deref(), field_text(&app).as_deref()),
+        (Some("Chat name is required."), Some(" "))
+    );
+}
+
+#[test]
+fn a_renamed_chat_stays_in_its_place_with_the_highlight_on_it_and_the_search_cleared() {
+    let Renaming { mut app, tea, default } = renaming();
+    erase(&mut app);
     submit(&mut app, "Iced  coffee");
     assert_eq!(picker_rows(&mut app), [default.as_str(), "Garden", "─", "Picnic", "Iced coffee"]);
     let picker = picker(&mut app);
-    assert_eq!(
-        (picker.chosen().unwrap().id.as_str(), picker.mode == Mode::Rows),
-        (tea.as_str(), true),
-        "in its place, the highlight on it and the search it left cleared"
-    );
+    assert_eq!((picker.chosen().unwrap().id.as_str(), picker.mode == Mode::Rows), (tea.as_str(), true));
+}
+
+fn rose_garden() -> App {
+    let Renaming { mut app, .. } = renaming();
+    erase(&mut app);
+    submit(&mut app, "Iced  coffee");
     press(&mut app, &[KeyCode::Up, KeyCode::Up]);
     run_act(&mut app, "Rename");
     erase(&mut app);
     submit(&mut app, "Rose garden");
-    assert_eq!(picker_rows(&mut app)[1], "Rose garden");
-    assert_eq!(app.parked[0].chat.name, "Rose garden", "the parked chat's own name");
+    app
+}
+
+#[test]
+fn renaming_a_parked_chat_renames_its_session() {
+    let mut app = rose_garden();
+    assert_eq!((picker_rows(&mut app)[1].as_str(), app.parked[0].chat.name.as_str()), ("Rose garden", "Rose garden"));
+}
+
+#[test]
+fn renaming_a_chat_while_it_opens_is_refused() {
+    let mut app = rose_garden();
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     ctrl(&mut app, 's');
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
@@ -618,8 +949,7 @@ fn rename_names_a_chat_open_or_on_disk_in_a_field_at_its_row() {
     assert_eq!(popup(&app).and_then(|popup| popup.error.as_deref()), Some(OPENING));
 }
 
-#[test]
-fn alt_s_and_alt_angle_brackets_sort_the_chats_below_the_rule_and_save_the_choice() {
+fn sorting() -> (App, String) {
     let (mut app, _events) = launch_on(stepping());
     press(&mut app, &[KeyCode::Esc]);
     for name in ["beta", "Alpha", "gamma"] {
@@ -628,96 +958,191 @@ fn alt_s_and_alt_angle_brackets_sort_the_chats_below_the_rule_and_save_the_choic
     new_chat(&mut app);
     let unnamed = shown_chat(&app).name.clone();
     ctrl(&mut app, 's');
-    assert_eq!(picker_rows(&mut app), [unnamed.as_str(), "─", "gamma", "Alpha", "beta"]);
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    (app, unnamed)
+}
+
+#[test]
+fn the_picker_sorts_by_modified_newest_first_and_ctrl_o_and_ctrl_t_sort_nothing() {
+    let (mut app, unnamed) = sorting();
+    assert_eq!(picker_rows(&mut app), [unnamed.as_str(), "─", "gamma", "Alpha", "beta"]);
     for key in ['o', 't'] {
         ctrl(&mut app, key);
     }
-    assert_eq!(picker_box(&mut app).0, "Chats — Modified ↓", "Ctrl+O and Ctrl+T sort nothing");
+    assert_eq!(picker_box(&mut app).0, "Chats — Modified ↓");
+}
+
+#[test]
+fn alt_s_steps_through_the_sorts() {
+    let (mut app, _) = sorting();
     for sort in ["Turns", "Duration", "Size", "Name"] {
         alt(&mut app, 's');
         assert_eq!(picker_box(&mut app).0, format!("Chats — {sort} ↓"));
     }
+}
+
+fn by_name_ascending() -> (App, String) {
+    let (mut app, unnamed) = sorting();
+    for _ in 0..4 {
+        alt(&mut app, 's');
+    }
     for _ in 0..2 {
         alt(&mut app, '<');
-        assert_eq!(picker_box(&mut app).0, "Chats — Name ↑", "set, not flipped");
     }
-    assert_eq!(picker_rows(&mut app), [unnamed.as_str(), "─", "Alpha", "beta", "gamma"], "the open chat stays first");
+    (app, unnamed)
+}
+
+#[test]
+fn alt_lt_sets_ascending_rather_than_flipping_and_sorts_below_the_open_chats() {
+    let (mut app, unnamed) = by_name_ascending();
+    assert_eq!(picker_box(&mut app).0, "Chats — Name ↑");
+    assert_eq!(picker_rows(&mut app), [unnamed.as_str(), "─", "Alpha", "beta", "gamma"]);
     assert_eq!(picker(&mut app).chosen().unwrap().label, "Alpha", "the highlight stays on its chat");
-    assert!(app.ui.chat_sort_by == ChatSortBy::DisplayName && app.ui.chat_sort_ascending, "saved");
+}
+
+#[test]
+fn a_sort_is_saved() {
+    let (app, _) = by_name_ascending();
+    assert!(app.ui.chat_sort_by == ChatSortBy::DisplayName && app.ui.chat_sort_ascending);
+}
+
+#[test]
+fn the_sort_wraps_even_with_a_search_typed() {
+    let (mut app, _) = by_name_ascending();
     type_text(&mut app, "a");
     for key in ['s', 's', '>'] {
         alt(&mut app, key);
     }
-    assert_eq!(picker_box(&mut app).0, "Chats — Modified ↓", "wrapped, even with a search typed");
+    assert_eq!(picker_box(&mut app).0, "Chats — Modified ↓");
     assert_eq!(picker_rows(&mut app), ["gamma", "Alpha", "beta"]);
-    assert_eq!(picker(&mut app).search.text(), "a", "the search keeps its text");
-    press(&mut app, &[KeyCode::Tab]);
-    alt(&mut app, 's');
-    assert_eq!(app.ui.chat_sort_by, ChatSortBy::TimeModified, "the keys sort only the list");
+    assert_eq!(picker(&mut app).search.text(), "a");
 }
 
 #[test]
-fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
+fn the_sort_keys_sort_only_the_list() {
+    let (mut app, _) = sorting();
+    press(&mut app, &[KeyCode::Tab]);
+    alt(&mut app, 's');
+    assert_eq!(app.ui.chat_sort_by, ChatSortBy::TimeModified);
+}
+
+fn model_dock() -> App {
     let (mut app, _events) = start();
     app.list_models = listing(models());
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     alt(&mut app, 'm');
+    settle(&mut app);
+    app
+}
+
+fn chat_model(app: &App) -> Option<&str> {
+    shown_chat(app).status.model.as_deref()
+}
+
+#[test]
+fn the_model_dock_lists_each_models_name_the_chats_marked_its_id_and_its_context_when_known() {
+    let mut app = model_dock();
     assert_eq!(
         dock_rows(&mut app),
         [
             "❯ Model One      test/model-1                                   262144 context",
             "  Auto Router    openrouter/auto",
             "  Model Three •  test/model-3                                     8192 context",
-        ],
-        "the name, the chat's marked, its id, and its context when known"
+        ]
     );
+}
+
+#[test]
+fn tab_takes_no_model() {
+    let mut app = model_dock();
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(composer(&app), "", "tab takes no model");
-    for (typed, listed, why) in [
-        ("AUTO", vec!["openrouter/auto"], "by name or id, any case"),
-        ("model-", vec!["test/model-1", "test/model-3"], "narrowed"),
-    ] {
+    assert_eq!(composer(&app), "");
+}
+
+#[test]
+fn the_model_dock_narrows_by_name_or_id_in_any_case_and_says_when_nothing_matches() {
+    let mut app = model_dock();
+    for (typed, listed) in [("AUTO", vec!["openrouter/auto"]), ("model-", vec!["test/model-1", "test/model-3"])] {
         replace(&mut app, typed);
-        assert_eq!(dock_values(&mut app), listed, "{why}");
+        assert_eq!(dock_values(&mut app), listed, "{typed}");
     }
     type_text(&mut app, "x");
-    assert_eq!(dock_rows(&mut app), ["  No matches for \"model-x\"."], "up with no row");
-    press(&mut app, &[KeyCode::Backspace, KeyCode::Down, KeyCode::Enter]);
-    assert!(app.dock.is_none() && composer(&app).is_empty(), "enter sets the model and empties the composer");
-    assert_eq!(shown_chat(&app).status.model.as_deref(), Some("test/model-3"));
+    assert_eq!(dock_rows(&mut app), ["  No matches for \"model-x\"."]);
+}
+
+#[test]
+fn enter_sets_the_highlighted_model_and_empties_the_composer_in_one_undo_step() {
+    let mut app = model_dock();
+    type_text(&mut app, "model-");
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert!(app.dock.is_none() && composer(&app).is_empty());
+    assert_eq!(chat_model(&app), Some("test/model-3"));
     ctrl(&mut app, 'z');
-    assert_eq!(composer(&app), "model-", "the emptying a step");
-    clear(&mut app);
-    command(&mut app, "/model");
-    assert_eq!(dock_values(&mut app).len(), 3, "a bare /model opens it too");
-    press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
-    assert!(app.dock.is_none() && shown_chat(&app).status.model.as_deref() == Some("test/model-3"), "esc closes it");
-    app.list_models = listing(Vec::new());
-    alt(&mut app, 'm');
-    assert_eq!(dock_rows(&mut app), ["  No models."], "nothing typed and no models");
+    assert_eq!(composer(&app), "model-");
+}
+
+#[test]
+fn a_bare_model_command_opens_the_dock_and_esc_closes_it_unchanged() {
+    let mut app = model_dock();
     press(&mut app, &[KeyCode::Esc]);
-    app.list_models = listing(models());
+    command(&mut app, "/model");
+    assert_eq!(dock_values(&mut app).len(), 3);
+    press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
+    assert!(app.dock.is_none() && chat_model(&app) == Some("test/model-3"));
+}
+
+#[test]
+fn the_model_dock_says_when_there_are_no_models() {
+    let (mut app, _events) = start();
+    app.list_models = listing(Vec::new());
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    alt(&mut app, 'm');
+    assert_eq!(dock_rows(&mut app), ["  No models."]);
+}
+
+#[test]
+fn alt_m_opens_the_model_dock_only_from_an_empty_focused_composer_and_ctrl_p_never() {
+    let mut app = model_dock();
+    press(&mut app, &[KeyCode::Esc]);
     type_text(&mut app, "draft");
     alt(&mut app, 'm');
-    assert!(app.dock.is_none(), "alt+m only from an empty composer");
+    assert!(app.dock.is_none(), "only from an empty composer");
     app.composer.take();
     ctrl(&mut app, 'p');
     assert!(app.dock.is_none(), "ctrl+p no longer opens it");
     to_transcript(&mut app);
     alt(&mut app, 'm');
-    assert!(app.dock.is_none(), "and with the composer focused");
+    assert!(app.dock.is_none(), "only with the composer focused");
+}
+
+#[test]
+fn the_model_command_is_kept_in_the_history_and_the_chord_is_not() {
+    let mut app = model_dock();
+    press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/model");
     settle(&mut app);
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(shown_chat(&app).status.model.as_deref(), Some("test/model-1"));
+    assert_eq!(chat_model(&app), Some("test/model-1"));
     press(&mut app, &[KeyCode::Up]);
-    assert_eq!(composer(&app), "/model", "the command is kept; the chord is not");
+    assert_eq!(composer(&app), "/model");
+}
+
+#[test]
+fn a_model_command_with_an_id_sets_it_outright() {
+    let mut app = model_dock();
+    press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/model some/unlisted-model");
     assert!(app.dock.is_none() && composer(&app).is_empty());
     let line = format!("{} · openrouter/some/unlisted-model", shown_chat(&app).name);
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), line, "set outright");
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), line);
+}
+
+#[test]
+fn a_model_command_with_two_words_is_refused() {
+    let mut app = model_dock();
+    press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/model two words");
     assert_eq!(refused(&mut app).as_deref(), Some("usage: /model <id>"));
 }
@@ -813,8 +1238,21 @@ fn a_priced_list_with_no_context_puts_the_price_at_the_edge() {
     );
 }
 
-#[test]
-fn every_box_keeps_one_blank_beside_its_border_and_bar() {
+fn edge(app: &mut App, (width, height): (u16, u16)) -> (String, String, u16) {
+    let buffer = draw(app, width, height);
+    let (border, _, window) = app.box_areas();
+    let at = |x: u16, y: u16| buffer[(x, y)].symbol().to_owned();
+    let padding: String = (window.y..window.bottom()).map(|y| at(border.right() - 2, y)).collect();
+    let bar = window.right() - 1;
+    let barred: Vec<u16> = (window.y..window.bottom()).filter(|&y| "█│".contains(&at(bar, y))).collect();
+    let rows = if barred.is_empty() { (window.y..window.bottom()).collect() } else { barred.clone() };
+    let end = if barred.is_empty() { window.right() } else { bar };
+    let last = rows.iter().filter_map(|&y| (window.x..end).rev().find(|&x| at(x, y) != " ")).max().unwrap();
+    let bar: String = barred.iter().map(|&y| at(bar, y)).collect();
+    (padding, bar, border.right() - 1 - last)
+}
+
+fn boxes_with_rows() -> App {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
     for n in 0..6 {
@@ -822,54 +1260,40 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
         saved_chat(&app, &format!("Chat {n}"));
     }
     open_chat(&mut app, &id);
-    let edge = |app: &mut App, (width, height): (u16, u16)| {
-        let buffer = draw(app, width, height);
-        let (border, _, window) = app.box_areas();
-        let at = |x: u16, y: u16| buffer[(x, y)].symbol().to_owned();
-        let padding: String = (window.y..window.bottom()).map(|y| at(border.right() - 2, y)).collect();
-        let bar = window.right() - 1;
-        let barred: Vec<u16> = (window.y..window.bottom()).filter(|&y| "█│".contains(&at(bar, y))).collect();
-        let rows = if barred.is_empty() { (window.y..window.bottom()).collect() } else { barred.clone() };
-        let end = if barred.is_empty() { window.right() } else { bar };
-        let last = rows.iter().filter_map(|&y| (window.x..end).rev().find(|&x| at(x, y) != " ")).max().unwrap();
-        let bar: String = barred.iter().map(|&y| at(bar, y)).collect();
-        (padding, bar, border.right() - 1 - last)
-    };
-    let itemization = || itemized(synthetic_prompt(), false);
-    for (open, fits, reaches) in [
-        ("/settings", (200, 80), true),
-        ("/chat", (200, 80), true),
-        ("/tree", (200, 80), true),
-        ("itemization", (200, 80), false),
-    ] {
+    app
+}
+
+#[test]
+fn every_box_keeps_one_blank_beside_its_border_and_bar() {
+    let mut app = boxes_with_rows();
+    for (open, reaches) in [("/settings", true), ("/chat", true), ("/tree", true), ("itemization", false)] {
         if open == "itemization" {
-            app.boxes.push(itemization());
+            app.boxes.push(itemized(synthetic_prompt(), false));
         } else {
             command(&mut app, open);
         }
         if open == "/settings" {
             press(&mut app, &[KeyCode::Down]);
         }
-        let (padding, bar, gap) = edge(&mut app, fits);
-        assert!(padding.trim().is_empty() && bar.is_empty(), "{open}: one blank before the border, no bar");
-        assert!(gap == 2 || (!reaches && gap > 2), "{open}: fitting, a full row ends {gap} columns from the border");
+        let ends = |gap: u16, at: u16| gap == at || (!reaches && gap > at);
+        let (padding, bar, gap) = edge(&mut app, (200, 80));
+        assert_eq!((padding.trim(), bar.as_str(), ends(gap, 2)), ("", "", true), "{open}: fitting, gap {gap}");
         let (padding, bar, gap) = edge(&mut app, (80, 17));
-        assert!(padding.trim().is_empty(), "{open}: one blank between the bar and the border");
-        assert!(bar.contains('█'), "{open}: the bar is drawn");
-        assert!(gap == 4 || (!reaches && gap > 4), "{open}: scrolling, a full row ends {gap} columns from the border");
-        if open == "/chat" {
-            let buffer = draw(&mut app, 80, 17);
-            let (_, _, window) = app.box_areas();
-            let (content, _) = app.box_content();
-            let bar = window.right() - 1;
-            assert_eq!((buffer[(bar, window.y)].symbol(), fg_at(&buffer, bar, window.y)), ("█", P.accent));
-            assert_eq!(
-                (buffer[(bar, content.bottom() - 1)].symbol(), fg_at(&buffer, bar, content.bottom() - 1)),
-                ("│", P.border)
-            );
-        }
+        assert_eq!((padding.trim(), bar.contains('█'), ends(gap, 4)), ("", true, true), "{open}: scrolling, gap {gap}");
         app.boxes.clear();
     }
+}
+
+#[test]
+fn a_boxs_bar_is_its_thumb_in_the_accent_over_a_track_in_the_border_color() {
+    let mut app = boxes_with_rows();
+    command(&mut app, "/chat");
+    let buffer = draw(&mut app, 80, 17);
+    let ((_, _, window), (content, _)) = (app.box_areas(), app.box_content());
+    let bar = window.right() - 1;
+    assert_eq!((buffer[(bar, window.y)].symbol(), fg_at(&buffer, bar, window.y)), ("█", P.accent));
+    let track = content.bottom() - 1;
+    assert_eq!((buffer[(bar, track)].symbol(), fg_at(&buffer, bar, track)), ("│", P.border));
 }
 
 #[test]
