@@ -1098,13 +1098,13 @@ impl App {
         self.opening.iter().any(|(id, _)| id == chat_id)
     }
 
-    fn opened(&mut self, chat_id: &str, view: Result<ChatView, Failure>) {
+    fn opened(&mut self, chat_id: &str, view: runtime::Result<ChatView>) {
         if !self.awaited(chat_id) {
             return;
         }
         let view = match view {
             Ok(view) => view,
-            Err(failure) => return self.laid(chat_id, Err(failure)),
+            Err(error) => return self.laid(chat_id, Err(error)),
         };
         let runtime = Arc::clone(&self.runtime);
         let (id, ui, screen, now) = (chat_id.to_owned(), self.ui.clone(), self.size.0, self.now());
@@ -1124,12 +1124,11 @@ impl App {
         while let Some(at) = self.laying.iter().position(|(_, laying)| wait || laying.is_finished()) {
             let (id, laying) = self.laying.remove(at);
             self.shown.iter_mut().for_each(|session| session.kept = None);
-            let laid = laying.join().unwrap_or(Err(runtime::Error::Panicked("layout")));
-            self.laid(&id, laid.map_err(Failure::from));
+            self.laid(&id, laying.join().unwrap_or(Err(runtime::Error::Panicked("layout"))));
         }
     }
 
-    fn laid(&mut self, chat_id: &str, laid: Result<Session, Failure>) {
+    fn laid(&mut self, chat_id: &str, laid: runtime::Result<Session>) {
         if !self.awaited(chat_id) {
             return;
         }
@@ -1137,12 +1136,7 @@ impl App {
         self.opening.retain(|(id, _)| id != chat_id);
         let mut session = match laid {
             Ok(laid) => laid,
-            Err(failure) => {
-                self.fail(failure);
-                self.close(chat_id);
-                self.refresh();
-                return;
-            }
+            Err(error) => return self.close_unloaded(chat_id, Failure::from(error).shown()),
         };
         let batch = session.chat.sync(&self.runtime, &look_at(&session.chat, self.size.0, self.now(), &self.ui));
         if newest && self.chat().is_none() {
@@ -1199,8 +1193,8 @@ impl App {
         }
     }
 
-    fn load_failed(&mut self, chat_id: &str, failure: String) {
-        self.report_on(chat_id, Report::Failure(failure));
+    fn load_failed(&mut self, chat_id: &str, report: Report) {
+        self.report_on(chat_id, report);
         self.close(chat_id);
         self.refresh();
     }
@@ -1214,7 +1208,7 @@ impl App {
         let opening = self.opening.iter().any(|(id, _)| id == chat_id);
         match self.open_chat_mut(chat_id) {
             Some(chat) => chat.failed = Some((notice, failure)),
-            None if opening => self.close_unloaded(chat_id, failure),
+            None if opening => self.close_unloaded(chat_id, Report::Failure(failure)),
             None => {}
         }
         self.close_failed();
@@ -1225,16 +1219,16 @@ impl App {
         let failed = |chat: &Chat| Some((chat.id.clone(), chat.failed.as_ref()?.1.clone()));
         let closing: Vec<(String, String)> = self.open_chats().filter(idle).filter_map(failed).collect();
         for (id, failure) in closing {
-            self.close_unloaded(&id, failure);
+            self.close_unloaded(&id, Report::Failure(failure));
         }
     }
 
-    fn close_unloaded(&mut self, chat_id: &str, failure: String) {
+    fn close_unloaded(&mut self, chat_id: &str, report: Report) {
         self.keep_draft();
         if let Err(e) = self.runtime.close_chat(chat_id) {
             return self.report_on(chat_id, Failure::from(e).shown());
         }
-        self.load_failed(chat_id, failure);
+        self.load_failed(chat_id, report);
     }
 
     fn show(&mut self, session: Session) {
@@ -1636,9 +1630,11 @@ impl App {
                 }
             }
             StreamEvent::Opened { chat_id, view } => self.opened(&chat_id, Ok(*view)),
-            StreamEvent::OpenFailed { chat_id, error } => self.opened(&chat_id, Err(error.into())),
+            StreamEvent::OpenFailed { chat_id, error } => self.opened(&chat_id, Err(error)),
             StreamEvent::Loaded { chat_id } => self.sync(&chat_id),
-            StreamEvent::LoadFailed { chat_id, error } => self.load_failed(&chat_id, error.to_string()),
+            StreamEvent::LoadFailed { chat_id, error } => {
+                self.load_failed(&chat_id, Report::Failure(error.to_string()));
+            }
             StreamEvent::BranchesFailed { chat_id, error } => self.branches_failed(&chat_id, &error),
             StreamEvent::Saved => {
                 if !self.saving.is_empty() {

@@ -364,6 +364,19 @@ fn a_failed_open_with_no_chat_parked_shows_the_picker() {
     assert!(app.chat().is_none() && matches!(app.boxes[..], [Surface::Picker(_)]));
 }
 
+#[test]
+fn a_chat_that_fails_to_show_once_loaded_closes_so_a_rescan_reads_it_again() {
+    let (mut app, _) = showing();
+    on_openrouter_defaults(&app);
+    let id = saved_chat(&app, "Garden");
+    auth_at_mode(0o644);
+    open_chat(&mut app, &id);
+    sql(&memory(), &scratch::saved(&app.runtime, &id), "UPDATE chat SET name = 'Renamed'", []);
+    command(&mut app, "/chat");
+    quiet(&mut app);
+    assert_eq!(picker_rows(&mut app).pop().as_deref(), Some("Renamed"));
+}
+
 fn arrive(app: &mut App, id: &str) {
     app.runtime.open_chat(id).unwrap();
     let view = Box::new(app.runtime.chat_view(id).unwrap());
