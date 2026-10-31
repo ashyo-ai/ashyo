@@ -1774,10 +1774,16 @@ fn a_moved_context_row_keeps_the_highlight() {
     assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt"));
 }
 
+#[test]
+fn a_context_rows_prefix_editor_opens_on_its_empty_prefix() {
+    let mut app = moved_down();
+    run_act(&mut app, "Edit prefix");
+    assert_eq!(written(&mut app).text(), "");
+}
+
 fn prefixed() -> App {
     let mut app = moved_down();
     run_act(&mut app, "Edit prefix");
-    assert_eq!(written(&mut app).text(), "", "the row's prefix, in the text editor");
     submit(&mut app, "S:");
     ctrl(&mut app, 's');
     app

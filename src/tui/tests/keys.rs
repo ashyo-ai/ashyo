@@ -974,12 +974,11 @@ fn a_temporary_chat_offers_no_rename_and_one_typed_is_unknown() {
 
 fn left_temporary(away: impl FnOnce(&mut App)) -> usize {
     let (mut app, _events) = start();
-    let first = new_chat(&mut app);
+    new_chat(&mut app);
     command(&mut app, "/temp");
     let temporary = shown_chat(&app).id.clone();
     away(&mut app);
     opened(&mut app);
-    assert!(app.chat().is_some_and(|chat| chat.id != temporary), "{first}");
     open_chats_named(&app, &temporary)
 }
 

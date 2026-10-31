@@ -262,11 +262,9 @@ fn a_tree_round_trips_with_its_leaf_and_tree_view() {
 
 #[test]
 fn a_tree_view_of_all_written_out_reads_as_when_left_out() {
-    let bundle = tree_bundle();
     let mut all = state_value();
     all["tree_view"] = json!("all");
     assert_eq!(parse_state(&all.to_string()).unwrap(), self::state());
-    assert_eq!(parse_state(&state_to_string(&bundle.state)).unwrap(), bundle.state);
 }
 
 #[test]

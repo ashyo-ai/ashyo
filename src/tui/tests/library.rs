@@ -652,15 +652,14 @@ fn esc_clears_the_filter_first_and_leaves_the_library_open() {
     assert!(app.boxes.last().and_then(content::<Library>).is_some());
 }
 
-fn matching_nothing() -> App {
-    let mut app = filtered("zzz");
-    assert_eq!(listed_entries(&mut app), [NEW_ENTRY], "the new entry row stays");
-    app
+#[test]
+fn a_filter_matching_no_entry_keeps_the_new_entry_row() {
+    assert_eq!(listed_entries(&mut filtered("zzz")), [NEW_ENTRY]);
 }
 
 #[test]
 fn a_rename_keeps_the_filter() {
-    let mut app = matching_nothing();
+    let mut app = filtered("zzz");
     select_row(&mut app, "Lore book", 0);
     run_act(&mut app, "Rename");
     erase(&mut app);
@@ -670,7 +669,7 @@ fn a_rename_keeps_the_filter() {
 
 #[test]
 fn another_tab_clears_the_filter() {
-    let mut app = matching_nothing();
+    let mut app = filtered("zzz");
     highlight_kind(&mut app, Kind::Character);
     highlight_kind(&mut app, Kind::LoreBook);
     assert_eq!(filter_text(&mut app), "");
@@ -678,14 +677,14 @@ fn another_tab_clears_the_filter() {
 
 #[test]
 fn another_book_clears_the_filter() {
-    let mut app = matching_nothing();
+    let mut app = filtered("zzz");
     pick(&mut app, "Lore book", 0, "Kingdoms");
     assert_eq!(filter_text(&mut app), "");
 }
 
 #[test]
 fn another_box_clears_the_filter() {
-    let mut app = matching_nothing();
+    let mut app = filtered("zzz");
     select_row(&mut app, "Lore book", 0);
     run_act(&mut app, "Import");
     assert!(matches!(app.boxes.last(), Some(Surface::Files(_))));
