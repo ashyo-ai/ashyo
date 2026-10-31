@@ -311,6 +311,7 @@ fn a_user_turn_switched_on_is_left_last() {
 fn mid_reply_a_switch_a_restart_and_a_label_do_nothing() {
     let (mut app, ..) = forked_tree();
     press(&mut app, &[KeyCode::Home, KeyCode::Down, KeyCode::Enter]);
+    let before = transcript(&app);
     set_live(&mut app, Generate::Send(String::new()));
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Right, KeyCode::End, KeyCode::Enter, KeyCode::Home, KeyCode::Enter]);
@@ -318,7 +319,7 @@ fn mid_reply_a_switch_a_restart_and_a_label_do_nothing() {
     submit(&mut app, "kept");
     assert!(matches!(app.boxes[..], [Surface::Tree(_)]));
     assert!(tree_box(&mut app).1.iter().all(|row| !row.contains("[kept]")), "no label");
-    assert_eq!(transcript(&app), ["first question"]);
+    assert_eq!(transcript(&app), before);
 }
 
 #[test]

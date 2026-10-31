@@ -139,15 +139,15 @@ fn the_samplers_category_is_inert_and_stepped_over_without_a_protocol() {
     assert_eq!(settings_category(&mut app), Category::Prompt);
 }
 
-fn connection_rows() -> (App, String) {
-    let (mut app, id) = settings_box();
+fn connection_rows() -> App {
+    let (mut app, _) = settings_box();
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
-    (app, id)
+    app
 }
 
 #[test]
 fn a_categorys_rows_open_with_its_status_a_blank_line_and_its_heading() {
-    let (mut app, _) = connection_rows();
+    let mut app = connection_rows();
     let (_, rows) = picker_box(&mut app);
     assert!(
         rows[0].contains("│  No unsaved changes.") && rows[1].ends_with('│') && rows[2].contains("│  Preset"),
@@ -170,7 +170,7 @@ fn right_moves_the_chevron_to_the_rows_and_the_lists_grow_into_a_missing_note() 
 
 #[test]
 fn the_rows_highlight_steps_over_headings_and_stops_at_the_last_row() {
-    let (mut app, _) = connection_rows();
+    let mut app = connection_rows();
     press(&mut app, &[KeyCode::Right, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     assert_eq!(board(&mut app).current().unwrap().label, "Connection", "headings are stepped over");
     press(&mut app, &[KeyCode::Down]);
@@ -178,7 +178,7 @@ fn the_rows_highlight_steps_over_headings_and_stops_at_the_last_row() {
 }
 
 fn overflowing() -> (App, Rect) {
-    let (mut app, _) = connection_rows();
+    let mut app = connection_rows();
     press(&mut app, &[KeyCode::Right]);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
     draw(&mut app, 80, 24);

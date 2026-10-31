@@ -1,6 +1,8 @@
 use std::io;
 use std::path::Path;
 
+use ashyo::transcript::Format;
+
 use super::super::board::LOADING;
 use super::super::files::{EXPORT_KEYS, FILE_NAME, Files, IMPORT_KEYS, NO_DOTS, NO_SLASH};
 use super::super::picker::EXPORT_AS;
@@ -47,9 +49,9 @@ fn folder(path: &str) -> Value {
     json!({"directory": dialog(path), "hidden": false})
 }
 
-fn exported(app: &App, written: &Written) -> Vec<PathBuf> {
+fn exported(app: &App, written: &Written) -> Vec<(PathBuf, String)> {
     let file = app.data.join("file-dialog.json");
-    written.lock().unwrap().iter().map(|(path, _)| path.clone()).filter(|path| *path != file).collect()
+    written.lock().unwrap().iter().filter(|(path, _)| *path != file).cloned().collect()
 }
 
 fn files(app: &mut App) -> &mut Files {
@@ -338,7 +340,8 @@ fn an_export_writes_where_the_dialog_points_and_remembers_the_folder() {
     let (mut app, written) = exports();
     save_ada(&mut app);
     settle(&mut app);
-    assert_eq!(exported(&app, &written), [dialog("exports").join("Ada.json")]);
+    let ada = app.runtime.config().export_item(Kind::Persona, "Ada").unwrap();
+    assert_eq!(exported(&app, &written), [(dialog("exports").join("Ada.json"), ada)]);
     assert_eq!(remembered(&app, &written), Some(folder("exports")));
 }
 
@@ -367,7 +370,7 @@ fn keep_goes_back_to_the_name_and_writes_nothing() {
     settle(&mut app);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(field_text(&app).as_deref(), Some("Ada.json"));
-    assert_eq!(exported(&app, &written), Vec::<PathBuf>::new());
+    assert_eq!(exported(&app, &written), []);
 }
 
 #[test]
@@ -379,7 +382,8 @@ fn replace_writes_over_the_existing_file() {
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     settle(&mut app);
     assert!(app.boxes.last().and_then(content::<Library>).is_some());
-    assert_eq!(exported(&app, &written), [dialog("exports").join("old").join("Ada.json")]);
+    let ada = app.runtime.config().export_item(Kind::Persona, "Ada").unwrap();
+    assert_eq!(exported(&app, &written), [(dialog("exports").join("old").join("Ada.json"), ada)]);
 }
 
 #[test]
@@ -398,7 +402,7 @@ fn a_failed_export_is_named_on_the_note_line_and_logged() {
     assert_eq!(box_title(&mut app), "Export");
 }
 
-fn tea_party(app: &mut App) {
+fn tea_party(app: &mut App) -> String {
     let id = app.runtime.create_chat(false);
     add_model_turn(app, &id, "Tea?", "They like tea.");
     app.runtime.rename_chat(&id, "Tea party").unwrap();
@@ -406,6 +410,7 @@ fn tea_party(app: &mut App) {
     app.runtime.flush();
     ctrl(app, 's');
     run_act(app, EXPORT);
+    id
 }
 
 #[test]
@@ -417,10 +422,11 @@ fn a_chat_export_asks_for_its_format() {
     backs_to_menu(&mut app, EXPORT);
 }
 
-fn sharegpt(app: &mut App) {
-    tea_party(app);
+fn sharegpt(app: &mut App) -> String {
+    let id = tea_party(app);
     press(app, &[KeyCode::Up, KeyCode::Enter]);
     settle(app);
+    id
 }
 
 #[test]
@@ -434,13 +440,14 @@ fn a_chat_export_lists_its_formats_extension_alone() {
 #[test]
 fn a_chat_export_suggests_the_chats_label_and_writes_where_the_dialog_points() {
     let (mut app, written) = at_home("exports");
-    sharegpt(&mut app);
+    let id = sharegpt(&mut app);
     ctrl(&mut app, 's');
     assert_eq!(field_text(&app).as_deref(), Some("Tea party.json"));
     press(&mut app, &[KeyCode::Enter]);
     settle(&mut app);
     assert!(matches!(app.boxes.last(), Some(Surface::Picker(picker)) if picker.mode == Mode::Rows));
-    assert_eq!(exported(&app, &written), [dialog("exports").join("Tea party.json")]);
+    let shared = app.runtime.export_transcript(&id, "Tea party", Format::ShareGpt).unwrap();
+    assert_eq!(exported(&app, &written), [(dialog("exports").join("Tea party.json"), shared)]);
 }
 
 fn transcripts_picker() -> App {
