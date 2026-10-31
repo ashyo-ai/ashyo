@@ -8,7 +8,7 @@ use std::time::Duration;
 use log::warn;
 use serde_json::Value;
 
-use crate::transport::{self, CALL_CONNECT_TIMEOUT, Delta, Error, Event, Network, Reply, Request, Result, Stop};
+use crate::transport::{self, CALL_CONNECT_TIMEOUT, Delta, Error, Event, Network, Request, Result, Stop};
 
 use super::Runtime;
 
@@ -75,7 +75,7 @@ impl Runtime {
         url: &str,
         error_message: &str,
         stop: &Stop,
-        work: impl FnOnce(&dyn Network, &Stop) -> Reply<String> + Send + 'static,
+        work: impl FnOnce(&dyn Network, &Stop) -> Result<String> + Send + 'static,
     ) -> Result<String> {
         let label = transport::endpoint(url)?;
         if stop.stopped() {
@@ -102,7 +102,7 @@ impl Runtime {
         }
         let (network, sent) = (Arc::clone(&self.network), request.clone());
         let mut worker = Worker::start("ashyo-request", move |results| {
-            let _ = results.send(transport::post_stream(&*network, &sent));
+            let _ = results.send(network.stream(&sent, &sent.stop));
         });
         let (connect_timeout, read_timeout) = (request.connect_timeout, request.read_timeout);
         let Some(reply) = self.wait_for_worker(&mut worker, &request.stop, connect_timeout, read_timeout, &label)?
@@ -192,17 +192,16 @@ fn stall(label: &str, read_timeout: Duration) -> Error {
 
 fn settle<T>(
     label: &str,
-    reply: Reply<T>,
+    reply: Result<T>,
     read_timeout: Duration,
     error_message: impl FnOnce(u16, &str) -> String,
 ) -> Result<T> {
     match reply {
-        Reply::Ok(value) => Ok(value),
-        Reply::Rejected { status, body } => {
+        Err(Error::RequestFailed { status, body, .. }) => {
             Err(Error::RequestFailed { message: error_message(status, &body), status, body })
         }
-        Reply::Failed(Error::Stalled) => Err(stall(label, read_timeout)),
-        Reply::Failed(error) => Err(error),
+        Err(Error::Stalled) => Err(stall(label, read_timeout)),
+        reply => reply,
     }
 }
 
