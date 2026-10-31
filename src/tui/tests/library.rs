@@ -58,8 +58,7 @@ fn a_letter_on_the_items_rows_asks_nothing_moves_nothing_and_closes_nothing() {
 
 #[test]
 fn down_skips_the_blank_line_to_a_sibling_in_the_item_rows_column() {
-    let mut app = library_box();
-    highlight_kind(&mut app, Kind::Persona);
+    let mut app = personas();
     press(&mut app, &[KeyCode::Down]);
     let drawn = drawn_rows(&mut app);
     assert!(drawn[0].starts_with("  Persona ") && drawn[1].is_empty(), "{}", drawn.join("\n"));
@@ -134,9 +133,7 @@ fn a_connection_preset_s_model_provider_and_account_rows_list_in_place() {
 
 #[test]
 fn a_refusal_shown_inside_a_box_is_logged_at_info() {
-    let (mut app, _events) = start();
-    command(&mut app, "/library");
-    highlight_kind(&mut app, Kind::Persona);
+    let mut app = personas();
     run_act(&mut app, "New");
     let mark = logfile::mark();
     submit(&mut app, "Ada");

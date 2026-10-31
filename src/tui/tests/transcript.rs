@@ -2651,9 +2651,9 @@ fn the_send_command_adds_nothing_while_a_reply_generates_keeping_the_text() {
     assert_eq!((composer(&app), shown_chat(&app).turns.len()), ("/send More.", 0));
 }
 
-fn card(app: &mut App, said: &str) -> (String, String) {
+fn card(app: &mut App) -> (String, String) {
     let buffer = draw(app, 80, 40);
-    let y = row_of(&buffer, said);
+    let y = row_of(&buffer, "Tell me");
     (text_row(&buffer, y - 1), text_row(&buffer, y))
 }
 
@@ -2690,9 +2690,9 @@ fn ten_cards() -> App {
 #[test]
 fn a_cards_text_starts_at_its_roles_column_by_the_highest_index() {
     let (mut app, ..) = nine_cards();
-    assert_eq!(card(&mut app, "Tell me"), ("┃ #9 User".to_owned(), "┃    Tell me a story.".to_owned()));
+    assert_eq!(card(&mut app), ("┃ #9 User".to_owned(), "┃    Tell me a story.".to_owned()));
     let mut app = ten_cards();
-    assert_eq!(card(&mut app, "Tell me"), ("┃  #9 User".to_owned(), "┃     Tell me a story.".to_owned()));
+    assert_eq!(card(&mut app), ("┃  #9 User".to_owned(), "┃     Tell me a story.".to_owned()));
 }
 
 #[test]
@@ -2728,7 +2728,7 @@ fn a_replys_timing_reasoning_body_and_swipe_counter_start_at_its_column_the_reas
 fn with_indices_hidden_a_cards_text_starts_under_its_role() {
     let (mut app, ..) = nine_cards();
     app.ui.show_message_indices = false;
-    assert_eq!(card(&mut app, "Tell me"), ("┃ User".to_owned(), "┃ Tell me a story.".to_owned()));
+    assert_eq!(card(&mut app), ("┃ User".to_owned(), "┃ Tell me a story.".to_owned()));
 }
 
 fn thought_chat(app: &mut App, tail: Option<&str>) -> String {

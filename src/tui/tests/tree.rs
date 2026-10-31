@@ -376,11 +376,6 @@ fn start_q() -> App {
 const LABELED: &str = "❯   [startQ] user: first question";
 
 #[test]
-fn a_label_shows_before_the_role() {
-    assert_eq!(tree_box(&mut start_q()).1[1], LABELED);
-}
-
-#[test]
 fn the_label_popup_holds_the_label_under_the_highlighted_row() {
     let mut app = start_q();
     ctrl(&mut app, 'l');

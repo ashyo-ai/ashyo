@@ -121,7 +121,7 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     FORWARDERS.with(|forwarders| forwarders.borrow_mut().push(forwarder));
     let mut app = App::new(runtime, receiver, data());
     super::theme::show(app.scheme());
-    let now = Rc::new(Cell::new(ashyo::chat::Source::stepping(queued(), Duration::ZERO).instant()));
+    let now = Rc::new(Cell::new(staging::instant()));
     let clock = Rc::clone(&now);
     app.clock = Box::new(move || clock.get());
     app.started = (queued().jiff(), now.get());

@@ -39,15 +39,16 @@ fn inspecting(path: &str) -> (App, Generate) {
     app.runtime.update_chat_settings(&id, &model).unwrap();
     app.refresh();
     command(&mut app, "/inspect");
-    let generate = if path == "send" { Generate::Send("Hi".to_owned()) } else { Generate::Swipe(tail.id) };
-    if path == "send" {
+    let generate = if path == "send" {
         app.focus = Focus::Composer;
         type_text(&mut app, "Hi");
         press(&mut app, &[KeyCode::Enter]);
+        Generate::Send("Hi".to_owned())
     } else {
         mark(&mut app, 1);
         press(&mut app, &[KeyCode::Right]);
-    }
+        Generate::Swipe(tail.id)
+    };
     (app, generate)
 }
 
@@ -288,9 +289,7 @@ fn without_an_artifact_the_prompt_tab_is_muted_and_skipped() {
 
 #[test]
 fn an_itemization_breakdown_row_right_aligns_its_count() {
-    let (mut app, _events) = start();
-    app.boxes.push(itemized(synthetic_prompt(), false));
-    press(&mut app, &[KeyCode::Tab]);
+    let mut app = breakdown();
     let padded = |rows: &[String], lead: &str, count: &str| {
         let row = rows.iter().find(|row| row.starts_with(lead)).unwrap_or_else(|| panic!("no row {lead:?}"));
         let gap = row.strip_prefix(lead).and_then(|rest| rest.strip_suffix(count));

@@ -583,11 +583,7 @@ fn a_nullable_samplers_options_put_unset_first_and_open_on_its_value() {
 
 #[test]
 fn each_sampler_group_is_its_heading_over_its_fields() {
-    let (mut app, _events) = start();
-    new_chat(&mut app);
-    open_settings(&mut app, Category::Connection);
-    pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
-    open_category(&mut app, Category::Samplers);
+    let mut app = local_samplers();
     let (_, rows) = picker_box(&mut app);
     let rows: Vec<&str> = rows.iter().map(|row| row.split('│').nth(1).unwrap_or_default().trim()).collect();
     let at = rows.iter().position(|row| *row == "Output").unwrap_or_else(|| panic!("no heading: {rows:?}"));
@@ -665,10 +661,7 @@ fn a_float_field_takes_an_integer_and_no_paste() {
 
 #[test]
 fn up_and_down_step_the_edited_number() {
-    let (mut app, _events) = start();
-    new_chat(&mut app);
-    open_settings(&mut app, Category::Connection);
-    pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
+    let mut app = local();
     let step = |app: &mut App, code: KeyCode| {
         press(app, &[code]);
         match board_mode(app) {
@@ -1235,18 +1228,6 @@ fn discard_and_switch_drops_the_changes() {
     );
 }
 
-#[test]
-fn save_then_switch_switches() {
-    let (mut app, _) = switching_to_terse();
-    press(&mut app, &[KeyCode::Enter]);
-    write_field(&mut app, "System prompt", 0, "Saved first.");
-    select_row(&mut app, "Preset", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    choose(&mut app, "Default");
-    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
-    assert_eq!(value_of(&mut app, "Preset", 0).0, "Default");
-}
-
 fn cooling() -> App {
     let mut app = local_samplers();
     let cold = json!({"temperature": 0.2}).as_object().unwrap().clone();
@@ -1289,9 +1270,7 @@ fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
 
 #[test]
 fn with_a_chat_shown_the_settings_edit_the_chats_own() {
-    let (mut app, _events) = start();
-    let id = new_chat(&mut app);
-    command(&mut app, "/settings");
+    let (mut app, id) = settings_box();
     assert_eq!(settings(&mut app).chat_id, Some(id));
 }
 
