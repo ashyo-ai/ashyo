@@ -76,13 +76,11 @@ impl Composer {
         self.last = Some(kind);
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent) -> bool {
+    pub fn handle_key(&mut self, key: KeyEvent) {
         let before = self.state();
-        let Some(kind) = self.editor.handle_key(key) else {
-            return false;
-        };
-        self.record(before, kind);
-        true
+        if let Some(kind) = self.editor.handle_key(key) {
+            self.record(before, kind);
+        }
     }
 
     pub fn edit(&mut self, kind: EditKind, edit: impl FnOnce(&mut Editor)) {
