@@ -294,10 +294,8 @@ impl Runtime {
     }
 
     pub fn connection(&self, chat_id: &str) -> Result<Connection<'_>> {
-        let mut shared = self.lock();
-        let config = shared.config.clone();
-        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        Connection::new(self, chat, &config)
+        let shared = self.lock();
+        Connection::new(self, shared.chat(chat_id).ok_or(Error::ChatNotLoaded)?, &shared.config)
     }
 
     pub fn default_connection(&self) -> Result<Connection<'_>> {
