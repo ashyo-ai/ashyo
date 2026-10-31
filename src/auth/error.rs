@@ -13,8 +13,6 @@ pub enum Error {
     Version { path: PathBuf },
     #[error("{}: invalid credentials at {at}", .path.display())]
     Envelope { path: PathBuf, at: String },
-    #[error("A credential must be an object with a string type.")]
-    InvalidCredential,
     #[error("Name is required.")]
     NameRequired,
     #[error("Name already exists.")]

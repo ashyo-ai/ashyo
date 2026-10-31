@@ -74,17 +74,13 @@ fn envelope(value: Value, path: &Path) -> Result<Sidecar> {
             let at = format!("{ACCOUNTS}.{provider}");
             let accounts = accounts.as_object().ok_or_else(|| invalid(&at))?;
             for (account, entry) in accounts {
-                if !is_credential(entry) {
+                if !entry.get("type").is_some_and(Value::is_string) {
                     return Err(invalid(&format!("{at}.{account}")));
                 }
             }
         }
     }
     Ok(Sidecar { root })
-}
-
-fn is_credential(entry: &Value) -> bool {
-    entry.as_object().is_some_and(|entry| entry.get("type").is_some_and(Value::is_string))
 }
 
 fn account_name(name: &str) -> Result<String> {
@@ -149,9 +145,6 @@ impl Store {
     }
 
     pub(crate) fn set_credential(&self, provider: ProviderKey, account: &str, credential: Value) -> Result<()> {
-        if !is_credential(&credential) {
-            return Err(Error::InvalidCredential);
-        }
         let account = account_name(account)?;
         self.change(|sidecar| {
             sidecar.provider_mut(provider.name()).insert(account, credential);
