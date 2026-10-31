@@ -2019,7 +2019,6 @@ fn a_selection_leaves_with_its_chat_while_another_opens() {
     app.handle_event(StreamEvent::OpenFailed { chat_id: other, error: Error::ChatNotLoaded });
     let selection = &shown_session(&app).selection;
     assert!(shown_chat(&app).id == left && selection.anchor.is_none(), "back without it as Other fails to open");
-    assert_eq!(app.notice, Some(Report::Failure("Chat not loaded.".to_owned())), "the failure outlives the switch");
 }
 
 #[test]

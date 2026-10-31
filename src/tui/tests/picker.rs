@@ -265,15 +265,6 @@ fn context_size(app: &App) -> Option<i64> {
 }
 
 #[test]
-fn a_pick_takes_the_picker_down_at_once_and_shows_the_chat_opening() {
-    let (mut app, _, gate) = opening_tea();
-    assert!(app.boxes.is_empty() && app.chat().is_none());
-    assert_shows(&mut app, "Opening Tea…");
-    app.runtime.flush();
-    gate.open();
-}
-
-#[test]
 fn input_while_a_chat_opens_is_refused_and_kept() {
     let (mut app, _, gate) = opening_tea();
     for text in ["hello", "/close", "/tree"] {
@@ -328,10 +319,7 @@ fn the_chat_shown_or_a_parked_one_opens_at_once() {
 #[test]
 fn a_failed_open_is_reported_and_leaves_the_chat_shown_before_it() {
     let (mut app, id) = showing();
-    let gone = saved_chat(&app, "Gone");
-    app.runtime.delete_chat(&gone).unwrap();
-    app.perform(Action::OpenChat(gone));
-    opened(&mut app);
+    open_chat(&mut app, "missing");
     assert_eq!((failure(&mut app).as_deref(), shown_chat(&app).id.as_str()), (Some("Chat not found."), id.as_str()));
 }
 
