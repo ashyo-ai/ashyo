@@ -110,11 +110,11 @@ impl Error {
         match self {
             Error::Config(error) => error.is_refusal(),
             Error::Chat(error) => error.is_refusal(),
+            Error::Auth(error) => matches!(error, auth::Error::NameRequired | auth::Error::NameTaken),
             Error::Io { .. }
             | Error::ChatNotFound
             | Error::ChatNotLoaded
             | Error::Transport(_)
-            | Error::Auth(_)
             | Error::Panicked(_)
             | Error::NotSaved { .. }
             | Error::NotLoaded { .. }
