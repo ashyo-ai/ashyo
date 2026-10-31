@@ -532,7 +532,7 @@ fn a_box_popup_opens_under_its_row() {
 
 #[test]
 fn the_picker_is_up_at_start_over_a_screen_of_only_messages() {
-    let (mut app, _events) = launch_on(stepping());
+    let (mut app, _events) = launch();
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer);
     let buffer = draw(&mut app, 80, 24);
     assert!(row(&buffer, 23).is_empty() && row(&buffer, 0).is_empty());
@@ -541,7 +541,7 @@ fn the_picker_is_up_at_start_over_a_screen_of_only_messages() {
 
 #[test]
 fn an_empty_picker_has_no_actions_and_enter_creates_nothing() {
-    let (mut app, _events) = launch_on(stepping());
+    let (mut app, _events) = launch();
     press(&mut app, &[KeyCode::Tab]);
     assert!(popup(&app).is_none() && footer(&mut app) == "alt+i: import, esc: close");
     type_text(&mut app, "q");
@@ -551,7 +551,7 @@ fn an_empty_picker_has_no_actions_and_enter_creates_nothing() {
 }
 
 fn listed() -> (App, String) {
-    let (mut app, _events) = launch_on(stepping());
+    let (mut app, _events) = launch();
     press(&mut app, &[KeyCode::Esc]);
     for name in ["Tea party", "Picnic", "Garden tea"] {
         saved_chat(&app, name);
@@ -749,7 +749,7 @@ fn a_chats_delete_deletes_it() {
 }
 
 fn doomed() -> (App, String, String) {
-    let (mut app, _events) = launch_on(stepping());
+    let (mut app, _events) = launch();
     press(&mut app, &[KeyCode::Esc]);
     let shown = new_chat(&mut app);
     let doomed = saved_chat(&app, "Doomed");
@@ -788,7 +788,7 @@ fn the_last_close_opens_the_picker() {
 }
 
 fn still_saving() -> (App, String) {
-    let (mut app, _events) = launch_on(stepping());
+    let (mut app, _events) = launch();
     press(&mut app, &[KeyCode::Esc]);
     let held = saved_chat(&app, "Held");
     open_chat(&mut app, &held);
@@ -839,7 +839,7 @@ fn a_rows_saving_note_goes_once_it_is_written() {
 
 #[test]
 fn the_details_start_every_value_one_space_after_the_widest_label() {
-    let (mut app, _events) = launch_on(stepping());
+    let (mut app, _events) = launch();
     press(&mut app, &[KeyCode::Esc]);
     saved_chat(&app, "Tea party");
     ctrl(&mut app, 's');
@@ -868,7 +868,7 @@ struct Renaming {
 }
 
 fn renaming() -> Renaming {
-    let (mut app, _events) = launch_on(stepping());
+    let (mut app, _events) = launch();
     press(&mut app, &[KeyCode::Esc]);
     let garden = saved_chat(&app, "Garden");
     let tea = saved_chat(&app, "Tea party");
@@ -950,7 +950,7 @@ fn renaming_a_chat_while_it_opens_is_refused() {
 }
 
 fn sorting() -> (App, String) {
-    let (mut app, _events) = launch_on(stepping());
+    let (mut app, _events) = launch();
     press(&mut app, &[KeyCode::Esc]);
     for name in ["beta", "Alpha", "gamma"] {
         saved_chat(&app, name);

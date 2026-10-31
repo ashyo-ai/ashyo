@@ -101,10 +101,6 @@ fn runtime_with(config: impl Into<Option<Value>>) -> Arc<Runtime> {
     Arc::new(prepared(config))
 }
 
-fn stepping() -> Arc<Runtime> {
-    Arc::new(prepared(config()).stepping(queued(), Duration::from_secs(1)))
-}
-
 fn prepared(config: impl Into<Option<Value>>) -> Runtime {
     let memory = config.into().map_or_else(Memory::default, |config| scratch::holding(Name::Config, &config));
     scratch::prepare_on(&memory, &routes())
@@ -124,7 +120,7 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     let now = Rc::new(Cell::new(app.started.1));
     let clock = Rc::clone(&now);
     app.clock = Box::new(move || clock.get());
-    app.started = (queued().jiff(), now.get());
+    app.started.0 = queued().jiff();
     app.read_clipboard = Box::new(|| Err("no tool".to_owned()));
     app.notify = Arc::new(|_| Ok(()));
     app.search_workers = 1;

@@ -243,7 +243,7 @@ fn enter_on_the_chat_row_starts_over_with_no_greetings_and_no_path() {
 
 #[test]
 fn the_footer_notes_the_highlighted_row_s_times_message_number_and_model() {
-    let (mut app, _events) = launch_on(stepping());
+    let (mut app, _events) = launch();
     press(&mut app, &[KeyCode::Esc]);
     let id = app.runtime.create_chat(false);
     let at = |text: &str| {
@@ -337,7 +337,7 @@ fn the_chat_row_starts_the_chat_over_beside_its_old_tree() {
 }
 
 fn labeling() -> (App, String, Vec<Uuid>) {
-    let (mut app, _events) = launch_on(stepping());
+    let (mut app, _events) = launch();
     press(&mut app, &[KeyCode::Esc]);
     let (id, turns) = forked_chat(&mut app);
     command(&mut app, "/tree");
