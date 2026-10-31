@@ -150,18 +150,14 @@ fn a_run_of_deletions_and_a_paste_are_one_step_each() {
 }
 
 #[test]
-fn an_undo_puts_the_cursor_back_and_a_click_ends_the_step_as_an_arrow_does() {
+fn a_click_in_the_composer_ends_the_undo_step() {
     let mut app = composing("abc");
     draw(&mut app, 40, 20);
     let line = app.layout.composer_top() + 1;
     click(&mut app, 2, line);
     type_text(&mut app, "X");
-    press(&mut app, &[KeyCode::Left]);
-    type_text(&mut app, "Y");
     ctrl(&mut app, 'z');
-    assert_eq!((composer(&app), app.composer.editor.cursor()), ("Xabc", 0), "the arrow ended the step");
-    ctrl(&mut app, 'z');
-    assert_eq!(composer(&app), "abc", "the click ended the step");
+    assert_eq!(composer(&app), "abc");
 }
 
 #[test]

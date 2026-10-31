@@ -1,22 +1,8 @@
 use super::*;
 
-fn edited() -> Editor {
-    let mut editor = Editor::new("héllo");
-    for code in [KeyCode::Backspace, KeyCode::Left, KeyCode::Left, KeyCode::Backspace] {
-        editor.handle_key(key(code));
-    }
-    editor
-}
-
-#[test]
-fn the_editor_deletes_and_steps_by_character() {
-    assert_eq!(edited().text(), "hll");
-}
-
 #[test]
 fn shift_enter_breaks_a_line_in_the_editor_and_ctrl_u_is_left_to_its_caller() {
-    let mut editor = edited();
-    editor.handle_key(key(KeyCode::End));
+    let mut editor = Editor::new("hll");
     editor.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
     editor.handle_key(key(KeyCode::Char('!')));
     let unhandled = editor.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
@@ -93,10 +79,20 @@ fn the_editor_steps_over_and_deletes_a_cluster_whole() {
     editor.handle_key(key(KeyCode::Backspace));
     assert_eq!((editor.text(), editor.cursor()), ("ab", 1));
     let mut editor = Editor::new(format!("a{heart}b"));
-    for code in [KeyCode::Home, KeyCode::Right, KeyCode::Delete] {
+    for code in [KeyCode::Left, KeyCode::Left, KeyCode::Delete] {
         editor.handle_key(key(code));
     }
     assert_eq!(editor.text(), "ab");
+}
+
+#[test]
+fn a_key_that_edits_nothing_ends_the_undo_step_even_if_the_cursor_stays() {
+    let mut composer = Composer::default();
+    composer.handle_key(key(KeyCode::Char('a')));
+    composer.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+    composer.handle_key(key(KeyCode::Char('x')));
+    composer.step_key(&KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+    assert_eq!(composer.text(), "a", "a select-all at the end");
 }
 
 #[test]

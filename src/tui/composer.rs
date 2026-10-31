@@ -59,9 +59,7 @@ impl Composer {
 
     fn record(&mut self, (mut text, mut before): State, kind: EditKind) {
         if text == self.editor.text() {
-            if before != self.editor.cursor() {
-                self.last = None;
-            }
+            self.last = None;
             return;
         }
         let joins = kind != EditKind::Other
