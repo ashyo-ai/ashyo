@@ -56,10 +56,8 @@ impl Runtime {
 
     pub fn chat_settings(&self, id: &str) -> Result<ChatSettings> {
         let settings = {
-            let mut shared = self.lock();
-            let config = shared.config.clone();
-            let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
-            ChatSettings::new(&chat.state, &config)?
+            let shared = self.lock();
+            ChatSettings::new(&shared.chat(id).ok_or(Error::ChatNotLoaded)?.state, &shared.config)?
         };
         self.with_credential(settings)
     }
