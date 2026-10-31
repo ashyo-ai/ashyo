@@ -803,7 +803,7 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let name = scratch::saved(&runtime, &id);
     let records = || scalar(&scratch::backing(), &name, "SELECT count(*) FROM record");
     assert_eq!(records(), 2, "a reply recorded again leaves its old record");
-    runtime.run_tasks(staging::instant());
+    runtime.run_tasks(runtime.with_chat(&id, |chat| chat.source.instant()).unwrap());
     assert_eq!(records(), 1, "one pass sweeps the old record");
 }
 
@@ -815,7 +815,7 @@ fn a_failed_sweep_is_logged_once() {
     let name = scratch::saved(&runtime, &id);
     scratch::backing().fail(Name::Chat(&name), Some("file is not a database"));
     let mark = logs::mark();
-    let now = staging::instant();
+    let now = runtime.with_chat(&id, |chat| chat.source.instant()).unwrap();
     runtime.run_tasks(now);
     runtime.run_tasks(now + Duration::from_secs(3600));
     let reports = logs::reports_since(mark, &id);

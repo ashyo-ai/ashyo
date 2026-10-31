@@ -5,9 +5,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use ashyo::chat::{Chat, Message, Patch, Source, Timestamp};
+use ashyo::chat::{Chat, Message, Patch};
 use ashyo::config::{Kind, ProviderKey};
 use ashyo::context::{LoreRolls, Snapshot};
 use ashyo::provider::{koboldcpp, llamacpp, openai_compatible, openrouter};
@@ -180,10 +180,6 @@ pub fn turn_view(runtime: &Runtime, id: &str, turn: Uuid) -> TurnView {
 
 pub fn populate(runtime: &Runtime, id: &str, populate: impl FnOnce(&mut Chat)) {
     runtime.with_chat(id, populate).unwrap();
-}
-
-pub fn instant() -> Instant {
-    Source::stepping(Timestamp::from_microsecond(1_800_000_000_000_000).unwrap(), Duration::ZERO).instant()
 }
 
 pub fn wait_refreshed(events: &Receiver<StreamEvent>, id: &str) {
