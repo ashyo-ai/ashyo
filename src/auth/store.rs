@@ -166,7 +166,7 @@ impl Store {
         self.change(|sidecar| {
             let accounts = sidecar.provider_mut(provider.name());
             if accounts.contains_key(&name) {
-                return Err(Error::NameTaken { name });
+                return Err(Error::NameTaken);
             }
             accounts.insert(name.clone(), json!({"type": NO_CREDENTIAL}));
             Ok((name, true))
@@ -184,7 +184,7 @@ impl Store {
                 return Ok((to, false));
             }
             if accounts.contains_key(&to) {
-                return Err(Error::NameTaken { name: to });
+                return Err(Error::NameTaken);
             }
             let entries = std::mem::take(accounts);
             *accounts = (entries.into_iter())

@@ -89,7 +89,7 @@ fn an_account_name_is_collapsed_and_trimmed_and_free_per_provider() {
     assert_eq!(runtime.add_account(openrouter::KEY, "  My \t Work  ").unwrap(), "My Work");
     assert_eq!(runtime.add_account(koboldcpp::KEY, "My Work").unwrap(), "My Work");
     let taken = runtime.add_account(openrouter::KEY, "My  Work").unwrap_err();
-    assert!(matches!(taken, Error::Auth(auth::Error::NameTaken { .. })), "{taken}");
+    assert!(matches!(taken, Error::Auth(auth::Error::NameTaken)), "{taken}");
     let blank = runtime.add_account(openrouter::KEY, " \t ").unwrap_err();
     assert!(matches!(blank, Error::Auth(auth::Error::NameRequired)));
 }
@@ -118,7 +118,7 @@ fn an_account_renamed_to_its_trimmed_name_keeps_its_key_unless_the_name_is_taken
     let (_, runtime) = two_accounts();
     let provider = openrouter::KEY;
     let taken = runtime.rename_account(provider, "My Work", "Personal").unwrap_err();
-    assert!(matches!(taken, Error::Auth(auth::Error::NameTaken { .. })));
+    assert!(matches!(taken, Error::Auth(auth::Error::NameTaken)));
     let missing = runtime.rename_account(provider, "Nobody", "Somebody").unwrap_err();
     assert!(matches!(missing, Error::UnknownAccount { .. }), "{missing}");
     assert_eq!(runtime.rename_account(provider, "Personal", " Home ").unwrap(), "Home");

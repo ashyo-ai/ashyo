@@ -16,7 +16,7 @@ pub enum Error {
     #[error("Name is required.")]
     NameRequired,
     #[error("Name already exists.")]
-    NameTaken { name: String },
+    NameTaken,
     #[error("{} has no account named {account:?}.", .provider.label())]
     UnknownAccount { provider: ProviderKey, account: String },
 }
