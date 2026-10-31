@@ -41,8 +41,7 @@ fn inspecting(path: &str) -> (App, Generate) {
     command(&mut app, "/inspect");
     let generate = if path == "send" {
         app.focus = Focus::Composer;
-        type_text(&mut app, "Hi");
-        press(&mut app, &[KeyCode::Enter]);
+        submit(&mut app, "Hi");
         Generate::Send("Hi".to_owned())
     } else {
         mark(&mut app, 1);
@@ -137,8 +136,8 @@ fn a_recorded_itemizations_overview_lists_its_counts_and_evictions() {
     }
 }
 
-fn overview(app: &mut App) -> Vec<String> {
-    rows(&draw(app, 160, 60))
+fn overview() -> Vec<String> {
+    rows(&draw(&mut recorded(), 160, 60))
 }
 
 fn consecutive(screen: &[String], texts: &[&str]) -> bool {
@@ -148,7 +147,7 @@ fn consecutive(screen: &[String], texts: &[&str]) -> bool {
 
 #[test]
 fn the_overviews_budget_rows_and_skipped_lore_rows_run_together() {
-    let screen = overview(&mut recorded());
+    let screen = overview();
     assert!(
         consecutive(&screen, &["Effective budget: 4000", "Lore budget: 340 of 1920", "Remaining: 3200"]),
         "{screen:#?}"
@@ -184,7 +183,7 @@ fn an_overview_row_as_wide_as_the_box_stays_whole_and_a_wider_one_hangs_its_wrap
 
 #[test]
 fn the_overviews_bar_shows_the_share_of_the_limit_the_count_is_held_to() {
-    let screen = overview(&mut recorded());
+    let screen = overview();
     let bar = screen.iter().find(|line| line.contains('█')).unwrap();
     assert!(bar.trim_end_matches(['│', ' ']).ends_with(" 27%"), "{bar:?}");
 }

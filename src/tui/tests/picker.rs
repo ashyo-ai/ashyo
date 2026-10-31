@@ -112,19 +112,19 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     );
 }
 
-fn loading_model_dock() -> (App, Gate) {
-    let (mut app, _events) = start();
+fn loading_model_dock() -> (App, Gate, mpsc::Sender<StreamEvent>) {
+    let (mut app, events) = start();
     let held = Gate::default();
     app.list_models = held_listing(&held);
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     alt(&mut app, 'm');
-    (app, held)
+    (app, held, events)
 }
 
 #[test]
 fn a_model_dock_shows_a_loading_row_and_takes_keys_meanwhile() {
-    let (mut app, held) = loading_model_dock();
+    let (mut app, held, _events) = loading_model_dock();
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
     assert_eq!((row(&buffer, top), fg_at(&buffer, 2, top)), ("  Loading models…".to_owned(), P.muted));
@@ -135,7 +135,7 @@ fn a_model_dock_shows_a_loading_row_and_takes_keys_meanwhile() {
 
 #[test]
 fn the_models_replace_the_loading_row_narrowed_by_what_was_typed() {
-    let (mut app, held) = loading_model_dock();
+    let (mut app, held, _events) = loading_model_dock();
     type_text(&mut app, "model-");
     held.open();
     assert_eq!(dock_values(&mut app), ["test/model-1", "test/model-3"]);
@@ -434,12 +434,7 @@ fn after_a_quit_no_open_lands() {
 
 #[test]
 fn an_answer_for_a_closed_dock_is_dropped() {
-    let (mut app, events) = start();
-    let held = Gate::default();
-    app.list_models = held_listing(&held);
-    new_chat(&mut app);
-    on_openrouter(&mut app, "test/model-3");
-    alt(&mut app, 'm');
+    let (mut app, held, events) = loading_model_dock();
     let Some(Source::Loading(request)) = app.dock.as_ref().map(|dock| dock.source.clone()) else {
         panic!("the picker is loading")
     };

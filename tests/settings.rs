@@ -4,7 +4,7 @@ use ashyo::provider::{koboldcpp, openai_compatible, openrouter};
 use ashyo::runtime::{self, Runtime};
 use ashyo::settings_patch;
 use ashyo::storage::{Name, Storage};
-use ashyo::view::{Control, LabeledOption, LibraryItem, Number, ui_fields, ungrouped};
+use ashyo::view::{Control, LabeledOption, LibraryItem, Number, ViewField, ui_fields, ungrouped};
 use serde_json::{Map, Value, json};
 use strum::IntoEnumIterator;
 use uuid::Uuid;
@@ -1112,16 +1112,10 @@ fn every_template_field_refuses_an_option_outside_its_list_by_its_label() {
     }
 }
 
-fn boolean_cases(
-    label: &str,
-    min: Option<Number>,
-    max: Option<Number>,
-    options: &[LabeledOption],
-    control: Control,
-) -> Vec<(Value, String)> {
-    let mut cases = cases(label, min, max, options);
-    if control == Control::Boolean {
-        cases.push((json!("yes"), format!("{label} must be true or false.")));
+fn boolean_cases<V, X>(field: &ViewField<V, X>) -> Vec<(Value, String)> {
+    let mut cases = cases(&field.label, field.min, field.max, &field.options);
+    if field.control == Control::Boolean {
+        cases.push((json!("yes"), format!("{} must be true or false.", field.label)));
     }
     cases
 }
@@ -1131,7 +1125,7 @@ fn every_lore_setting_refuses_by_its_label() {
     let (_, runtime) = seeded(&config_value());
     let chat = on_preset(&runtime, "Local");
     for field in ungrouped(&runtime.chat_settings(&chat).unwrap().lore_settings) {
-        for (value, refusal) in &boolean_cases(&field.label, field.min, field.max, &field.options, field.control) {
+        for (value, refusal) in &boolean_cases(field) {
             let error = write(&runtime, &chat, "chat", (Kind::LoreBook, ""), field.key, value);
             assert_eq!(&error, refusal, "{} = {value}", field.key);
         }
@@ -1142,7 +1136,7 @@ fn every_lore_setting_refuses_by_its_label() {
 fn every_ui_option_refuses_by_its_label() {
     let (_, runtime) = seeded(&config_value());
     for field in ui_fields() {
-        for (value, refusal) in boolean_cases(&field.label, field.min, field.max, &field.options, field.control) {
+        for (value, refusal) in boolean_cases(&field) {
             let result = runtime.update_ui(&Map::from_iter([(field.key.to_owned(), value.clone())]));
             let error = result.err();
             assert_eq!(error.as_ref().map(ToString::to_string).unwrap_or_default(), refusal, "{} = {value}", field.key);

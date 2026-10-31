@@ -177,18 +177,18 @@ fn the_rows_highlight_steps_over_headings_and_stops_at_the_last_row() {
     assert_eq!(board(&mut app).current().unwrap().label, "Connection", "the last row stops");
 }
 
-fn overflowing() -> (App, String, Rect) {
-    let (mut app, id) = connection_rows();
+fn overflowing() -> (App, Rect) {
+    let (mut app, _) = connection_rows();
     press(&mut app, &[KeyCode::Right]);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
     draw(&mut app, 80, 24);
     let (_, _, window) = app.box_areas();
-    (app, id, window)
+    (app, window)
 }
 
 #[test]
 fn a_page_of_overflowing_rows_leaves_the_highlight() {
-    let (mut app, _, _) = overflowing();
+    let (mut app, _) = overflowing();
     assert!(board(&mut app).rows.len() + 2 > usize::from(app.box_content().0.height), "the rows overflow");
     let cursor = board(&mut app).cursor;
     press(&mut app, &[KeyCode::PageDown]);
@@ -201,7 +201,7 @@ fn a_page_of_overflowing_rows_leaves_the_highlight() {
 
 #[test]
 fn the_wheel_scrolls_the_rows_under_it_and_not_the_categories_that_fit() {
-    let (mut app, _, window) = overflowing();
+    let (mut app, window) = overflowing();
     mouse(&mut app, MouseEventKind::ScrollDown, window.x + 20, window.y + 1);
     draw(&mut app, 80, 24);
     assert_eq!(board(&mut app).offset, 3);
@@ -212,7 +212,7 @@ fn the_wheel_scrolls_the_rows_under_it_and_not_the_categories_that_fit() {
 
 #[test]
 fn overflowing_rows_draw_their_bar() {
-    let (mut app, _, window) = overflowing();
+    let (mut app, window) = overflowing();
     let buffer = draw(&mut app, 80, 24);
     let bar = cells(&buffer, window.y, window.right() - 1, window.right());
     assert!(bar == "█" || bar == "│", "the rows' bar: {bar:?}");
@@ -1008,8 +1008,7 @@ fn a_model_search_matching_nothing_says_so_and_enter_sets_nothing() {
 #[test]
 fn enter_on_a_listed_model_sets_the_chats_model() {
     let mut app = model_list();
-    type_text(&mut app, "AUTO");
-    press(&mut app, &[KeyCode::Enter]);
+    submit(&mut app, "AUTO");
     assert_eq!(value_of(&mut app, "Model", 0).0, "openrouter/auto");
     assert_eq!(shown_chat(&app).status.model.as_deref(), Some("openrouter/auto"));
 }
