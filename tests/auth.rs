@@ -63,13 +63,13 @@ fn a_body_that_is_not_the_envelope_is_refused() {
 fn what_the_store_does_not_interpret_is_written_back_unchanged() {
     let go = json!({"openrouter": {"type": "api_key", "apiKey": "go-key"}});
     let gone = json!({"Old": {"type": "api_key", "api_key": "old-key", "note": 1}});
-    let value = json!({"version": 1, "providers": go, "accounts": {"retired": gone}, "extra": [1]});
+    let accounts = json!({"retired": gone, "openrouter": {"My  Work": {"type": "none"}}});
+    let value = json!({"version": 1, "providers": go, "accounts": accounts, "extra": [1]});
     let (memory, runtime) = seeded_credentials(&value);
-    runtime.set_credential(openrouter::KEY, "Personal", api_key("sk")).unwrap();
+    runtime.set_credential(openrouter::KEY, "My  Work", api_key("sk")).unwrap();
     let written = read(&memory);
     assert_eq!((&written["providers"], &written["extra"]), (&go, &json!([1])));
-    assert_eq!(written["accounts"]["retired"], gone);
-    assert_eq!(written["accounts"]["openrouter"]["Personal"], api_key("sk"));
+    assert_eq!(written["accounts"], json!({"retired": gone, "openrouter": {"My  Work": api_key("sk")}}));
 }
 
 #[test]

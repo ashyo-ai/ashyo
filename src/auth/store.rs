@@ -145,9 +145,8 @@ impl Store {
     }
 
     pub(crate) fn set_credential(&self, provider: ProviderKey, account: &str, credential: Value) -> Result<()> {
-        let account = account_name(account)?;
         self.change(|sidecar| {
-            sidecar.provider_mut(provider.name()).insert(account, credential);
+            sidecar.provider_mut(provider.name()).insert(account.to_owned(), credential);
             Ok(((), true))
         })
     }
