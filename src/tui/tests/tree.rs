@@ -243,8 +243,7 @@ fn enter_on_the_chat_row_starts_over_with_no_greetings_and_no_path() {
 
 #[test]
 fn the_footer_notes_the_highlighted_row_s_times_message_number_and_model() {
-    let (mut app, _events) = launch();
-    press(&mut app, &[KeyCode::Esc]);
+    let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
     let at = |text: &str| {
         ashyo::chat::Timestamp::from_jiff(format!("2026-10-02T{text}Z").parse::<jiff::Timestamp>().unwrap()).unwrap()
@@ -337,10 +336,7 @@ fn the_chat_row_starts_the_chat_over_beside_its_old_tree() {
 }
 
 fn labeling() -> (App, String, Vec<Uuid>) {
-    let (mut app, _events) = launch();
-    press(&mut app, &[KeyCode::Esc]);
-    let (id, turns) = forked_chat(&mut app);
-    command(&mut app, "/tree");
+    let (mut app, id, turns) = forked_tree();
     press(&mut app, &[KeyCode::Home]);
     (app, id, turns)
 }

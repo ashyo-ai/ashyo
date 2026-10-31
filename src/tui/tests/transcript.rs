@@ -394,8 +394,7 @@ fn a_copy_shows_on_the_status_line_for_three_seconds_alone_with_no_chat() {
 }
 
 fn five_turns() -> (App, String) {
-    let (mut app, _events) = start();
-    chat_with_turns(&mut app, 5);
+    let mut app = five();
     let base = status(&mut app);
     to_transcript(&mut app);
     (app, base)
@@ -1252,8 +1251,7 @@ fn a_transcript_empty_on_entry_marks_nothing_for_delete_until_down_sets_a_mark()
 }
 
 fn asked_for_two() -> App {
-    let (mut app, _events) = start();
-    chat_with_turns(&mut app, 5);
+    let mut app = five();
     draw(&mut app, 80, 24);
     mark(&mut app, 1);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);

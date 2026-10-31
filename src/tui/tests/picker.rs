@@ -551,8 +551,7 @@ fn an_empty_picker_has_no_actions_and_enter_creates_nothing() {
 }
 
 fn listed() -> (App, String) {
-    let (mut app, _events) = launch();
-    press(&mut app, &[KeyCode::Esc]);
+    let (mut app, _events) = start();
     for name in ["Tea party", "Picnic", "Garden tea"] {
         saved_chat(&app, name);
     }
@@ -749,8 +748,7 @@ fn a_chats_delete_deletes_it() {
 }
 
 fn doomed() -> (App, String, String) {
-    let (mut app, _events) = launch();
-    press(&mut app, &[KeyCode::Esc]);
+    let (mut app, _events) = start();
     let shown = new_chat(&mut app);
     let doomed = saved_chat(&app, "Doomed");
     open_chat(&mut app, &doomed);
@@ -788,8 +786,7 @@ fn the_last_close_opens_the_picker() {
 }
 
 fn still_saving() -> (App, String) {
-    let (mut app, _events) = launch();
-    press(&mut app, &[KeyCode::Esc]);
+    let (mut app, _events) = start();
     let held = saved_chat(&app, "Held");
     open_chat(&mut app, &held);
     add_user_turn(&app, &held, "Hello.");
@@ -839,8 +836,7 @@ fn a_rows_saving_note_goes_once_it_is_written() {
 
 #[test]
 fn the_details_start_every_value_one_space_after_the_widest_label() {
-    let (mut app, _events) = launch();
-    press(&mut app, &[KeyCode::Esc]);
+    let (mut app, _events) = start();
     saved_chat(&app, "Tea party");
     ctrl(&mut app, 's');
     run_act(&mut app, "Details");
@@ -868,8 +864,7 @@ struct Renaming {
 }
 
 fn renaming() -> Renaming {
-    let (mut app, _events) = launch();
-    press(&mut app, &[KeyCode::Esc]);
+    let (mut app, _events) = start();
     let garden = saved_chat(&app, "Garden");
     let tea = saved_chat(&app, "Tea party");
     saved_chat(&app, "Picnic");
@@ -950,8 +945,7 @@ fn renaming_a_chat_while_it_opens_is_refused() {
 }
 
 fn sorting() -> (App, String) {
-    let (mut app, _events) = launch();
-    press(&mut app, &[KeyCode::Esc]);
+    let (mut app, _events) = start();
     for name in ["beta", "Alpha", "gamma"] {
         saved_chat(&app, name);
     }

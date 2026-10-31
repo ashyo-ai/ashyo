@@ -62,8 +62,7 @@ fn ctrl_s_saves_a_text_area_and_brings_the_panes_back() {
 
 #[test]
 fn a_refused_save_keeps_the_editor_open_with_the_reason_in_the_footer() {
-    let (mut app, _events) = start();
-    open_description(&mut app, "Me.");
+    let mut app = me();
     type_text(&mut app, " Again.");
     app.runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
     ctrl(&mut app, 's');
