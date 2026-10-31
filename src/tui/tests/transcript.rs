@@ -2173,9 +2173,8 @@ fn a_refresh_failure_reported_again_after_an_undrawn_replacement_is_logged_once(
     app.refresh();
     app.perform(Action::Fail(Failure::refusal("Not now.")));
     app.refresh();
-    let shown = matches!(&app.notice, Some(Report::Failure(text)) if text.contains("permissions 0644"));
-    assert!(shown, "reported again once replaced before a draw: {:?}", app.notice);
-    assert_eq!(logfile::errors_since(mark, "permissions 0644").len(), 1, "but logged once");
+    assert!(reported_0644(&app), "reported again once replaced before a draw: {:?}", app.notice);
+    assert_eq!(logged_0644(mark), 1, "but logged once");
 }
 
 fn mode(report: &Report) -> String {

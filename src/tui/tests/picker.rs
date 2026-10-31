@@ -963,9 +963,8 @@ fn sorting() -> (App, String) {
 }
 
 #[test]
-fn the_picker_sorts_by_modified_newest_first_and_ctrl_o_and_ctrl_t_sort_nothing() {
-    let (mut app, unnamed) = sorting();
-    assert_eq!(picker_rows(&mut app), [unnamed.as_str(), "─", "gamma", "Alpha", "beta"]);
+fn ctrl_o_and_ctrl_t_sort_nothing() {
+    let (mut app, _) = sorting();
     for key in ['o', 't'] {
         ctrl(&mut app, key);
     }

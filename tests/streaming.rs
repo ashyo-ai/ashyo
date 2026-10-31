@@ -692,12 +692,6 @@ fn a_swipe_of_a_shared_turn_changes_only_the_active_branch_s_copy_and_leaves_a_m
     assert!(live_chat(&runtime, &id).find_message(copy_id).unwrap().moved, "and leaves the copy marked");
 }
 
-fn start(runtime: &Runtime, generation: Generation) -> Receiver<StreamEvent> {
-    let events = runtime.stream_events();
-    runtime.start_stream(generation);
-    events
-}
-
 fn koboldcpp_holding(routes: &Routes, tokens: &'static [&'static str]) -> (http::Requests, Gate) {
     let gate = Gate::default();
     let held = gate.clone();
@@ -924,7 +918,7 @@ fn deleting_a_streaming_chat_stops_it_first() {
     let refreshed = runtime.stream_events();
     runtime.open_chat(&id).unwrap();
     wait_refreshed(&refreshed, &id);
-    let events = start(&runtime, runtime.prepare_stream(&id, &Generate::Send(String::new()), None).unwrap());
+    let events = start_send(&runtime, &id, "");
     until_delta(&events);
     runtime.delete_chat(&id).unwrap();
     runtime.wait_idle();
@@ -940,8 +934,7 @@ fn closing_a_streaming_temporary_chat_that_lost_its_provider_aborts_its_backend_
     let id = runtime.create_chat(true);
     runtime.update_chat_settings(&id, &settings_patch!(connection_provider: Patch::Set(koboldcpp::KEY))).unwrap();
     set_connection(&runtime, &id, json!({"context_size": 8192}));
-    let events =
-        start(&runtime, runtime.prepare_stream(&id, &Generate::Send("Hello there.".to_owned()), None).unwrap());
+    let events = start_send(&runtime, &id, "Hello there.");
     until_delta(&events);
     runtime.update_chat_settings(&id, &settings_patch!(connection_provider: Patch::Clear)).unwrap();
     runtime.close_chat(&id).unwrap();
