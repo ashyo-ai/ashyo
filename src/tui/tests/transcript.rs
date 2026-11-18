@@ -3007,7 +3007,7 @@ fn messages_a_search_renders_on_two_workers_answer_in_the_order_they_were_given(
 }
 
 #[test]
-fn a_search_finds_every_match_a_full_rendering_holds_under_each_setting() {
+fn a_search_finds_every_match_a_full_rendering_holds() {
     use super::super::transcript::matches;
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
@@ -3029,41 +3029,31 @@ fn a_search_finds_every_match_a_full_rendering_holds_under_each_setting() {
     }
     open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
-    let lines = |app: &App| {
-        let flags = Flags::new(&app.ui);
-        let turns = shown_chat(app).turns.iter();
-        let lines = turns.map(|turn| {
+    let flags = Flags::new();
+    let lines = (shown_chat(&app).turns.iter())
+        .map(|turn| {
             let message = turn.active().unwrap();
             let mut rendering = Rendering::new(flags, Style::new());
             rendering.update(message.content.as_str(), Style::new(), flags, false);
             let lines = rendering.lines().iter().map(|line| line.text()).collect::<Vec<_>>();
             (turn.id, message.id, lines)
-        });
-        lines.collect::<Vec<_>>()
-    };
-    let settings = [(true, true), (false, false), (true, false), (false, true)];
+        })
+        .collect::<Vec<_>>();
     let mut needles: Vec<String> = ["οδοσ", "\n", " "].map(String::from).into();
-    for (markdown, dialogue) in settings {
-        (app.ui.render_markdown, app.ui.highlight_dialogue) = (markdown, dialogue);
-        needles.extend(lines(&app).into_iter().flat_map(|(.., lines)| lines));
-    }
+    needles.extend(lines.iter().flat_map(|(.., lines)| lines.clone()));
     needles.sort();
     needles.dedup();
-    for (markdown, dialogue) in settings {
-        (app.ui.render_markdown, app.ui.highlight_dialogue) = (markdown, dialogue);
-        let lines = lines(&app);
-        for needle in &needles {
-            let full: Vec<_> = (lines.iter())
-                .flat_map(|(turn, message, lines)| {
-                    (lines.iter().enumerate())
-                        .flat_map(|(at, line)| (0..matches(line, needle).len()).map(move |nth| (at, nth)))
-                        .map(|(at, nth)| (*turn, *message, at, nth))
-                })
-                .collect();
-            let first = listed(&chat::Chat::open(&app.runtime, id.clone()).unwrap().found(needle, &app.ui, 1));
-            let again = listed(&shown_chat(&app).found(needle, &app.ui, 1));
-            assert_eq!((&first, &again), (&full, &full), "{needle:?}, markdown {markdown}, dialogue {dialogue}");
-        }
+    for needle in &needles {
+        let full: Vec<_> = (lines.iter())
+            .flat_map(|(turn, message, lines)| {
+                (lines.iter().enumerate())
+                    .flat_map(|(at, line)| (0..matches(line, needle).len()).map(move |nth| (at, nth)))
+                    .map(|(at, nth)| (*turn, *message, at, nth))
+            })
+            .collect();
+        let first = listed(&chat::Chat::open(&app.runtime, id.clone()).unwrap().found(needle, 1));
+        let again = listed(&shown_chat(&app).found(needle, 1));
+        assert_eq!((&first, &again), (&full, &full), "{needle:?}");
     }
 }
 
@@ -3085,7 +3075,9 @@ fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
     let buffer = draw(&mut app, 100, 24);
     assert!(text_row(&buffer, 0).contains("名前"), "the match's row at the top:\n{}", rows(&buffer).join("\n"));
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    app.ui.render_markdown = !app.ui.render_markdown;
+    app.ui.show_message_indices = false;
+    draw(&mut app, 100, 24);
+    app.ui.show_message_indices = true;
     draw(&mut app, 100, 24);
     press(&mut app, &[KeyCode::Down; 8]);
     let buffer = draw(&mut app, 100, 24);
@@ -3749,10 +3741,10 @@ fn a_scheme_change_keeps_every_height() {
     assert_eq!(shown_transcript(&app).blocks.total(), before.1, "nor under the preview");
 }
 
-fn assert_each_delta_wraps_as_a_full_wrap(markdown: bool) {
+#[test]
+fn a_delta_wraps_into_the_rows_a_full_wrap_gives() {
     let (mut app, _events) = start();
     app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
-    app.ui.render_markdown = markdown;
     let measure = usize::from(app.ui.reading_format.measure().unwrap());
     let mut pieces = Vec::new();
     for length in [measure - 2, measure + 1] {
@@ -3771,16 +3763,6 @@ fn assert_each_delta_wraps_as_a_full_wrap(markdown: bool) {
         draw(&mut app, 60, 30);
         assert_eq!(all_rows(&app), streamed, "a full wrap after {piece:?}");
     }
-}
-
-#[test]
-fn a_delta_wraps_into_the_rows_a_full_wrap_gives_with_markdown() {
-    assert_each_delta_wraps_as_a_full_wrap(true);
-}
-
-#[test]
-fn a_delta_wraps_into_the_rows_a_full_wrap_gives_without_markdown() {
-    assert_each_delta_wraps_as_a_full_wrap(false);
 }
 
 #[test]
@@ -3823,9 +3805,8 @@ fn window_top(app: &mut App, width: u16) -> (u16, bool) {
 fn the_window_holds_its_rows_through_a_flag_change_and_timing_lines_above() {
     let mut app = held_window();
     assert_eq!(window_top(&mut app, 80), (0, true), "the card's first row at the top");
-    app.ui.render_markdown = false;
+    app.ui.show_message_indices = false;
     assert_eq!(window_top(&mut app, 80), (0, true), "a flag changed");
-    app.ui.render_markdown = true;
     let chat = shown_chat_mut(&mut app);
     chat.mark = Some(0);
     chat.toggle_timing();
@@ -3946,7 +3927,9 @@ fn a_narrower_window_grows_every_estimate_as_its_lines_wrap() {
     let wide = total(&mut app, 80);
     let narrow = total(&mut app, 40);
     assert!(narrow >= wide + 100, "every estimate grows a row as the line wraps: {wide} then {narrow}");
-    app.ui.highlight_dialogue = !app.ui.highlight_dialogue;
+    app.ui.show_message_indices = false;
+    total(&mut app, 40);
+    app.ui.show_message_indices = true;
     assert_eq!(total(&mut app, 40), narrow, "the estimates a resize gives are those every text read again gives");
 }
 

@@ -508,7 +508,6 @@ impl Matches {
 pub struct Stamp {
     chat: String,
     revised: u64,
-    flags: Flags,
     live: Streamed,
     edit: Edited,
 }
@@ -775,22 +774,11 @@ struct Shape {
     width: usize,
     page: Option<Page>,
     column: usize,
-    markdown: bool,
-    dialogue: bool,
-    code: bool,
 }
 
 impl Shape {
     fn new(revision: u64, look: &Look, column: usize) -> Shape {
-        Shape {
-            revision,
-            width: look.width,
-            page: look.page,
-            column,
-            markdown: look.ui.render_markdown,
-            dialogue: look.ui.highlight_dialogue,
-            code: look.ui.highlight_code_syntax,
-        }
+        Shape { revision, width: look.width, page: look.page, column }
     }
 }
 
@@ -911,7 +899,7 @@ struct Held {
     searched: Option<Box<Searched>>,
 }
 
-type Version = (u64, usize, bool, bool);
+type Version = (u64, usize);
 
 struct Searched {
     version: Version,
@@ -963,19 +951,14 @@ fn lines_holding(text: &str, starts: &[u32], needle: &str) -> Vec<(usize, usize)
     lines
 }
 
-fn search_fresh(
-    text: &str,
-    flags: Flags,
-    (needle, bare): (&str, &str),
-    checked: bool,
-) -> (Folded, Vec<(usize, usize)>) {
+fn search_fresh(text: &str, (needle, bare): (&str, &str), checked: bool) -> (Folded, Vec<(usize, usize)>) {
     if !checked && unmarked(text) {
         let source = stripped(&folded(text));
         if !source.contains(bare) {
             return (Folded::Source(source.into()), Vec::new());
         }
     }
-    let flags = Flags { code: false, ..flags };
+    let flags = Flags { code: false, ..Flags::new() };
     let mut rendering = Rendering::new(flags, Style::new());
     rendering.update(text, Style::new(), flags, false);
     let (text, starts) = folded_lines(&rendering);
@@ -1020,7 +1003,7 @@ enum Lookup {
 }
 
 impl Held {
-    fn search(&mut self, said: &Said, version: Version, flags: Flags, (needle, bare): (&str, &str)) -> Lookup {
+    fn search(&mut self, said: &Said, version: Version, (needle, bare): (&str, &str)) -> Lookup {
         let kept = self.searched.as_deref().filter(|searched| searched.version == version);
         match kept.map(|searched| &searched.folded) {
             Some(Folded::Lines(text, starts)) => return Lookup::Lines(lines_holding(text, starts, needle)),
@@ -1030,7 +1013,7 @@ impl Held {
         let Some(Body { rendering: rendering @ Some(_), rows, .. }) = &mut self.slots[0] else {
             return Lookup::Fresh(kept.is_some());
         };
-        let (text, starts) = folded_lines(rendered(rendering, rows, said, flags));
+        let (text, starts) = folded_lines(rendered(rendering, rows, said));
         let lines = lines_holding(&text, &starts, needle);
         self.searched = Some(Box::new(Searched { version, folded: Folded::Lines(text.into(), starts.into()) }));
         Lookup::Lines(lines)
@@ -1073,12 +1056,8 @@ impl Profile {
 
 type Which = (Option<Uuid>, bool);
 
-fn rendered<'a>(
-    rendering: &'a mut Option<Rendering>,
-    wrapped: &mut Option<Wrapped>,
-    said: &Said,
-    flags: Flags,
-) -> &'a Rendering {
+fn rendered<'a>(rendering: &'a mut Option<Rendering>, wrapped: &mut Option<Wrapped>, said: &Said) -> &'a Rendering {
+    let flags = Flags::new();
     let rendering = rendering.get_or_insert_with(|| Rendering::new(flags, said.base));
     if let Some(change) = rendering.update(said.text, said.base, flags, said.streaming)
         && let Some(wrapped) = wrapped
@@ -1894,19 +1873,17 @@ impl Chat {
         }
     }
 
-    pub fn stamp(&self, ui: &Ui) -> Stamp {
-        let (chat, flags) = (self.id.clone(), Flags::new(ui));
-        Stamp { chat, revised: self.revised, flags, live: self.streamed(), edit: self.edited() }
+    pub fn stamp(&self) -> Stamp {
+        Stamp { chat: self.id.clone(), revised: self.revised, live: self.streamed(), edit: self.edited() }
     }
 
-    pub fn found(&self, query: &str, ui: &Ui, workers: usize) -> Matches {
+    pub fn found(&self, query: &str, workers: usize) -> Matches {
         let needle = folded(query);
         let mut found = Matches::default();
         if needle.is_empty() {
             return found;
         }
         let bare = stripped(&needle);
-        let flags = Flags::new(ui);
         let mut bodies = self.bodies.borrow_mut();
         let (mut hits, mut fresh) = (Vec::new(), Vec::new());
         for turn in &self.turns {
@@ -1920,8 +1897,8 @@ impl Chat {
             }
             let said = Said { which: (Some(message.id), false), text, streaming: false, base: Style::new() };
             let revision = self.revisions.get(&turn.id).copied().unwrap_or(0);
-            let version = (revision, said.text.len(), flags.markdown, flags.dialogue);
-            match bodies.entry(message.id).or_default().search(&said, version, flags, (&needle, &bare)) {
+            let version = (revision, said.text.len());
+            match bodies.entry(message.id).or_default().search(&said, version, (&needle, &bare)) {
                 Lookup::Lines(lines) if lines.is_empty() => {}
                 Lookup::Lines(lines) => hits.push((turn.id, message.id, Some(lines))),
                 Lookup::Fresh(checked) => {
@@ -1930,8 +1907,7 @@ impl Chat {
                 }
             }
         }
-        let searched =
-            spread(&fresh, workers, |(_, _, text, checked)| search_fresh(text, flags, (&needle, &bare), *checked));
+        let searched = spread(&fresh, workers, |(_, _, text, checked)| search_fresh(text, (&needle, &bare), *checked));
         let mut answers = Vec::with_capacity(fresh.len());
         for ((message, version, ..), (kept, lines)) in fresh.iter().zip(searched) {
             bodies.entry(*message).or_default().searched = Some(Box::new(Searched { version: *version, folded: kept }));
@@ -2360,7 +2336,7 @@ impl Chat {
         rows.push(Line::from(header));
         let text = live_text(live, look.now);
         let said = Said { which: (None, false), text: &text, streaming: live.received, base: Style::new() };
-        self.body(rows, said, Shape::new(0, look, column), Flags::new(look.ui));
+        self.body(rows, said, Shape::new(0, look, column));
     }
 
     fn shape(&self, turn: Uuid, look: &Look, column: usize) -> Shape {
@@ -2412,7 +2388,7 @@ impl Chat {
         })
     }
 
-    fn render(&self, rows: &mut Rows, said: Said, shape: Shape, indent: usize, flags: Flags) {
+    fn render(&self, rows: &mut Rows, said: Said, shape: Shape, indent: usize) {
         self.with_body(said.which, |slot| {
             let body =
                 slot.get_or_insert_with(|| Body { shape, height: 0, rendering: None, rows: None, profile: None });
@@ -2421,7 +2397,7 @@ impl Chat {
                 *kept = shape;
                 *wrapped = None;
             }
-            let rendering = rendered(rendering, wrapped, &said, flags);
+            let rendering = rendered(rendering, wrapped, &said);
             let searched = said.which.0.is_some() && !said.which.1;
             let wrap = Wrap { text: said.text, indent, width: shape.width, page: shape.page, searched };
             let wrapped = wrapped.get_or_insert_with(Wrapped::default);
@@ -2431,7 +2407,7 @@ impl Chat {
         });
     }
 
-    fn body(&self, rows: &mut Rows, said: Said, shape: Shape, flags: Flags) {
+    fn body(&self, rows: &mut Rows, said: Said, shape: Shape) {
         if blank(said.text) {
             return;
         }
@@ -2439,13 +2415,12 @@ impl Chat {
             rows.text(said.text.to_owned(), shape.column, shape.width, said.base);
             return;
         }
-        self.render(rows, said, shape, shape.column, flags);
+        self.render(rows, said, shape, shape.column);
     }
 
     fn card(&self, rows: &mut Rows, card: &Card) {
         let Card { turn, number, swiping, look, last, column } = *card;
         let Look { width, focused, now, ui, .. } = *look;
-        let flags = Flags::new(ui);
         let Some(message) = turn.active() else {
             rows.push(Line::styled("(no message)", fg(P.muted)));
             return;
@@ -2536,14 +2511,14 @@ impl Chat {
             rows.push(Line::styled(toggle, fg(P.muted).add_modifier(Modifier::ITALIC)));
             if open {
                 let said = Said { which: (id, true), text: reasoning, streaming: swiping.is_some(), base: fg(P.muted) };
-                self.render(rows, said, shape, column + 2, flags);
+                self.render(rows, said, shape, column + 2);
             }
         }
         if let Some(edit) = edit {
             rows.field(edit, column, width, focused);
         } else {
             let said = Said { which: (id, false), text: &content, streaming, base: Style::new() };
-            self.body(rows, said, shape, flags);
+            self.body(rows, said, shape);
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
             let (active, count) = match swiping {

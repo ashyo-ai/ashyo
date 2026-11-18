@@ -457,8 +457,8 @@ impl App {
             session.lay_out(&look, visible);
         }
         let Session { chat, transcript: view, .. } = session;
-        view.found = Some(chat.stamp(look.ui));
-        view.matches = chat.found(query, look.ui, workers);
+        view.found = Some(chat.stamp());
+        view.matches = chat.found(query, workers);
     }
 
     fn step_from(&self, delta: isize) -> usize {
@@ -674,7 +674,7 @@ impl App {
         let Some(view) = self.transcript().filter(|view| !view.query.is_empty()) else {
             return;
         };
-        let stamp = self.chat().map(|chat| chat.stamp(&self.ui));
+        let stamp = self.chat().map(Chat::stamp);
         if stamp.is_none() || stamp != view.found {
             let query = view.query.clone();
             self.find(&query);

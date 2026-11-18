@@ -860,8 +860,8 @@ fn a_temporary_chat_is_never_saved_open_or_closed() {
 fn an_invalid_ui_value_is_refused_at_its_path_and_kept_out() {
     let (memory, runtime) = scratch::prepared();
     let cases = [
-        (json!({"render_markdown": false, "color_scheme": "red"}), "config.ui.color_scheme"),
-        (json!({"render_markdown": false, "message_font_size": "large"}), "config.ui.message_font_size"),
+        (json!({"show_message_indices": false, "color_scheme": "red"}), "config.ui.color_scheme"),
+        (json!({"show_message_indices": false, "message_font_size": "large"}), "config.ui.message_font_size"),
     ];
     for (change, path) in cases {
         let (Error::Config(error) | Error::InvalidValue { source: error, .. }) =
@@ -879,7 +879,7 @@ fn an_invalid_ui_value_is_refused_at_its_path_and_kept_out() {
 fn a_ui_update_whose_config_cannot_be_written_is_not_kept() {
     let (memory, runtime) = scratch::prepared();
     memory.fail(Name::Config, Some("blocked"));
-    let error = runtime.update_ui(&map(json!({"render_markdown": false}))).unwrap_err();
+    let error = runtime.update_ui(&map(json!({"show_message_indices": false}))).unwrap_err();
     assert!(matches!(error, Error::Config(_)), "{error}");
     assert_eq!(runtime.config().to_value(), Config::default().to_value());
     assert!(!memory.exists(Name::Config));

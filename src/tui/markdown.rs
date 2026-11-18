@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use ashyo::config::{ColorScheme, Ui};
+use ashyo::config::ColorScheme;
 use mdstream::adapters::pulldown::{PulldownAdapter, PulldownAdapterOptions};
 use mdstream::{BlockId, FootnotesMode, MdStream, Options, ReferenceDefinitionsMode, TerminatorOptions, Update};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options as PulldownOptions, Parser, Tag, TagEnd};
@@ -73,20 +73,13 @@ fn code_theme(scheme: ColorScheme) -> Option<Rc<Theme>> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Flags {
-    pub markdown: bool,
-    pub dialogue: bool,
     pub code: bool,
     pub scheme: ColorScheme,
 }
 
 impl Flags {
-    pub fn new(ui: &Ui) -> Flags {
-        Flags {
-            markdown: ui.render_markdown,
-            dialogue: ui.highlight_dialogue,
-            code: ui.highlight_code_syntax,
-            scheme: theme::shown(),
-        }
+    pub fn new() -> Flags {
+        Flags { code: true, scheme: theme::shown() }
     }
 }
 
@@ -154,15 +147,6 @@ fn joined<'a>(blocks: impl Iterator<Item = &'a [Line]>, mut shown: bool) -> Vec<
     lines
 }
 
-fn changed(old: &[&Line], new: &[&Line]) -> Changed {
-    let line = old.iter().zip(new).take_while(|(old, new)| old == new).count();
-    let kept = match (old.get(line), new.get(line)) {
-        (Some(old), Some(new)) => kept(old, new),
-        _ => 0,
-    };
-    Changed { line, kept }
-}
-
 fn kept(old: &Line, new: &Line) -> usize {
     let start = |line: &Line| line.source.as_ref().map(|source| source.start);
     let (frame, other) = ((old.fill, old.rule, old.cut, start(old)), (new.fill, new.rule, new.cut, start(new)));
@@ -201,12 +185,7 @@ pub struct Rendering {
     base: Style,
     text: String,
     finished: bool,
-    body: Body,
-}
-
-enum Body {
-    Plain(Vec<Line>),
-    Markdown(Box<Markdown>),
+    markdown: Box<Markdown>,
 }
 
 type Drawn = (Vec<Line>, Vec<Fenced>);
@@ -353,21 +332,17 @@ impl Markdown {
             return Changed { line: start, kept: 0 };
         }
         let after = self.blocks[count..].iter().map(|(.., (lines, _))| lines.as_slice());
+        let old = joined([pending.0.as_slice()].into_iter(), shown);
         let new = joined(after.chain([self.pending.0.as_slice()]), shown);
-        let change = changed(&joined([pending.0.as_slice()].into_iter(), shown), &new);
-        Changed { line: start + change.line, ..change }
+        let line = old.iter().zip(&new).take_while(|(old, new)| old == new).count();
+        let kept = old.get(line).zip(new.get(line)).map_or(0, |(old, new)| kept(old, new));
+        Changed { line: start + line, kept }
     }
 }
 
 impl Rendering {
     pub fn new(flags: Flags, base: Style) -> Rendering {
-        Rendering {
-            flags,
-            base,
-            text: String::new(),
-            finished: false,
-            body: if flags.markdown { Body::Markdown(Box::new(Markdown::new())) } else { Body::Plain(Vec::new()) },
-        }
+        Rendering { flags, base, text: String::new(), finished: false, markdown: Box::new(Markdown::new()) }
     }
 
     pub fn update(&mut self, text: &str, base: Style, flags: Flags, streaming: bool) -> Option<Changed> {
@@ -377,51 +352,37 @@ impl Rendering {
             *self = Rendering::new(flags, base);
         }
         let rest = &text[self.text.len()..];
-        let finishing = !streaming && !self.finished && matches!(self.body, Body::Markdown(_));
+        let finishing = !streaming && !self.finished;
         if !(fresh || !rest.is_empty() || finishing) {
             return None;
         }
-        let change = match &mut self.body {
-            Body::Markdown(markdown) => {
-                let (count, pending) = (markdown.blocks.len(), std::mem::take(&mut markdown.pending));
-                let mut first = count;
-                if !rest.is_empty() {
-                    markdown.normal.feed(rest, self.text.len());
-                    let update = markdown.stream.append(rest);
-                    first = first.min(markdown.apply(&update, text.len(), !streaming, (self.flags, self.base)));
-                }
-                if !streaming && !self.finished {
-                    markdown.normal.finish();
-                    let update = markdown.stream.finalize();
-                    first = first.min(markdown.apply(&update, text.len(), false, (self.flags, self.base)));
-                    self.finished = true;
-                }
-                markdown.change(first, count, &pending)
-            }
-            Body::Plain(lines) => {
-                let old = std::mem::replace(lines, plain(text, self.flags, self.base));
-                changed(&old.iter().collect::<Vec<_>>(), &lines.iter().collect::<Vec<_>>())
-            }
-        };
+        let markdown = &mut self.markdown;
+        let (count, pending) = (markdown.blocks.len(), std::mem::take(&mut markdown.pending));
+        let mut first = count;
+        if !rest.is_empty() {
+            markdown.normal.feed(rest, self.text.len());
+            let update = markdown.stream.append(rest);
+            first = first.min(markdown.apply(&update, text.len(), !streaming, (self.flags, self.base)));
+        }
+        if finishing {
+            markdown.normal.finish();
+            let update = markdown.stream.finalize();
+            first = first.min(markdown.apply(&update, text.len(), false, (self.flags, self.base)));
+            self.finished = true;
+        }
+        let change = markdown.change(first, count, &pending);
         self.text.push_str(rest);
         Some(change)
     }
 
     pub fn lines(&self) -> Vec<&Line> {
-        match &self.body {
-            Body::Plain(lines) => lines.iter().collect(),
-            Body::Markdown(markdown) => {
-                let blocks = markdown.blocks.iter().map(|(.., (lines, _))| lines.as_slice());
-                joined(blocks.chain([markdown.pending.0.as_slice()]), false)
-            }
-        }
+        let markdown = &self.markdown;
+        let blocks = markdown.blocks.iter().map(|(.., (lines, _))| lines.as_slice());
+        joined(blocks.chain([markdown.pending.0.as_slice()]), false)
     }
 
     pub fn line(&self, mut n: usize) -> Option<&Line> {
-        let markdown = match &self.body {
-            Body::Plain(lines) => return lines.get(n),
-            Body::Markdown(markdown) => markdown,
-        };
+        let markdown = &self.markdown;
         let blocks = (markdown.blocks.iter()).map(|(.., (lines, _))| lines).chain([&markdown.pending.0]);
         for (i, block) in blocks.filter(|block| !block.is_empty()).enumerate() {
             if i > 0 {
@@ -439,14 +400,8 @@ impl Rendering {
     }
 
     pub fn fences(&self) -> Vec<Fenced> {
-        match &self.body {
-            Body::Plain(_) => Vec::new(),
-            Body::Markdown(markdown) => (markdown.blocks.iter())
-                .flat_map(|(.., (_, fences))| fences)
-                .chain(&markdown.pending.1)
-                .cloned()
-                .collect(),
-        }
+        let markdown = &self.markdown;
+        (markdown.blocks.iter()).flat_map(|(.., (_, fences))| fences).chain(&markdown.pending.1).cloned().collect()
     }
 }
 
@@ -720,71 +675,6 @@ impl Walk {
     }
 }
 
-fn inline_lines(inlines: &[Inline], style: Style, dialogue: bool) -> Vec<Spans> {
-    let mut out = Lines::new();
-    if dialogue {
-        let mut walk = Walk::new(inlines);
-        walk.children(inlines, style, &mut out);
-        walk.flush(style, &mut out);
-    } else {
-        flatten(inlines, style, &mut out);
-    }
-    out.0
-}
-
-fn plain(text: &str, flags: Flags, base: Style) -> Vec<Line> {
-    let mut lines = Vec::new();
-    for paragraph in paragraphs(text) {
-        if !lines.is_empty() {
-            lines.push(Line::default());
-        }
-        let mut inlines = Vec::new();
-        let mut sources = Vec::new();
-        let mut at = paragraph.as_ptr() as usize - text.as_ptr() as usize;
-        for (n, line) in paragraph.split('\n').enumerate() {
-            if n > 0 {
-                inlines.push(Inline::Break);
-            }
-            let said = line.strip_suffix('\r').unwrap_or(line);
-            let map = said.char_indices().map(|(i, _)| Some(at + i)).collect();
-            inlines.push(Inline::Text(said.to_owned(), map));
-            sources.push(at..at + said.len());
-            at += line.len() + 1;
-        }
-        let rendered = inline_lines(&inlines, base, flags.dialogue);
-        for ((spans, map), source) in rendered.into_iter().zip(sources) {
-            lines.push(Line { spans, source: Some(source), map, ..Line::default() });
-        }
-    }
-    lines
-}
-
-fn paragraphs(text: &str) -> Vec<&str> {
-    let bytes = text.as_bytes();
-    let newline = |at: usize| -> Option<usize> {
-        let at = if bytes.get(at) == Some(&b'\r') { at + 1 } else { at };
-        (bytes.get(at) == Some(&b'\n')).then_some(at + 1)
-    };
-    let mut pieces = Vec::new();
-    let (mut start, mut at) = (0, 0);
-    while at < bytes.len() {
-        if let Some(second) = newline(at).and_then(newline) {
-            let mut end = second;
-            while bytes.get(end) == Some(&b'\n') {
-                end += 1;
-            }
-            pieces.push(&text[start..at]);
-            start = end;
-            at = end;
-        } else {
-            at += 1;
-        }
-    }
-    pieces.push(&text[start..]);
-    pieces.retain(|piece| !piece.is_empty());
-    pieces
-}
-
 enum Container {
     Quote,
     Item { marker: Vec<Span<'static>>, width: usize, started: bool },
@@ -993,16 +883,18 @@ impl Renderer<'_> {
         if inlines.is_empty() {
             return;
         }
-        let (rendered, before) = if let Some(level) = self.heading {
-            let style = self.style().patch(look::heading());
-            let marks = Span::styled(format!("{} ", "#".repeat(level)), look::mark());
-            (inline_lines(&inlines, style, false), vec![marks])
+        let mut out = Lines::new();
+        let before = if let Some(level) = self.heading {
+            flatten(&inlines, self.style().patch(look::heading()), &mut out);
+            vec![Span::styled(format!("{} ", "#".repeat(level)), look::mark())]
         } else {
-            let style = self.style();
-            (inline_lines(&inlines, style, self.flags.dialogue), Vec::new())
+            let (style, mut walk) = (self.style(), Walk::new(&inlines));
+            walk.children(&inlines, style, &mut out);
+            walk.flush(style, &mut out);
+            Vec::new()
         };
-        let sources = self.source_lines(span, rendered.len());
-        for (spans, source) in rendered.into_iter().zip(sources) {
+        let sources = self.source_lines(span, out.0.len());
+        for (spans, source) in out.0.into_iter().zip(sources) {
             self.line(spans, before.clone(), (None, false), source);
         }
     }

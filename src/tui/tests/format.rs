@@ -13,7 +13,6 @@ fn a_settings_preview_is_cut_at_a_cluster_start() {
 #[test]
 fn each_markdown_element_renders_as_recorded() {
     let (mut app, _events) = start();
-    app.ui.highlight_dialogue = false;
     let content = "# Title\n\n## Sub\n\nSome *em*, **strong**, ~~gone~~, and `code`.\nNext line.\n\n\
                    ```\nplain  code\n```\n\n> quoted\n> more\n\n- one\n- two\n  - nested\n\n\
                    1. first\n2. second\n\n- [ ] todo\n- [x] done\n\n---\n\n\
@@ -65,7 +64,6 @@ fn each_markdown_element_renders_as_recorded() {
     for (text, style, what) in [
         ("# ", muted, "a heading's marks"),
         ("Title", bold, "a heading"),
-        ("em", italic(), "emphasis"),
         ("strong", bold, "strong"),
         ("gone", Style::new().add_modifier(Modifier::CROSSED_OUT), "strikethrough"),
         ("code", Style::new().fg(P.success), "inline code"),
@@ -118,11 +116,8 @@ fn dialogue_inside_a_fence_is_left_as_code() {
 }
 
 #[test]
-fn a_fence_draws_plain_with_highlighting_off_or_an_unknown_language() {
-    let mut app = rust_fence();
-    app.ui.highlight_code_syntax = false;
-    assert_eq!(spans_of(&app, "fn main")[1], ("fn main() {".to_owned(), Style::new().bg(FILL)));
-    app.ui.highlight_code_syntax = true;
+fn a_fence_in_an_unknown_language_draws_plain() {
+    let (mut app, _events) = start();
     reply_chat(&mut app, "```nosuchlanguage\nfn main() {}\n```");
     assert_eq!(spans_of(&app, "fn main")[1], ("fn main() {}".to_owned(), Style::new().bg(FILL)));
 }
@@ -220,7 +215,7 @@ fn a_streamed_reply_keeps_its_committed_blocks_as_the_pending_one_grows() {
 #[test]
 fn a_rendering_takes_one_line_as_its_whole_list_holds_it() {
     let text = "# Head\n\n[r]: https://x\n\nFirst\nparagraph.\n\n- one\n- two\n\n```rust\nfn main";
-    let flags = Flags { markdown: true, dialogue: true, code: true, scheme: ColorScheme::AshyoDark };
+    let flags = Flags { code: true, scheme: ColorScheme::AshyoDark };
     let mut rendering = Rendering::new(flags, Style::new());
     rendering.update(text, Style::new(), flags, true);
     let lines = rendering.lines();
@@ -240,20 +235,18 @@ fn markup_nested_past_the_nesting_limit_renders_the_words_it_renders_shallow() {
         rendering.lines().iter().map(|line| line.text()).collect::<Vec<_>>()
     };
     let depth = NESTING + 1;
-    for dialogue in [false, true] {
-        let flags = Flags { markdown: true, dialogue, code: false, scheme: ColorScheme::AshyoDark };
-        let [shallow] = &lines(inner, flags)[..] else {
-            panic!("the markup renders one line");
-        };
-        let nested = format!("{}{inner}{}", "*a ".repeat(depth), " a*".repeat(depth));
-        let shown = format!("{}{shallow}{}", "a ".repeat(depth), " a".repeat(depth));
-        assert_eq!(lines(&nested, flags), [shown], "dialogue {dialogue}");
-    }
+    let flags = Flags { code: false, scheme: ColorScheme::AshyoDark };
+    let [shallow] = &lines(inner, flags)[..] else {
+        panic!("the markup renders one line");
+    };
+    let nested = format!("{}{inner}{}", "*a ".repeat(depth), " a*".repeat(depth));
+    let shown = format!("{}{shallow}{}", "a ".repeat(depth), " a".repeat(depth));
+    assert_eq!(lines(&nested, flags), [shown]);
 }
 
 #[test]
 fn an_unfinished_link_streams_as_its_text_alone() {
-    let flags = Flags { markdown: true, dialogue: true, code: true, scheme: ColorScheme::AshyoDark };
+    let flags = Flags { code: true, scheme: ColorScheme::AshyoDark };
     for (text, shown) in [
         ("She nods. [OOC: let us pause", "She nods. OOC: let us pause"),
         ("See [the docs](https://exa", "See the docs"),
@@ -263,15 +256,6 @@ fn an_unfinished_link_streams_as_its_text_alone() {
         let lines: Vec<String> = rendering.lines().iter().map(|line| line.text()).collect();
         assert_eq!(lines, [shown], "{text:?}");
     }
-}
-
-#[test]
-fn with_markdown_off_paragraphs_split_on_blank_lines() {
-    let (mut app, _events) = start();
-    app.ui.render_markdown = false;
-    app.ui.highlight_dialogue = false;
-    reply_chat(&mut app, "# Not *a* heading\nsecond line\n\n\n\n[x](y)\r\n\r\n  indented");
-    assert_eq!(rendered(&app), ["   # Not *a* heading", "   second line", "   ", "   [x](y)", "   ", "     indented"]);
 }
 
 #[test]
@@ -297,7 +281,7 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
     let plain = Style::new();
     let quote = Style::new().fg(P.dim);
     let s = |text: &str, style: Style| (text.to_owned(), style);
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         (
             "\"Hi,\" she said.",
             "she said",
@@ -355,6 +339,12 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
             ],
             "a block quote",
         ),
+        (
+            "*waves* 2 * 3",
+            "waves",
+            vec![s("waves", action()), s(" 2 * 3", plain)],
+            "a literal * without another after it stays",
+        ),
     ];
     for (said, anchor, expected, why) in &cases {
         reply_chat(&mut app, said);
@@ -364,23 +354,6 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
     }
     reply_chat(&mut app, "```\n\"code\" *stars*\n```");
     assert_eq!(spans_of(&app, "code")[1], s("\"code\" *stars*", Style::new().bg(P.code_fill)), "a fence is left alone");
-    app.ui.render_markdown = false;
-    reply_chat(&mut app, "*waves* \"Hi *you*,\" 2 * 3\nnext\n\nOne \"two");
-    assert_eq!(
-        spans_of(&app, "waves"),
-        [
-            s("waves", action()),
-            s(" ", plain),
-            s("\"", dialogue()),
-            s("Hi ", dialogue()),
-            s("you", dialogue().patch(italic())),
-            s(",", dialogue()),
-            s("\"", dialogue()),
-            s(" 2 * 3", plain),
-        ],
-        "a literal * without another after it stays"
-    );
-    assert_eq!(spans_of(&app, "two"), [s("One \"two", plain)], "each paragraph on its own");
 }
 
 #[test]

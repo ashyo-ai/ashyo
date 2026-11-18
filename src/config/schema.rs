@@ -276,14 +276,8 @@ fields! {
             show_message_duration: bool => Boolean "Show message duration" "Show generation duration when available.",
             show_context_marker: bool = true => Boolean "Show context marker"
                 "Mark where the last prompt's chat history began.",
-            render_markdown: bool = true => Boolean "Render markdown"
-                "Enable markdown rendering for message and reasoning text.",
             reasoning_display: ReasoningDisplay = ReasoningDisplay::AlwaysCollapsed => Enum "Reasoning display"
                 "Control the default expansion behavior of reasoning blocks.",
-            highlight_dialogue: bool = true => Boolean "Highlight dialogue"
-                "Render dialogue in a distinct color from prose and action text.",
-            highlight_code_syntax: bool = true => Boolean "Code block syntax highlighting"
-                "Enable syntax highlighting for code blocks.",
             reply_alert: ReplyAlert = ReplyAlert::WhenUnfocused => Enum
                 "Reply alert" "Notify the desktop when a reply finishes or fails.",
         }
