@@ -1471,8 +1471,8 @@ mod tests {
         let hi = hash("Hi.");
         let stale = HashMap::from([
             (id(2, 0), (5, hash("Bye."))),
-            ((id(3, 0).0, Uuid::new_v4()), (6, hi)),
-            ((Uuid::new_v4(), id(3, 0).1), (7, hi)),
+            ((id(3, 0).0, Uuid::nil()), (6, hi)),
+            ((Uuid::nil(), id(3, 0).1), (7, hi)),
         ]);
         let mut stamps = stale.clone();
         stamps.extend([(id(0, 0), (3, hi)), (id(1, 0), (4, hi))]);
