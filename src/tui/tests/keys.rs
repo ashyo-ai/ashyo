@@ -25,12 +25,12 @@ fn a_masked_editor_shows_a_bullet_per_character() {
 }
 
 #[test]
-fn enter_with_alt_or_with_shift_and_another_modifier_breaks_no_line() {
+fn alt_enter_breaks_a_line_and_enter_with_two_modifiers_breaks_none() {
     let (shift, control, alt) = (KeyModifiers::SHIFT, KeyModifiers::CONTROL, KeyModifiers::ALT);
     let mut editor = Editor::default();
     for modifiers in [alt, alt | shift, control | shift] {
         editor.handle_key(KeyEvent::new(KeyCode::Enter, modifiers));
-        assert_eq!(editor.text(), "", "{modifiers:?}");
+        assert_eq!(editor.text(), "\n", "{modifiers:?}");
     }
 }
 

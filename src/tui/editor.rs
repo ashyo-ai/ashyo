@@ -53,7 +53,7 @@ pub fn line_breaks(text: &str) -> String {
 
 pub fn inserted(key: &KeyEvent) -> Option<char> {
     match key.code {
-        KeyCode::Enter if key.modifiers == KeyModifiers::SHIFT => Some('\n'),
+        KeyCode::Enter if key.modifiers == KeyModifiers::SHIFT || key.modifiers == KeyModifiers::ALT => Some('\n'),
         KeyCode::Char('j') if key.modifiers == KeyModifiers::CONTROL => Some('\n'),
         KeyCode::Char(c) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => Some(c),
         _ => None,
