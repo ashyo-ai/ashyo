@@ -65,10 +65,6 @@ struct Source {
     success: u32,
 }
 
-const fn rgb(color: u32) -> Color {
-    Color::Rgb((color >> 16) as u8, (color >> 8) as u8, color as u8)
-}
-
 const fn mix(color: u32, percent: u32, base: u32) -> Color {
     const fn channel(color: u32, percent: u32, base: u32, shift: u32) -> u8 {
         let (a, b) = ((color >> shift) & 0xff, (base >> shift) & 0xff);
@@ -97,7 +93,7 @@ const fn linear(channel: u32) -> f64 {
 const fn on(accent: u32) -> Color {
     let luminance = 0.2126 * linear(accent >> 16) + 0.7152 * linear(accent >> 8) + 0.0722 * linear(accent);
     let lit = luminance + 0.05;
-    if lit / 0.05 >= 1.05 / lit { rgb(0x00_00_00) } else { rgb(0xff_ff_ff) }
+    if lit / 0.05 >= 1.05 / lit { Color::from_u32(0x00_00_00) } else { Color::from_u32(0xff_ff_ff) }
 }
 
 const PLAIN: Markdown = Markdown { heading: None, list: None, link: None, quote: None, code: None, markup: None };
@@ -105,26 +101,26 @@ const PLAIN: Markdown = Markdown { heading: None, list: None, link: None, quote:
 impl Source {
     const fn palette(&self, search: Color, syntax: Option<Syntax>) -> Palette {
         Palette {
-            base: rgb(self.base),
-            shadow: rgb(self.shadow),
-            text: rgb(self.text),
+            base: Color::from_u32(self.base),
+            shadow: Color::from_u32(self.shadow),
+            text: Color::from_u32(self.text),
             muted: mix(self.text, 45, self.base),
             dim: mix(self.text, 68, self.base),
-            accent: rgb(self.highlight),
+            accent: Color::from_u32(self.highlight),
             on_accent: on(self.highlight),
-            border: rgb(self.undertone),
+            border: Color::from_u32(self.undertone),
             border_accent: mix(self.highlight, 62, self.base),
-            success: rgb(self.success),
-            error: rgb(self.error),
+            success: Color::from_u32(self.success),
+            error: Color::from_u32(self.error),
             selected_bg: mix(self.undertone, 45, self.base),
             selection: mix(self.highlight, 35, self.base),
-            user: rgb(self.highlight),
-            assistant: rgb(self.success),
-            system: rgb(self.text),
-            warning: rgb(self.warning),
+            user: Color::from_u32(self.highlight),
+            assistant: Color::from_u32(self.success),
+            system: Color::from_u32(self.text),
+            warning: Color::from_u32(self.warning),
             code_fill: mix(self.undertone, 43, self.base),
             search,
-            search_text: rgb(self.text),
+            search_text: Color::from_u32(self.text),
             action: None,
             markdown: PLAIN,
             syntax,
@@ -146,21 +142,21 @@ impl Doom {
     const fn palette(self) -> Palette {
         let Source { highlight, error, success, .. } = self.source;
         let quote = Some(self.syntax.doc);
-        let source = self.source.palette(rgb(self.search), Some(self.syntax));
+        let source = self.source.palette(Color::from_u32(self.search), Some(self.syntax));
         Palette {
-            muted: rgb(self.muted),
-            selected_bg: rgb(self.fill),
-            selection: rgb(self.selection),
-            code_fill: rgb(self.fill),
-            search_text: rgb(self.search_text),
+            muted: Color::from_u32(self.muted),
+            selected_bg: Color::from_u32(self.fill),
+            selection: Color::from_u32(self.selection),
+            code_fill: Color::from_u32(self.fill),
+            search_text: Color::from_u32(self.search_text),
             action: Some(source.dim),
             markdown: Markdown {
-                heading: Some(rgb(error)),
-                list: Some(rgb(error)),
-                link: Some(rgb(highlight)),
+                heading: Some(Color::from_u32(error)),
+                list: Some(Color::from_u32(error)),
+                link: Some(Color::from_u32(highlight)),
                 quote,
-                code: Some(rgb(success)),
-                markup: Some(rgb(self.muted)),
+                code: Some(Color::from_u32(success)),
+                markup: Some(Color::from_u32(self.muted)),
             },
             ..source
         }
@@ -168,33 +164,33 @@ impl Doom {
 }
 
 const ASHYO_DARK_SYNTAX: Syntax = Syntax {
-    keyword: rgb(0x51_af_ef),
-    operator: rgb(0x51_af_ef),
-    function: rgb(0xc6_78_dd),
-    method: rgb(0x46_d9_ff),
-    builtin: rgb(0xc6_78_dd),
-    kind: rgb(0xec_be_7b),
-    string: rgb(0x98_be_65),
-    number: rgb(0xda_85_48),
-    constant: rgb(0xa9_a1_e1),
-    variable: rgb(0xdd_ae_eb),
-    comment: rgb(0x5b_62_68),
-    doc: rgb(0x84_89_8e),
+    keyword: Color::from_u32(0x51_af_ef),
+    operator: Color::from_u32(0x51_af_ef),
+    function: Color::from_u32(0xc6_78_dd),
+    method: Color::from_u32(0x46_d9_ff),
+    builtin: Color::from_u32(0xc6_78_dd),
+    kind: Color::from_u32(0xec_be_7b),
+    string: Color::from_u32(0x98_be_65),
+    number: Color::from_u32(0xda_85_48),
+    constant: Color::from_u32(0xa9_a1_e1),
+    variable: Color::from_u32(0xdd_ae_eb),
+    comment: Color::from_u32(0x5b_62_68),
+    doc: Color::from_u32(0x84_89_8e),
 };
 
 const ASHYO_LIGHT_SYNTAX: Syntax = Syntax {
-    keyword: rgb(0xe4_56_49),
-    operator: rgb(0x40_78_f2),
-    function: rgb(0xa6_26_a4),
-    method: rgb(0x01_84_bc),
-    builtin: rgb(0xa6_26_a4),
-    kind: rgb(0x98_68_01),
-    string: rgb(0x50_a1_4f),
-    number: rgb(0xda_85_48),
-    constant: rgb(0xb7_51_b6),
-    variable: rgb(0x6a_18_69),
-    comment: rgb(0x9c_a0_a4),
-    doc: rgb(0x85_88_8b),
+    keyword: Color::from_u32(0xe4_56_49),
+    operator: Color::from_u32(0x40_78_f2),
+    function: Color::from_u32(0xa6_26_a4),
+    method: Color::from_u32(0x01_84_bc),
+    builtin: Color::from_u32(0xa6_26_a4),
+    kind: Color::from_u32(0x98_68_01),
+    string: Color::from_u32(0x50_a1_4f),
+    number: Color::from_u32(0xda_85_48),
+    constant: Color::from_u32(0xb7_51_b6),
+    variable: Color::from_u32(0x6a_18_69),
+    comment: Color::from_u32(0x9c_a0_a4),
+    doc: Color::from_u32(0x85_88_8b),
 };
 
 const fn graphite(highlight: u32) -> Palette {

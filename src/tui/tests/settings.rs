@@ -1447,7 +1447,6 @@ fn each_scheme_paints_its_base_text_shadow_and_selection_band() {
 
 #[test]
 fn each_role_under_blue_graphite_follows_its_rule() {
-    let rgb = |c: u32| Color::Rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
     let p = palette(ColorScheme::BlueGraphite);
     for (color, expected, rule) in [
         (p.muted, 0x67_6a_70, "the text 45% into the base"),
@@ -1458,13 +1457,13 @@ fn each_role_under_blue_graphite_follows_its_rule() {
         (p.code_fill, 0x22_25_2a, "the undertone 43% into the base"),
         (p.search, 0x44_7b_a7, "the highlight 70% into black"),
     ] {
-        assert_eq!(color, rgb(expected), "{rule}");
+        assert_eq!(color, Color::from_u32(expected), "{rule}");
     }
 }
 
 #[test]
 fn the_ashyo_palettes_mix_their_dim_and_border_from_doom_one_s_colors() {
-    let rgb = |c: u32| Color::Rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let rgb = Color::from_u32;
     for (scheme, dim, border_accent) in
         [(ColorScheme::AshyoDark, 0x83_88_93, 0x36_72_9b), (ColorScheme::AshyoLight, 0x76_77_7d, 0x87_a9_f5)]
     {
