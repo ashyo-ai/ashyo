@@ -23,7 +23,8 @@ pub const MIN_HEIGHT: u16 = 12;
 
 const MIN_TRANSCRIPT_ROWS: i32 = 6;
 const PROMPT_CAP: f64 = 0.40;
-const COMPOSER_CHROME: i32 = 1;
+const BAND_PADS: i32 = 2;
+const COMPOSER_CHROME: i32 = 1 + BAND_PADS;
 const TRANSCRIPT_GUTTER: u16 = 2;
 pub const PAGE: usize = 150;
 const NOTE_ROWS: usize = 2;
@@ -69,7 +70,7 @@ impl Layout {
             layout.prompt_content = (rows - chrome) as u16;
         }
         avail -= i32::from(layout.prompt);
-        let cap = (height / 2 - 2).min(avail - MIN_TRANSCRIPT_ROWS);
+        let cap = (height / 2 - 2 - BAND_PADS).min(avail - MIN_TRANSCRIPT_ROWS);
         let body = (text as i32).clamp(1, cap.max(1));
         layout.body = body as u16;
         let room = avail - body - MIN_TRANSCRIPT_ROWS;
@@ -95,11 +96,11 @@ impl Layout {
     }
 
     pub fn text_top(&self) -> u16 {
-        self.composer_top() + 1
+        self.composer_top() + 2
     }
 
     pub fn dock_top(&self) -> u16 {
-        self.text_top() + self.body
+        self.text_top() + self.body + 1
     }
 
     pub fn status_top(&self) -> u16 {
@@ -475,7 +476,8 @@ impl App {
             buffer.set_line(left, self.layout.refusal_top(), &line, text);
         }
         self.notice_drawn = true;
-        buffer.set_style(Rect { x: left, width: text, ..window }, Style::new().bg(P.shadow));
+        buffer.set_style(Rect::new(left, top - 1, text, self.layout.body + 1), Style::new().bg(P.shadow));
+        buffer.set_string(left, top + self.layout.body, "▀".repeat(text.into()), fg(P.shadow));
         let focused = self.focus == Focus::Composer;
         let editor = &self.composer.editor;
         let rows = editor.layout(self.composer_width());

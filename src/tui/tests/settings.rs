@@ -1430,7 +1430,7 @@ fn each_scheme_paints_its_base_text_shadow_and_selection_band() {
         let bands = [base, palette(scheme).selected_bg, selection, shadow];
         assert!(buffer.content.iter().all(|cell| bands.contains(&cell.bg)), "{scheme:?}: every cell on base but bands");
         assert_eq!(
-            (buffer[(0, y)].bg, buffer[(4, y)].fg, buffer[(4, y)].bg, buffer[(2, app.layout.composer_top() + 1)].bg),
+            (buffer[(0, y)].bg, buffer[(4, y)].fg, buffer[(4, y)].bg, buffer[(2, app.layout.text_top())].bg),
             (base, text, base, shadow),
             "{scheme:?}: the message's text, and the composer on the shadow"
         );

@@ -452,7 +452,7 @@ fn labeling_the_leaf() -> (App, String, Vec<Uuid>) {
 #[test]
 fn a_label_popup_on_the_last_row_opens_above_it_keeping_the_footer_and_its_note() {
     let (mut app, id, turns) = labeling_the_leaf();
-    let buffer = draw(&mut app, 80, 19);
+    let buffer = draw(&mut app, 80, 21);
     let (content, below) = app.box_content();
     let shown = |from: u16, to: u16| -> Vec<String> {
         (from..to).map(|y| cells(&buffer, y, below.x, below.right()).trim_end().to_owned()).collect()

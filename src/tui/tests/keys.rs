@@ -405,13 +405,14 @@ fn the_wheel_over_the_composer_scrolls_it_and_its_bar_and_not_the_transcript() {
         chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     }
     draw(&mut app, 80, 24);
-    let (top, bottom) = (app.layout.composer_top(), shown_transcript(&app).top);
-    assert_eq!(app.composer_offset, 5);
-    mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 2);
+    let (top, bottom) = (app.layout.text_top(), shown_transcript(&app).top);
+    assert_eq!(app.composer_offset, 7);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 1);
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((app.composer_offset, shown_transcript(&app).top), (2, bottom));
-    assert_eq!((buffer[(79, top + 1)].symbol(), buffer[(79, top + 3)].symbol()), ("│", "█"), "the composer's bar");
-    assert_eq!(draw(&mut app, 160, 24)[(156, top + 3)].symbol(), "█", "in the space right of the page");
+    assert_eq!((app.composer_offset, shown_transcript(&app).top), (4, bottom));
+    let bar = [top - 1, top, top + 2, top + 8].map(|y| buffer[(79, y)].symbol());
+    assert_eq!(bar, [" ", "│", "█", " "], "the composer's bar, beside its text rows alone");
+    assert_eq!(draw(&mut app, 160, 24)[(156, top + 2)].symbol(), "█", "in the space right of the page");
 }
 
 #[test]
@@ -419,7 +420,7 @@ fn a_side_panel_ignores_a_click_and_a_wheel_turn_and_a_click_in_the_composer_cou
     let (mut app, _) = scrolled_transcript();
     type_text(&mut app, "abc");
     draw(&mut app, 160, 24);
-    let (bottom, composer_y) = (shown_transcript(&app).top, app.layout.composer_top() + 1);
+    let (bottom, composer_y) = (shown_transcript(&app).top, app.layout.text_top());
     for x in [2, 157] {
         mouse(&mut app, MouseEventKind::ScrollUp, x, 5);
         click(&mut app, x, 5);
@@ -437,7 +438,7 @@ fn the_wheel_scrolls_the_dock_bringing_its_highlight() {
     let (mut app, _) = scrolled_transcript();
     type_text(&mut app, "/");
     draw(&mut app, 80, 12);
-    assert_eq!(app.layout.dock, 3);
+    assert_eq!(app.layout.dock, 1);
     let dock_top = app.layout.dock_top();
     mouse(&mut app, MouseEventKind::ScrollDown, 5, dock_top);
     let open = app.dock.as_ref().unwrap();
@@ -493,7 +494,7 @@ fn a_click_moves_the_focus_between_the_composer_and_the_quit_question() {
     command(&mut app, "/quit");
     assert_eq!(app.focus, Focus::Prompt);
     draw(&mut app, 80, 24);
-    let (composer_y, prompt_y) = (app.layout.composer_top() + 1, app.layout.prompt_top() + 1);
+    let (composer_y, prompt_y) = (app.layout.text_top(), app.layout.prompt_top() + 1);
     click(&mut app, 10, composer_y);
     assert_eq!(app.focus, Focus::Composer);
     click(&mut app, 10, prompt_y);
