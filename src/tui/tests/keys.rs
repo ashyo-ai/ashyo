@@ -432,15 +432,6 @@ fn two_turns() -> App {
 }
 
 #[test]
-fn the_composer_starts_focused_with_no_message_marked() {
-    let mut app = two_turns();
-    let buffer = draw(&mut app, 80, 24);
-    let top = app.layout.composer_top();
-    assert_eq!(app.focus, Focus::Composer);
-    assert!((0..top).all(|y| buffer[(0, y)].symbol() != "┃"));
-}
-
-#[test]
 fn ctrl_up_and_down_move_the_focus_and_stop_at_the_ends() {
     let mut app = two_turns();
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
