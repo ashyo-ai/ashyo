@@ -1358,8 +1358,10 @@ fn searched_message_1() -> (App, Vec<usize>) {
         let turn = turns.iter().find(|turn| turn.active().unwrap().id == *message).unwrap();
         blocks.start(blocks.position(&super::chat::Key::Turn(turn.id)).unwrap())
     };
-    let found =
-        listed(&shown_transcript(&app).matches).iter().map(|(_, message, line, _)| block(message) + 1 + line).collect();
+    let found = listed(&shown_transcript(&app).matches)
+        .iter()
+        .map(|(_, message, (_, line), _)| block(message) + 1 + line)
+        .collect();
     (app, found)
 }
 
@@ -2845,7 +2847,7 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
 }
 
 #[test]
-fn a_search_matches_message_content_never_its_card_or_reasoning() {
+fn a_search_matches_message_content_never_its_card() {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
     add_long_turns(&app, &id, 0..198);
@@ -2882,15 +2884,80 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     for query in card.into_iter().chain(["Thinking"]) {
         assert!(drawn(&app).contains(query) && found(&mut app, query) == 0, "{query:?} is drawn, not content");
     }
-    for open in [true, false] {
-        app.ui.verbose = open;
-        for query in ["Pondering", "Thinks 5"] {
-            assert!(drawn(&app).contains(query) == open && found(&mut app, query) == 0, "{query:?} is reasoning");
-        }
+    for query in ["Pondering", "Thinks 5"] {
+        assert!(!drawn(&app).contains(query) && found(&mut app, query) == 0, "{query:?} is folded reasoning");
     }
     for (query, count) in [("Turn 5 opens", 1), ("Answer", 1), ("goes on", 198)] {
         assert_eq!(found(&mut app, query), count, "{query:?}");
     }
+}
+
+#[test]
+fn verbose_mode_searches_each_replys_reasoning_ahead_of_its_text_even_blank_or_edited() {
+    let (mut app, _events) = start();
+    chat_of(&mut app, &[Model("A needle.", "A needle."), Model("", "A needle."), Model("A needle.", "A needle.")]);
+    mark(&mut app, 2);
+    press(&mut app, &[KeyCode::Char('e')]);
+    let place = |turn: &Uuid| shown_chat(&app).place(*turn).unwrap();
+    let found = listed(&shown_chat(&app).found("needle", 1, true));
+    let bodies: Vec<_> = found.iter().map(|(turn, _, line, _)| (place(turn), *line)).collect();
+    assert_eq!(bodies, [(0, (true, 0)), (0, (false, 0)), (1, (true, 0)), (2, (true, 0))]);
+}
+
+fn needle_near_the_end(app: &mut App) -> String {
+    let id = app.runtime.create_chat(false);
+    for n in 0..10 {
+        add_user_turn(app, &id, &format!("message {n}"));
+    }
+    let lines: Vec<String> = (1..=6).map(|n| format!("Line {n}.")).collect();
+    add_model_turn(app, &id, &format!("{}\n\nOne needle.\n\nThe last needle.", lines.join("\n\n")), "A needle.");
+    open_chat(app, &id);
+    draw(app, 80, 24);
+    to_transcript(app);
+    find(app, "needle");
+    id
+}
+
+#[test]
+fn a_match_in_reasoning_is_highlighted_as_the_current_one() {
+    let (mut app, _events) = start();
+    app.ui.verbose = true;
+    needle_near_the_end(&mut app);
+    let buffer = draw(&mut app, 80, 24);
+    let y = row_of(&buffer, "A needle.");
+    let x = column_of(&row(&buffer, y), "needle");
+    assert_eq!((buffer[(x, y)].bg, buffer[(x, y)].fg), (P.accent, P.on_accent));
+}
+
+fn searched_again_on_top(app: &mut App) {
+    let buffer = draw(app, 80, 24);
+    let view = shown_transcript(app);
+    assert_eq!((view.matches.len(), view.current, app.layout.body), (3, 0, 5), "the reasoning joins, first");
+    assert_eq!(row_of(&buffer, "A needle."), 0, "on top of the shorter window:\n{}", rows(&buffer).join("\n"));
+}
+
+#[test]
+fn ctrl_o_searches_again_at_once_and_jumps_to_the_first_match_under_the_composer_as_it_stands() {
+    let (mut app, _events) = start();
+    needle_near_the_end(&mut app);
+    press(&mut app, &[KeyCode::Char('n')]);
+    app.focus = Focus::Composer;
+    app.handle_input(Event::Paste("1\n2\n3\n4\n5".to_owned()));
+    ctrl(&mut app, 'o');
+    searched_again_on_top(&mut app);
+}
+
+#[test]
+fn a_chat_parked_through_a_verbose_mode_change_searches_again_when_shown_under_its_own_draft() {
+    let (mut app, _events) = start();
+    let id = needle_near_the_end(&mut app);
+    press(&mut app, &[KeyCode::Char('n')]);
+    new_chat(&mut app);
+    draw(&mut app, 80, 24);
+    app.runtime.with_chat(&id, |chat| chat.set_draft("1\n2\n3\n4\n5")).unwrap();
+    app.perform(Action::Set(Target::Ui("verbose"), json!(true)));
+    open_chat(&mut app, &id);
+    searched_again_on_top(&mut app);
 }
 
 #[test]
@@ -2950,11 +3017,11 @@ fn a_search_finds_every_match_a_full_rendering_holds() {
             .flat_map(|(turn, message, lines)| {
                 (lines.iter().enumerate())
                     .flat_map(|(at, line)| (0..matches(line, needle).len()).map(move |nth| (at, nth)))
-                    .map(|(at, nth)| (*turn, *message, at, nth))
+                    .map(|(at, nth)| (*turn, *message, (false, at), nth))
             })
             .collect();
-        let first = listed(&chat::Chat::open(&app.runtime, id.clone()).unwrap().found(needle, 1));
-        let again = listed(&shown_chat(&app).found(needle, 1));
+        let first = listed(&chat::Chat::open(&app.runtime, id.clone()).unwrap().found(needle, 1, false));
+        let again = listed(&shown_chat(&app).found(needle, 1, false));
         assert_eq!((&first, &again), (&full, &full), "{needle:?}");
     }
 }
@@ -3045,7 +3112,7 @@ fn n_shows_each_current_match_after_an_edit() {
     let (mut app, ..) = edited_needle();
     for _ in 0..5 {
         press(&mut app, &[KeyCode::Char('n')]);
-        let (_, message, line, _) = shown_transcript(&app).matches.get(shown_transcript(&app).current).unwrap();
+        let (_, message, (_, line), _) = shown_transcript(&app).matches.get(shown_transcript(&app).current).unwrap();
         let buffer = draw(&mut app, 80, 24);
         let said = shown_chat(&app).turns.iter().find_map(|turn| turn.active().filter(|m| m.id == message));
         let first = said.unwrap().content.split("\n\n").nth(line / 2).unwrap().to_owned();
@@ -3130,7 +3197,11 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
     let message = turn.active().unwrap().id;
     app.perform(Action::EditMessage(turn.id, message, "A needle.".to_owned()));
     press(&mut app, &[KeyCode::Char('n')]);
-    assert_eq!(listed(&shown_transcript(&app).matches), [(turn.id, message, 0, 0)], "the edit's match is found");
+    assert_eq!(
+        listed(&shown_transcript(&app).matches),
+        [(turn.id, message, (false, 0), 0)],
+        "the edit's match is found"
+    );
     assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "      A needle.", "and stepped to");
 }
 

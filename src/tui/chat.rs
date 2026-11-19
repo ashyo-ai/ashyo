@@ -77,7 +77,7 @@ pub struct Row {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Content {
-    pub line: usize,
+    pub line: (bool, usize),
     pub range: Range<usize>,
     pub lead: usize,
     pub cut: Option<usize>,
@@ -178,7 +178,7 @@ struct Wrap<'a> {
     indent: usize,
     width: usize,
     page: Option<Page>,
-    searched: bool,
+    searched: Option<bool>,
 }
 
 #[derive(Default)]
@@ -337,8 +337,8 @@ impl Wrapped {
                 shown.push(Span::styled("…", style));
                 (start + room - 1, room - taken)
             });
-            let content = wrap.searched.then(|| Content {
-                line: at,
+            let content = wrap.searched.map(|reasoning| Content {
+                line: (reasoning, at),
                 range: range.clone(),
                 lead: start,
                 cut: ellipsis.map(|(column, _)| column),
@@ -464,17 +464,17 @@ type Streamed = Option<Generate>;
 
 type Edited = Option<Uuid>;
 
-pub type Match = (Uuid, Uuid, usize, usize);
+pub type Match = (Uuid, Uuid, (bool, usize), usize);
 
 #[derive(Debug, Clone, Default)]
 pub struct Matches {
-    lines: Vec<(Uuid, Uuid, u32, u32)>,
+    lines: Vec<(Uuid, Uuid, (bool, u32), u32)>,
     total: usize,
 }
 
 impl Matches {
-    fn push(&mut self, turn: Uuid, message: Uuid, (line, count): (usize, usize)) {
-        self.lines.push((turn, message, row(line), row(self.total)));
+    fn push(&mut self, turn: Uuid, (message, reasoning): (Uuid, bool), (line, count): (usize, usize)) {
+        self.lines.push((turn, message, (reasoning, row(line)), row(self.total)));
         self.total += count;
     }
 
@@ -488,8 +488,8 @@ impl Matches {
 
     pub fn get(&self, at: usize) -> Option<Match> {
         let held = self.lines.partition_point(|&(.., first)| first as usize <= at).checked_sub(1)?;
-        let (turn, message, line, first) = self.lines[held];
-        (at < self.total).then_some((turn, message, line as usize, at - first as usize))
+        let (turn, message, (reasoning, line), first) = self.lines[held];
+        (at < self.total).then_some((turn, message, (reasoning, line as usize), at - first as usize))
     }
 
     pub fn rename(&mut self, renamed: &HashMap<Uuid, Uuid>) {
@@ -1794,7 +1794,7 @@ impl Chat {
         Stamp { chat: self.id.clone(), revised: self.revised, live: self.streamed(), edit: self.edited() }
     }
 
-    pub fn found(&self, query: &str, workers: usize) -> Matches {
+    pub fn found(&self, query: &str, workers: usize, verbose: bool) -> Matches {
         let needle = folded(query);
         let mut found = Matches::default();
         if needle.is_empty() {
@@ -1804,37 +1804,39 @@ impl Chat {
         let mut bodies = self.bodies.borrow_mut();
         let (mut hits, mut fresh) = (Vec::new(), Vec::new());
         for turn in &self.turns {
-            let Some(message) = turn.active() else {
+            let Some(message) = turn.active().filter(|_| self.swiping(turn.id).is_none()) else {
                 continue;
             };
             let edited = self.edit.as_ref().is_some_and(|edit| edit.turn == turn.id);
-            let text = message.content.as_str();
-            if edited || self.swiping(turn.id).is_some() || blank(text) {
-                continue;
-            }
-            let said = Said { which: (Some(message.id), false), text, streaming: false };
+            let reasoning = message.reply.as_deref().filter(|_| verbose).map_or("", |model| model.reasoning.as_str());
             let revision = self.revisions.get(&turn.id).copied().unwrap_or(0);
-            let version = (revision, said.text.len());
-            match bodies.entry(message.id).or_default().search(&said, version, (&needle, &bare)) {
-                Lookup::Lines(lines) if lines.is_empty() => {}
-                Lookup::Lines(lines) => hits.push((turn.id, message.id, Some(lines))),
-                Lookup::Fresh(checked) => {
-                    hits.push((turn.id, message.id, None));
-                    fresh.push((message.id, version, text, checked));
+            for (which, text) in [(true, reasoning), (false, if edited { "" } else { message.content.as_str() })] {
+                if blank(text) {
+                    continue;
+                }
+                let said = Said { which: (Some(message.id), which), text, streaming: false };
+                let version = (revision, text.len());
+                match bodies.entry(message.id).or_default().search(&said, version, (&needle, &bare)) {
+                    Lookup::Lines(lines) if lines.is_empty() => {}
+                    Lookup::Lines(lines) => hits.push((turn.id, (message.id, which), Some(lines))),
+                    Lookup::Fresh(checked) => {
+                        hits.push((turn.id, (message.id, which), None));
+                        fresh.push(((message.id, which), version, text, checked));
+                    }
                 }
             }
         }
         let searched = spread(&fresh, workers, |(_, _, text, checked)| search_fresh(text, (&needle, &bare), *checked));
         let mut answers = Vec::with_capacity(fresh.len());
-        for ((message, version, ..), (kept, lines)) in fresh.iter().zip(searched) {
-            bodies.entry(*message).or_default().searched[0] =
+        for (((message, which), version, ..), (kept, lines)) in fresh.iter().zip(searched) {
+            bodies.entry(*message).or_default().searched[usize::from(*which)] =
                 Some(Box::new(Searched { version: *version, folded: kept }));
             answers.push(lines);
         }
         let mut answers = answers.into_iter();
-        for (turn, message, lines) in hits {
+        for (turn, body, lines) in hits {
             for line in lines.or_else(|| answers.next()).unwrap_or_default() {
-                found.push(turn, message, line);
+                found.push(turn, body, line);
             }
         }
         found
@@ -2166,9 +2168,10 @@ impl Chat {
         Some(self.block_turn(block)?.active()?.id)
     }
 
-    pub fn rendered_line(&self, block: &Block, line: usize) -> Option<String> {
+    pub fn rendered_line(&self, block: &Block, (reasoning, line): (bool, usize)) -> Option<String> {
         let bodies = self.bodies.borrow();
-        let rendering = bodies.get(&self.message_id(block)?)?.slots[0].as_ref()?.rendering.as_ref()?;
+        let held = bodies.get(&self.message_id(block)?)?;
+        let rendering = held.slots[usize::from(reasoning)].as_ref()?.rendering.as_ref()?;
         rendering.line(line).map(markdown::Line::text)
     }
 
@@ -2290,7 +2293,7 @@ impl Chat {
                 *wrapped = None;
             }
             let rendering = rendered(rendering, wrapped, &said);
-            let searched = said.which.0.is_some() && !said.which.1;
+            let searched = said.which.0.map(|_| said.which.1);
             let wrap = Wrap { text: said.text, indent, width: shape.width, page: shape.page, searched };
             let wrapped = wrapped.get_or_insert_with(Wrapped::default);
             wrapped.wrap(&rendering.lines(), &wrap);

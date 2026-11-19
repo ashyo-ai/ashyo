@@ -256,7 +256,7 @@ impl Session {
     fn highlighted(&self, shown: Vec<(Spot, Row)>) -> Vec<Drawn> {
         let Session { chat, transcript: view, .. } = self;
         let current = view.matches.get(view.current);
-        let mut line: Option<(Spot, String, Vec<Range<usize>>)> = None;
+        let mut line: Option<(_, String, Vec<Range<usize>>)> = None;
         let mut drawn = Vec::with_capacity(shown.len());
         for (spot, row) in shown {
             let Some(content) = row.content.as_ref().filter(|_| !view.query.is_empty()) else {
@@ -458,7 +458,15 @@ impl App {
         }
         let Session { chat, transcript: view, .. } = session;
         view.found = Some(chat.stamp());
-        view.matches = chat.found(query, workers);
+        view.matches = chat.found(query, workers, look.ui.verbose);
+    }
+
+    pub fn search_again(&mut self) {
+        let stale = self.transcript().filter(|view| view.found.is_none()).map(|view| view.query.clone());
+        if let Some(query) = stale.filter(|query| !query.is_empty()) {
+            self.lay_out();
+            self.search(query);
+        }
     }
 
     fn step_from(&self, delta: isize) -> usize {

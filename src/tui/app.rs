@@ -1258,6 +1258,7 @@ impl App {
             self.dock = None;
             self.typing = (self.composer.editor.changed(), None);
         }
+        self.search_again();
     }
 
     fn park(&mut self) {
@@ -1427,8 +1428,14 @@ impl App {
             Target::Credential(..) => return Ok(()),
             Target::Ui(key) => {
                 self.runtime.update_ui(&one(key, value))?;
-                let level = self.ui.log_level;
+                let (level, verbose) = (self.ui.log_level, self.ui.verbose);
                 self.ui = self.runtime.config().ui;
+                if self.ui.verbose != verbose {
+                    for session in self.shown.iter_mut().chain(&mut self.parked) {
+                        session.transcript.found = None;
+                    }
+                    self.search_again();
+                }
                 if self.ui.log_level != level
                     && let Some(logging) = &self.logging
                 {
