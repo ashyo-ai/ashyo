@@ -299,7 +299,7 @@ type Laid = runtime::Result<Session>;
 
 fn look_at<'a>(chat: &Chat, screen: u16, now: Instant, ui: &'a Ui) -> Look<'a> {
     let column = chat.column(ui) as u16;
-    let (width, page) = (super::frame::width_at(screen, ui, column), super::frame::page_at(screen, ui, column));
+    let (width, page) = (super::frame::width_at(screen, column), super::frame::page_at(screen, column));
     Look { width, page, focused: false, now, ui }
 }
 

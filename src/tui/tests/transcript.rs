@@ -3284,25 +3284,24 @@ fn every_match_in_a_cut_line_highlights_its_ellipsis() {
 #[test]
 fn a_click_reads_the_kept_window_as_a_built_one() {
     let (mut app, _events) = start();
-    app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
     let mut cases = vec![(new_chat(&mut app), "No messages yet.")];
     let wide = format!("```\nlet wide = \"{}\";\n```", "w".repeat(110));
     cases.extend([
         (reply_chat(&mut app, &format!("Some prose.\n\n{wide}")), "Some prose."),
         (String::new(), "let wide"),
     ]);
-    draw(&mut app, 100, 40);
+    draw(&mut app, 120, 40);
     to_transcript(&mut app);
     let mut placed = Vec::new();
     for (chat, text) in cases {
         if !chat.is_empty() {
             app.perform(Action::OpenChat(chat));
         }
-        let y = row_of(&draw(&mut app, 100, 40), text);
+        let y = row_of(&draw(&mut app, 120, 40), text);
         placed.push(shown_session(&app).kept.as_ref().unwrap().1[usize::from(y)].1.x.is_some());
         let mut cells = Vec::new();
         for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Drag(MouseButton::Left)] {
-            draw(&mut app, 100, 40);
+            draw(&mut app, 120, 40);
             for _ in 0..2 {
                 mouse(&mut app, kind, 30, y);
                 cells.push(shown_session(&app).selection.head.clone().unwrap());
@@ -3313,7 +3312,7 @@ fn a_click_reads_the_kept_window_as_a_built_one() {
     assert_eq!(placed, [true, false, true], "a figure's rows carry an x as the empty block's do");
     set_live(&mut app, Generate::Send(String::new()));
     advance(12_000);
-    let y = row_of(&draw(&mut app, 100, 40), "Still waiting");
+    let y = row_of(&draw(&mut app, 120, 40), "Still waiting");
     let cell = |app: &mut App| {
         mouse(app, MouseEventKind::Down(MouseButton::Left), 30, y);
         shown_session(app).selection.head.clone().unwrap()
@@ -3744,23 +3743,21 @@ fn a_scheme_change_keeps_every_height() {
 #[test]
 fn a_delta_wraps_into_the_rows_a_full_wrap_gives() {
     let (mut app, _events) = start();
-    app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
-    let measure = usize::from(app.ui.reading_format.measure().unwrap());
     let mut pieces = Vec::new();
-    for length in [measure - 2, measure + 1] {
+    for length in [98, 101] {
         pieces.extend([format!("\n\n{}", "x".repeat(length)), " &amp".to_owned(), ";".to_owned()]);
     }
-    pieces.extend(["\n\n```".to_owned(), "\nshort".to_owned(), format!("\n{}", "c".repeat(measure + 1))]);
+    pieces.extend(["\n\n```".to_owned(), "\nshort".to_owned(), format!("\n{}", "c".repeat(101))]);
     let id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
     app.handle_event(turn_event!(Start, &id, add_model_turn(&app, &id, "", "")));
     app.handle_event(delta(&id, "It began."));
     for piece in &pieces {
         app.handle_event(delta(&id, piece));
-        draw(&mut app, 60, 30);
+        draw(&mut app, 120, 30);
         let streamed = all_rows(&app);
-        draw(&mut app, 61, 30);
-        draw(&mut app, 60, 30);
+        draw(&mut app, 121, 30);
+        draw(&mut app, 120, 30);
         assert_eq!(all_rows(&app), streamed, "a full wrap after {piece:?}");
     }
 }

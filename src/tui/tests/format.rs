@@ -602,56 +602,49 @@ fn a_copy_from_a_quoted_blocks_bar_keeps_the_quote() {
 }
 
 #[test]
-fn the_prose_centers_at_the_reading_format_s_measure() {
+fn the_prose_centers_at_the_measure() {
     let (mut app, _events) = start();
     measured_chat(&mut app);
-    app.ui.reading_format = ashyo::config::ReadingFormat::Classic;
     let buffer = draw(&mut app, 160, 40);
-    let x = (160 - 66) / 2;
+    let x = (160 - 100) / 2;
     let header = row_of(&buffer, "#2 User");
     let mut expected = vec![format!("{}┃ #2 User", " ".repeat(x - 5))];
-    expected.extend(measured_rows(x, 66));
+    expected.extend(measured_rows(x, 100));
     let shown: Vec<String> = (header..header + expected.len() as u16).map(|y| row(&buffer, y)).collect();
     assert_eq!(shown, expected, "the index right-aligned left of x, the bar two cells left of it");
     let first = row_of(&buffer, "Reading");
-    assert_eq!(drag_copy(&mut app, (47 + 8, first), (47 + 14, first)), "formats", "a drag selects centered text");
+    assert_eq!(drag_copy(&mut app, (30 + 8, first), (30 + 12, first)), "prose", "a drag selects centered text");
     mark(&mut app, 0);
     press(&mut app, &[KeyCode::Delete]);
     let buffer = draw(&mut app, 160, 40);
     let header = row_of(&buffer, "#1 User");
-    assert_eq!(cells(&buffer, header + 1, 44, 46), "╭─", "the question at the header's first cell");
+    assert_eq!(cells(&buffer, header + 1, 27, 29), "╭─", "the question at the header's first cell");
 }
 
 #[test]
-fn a_reading_format_yields_to_the_outdent_and_lays_out_full_width_on_a_narrow_screen() {
-    use ashyo::config::ReadingFormat::{FullWidth, Narrow};
+fn the_measure_yields_to_the_outdent_and_lays_out_full_width_on_a_narrow_screen() {
     let (mut app, _events) = start();
     measured_chat(&mut app);
-    app.ui.reading_format = Narrow;
     let body = |app: &mut App, width: u16| -> Vec<String> {
         let buffer = draw(app, width, 40);
         let y = row_of(&buffer, "Reading");
         (y..buffer.area.height).map(|y| row(&buffer, y)).take_while(|line| line.contains(char::is_alphabetic)).collect()
     };
-    assert_eq!(body(&mut app, 52), measured_rows(5, 45), "x pushed right of the outdent");
-    assert_eq!(body(&mut app, 51), measured_rows(5, 44), "full width once x + M passes the edge");
-    let narrow = rows(&draw(&mut app, 51, 40));
-    app.ui.reading_format = FullWidth;
-    assert_eq!(rows(&draw(&mut app, 51, 40)), narrow, "cell for cell");
-    app.ui.reading_format = Narrow;
-    assert_eq!(body(&mut app, 160), measured_rows(57, 45), "centered again on a resize back");
+    assert_eq!(body(&mut app, 107), measured_rows(5, 100), "x pushed right of the outdent");
+    assert_eq!(body(&mut app, 106), measured_rows(5, 99), "full width once x + M passes the edge");
+    assert_eq!(body(&mut app, 160), measured_rows(30, 100), "centered again on a resize back");
 }
 
-const NEEDLE_CELL: &str = "a cell sixty cells wide, whose needle sits well past measure";
+const NEEDLE_CELL: &str = "a cell one hundred and fourteen cells wide, whose needle sits well past the measure, far \
+                           out toward the right edge";
 
 fn wide_line() -> String {
-    format!("let wide = \"{}\";", "w".repeat(110))
+    format!("let wide = \"{}\";", "w".repeat(140))
 }
 
 fn figures() -> (App, Buffer) {
     let (mut app, _events) = start();
     app.ui.show_message_timestamps = false;
-    app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
     let wide = wide_line();
     reply_chat(
         &mut app,
@@ -660,7 +653,7 @@ fn figures() -> (App, Buffer) {
         ),
     );
     to_transcript(&mut app);
-    let buffer = draw(&mut app, 100, 40);
+    let buffer = draw(&mut app, 140, 40);
     (app, buffer)
 }
 
@@ -671,18 +664,18 @@ fn margin(width: usize) -> String {
 #[test]
 fn a_table_wider_than_the_measure_is_one_block_centered_across_the_screen() {
     let (_, buffer) = figures();
-    assert_eq!(row(&buffer, row_of(&buffer, "Some prose.")), format!("{}┃    Some prose.", margin(22)));
+    assert_eq!(row(&buffer, row_of(&buffer, "Some prose.")), format!("{}┃    Some prose.", margin(15)));
     let table = row_of(&buffer, "┌───┬");
     let rows: Vec<String> = (table..table + 5).map(|y| row(&buffer, y)).collect();
     let block = [
-        format!("{}┌───┬{}┐", margin(16), "─".repeat(62)),
-        format!("{}│ a │ b{}│", margin(16), margin(60)),
-        format!("{}├───┼{}┤", margin(16), "─".repeat(62)),
-        format!("{}│ 1 │ {NEEDLE_CELL} │", margin(16)),
-        format!("{}└───┴{}┘", margin(16), "─".repeat(62)),
+        format!("{}┌───┬{}┐", margin(9), "─".repeat(116)),
+        format!("{}│ a │ b{}│", margin(9), margin(114)),
+        format!("{}├───┼{}┤", margin(9), "─".repeat(116)),
+        format!("{}│ 1 │ {NEEDLE_CELL} │", margin(9)),
+        format!("{}└───┴{}┘", margin(9), "─".repeat(116)),
     ];
-    assert_eq!(rows, block, "at max(2, ⌊(W − 68) / 2⌋)");
-    assert_ne!(fg_at(&buffer, 22, table + 3), P.accent, "no bar on a row whose figure covers its column");
+    assert_eq!(rows, block, "at max(2, ⌊(W − 122) / 2⌋)");
+    assert_ne!(fg_at(&buffer, 15, table + 3), P.accent, "no bar on a row whose figure covers its column");
 }
 
 #[test]
@@ -690,35 +683,34 @@ fn a_fitting_code_block_stays_at_the_measure_beside_its_bar() {
     let (_, buffer) = figures();
     let y = row_of(&buffer, "short();");
     let short = row(&buffer, y);
-    assert_eq!((column_of(&short, "short();"), &short[..22], buffer[(22, y)].symbol()), (28, margin(22).as_str(), "┃"));
+    assert_eq!((column_of(&short, "short();"), &short[..15], buffer[(15, y)].symbol()), (21, margin(15).as_str(), "┃"));
 }
 
 #[test]
 fn a_code_line_wider_than_the_screen_starts_at_the_gutter_cut_at_its_right() {
     let (_, buffer) = figures();
     let code = row_of(&buffer, "let wide");
-    assert_eq!(cells(&buffer, code, 0, 99), format!("   {}… ", &wide_line()[..94]));
+    assert_eq!(cells(&buffer, code, 0, 139), format!("   {}… ", &wide_line()[..134]));
 }
 
 #[test]
 fn a_figures_rows_copy_and_find_from_its_edge() {
     let (mut app, buffer) = figures();
     let table = row_of(&buffer, "┌───┬");
-    assert_eq!(drag_copy(&mut app, (22, table + 3), (27, table + 3)), "a cell");
+    assert_eq!(drag_copy(&mut app, (15, table + 3), (20, table + 3)), "a cell");
     find(&mut app, "needle");
-    let buffer = draw(&mut app, 100, 40);
-    let (y, at) = (row_of(&buffer, "1 │ a cell"), 22 + column_of(NEEDLE_CELL, "needle"));
+    let buffer = draw(&mut app, 140, 40);
+    let (y, at) = (row_of(&buffer, "1 │ a cell"), 15 + column_of(NEEDLE_CELL, "needle"));
     assert_eq!((buffer[(at - 1, y)].bg == P.accent, buffer[(at, y)].bg), (false, P.accent));
 }
 
 #[test]
 fn the_empty_line_and_the_spinner_start_at_the_measure() {
     let (mut app, _events) = start();
-    app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
     new_chat(&mut app);
-    let buffer = draw(&mut app, 100, 30);
-    assert_eq!(row(&buffer, row_of(&buffer, "No messages")), format!("{}No messages yet.", " ".repeat(27)));
+    let buffer = draw(&mut app, 120, 30);
+    assert_eq!(row(&buffer, row_of(&buffer, "No messages")), format!("{}No messages yet.", " ".repeat(10)));
     set_live(&mut app, Generate::Send(String::new()));
-    let buffer = draw(&mut app, 100, 30);
-    assert_eq!(row(&buffer, app.layout.transcript + 1), format!("{}⠋ Generating… 0s", " ".repeat(27)));
+    let buffer = draw(&mut app, 120, 30);
+    assert_eq!(row(&buffer, app.layout.transcript + 1), format!("{}⠋ Generating… 0s", " ".repeat(10)));
 }

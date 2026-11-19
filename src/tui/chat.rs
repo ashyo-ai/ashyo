@@ -756,7 +756,6 @@ pub fn rename(key: &mut Key, renamed: &HashMap<Uuid, Uuid>) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Page {
     pub x: usize,
-    pub measure: usize,
     pub screen: usize,
 }
 

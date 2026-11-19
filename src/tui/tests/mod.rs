@@ -1256,8 +1256,8 @@ fn participant_and_time(app: &App) -> (String, String) {
     (message.participant.to_string(), super::format::time(message.time_created))
 }
 
-const MEASURED: &str = "Reading formats center the prose at measures, so a long line of said text wraps where the \
-                        standard puts it, never at the far edge of a wide terminal screen.";
+const MEASURED: &str = "Reading prose centers at its measure on any screen wide enough, so a long line of said text \
+                        wraps at the point the eye expects, never at the far edge of a wide terminal screen.";
 
 fn measured_chat(app: &mut App) {
     app.ui.show_message_timestamps = false;

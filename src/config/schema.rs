@@ -139,33 +139,6 @@ pub enum ReasoningDisplay {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
-pub enum ReadingFormat {
-    #[strum(serialize = "Full width")]
-    FullWidth,
-    #[strum(serialize = "Narrow (45)")]
-    Narrow,
-    #[strum(serialize = "Classic (66)")]
-    Classic,
-    #[strum(serialize = "Accessible (80)")]
-    Accessible,
-    #[strum(serialize = "Fast (100)")]
-    Fast,
-}
-
-impl ReadingFormat {
-    pub fn measure(self) -> Option<u16> {
-        match self {
-            ReadingFormat::FullWidth => None,
-            ReadingFormat::Narrow => Some(45),
-            ReadingFormat::Classic => Some(66),
-            ReadingFormat::Accessible => Some(80),
-            ReadingFormat::Fast => Some(100),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
-#[serde(rename_all = "snake_case")]
 pub enum ReplyAlert {
     Off,
     #[strum(serialize = "When unfocused")]
@@ -265,8 +238,6 @@ fields! {
                 "Choose the ordering for a lore book's entry list.",
             lore_entry_sort_ascending: bool = true => Boolean "Sort lore entries ascending"
                 "Choose the sort direction for a lore book's entry list.",
-            reading_format: ReadingFormat = ReadingFormat::FullWidth => Enum "Reading format"
-                "Center the transcript at a line length from typography and accessibility standards.",
             show_message_timestamps: bool = true => Boolean "Show message timestamps"
                 "Show the timestamp in each message header.",
             show_message_indices: bool = true => Boolean "Show message indices"

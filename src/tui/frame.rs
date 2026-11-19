@@ -1,4 +1,4 @@
-use ashyo::config::{ColorScheme, Ui};
+use ashyo::config::ColorScheme;
 use ashyo::view::Loading;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -27,6 +27,7 @@ const PROMPT_CAP: f64 = 0.40;
 const COMPOSER_CHROME: i32 = 2;
 const COMPOSER_GUTTER: u16 = 2;
 const TRANSCRIPT_GUTTER: u16 = 2;
+const MEASURE: usize = 100;
 const NOTE_ROWS: usize = 2;
 
 pub const QUIT_QUESTION: &str = "A generation is running. Quit anyway? [y/N]";
@@ -124,15 +125,14 @@ fn text_width(screen: u16) -> usize {
     usize::from(screen.saturating_sub(2 + COMPOSER_GUTTER))
 }
 
-pub fn page_at(screen: u16, ui: &Ui, column: u16) -> Option<Page> {
-    let measure = usize::from(ui.reading_format.measure()?);
+pub fn page_at(screen: u16, column: u16) -> Option<Page> {
     let screen = usize::from(screen);
-    let x = usize::from(TRANSCRIPT_GUTTER + column).max(screen.saturating_sub(measure) / 2);
-    (x + measure <= screen.saturating_sub(2)).then_some(Page { x, measure, screen })
+    let x = usize::from(TRANSCRIPT_GUTTER + column).max(screen.saturating_sub(MEASURE) / 2);
+    (x + MEASURE <= screen.saturating_sub(2)).then_some(Page { x, screen })
 }
 
-pub fn width_at(screen: u16, ui: &Ui, column: u16) -> usize {
-    page_at(screen, ui, column).map_or(text_width(screen), |page| usize::from(column) + page.measure)
+pub fn width_at(screen: u16, column: u16) -> usize {
+    page_at(screen, column).map_or(text_width(screen), |_| usize::from(column) + MEASURE)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -191,7 +191,7 @@ impl App {
     }
 
     pub fn reading(&self) -> Option<Page> {
-        page_at(self.size.0, &self.ui, self.column())
+        page_at(self.size.0, self.column())
     }
 
     pub fn transcript_x(&self) -> u16 {
@@ -203,7 +203,7 @@ impl App {
     }
 
     pub fn transcript_width(&self) -> usize {
-        width_at(self.size.0, &self.ui, self.column())
+        width_at(self.size.0, self.column())
     }
 
     pub fn prompt_lines(&self) -> Vec<String> {

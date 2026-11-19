@@ -1399,17 +1399,6 @@ fn the_reasoning_display_lists_its_choices_on_the_one_in_force() {
 }
 
 #[test]
-fn a_reading_format_lays_the_transcript_out_again() {
-    let mut app = appearance();
-    open_row(&mut app, "Reading format");
-    assert_eq!(list_labels(&mut app), ["Full width", "Narrow (45)", "Classic (66)", "Accessible (80)", "Fast (100)"]);
-    choose(&mut app, "Classic (66)");
-    press(&mut app, &[KeyCode::Esc]);
-    let buffer = draw(&mut app, 160, 40);
-    assert_eq!(column_of(&row(&buffer, row_of(&buffer, "Hello.")), "Hello."), 47);
-}
-
-#[test]
 fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
     let (mut app, _events) = start();
     command(&mut app, "/settings");

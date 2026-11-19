@@ -129,7 +129,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     let every = json!({"version": 0, "ui": {
         "chat_sort_ascending": true, "chat_sort_by": "file_size", "color_scheme": "violet_mist",
         "log_level": "debug", "lore_entry_sort_ascending": false,
-        "lore_entry_sort_by": "insertion_order", "reading_format": "classic",
+        "lore_entry_sort_by": "insertion_order",
         "reasoning_display": "last_expanded", "reply_alert": "always",
         "show_context_marker": false, "show_message_duration": true, "show_message_indices": false,
         "show_message_timestamps": false, "show_message_token_count": true
