@@ -214,8 +214,7 @@ fn the_wheel_scrolls_the_rows_under_it_and_not_the_categories_that_fit() {
 fn overflowing_rows_draw_their_bar() {
     let (mut app, window) = overflowing();
     let buffer = draw(&mut app, 80, 24);
-    let bar = cells(&buffer, window.y, window.right() - 1, window.right());
-    assert!(bar == "█" || bar == "│", "the rows' bar: {bar:?}");
+    assert_eq!(cells(&buffer, window.y, window.right() - 1, window.right()), "█", "the rows' bar");
 }
 
 #[test]

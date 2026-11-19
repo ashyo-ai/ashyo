@@ -1347,32 +1347,35 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
     }
 }
 
-fn slashed() -> (App, String, String) {
+fn slashed() -> (App, String) {
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
-    let buffer = draw(&mut app, 80, 23);
-    let (status, hidden) = (row(&buffer, 22), text_row(&buffer, 0));
+    let hidden = text_row(&draw(&mut app, 80, 23), 0);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Char('/')]);
-    (app, status, hidden)
+    (app, hidden)
 }
 
 #[test]
 fn slash_opens_the_search_line_over_the_transcripts_top_row_keeping_its_bar_and_the_status() {
-    let (mut app, status, _) = slashed();
+    let (mut app, _events) = start();
+    chat_with_turns(&mut app, 30);
+    let status = row(&draw(&mut app, 80, 23), 22);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Home, KeyCode::Char('/')]);
     assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "  🔍");
     type_text(&mut app, "MESSAGE 1");
     let buffer = draw(&mut app, 80, 24);
     let shown = [text_row(&buffer, 0), buffer[(79, 0)].symbol().to_owned(), row(&buffer, 23)];
-    assert_eq!(shown, ["  🔍 MESSAGE 1".to_owned(), "│".to_owned(), status]);
+    assert_eq!(shown, ["  🔍 MESSAGE 1".to_owned(), "█".to_owned(), status]);
     let buffer = draw(&mut app, 160, 24);
     let wide = (cells(&buffer, 0, 154, 160), buffer[(2, 0)].bg);
-    assert_eq!(wide, ("  │   ".to_owned(), P.shadow), "the bar right of the page, and the left panel kept");
+    assert_eq!(wide, ("  █   ".to_owned(), P.shadow), "the bar right of the page, and the left panel kept");
 }
 
 #[test]
 fn a_click_on_the_search_line_does_nothing_and_a_drag_onto_it_stops_below_it() {
-    let (mut app, _, hidden) = slashed();
+    let (mut app, hidden) = slashed();
     let marked = shown_chat(&app).marked();
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 0);
     assert_eq!((shown_chat(&app).marked(), app.drag.is_none()), (marked, true));
@@ -1382,7 +1385,7 @@ fn a_click_on_the_search_line_does_nothing_and_a_drag_onto_it_stops_below_it() {
 }
 
 fn searched_message_1() -> (App, Vec<usize>) {
-    let (mut app, ..) = slashed();
+    let (mut app, _) = slashed();
     type_text(&mut app, "MESSAGE 1");
     press(&mut app, &[KeyCode::Enter]);
     let (blocks, turns) = (&shown_transcript(&app).blocks, &shown_chat(&app).turns);

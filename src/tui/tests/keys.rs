@@ -404,14 +404,18 @@ fn the_wheel_over_the_composer_scrolls_it_and_its_bar_and_not_the_transcript() {
         type_text(&mut app, &format!("line {n}"));
         chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     }
-    draw(&mut app, 80, 24);
+    let bar = |buffer: &Buffer, rows: &[u16]| rows.iter().map(|&y| buffer[(79, y)].symbol()).collect::<String>();
+    let buffer = draw(&mut app, 80, 24);
     let (top, bottom) = (app.layout.text_top(), shown_transcript(&app).top);
-    assert_eq!(app.composer_offset, 7);
+    assert_eq!((app.composer_offset, bar(&buffer, &[top + 7, top + 8])), (7, "█ ".to_owned()), "a blank pad below");
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 1);
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((app.composer_offset, shown_transcript(&app).top), (4, bottom));
-    let bar = [top - 1, top, top + 2, top + 8].map(|y| buffer[(79, y)].symbol());
-    assert_eq!(bar, [" ", "│", "█", " "], "the composer's bar, beside its text rows alone");
+    let shown = (app.composer_offset, shown_transcript(&app).top, bar(&buffer, &[top, top + 2]));
+    assert_eq!(shown, (4, bottom, " █".to_owned()), "the thumb follows, the transcript kept");
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 1);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 1);
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!((app.composer_offset, bar(&buffer, &[top - 1, top])), (0, " █".to_owned()), "a blank pad above");
     assert_eq!(draw(&mut app, 160, 24)[(156, top + 2)].symbol(), "█", "in the space right of the page");
 }
 

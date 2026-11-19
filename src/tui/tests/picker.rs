@@ -81,11 +81,11 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     };
     assert_eq!(
         drawn(&mut menu),
-        ["  ╭─────────────╮", "  │ ❯ Details █ │", "  │   Rename  │ │", "  ╰─────────────╯"],
+        ["  ╭─────────────╮", "  │ ❯ Details █ │", "  │   Rename    │", "  ╰─────────────╯"],
         "capped in height to the room below, the bar widening it"
     );
     menu.handle_key(KeyEvent::from(KeyCode::Up));
-    assert_eq!(drawn(&mut menu)[1..3], ["  │   Rename  │ │", "  │ ❯ Export  █ │"], "scrolls to keep highlight in view");
+    assert_eq!(drawn(&mut menu)[1..3], ["  │   Rename    │", "  │ ❯ Export  █ │"], "scrolls to keep highlight in view");
     let detail = Some("Gone for good, every one of them.".to_owned());
     let mut question = Popup::confirm("Delete everything?", detail);
     let mut buffer = Buffer::empty(area);
@@ -1231,18 +1231,17 @@ fn a_priced_list_with_no_context_puts_the_price_at_the_edge() {
     );
 }
 
-fn edge(app: &mut App, (width, height): (u16, u16)) -> (String, String, u16) {
+fn edge(app: &mut App, (width, height): (u16, u16)) -> (String, bool, u16) {
     let buffer = draw(app, width, height);
-    let (border, _, window) = app.box_areas();
+    let ((border, _, window), content) = (app.box_areas(), app.box_content().0);
     let at = |x: u16, y: u16| buffer[(x, y)].symbol().to_owned();
     let padding: String = (window.y..window.bottom()).map(|y| at(border.right() - 2, y)).collect();
     let bar = window.right() - 1;
-    let barred: Vec<u16> = (window.y..window.bottom()).filter(|&y| "█│".contains(&at(bar, y))).collect();
-    let rows = if barred.is_empty() { (window.y..window.bottom()).collect() } else { barred.clone() };
-    let end = if barred.is_empty() { window.right() } else { bar };
-    let last = rows.iter().filter_map(|&y| (window.x..end).rev().find(|&x| at(x, y) != " ")).max().unwrap();
-    let bar: String = barred.iter().map(|&y| at(bar, y)).collect();
-    (padding, bar, border.right() - 1 - last)
+    let scrolls = (window.y..window.bottom()).any(|y| at(bar, y) == "█");
+    let (rows, end) =
+        if scrolls { (content.y..content.bottom(), bar) } else { (window.y..window.bottom(), window.right()) };
+    let last = rows.filter_map(|y| (window.x..end).rev().find(|&x| at(x, y) != " ")).max().unwrap();
+    (padding, scrolls, border.right() - 1 - last)
 }
 
 fn boxes_with_rows() -> App {
@@ -1269,24 +1268,23 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
             press(&mut app, &[KeyCode::Down]);
         }
         let ends = |gap: u16, at: u16| gap == at || (!reaches && gap > at);
-        let (padding, bar, gap) = edge(&mut app, (200, 80));
-        assert_eq!((padding.trim(), bar.as_str(), ends(gap, 2)), ("", "", true), "{open}: fitting, gap {gap}");
-        let (padding, bar, gap) = edge(&mut app, (80, 17));
-        assert_eq!((padding.trim(), bar.contains('█'), ends(gap, 4)), ("", true, true), "{open}: scrolling, gap {gap}");
+        let (padding, scrolls, gap) = edge(&mut app, (200, 80));
+        assert_eq!((padding.trim(), scrolls, ends(gap, 2)), ("", false, true), "{open}: fitting, gap {gap}");
+        let (padding, scrolls, gap) = edge(&mut app, (80, 17));
+        assert_eq!((padding.trim(), scrolls, ends(gap, 4)), ("", true, true), "{open}: scrolling, gap {gap}");
         app.boxes.clear();
     }
 }
 
 #[test]
-fn a_boxs_bar_is_its_thumb_in_the_accent_over_a_track_in_the_border_color() {
+fn a_boxs_bar_is_its_thumb_alone_in_the_accent() {
     let mut app = boxes_with_rows();
     command(&mut app, "/chat");
     let buffer = draw(&mut app, 80, 17);
     let ((_, _, window), (content, _)) = (app.box_areas(), app.box_content());
     let bar = window.right() - 1;
     assert_eq!((buffer[(bar, window.y)].symbol(), fg_at(&buffer, bar, window.y)), ("█", P.accent));
-    let track = content.bottom() - 1;
-    assert_eq!((buffer[(bar, track)].symbol(), fg_at(&buffer, bar, track)), ("│", P.border));
+    assert_eq!(buffer[(bar, content.bottom() - 1)].symbol(), " ", "no track below the thumb");
 }
 
 #[test]

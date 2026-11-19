@@ -27,22 +27,15 @@ pub fn fitted<R>(window: Rect, mut build: impl FnMut(usize) -> R, len: impl Fn(&
 
 pub const WHEEL_STEP: isize = 3;
 
-fn thumb(row: usize, offset: usize, visible: usize, total: usize) -> bool {
-    let length = (visible * visible / total).max(1);
-    let start = if total > visible { offset * (visible - length) / (total - visible) } else { 0 };
-    (start..start + length).contains(&row)
-}
-
 pub fn scrollbar(buffer: &mut Buffer, area: Rect, offset: usize, total: usize) {
     let visible = area.height as usize;
     if visible == 0 || total <= visible || area.width == 0 {
         return;
     }
-    let x = area.right() - 1;
-    for row in 0..visible {
-        let (symbol, style) =
-            if thumb(row, offset, visible, total) { ("█", fg(P.accent)) } else { ("│", fg(P.border)) };
-        buffer[(x, area.y + row as u16)].set_symbol(symbol).set_style(style);
+    let length = (visible * visible / total).max(1);
+    let start = offset * (visible - length) / (total - visible);
+    for row in start..start + length {
+        buffer[(area.right() - 1, area.y + row as u16)].set_symbol("█").set_style(fg(P.accent));
     }
 }
 
