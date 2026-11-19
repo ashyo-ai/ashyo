@@ -258,9 +258,6 @@ impl GenerationState {
     }
 
     pub(super) fn finish(&self, model: &mut ModelReply, now: Timestamp) {
-        if model.timing.reply_received_time.is_none() {
-            model.timing.reply_received_time = self.generation_start;
-        }
         model.timing.generation_duration = self.generation_start.map_or(0.0, |start| seconds_between(now, start));
     }
 }
