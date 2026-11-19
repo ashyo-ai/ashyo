@@ -128,17 +128,6 @@ pub enum ColorScheme {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
-pub enum ReasoningDisplay {
-    #[strum(serialize = "Always expanded")]
-    AlwaysExpanded,
-    #[strum(serialize = "Always collapsed")]
-    AlwaysCollapsed,
-    #[strum(serialize = "Only last expanded")]
-    LastExpanded,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
-#[serde(rename_all = "snake_case")]
 pub enum ReplyAlert {
     Off,
     #[strum(serialize = "When unfocused")]
@@ -247,8 +236,8 @@ fields! {
             show_message_duration: bool => Boolean "Show message duration" "Show generation duration when available.",
             show_context_marker: bool = true => Boolean "Show context marker"
                 "Mark where the last prompt's chat history began.",
-            reasoning_display: ReasoningDisplay = ReasoningDisplay::AlwaysCollapsed => Enum "Reasoning display"
-                "Control the default expansion behavior of reasoning blocks.",
+            verbose: bool => Boolean "Verbose mode"
+                "Show each reply's reasoning in full. ctrl+o flips it from the chat screen.",
             reply_alert: ReplyAlert = ReplyAlert::WhenUnfocused => Enum
                 "Reply alert" "Notify the desktop when a reply finishes or fails.",
         }

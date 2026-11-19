@@ -597,6 +597,14 @@ impl App {
         self.flash = Some((text.into(), self.now()));
     }
 
+    pub fn flip_verbose(&mut self) {
+        let verbose = !self.ui.verbose;
+        match self.set(Target::Ui("verbose"), Value::Bool(verbose)) {
+            Ok(()) => self.flash(if verbose { "verbose on" } else { "verbose off" }),
+            Err(failure) => self.fail(failure),
+        }
+    }
+
     pub fn flashed(&self) -> Option<&str> {
         let (text, at) = self.flash.as_ref()?;
         (self.now().saturating_duration_since(*at) < FLASH).then_some(text.as_str())
@@ -1419,9 +1427,9 @@ impl App {
             Target::Credential(..) => return Ok(()),
             Target::Ui(key) => {
                 self.runtime.update_ui(&one(key, value))?;
-                let (display, level) = (self.ui.reasoning_display, self.ui.log_level);
+                let (verbose, level) = (self.ui.verbose, self.ui.log_level);
                 self.ui = self.runtime.config().ui;
-                if self.ui.reasoning_display != display {
+                if self.ui.verbose != verbose {
                     for session in self.shown.iter_mut().chain(&mut self.parked) {
                         session.chat.reset_reasoning();
                     }

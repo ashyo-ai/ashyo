@@ -2,8 +2,8 @@ use std::fs;
 use std::path::Path;
 
 use ashyo::config::{
-    Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind, LoreEntry, Number, Persona, Protocol,
-    ReasoningDisplay, Refusal, StopSequence, builtin, join_keys, split_keys,
+    Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind, LoreEntry, Number, Persona, Protocol, Refusal,
+    StopSequence, builtin, join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
 use ashyo::storage::{Name, Storage};
@@ -130,15 +130,15 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
         "chat_sort_ascending": true, "chat_sort_by": "file_size", "color_scheme": "violet_mist",
         "log_level": "debug", "lore_entry_sort_ascending": false,
         "lore_entry_sort_by": "insertion_order",
-        "reasoning_display": "last_expanded", "reply_alert": "always",
+        "reply_alert": "always",
         "show_context_marker": false, "show_message_duration": true, "show_message_indices": false,
-        "show_message_timestamps": false, "show_message_token_count": true
+        "show_message_timestamps": false, "show_message_token_count": true, "verbose": true
     }});
     let config = load(&every.clone()).unwrap();
     assert_eq!(config.to_value(), every);
     let mut config = Config::default();
     config.ui.show_message_token_count = true;
-    config.ui.reasoning_display = ReasoningDisplay::AlwaysCollapsed;
+    config.ui.verbose = false;
     assert_eq!(config.to_value(), json!({"version": 0, "ui": {"show_message_token_count": true}}));
     assert_eq!(
         round_trip(&json!({"ui": {"color_scheme": "ashyo_dark", "show_message_indices": true}})),

@@ -1,5 +1,4 @@
 use ashyo::chat::{Input, Timestamp};
-use ashyo::config::ReasoningDisplay;
 
 use super::*;
 
@@ -2652,7 +2651,7 @@ fn card(app: &mut App) -> (String, String) {
 fn nine_cards() -> (App, mpsc::Sender<StreamEvent>, String) {
     let (mut app, events) = start();
     app.ui.show_message_timestamps = false;
-    app.ui.reasoning_display = ReasoningDisplay::AlwaysExpanded;
+    app.ui.verbose = true;
     let id = app.runtime.create_chat(false);
     for n in 1..=8 {
         add_user_turn(&app, &id, &format!("message {n}"));
@@ -2724,7 +2723,6 @@ fn with_indices_hidden_a_cards_text_starts_under_its_role() {
 }
 
 fn thought_chat(app: &mut App, tail: Option<&str>) -> String {
-    app.ui.reasoning_display = ReasoningDisplay::LastExpanded;
     let mut said =
         vec![Model("Answer 1.", "Thought 1."), Model("Answer 2.", "Thought 2."), Model("Answer 3.", "Thought 3.")];
     said.extend(tail.map(User));
@@ -2744,15 +2742,12 @@ fn space(app: &mut App) {
 fn space_folds_or_unfolds_the_marked_messages_reasoning_alone() {
     let (mut app, _events) = start();
     thought_chat(&mut app, None);
-    assert_eq!(thoughts_open(&app), [3], "the display opens the last block");
+    assert_eq!(thoughts_open(&app), [0usize; 0], "Verbose mode off folds every block");
     mark(&mut app, 0);
     space(&mut app);
-    assert_eq!(thoughts_open(&app), [1, 3], "that block alone");
+    assert_eq!(thoughts_open(&app), [1], "that block alone");
     space(&mut app);
-    assert_eq!(thoughts_open(&app), [3], "and back");
-    mark(&mut app, 2);
-    space(&mut app);
-    assert_eq!(thoughts_open(&app), [0usize; 0], "the last block, open by the display");
+    assert_eq!(thoughts_open(&app), [0usize; 0], "and back");
 }
 
 #[test]
@@ -2762,7 +2757,7 @@ fn space_does_nothing_on_a_message_without_reasoning() {
     mark(&mut app, 3);
     let revised = shown_chat(&app).revised();
     space(&mut app);
-    assert_eq!((shown_chat(&app).revised(), thoughts_open(&app)), (revised, vec![3]), "nothing changes");
+    assert_eq!((shown_chat(&app).revised(), thoughts_open(&app)), (revised, vec![]), "nothing changes");
     assert_eq!(failure(&mut app), None, "and nothing is said");
 }
 
@@ -2774,40 +2769,29 @@ fn space_does_nothing_on_a_range_and_acts_once_it_narrows_to_one_message() {
     mark(&mut app, 1);
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
     space(&mut app);
-    assert_eq!((thoughts_open(&app), failure(&mut app)), (vec![3], None), "a range of two, silently");
+    assert_eq!((thoughts_open(&app), failure(&mut app)), (vec![], None), "a range of two, silently");
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     space(&mut app);
-    assert_eq!(thoughts_open(&app), [2, 3], "a range back on one message is that message");
+    assert_eq!(thoughts_open(&app), [2], "a range back on one message is that message");
 }
 
 #[test]
-fn ctrl_o_no_longer_folds_reasoning() {
+fn ctrl_o_flips_verbose_mode_from_either_pane_and_saves_it() {
     let (mut app, _events) = start();
     thought_chat(&mut app, None);
+    let flipped = |app: &App| (thoughts_open(app), app.flashed().map(str::to_owned), app.runtime.config().ui.verbose);
     ctrl(&mut app, 'o');
+    assert_eq!(flipped(&app), (vec![1, 2, 3], Some("verbose on".to_owned()), true), "from the composer");
     to_transcript(&mut app);
     ctrl(&mut app, 'o');
-    assert_eq!(thoughts_open(&app), [3], "from either pane");
+    assert_eq!(flipped(&app), (vec![], Some("verbose off".to_owned()), false), "and from the transcript");
 }
 
-fn swiping_thoughts() -> (App, mpsc::Sender<StreamEvent>, String) {
+fn live_thought() -> App {
     let (mut app, events) = start();
     let id = thought_chat(&mut app, None);
     let swiped = shown_chat(&app).turns[2].id;
     set_live(&mut app, Generate::Swipe(swiped));
-    (app, events, id)
-}
-
-#[test]
-fn space_folds_the_last_block_while_the_swipe_has_no_reasoning() {
-    let (mut app, ..) = swiping_thoughts();
-    mark(&mut app, 1);
-    space(&mut app);
-    assert_eq!(thoughts_open(&app), [0usize; 0]);
-}
-
-fn live_thought() -> App {
-    let (mut app, events, id) = swiping_thoughts();
     let mut thought = delta(&id, "");
     if let StreamEvent::Delta { reasoning, .. } = &mut thought {
         *reasoning = "Live thought.".to_owned();
@@ -2818,8 +2802,9 @@ fn live_thought() -> App {
 }
 
 #[test]
-fn space_skips_the_swipe_being_generated_whose_reasoning_follows_the_display() {
+fn space_skips_the_swipe_being_generated_whose_reasoning_follows_verbose_mode() {
     let mut app = live_thought();
+    app.ui.verbose = true;
     mark(&mut app, 2);
     let revised = shown_chat(&app).revised();
     space(&mut app);
@@ -2836,22 +2821,21 @@ fn space_opens_the_other_messages_thoughts_while_the_swipe_streams_and_reaches_i
     shown_chat_mut(&mut app).live = None;
     mark(&mut app, 2);
     space(&mut app);
-    assert_eq!(thoughts_open(&app), [1]);
+    assert_eq!(thoughts_open(&app), [1, 3]);
 }
 
 #[test]
-fn a_display_change_drops_every_reasoning_choice() {
+fn a_verbose_mode_flip_drops_every_reasoning_choice() {
     let (mut app, _events) = start();
     thought_chat(&mut app, None);
     mark(&mut app, 0);
     space(&mut app);
     open_settings(&mut app, Category::Appearance);
-    pick(&mut app, "Reasoning display", 0, "Always expanded");
+    open_row(&mut app, "Verbose mode");
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(thoughts_open(&app), [1, 2, 3], "the display opens every block, the choice dropped");
-    mark(&mut app, 0);
-    space(&mut app);
-    assert_eq!(thoughts_open(&app), [2, 3], "a new choice over the display");
+    assert_eq!(thoughts_open(&app), [1, 2, 3], "the row turns Verbose mode on, opening every block");
+    ctrl(&mut app, 'o');
+    assert_eq!(thoughts_open(&app), [0usize; 0], "off again, every block folds, the opened one's choice dropped");
 }
 
 #[test]
@@ -2863,12 +2847,12 @@ fn a_reasoning_choice_follows_the_copy_a_move_or_a_change_makes() {
     let moved = shown_chat(&app).turns[1].id;
     app.perform(Action::MoveTurns(vec![moved], 0));
     settle(&mut app);
-    assert_eq!((thoughts_open(&app), shown_chat(&app).place(moved)), (vec![2, 3], None), "kept on a move's copy");
+    assert_eq!((thoughts_open(&app), shown_chat(&app).place(moved)), (vec![2], None), "kept on a move's copy");
     let shared = shown_chat(&app).turns[2].id;
     mark(&mut app, 2);
     space(&mut app);
     press(&mut app, &[KeyCode::Char('h')]);
-    assert_eq!((thoughts_open(&app), shown_chat(&app).place(shared)), (vec![2], None), "and on a change's copy");
+    assert_eq!((thoughts_open(&app), shown_chat(&app).place(shared)), (vec![2, 3], None), "and on a change's copy");
 }
 
 fn two_thoughts(app: &App, id: &str) -> (Uuid, Uuid) {
@@ -2980,8 +2964,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
         assert!(drawn(&app).contains(query) && found(&mut app, query) == 0, "{query:?} is drawn, not content");
     }
     for open in [true, false] {
-        app.ui.reasoning_display =
-            if open { ReasoningDisplay::AlwaysExpanded } else { ReasoningDisplay::AlwaysCollapsed };
+        app.ui.verbose = open;
         for query in ["Pondering", "Thinks 5"] {
             assert!(drawn(&app).contains(query) == open && found(&mut app, query) == 0, "{query:?} is reasoning");
         }
@@ -3332,7 +3315,7 @@ fn twelve_long() -> (App, String) {
             add_user_turn(&app, &id, &said);
         }
     }
-    app.ui.reasoning_display = ReasoningDisplay::LastExpanded;
+    app.ui.verbose = true;
     open_chat(&mut app, &id);
     (app, id)
 }
@@ -3763,23 +3746,34 @@ fn a_delta_wraps_into_the_rows_a_full_wrap_gives() {
 }
 
 #[test]
-fn a_send_that_streamed_reasoning_and_then_failed_expands_the_last_reasoning_kept() {
+fn a_streaming_block_keeps_the_laid_out_height_as_its_reasoning_arrives() {
     let (mut app, _events) = start();
-    app.ui.reasoning_display = ReasoningDisplay::LastExpanded;
-    let id = chat_of(&mut app, &[User("First."), Model("Answered.", "Kept thought."), User("Second.")]);
-    let elsewhere = app.runtime.create_chat(false);
-    let reply = add_model_turn(&app, &elsewhere, "", "");
-    set_live(&mut app, Generate::Send(String::new()));
-    app.handle_event(turn_event!(Start, &id, reply.clone()));
-    let mut thought = delta(&id, "");
-    if let StreamEvent::Delta { reasoning, .. } = &mut thought {
-        *reasoning = "Live thought.".to_owned();
+    app.ui.verbose = true;
+    let id = reply_chat(&mut app, "Answer.");
+    let swiped = shown_chat(&app).turns[0].id;
+    let totals = |app: &mut App| {
+        let (session, look, visible) = app.session().expect("a chat is shown");
+        session.lay_out(&look, visible);
+        let mut fresh = session.chat.blocks(&look);
+        fresh.settle();
+        (session.transcript.blocks.total(), fresh.total())
+    };
+    for generate in [Generate::Swipe(swiped), Generate::Send(String::new())] {
+        let sending = matches!(generate, Generate::Send(_));
+        set_live(&mut app, generate);
+        if sending {
+            app.handle_event(turn_event!(Start, &id, add_model_turn(&app, &id, "", "")));
+        }
+        totals(&mut app);
+        let mut thought = delta(&id, "");
+        if let StreamEvent::Delta { reasoning, .. } = &mut thought {
+            *reasoning = "One.\nTwo.\nThree.".to_owned();
+        }
+        app.handle_event(thought);
+        let (laid, fresh) = totals(&mut app);
+        assert_eq!(laid, fresh, "sending {sending}: the block grows by the reasoning's rows, never laid again");
+        shown_chat_mut(&mut app).live = None;
     }
-    app.handle_event(thought);
-    assert_shows(&mut app, "Live thought.");
-    assert_hides(&mut app, "Kept thought.");
-    app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
-    assert_shows(&mut app, "Kept thought.");
 }
 
 fn held_window() -> App {

@@ -129,6 +129,9 @@ impl App {
         if control(&key, 'q') && self.boxes.is_empty() && self.live().is_some() {
             return self.perform(Action::Stop);
         }
+        if control(&key, 'o') && self.boxes.is_empty() {
+            return self.flip_verbose();
+        }
         if self.selection_key(&key) {
             return;
         }

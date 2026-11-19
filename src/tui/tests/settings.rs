@@ -1389,16 +1389,6 @@ fn the_appearance_rows_have_no_status_row_and_a_boolean_flips_on_enter() {
 }
 
 #[test]
-fn the_reasoning_display_lists_its_choices_on_the_one_in_force() {
-    let mut app = appearance();
-    open_row(&mut app, "Reasoning display");
-    assert_eq!(list_labels(&mut app), ["Always expanded", "Always collapsed", "Only last expanded"]);
-    assert_eq!(box_list(&mut app).cursor, 1);
-    choose(&mut app, "Only last expanded");
-    assert_eq!(value_of(&mut app, "Reasoning display", 0).0, "Only last expanded");
-}
-
-#[test]
 fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
     let (mut app, _events) = start();
     command(&mut app, "/settings");

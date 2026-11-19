@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Instant;
 
 use ashyo::chat::{Message, Role, Timestamp, Timing, Tokens, Turn};
-use ashyo::config::{ReasoningDisplay, Ui};
+use ashyo::config::Ui;
 use ashyo::runtime::{self, Branching, Direction, Runtime};
 use ashyo::transcript;
 use ashyo::view::{BranchView, ChatView, ContextUsage, Loading, TurnView};
@@ -426,7 +426,6 @@ pub struct Block {
     pub key: Key,
     pub at: u32,
     number: usize,
-    last: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -461,7 +460,7 @@ impl Size {
 
 type Height = (usize, Option<Size>);
 
-type Streamed = Option<(Generate, bool, bool)>;
+type Streamed = Option<Generate>;
 
 type Edited = Option<Uuid>;
 
@@ -555,7 +554,6 @@ pub struct Blocks {
     basis: Option<Basis>,
     remeasured: Vec<usize>,
     revised: u64,
-    last: Option<usize>,
     live: Streamed,
     edit: Edited,
     version: u64,
@@ -589,7 +587,7 @@ impl Blocks {
         }
     }
 
-    fn raise(&mut self, laid: Vec<(Block, Height, bool)>, last: Option<usize>, room: usize) {
+    fn raise(&mut self, laid: Vec<(Block, Height, bool)>, room: usize) {
         self.touch();
         let count = laid.len();
         let room = count + room;
@@ -598,7 +596,6 @@ impl Blocks {
         self.sizes.reserve(room);
         self.starts.reserve(room);
         self.raised += count;
-        self.last = last;
         for at in &mut self.remeasured {
             *at += count;
         }
@@ -808,7 +805,7 @@ pub struct Batch {
 impl Batch {
     pub fn estimate(&mut self) {
         let Sizing { shape, ui } = &self.sizing;
-        let (shape, open) = (*shape, opened(None, false, ui));
+        let (shape, open) = (*shape, ui.verbose);
         let look = Look { width: shape.width, page: shape.page, focused: false, now: Instant::now(), ui };
         let mut bodies = Vec::new();
         let laid = (self.turns.iter())
@@ -826,15 +823,6 @@ impl Batch {
             .collect();
         (self.laid, self.bodies) = (laid, bodies);
     }
-}
-
-fn opened(open: Option<bool>, last: bool, ui: &Ui) -> bool {
-    let by_display = match ui.reasoning_display {
-        ReasoningDisplay::AlwaysExpanded => true,
-        ReasoningDisplay::AlwaysCollapsed => false,
-        ReasoningDisplay::LastExpanded => last,
-    };
-    open.unwrap_or(by_display)
 }
 
 fn spaced((height, size): Height, rows: usize) -> Height {
@@ -1674,10 +1662,11 @@ impl Chat {
     }
 
     pub fn toggle_reasoning(&mut self, ui: &Ui) {
-        let Some((at, message)) = self.lone().filter(|&(at, _)| self.reasoned(at)) else {
+        let reasoned = |message: &Message| message.reply.as_deref().is_some_and(|model| !model.reasoning.is_empty());
+        let Some((at, message)) = self.lone().filter(|(_, message)| reasoned(message)) else {
             return;
         };
-        let open = self.reasoning_open(message, self.last_reasoning() == Some(at), ui);
+        let open = self.reasoning_open(message, ui);
         self.choices.entry(message.id).or_default().open = Some(!open);
         self.change(Change::Turn(at));
     }
@@ -1688,8 +1677,8 @@ impl Chat {
         }
     }
 
-    fn reasoning_open(&self, message: &Message, last: bool, ui: &Ui) -> bool {
-        opened(self.choices.get(&message.id).and_then(|choice| choice.open), last, ui)
+    fn reasoning_open(&self, message: &Message, ui: &Ui) -> bool {
+        self.choices.get(&message.id).and_then(|choice| choice.open).unwrap_or(ui.verbose)
     }
 
     pub fn toggle_timing(&mut self) {
@@ -1828,50 +1817,6 @@ impl Chat {
         self.swiping(turn).is_some()
     }
 
-    fn sent_reasoning(&self) -> Option<usize> {
-        let live = self.live.as_ref();
-        let sending = live.filter(|live| self.sending() && live.turn.is_some());
-        sending.filter(|live| !live.reasoning.is_empty()).map(|_| self.turns.len())
-    }
-
-    fn reasoned(&self, at: usize) -> bool {
-        let turn = &self.turns[at];
-        match self.swiping(turn.id) {
-            Some(live) => !live.reasoning.is_empty(),
-            None => turn
-                .active()
-                .and_then(|message| message.reply.as_deref())
-                .is_some_and(|model| !model.reasoning.is_empty()),
-        }
-    }
-
-    fn last_reasoning(&self) -> Option<usize> {
-        self.sent_reasoning().or_else(|| (0..self.turns.len()).rev().find(|&at| self.reasoned(at)))
-    }
-
-    fn relast(
-        &self,
-        (old, lost): (Option<usize>, Option<usize>),
-        touched: &[usize],
-        fresh: &[Range<usize>],
-    ) -> Option<usize> {
-        if let Some(at) = self.sent_reasoning() {
-            return Some(at);
-        }
-        let within = |at: usize| fresh.iter().find(|range| range.contains(&at)).map(|range| range.start);
-        let found = (fresh.iter()).filter_map(|range| range.clone().rev().find(|&at| self.reasoned(at))).max();
-        let found = found.max(touched.iter().copied().filter(|&at| within(at).is_none() && self.reasoned(at)).max());
-        let lost = lost.or_else(|| within(old?));
-        match (old, lost) {
-            (_, Some(start)) if found.is_some_and(|found| found >= start) => found,
-            (None, None) => found,
-            (Some(at), None) if at >= self.turns.len() => self.last_reasoning(),
-            (Some(at), None) if self.reasoned(at) => found.max(Some(at)),
-            (Some(at), None) if found.is_some_and(|found| found > at) => found,
-            _ => self.last_reasoning(),
-        }
-    }
-
     pub fn stamp(&self) -> Stamp {
         Stamp { chat: self.id.clone(), revised: self.revised, live: self.streamed(), edit: self.edited() }
     }
@@ -1932,12 +1877,9 @@ impl Chat {
     }
 
     fn streamed(&self) -> Streamed {
-        self.live.as_ref().map(|live| {
-            let generate = match &live.generate {
-                Generate::Send(_) => Generate::Send(String::new()),
-                Generate::Swipe(turn) => Generate::Swipe(*turn),
-            };
-            (generate, live.turn.is_some(), live.reasoning.is_empty())
+        self.live.as_ref().map(|live| match &live.generate {
+            Generate::Send(_) => Generate::Send(String::new()),
+            Generate::Swipe(turn) => Generate::Swipe(*turn),
         })
     }
 
@@ -1997,13 +1939,12 @@ impl Chat {
                 None => heights.resize_with(heights.len() + raised, || None),
             }
         }
-        let last = blocks.last.map(|at| at + count).or_else(|| (0..count).rev().find(|&at| self.reasoned(at)));
         let mut number = self.above;
         let laid = (self.turns.range(..count).zip(heights).enumerate())
             .map(|(at, (turn, height))| {
                 number += usize::from(turn.active().is_some());
-                let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number, last: last == Some(at) };
-                let kept = !block.last && !self.remeasured(&block.key) && !self.divides(turn.id, look.ui);
+                let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number };
+                let kept = !self.remeasured(&block.key) && !self.divides(turn.id, look.ui);
                 match height.filter(|_| kept) {
                     Some(height) => (block, height, false),
                     None => self.laid(block, look, column),
@@ -2011,7 +1952,7 @@ impl Chat {
             })
             .collect();
         let room = if let Some(Loading::Path(read, total)) = self.loading { total - read } else { 0 };
-        blocks.raise(laid, last, room);
+        blocks.raise(laid, room);
     }
 
     fn rescale(&self, blocks: &mut Blocks, look: &Look, column: usize) {
@@ -2045,7 +1986,7 @@ impl Chat {
             }
         }
         if blocks.live != live {
-            for (generate, _, _) in [&blocks.live, &live].into_iter().flatten() {
+            for generate in [&blocks.live, &live].into_iter().flatten() {
                 cut(match generate {
                     Generate::Send(_) => len,
                     Generate::Swipe(id) => self.place(*id).unwrap_or(len),
@@ -2061,13 +2002,6 @@ impl Chat {
             }
         }
         let relaid = tail;
-        let (mut was, mut lost) = (blocks.last, None);
-        if let Some(splice) = splice {
-            (was, lost) = match blocks.last.map(|at| splice.moved(at)) {
-                Some(None) => (None, Some(splice.from)),
-                moved => (moved.flatten(), None),
-            };
-        }
         let shifted = (splice.filter(|splice| relaid.is_none_or(|at| at > splice.from)))
             .and_then(|splice| Some((splice, self.shifts(blocks, splice)?)));
         let mut fresh = Vec::new();
@@ -2082,13 +2016,8 @@ impl Chat {
         tail = tail.into_iter().chain(lowest).min();
         let from = tail.unwrap_or(len);
         fresh.push(from..len);
-        let last = self.relast((was, lost), &touched, &fresh);
-        if last != was {
-            touched.extend(was.into_iter().chain(last));
-        }
         touched.sort_unstable();
         touched.dedup();
-        blocks.last = last;
         let column = self.column(look.ui);
         if let Some((splice, start)) = shifted {
             self.shift(blocks, splice, start, look, column);
@@ -2098,7 +2027,7 @@ impl Chat {
                 continue;
             };
             let number = blocks.list[place].number;
-            let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number, last: last == Some(at) };
+            let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number };
             self.lay(blocks, place, block, look, column);
         }
         if tail.is_some() {
@@ -2157,13 +2086,12 @@ impl Chat {
         let above = start.checked_sub(1).map(|at| &blocks.list[at]);
         let number = above.filter(|block| matches!(block.key, Key::Turn(_))).map_or(self.above, |block| block.number);
         let ended = splice.gone.checked_sub(1).map_or(number, |gone| blocks.list[start + gone].number);
-        let (last, mut next) = (blocks.last, number);
+        let mut next = number;
         let laid = (splice.from..splice.from + splice.laid)
             .map(|at| {
                 let turn = &turns[at];
                 next += usize::from(turn.active().is_some());
-                let block =
-                    Block { key: Key::Turn(turn.id), at: self.base + row(at), number: next, last: last == Some(at) };
+                let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number: next };
                 self.laid(block, look, column)
             })
             .collect();
@@ -2183,7 +2111,6 @@ impl Chat {
         let mut blocks = Blocks {
             basis: Some(self.basis(look)),
             revised: self.revised,
-            last: self.last_reasoning(),
             live: self.streamed(),
             edit: self.edited(),
             ..Blocks::default()
@@ -2205,15 +2132,13 @@ impl Chat {
 
     fn fill(&self, blocks: &mut Blocks, from: usize, mut number: usize, look: &Look, mut reused: Reused) {
         let turns = &self.turns;
-        let last = blocks.last;
         let column = self.column(look.ui);
         let add = |blocks: &mut Blocks, block: Block| self.lay(blocks, blocks.len(), block, look, column);
         for (at, turn) in turns.iter().enumerate().skip(from) {
             number += usize::from(turn.active().is_some());
-            let last = last == Some(at);
             while reused.pop_front_if(|(was, ..)| *was < at).is_some() {}
             let kept = |(was, block, _): &mut (usize, Block, Height)| {
-                *was == at && block.last == last && matches!(&block.key, Key::Turn(id) if *id == turn.id)
+                *was == at && matches!(&block.key, Key::Turn(id) if *id == turn.id)
             };
             match reused.pop_front_if(kept) {
                 Some((_, block, height)) => {
@@ -2221,15 +2146,14 @@ impl Chat {
                     let remeasured = self.remeasured(&block.key);
                     blocks.put(blocks.len(), block, height, remeasured);
                 }
-                None => add(blocks, Block { key: Key::Turn(turn.id), at: self.base + row(at), number, last }),
+                None => add(blocks, Block { key: Key::Turn(turn.id), at: self.base + row(at), number }),
             }
         }
         if self.sending() {
-            let at = turns.len();
-            add(blocks, Block { key: Key::Live, at: self.base + row(at), number: number + 1, last: last == Some(at) });
+            add(blocks, Block { key: Key::Live, at: self.base + row(turns.len()), number: number + 1 });
         }
         if turns.is_empty() && self.live.is_none() {
-            add(blocks, Block { key: Key::Empty, at: 0, number: 0, last: false });
+            add(blocks, Block { key: Key::Empty, at: 0, number: 0 });
         }
     }
 
@@ -2252,7 +2176,7 @@ impl Chat {
             Key::Turn(id) if !self.streams(*id) => match self.block_turn(block) {
                 Some(turn) => {
                     let divider = DIVIDER_ROWS * usize::from(self.divides(turn.id, look.ui));
-                    spaced(self.card_height(turn, block.last, look, column), 1 + divider)
+                    spaced(self.card_height(turn, look, column), 1 + divider)
                 }
                 None => fixed(1),
             },
@@ -2305,7 +2229,7 @@ impl Chat {
                 let top = rows.drawn.len();
                 let swiping = self.swiping(turn.id);
                 let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
-                let card = Card { turn: shown, number: block.number, swiping, look, last: block.last, column };
+                let card = Card { turn: shown, number: block.number, swiping, look, column };
                 self.card(&mut rows, &card);
                 let at = self.place(turn.id);
                 if self.selection().zip(at).is_some_and(|((first, last), at)| (first..=last).contains(&at)) {
@@ -2326,7 +2250,7 @@ impl Chat {
 
     fn live_card(&self, rows: &mut Rows, live: &Live, block: &Block, look: &Look, column: usize) {
         if let Some(turn) = &live.turn {
-            let card = Card { turn, number: block.number, swiping: Some(live), look, last: block.last, column };
+            let card = Card { turn, number: block.number, swiping: Some(live), look, column };
             return self.card(rows, &card);
         }
         let mut header = Vec::new();
@@ -2342,8 +2266,8 @@ impl Chat {
         Shape::new(self.revisions.get(&turn).copied().unwrap_or(0), look, column)
     }
 
-    fn card_shape(&self, turn: &TurnView, last: bool, look: &Look, column: usize) -> (Shape, bool) {
-        let open = turn.active().is_some_and(|message| self.reasoning_open(message, last, look.ui));
+    fn card_shape(&self, turn: &TurnView, look: &Look, column: usize) -> (Shape, bool) {
+        let open = turn.active().is_some_and(|message| self.reasoning_open(message, look.ui));
         (self.shape(turn.id, look, column), open)
     }
 
@@ -2378,10 +2302,10 @@ impl Chat {
         })
     }
 
-    fn card_height(&self, turn: &TurnView, last: bool, look: &Look, column: usize) -> Height {
+    fn card_height(&self, turn: &TurnView, look: &Look, column: usize) -> Height {
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
         let swipe = self.swipeable().is_some_and(|tail| tail.id == turn.id);
-        let (shape, open) = self.card_shape(turn, last, look, column);
+        let (shape, open) = self.card_shape(turn, look, column);
         card_size(turn, look, (shape, open, self.timed(turn)), (edit, swipe), |which, text, indent| {
             self.body_height(which, shape, text, indent)
         })
@@ -2418,7 +2342,7 @@ impl Chat {
     }
 
     fn card(&self, rows: &mut Rows, card: &Card) {
-        let Card { turn, number, swiping, look, last, column } = *card;
+        let Card { turn, number, swiping, look, column } = *card;
         let Look { width, focused, now, ui, .. } = *look;
         let Some(message) = turn.active() else {
             rows.push(Line::styled("(no message)", fg(P.muted)));
@@ -2493,7 +2417,7 @@ impl Chat {
         }
         let streaming = swiping.is_some_and(|live| live.received);
         let id = swiping.is_none().then_some(message.id);
-        let (shape, open) = self.card_shape(turn, last, look, column);
+        let (shape, open) = self.card_shape(turn, look, column);
         if !reasoning.is_empty() {
             let summary = if swiping.is_some() && blank(&content) {
                 "Thinking…".to_owned()
@@ -2535,7 +2459,6 @@ struct Card<'a> {
     number: usize,
     swiping: Option<&'a Live>,
     look: &'a Look<'a>,
-    last: bool,
     column: usize,
 }
 

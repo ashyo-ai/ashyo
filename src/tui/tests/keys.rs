@@ -790,6 +790,33 @@ fn ctrl_q_stops_the_shown_reply_from_the_search_but_not_under_a_box_or_the_quit_
 }
 
 #[test]
+fn ctrl_o_flips_verbose_mode_over_the_search_line_and_a_delete_question() {
+    let (mut app, _events) = start();
+    chat_with_turns(&mut app, 1);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('/')]);
+    ctrl(&mut app, 'o');
+    assert!(app.ui.verbose && app.search.as_ref().is_some_and(|search| search.text().is_empty()), "the search line");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Delete]);
+    ctrl(&mut app, 'o');
+    assert!(!app.ui.verbose && app.confirmation().is_some(), "and the question stay open");
+}
+
+#[test]
+fn ctrl_o_does_nothing_under_a_box_or_the_quit_question() {
+    let (mut app, _events) = start();
+    chat_with_turns(&mut app, 1);
+    set_live(&mut app, Generate::Send(String::new()));
+    ctrl(&mut app, 's');
+    ctrl(&mut app, 'o');
+    assert!(!app.ui.verbose, "a box keeps it");
+    press(&mut app, &[KeyCode::Esc]);
+    command(&mut app, "/quit");
+    ctrl(&mut app, 'o');
+    assert!(!app.ui.verbose && app.quit_prompt, "so does the quit question");
+}
+
+#[test]
 fn entering_the_terminal_takes_the_mouse_the_screen_the_pastes_the_focus_and_the_keys() {
     let mut out = Vec::new();
     terminal::enter(&mut out, true).unwrap();
