@@ -280,7 +280,7 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
     let plain = Style::new();
     let quote = Style::new().fg(P.dim);
     let s = |text: &str, style: Style| (text.to_owned(), style);
-    let cases: [Case; 7] = [
+    let cases: [Case; 8] = [
         (
             "\"Hi,\" she said.",
             "she said",
@@ -343,6 +343,12 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
             "waves",
             vec![s("waves", action()), s(" *smiles warmly * 2 * 3 * 4", plain)],
             "a star markdown leaves in place shows as typed",
+        ),
+        (
+            "He typed \" then `\"x\"` again.",
+            "again",
+            vec![s("He typed \" then ", plain), s("\"x\"", Style::new().fg(P.success)), s(" again.", plain)],
+            "a quote in code, a link or strikethrough closes no dialogue",
         ),
     ];
     for (said, anchor, expected, why) in &cases {

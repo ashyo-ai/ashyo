@@ -519,6 +519,18 @@ fn said(inlines: &[Inline]) -> String {
     out
 }
 
+fn spoken(inlines: &[Inline]) -> String {
+    let mut out = String::new();
+    for inline in inlines {
+        match inline {
+            Inline::Text(text, _) => out.push_str(text),
+            Inline::Emphasis(children) | Inline::Strong(children) => out.push_str(&spoken(children)),
+            Inline::Fixed(..) | Inline::Break => {}
+        }
+    }
+    out
+}
+
 type Spans = (Vec<Span<'static>>, Vec<At>);
 
 struct Lines(Vec<Spans>);
@@ -564,7 +576,7 @@ struct Walk {
 impl Walk {
     fn new(inlines: &[Inline]) -> Walk {
         Walk {
-            source: said(inlines).chars().collect(),
+            source: spoken(inlines).chars().collect(),
             position: 0,
             dialogue: false,
             buffer: String::new(),
@@ -602,7 +614,6 @@ impl Walk {
                 Inline::Fixed(patch, children) => {
                     self.flush(style, out);
                     flatten(children, style.patch(*patch), out);
-                    self.position += said(children).chars().count();
                 }
                 Inline::Break => {
                     self.flush(style, out);
