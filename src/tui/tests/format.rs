@@ -280,7 +280,7 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
     let plain = Style::new();
     let quote = Style::new().fg(P.dim);
     let s = |text: &str, style: Style| (text.to_owned(), style);
-    let cases: [Case; 8] = [
+    let cases: [Case; 11] = [
         (
             "\"Hi,\" she said.",
             "she said",
@@ -349,6 +349,24 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
             "again",
             vec![s("He typed \" then ", plain), s("\"x\"", Style::new().fg(P.success)), s(" again.", plain)],
             "a quote in code, a link or strikethrough closes no dialogue",
+        ),
+        ("*`\"x\"`*", "\"x\"", vec![s("\"x\"", action().fg(P.success))], "emphasis around quotes in code is an action"),
+        (
+            "\"Hi *there\" she* said",
+            "she",
+            vec![s(" she", action()), s(" said", plain)],
+            "emphasis past its closing quote",
+        ),
+        (
+            "_\"you\" and \"me\"_",
+            "and",
+            vec![
+                s(" and ", action()),
+                s("\"", italic().patch(dialogue())),
+                s("me", italic().patch(dialogue())),
+                s("\"", italic().patch(dialogue())),
+            ],
+            "narration between two quotes in one emphasis is an action",
         ),
     ];
     for (said, anchor, expected, why) in &cases {

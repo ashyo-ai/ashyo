@@ -519,18 +519,6 @@ fn said(inlines: &[Inline]) -> String {
     out
 }
 
-fn spoken(inlines: &[Inline]) -> String {
-    let mut out = String::new();
-    for inline in inlines {
-        match inline {
-            Inline::Text(text, _) => out.push_str(text),
-            Inline::Emphasis(children) | Inline::Strong(children) => out.push_str(&spoken(children)),
-            Inline::Fixed(..) | Inline::Break => {}
-        }
-    }
-    out
-}
-
 type Spans = (Vec<Span<'static>>, Vec<At>);
 
 struct Lines(Vec<Spans>);
@@ -565,78 +553,65 @@ fn flatten(inlines: &[Inline], style: Style, out: &mut Lines) {
     }
 }
 
-struct Walk {
-    closers: (Option<usize>, Option<usize>),
-    position: usize,
-    dialogue: bool,
-    buffer: String,
-    buffer_at: Vec<At>,
+enum Piece<'a> {
+    Said(&'a str, &'a [At], Style, bool),
+    Fixed(&'a [Inline], Style, Style, bool),
+    Break,
 }
 
-impl Walk {
-    fn new(inlines: &[Inline]) -> Walk {
-        let spoken = spoken(inlines);
-        Walk {
-            closers: (spoken.rfind('"'), spoken.rfind('”')),
-            position: 0,
-            dialogue: false,
-            buffer: String::new(),
-            buffer_at: Vec::new(),
+fn pieces<'a>(inlines: &'a [Inline], (style, emphasis): (Style, bool), out: &mut Vec<Piece<'a>>) {
+    for inline in inlines {
+        match inline {
+            Inline::Text(text, at) => out.push(Piece::Said(text, at, style, emphasis)),
+            Inline::Emphasis(children) => pieces(children, (style, true), out),
+            Inline::Strong(children) => pieces(children, (style.patch(look::strong()), emphasis), out),
+            Inline::Fixed(patch, children) => out.push(Piece::Fixed(children, style, *patch, emphasis)),
+            Inline::Break => out.push(Piece::Break),
         }
     }
+}
 
-    fn flush(&mut self, style: Style, out: &mut Lines) {
-        let text = std::mem::take(&mut self.buffer);
-        let at = std::mem::take(&mut self.buffer_at);
-        out.push(&text, style.patch(if self.dialogue { look::dialogue() } else { Style::new() }), &at);
+fn italic(emphasis: bool, dialogue: bool) -> Style {
+    match (emphasis, dialogue) {
+        (false, _) => Style::new(),
+        (true, false) => look::action(),
+        (true, true) => look::emphasis(),
     }
+}
 
-    fn children(&mut self, inlines: &[Inline], style: Style, out: &mut Lines) {
-        for inline in inlines {
-            match inline {
-                Inline::Text(text, at) => self.text(text, at, style, out),
-                Inline::Emphasis(children) => {
-                    self.flush(style, out);
-                    let text = said(children);
-                    let trimmed = text.trim();
-                    let quoted = (trimmed.starts_with('"') && trimmed.ends_with('"'))
-                        || (trimmed.starts_with('“') && trimmed.ends_with('”'));
-                    let patch = if !self.dialogue && !quoted { look::action() } else { look::emphasis() };
-                    let style = style.patch(patch);
-                    self.children(children, style, out);
-                    self.flush(style, out);
+fn voiced(inlines: &[Inline], style: Style, out: &mut Lines) {
+    let mut list = Vec::new();
+    pieces(inlines, (style, false), &mut list);
+    let spoken: String =
+        (list.iter()).filter_map(|piece| if let Piece::Said(text, ..) = piece { Some(*text) } else { None }).collect();
+    let closers = (spoken.rfind('"'), spoken.rfind('”'));
+    let (mut dialogue, mut position) = (false, 0);
+    for piece in list {
+        match piece {
+            Piece::Said(text, at, style, emphasis) => {
+                let voice = |dialogue: bool| {
+                    let style = style.patch(italic(emphasis, dialogue));
+                    if dialogue { style.patch(look::dialogue()) } else { style }
+                };
+                let (mut buffer, mut buffer_at) = (String::new(), Vec::new());
+                for (c, &at) in text.chars().zip(at) {
+                    let closer = if c == '"' { closers.0 } else { closers.1 };
+                    if matches!(c, '"' | '“' | '”') && (dialogue || closer > Some(position)) {
+                        out.push(&std::mem::take(&mut buffer), voice(dialogue), &std::mem::take(&mut buffer_at));
+                        out.push(c.encode_utf8(&mut [0; 4]), voice(true), &[at]);
+                        dialogue = !dialogue;
+                    } else {
+                        buffer.push(c);
+                        buffer_at.push(at);
+                    }
+                    position += c.len_utf8();
                 }
-                Inline::Strong(children) => {
-                    self.flush(style, out);
-                    let style = style.patch(look::strong());
-                    self.children(children, style, out);
-                    self.flush(style, out);
-                }
-                Inline::Fixed(patch, children) => {
-                    self.flush(style, out);
-                    flatten(children, style.patch(*patch), out);
-                }
-                Inline::Break => {
-                    self.flush(style, out);
-                    out.line_break();
-                }
+                out.push(&buffer, voice(dialogue), &buffer_at);
             }
-        }
-    }
-
-    fn text(&mut self, text: &str, at: &[At], style: Style, out: &mut Lines) {
-        for (c, &at) in text.chars().zip(at) {
-            let closer = if c == '"' { self.closers.0 } else { self.closers.1 };
-            if matches!(c, '"' | '“' | '”') && (self.dialogue || closer > Some(self.position)) {
-                self.flush(style, out);
-                let mut quote = [0; 4];
-                out.push(c.encode_utf8(&mut quote), style.patch(look::dialogue()), &[at]);
-                self.dialogue = !self.dialogue;
-            } else {
-                self.buffer.push(c);
-                self.buffer_at.push(at);
+            Piece::Fixed(children, style, patch, emphasis) => {
+                flatten(children, style.patch(italic(emphasis, dialogue)).patch(patch), out);
             }
-            self.position += c.len_utf8();
+            Piece::Break => out.line_break(),
         }
     }
 }
@@ -854,9 +829,7 @@ impl Renderer<'_> {
             flatten(&inlines, self.style().patch(look::heading()), &mut out);
             vec![Span::styled(format!("{} ", "#".repeat(level)), look::mark())]
         } else {
-            let (style, mut walk) = (self.style(), Walk::new(&inlines));
-            walk.children(&inlines, style, &mut out);
-            walk.flush(style, &mut out);
+            voiced(&inlines, self.style(), &mut out);
             Vec::new()
         };
         let sources = self.source_lines(span, out.0.len());
