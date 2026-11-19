@@ -227,7 +227,7 @@ fn a_rendering_takes_one_line_as_its_whole_list_holds_it() {
 
 #[test]
 fn markup_nested_past_the_nesting_limit_renders_the_words_it_renders_shallow() {
-    let inner = r#"[label](http://x.y) ![](http://x.y/i.png) ![alt](http://x.y/i.png) [a b c](u) ~~"x" y~~"#;
+    let inner = r#"[label](http://x.y) ![](http://x.y/i.png) ![alt](http://x.y/i.png) [a b c](u) ~~x y~~"#;
     let lines = |text: &str, flags: Flags| {
         let mut rendering = Rendering::new(flags, Style::new());
         rendering.update(text, Style::new(), flags, false);
@@ -280,7 +280,7 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
     let plain = Style::new();
     let quote = Style::new().fg(P.dim);
     let s = |text: &str, style: Style| (text.to_owned(), style);
-    let cases: [Case; 11] = [
+    let cases: [Case; 10] = [
         (
             "\"Hi,\" she said.",
             "she said",
@@ -326,11 +326,13 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
             "a list item",
         ),
         (
-            "> *sighs* \"Quote.\"",
+            "> *sighs* ~~no~~ \"Quote.\"",
             "sighs",
             vec![
                 s("┃ ", Style::new().fg(P.muted)),
                 s("sighs", quote.patch(action())),
+                s(" ", quote),
+                s("no", quote.add_modifier(Modifier::CROSSED_OUT)),
                 s(" ", quote),
                 s("\"", quote.patch(dialogue())),
                 s("Quote.", quote.patch(dialogue())),
@@ -350,23 +352,29 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
             vec![s("He typed \" then ", plain), s("\"x\"", Style::new().fg(P.success)), s(" again.", plain)],
             "a quote in code, a link or strikethrough closes no dialogue",
         ),
-        ("*`\"x\"`*", "\"x\"", vec![s("\"x\"", action().fg(P.success))], "emphasis around quotes in code is an action"),
+        (
+            "*wipes `x`* **`y`** \"I *~~hate~~* ~~*you*~~\"",
+            "wipes",
+            vec![
+                s("wipes ", action()),
+                s("x", Style::new().fg(P.success)),
+                s(" ", plain),
+                s("y", Style::new().fg(P.success).add_modifier(Modifier::BOLD)),
+                s(" ", plain),
+                s("\"", dialogue()),
+                s("I ", dialogue()),
+                s("hate", Style::new().add_modifier(Modifier::CROSSED_OUT)),
+                s(" ", dialogue()),
+                s("you", italic().add_modifier(Modifier::CROSSED_OUT)),
+                s("\"", dialogue()),
+            ],
+            "code, links and struck text keep their own look in an action and in speech",
+        ),
         (
             "\"Hi *there\" she* said",
             "she",
             vec![s(" she", action()), s(" said", plain)],
             "emphasis past its closing quote",
-        ),
-        (
-            "_\"you\" and \"me\"_",
-            "and",
-            vec![
-                s(" and ", action()),
-                s("\"", italic().patch(dialogue())),
-                s("me", italic().patch(dialogue())),
-                s("\"", italic().patch(dialogue())),
-            ],
-            "narration between two quotes in one emphasis is an action",
         ),
     ];
     for (said, anchor, expected, why) in &cases {

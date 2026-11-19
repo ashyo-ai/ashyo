@@ -555,7 +555,7 @@ fn flatten(inlines: &[Inline], style: Style, out: &mut Lines) {
 
 enum Piece<'a> {
     Said(&'a str, &'a [At], Style, bool),
-    Fixed(&'a [Inline], Style, Style, bool),
+    Fixed(&'a [Inline], Style),
     Break,
 }
 
@@ -565,17 +565,9 @@ fn pieces<'a>(inlines: &'a [Inline], (style, emphasis): (Style, bool), out: &mut
             Inline::Text(text, at) => out.push(Piece::Said(text, at, style, emphasis)),
             Inline::Emphasis(children) => pieces(children, (style, true), out),
             Inline::Strong(children) => pieces(children, (style.patch(look::strong()), emphasis), out),
-            Inline::Fixed(patch, children) => out.push(Piece::Fixed(children, style, *patch, emphasis)),
+            Inline::Fixed(patch, children) => out.push(Piece::Fixed(children, style.patch(*patch))),
             Inline::Break => out.push(Piece::Break),
         }
-    }
-}
-
-fn italic(emphasis: bool, dialogue: bool) -> Style {
-    match (emphasis, dialogue) {
-        (false, _) => Style::new(),
-        (true, false) => look::action(),
-        (true, true) => look::emphasis(),
     }
 }
 
@@ -589,9 +581,11 @@ fn voiced(inlines: &[Inline], style: Style, out: &mut Lines) {
     for piece in list {
         match piece {
             Piece::Said(text, at, style, emphasis) => {
-                let voice = |dialogue: bool| {
-                    let style = style.patch(italic(emphasis, dialogue));
-                    if dialogue { style.patch(look::dialogue()) } else { style }
+                let voice = |dialogue: bool| match (emphasis, dialogue) {
+                    (false, false) => style,
+                    (false, true) => style.patch(look::dialogue()),
+                    (true, false) => style.patch(look::action()),
+                    (true, true) => style.patch(look::emphasis()).patch(look::dialogue()),
                 };
                 let (mut buffer, mut buffer_at) = (String::new(), Vec::new());
                 for (c, &at) in text.chars().zip(at) {
@@ -608,9 +602,7 @@ fn voiced(inlines: &[Inline], style: Style, out: &mut Lines) {
                 }
                 out.push(&buffer, voice(dialogue), &buffer_at);
             }
-            Piece::Fixed(children, style, patch, emphasis) => {
-                flatten(children, style.patch(italic(emphasis, dialogue)).patch(patch), out);
-            }
+            Piece::Fixed(children, style) => flatten(children, style, out),
             Piece::Break => out.line_break(),
         }
     }
