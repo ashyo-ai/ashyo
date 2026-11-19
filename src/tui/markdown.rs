@@ -566,7 +566,7 @@ fn flatten(inlines: &[Inline], style: Style, out: &mut Lines) {
 }
 
 struct Walk {
-    source: Vec<char>,
+    closers: (Option<usize>, Option<usize>),
     position: usize,
     dialogue: bool,
     buffer: String,
@@ -575,8 +575,9 @@ struct Walk {
 
 impl Walk {
     fn new(inlines: &[Inline]) -> Walk {
+        let spoken = spoken(inlines);
         Walk {
-            source: spoken(inlines).chars().collect(),
+            closers: (spoken.rfind('"'), spoken.rfind('”')),
             position: 0,
             dialogue: false,
             buffer: String::new(),
@@ -625,10 +626,8 @@ impl Walk {
 
     fn text(&mut self, text: &str, at: &[At], style: Style, out: &mut Lines) {
         for (c, &at) in text.chars().zip(at) {
-            let closer = if c == '“' { '”' } else { c };
-            if matches!(c, '"' | '“' | '”')
-                && (self.dialogue || self.source.iter().skip(self.position + 1).any(|&each| each == closer))
-            {
+            let closer = if c == '"' { self.closers.0 } else { self.closers.1 };
+            if matches!(c, '"' | '“' | '”') && (self.dialogue || closer > Some(self.position)) {
                 self.flush(style, out);
                 let mut quote = [0; 4];
                 out.push(c.encode_utf8(&mut quote), style.patch(look::dialogue()), &[at]);
@@ -637,7 +636,7 @@ impl Walk {
                 self.buffer.push(c);
                 self.buffer_at.push(at);
             }
-            self.position += 1;
+            self.position += c.len_utf8();
         }
     }
 }
