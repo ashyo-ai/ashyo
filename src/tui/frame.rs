@@ -59,28 +59,26 @@ impl Layout {
         let height = i32::from(height);
         let activity = if active { 2 } else { 0 };
         let refusal = i32::from(refused);
-        let mut avail = height - 1 - activity - refusal;
+        let mut avail = height - 1 - activity - refusal - COMPOSER_CHROME;
         let mut layout = Layout { activity: activity as u16, refusal: refusal as u16, ..Layout::default() };
         if let Some((chrome, content)) = prompt {
             let chrome = i32::from(chrome);
-            let cap =
-                ((f64::from(height) * PROMPT_CAP) as i32).min(avail - MIN_TRANSCRIPT_ROWS - (COMPOSER_CHROME + 1));
+            let cap = ((f64::from(height) * PROMPT_CAP) as i32).min(avail - MIN_TRANSCRIPT_ROWS - 1);
             let rows = (chrome + content as i32).clamp(chrome, chrome.max(cap));
             layout.prompt = rows as u16;
             layout.prompt_content = (rows - chrome) as u16;
         }
         avail -= i32::from(layout.prompt);
-        let cap = (height / 2 - 2).min(avail - MIN_TRANSCRIPT_ROWS - COMPOSER_CHROME);
+        let cap = (height / 2 - 2).min(avail - MIN_TRANSCRIPT_ROWS);
         let body = (text as i32).clamp(1, cap.max(1));
         layout.body = body as u16;
-        let composer = body + COMPOSER_CHROME;
-        let room = avail - composer - MIN_TRANSCRIPT_ROWS;
+        let room = avail - body - MIN_TRANSCRIPT_ROWS;
         if rows > 0 && room >= 1 {
             layout.dock = rows.min(LIMIT).min(room as usize) as u16;
         }
-        let squeezed = i32::from(activity == 2 && avail - composer - i32::from(layout.dock) < MIN_TRANSCRIPT_ROWS);
+        let squeezed = i32::from(activity == 2 && avail - body - i32::from(layout.dock) < MIN_TRANSCRIPT_ROWS);
         layout.activity -= squeezed as u16;
-        layout.transcript = (avail + squeezed - composer - i32::from(layout.dock)).max(0) as u16;
+        layout.transcript = (avail + squeezed - body - i32::from(layout.dock)).max(0) as u16;
         layout
     }
 
@@ -96,8 +94,12 @@ impl Layout {
         self.refusal_top() + self.refusal
     }
 
+    pub fn text_top(&self) -> u16 {
+        self.composer_top() + 1
+    }
+
     pub fn dock_top(&self) -> u16 {
-        self.composer_top() + self.body + COMPOSER_CHROME as u16
+        self.text_top() + self.body
     }
 
     pub fn status_top(&self) -> u16 {
@@ -464,10 +466,10 @@ impl App {
     }
 
     fn render_composer(&mut self, frame: &mut Frame) {
-        let top = self.layout.composer_top();
+        let top = self.layout.text_top();
         let body = usize::from(self.layout.body);
         let (left, text) = (self.transcript_left(), self.transcript_width() as u16);
-        let window = Rect { y: top + 1, height: self.layout.body, ..self.center() };
+        let window = Rect { y: top, height: self.layout.body, ..self.center() };
         let buffer = frame.buffer_mut();
         if let Some(line) = self.aside() {
             buffer.set_line(left, self.layout.refusal_top(), &line, text);
@@ -486,7 +488,7 @@ impl App {
             .then(|| argument_hint(COMMANDS, editor.text()))
             .flatten();
         for (i, range) in rows.iter().skip(offset).take(body).enumerate() {
-            let y = top + 1 + i as u16;
+            let y = top + i as u16;
             let mut line = editor.row(range.clone(), focused);
             if let Some(hint) = &hint
                 && offset + i == cursor

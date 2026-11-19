@@ -783,8 +783,7 @@ impl App {
     }
 
     fn composer_byte(&self, x: u16, y: u16) -> usize {
-        let top = self.layout.composer_top() + 1;
-        let row = self.composer_offset + usize::from(y.saturating_sub(top));
+        let row = self.composer_offset + usize::from(y.saturating_sub(self.layout.text_top()));
         let column = usize::from(x.saturating_sub(self.transcript_left()));
         self.composer.editor.position(self.composer_width(), row, column)
     }
@@ -816,7 +815,7 @@ impl App {
             self.set_focus(Focus::Prompt);
         } else if (layout.composer_top()..layout.status_top()).contains(&y) {
             self.set_focus(Focus::Composer);
-            let top = layout.composer_top() + 1;
+            let top = layout.text_top();
             if (top..top + layout.body).contains(&y) {
                 let at = self.composer_byte(x, y);
                 self.composer.edit(EditKind::Other, |editor| editor.begin_selection(at));
