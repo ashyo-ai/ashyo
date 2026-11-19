@@ -1162,7 +1162,7 @@ fn all_rows(app: &App) -> Vec<super::chat::Row> {
 fn rendered(app: &App) -> Vec<String> {
     let rows = all_rows(app);
     let texts: Vec<String> = (rows.iter()).map(|row| super::format::spans_text(&row.line.spans)).collect();
-    texts[1..texts.len() - 2].to_vec()
+    texts[1..texts.len() - 3].to_vec()
 }
 
 fn spans_of(app: &App, text: &str) -> Vec<(String, Style)> {

@@ -13,7 +13,7 @@ use ashyo::runtime::{self, Branching, Direction, Runtime};
 use ashyo::transcript;
 use ashyo::view::{BranchView, ChatView, ContextUsage, Loading, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
@@ -854,7 +854,7 @@ fn card_size(
         bodies.push((indent, profile));
     };
     if !reasoning.is_empty() {
-        rows += 1;
+        rows += 2 + usize::from(edit.is_some() || !blank(&message.content));
         if look.ui.verbose {
             add((id, true), reasoning, column + 2);
         }
@@ -864,7 +864,7 @@ fn card_size(
         None if !blank(&message.content) => add((id, false), &message.content, column),
         None => {}
     }
-    rows += usize::from(swipe);
+    rows += 2 * usize::from(swipe);
     (rows + height, edit.is_none().then_some(Size { rows, bodies }))
 }
 
@@ -2393,13 +2393,16 @@ impl Chat {
         let id = swiping.is_none().then_some(message.id);
         let shape = self.shape(turn.id, look, column);
         if !reasoning.is_empty() {
+            rows.push(Line::default());
             let summary = if swiping.is_some() && blank(&content) { "Thinking…" } else { "Thought" };
             let mark = if ui.verbose { "▼" } else { "▶" };
-            let line = format!("{}{mark} {summary}", " ".repeat(column));
-            rows.push(Line::styled(line, fg(P.muted).add_modifier(Modifier::ITALIC)));
+            rows.push(Line::styled(format!("{:column$}{mark} {summary}", ""), fg(P.muted)));
             if ui.verbose {
                 let said = Said { which: (id, true), text: reasoning, streaming: swiping.is_some() };
                 self.render(rows, said, shape, column + 2);
+            }
+            if edit.is_some() || !blank(&content) {
+                rows.push(Line::default());
             }
         }
         match edit {
@@ -2411,6 +2414,7 @@ impl Chat {
                 Some(live) if live.turn.is_none() => (turn.message_count() + 1, turn.message_count() + 1),
                 _ => (turn.active_message.map_or(0, |a| a + 1), turn.message_count()),
             };
+            rows.push(Line::default());
             rows.push(Line::styled(format!("{}‹ {active}/{count} ›", " ".repeat(column)), fg(P.muted)));
         }
     }

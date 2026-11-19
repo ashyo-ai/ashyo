@@ -2690,9 +2690,8 @@ fn a_replys_timing_reasoning_body_and_swipe_counter_start_at_its_column_the_reas
     let buffer = draw(&mut app, 80, 40);
     let header = row_of(&buffer, "#10 Assistant");
     assert!(text_row(&buffer, header).starts_with("  #10 Assistant"), "{}", text_row(&buffer, header));
-    let lines: Vec<(usize, String)> = (header + 1..buffer.area.height)
+    let lines: Vec<(usize, String)> = (header + 1..header + 12)
         .map(|y| text_row(&buffer, y))
-        .take_while(|line| !line.is_empty())
         .map(|line| {
             let text = line.trim_start();
             (line.len() - text.len(), text.split(' ').next().unwrap().to_owned())
@@ -2704,9 +2703,12 @@ fn a_replys_timing_reasoning_body_and_swipe_counter_start_at_its_column_the_reas
         at(6, "Reply"),
         at(6, "Time"),
         at(6, "Generation"),
+        at(0, ""),
         at(6, "▼"),
         at(8, "Hmm."),
+        at(0, ""),
         at(6, "Here's"),
+        at(0, ""),
         at(6, "‹"),
     ];
     assert_eq!(lines, expected);
@@ -2768,6 +2770,24 @@ fn the_reasoning_line_reads_thinking_while_reasoning_streams_with_no_reply_text(
     assert_eq!(lines(&app), ["   ▶ Thought", "   ▶ Thought", "   ▶ Thinking…"], "reasoning alone so far");
     app.handle_event(delta(&id, "Answer."));
     assert_eq!(lines(&app), ["   ▶ Thought"; 3], "and once the reply text arrives");
+}
+
+#[test]
+fn a_reply_ends_on_its_upright_thought_line_unless_text_or_an_edit_field_follows_a_blank_row() {
+    let (mut app, _events) = start();
+    app.ui.show_message_timestamps = false;
+    chat_of(&mut app, &[Model("", "Hmm."), User("Next.")]);
+    let around = |app: &App| {
+        let (chat, look, rows) = (shown_chat(app), app.look(), card_rows(app));
+        let blocks = chat.blocks(&look);
+        let at = rows.iter().position(|row| row.ends_with("▶ Thought")).unwrap();
+        let laid = (0..blocks.len()).map(|at| blocks.height(at)).sum::<usize>();
+        (rows[at - 1..at + 3].join("|"), all_rows(app)[at].line.style, laid == rows.len())
+    };
+    assert_eq!(around(&app), ("|   ▶ Thought||#2 User".to_owned(), Style::new().fg(P.muted), true), "no text");
+    mark(&mut app, 0);
+    press(&mut app, &[KeyCode::Char('e')]);
+    assert_eq!(around(&app), ("|   ▶ Thought||    ".to_owned(), Style::new().fg(P.muted), true), "an edit field");
 }
 
 #[test]
@@ -3643,7 +3663,7 @@ fn a_delete_renumbers_the_window_and_keeps_the_mark_on_the_newest() {
     let (mut app, ..) = renumbered();
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "Turn 199 opens");
-    assert!(row(&buffer, y - 2).contains("#199 Assistant"), "{}", row(&buffer, y - 2));
+    assert!(row(&buffer, y - 4).contains("#199 Assistant"), "{}", row(&buffer, y - 4));
     assert_eq!(buffer[(0, y)].symbol(), "┃");
 }
 
@@ -3654,7 +3674,7 @@ fn a_move_renumbers_the_window_and_the_mark_goes_with_it() {
     settle(&mut app);
     let buffer = draw(&mut app, 80, 24);
     let (moved, passed) = (row_of(&buffer, "Turn 199 opens"), row_of(&buffer, "Turn 198 opens"));
-    assert!(moved < passed && row(&buffer, moved - 2).contains("#198 ") && row(&buffer, passed - 2).contains("#199 "));
+    assert!(moved < passed && row(&buffer, moved - 4).contains("#198 ") && row(&buffer, passed - 4).contains("#199 "));
     assert!(buffer[(0, moved)].symbol() == "┃" && buffer[(0, passed)].symbol() != "┃");
 }
 
@@ -3886,7 +3906,7 @@ fn a_pinned_window_holds_as_the_tail_grows() {
     events.send(turn_event!(Append, &id, added)).unwrap();
     app.drain_events();
     let buffer = draw(&mut app, 80, 24);
-    assert!(shown_transcript(&app).pinned && row(&buffer, 17).contains("Newest 14."));
+    assert!(shown_transcript(&app).pinned && row(&buffer, 16).contains("Newest 14."));
 }
 
 #[test]
