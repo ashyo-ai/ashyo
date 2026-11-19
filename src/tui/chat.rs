@@ -124,12 +124,12 @@ impl Rows {
         self.drawn.push(Row { line, source: None, marked: false, content: None, x: None });
     }
 
-    fn text(&mut self, text: String, indent: usize, width: usize, style: Style) {
+    fn text(&mut self, text: String, indent: usize, width: usize) {
         let index = self.texts.len();
         for range in wrap_ranges(&text, width.saturating_sub(indent)) {
             let shown = format!("{}{}", " ".repeat(indent), &text[range.clone()]);
             self.drawn.push(Row {
-                line: Line::styled(shown, style),
+                line: Line::raw(shown),
                 source: Some(Source { text: index, range, indent, rendered: None }),
                 marked: false,
                 content: None,
@@ -882,7 +882,7 @@ struct Body {
 #[derive(Default)]
 struct Held {
     slots: [Option<Body>; 2],
-    searched: Option<Box<Searched>>,
+    searched: [Option<Box<Searched>>; 2],
 }
 
 type Version = (u64, usize);
@@ -990,18 +990,19 @@ enum Lookup {
 
 impl Held {
     fn search(&mut self, said: &Said, version: Version, (needle, bare): (&str, &str)) -> Lookup {
-        let kept = self.searched.as_deref().filter(|searched| searched.version == version);
+        let slot = usize::from(said.which.1);
+        let kept = self.searched[slot].as_deref().filter(|searched| searched.version == version);
         match kept.map(|searched| &searched.folded) {
             Some(Folded::Lines(text, starts)) => return Lookup::Lines(lines_holding(text, starts, needle)),
             Some(Folded::Source(source)) if !source.contains(bare) => return Lookup::Lines(Vec::new()),
             _ => {}
         }
-        let Some(Body { rendering: rendering @ Some(_), rows, .. }) = &mut self.slots[0] else {
+        let Some(Body { rendering: rendering @ Some(_), rows, .. }) = &mut self.slots[slot] else {
             return Lookup::Fresh(kept.is_some());
         };
         let (text, starts) = folded_lines(rendered(rendering, rows, said));
         let lines = lines_holding(&text, &starts, needle);
-        self.searched = Some(Box::new(Searched { version, folded: Folded::Lines(text.into(), starts.into()) }));
+        self.searched[slot] = Some(Box::new(Searched { version, folded: Folded::Lines(text.into(), starts.into()) }));
         Lookup::Lines(lines)
     }
 }
@@ -1043,9 +1044,9 @@ impl Profile {
 type Which = (Option<Uuid>, bool);
 
 fn rendered<'a>(rendering: &'a mut Option<Rendering>, wrapped: &mut Option<Wrapped>, said: &Said) -> &'a Rendering {
-    let flags = Flags::new();
-    let rendering = rendering.get_or_insert_with(|| Rendering::new(flags, said.base));
-    if let Some(change) = rendering.update(said.text, said.base, flags, said.streaming)
+    let (flags, base) = (Flags::new(), if said.which.1 { fg(P.muted) } else { Style::new() });
+    let rendering = rendering.get_or_insert_with(|| Rendering::new(flags, base));
+    if let Some(change) = rendering.update(said.text, base, flags, said.streaming)
         && let Some(wrapped) = wrapped
     {
         wrapped.stale(change);
@@ -1811,7 +1812,7 @@ impl Chat {
             if edited || self.swiping(turn.id).is_some() || blank(text) {
                 continue;
             }
-            let said = Said { which: (Some(message.id), false), text, streaming: false, base: Style::new() };
+            let said = Said { which: (Some(message.id), false), text, streaming: false };
             let revision = self.revisions.get(&turn.id).copied().unwrap_or(0);
             let version = (revision, said.text.len());
             match bodies.entry(message.id).or_default().search(&said, version, (&needle, &bare)) {
@@ -1826,7 +1827,8 @@ impl Chat {
         let searched = spread(&fresh, workers, |(_, _, text, checked)| search_fresh(text, (&needle, &bare), *checked));
         let mut answers = Vec::with_capacity(fresh.len());
         for ((message, version, ..), (kept, lines)) in fresh.iter().zip(searched) {
-            bodies.entry(*message).or_default().searched = Some(Box::new(Searched { version: *version, folded: kept }));
+            bodies.entry(*message).or_default().searched[0] =
+                Some(Box::new(Searched { version: *version, folded: kept }));
             answers.push(lines);
         }
         let mut answers = answers.into_iter();
@@ -2230,7 +2232,7 @@ impl Chat {
         header.push(Span::styled(self.character.clone(), bold(P.assistant)));
         rows.push(Line::from(header));
         let text = live_text(live, look.now);
-        let said = Said { which: (None, false), text: &text, streaming: live.received, base: Style::new() };
+        let said = Said { which: (None, false), text: &text, streaming: live.received };
         self.body(rows, said, Shape::new(0, look, column));
     }
 
@@ -2302,7 +2304,7 @@ impl Chat {
             return;
         }
         if said.which.0.is_none() && !said.streaming {
-            rows.text(said.text.to_owned(), shape.column, shape.width, said.base);
+            rows.text(said.text.to_owned(), shape.column, shape.width);
             return;
         }
         self.render(rows, said, shape, shape.column);
@@ -2391,14 +2393,14 @@ impl Chat {
             let line = format!("{}{mark} {summary}", " ".repeat(column));
             rows.push(Line::styled(line, fg(P.muted).add_modifier(Modifier::ITALIC)));
             if ui.verbose {
-                let said = Said { which: (id, true), text: reasoning, streaming: swiping.is_some(), base: fg(P.muted) };
+                let said = Said { which: (id, true), text: reasoning, streaming: swiping.is_some() };
                 self.render(rows, said, shape, column + 2);
             }
         }
         if let Some(edit) = edit {
             rows.field(edit, column, width, focused);
         } else {
-            let said = Said { which: (id, false), text: &content, streaming, base: Style::new() };
+            let said = Said { which: (id, false), text: &content, streaming };
             self.body(rows, said, shape);
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
@@ -2466,7 +2468,6 @@ struct Said<'a> {
     which: Which,
     text: &'a str,
     streaming: bool,
-    base: Style,
 }
 
 fn live_text(live: &Live, now: Instant) -> Cow<'_, str> {

@@ -661,6 +661,10 @@ impl App {
         if let Some(Surface::Logs(logs)) = self.boxes.last_mut() {
             return logs.find(query);
         }
+        self.search(query);
+    }
+
+    fn search(&mut self, query: String) {
         self.find(&query);
         let Some((session, look, visible)) = self.session() else {
             return;
