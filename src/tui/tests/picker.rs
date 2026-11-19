@@ -259,6 +259,7 @@ fn opening_tea() -> (App, String, Gate) {
     connect(&mut app);
     command(&mut app, "/rename Tea");
     command(&mut app, "/close");
+    app.wait(Until::Idle);
     press(&mut app, &[KeyCode::Enter]);
     (app, id, gate)
 }

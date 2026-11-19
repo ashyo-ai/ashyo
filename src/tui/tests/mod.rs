@@ -165,6 +165,7 @@ fn quiet(app: &mut App) {
 fn start() -> (App, mpsc::Sender<StreamEvent>) {
     let (mut app, events) = launch();
     press(&mut app, &[KeyCode::Esc]);
+    app.wait(Until::Idle);
     (app, events)
 }
 
