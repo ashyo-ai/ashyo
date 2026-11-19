@@ -864,9 +864,7 @@ fn card_size(
         None if !blank(&message.content) => add((id, false), &message.content, column),
         None => {}
     }
-    if swipe {
-        rows += 1;
-    }
+    rows += usize::from(swipe);
     (rows + height, edit.is_none().then_some(Size { rows, bodies }))
 }
 
@@ -2404,11 +2402,9 @@ impl Chat {
                 self.render(rows, said, shape, column + 2);
             }
         }
-        if let Some(edit) = edit {
-            rows.field(edit, column, width, focused);
-        } else {
-            let said = Said { which: (id, false), text: &content, streaming };
-            self.body(rows, said, shape);
+        match edit {
+            Some(edit) => rows.field(edit, column, width, focused),
+            None => self.body(rows, Said { which: (id, false), text: &content, streaming }, shape),
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
             let (active, count) = match swiping {
