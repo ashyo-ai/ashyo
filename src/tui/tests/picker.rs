@@ -13,8 +13,8 @@ fn boxed() -> (App, Buffer) {
 fn a_box_sits_between_a_row_above_and_the_notice_row_its_border_in_the_accent() {
     let (app, buffer) = boxed();
     let (border, ..) = app.box_areas();
-    assert_eq!((border.x, border.y, border.width, border.height), (11, 1, 58, 18));
-    assert_eq!((buffer[(11, 1)].symbol(), buffer[(68, 1)].symbol(), buffer[(11, 18)].symbol()), ("╭", "╮", "╰"));
+    assert_eq!((border.x, border.y, border.width, border.height), (11, 1, 58, 19));
+    assert_eq!((buffer[(11, 1)].symbol(), buffer[(68, 1)].symbol(), buffer[(11, 19)].symbol()), ("╭", "╮", "╰"));
     assert_eq!(fg_at(&buffer, 11, 1), palette(ColorScheme::AshyoDark).border_accent);
 }
 

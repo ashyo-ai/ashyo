@@ -6,6 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 
 pub struct Palette {
     pub base: Color,
+    pub shadow: Color,
     pub text: Color,
     pub muted: Color,
     pub dim: Color,
@@ -55,6 +56,7 @@ pub struct Syntax {
 
 struct Source {
     base: u32,
+    shadow: u32,
     undertone: u32,
     highlight: u32,
     text: u32,
@@ -104,6 +106,7 @@ impl Source {
     const fn palette(&self, search: Color, syntax: Option<Syntax>) -> Palette {
         Palette {
             base: rgb(self.base),
+            shadow: rgb(self.shadow),
             text: rgb(self.text),
             muted: mix(self.text, 45, self.base),
             dim: mix(self.text, 68, self.base),
@@ -197,6 +200,7 @@ const ASHYO_LIGHT_SYNTAX: Syntax = Syntax {
 const fn graphite(highlight: u32) -> Palette {
     Source {
         base: 0x0c_0e_12,
+        shadow: 0x1a_1a_1a,
         undertone: 0x3e_43_49,
         highlight,
         text: 0xd6_db_e3,
@@ -210,6 +214,7 @@ const fn graphite(highlight: u32) -> Palette {
 const fn mist(highlight: u32) -> Palette {
     let source = Source {
         base: 0xd6_db_e3,
+        shadow: 0xcb_d0_d8,
         undertone: 0xab_b2_bf,
         highlight,
         text: 0x0c_0e_12,
@@ -236,6 +241,7 @@ static MIST: Palette = mist(NEUTRAL);
 static ASHYO_DARK: Palette = Doom {
     source: Source {
         base: 0x0b_0e_12,
+        shadow: 0x1a_1a_1a,
         undertone: 0x3f_44_4a,
         highlight: 0x51_af_ef,
         text: 0xbb_c2_cf,
@@ -254,6 +260,7 @@ static ASHYO_DARK: Palette = Doom {
 static ASHYO_LIGHT: Palette = Doom {
     source: Source {
         base: 0xfa_fa_fa,
+        shadow: 0xee_ee_ee,
         undertone: 0xc6_c7_c7,
         highlight: 0x40_78_f2,
         text: 0x38_3a_42,

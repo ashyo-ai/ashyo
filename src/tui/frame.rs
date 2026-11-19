@@ -22,9 +22,9 @@ use super::theme::{self, P, band, bold, fg};
 pub const MIN_WIDTH: u16 = 24;
 pub const MIN_HEIGHT: u16 = 12;
 
-const MIN_TRANSCRIPT_ROWS: i32 = 5;
+const MIN_TRANSCRIPT_ROWS: i32 = 6;
 const PROMPT_CAP: f64 = 0.40;
-const COMPOSER_CHROME: i32 = 2;
+const COMPOSER_CHROME: i32 = 1;
 const COMPOSER_GUTTER: u16 = 2;
 const TRANSCRIPT_GUTTER: u16 = 2;
 const MEASURE: usize = 100;
@@ -72,7 +72,7 @@ impl Layout {
             layout.prompt_content = (rows - chrome) as u16;
         }
         avail -= i32::from(layout.prompt);
-        let cap = (height / 2 - COMPOSER_CHROME).min(avail - MIN_TRANSCRIPT_ROWS - COMPOSER_CHROME);
+        let cap = (height / 2 - 2).min(avail - MIN_TRANSCRIPT_ROWS - COMPOSER_CHROME);
         let body = (text as i32).clamp(1, cap.max(1));
         layout.body = body as u16;
         let composer = body + COMPOSER_CHROME;
@@ -186,6 +186,10 @@ impl App {
         text_width(self.size.0)
     }
 
+    pub fn composer_width(&self) -> usize {
+        self.text_width().saturating_sub(1)
+    }
+
     fn column(&self) -> u16 {
         self.chat().map_or(0, |chat| chat.column(&self.ui)) as u16
     }
@@ -263,7 +267,7 @@ impl App {
             let chrome = 1 + self.prompt_footer().len() as u16;
             (chrome, self.prompt_lines().len())
         });
-        let (refused, composer) = (self.aside().is_some(), self.composer.editor.rows(self.text_width()));
+        let (refused, composer) = (self.aside().is_some(), self.composer.editor.rows(self.composer_width()));
         let mut layout = Layout::new(self.size.1, self.live().is_some(), prompt, refused, composer, dock);
         if !self.boxes.is_empty() {
             layout.gap = layout.body - 1;
@@ -277,8 +281,7 @@ impl App {
     }
 
     pub fn lay_out(&mut self) {
-        let width = self.text_width();
-        self.composer.editor.set_width(width);
+        self.composer.editor.set_width(self.composer_width());
         let rows = self.dock.as_ref().map_or(0, Dock::height);
         self.layout = self.layout_with(rows);
         if self.dock.is_some() && self.layout.dock == 0 {
@@ -463,11 +466,6 @@ impl App {
         frame.buffer_mut().set_line(x, y, &line, self.size.0 - x);
     }
 
-    fn rule(&self, buffer: &mut Buffer, y: u16) {
-        let rule = Line::styled("─".repeat(self.size.0.into()), fg(P.border));
-        buffer.set_line(0, y, &rule, self.size.0);
-    }
-
     fn render_prompt(&mut self, frame: &mut Frame) {
         if !self.quit_prompt {
             return;
@@ -475,7 +473,7 @@ impl App {
         let (w, _) = self.size;
         let top = self.layout.prompt_top();
         let buffer = frame.buffer_mut();
-        self.rule(buffer, top);
+        buffer.set_line(0, top, &Line::styled("─".repeat(w.into()), fg(P.border)), w);
         let prompt = self.prompt_lines();
         let lines: Vec<Line> = prompt.iter().map(|line| Line::raw(line.as_str())).collect();
         let window = Rect::new(0, top + 1, w, self.layout.prompt_content);
@@ -496,12 +494,11 @@ impl App {
             buffer.set_line(COMPOSER_GUTTER, self.layout.refusal_top(), &line, text as u16);
         }
         self.notice_drawn = true;
-        self.rule(buffer, top);
-        self.rule(buffer, top + 1 + self.layout.body);
+        buffer.set_style(Rect::new(COMPOSER_GUTTER, top + 1, text as u16, self.layout.body), Style::new().bg(P.shadow));
         let focused = self.focus == Focus::Composer;
         let editor = &self.composer.editor;
-        let rows = editor.layout(text);
-        let cursor = editor.cursor_row(text);
+        let rows = editor.layout(self.composer_width());
+        let cursor = editor.cursor_row(self.composer_width());
         let offset = follow_row(self.composer_offset, cursor, body, rows.len());
         if self.boxes.is_empty() {
             self.composer_offset = offset;
@@ -511,17 +508,13 @@ impl App {
             .flatten();
         for (i, range) in rows.iter().skip(offset).take(body).enumerate() {
             let y = top + 1 + i as u16;
-            if offset + i == 0 {
-                let color = if focused { P.accent } else { P.muted };
-                buffer.set_line(0, y, &Line::styled("❯ ", fg(color)), COMPOSER_GUTTER);
-            }
             let mut line = editor.row(range.clone(), focused);
             if let Some(hint) = &hint
                 && offset + i == cursor
             {
                 line.spans.push(Span::styled(hint.clone(), fg(P.muted)));
             }
-            buffer.set_line(COMPOSER_GUTTER, y, &line, text as u16 + 1);
+            buffer.set_line(COMPOSER_GUTTER, y, &line, text as u16);
         }
         let window = Rect::new(0, top + 1, w, self.layout.body);
         scrollbar(buffer, window, offset, rows.len());

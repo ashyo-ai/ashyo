@@ -3,15 +3,14 @@ use ashyo::chat::{Input, Timestamp};
 use super::*;
 
 #[test]
-fn an_empty_screen_is_the_transcript_over_a_one_row_composer_between_rules_and_the_status_row() {
+fn an_empty_screen_is_the_transcript_over_a_blank_row_and_a_one_row_composer_on_its_shadow_over_the_status_row() {
     let (mut app, _events) = start();
     let buffer = draw(&mut app, 80, 24);
     let layout = app.layout;
-    assert_eq!((layout.transcript, layout.body, layout.dock, layout.status_top()), (20, 1, 0, 23));
-    assert_eq!(
-        [row(&buffer, 20), row(&buffer, 21), row(&buffer, 22)],
-        ["─".repeat(80), "❯".to_owned(), "─".repeat(80)]
-    );
+    assert_eq!((layout.transcript, layout.body, layout.dock, layout.status_top()), (21, 1, 0, 23));
+    assert_eq!([row(&buffer, 21), row(&buffer, 22)], [""; 2]);
+    let shade = [1, 2, 77, 78].map(|x| (buffer[(x, 21)].bg, buffer[(x, 22)].bg));
+    assert_eq!(shade, [(P.base, P.base), (P.base, P.shadow), (P.base, P.shadow), (P.base, P.base)]);
 }
 
 fn tall_composer() -> App {
@@ -27,7 +26,7 @@ fn tall_composer() -> App {
 #[test]
 fn the_composer_grows_to_half_the_window() {
     let app = tall_composer();
-    assert_eq!((app.layout.transcript, app.layout.body), (11, 10));
+    assert_eq!((app.layout.transcript, app.layout.body), (12, 10));
 }
 
 #[test]
@@ -39,7 +38,7 @@ fn a_box_sees_a_one_row_composer_and_the_draft_returns_as_it_stood() {
     ctrl(&mut app, 's');
     draw(&mut app, 80, 24);
     let (layout, border) = (app.layout, app.box_areas().0);
-    assert_eq!((layout.transcript, layout.body, border.height), (11, 1, 18));
+    assert_eq!((layout.transcript, layout.body, border.height), (12, 1, 19));
     press(&mut app, &[KeyCode::Esc]);
     draw(&mut app, 80, 24);
     assert_eq!((app.layout.body, app.composer_offset), (10, 3));
@@ -49,14 +48,14 @@ fn a_box_sees_a_one_row_composer_and_the_draft_returns_as_it_stood() {
 fn the_layout_shares_its_rows_between_the_prompt_the_dock_and_the_transcript() {
     let prompted = Layout::new(24, true, Some((2, 1)), false, 1, 0);
     let rows = (prompted.transcript, prompted.activity, prompted.prompt, prompted.prompt_content, prompted.body);
-    assert_eq!(rows, (15, 2, 3, 1, 1));
+    assert_eq!(rows, (16, 2, 3, 1, 1));
     for (layout, prompt, prompt_content, dock, transcript) in [
-        (Layout::new(20, false, Some((2, 30)), false, 1, 0), 8, 6, 0, 8),
-        (Layout::new(12, true, Some((2, 30)), false, 30, 0), 2, 0, 0, 4),
-        (Layout::new(13, true, None, false, 30, 0), 0, 0, 0, 5),
-        (Layout::new(24, false, None, false, 1, 4), 0, 0, 4, 16),
-        (Layout::new(12, false, None, false, 1, 10), 0, 0, 3, 5),
-        (Layout::new(12, true, None, false, 1, 10), 0, 0, 1, 5),
+        (Layout::new(20, false, Some((2, 30)), false, 1, 0), 8, 6, 0, 9),
+        (Layout::new(12, true, Some((2, 30)), false, 30, 0), 2, 0, 0, 5),
+        (Layout::new(13, true, None, false, 30, 0), 0, 0, 0, 6),
+        (Layout::new(24, false, None, false, 1, 4), 0, 0, 4, 17),
+        (Layout::new(12, false, None, false, 1, 10), 0, 0, 3, 6),
+        (Layout::new(12, true, None, false, 1, 10), 0, 0, 1, 6),
     ] {
         let shared = (layout.prompt, layout.prompt_content, layout.dock, layout.transcript);
         assert_eq!(shared, (prompt, prompt_content, dock, transcript));
@@ -74,7 +73,19 @@ fn composing(text: &str) -> App {
 fn the_composer_draws_the_spaces_a_line_begins_with() {
     let mut app = composing("  hi");
     let buffer = draw(&mut app, 40, 20);
-    assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯   hi");
+    assert_eq!(row(&buffer, app.layout.composer_top() + 1), "    hi");
+}
+
+#[test]
+fn an_argument_hint_and_the_cursor_after_a_full_row_stay_on_the_composers_shadow() {
+    let mut app = composing("/send ");
+    assert_eq!(row(&draw(&mut app, 30, 20), app.layout.composer_top() + 1), "  /send  from=user|model|sys");
+    for (letters, x, y) in [(25, 27, 0), (26, 3, 1)] {
+        replace(&mut app, &"a".repeat(letters));
+        let buffer = draw(&mut app, 30, 20);
+        let cell = &buffer[(x, app.layout.composer_top() + 1 + y)];
+        assert_eq!((cell.modifier, cell.bg), (Modifier::REVERSED, P.shadow), "{letters} letters");
+    }
 }
 
 #[test]
@@ -474,7 +485,7 @@ fn a_refusal_shows_above_the_composer_and_nothing_on_the_status_row() {
     draw(&mut app, 80, 24);
     alt(&mut app, 'm');
     let buffer = draw(&mut app, 80, 24);
-    let shown = (row(&buffer, 19), fg_at(&buffer, 2, 19), row(&buffer, 23));
+    let shown = (row(&buffer, 20), fg_at(&buffer, 2, 20), row(&buffer, 23));
     assert_eq!(shown, (format!("  {NO_CHAT}"), P.error, String::new()));
 }
 
@@ -486,7 +497,7 @@ fn a_refused_send_shows_above_the_composer_and_keeps_its_text() {
     press(&mut app, &[KeyCode::Enter]);
     settle(&mut app);
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((row_of(&buffer, "Choose a connection provider first."), fg_at(&buffer, 2, 19)), (19, P.error));
+    assert_eq!((row_of(&buffer, "Choose a connection provider first."), fg_at(&buffer, 2, 20)), (20, P.error));
     assert_eq!(composer(&app), "Hello there");
 }
 
@@ -507,7 +518,7 @@ fn a_network_failure_under_a_box_shows_above_the_composer_not_as_the_editors_ref
     assert_eq!(note_row(&mut app), "min 1 · max 65535 · step 1");
     let buffer = draw(&mut app, 80, 24);
     let text = "Connection refused.";
-    assert_eq!((row(&buffer, 19), fg_at(&buffer, 2, 19)), (format!("  {text}"), P.error));
+    assert_eq!((row(&buffer, 20), fg_at(&buffer, 2, 20)), (format!("  {text}"), P.error));
     assert!(!row(&buffer, 23).contains(text), "not on the status row");
     assert_eq!(failure(&mut app).as_deref(), Some(text));
 }
@@ -1170,10 +1181,10 @@ fn page_up_and_down_extend_a_range_a_windows_height_of_rows() {
     press(&mut app, &[KeyCode::PageUp]);
     assert_eq!(range_place(&app), (Some((13, 29)), first_row(&app, 13)));
     press(&mut app, &[KeyCode::PageDown]);
-    assert_eq!(range_place(&app), (Some((19, 29)), first_row(&app, 13)));
-    press(&mut app, &[KeyCode::Down]);
     let bottom = first_row(&app, 20) + 2 - usize::from(app.layout.transcript);
-    assert_eq!(range_place(&app), (Some((20, 29)), bottom), "down scrolls the mark's last row to the bottom");
+    assert_eq!(range_place(&app), (Some((20, 29)), bottom), "scrolling the mark's last row to the bottom");
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(shown_chat(&app).selection(), Some((21, 29)), "down extends it by one");
 }
 
 #[test]
@@ -1887,7 +1898,7 @@ fn a_number_commands_usage_shows_above_the_composer_taking_a_row_from_the_transc
     let buffer = draw(&mut app, 80, 24);
     let above = app.layout.composer_top() - 1;
     assert_eq!((row(&buffer, above), fg_at(&buffer, 2, above)), ("  usage: /delete <n,n-m>".to_owned(), P.error));
-    assert_eq!((row(&buffer, above + 1), app.layout.transcript), ("─".repeat(80), 19));
+    assert_eq!(app.layout.transcript, 20);
 }
 
 #[test]
@@ -3445,7 +3456,7 @@ fn loading_path() -> (App, String) {
 fn a_loading_chat_shows_its_progress_muted_above_the_composer() {
     let (mut app, _) = loading_path();
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((row(&buffer, 19), fg_at(&buffer, 2, 19)), ("  loading 3/12.3k messages".to_owned(), P.muted));
+    assert_eq!((row(&buffer, 20), fg_at(&buffer, 2, 20)), ("  loading 3/12.3k messages".to_owned(), P.muted));
 }
 
 #[test]
@@ -3489,7 +3500,7 @@ fn loading_branches() -> (App, String) {
 #[test]
 fn a_chat_loading_its_branches_shows_so_and_offers_no_tree_or_itemization() {
     let (mut app, _) = loading_branches();
-    assert_eq!(row(&draw(&mut app, 80, 24), 19), "  loading other branches");
+    assert_eq!(row(&draw(&mut app, 80, 24), 20), "  loading other branches");
     command(&mut app, "/tree");
     assert_eq!((composer(&app), app.boxes.is_empty()), ("/tree", true));
     clear(&mut app);
@@ -3906,7 +3917,7 @@ fn a_pinned_window_holds_as_the_tail_grows() {
     events.send(turn_event!(Append, &id, added)).unwrap();
     app.drain_events();
     let buffer = draw(&mut app, 80, 24);
-    assert!(shown_transcript(&app).pinned && row(&buffer, 16).contains("Newest 14."));
+    assert!(shown_transcript(&app).pinned && row(&buffer, 17).contains("Newest 14."));
 }
 
 #[test]

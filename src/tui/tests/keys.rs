@@ -432,12 +432,11 @@ fn two_turns() -> App {
 }
 
 #[test]
-fn the_composer_starts_focused_its_prompt_lit_and_no_message_marked() {
+fn the_composer_starts_focused_with_no_message_marked() {
     let mut app = two_turns();
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.composer_top();
     assert_eq!(app.focus, Focus::Composer);
-    assert_eq!((buffer[(0, top + 1)].symbol(), fg_at(&buffer, 0, top + 1)), ("❯", P.accent));
     assert!((0..top).all(|y| buffer[(0, y)].symbol() != "┃"));
 }
 
@@ -449,16 +448,6 @@ fn ctrl_up_and_down_move_the_focus_and_stop_at_the_ends() {
     to_transcript(&mut app);
     to_transcript(&mut app);
     assert_eq!(app.focus, Focus::Transcript, "nothing past the top");
-}
-
-#[test]
-fn the_focused_transcript_mutes_the_prompt_and_marks_the_selected_messages_rows() {
-    let mut app = two_turns();
-    to_transcript(&mut app);
-    let buffer = draw(&mut app, 80, 24);
-    let top = app.layout.composer_top();
-    let marked = (0..top).filter(|&y| buffer[(0, y)].symbol() == "┃").count();
-    assert_eq!((fg_at(&buffer, 0, top + 1), marked), (P.muted, 2));
 }
 
 #[test]
@@ -531,7 +520,6 @@ fn the_dock_lists_the_commands_over_the_composer_the_highlight_banded() {
         (P.accent, P.selected_bg, P.muted),
         "the highlight's chevron and band, and a row's description muted"
     );
-    assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
 }
 
 #[test]

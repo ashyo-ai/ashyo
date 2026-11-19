@@ -162,7 +162,7 @@ fn the_log_file_tab_holds_no_search_while_it_has_no_row_to_show_it_on() {
     let (mut app, _events) = log_file_tab();
     settle(&mut app);
     press(&mut app, &[KeyCode::Char('/')]);
-    draw(&mut app, 80, 13);
+    draw(&mut app, 80, 12);
     press(&mut app, &[KeyCode::Char('/')]);
     assert!(app.search.is_none());
 }

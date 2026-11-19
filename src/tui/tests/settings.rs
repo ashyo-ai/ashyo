@@ -1413,23 +1413,26 @@ fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
 }
 
 #[test]
-fn each_scheme_paints_its_base_text_and_selection_band() {
+fn each_scheme_paints_its_base_text_shadow_and_selection_band() {
     let (mut app, _events) = start();
     chat_of(&mut app, &[User("The quick brown fox")]);
-    let (dark, light) = (Color::Rgb(0x0c, 0x0e, 0x12), Color::Rgb(0xd6, 0xdb, 0xe3));
-    for (scheme, base, text, selection) in [
-        (ColorScheme::Graphite, dark, light, Color::Rgb(0x2a, 0x2c, 0x2f)),
-        (ColorScheme::Mist, light, dark, Color::Rgb(0xad, 0xb1, 0xb7)),
+    let rgb = Color::from_u32;
+    let (dark, light) = (rgb(0x0c_0e_12), rgb(0xd6_db_e3));
+    for (scheme, base, text, selection, shadow) in [
+        (ColorScheme::Graphite, dark, light, rgb(0x2a_2c_2f), rgb(0x1a_1a_1a)),
+        (ColorScheme::Mist, light, dark, rgb(0xad_b1_b7), rgb(0xcb_d0_d8)),
+        (ColorScheme::AshyoDark, rgb(0x0b_0e_12), rgb(0xbb_c2_cf), rgb(0x22_57_a0), rgb(0x1a_1a_1a)),
+        (ColorScheme::AshyoLight, rgb(0xfa_fa_fa), rgb(0x38_3a_42), rgb(0xa0_bc_f8), rgb(0xee_ee_ee)),
     ] {
         app.ui.color_scheme = scheme;
         let buffer = draw(&mut app, 40, 20);
         let y = row_of(&buffer, "The quick");
-        let bands = [base, palette(scheme).selected_bg, selection];
+        let bands = [base, palette(scheme).selected_bg, selection, shadow];
         assert!(buffer.content.iter().all(|cell| bands.contains(&cell.bg)), "{scheme:?}: every cell on base but bands");
         assert_eq!(
-            (buffer[(0, y)].bg, buffer[(4, y)].fg, buffer[(4, y)].bg),
-            (base, text, base),
-            "{scheme:?}: the message's text"
+            (buffer[(0, y)].bg, buffer[(4, y)].fg, buffer[(4, y)].bg, buffer[(2, app.layout.composer_top() + 1)].bg),
+            (base, text, base, shadow),
+            "{scheme:?}: the message's text, and the composer on the shadow"
         );
         hold(&mut app, (4, y), (12, y));
         let buffer = draw(&mut app, 40, 20);
@@ -1572,8 +1575,6 @@ fn the_scheme_at_start_follows_the_config() {
     press(&mut app, &[KeyCode::Esc]);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(base_of(&buffer), palette(ColorScheme::RoseMist).base);
-    let top = app.layout.composer_top();
-    assert_eq!(buffer[(0, top + 1)].fg, Color::Rgb(0xda, 0x6b, 0xa6), "the focused ❯ in its highlight");
 }
 
 #[test]
