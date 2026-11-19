@@ -2896,7 +2896,7 @@ fn verbose_mode_searches_each_replys_reasoning_ahead_of_its_text_even_blank_or_e
     assert_eq!(bodies, [(0, (true, 0)), (0, (false, 0)), (1, (true, 0)), (2, (true, 0))]);
 }
 
-fn needle_near_the_end(app: &mut App) -> String {
+fn needle_chat(app: &mut App) -> String {
     let id = app.runtime.create_chat(false);
     for n in 0..10 {
         add_user_turn(app, &id, &format!("message {n}"));
@@ -2905,9 +2905,42 @@ fn needle_near_the_end(app: &mut App) -> String {
     add_model_turn(app, &id, &format!("{}\n\nOne needle.\n\nThe last needle.", lines.join("\n\n")), "A needle.");
     open_chat(app, &id);
     draw(app, 80, 24);
+    id
+}
+
+fn needle_near_the_end(app: &mut App) -> String {
+    let id = needle_chat(app);
     to_transcript(app);
     find(app, "needle");
     id
+}
+
+fn composer_grown_to_five_rows(app: &mut App) {
+    app.focus = Focus::Composer;
+    app.handle_input(Event::Paste("1\n2\n3\n4\n5".to_owned()));
+    to_transcript(app);
+}
+
+#[test]
+fn enter_in_the_search_line_places_the_first_match_under_the_composer_as_it_stands() {
+    let (mut app, _events) = start();
+    app.ui.verbose = true;
+    needle_chat(&mut app);
+    composer_grown_to_five_rows(&mut app);
+    find(&mut app, "needle");
+    first_match_on_top(&mut app);
+}
+
+#[test]
+fn n_places_the_next_match_under_the_composer_as_it_stands() {
+    let (mut app, _events) = start();
+    app.ui.verbose = true;
+    needle_near_the_end(&mut app);
+    press(&mut app, &[KeyCode::Char('N')]);
+    draw(&mut app, 80, 24);
+    composer_grown_to_five_rows(&mut app);
+    press(&mut app, &[KeyCode::Char('n')]);
+    first_match_on_top(&mut app);
 }
 
 #[test]
@@ -2921,7 +2954,7 @@ fn a_match_in_reasoning_is_highlighted_as_the_current_one() {
     assert_eq!((buffer[(x, y)].bg, buffer[(x, y)].fg), (P.accent, P.on_accent));
 }
 
-fn searched_again_on_top(app: &mut App) {
+fn first_match_on_top(app: &mut App) {
     let buffer = draw(app, 80, 24);
     let view = shown_transcript(app);
     assert_eq!((view.matches.len(), view.current, app.layout.body), (3, 0, 5), "the reasoning joins, first");
@@ -2936,7 +2969,7 @@ fn ctrl_o_searches_again_at_once_and_jumps_to_the_first_match_under_the_composer
     app.focus = Focus::Composer;
     app.handle_input(Event::Paste("1\n2\n3\n4\n5".to_owned()));
     ctrl(&mut app, 'o');
-    searched_again_on_top(&mut app);
+    first_match_on_top(&mut app);
 }
 
 #[test]
@@ -2949,7 +2982,7 @@ fn a_chat_parked_through_a_verbose_mode_change_searches_again_when_shown_under_i
     app.runtime.with_chat(&id, |chat| chat.set_draft("1\n2\n3\n4\n5")).unwrap();
     app.perform(Action::Set(Target::Ui("verbose"), json!(true)));
     open_chat(&mut app, &id);
-    searched_again_on_top(&mut app);
+    first_match_on_top(&mut app);
 }
 
 #[test]

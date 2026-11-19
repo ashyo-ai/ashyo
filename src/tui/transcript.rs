@@ -464,7 +464,6 @@ impl App {
     pub fn search_again(&mut self) {
         let stale = self.transcript().filter(|view| view.found.is_none()).map(|view| view.query.clone());
         if let Some(query) = stale.filter(|query| !query.is_empty()) {
-            self.lay_out();
             self.search(query);
         }
     }
@@ -673,6 +672,7 @@ impl App {
     }
 
     fn search(&mut self, query: String) {
+        self.lay_out();
         self.find(&query);
         let Some((session, look, visible)) = self.session() else {
             return;
@@ -682,11 +682,11 @@ impl App {
     }
 
     fn jump_match(&mut self, delta: isize) {
+        self.lay_out();
         let Some(view) = self.transcript().filter(|view| !view.query.is_empty()) else {
             return;
         };
-        let stamp = self.chat().map(Chat::stamp);
-        if stamp.is_none() || stamp != view.found {
+        if self.chat().map(Chat::stamp).is_none_or(|stamp| Some(stamp) != view.found) {
             let query = view.query.clone();
             self.find(&query);
         }
