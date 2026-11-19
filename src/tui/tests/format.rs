@@ -227,8 +227,7 @@ fn a_rendering_takes_one_line_as_its_whole_list_holds_it() {
 
 #[test]
 fn markup_nested_past_the_nesting_limit_renders_the_words_it_renders_shallow() {
-    let inner =
-        r#"[label](http://x.y) ![](http://x.y/i.png) ![alt](http://x.y/i.png) [a \* b \* c](u) ~~"x" \* y \*~~"#;
+    let inner = r#"[label](http://x.y) ![](http://x.y/i.png) ![alt](http://x.y/i.png) [a b c](u) ~~"x" y~~"#;
     let lines = |text: &str, flags: Flags| {
         let mut rendering = Rendering::new(flags, Style::new());
         rendering.update(text, Style::new(), flags, false);
@@ -340,10 +339,10 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
             "a block quote",
         ),
         (
-            "*waves* 2 * 3",
+            "*waves* *smiles warmly * 2 \\* 3 \\* 4",
             "waves",
-            vec![s("waves", action()), s(" 2 * 3", plain)],
-            "a literal * without another after it stays",
+            vec![s("waves", action()), s(" *smiles warmly * 2 * 3 * 4", plain)],
+            "a star markdown leaves in place shows as typed",
         ),
     ];
     for (said, anchor, expected, why) in &cases {

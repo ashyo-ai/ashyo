@@ -485,9 +485,6 @@ mod look {
             None => Style::new().add_modifier(Modifier::ITALIC | Modifier::DIM),
         }
     }
-    pub fn dialogue_emphasis() -> Style {
-        dialogue().add_modifier(Modifier::ITALIC)
-    }
     pub fn mark() -> Style {
         fg(P.markdown.markup.unwrap_or(P.muted))
     }
@@ -556,17 +553,10 @@ fn flatten(inlines: &[Inline], style: Style, out: &mut Lines) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Italic {
-    Action,
-    Emphasis,
-}
-
 struct Walk {
     source: Vec<char>,
     position: usize,
     dialogue: bool,
-    italic: Option<Italic>,
     buffer: String,
     buffer_at: Vec<At>,
 }
@@ -577,29 +567,15 @@ impl Walk {
             source: said(inlines).chars().collect(),
             position: 0,
             dialogue: false,
-            italic: None,
             buffer: String::new(),
             buffer_at: Vec::new(),
-        }
-    }
-
-    fn follows(&self, c: char) -> bool {
-        (self.source.iter().skip(self.position + 1)).any(|&each| each == c)
-    }
-
-    fn mode(&self) -> Style {
-        match self.italic {
-            Some(Italic::Action) => look::action(),
-            Some(Italic::Emphasis) => look::dialogue_emphasis(),
-            None if self.dialogue => look::dialogue(),
-            None => Style::new(),
         }
     }
 
     fn flush(&mut self, style: Style, out: &mut Lines) {
         let text = std::mem::take(&mut self.buffer);
         let at = std::mem::take(&mut self.buffer_at);
-        out.push(&text, style.patch(self.mode()), &at);
+        out.push(&text, style.patch(if self.dialogue { look::dialogue() } else { Style::new() }), &at);
     }
 
     fn children(&mut self, inlines: &[Inline], style: Style, out: &mut Lines) {
@@ -638,37 +614,17 @@ impl Walk {
 
     fn text(&mut self, text: &str, at: &[At], style: Style, out: &mut Lines) {
         for (c, &at) in text.chars().zip(at) {
-            match c {
-                '"' | '“' | '”' => {
-                    let closer = if c == '“' { '”' } else { c };
-                    if !self.dialogue && !self.follows(closer) {
-                        self.buffer.push(c);
-                        self.buffer_at.push(at);
-                    } else {
-                        self.flush(style, out);
-                        let mut quote = [0; 4];
-                        let quote = c.encode_utf8(&mut quote);
-                        out.push(quote, style.patch(look::dialogue()), &[at]);
-                        self.dialogue = !self.dialogue;
-                    }
-                }
-                '*' => {
-                    if self.italic.is_none() && !self.follows('*') {
-                        self.buffer.push(c);
-                        self.buffer_at.push(at);
-                    } else {
-                        self.flush(style, out);
-                        self.italic = match self.italic {
-                            Some(_) => None,
-                            None if self.dialogue => Some(Italic::Emphasis),
-                            None => Some(Italic::Action),
-                        };
-                    }
-                }
-                _ => {
-                    self.buffer.push(c);
-                    self.buffer_at.push(at);
-                }
+            let closer = if c == '“' { '”' } else { c };
+            if matches!(c, '"' | '“' | '”')
+                && (self.dialogue || self.source.iter().skip(self.position + 1).any(|&each| each == closer))
+            {
+                self.flush(style, out);
+                let mut quote = [0; 4];
+                out.push(c.encode_utf8(&mut quote), style.patch(look::dialogue()), &[at]);
+                self.dialogue = !self.dialogue;
+            } else {
+                self.buffer.push(c);
+                self.buffer_at.push(at);
             }
             self.position += 1;
         }
