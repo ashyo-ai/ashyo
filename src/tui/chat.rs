@@ -20,6 +20,7 @@ use uuid::Uuid;
 use super::app::{Action, Command, Generate, Live};
 use super::editor::{Editor, copying};
 use super::format::{self, fitting, wrap_ranges};
+use super::frame::PAGE;
 use super::markdown::{self, Changed, Fenced, Flags, Rendering};
 use super::theme::{P, bold, fg};
 use super::transcript::{fold_into, folded};
@@ -72,7 +73,6 @@ pub struct Row {
     pub source: Option<Source>,
     pub marked: bool,
     pub content: Option<Content>,
-    pub x: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +121,7 @@ pub struct Rows {
 
 impl Rows {
     fn push(&mut self, line: Line<'static>) {
-        self.drawn.push(Row { line, source: None, marked: false, content: None, x: None });
+        self.drawn.push(Row { line, source: None, marked: false, content: None });
     }
 
     fn text(&mut self, text: String, indent: usize, width: usize) {
@@ -133,7 +133,6 @@ impl Rows {
                 source: Some(Source { text: index, range, indent, rendered: None }),
                 marked: false,
                 content: None,
-                x: None,
             });
         }
         self.texts.push(text);
@@ -177,7 +176,6 @@ struct Wrap<'a> {
     text: &'a str,
     indent: usize,
     width: usize,
-    page: Option<Page>,
     searched: Option<bool>,
 }
 
@@ -228,25 +226,20 @@ impl Wrapped {
         if from.0 >= lines.len() {
             return;
         }
-        let placed = figures(&lines[from.0..], wrap.indent, wrap.width, wrap.page);
-        for (n, (line, placed)) in lines[from.0..].iter().zip(placed).enumerate() {
+        for (n, line) in lines[from.0..].iter().enumerate() {
             let (at, resume) = (from.0 + n, if n == 0 { (from.1, from.2) } else { (0, 0) });
             if resume.1 == 0 {
                 self.lines.push(self.rows.len());
             }
-            self.line(wrap, (at, line), placed, resume);
+            self.line(wrap, (at, line), resume);
         }
     }
 
     fn forget(&mut self, lines: &[&markdown::Line], change: Changed, wrap: &Wrap) -> (usize, usize, usize) {
         let line = change.line.min(self.lines.len()).min(lines.len());
-        let mut first = line;
-        while first > 0 && wrap.page.is_some() && lines[first - 1].cut {
-            first -= 1;
-        }
-        let begin = self.lines.get(first).copied().unwrap_or(self.rows.len());
+        let begin = self.lines.get(line).copied().unwrap_or(self.rows.len());
         let keep = match lines.get(line) {
-            Some(said) if first == line && line < self.lines.len() && change.kept > 0 && !said.cut && !said.rule => {
+            Some(said) if line < self.lines.len() && change.kept > 0 && !said.cut && !said.rule => {
                 let valid = said.source.as_ref().is_some_and(|source| wrap.text.get(source.clone()).is_some());
                 let end = self.lines.get(line + 1).copied().unwrap_or(self.rows.len());
                 let word = word_start(&said.text(), change.kept);
@@ -258,8 +251,8 @@ impl Wrapped {
         let resume = if keep > 0 { self.starts[begin + keep] } else { 0 };
         self.rows.truncate(begin + keep);
         self.starts.truncate(begin + keep);
-        self.lines.truncate(first + usize::from(keep > 0));
-        (first, resume, keep)
+        self.lines.truncate(line + usize::from(keep > 0));
+        (line, resume, keep)
     }
 
     fn push(&mut self, row: Row, start: usize) {
@@ -277,30 +270,17 @@ impl Wrapped {
         }
     }
 
-    fn line(
-        &mut self,
-        wrap: &Wrap,
-        (at, line): (usize, &markdown::Line),
-        placed: Option<(usize, usize)>,
-        (from, held): (usize, usize),
-    ) {
+    fn line(&mut self, wrap: &Wrap, (at, line): (usize, &markdown::Line), (from, held): (usize, usize)) {
         let said = line.text();
         let lead = line.lead_width();
-        let (indent, filled, room, x) = match (placed, wrap.page) {
-            (Some((left, wide)), Some(page)) => {
-                let edge = page.screen.saturating_sub(2 + left);
-                (0, wide.min(edge), edge, Some(left))
-            }
-            _ => (wrap.indent, wrap.width, wrap.width, None),
-        };
-        let columns = filled.saturating_sub(indent + lead);
-        let margin = Span::raw(" ".repeat(indent));
+        let columns = wrap.width.saturating_sub(wrap.indent + lead);
+        let margin = Span::raw(" ".repeat(wrap.indent));
         let source = line.source.clone().filter(|source| wrap.text.get(source.clone()).is_some());
         if line.rule {
             let mut spans = vec![margin];
             spans.extend(line.lead.iter().cloned());
             spans.push(Span::styled("─".repeat(columns), fg(P.border)));
-            let row = Row { line: Line::from(spans), source: None, marked: false, content: None, x: None };
+            let row = Row { line: Line::from(spans), source: None, marked: false, content: None };
             return self.push(row, 0);
         }
         if let Some(source) = source.as_ref().filter(|_| held > 0) {
@@ -308,8 +288,7 @@ impl Wrapped {
         }
         let skipped = said[..from].chars().count();
         let chars: Vec<(usize, char)> = said[from..].char_indices().map(|(at, c)| (from + at, c)).collect();
-        let room = room.saturating_sub(indent + lead);
-        let cut = (line.cut && format::width(&said) > room).then_some(room);
+        let cut = (line.cut && format::width(&said) > columns).then_some(columns);
         let ranges: Vec<Range<usize>> = if line.cut {
             std::iter::once(0..said.len()).collect()
         } else {
@@ -373,31 +352,13 @@ impl Wrapped {
                 Source {
                     text: 0,
                     range: sourced(&cells, row, row == last, line_source),
-                    indent: indent + lead,
+                    indent: wrap.indent + lead,
                     rendered: Some(Rendered { cells, line: line_source.clone() }),
                 }
             });
-            self.push(Row { line: Line::from(spans), source, marked: false, content, x }, range.start);
+            self.push(Row { line: Line::from(spans), source, marked: false, content }, range.start);
         }
     }
-}
-
-fn figures(lines: &[&markdown::Line], indent: usize, width: usize, page: Option<Page>) -> Vec<Option<(usize, usize)>> {
-    let mut placed = vec![None; lines.len()];
-    let Some(page) = page else {
-        return placed;
-    };
-    let mut at = 0;
-    while at < lines.len() {
-        let end = at + lines[at..].iter().take_while(|line| line.cut).count();
-        let wide = (lines[at..end].iter()).map(|line| line.lead_width() + format::width(&line.text())).max();
-        if let Some(wide) = wide.filter(|&wide| indent + wide > width) {
-            let left = (page.screen.saturating_sub(wide) / 2).max(2);
-            placed[at..end].fill(Some((left, wide)));
-        }
-        at = end + 1;
-    }
-    placed
 }
 
 fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
@@ -432,14 +393,13 @@ pub struct Block {
 struct Basis {
     reshaped: u64,
     width: usize,
-    page: Option<Page>,
     ui: Ui,
     column: usize,
 }
 
 impl Basis {
     fn resized(&self, next: &Basis) -> bool {
-        Basis { width: next.width, page: next.page, ..self.clone() } == *next
+        Basis { width: next.width, ..self.clone() } == *next
     }
 }
 
@@ -750,15 +710,8 @@ pub fn rename(key: &mut Key, renamed: &HashMap<Uuid, Uuid>) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Page {
-    pub x: usize,
-    pub screen: usize,
-}
-
 pub struct Look<'a> {
     pub width: usize,
-    pub page: Option<Page>,
     pub focused: bool,
     pub now: Instant,
     pub ui: &'a Ui,
@@ -768,13 +721,12 @@ pub struct Look<'a> {
 struct Shape {
     revision: u64,
     width: usize,
-    page: Option<Page>,
     column: usize,
 }
 
 impl Shape {
     fn new(revision: u64, look: &Look, column: usize) -> Shape {
-        Shape { revision, width: look.width, page: look.page, column }
+        Shape { revision, width: look.width, column }
     }
 }
 
@@ -806,7 +758,7 @@ impl Batch {
     pub fn estimate(&mut self) {
         let Sizing { shape, ui } = &self.sizing;
         let shape = *shape;
-        let look = Look { width: shape.width, page: shape.page, focused: false, now: Instant::now(), ui };
+        let look = Look { width: shape.width, focused: false, now: Instant::now(), ui };
         let mut bodies = Vec::new();
         let laid = (self.turns.iter())
             .map(|turn| {
@@ -1841,13 +1793,7 @@ impl Chat {
     }
 
     fn basis(&self, look: &Look) -> Basis {
-        Basis {
-            reshaped: self.reshaped,
-            width: look.width,
-            page: look.page,
-            ui: look.ui.clone(),
-            column: self.column(look.ui),
-        }
+        Basis { reshaped: self.reshaped, width: look.width, ui: look.ui.clone(), column: self.column(look.ui) }
     }
 
     fn streamed(&self) -> Streamed {
@@ -2188,7 +2134,10 @@ impl Chat {
     fn built(&self, block: &Block, look: &Look, mut rows: Rows) -> Rows {
         let column = self.column(look.ui);
         match &block.key {
-            Key::Empty => rows.push(Line::styled("No messages yet.", fg(P.muted))),
+            Key::Empty => {
+                let indent = if look.width == PAGE { column } else { 0 };
+                rows.push(Line::styled(format!("{}No messages yet.", " ".repeat(indent)), fg(P.muted)));
+            }
             Key::Live => {
                 if let Some(live) = &self.live {
                     self.live_card(&mut rows, live, block, look, column);
@@ -2213,11 +2162,6 @@ impl Chat {
                     }
                 }
                 rows.push(Line::default());
-            }
-        }
-        if block.key == Key::Empty {
-            for row in &mut rows.drawn {
-                row.x = look.page.map(|page| page.x);
             }
         }
         rows
@@ -2292,7 +2236,7 @@ impl Chat {
             }
             let rendering = rendered(rendering, wrapped, &said);
             let searched = said.which.0.map(|_| said.which.1);
-            let wrap = Wrap { text: said.text, indent, width: shape.width, page: shape.page, searched };
+            let wrap = Wrap { text: said.text, indent, width: shape.width, searched };
             let wrapped = wrapped.get_or_insert_with(Wrapped::default);
             wrapped.wrap(&rendering.lines(), &wrap);
             *height = wrapped.rows.len();

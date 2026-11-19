@@ -297,10 +297,8 @@ type Outcome = Result<(), Failure>;
 
 type Laid = runtime::Result<Session>;
 
-fn look_at<'a>(chat: &Chat, screen: u16, now: Instant, ui: &'a Ui) -> Look<'a> {
-    let column = chat.column(ui) as u16;
-    let (width, page) = (super::frame::width_at(screen, column), super::frame::page_at(screen, column));
-    Look { width, page, focused: false, now, ui }
+fn look_at(screen: u16, now: Instant, ui: &Ui) -> Look<'_> {
+    Look { width: super::frame::width_at(screen), focused: false, now, ui }
 }
 
 fn estimator() -> (Sender<Batch>, Receiver<Batch>) {
@@ -1120,7 +1118,7 @@ impl App {
             .name("lay-out".to_owned())
             .spawn(move || {
                 let chat = Chat::viewed(&runtime, id, view)?;
-                let mut blocks = chat.blocks(&look_at(&chat, screen, now, &ui));
+                let mut blocks = chat.blocks(&look_at(screen, now, &ui));
                 blocks.settle();
                 Ok(Session::new(chat, blocks))
             })
@@ -1146,7 +1144,7 @@ impl App {
             Ok(laid) => laid,
             Err(error) => return self.close_unloaded(chat_id, Failure::from(error).shown()),
         };
-        let batch = session.chat.sync(&self.runtime, &look_at(&session.chat, self.size.0, self.now(), &self.ui));
+        let batch = session.chat.sync(&self.runtime, &look_at(self.size.0, self.now(), &self.ui));
         if newest && self.chat().is_none() {
             self.show(session);
         } else {
@@ -1162,7 +1160,7 @@ impl App {
         else {
             return;
         };
-        if let Some(next) = chat.arrange(&mut transcript.blocks, &look_at(chat, screen, now, ui)) {
+        if let Some(next) = chat.arrange(&mut transcript.blocks, &look_at(screen, now, ui)) {
             transcript.blocks.adopt(next);
         }
     }
@@ -1172,7 +1170,7 @@ impl App {
         let Some(chat) = self.open_chat_mut(chat_id) else {
             return;
         };
-        let batch = chat.sync(&runtime, &look_at(chat, screen, now, &ui));
+        let batch = chat.sync(&runtime, &look_at(screen, now, &ui));
         chat.refresh_marker(&runtime);
         self.estimate(batch);
         self.lay_parked(chat_id);

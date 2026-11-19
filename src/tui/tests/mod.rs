@@ -1263,12 +1263,6 @@ fn measured_chat(app: &mut App) {
     to_transcript(app);
 }
 
-fn measured_rows(x: usize, measure: usize) -> Vec<String> {
-    (wrap(MEASURED, measure).iter())
-        .map(|line| format!("{}┃    {line}", " ".repeat(x - 5)).trim_end().to_owned())
-        .collect()
-}
-
 fn base_of(buffer: &Buffer) -> Color {
     buffer[(0, 0)].bg
 }

@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use uuid::Uuid;
 
 use super::app::{Action, App, Confirmation, End, Focus, Selection};
-use super::chat::{Blocks, Chat, Content, Key, Look, Match, Page, Row, Rows};
+use super::chat::{Blocks, Chat, Content, Key, Look, Match, Row, Rows};
 use super::editor::copying;
 use super::format::{self, width};
 use super::popup::{self, Outcome, Popup};
@@ -96,7 +96,6 @@ pub struct Shown {
     visible: usize,
     place: (Option<(Key, usize)>, usize, bool),
     width: usize,
-    page: Option<Page>,
     focused: bool,
     ui: Ui,
     scheme: ColorScheme,
@@ -243,7 +242,6 @@ impl Session {
             visible,
             place: (view.anchor, view.top, view.pinned),
             width: look.width,
-            page: look.page,
             focused: look.focused,
             ui: look.ui.clone(),
             scheme,
@@ -282,14 +280,11 @@ impl Session {
         drawn
     }
 
-    pub fn kept(&self, look: &Look, visible: usize, scheme: ColorScheme) -> Option<&[Drawn]> {
-        let (shown, rows) = self.kept.as_ref()?;
-        (self.shown(look, visible, scheme).as_ref() == Some(shown)).then_some(rows)
-    }
-
     pub fn window(&mut self, look: &Look, visible: usize, scheme: ColorScheme) -> Vec<Drawn> {
-        if let Some(rows) = self.kept(look, visible, scheme) {
-            return rows.to_vec();
+        if let Some((shown, rows)) = &self.kept
+            && self.shown(look, visible, scheme).as_ref() == Some(shown)
+        {
+            return rows.clone();
         }
         let (chat, view) = (&self.chat, &mut self.transcript);
         let blocks = &mut view.blocks;
@@ -427,19 +422,13 @@ impl Session {
 
 impl App {
     pub fn look(&self) -> Look<'_> {
-        Look {
-            width: self.transcript_width(),
-            page: self.reading(),
-            focused: self.focus == Focus::Transcript,
-            now: self.now(),
-            ui: &self.ui,
-        }
+        Look { width: self.transcript_width(), focused: self.focus == Focus::Transcript, now: self.now(), ui: &self.ui }
     }
 
     pub fn session(&mut self) -> Option<(&mut Session, Look<'_>, usize)> {
-        let Look { width, page, focused, now, .. } = self.look();
+        let Look { width, focused, now, .. } = self.look();
         let visible = usize::from(self.layout.transcript);
-        Some((self.shown.as_mut()?, Look { width, page, focused, now, ui: &self.ui }, visible))
+        Some((self.shown.as_mut()?, Look { width, focused, now, ui: &self.ui }, visible))
     }
 
     fn laid_out(&mut self) -> Option<(&mut Session, Look<'_>, usize)> {

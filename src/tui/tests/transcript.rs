@@ -1347,6 +1347,8 @@ fn slash_opens_the_search_line_over_the_transcripts_top_row_keeping_its_bar_and_
     let buffer = draw(&mut app, 80, 24);
     let shown = [text_row(&buffer, 0), buffer[(79, 0)].symbol().to_owned(), row(&buffer, 23)];
     assert_eq!(shown, ["  🔍 MESSAGE 1".to_owned(), "│".to_owned(), status]);
+    let buffer = draw(&mut app, 160, 24);
+    assert_eq!(cells(&buffer, 0, 154, 160), "  │   ", "the bar in the 2 columns right of the page");
 }
 
 #[test]
@@ -3308,46 +3310,6 @@ fn every_match_in_a_cut_line_highlights_its_ellipsis() {
     let buffer = draw(&mut app, 40, 30);
     assert!(row(&buffer, 29).contains("2/2"), "{:?}", row(&buffer, 29));
     assert_eq!(buffer[(37, y)].bg, P.accent, "the … stands for the second match too");
-}
-
-#[test]
-fn a_click_reads_the_kept_window_as_a_built_one() {
-    let (mut app, _events) = start();
-    let mut cases = vec![(new_chat(&mut app), "No messages yet.")];
-    let wide = format!("```\nlet wide = \"{}\";\n```", "w".repeat(110));
-    cases.extend([
-        (reply_chat(&mut app, &format!("Some prose.\n\n{wide}")), "Some prose."),
-        (String::new(), "let wide"),
-    ]);
-    draw(&mut app, 120, 40);
-    to_transcript(&mut app);
-    let mut placed = Vec::new();
-    for (chat, text) in cases {
-        if !chat.is_empty() {
-            app.perform(Action::OpenChat(chat));
-        }
-        let y = row_of(&draw(&mut app, 120, 40), text);
-        placed.push(shown_session(&app).kept.as_ref().unwrap().1[usize::from(y)].1.x.is_some());
-        let mut cells = Vec::new();
-        for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Drag(MouseButton::Left)] {
-            draw(&mut app, 120, 40);
-            for _ in 0..2 {
-                mouse(&mut app, kind, 30, y);
-                cells.push(shown_session(&app).selection.head.clone().unwrap());
-            }
-        }
-        assert!(cells.iter().all(|cell| *cell == cells[0]), "{text}: kept and built agree");
-    }
-    assert_eq!(placed, [true, false, true], "a figure's rows carry an x as the empty block's do");
-    set_live(&mut app, Generate::Send(String::new()));
-    advance(12_000);
-    let y = row_of(&draw(&mut app, 120, 40), "Still waiting");
-    let cell = |app: &mut App| {
-        mouse(app, MouseEventKind::Down(MouseButton::Left), 30, y);
-        shown_session(app).selection.head.clone().unwrap()
-    };
-    let live = cell(&mut app);
-    assert_eq!((live.key, cell(&mut app)), (super::chat::Key::Live, live), "the live block's row");
 }
 
 fn twelve_long() -> (App, String) {

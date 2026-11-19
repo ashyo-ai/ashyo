@@ -9,7 +9,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::app::{App, Focus, Report, Selection};
-use super::chat::Page;
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{Dock, LIMIT, LOADING_MODELS, Source, no_models};
 use super::format::{cut, spans_width, truncate, width, wrap_words};
@@ -27,7 +26,7 @@ const PROMPT_CAP: f64 = 0.40;
 const COMPOSER_CHROME: i32 = 1;
 const COMPOSER_GUTTER: u16 = 2;
 const TRANSCRIPT_GUTTER: u16 = 2;
-const MEASURE: usize = 100;
+pub const PAGE: usize = 150;
 const NOTE_ROWS: usize = 2;
 
 pub const QUIT_QUESTION: &str = "A generation is running. Quit anyway? [y/N]";
@@ -125,14 +124,8 @@ fn text_width(screen: u16) -> usize {
     usize::from(screen.saturating_sub(2 + COMPOSER_GUTTER))
 }
 
-pub fn page_at(screen: u16, column: u16) -> Option<Page> {
-    let screen = usize::from(screen);
-    let x = usize::from(TRANSCRIPT_GUTTER + column).max(screen.saturating_sub(MEASURE) / 2);
-    (x + MEASURE <= screen.saturating_sub(2)).then_some(Page { x, screen })
-}
-
-pub fn width_at(screen: u16, column: u16) -> usize {
-    page_at(screen, column).map_or(text_width(screen), |_| usize::from(column) + MEASURE)
+pub fn width_at(screen: u16) -> usize {
+    text_width(screen).min(PAGE)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -194,12 +187,12 @@ impl App {
         self.chat().map_or(0, |chat| chat.column(&self.ui)) as u16
     }
 
-    pub fn reading(&self) -> Option<Page> {
-        page_at(self.size.0, self.column())
+    pub fn reading(&self) -> Option<usize> {
+        (self.transcript_width() == PAGE).then(|| (usize::from(self.size.0) - PAGE) / 2 + usize::from(self.column()))
     }
 
     pub fn transcript_x(&self) -> u16 {
-        self.reading().map_or(TRANSCRIPT_GUTTER + self.column(), |page| page.x as u16)
+        self.reading().map_or(TRANSCRIPT_GUTTER + self.column(), |x| x as u16)
     }
 
     pub fn transcript_left(&self) -> u16 {
@@ -207,7 +200,7 @@ impl App {
     }
 
     pub fn transcript_width(&self) -> usize {
-        width_at(self.size.0, self.column())
+        width_at(self.size.0)
     }
 
     pub fn prompt_lines(&self) -> Vec<String> {
@@ -340,8 +333,7 @@ impl App {
         let Some(search) = &mut self.search else {
             return;
         };
-        let cleared =
-            Rect { y: line.y, height: 1, width: (line.right() - taken.x).max(taken.width.saturating_sub(1)), ..taken };
+        let cleared = Rect { y: line.y, height: 1, width: (line.right() + 1).min(taken.right()) - taken.x, ..taken };
         frame.render_widget(Clear, cleared);
         let buffer = frame.buffer_mut();
         buffer.set_style(cleared, theme::screen());
@@ -407,12 +399,10 @@ impl App {
         let buffer = frame.buffer_mut();
         for (i, (spot, row, lit)) in shown.iter().enumerate() {
             let y = i as u16;
-            if focused && row.marked && row.x.is_none_or(|x| x as u16 > bar) {
+            if focused && row.marked {
                 buffer[(bar, y)].set_symbol("┃").set_style(fg(P.accent));
             }
-            let origin = row.x.map_or(left, |x| x as u16);
-            let text = if row.x.is_some() { w.saturating_sub(2 + origin) } else { text };
-            buffer.set_line(origin, y, &row.line, text);
+            buffer.set_line(left, y, &row.line, text);
             for (columns, here) in lit {
                 let style = if *here {
                     Style::new().bg(P.accent).fg(P.on_accent).add_modifier(Modifier::BOLD)
@@ -421,7 +411,7 @@ impl App {
                 };
                 let clip = |column: usize| column.min(usize::from(text)) as u16;
                 let (from, to) = (clip(columns.start), clip(columns.end));
-                buffer.set_style(Rect::new(origin + from, y, to - from, 1), style);
+                buffer.set_style(Rect::new(left + from, y, to - from, 1), style);
             }
             if let (Some((start, end)), Some(source)) = (bounds, &row.source)
                 && ((start.0, start.1)..=(end.0, end.1)).contains(spot)
@@ -431,12 +421,12 @@ impl App {
                 let to = if *spot == (end.0, end.1) { end.2 + 1 } else { row_width };
                 let to = to.min(row_width).min(usize::from(text));
                 if from < to {
-                    let cells = Rect::new(origin + from as u16, y, (to - from) as u16, 1);
+                    let cells = Rect::new(left + from as u16, y, (to - from) as u16, 1);
                     buffer.set_style(cells, Style::new().bg(P.selection));
                 }
             }
         }
-        scrollbar(buffer, Rect { height: self.layout.transcript, ..region }, top, total);
+        scrollbar(buffer, Rect { width: left + text + 2, ..region }, top, total);
         let anchor = shown.iter().position(|(_, row, _)| row.marked);
         let asked = self.shown.as_mut().and_then(|session| session.confirmation.as_mut());
         if let (Some(asked), Some(y)) = (asked, anchor) {
@@ -462,7 +452,7 @@ impl App {
             Span::styled(format!("Generating… {time}"), fg(P.muted)),
         ]);
         let y = self.layout.prompt_top() - 1;
-        let x = self.reading().map_or(0, |page| page.x as u16);
+        let x = self.reading().map_or(0, |x| x as u16);
         frame.buffer_mut().set_line(x, y, &line, self.size.0 - x);
     }
 

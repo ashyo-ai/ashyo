@@ -772,18 +772,11 @@ impl App {
     }
 
     fn transcript_cell(&self, x: u16, y: u16) -> Option<End> {
-        let session = self.shown.as_ref()?;
-        let view = &session.transcript;
+        let view = &self.shown.as_ref()?.transcript;
         let blocks = &view.blocks;
         let (at, row) = blocks.locate((view.top + usize::from(y)).min(blocks.total().saturating_sub(1)))?;
-        let block = &blocks.list()[at];
-        let kept = session.kept(&self.look(), usize::from(self.layout.transcript), self.scheme());
-        let placed = match kept.and_then(|rows| rows.iter().find(|(spot, ..)| *spot == (at, row))) {
-            Some((_, each, _)) => each.x,
-            None => session.chat.block_rows(block, &self.look()).drawn.get(row).and_then(|each| each.x),
-        };
-        let start = placed.map_or(self.transcript_left(), |x| x as u16);
-        Some(End { key: block.key, at, row, column: usize::from(x.saturating_sub(start)) })
+        let column = usize::from(x.saturating_sub(self.transcript_left()));
+        Some(End { key: blocks.list()[at].key, at, row, column })
     }
 
     fn composer_byte(&self, x: u16, y: u16) -> usize {
