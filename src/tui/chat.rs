@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Instant;
 
-use ashyo::chat::{Message, Role, Timestamp, Timing, Tokens, Turn};
+use ashyo::chat::{Message, Role, Timestamp, Tokens, Turn};
 use ashyo::config::Ui;
 use ashyo::runtime::{self, Branching, Direction, Runtime};
 use ashyo::transcript;
@@ -840,10 +840,9 @@ fn card_size(
     };
     let (width, column) = (look.width, shape.column);
     let model = message.reply.as_deref();
-    let timing = model.map_or(Timing::default(), |model| model.timing);
     let mut rows = 1;
-    if timed && measured(timing).is_some() {
-        rows += 5 + usize::from(generation_tokens(message.generated_tokens()).is_some());
+    if timed && positive(message.duration()).is_some() {
+        rows += 4 + usize::from(generation_tokens(message.generated_tokens()).is_some());
     }
     let id = Some(message.id);
     let reasoning = model.map_or("", |model| model.reasoning.as_str());
@@ -1650,12 +1649,13 @@ impl Chat {
     }
 
     pub fn toggle_timing(&mut self) {
-        let measures = |message: &Message| message.reply.as_deref().and_then(|model| measured(model.timing)).is_some();
         let Some((at, _)) = self.selection().filter(|&(first, last)| first == last) else {
             return;
         };
         let turn = &self.turns[at];
-        let Some(message) = turn.active().filter(|message| !self.streams(turn.id) && measures(message)) else {
+        let Some(message) =
+            turn.active().filter(|message| !self.streams(turn.id) && positive(message.duration()).is_some())
+        else {
             return;
         };
         if !self.timed.remove(&message.id) {
@@ -2343,15 +2343,15 @@ impl Chat {
             header.push(Span::styled(piece, fg(P.muted)));
         }
         let model = message.reply.as_deref();
-        let (content, reasoning, timing) = match swiping {
-            Some(live) => (live_text(live, now), live.reasoning.as_str(), live.timing),
+        let (content, reasoning, seconds) = match swiping {
+            Some(live) => (live_text(live, now), live.reasoning.as_str(), live.seconds),
             None => (
                 Cow::Borrowed(message.content.as_str()),
                 model.map_or("", |model| model.reasoning.as_str()),
-                model.map_or(Timing::default(), |model| model.timing),
+                message.duration(),
             ),
         };
-        let measured = measured(timing);
+        let measured = positive(seconds);
         let (tokens, generated) = match swiping {
             Some(_) => (Tokens::default(), None),
             None => (message.current_tokens(), generation_tokens(message.generated_tokens())),
@@ -2382,8 +2382,12 @@ impl Chat {
             header.push(Span::styled(format!("{}edited", apart(&header)), fg(P.muted)));
         }
         rows.push(Line::from(header));
-        if swiping.is_none() && self.timed(turn) && measured.is_some() {
-            for line in timing_lines(message.time_created, timing, generated) {
+        if swiping.is_none()
+            && self.timed(turn)
+            && let Some(seconds) = measured
+        {
+            let received = model.and_then(|model| model.timing.reply_received_time);
+            for line in timing_lines(message.time_created, received, seconds, generated) {
                 rows.push(Line::styled(format!("{}{line}", " ".repeat(column)), fg(P.dim)));
             }
         }
@@ -2429,11 +2433,6 @@ fn positive(seconds: f64) -> Option<f64> {
     (seconds > 0.0).then_some(seconds)
 }
 
-fn measured(timing: Timing) -> Option<f64> {
-    let total = positive(timing.content_duration).unwrap_or(0.0) + positive(timing.reasoning_duration).unwrap_or(0.0);
-    positive(total)
-}
-
 fn generation_tokens(tokens: Tokens) -> Option<u64> {
     let completion = tokens.completion.filter(|&completion| completion > 0)?;
     Some(u64::from(completion) + u64::from(tokens.reasoning.unwrap_or(0)))
@@ -2446,8 +2445,7 @@ fn token_count(tokens: Tokens) -> Option<u64> {
     }
 }
 
-fn timing_lines(queued: Timestamp, timing: Timing, tokens: Option<u64>) -> Vec<String> {
-    let received = timing.reply_received_time;
+fn timing_lines(queued: Timestamp, received: Option<Timestamp>, seconds: f64, tokens: Option<u64>) -> Vec<String> {
     let first_token = received
         .map(|received| received.jiff().duration_since(queued.jiff()).as_secs_f64())
         .filter(|&seconds| seconds >= 0.0);
@@ -2455,10 +2453,9 @@ fn timing_lines(queued: Timestamp, timing: Timing, tokens: Option<u64>) -> Vec<S
         format!("Generation queued: {}", format::timestamp(Some(queued))),
         format!("Reply received: {}", format::timestamp(received)),
         format!("Time to first token: {}", format::seconds(first_token)),
-        format!("Generation time: {}", format::seconds(positive(timing.content_duration))),
-        format!("Thinking time: {}", format::seconds(positive(timing.reasoning_duration))),
+        format!("Generation time: {}", format::seconds(Some(seconds))),
     ];
-    if let (Some(tokens), Some(seconds)) = (tokens, measured(timing)) {
+    if let Some(tokens) = tokens {
         #[expect(clippy::cast_precision_loss)]
         let rate = tokens as f64 / seconds;
         lines.push(format!("Token rate: {rate:.1} t/s"));

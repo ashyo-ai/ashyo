@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{Patch, Role, SettingsPatch, Spot, Timing, TreeViewKind};
+use ashyo::chat::{Patch, Role, SettingsPatch, Spot, TreeViewKind};
 use ashyo::config::{ImportedItem, Kind, LogLevel, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 pub use ashyo::runtime::Generate;
@@ -91,7 +91,7 @@ pub struct Live {
     pub generate: Generate,
     pub content: String,
     pub reasoning: String,
-    pub timing: Timing,
+    pub seconds: f64,
     pub started: Instant,
     pub turn: Option<TurnView>,
     pub received: bool,
@@ -103,7 +103,7 @@ impl Live {
             generate,
             content: String::new(),
             reasoning: String::new(),
-            timing: Timing::default(),
+            seconds: 0.0,
             started,
             turn: None,
             received: false,
@@ -1588,7 +1588,7 @@ impl App {
                     chat.replace(turn);
                 }
             }
-            StreamEvent::Delta { chat_id, content, reasoning, timing } => {
+            StreamEvent::Delta { chat_id, content, reasoning, seconds } => {
                 let Some(chat) = self.open_chat_mut(&chat_id) else {
                     return;
                 };
@@ -1597,7 +1597,7 @@ impl App {
                 };
                 live.content.push_str(&content);
                 live.reasoning.push_str(&reasoning);
-                live.timing = timing;
+                live.seconds = seconds;
                 live.received = true;
             }
             StreamEvent::Finished { chat_id, turn } => {

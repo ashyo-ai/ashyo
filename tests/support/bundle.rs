@@ -53,11 +53,11 @@ pub fn user(id: &str) -> Message {
     message(id, Role::User, "User")
 }
 
-pub fn generated(id: &str, content_duration: f64, reasoning_duration: f64) -> Message {
+pub fn generated(id: &str, generation_duration: f64) -> Message {
     let model = ModelReply {
         provider: Some("koboldcpp".into()),
         reasoning: Arc::new("hmm".into()),
-        timing: Timing { content_duration, reasoning_duration, reply_received_time: None },
+        timing: Timing { generation_duration, reply_received_time: None },
         ..ModelReply::default()
     };
     Message { reply: Some(Box::new(model)), ..message(id, Role::Assistant, "Assistant") }

@@ -265,7 +265,7 @@ fn a_send_adds_the_sent_message_counted_and_restamps_a_stale_earlier_one() {
 
 #[test]
 fn a_reply_is_the_characters_model_message_with_its_provider_model_counts_and_timing() {
-    let Sent { runtime, id, .. } = sent();
+    let Sent { runtime, id, logged, .. } = sent();
     let character = live_chat(&runtime, &id).state.selection(Kind::Character).map(str::to_owned);
     let message = tail_model_message(&runtime, &id);
     let model = message.reply.as_deref().unwrap();
@@ -274,7 +274,9 @@ fn a_reply_is_the_characters_model_message_with_its_provider_model_counts_and_ti
     assert_eq!((model.provider.as_deref(), model.model.as_deref()), (Some("KoboldCPP"), Some("stub-model")));
     let counts = (model.completion_tokens, message.content_tokens, message.content_hash.is_some());
     assert_eq!((counts, model.reasoning_tokens, model.reasoning_hash), ((13, Some(12), true), 0, None));
-    assert!(model.timing.reply_received_time.is_some() && model.timing.content_duration >= 0.0);
+    assert!(model.timing.reply_received_time.is_some() && model.timing.generation_duration > 0.0);
+    let summary = format!(" content tokens; {:.3} s of generation", model.timing.generation_duration);
+    assert!(logged.iter().any(|line| line.starts_with("INFO ") && line.ends_with(&summary)), "{logged:#?}");
 }
 
 #[test]

@@ -87,7 +87,7 @@ impl Message {
     }
 
     pub fn duration(&self) -> f64 {
-        self.reply.as_ref().map_or(0.0, |model| model.timing.content_duration + model.timing.reasoning_duration)
+        self.reply.as_ref().map_or(0.0, |model| model.timing.generation_duration)
     }
 
     pub fn edit(&mut self, content: String, now: Timestamp) {

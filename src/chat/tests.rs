@@ -107,11 +107,7 @@ fn generated(content: &str) -> Message {
         completion_tokens: 12,
         reasoning_tokens: 3,
         reasoning_hash: Some([0xcd; 16]),
-        timing: Timing {
-            content_duration: 1.25,
-            reasoning_duration: 0.5,
-            reply_received_time: Some(ts("2026-08-02T10:04:17.123456Z")),
-        },
+        timing: Timing { generation_duration: 1.75, reply_received_time: Some(ts("2026-08-02T10:04:17.123456Z")) },
     };
     Message { reply: Some(Box::new(model)), ..human(Role::Assistant, "Assistant", content) }
 }

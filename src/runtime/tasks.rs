@@ -83,7 +83,7 @@ mod tests {
     }
 
     fn add_turn(runtime: &Runtime, chat_id: &str, name: &str, messages: &[&str], parent: Option<&str>) {
-        let made = turn(name, messages.iter().map(|message| generated(message, 0.0, 0.0)).collect(), 0);
+        let made = turn(name, messages.iter().map(|message| generated(message, 0.0)).collect(), 0);
         populate(runtime, chat_id, |chat| match parent {
             Some(parent) => chat.register_reply(Turn { parent: Some(uuid(parent)), ..made }),
             None => chat.register_turn(made),
@@ -148,7 +148,7 @@ mod tests {
         let (runtime, chat_id) = tea();
         runtime.edit_message(&chat_id, uuid("a"), uuid("a1"), "Edited.").unwrap();
         reloads(&runtime, &chat_id);
-        let alternate = |chat: &mut Chat| chat.append_message(uuid("b"), generated("b2", 0.0, 0.0)).unwrap();
+        let alternate = |chat: &mut Chat| chat.append_message(uuid("b"), generated("b2", 0.0)).unwrap();
         runtime.with_chat(&chat_id, alternate).unwrap();
         reloads(&runtime, &chat_id);
         runtime.swipe_turn(&chat_id, uuid("b"), Direction::Left).unwrap();

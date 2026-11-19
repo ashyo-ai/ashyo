@@ -8,7 +8,7 @@ use log::{Level, debug, info, log, trace, warn};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, Message, Text, Timing, Turn};
+use crate::chat::{self, Chat, Message, Text, Turn};
 use crate::config::{GenerationType, Kind};
 use crate::context::{Replan, Snapshot, effective_context_size, ensure_chat_context_size};
 use crate::prompt::apply_context_formatting;
@@ -26,7 +26,7 @@ pub enum StreamEvent {
     Start { chat_id: String, turn: TurnView },
     Append { chat_id: String, turn: TurnView },
     Update { chat_id: String, turn: TurnView },
-    Delta { chat_id: String, content: String, reasoning: String, timing: Timing },
+    Delta { chat_id: String, content: String, reasoning: String, seconds: f64 },
     Finished { chat_id: String, turn: TurnView },
     Stopped { chat_id: String, turn: TurnView },
     Discarded { chat_id: String, turn: Option<TurnView>, stopped: bool },
@@ -280,12 +280,12 @@ impl Runtime {
         Ok(())
     }
 
-    fn publish_delta(&self, chat_id: &str, message: &mut Message, chunk: (String, String)) {
+    fn publish_delta(&self, chat_id: &str, seconds: f64, chunk: (String, String)) {
         self.lock().publish(StreamEvent::Delta {
             chat_id: chat_id.to_owned(),
             content: chunk.0,
             reasoning: chunk.1,
-            timing: message.reply_mut().timing,
+            seconds,
         });
     }
 
@@ -468,14 +468,12 @@ impl<'a> Connection<'a> {
         let content_tokens = message.content_tokens.map_or_else(|| "uncounted".to_owned(), |tokens| tokens.to_string());
         let model = message.reply_mut();
         let summary = format!(
-            "{} prompt items; {} completion, {} reasoning, and {} content tokens; {:.3} s of \
-             content and {:.3} s of reasoning",
+            "{} prompt items; {} completion, {} reasoning, and {} content tokens; {:.3} s of generation",
             snapshot.plan.selected.len(),
             model.completion_tokens,
             model.reasoning_tokens,
             content_tokens,
-            model.timing.content_duration,
-            model.timing.reasoning_duration,
+            model.timing.generation_duration,
         );
         let generated = generated.or_else(|error| {
             if !request.stop_requested() {
@@ -594,7 +592,7 @@ impl<'a> Connection<'a> {
         let runtime = self.runtime;
         runtime.run_request_stream(request, |delta| {
             if let Some(text) = state.apply_delta(message, snapshot, delta, runtime.source.now()) {
-                runtime.publish_delta(chat_id, message, text);
+                runtime.publish_delta(chat_id, message.duration(), text);
             }
             if state.ended() && !request.stop_requested() {
                 info!("Generation in chat {chat_id} reached a line where the persona speaks; the reply ends there");
@@ -603,7 +601,7 @@ impl<'a> Connection<'a> {
             }
         })?;
         if let Some(text) = state.flush(message, snapshot) {
-            runtime.publish_delta(chat_id, message, text);
+            runtime.publish_delta(chat_id, message.duration(), text);
         }
         Ok(())
     }

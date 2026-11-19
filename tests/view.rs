@@ -586,7 +586,7 @@ fn human(id: Uuid, content: &str) -> Message {
 
 fn model(id: Uuid, content: &str) -> Message {
     let reply_received_time = Some(ts("2026-08-02T10:02:01.500000Z"));
-    let timing = Timing { content_duration: 1.5, reasoning_duration: 0.0, reply_received_time };
+    let timing = Timing { generation_duration: 1.5, reply_received_time };
     let (provider, model) = (Some("KoboldCPP".into()), Some("tiny".into()));
     let content = Arc::new(content.into());
     let model = ModelReply { provider, model, completion_tokens: 3, timing, ..ModelReply::default() };

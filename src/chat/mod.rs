@@ -193,8 +193,7 @@ pub struct ModelReply {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Timing {
-    pub content_duration: f64,
-    pub reasoning_duration: f64,
+    pub generation_duration: f64,
     pub reply_received_time: Option<Timestamp>,
 }
 

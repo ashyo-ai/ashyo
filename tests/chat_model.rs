@@ -129,7 +129,7 @@ fn append_message_activates_it() {
 
 #[test]
 fn editing_marks_the_message_turn_and_chat() {
-    let mut chat = chat(vec![turn("t", vec![user("u"), generated("g", 0.0, 0.0)], 0)]);
+    let mut chat = chat(vec![turn("t", vec![user("u"), generated("g", 0.0)], 0)]);
     chat.change_message(id("t"), id("u"), |message, now| message.edit("  as given\n".to_owned(), now)).unwrap();
     let message = &chat.turns[0].alternates[0];
     assert!(message.reply.is_none(), "a human message");
@@ -141,8 +141,7 @@ fn editing_marks_the_message_turn_and_chat() {
 
 #[test]
 fn an_edit_hides_the_stale_counts_and_keeps_the_generation_s_own() {
-    let mut message =
-        Message { content: Arc::new("A reply.".into()), content_tokens: Some(2), ..generated("m", 0.0, 0.0) };
+    let mut message = Message { content: Arc::new("A reply.".into()), content_tokens: Some(2), ..generated("m", 0.0) };
     message.content_hash = Some(hash("A reply."));
     let reply = message.reply_mut();
     (reply.completion_tokens, reply.reasoning, reply.reasoning_tokens) = (7, Arc::new("Thinking.".into()), 3);
@@ -188,7 +187,7 @@ fn excerpt_is_the_tail_turns_active_content_collapsed() {
 #[test]
 fn only_a_model_message_has_a_duration() {
     assert_eq!(user("a").duration(), 0.0);
-    assert_eq!(generated("g", 1.5, 0.25).duration(), 1.75);
+    assert_eq!(generated("g", 1.75).duration(), 1.75);
     assert_eq!(Chat::new(None).meta().duration, 0);
 }
 
@@ -199,9 +198,7 @@ fn a_chats_duration_rounds_the_sum_of_its_active_messages() {
             durations
                 .iter()
                 .enumerate()
-                .map(|(i, &d)| {
-                    turn(&i.to_string(), vec![generated(&format!("m{i}"), d, 0.0), generated("x", 99.0, 0.0)], 0)
-                })
+                .map(|(i, &d)| turn(&i.to_string(), vec![generated(&format!("m{i}"), d), generated("x", 99.0)], 0))
                 .chain([turn("u", vec![user("u")], 0)])
                 .collect(),
         )
@@ -713,8 +710,8 @@ fn transcript() -> Vec<Turn> {
             "t2",
             vec![
                 message("m3", Role::Assistant, "Aria"),
-                generated("m4", 0.0, 0.0),
-                Message { content: Arc::new(" Last\n reply ".into()), ..generated("m5", 2.0, 0.5) },
+                generated("m4", 0.0),
+                Message { content: Arc::new(" Last\n reply ".into()), ..generated("m5", 2.5) },
             ],
             2,
         ),
@@ -845,7 +842,7 @@ fn loads_without(kind: &str, remove: fn(&mut Value)) {
     *full_state.overrides_mut(Kind::Character).unwrap() = map(json!({"description": "Tea."}));
     let loaded_turns = vec![turn(
         "t",
-        vec![message("a", Role::User, "Ada"), message("b", Role::Assistant, "Aria"), generated("c", 1.0, 0.5)],
+        vec![message("a", Role::User, "Ada"), message("b", Role::Assistant, "Aria"), generated("c", 1.5)],
         0,
     )];
     let (memory, runtime) = scratch::seeded(&full_config);

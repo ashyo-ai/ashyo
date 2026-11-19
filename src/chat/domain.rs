@@ -1426,7 +1426,7 @@ mod tests {
     fn a_chat_read_in_parts_counts_its_paths_duration_and_saves_a_stored_one_that_is_off() {
         let timed = |chat: &Chat, parent: Option<Uuid>, seconds: f64| {
             let mut message = crate::chat::Message::model(chat, &Config::default());
-            message.reply_mut().timing.content_duration = seconds;
+            message.reply_mut().timing.generation_duration = seconds;
             Turn { parent, ..Turn::new(message) }
         };
         let mut chat = Chat::new(None);

@@ -182,8 +182,6 @@ fn seconds_between(later: Timestamp, earlier: Timestamp) -> f64 {
 #[derive(Debug)]
 pub(super) struct GenerationState {
     generation_start: Option<Timestamp>,
-    reasoning_end: Option<Timestamp>,
-    seen_reasoning: bool,
     parser: ReasoningParser,
     cleanup: ReplyCleanup,
 }
@@ -192,8 +190,6 @@ impl GenerationState {
     pub(super) fn new(chat: &Chat, config: &Config) -> Result<GenerationState> {
         Ok(GenerationState {
             generation_start: None,
-            reasoning_end: None,
-            seen_reasoning: false,
             parser: ReasoningParser::new(chat, config)?,
             cleanup: ReplyCleanup::new(chat, config)?,
         })
@@ -201,31 +197,6 @@ impl GenerationState {
 
     pub(super) fn ended(&self) -> bool {
         self.cleanup.ended
-    }
-
-    fn update_durations(&self, model: &mut ModelReply, now: Timestamp) {
-        let (content, reasoning) = match (self.generation_start, self.reasoning_end) {
-            (None, _) => (0.0, 0.0),
-            (Some(start), Some(end)) => (seconds_between(now, end), seconds_between(end, start)),
-            (Some(start), None) if self.seen_reasoning => (0.0, seconds_between(now, start)),
-            (Some(start), None) => (seconds_between(now, start), 0.0),
-        };
-        model.timing.content_duration = content;
-        model.timing.reasoning_duration = reasoning;
-    }
-
-    fn time_chunk(&mut self, model: &mut ModelReply, content: &str, reasoning: &str, now: Timestamp) {
-        if self.generation_start.is_none() && !(content.is_empty() && reasoning.is_empty()) {
-            self.generation_start = Some(now);
-            model.timing.reply_received_time.get_or_insert(now);
-        }
-        if !reasoning.is_empty() {
-            self.seen_reasoning = true;
-        }
-        if !content.is_empty() && self.seen_reasoning && self.reasoning_end.is_none() {
-            self.reasoning_end = Some(now);
-        }
-        self.update_durations(model, now);
     }
 
     pub(super) fn apply_delta(
@@ -261,7 +232,9 @@ impl GenerationState {
         if content.is_empty() && reasoning.is_empty() {
             return None;
         }
-        self.time_chunk(model, &content, &reasoning, now);
+        let start = *self.generation_start.get_or_insert(now);
+        model.timing.reply_received_time.get_or_insert(now);
+        model.timing.generation_duration = seconds_between(now, start);
         let content = self.cleanup.push(&content);
         if content.is_empty() && reasoning.is_empty() {
             return None;
@@ -288,7 +261,7 @@ impl GenerationState {
         if model.timing.reply_received_time.is_none() {
             model.timing.reply_received_time = self.generation_start;
         }
-        self.update_durations(model, now);
+        model.timing.generation_duration = self.generation_start.map_or(0.0, |start| seconds_between(now, start));
     }
 }
 
@@ -332,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_is_split_from_the_content_across_chunks_and_both_are_timed() {
+    fn reasoning_is_split_from_the_content_across_chunks_and_the_reply_timed_from_its_first_chunk() {
         let (chat, config) = delimited("<think>", "</think>");
         let (mut state, mut message, mut snapshot) = generating(&chat, &config);
         let mut shown = Vec::new();
@@ -340,15 +313,18 @@ mod tests {
             shown.push(state.apply_delta(&mut message, &mut snapshot, &said(chunk), at(second)));
             if second == 1 {
                 let timing = message.reply_mut().timing;
-                assert_eq!((timing.reasoning_duration, timing.reply_received_time), (0.0, Some(at(1))), "at its first");
+                assert_eq!(
+                    (timing.generation_duration, timing.reply_received_time),
+                    (0.0, Some(at(1))),
+                    "at its first"
+                );
             }
         }
         assert_eq!(shown, [None, Some(split("", "Plan")), Some(split("", " it.")), Some(split("Answer.", ""))]);
         state.finish(message.reply_mut(), at(6));
         let model = message.reply.as_deref().unwrap();
         assert_eq!((message.content.as_str(), model.reasoning.as_str()), ("Answer.", "Plan it."));
-        let timing = model.timing;
-        assert_eq!((timing.reasoning_duration, timing.content_duration), (2.0, 3.0));
+        assert_eq!(model.timing.generation_duration, 5.0);
         assert!(snapshot.streamed_reasoning);
     }
 

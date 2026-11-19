@@ -708,7 +708,7 @@ fn delta(chat_id: &str, content: &str) -> StreamEvent {
         chat_id: chat_id.to_owned(),
         content: content.to_owned(),
         reasoning: String::new(),
-        timing: Timing { content_duration: 0.5, ..Timing::default() },
+        seconds: 0.5,
     }
 }
 
@@ -1204,8 +1204,7 @@ struct Figures {
     content_tokens: Option<u32>,
     completion_tokens: u32,
     reasoning_tokens: u32,
-    content_duration: f64,
-    reasoning_duration: f64,
+    generation_duration: f64,
     received: Option<f64>,
 }
 
@@ -1225,8 +1224,7 @@ fn add_figured_turn(app: &App, id: &str, figures: Figures) {
         model.completion_tokens = figures.completion_tokens;
         model.reasoning_tokens = figures.reasoning_tokens;
         model.timing = Timing {
-            content_duration: figures.content_duration,
-            reasoning_duration: figures.reasoning_duration,
+            generation_duration: figures.generation_duration,
             reply_received_time: figures.received.map(|seconds| {
                 ashyo::chat::Timestamp::from_jiff(queued().jiff() + jiff::SignedDuration::from_secs_f64(seconds))
                     .unwrap()
