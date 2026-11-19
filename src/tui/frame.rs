@@ -78,7 +78,9 @@ impl Layout {
         if rows > 0 && room >= 1 {
             layout.dock = rows.min(LIMIT).min(room as usize) as u16;
         }
-        layout.transcript = (avail - composer - i32::from(layout.dock)).max(0) as u16;
+        let squeezed = i32::from(activity == 2 && avail - composer - i32::from(layout.dock) < MIN_TRANSCRIPT_ROWS);
+        layout.activity -= squeezed as u16;
+        layout.transcript = (avail + squeezed - composer - i32::from(layout.dock)).max(0) as u16;
         layout
     }
 
@@ -94,12 +96,8 @@ impl Layout {
         self.refusal_top() + self.refusal
     }
 
-    pub fn composer_rows(&self) -> u16 {
-        self.body + COMPOSER_CHROME as u16
-    }
-
     pub fn dock_top(&self) -> u16 {
-        self.composer_top() + self.composer_rows()
+        self.composer_top() + self.body + COMPOSER_CHROME as u16
     }
 
     pub fn status_top(&self) -> u16 {

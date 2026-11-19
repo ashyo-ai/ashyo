@@ -66,7 +66,7 @@ fn the_layout_shares_its_rows_between_the_prompt_the_dock_and_the_transcript() {
     assert_eq!(rows, (16, 2, 3, 1, 1));
     for (layout, prompt, prompt_content, dock, transcript) in [
         (Layout::new(20, false, Some((2, 30)), false, 1, 0), 8, 6, 0, 9),
-        (Layout::new(12, true, Some((2, 30)), false, 30, 0), 2, 0, 0, 5),
+        (Layout::new(12, true, Some((2, 30)), false, 30, 0), 2, 0, 0, 6),
         (Layout::new(13, true, None, false, 30, 0), 0, 0, 0, 6),
         (Layout::new(24, false, None, false, 1, 4), 0, 0, 4, 17),
         (Layout::new(12, false, None, false, 1, 10), 0, 0, 3, 6),
