@@ -631,7 +631,6 @@ impl App {
             KeyCode::Char('c') => return self.goto_context_marker(),
             KeyCode::Left if !live => chat.swipe_marked(Direction::Left),
             KeyCode::Right if !live => chat.swipe_marked(Direction::Right),
-            KeyCode::Char(' ') => return self.toggle_reasoning(),
             KeyCode::Char('t') => return chat.toggle_timing(),
             KeyCode::Char('e') if !live => return self.edit_marked(),
             KeyCode::Char('i') => chat.itemize_selected(),
@@ -700,12 +699,6 @@ impl App {
 
     fn selected(&self) -> Vec<Uuid> {
         self.chat().map_or_else(Vec::new, Chat::selected)
-    }
-
-    fn toggle_reasoning(&mut self) {
-        if let Some(Session { chat, .. }) = &mut self.shown {
-            chat.toggle_reasoning(&self.ui);
-        }
     }
 
     fn edit_marked(&mut self) {

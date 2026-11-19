@@ -2482,8 +2482,8 @@ fn toggle_timing(app: &mut App, at: usize) {
     press(app, &[KeyCode::Char('t')]);
 }
 
-fn timing_rows(app: &App) -> usize {
-    card_rows(app).iter().filter(|row| row.contains("Generation time")).count()
+fn timings(app: &App) -> Vec<String> {
+    card_rows(app).into_iter().filter_map(|row| Some(row.split_once("Generation time: ")?.1.to_owned())).collect()
 }
 
 fn timed(figures: Figures) -> App {
@@ -2586,11 +2586,11 @@ fn each_alternate_keeps_its_timing_choice_and_a_new_swipe_streams_and_finishes_w
     });
     swiped.unwrap().unwrap();
     app.handle_event(turn_event!(Stopped, &id, tail_view(&app, &id)));
-    assert_eq!(timing_rows(&app), 0, "finished, the new alternate hides its timing");
+    assert!(timings(&app).is_empty(), "finished, the new alternate hides its timing");
     cycle(&mut app, 0, Left);
-    assert_eq!(timing_rows(&app), 1, "the earlier alternate shows its timing again");
+    assert_eq!(timings(&app), ["1.50s"], "the earlier alternate shows its timing again");
     cycle(&mut app, 0, Right);
-    assert_eq!(timing_rows(&app), 0, "and the new one still hides its own");
+    assert!(timings(&app).is_empty(), "and the new one still hides its own");
 }
 
 #[test]
@@ -2722,149 +2722,75 @@ fn with_indices_hidden_a_cards_text_starts_under_its_role() {
     assert_eq!(card(&mut app), ("┃ User".to_owned(), "┃ Tell me a story.".to_owned()));
 }
 
-fn thought_chat(app: &mut App, tail: Option<&str>) -> String {
-    let mut said =
-        vec![Model("Answer 1.", "Thought 1."), Model("Answer 2.", "Thought 2."), Model("Answer 3.", "Thought 3.")];
-    said.extend(tail.map(User));
-    chat_of(app, &said)
-}
-
-fn thoughts_open(app: &App) -> Vec<usize> {
-    let rows = card_rows(app);
-    (1..=3).filter(|n| rows.contains(&format!("     Thought {n}."))).collect()
-}
-
-fn space(app: &mut App) {
-    press(app, &[KeyCode::Char(' ')]);
-}
-
-#[test]
-fn space_folds_or_unfolds_the_marked_messages_reasoning_alone() {
-    let (mut app, _events) = start();
-    thought_chat(&mut app, None);
-    assert_eq!(thoughts_open(&app), [0usize; 0], "Verbose mode off folds every block");
-    mark(&mut app, 0);
-    space(&mut app);
-    assert_eq!(thoughts_open(&app), [1], "that block alone");
-    space(&mut app);
-    assert_eq!(thoughts_open(&app), [0usize; 0], "and back");
-}
-
-#[test]
-fn space_does_nothing_on_a_message_without_reasoning() {
-    let (mut app, _events) = start();
-    thought_chat(&mut app, Some("No reasoning here."));
-    mark(&mut app, 3);
-    let revised = shown_chat(&app).revised();
-    space(&mut app);
-    assert_eq!((shown_chat(&app).revised(), thoughts_open(&app)), (revised, vec![]), "nothing changes");
-    assert_eq!(failure(&mut app), None, "and nothing is said");
-}
-
-#[test]
-fn space_does_nothing_on_a_range_and_acts_once_it_narrows_to_one_message() {
-    let (mut app, _events) = start();
-    thought_chat(&mut app, None);
-    draw(&mut app, 80, 24);
-    mark(&mut app, 1);
-    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
-    space(&mut app);
-    assert_eq!((thoughts_open(&app), failure(&mut app)), (vec![], None), "a range of two, silently");
-    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    space(&mut app);
-    assert_eq!(thoughts_open(&app), [2], "a range back on one message is that message");
+fn thought_chat(app: &mut App) -> String {
+    chat_of(
+        app,
+        &[Model("Answer 1.", "Thought 1."), Model("Answer 2.", "Thought 2."), Model("Answer 3.", "Thought 3.")],
+    )
 }
 
 #[test]
 fn ctrl_o_flips_verbose_mode_from_either_pane_and_saves_it() {
     let (mut app, _events) = start();
-    thought_chat(&mut app, None);
-    let flipped = |app: &App| (thoughts_open(app), app.flashed().map(str::to_owned), app.runtime.config().ui.verbose);
+    thought_chat(&mut app);
+    let flipped = |app: &App| {
+        let open = card_rows(app).iter().filter(|row| row.starts_with("     Thought ")).count();
+        (open, app.flashed().map(str::to_owned), app.runtime.config().ui.verbose)
+    };
     ctrl(&mut app, 'o');
-    assert_eq!(flipped(&app), (vec![1, 2, 3], Some("verbose on".to_owned()), true), "from the composer");
+    assert_eq!(flipped(&app), (3, Some("verbose on".to_owned()), true), "from the composer");
     to_transcript(&mut app);
     ctrl(&mut app, 'o');
-    assert_eq!(flipped(&app), (vec![], Some("verbose off".to_owned()), false), "and from the transcript");
+    assert_eq!(flipped(&app), (0, Some("verbose off".to_owned()), false), "and from the transcript");
 }
 
-fn live_thought() -> App {
-    let (mut app, events) = start();
-    let id = thought_chat(&mut app, None);
+#[test]
+fn a_replys_reasoning_line_reads_thought_without_its_time_and_space_folds_nothing() {
+    let (mut app, _events) = start();
+    thought_chat(&mut app);
+    said(&mut shown_chat_mut(&mut app).turns[0]).reply_mut().timing.reasoning_duration = 12.0;
+    mark(&mut app, 0);
+    let (revised, rows) = (shown_chat(&app).revised(), card_rows(&app));
+    assert_eq!(rows.iter().filter(|row| *row == "   ▶ Thought").count(), 3, "{rows:#?}");
+    press(&mut app, &[KeyCode::Char(' ')]);
+    assert_eq!((shown_chat(&app).revised(), card_rows(&app)), (revised, rows), "Space folds nothing");
+}
+
+#[test]
+fn the_reasoning_line_reads_thinking_while_reasoning_streams_with_no_reply_text() {
+    let (mut app, _events) = start();
+    let id = thought_chat(&mut app);
     let swiped = shown_chat(&app).turns[2].id;
     set_live(&mut app, Generate::Swipe(swiped));
     let mut thought = delta(&id, "");
     if let StreamEvent::Delta { reasoning, .. } = &mut thought {
         *reasoning = "Live thought.".to_owned();
     }
-    events.send(thought).unwrap();
-    app.drain_events();
-    app
+    app.handle_event(thought);
+    let lines = |app: &App| card_rows(app).into_iter().filter(|row| row.starts_with("   ▶ ")).collect::<Vec<_>>();
+    assert_eq!(lines(&app), ["   ▶ Thought", "   ▶ Thought", "   ▶ Thinking…"], "reasoning alone so far");
+    app.handle_event(delta(&id, "Answer."));
+    assert_eq!(lines(&app), ["   ▶ Thought"; 3], "and once the reply text arrives");
 }
 
 #[test]
-fn space_skips_the_swipe_being_generated_whose_reasoning_follows_verbose_mode() {
-    let mut app = live_thought();
-    app.ui.verbose = true;
-    mark(&mut app, 2);
-    let revised = shown_chat(&app).revised();
-    space(&mut app);
-    assert_eq!(shown_chat(&app).revised(), revised);
-    assert!(card_rows(&app).contains(&"     Live thought.".to_owned()));
-}
-
-#[test]
-fn space_opens_the_other_messages_thoughts_while_the_swipe_streams_and_reaches_it_once_finished() {
-    let mut app = live_thought();
-    mark(&mut app, 0);
-    space(&mut app);
-    assert_eq!(thoughts_open(&app), [1]);
-    shown_chat_mut(&mut app).live = None;
-    mark(&mut app, 2);
-    space(&mut app);
-    assert_eq!(thoughts_open(&app), [1, 3]);
-}
-
-#[test]
-fn a_verbose_mode_flip_drops_every_reasoning_choice() {
+fn timing_lines_follow_the_copy_a_move_or_a_change_makes() {
     let (mut app, _events) = start();
-    thought_chat(&mut app, None);
-    mark(&mut app, 0);
-    space(&mut app);
-    open_settings(&mut app, Category::Appearance);
-    open_row(&mut app, "Verbose mode");
-    press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(thoughts_open(&app), [1, 2, 3], "the row turns Verbose mode on, opening every block");
-    ctrl(&mut app, 'o');
-    assert_eq!(thoughts_open(&app), [0usize; 0], "off again, every block folds, the opened one's choice dropped");
-}
-
-#[test]
-fn a_reasoning_choice_follows_the_copy_a_move_or_a_change_makes() {
-    let (mut app, _events) = start();
-    thought_chat(&mut app, None);
-    mark(&mut app, 1);
-    space(&mut app);
+    let id = app.runtime.create_chat(false);
+    for seconds in [1.0, 2.0, 3.0] {
+        add_figured_turn(&app, &id, Figures { content_duration: seconds, ..Figures::default() });
+    }
+    open_chat(&mut app, &id);
+    toggle_timing(&mut app, 1);
     let moved = shown_chat(&app).turns[1].id;
     app.perform(Action::MoveTurns(vec![moved], 0));
     settle(&mut app);
-    assert_eq!((thoughts_open(&app), shown_chat(&app).place(moved)), (vec![2], None), "kept on a move's copy");
+    assert_eq!((timings(&app), shown_chat(&app).place(moved)), (vec!["2.00s".to_owned()], None), "on a move's copy");
     let shared = shown_chat(&app).turns[2].id;
-    mark(&mut app, 2);
-    space(&mut app);
+    toggle_timing(&mut app, 2);
     press(&mut app, &[KeyCode::Char('h')]);
-    assert_eq!((thoughts_open(&app), shown_chat(&app).place(shared)), (vec![2, 3], None), "and on a change's copy");
-}
-
-fn two_thoughts(app: &App, id: &str) -> (Uuid, Uuid) {
-    let first = add_user_turn(app, id, "first").id;
-    let reply = add_model_turn(app, id, "Answer 1.", "Thought 1.").id;
-    let swiped = app.runtime.with_chat(id, |chat| {
-        let mut message = model_message(chat, "Answer 2.");
-        message.reply_mut().reasoning = Arc::new("Thought 2.".into());
-        chat.append_message(reply, message)
-    });
-    swiped.unwrap().unwrap();
-    (first, reply)
+    let both = vec!["2.00s".to_owned(), "3.00s".to_owned()];
+    assert_eq!((timings(&app), shown_chat(&app).place(shared)), (both, None), "and on a change's copy");
 }
 
 fn cycle(app: &mut App, at: usize, direction: ashyo::runtime::Direction) {
@@ -2874,32 +2800,25 @@ fn cycle(app: &mut App, at: usize, direction: ashyo::runtime::Direction) {
 }
 
 #[test]
-fn a_reasoning_choice_stays_on_its_alternate_when_a_swipe_copies_the_turn() {
+fn timing_lines_stay_on_an_unshown_alternate_through_a_moves_copy() {
+    use ashyo::runtime::Direction::{Left, Right};
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
-    let (first, _) = two_thoughts(&app, &id);
-    app.runtime.with_chat(&id, |chat| chat.delete_turns(&[first]).map(drop)).unwrap().unwrap();
+    add_user_turn(&app, &id, "first");
+    let timed = |chat: &ashyo::chat::Chat, seconds| {
+        let mut message = model_message(chat, "Answer.");
+        message.reply_mut().timing.content_duration = seconds;
+        message
+    };
+    let reply = add_turn(&app, &id, |chat| timed(chat, 1.0)).id;
+    app.runtime.with_chat(&id, |chat| chat.append_message(reply, timed(chat, 2.0))).unwrap().unwrap();
     open_chat(&mut app, &id);
-    mark(&mut app, 0);
-    space(&mut app);
-    cycle(&mut app, 0, ashyo::runtime::Direction::Left);
-    cycle(&mut app, 0, ashyo::runtime::Direction::Right);
-    assert_eq!(thoughts_open(&app), [2], "the copy's alternate keeps the choice made on its original");
-}
-
-#[test]
-fn a_reasoning_choice_stays_on_an_unshown_alternate_through_a_moves_copy() {
-    let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
-    let (_, reply) = two_thoughts(&app, &id);
-    open_chat(&mut app, &id);
-    mark(&mut app, 1);
-    space(&mut app);
-    cycle(&mut app, 1, ashyo::runtime::Direction::Left);
+    toggle_timing(&mut app, 1);
+    cycle(&mut app, 1, Left);
     app.perform(Action::MoveTurns(vec![reply], 0));
     settle(&mut app);
-    cycle(&mut app, 0, ashyo::runtime::Direction::Right);
-    assert_eq!(thoughts_open(&app), [2], "the alternate the copy did not show keeps its choice");
+    cycle(&mut app, 0, Right);
+    assert_eq!(timings(&app), ["2.00s"], "the alternate the copy did not show keeps its timing lines");
 }
 
 #[test]
@@ -2951,7 +2870,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     toggle_timing(&mut app, at);
     to_transcript(&mut app);
     let time = super::format::time(queued());
-    let card = ["Assistant", &time, "koboldcpp", "modelname", "hidden", "#12 ", "Generation queued", "Thought for"];
+    let card = ["Assistant", &time, "koboldcpp", "modelname", "hidden", "#12 ", "Generation queued", "Thought"];
     let drawn = |app: &App| {
         let rows = all_rows(app);
         rows.iter().map(|row| super::format::spans_text(&row.line.spans)).collect::<Vec<_>>().join("\n")
@@ -3658,6 +3577,7 @@ fn every_change_leaves_the_layout_a_whole_layout_would() {
     let id = app.runtime.create_chat(false);
     for n in 0..40 {
         match n % 3 {
+            _ if n == 16 => add_figured_turn(&app, &id, Figures { content_duration: 1.0, ..Figures::default() }),
             0 => drop(add_user_turn(&app, &id, &format!("Turn {n} asks.\n\nAt length."))),
             1 => drop(add_model_turn(&app, &id, &format!("Turn {n} answers."), "")),
             _ => drop(add_model_turn(&app, &id, &format!("Turn {n} thinks it over."), &format!("Turn {n} reasons."))),
@@ -3690,11 +3610,8 @@ fn every_change_leaves_the_layout_a_whole_layout_would() {
     step(&mut app, "a switch back to the first branch", &|app| app.perform(Action::SwitchLeaf(leaf)));
     let middle = spot(&app, "Turn 20 ");
     step(&mut app, "a switch into the middle", &|app| app.perform(Action::SwitchLeaf(Some(middle))));
-    let unfold = |app: &mut App| {
-        mark(app, shown_chat(app).place(turn_id(app, "Turn 17 ")).unwrap());
-        space(app);
-    };
-    step(&mut app, "one block's unfold", &unfold);
+    let timed = |app: &mut App| toggle_timing(app, shown_chat(app).place(turn_id(app, "Answer.")).unwrap());
+    step(&mut app, "one block's timing lines", &timed);
     step(&mut app, "a switch back to the leaf", &|app| app.perform(Action::SwitchLeaf(leaf)));
     let newest = shown_chat(&app).turns.back().unwrap().id;
     step(&mut app, "deleting the newest", &|app| app.perform(Action::DeleteTurns(vec![newest])));
