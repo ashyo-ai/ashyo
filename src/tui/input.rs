@@ -733,12 +733,15 @@ impl App {
             return;
         }
         let (x, y) = (mouse.column, mouse.row);
+        let at = Position::new(x, y);
+        let heard = self.center().contains(at) || self.box_cover().contains(at);
         match mouse.kind {
             MouseEventKind::Up(MouseButton::Left) => self.release(),
             _ if self.confirmation().is_some() => {}
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if self.boxes.is_empty() && !heard => {}
             MouseEventKind::ScrollUp => self.wheel(x, y, -WHEEL_STEP),
             MouseEventKind::ScrollDown => self.wheel(x, y, WHEEL_STEP),
-            MouseEventKind::Down(MouseButton::Left) => self.click(x, y),
+            MouseEventKind::Down(MouseButton::Left) if heard => self.click(x, y),
             MouseEventKind::Drag(MouseButton::Left) => self.drag_to(x, y),
             _ => {}
         }
@@ -782,7 +785,7 @@ impl App {
     fn composer_byte(&self, x: u16, y: u16) -> usize {
         let top = self.layout.composer_top() + 1;
         let row = self.composer_offset + usize::from(y.saturating_sub(top));
-        let column = usize::from(x.saturating_sub(2));
+        let column = usize::from(x.saturating_sub(self.transcript_left()));
         self.composer.editor.position(self.composer_width(), row, column)
     }
 

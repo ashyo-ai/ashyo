@@ -205,6 +205,22 @@ fn n_and_shift_n_step_through_the_log_file_tabs_matches_wrapping_both_ways() {
 }
 
 #[test]
+fn over_a_side_panel_a_click_reaches_only_the_box_drawn_there_and_the_wheel_the_box_anywhere() {
+    let (mut app, _events) = log_file_tab();
+    settle(&mut app);
+    draw(&mut app, 240, 30);
+    let window = app.box_content().0;
+    let selected = drag_select(&mut app, (window.x, window.y + 2), (window.x + 6, window.y + 2));
+    click(&mut app, 1, window.y + 2);
+    assert_eq!(app.selected_text(), Some(selected.as_str()), "a click beside the box does nothing");
+    let shown = box_at(&mut app, 240, 30).1;
+    mouse(&mut app, MouseEventKind::ScrollUp, 1, window.y + 2);
+    assert_ne!(box_at(&mut app, 240, 30).1, shown, "the wheel there scrolls the box");
+    click(&mut app, window.x + 2, window.y);
+    assert_eq!(tab_bar(&mut app, 240, 30).1, " This session ", "a click on the box over the panel reaches it");
+}
+
+#[test]
 fn the_log_file_tab_reads_ashyo_log_again_each_time_it_is_shown() {
     let (mut app, _events) = log_file_tab();
     settle(&mut app);

@@ -19,8 +19,8 @@ fn each_markdown_element_renders_as_recorded() {
                    A [link](https://example.com), ![alt](https://img.png), and <b>html</b>.\n\n\
                    | a | bb |\n|:--|--:|\n| 1 | 2 |\n| long cell | x |";
     reply_chat(&mut app, content);
-    let rule = format!("   {}", "─".repeat(app.text_width() - 3));
-    let fence = format!("    plain  code{}", " ".repeat(app.text_width() - 15));
+    let rule = format!("   {}", "─".repeat(app.transcript_width() - 3));
+    let fence = format!("    plain  code{}", " ".repeat(app.transcript_width() - 15));
     assert_eq!(
         rendered(&app),
         [
@@ -112,7 +112,7 @@ fn a_fence_is_highlighted_on_the_code_fill_painted_to_the_width() {
 fn dialogue_inside_a_fence_is_left_as_code() {
     let app = rust_fence();
     assert!(spans_of(&app, "\"hi\"").iter().all(|(_, style)| style.fg != Some(P.accent)));
-    assert_eq!(rendered(&app)[1], "        \"hi\";".to_owned() + &" ".repeat(app.text_width() - 13));
+    assert_eq!(rendered(&app)[1], "        \"hi\";".to_owned() + &" ".repeat(app.transcript_width() - 13));
 }
 
 #[test]
@@ -509,7 +509,7 @@ fn crlf() -> App {
 #[test]
 fn crlf_and_non_ascii_text_renders_as_said() {
     let app = crlf();
-    let fence = format!("    cödé{}", " ".repeat(app.text_width() - 8));
+    let fence = format!("    cödé{}", " ".repeat(app.transcript_width() - 8));
     let shown = [
         "   # Café ☕",
         "   ",

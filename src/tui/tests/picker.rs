@@ -19,11 +19,14 @@ fn a_box_sits_between_a_row_above_and_the_notice_row_its_border_in_the_accent() 
 }
 
 #[test]
-fn a_box_pads_one_cell_inside_its_border() {
-    let (app, buffer) = boxed();
+fn a_box_pads_one_cell_inside_its_border_and_draws_over_a_side_panel() {
+    let (mut app, buffer) = boxed();
     let (_, title, window) = app.box_areas();
     assert_eq!((buffer[(10, 10)].symbol(), buffer[(12, 10)].symbol()), (" ", " "), "outside and inside the border");
     assert_eq!((title.x, title.y, window.y), (13, 2, 4));
+    let wide = draw(&mut app, 240, 30);
+    let shadow = palette(ColorScheme::AshyoDark).shadow;
+    assert_eq!([(29, 10), (30, 10)].map(|at| wide[at].bg == shadow), [true, false], "the panel, then the box over it");
 }
 
 #[test]

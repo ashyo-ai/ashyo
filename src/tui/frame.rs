@@ -24,7 +24,6 @@ pub const MIN_HEIGHT: u16 = 12;
 const MIN_TRANSCRIPT_ROWS: i32 = 6;
 const PROMPT_CAP: f64 = 0.40;
 const COMPOSER_CHROME: i32 = 1;
-const COMPOSER_GUTTER: u16 = 2;
 const TRANSCRIPT_GUTTER: u16 = 2;
 pub const PAGE: usize = 150;
 const NOTE_ROWS: usize = 2;
@@ -120,12 +119,8 @@ pub fn box_areas(screen: Rect, below: u16) -> (Rect, Rect, Rect) {
     (border, title, window)
 }
 
-fn text_width(screen: u16) -> usize {
-    usize::from(screen.saturating_sub(2 + COMPOSER_GUTTER))
-}
-
 pub fn width_at(screen: u16) -> usize {
-    text_width(screen).min(PAGE)
+    usize::from(screen.saturating_sub(2 * TRANSCRIPT_GUTTER)).min(PAGE)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -175,32 +170,29 @@ impl App {
         self.size.0 < MIN_WIDTH || self.size.1 < MIN_HEIGHT
     }
 
-    pub fn text_width(&self) -> usize {
-        text_width(self.size.0)
-    }
-
     pub fn composer_width(&self) -> usize {
-        self.text_width().saturating_sub(1)
+        self.transcript_width().saturating_sub(1)
     }
 
-    fn column(&self) -> u16 {
-        self.chat().map_or(0, |chat| chat.column(&self.ui)) as u16
-    }
-
-    pub fn reading(&self) -> Option<usize> {
-        (self.transcript_width() == PAGE).then(|| (usize::from(self.size.0) - PAGE) / 2 + usize::from(self.column()))
-    }
-
-    pub fn transcript_x(&self) -> u16 {
-        self.reading().map_or(TRANSCRIPT_GUTTER + self.column(), |x| x as u16)
+    pub fn reading(&self) -> Option<u16> {
+        (self.transcript_width() == PAGE).then(|| (self.size.0 - PAGE as u16) / 2)
     }
 
     pub fn transcript_left(&self) -> u16 {
-        self.transcript_x() - self.column()
+        self.reading().unwrap_or(TRANSCRIPT_GUTTER)
     }
 
     pub fn transcript_width(&self) -> usize {
         width_at(self.size.0)
+    }
+
+    pub fn center(&self) -> Rect {
+        let x = self.transcript_left() - TRANSCRIPT_GUTTER;
+        Rect::new(x, 0, self.transcript_width() as u16 + 2 * TRANSCRIPT_GUTTER, self.size.1)
+    }
+
+    fn strip(&self) -> (u16, u16) {
+        self.reading().map_or((0, self.size.0), |x| (x, PAGE as u16))
     }
 
     pub fn prompt_lines(&self) -> Vec<String> {
@@ -212,7 +204,7 @@ impl App {
             (false, true) => EDIT_QUIT_QUESTION,
             _ => QUIT_QUESTION,
         };
-        wrap_words(question, usize::from(self.size.0.saturating_sub(2)))
+        wrap_words(question, usize::from(self.center().right() - self.strip().0 - 2))
     }
 
     fn prompt_footer(&self) -> Vec<Line<'static>> {
@@ -242,7 +234,7 @@ impl App {
             }
         };
         let row = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
-        Some(Line::styled(truncate(&row, self.text_width()), fg(color)))
+        Some(Line::styled(truncate(&row, self.transcript_width()), fg(color)))
     }
 
     pub fn transcript_rows(&self) -> usize {
@@ -301,13 +293,16 @@ impl App {
             return self.render_resize(frame);
         }
         self.lay_out();
+        frame.buffer_mut().set_style(area, Style::new().bg(P.shadow));
+        frame.buffer_mut().set_style(self.center(), theme::screen());
         self.render_transcript(frame);
         self.render_activity(frame);
         self.render_prompt(frame);
         self.render_composer(frame);
         self.render_dock(frame);
-        let status = status::line(self.shown.as_ref(), self.flashed(), area.width.into());
-        frame.buffer_mut().set_line(0, self.layout.status_top(), &status, area.width);
+        let (left, columns) = self.strip();
+        let status = status::line(self.shown.as_ref(), self.flashed(), columns.into());
+        frame.buffer_mut().set_line(left, self.layout.status_top(), &status, columns);
         self.render_box(frame);
         self.render_search(frame);
     }
@@ -320,7 +315,7 @@ impl App {
         } else {
             let rows = self.layout.transcript.min(1);
             let line = Rect::new(self.transcript_left(), 0, self.transcript_width() as u16, rows);
-            (Rect::new(0, 0, self.size.0, rows), line)
+            (Rect { height: rows, ..self.center() }, line)
         };
         (line.height > 0).then_some((taken, line))
     }
@@ -361,8 +356,6 @@ impl App {
     }
 
     fn render_transcript(&mut self, frame: &mut Frame) {
-        let (w, _) = self.size;
-        let region = Rect::new(0, 0, w, self.layout.transcript);
         let scheme = self.scheme();
         let Some((session, look, visible)) = self.session() else {
             let waiting = match (self.saving.first(), self.opening.last()) {
@@ -372,7 +365,7 @@ impl App {
             };
             if let Some(text) = waiting {
                 let line = Line::styled(text, fg(P.muted));
-                frame.buffer_mut().set_line(self.transcript_x(), 0, &line, w.saturating_sub(self.transcript_x()));
+                frame.buffer_mut().set_line(self.transcript_left(), 0, &line, self.transcript_width() as u16);
             }
             return;
         };
@@ -393,14 +386,13 @@ impl App {
         let bounds = session.selection_bounds().filter(|_| session.selection.on);
         let (top, total) = (session.transcript.top, session.transcript.blocks.total());
         let focused = self.focus == Focus::Transcript;
-        let left = self.transcript_left();
-        let bar = left - TRANSCRIPT_GUTTER;
-        let text = self.transcript_width() as u16;
+        let (left, text) = (self.transcript_left(), self.transcript_width() as u16);
+        let window = Rect { height: self.layout.transcript, ..self.center() };
         let buffer = frame.buffer_mut();
         for (i, (spot, row, lit)) in shown.iter().enumerate() {
             let y = i as u16;
             if focused && row.marked {
-                buffer[(bar, y)].set_symbol("┃").set_style(fg(P.accent));
+                buffer[(window.x, y)].set_symbol("┃").set_style(fg(P.accent));
             }
             buffer.set_line(left, y, &row.line, text);
             for (columns, here) in lit {
@@ -426,11 +418,11 @@ impl App {
                 }
             }
         }
-        scrollbar(buffer, Rect { width: left + text + 2, ..region }, top, total);
+        scrollbar(buffer, window, top, total);
         let anchor = shown.iter().position(|(_, row, _)| row.marked);
         let asked = self.shown.as_mut().and_then(|session| session.confirmation.as_mut());
         if let (Some(asked), Some(y)) = (asked, anchor) {
-            asked.popup.draw(buffer, region, (left, y as u16));
+            asked.popup.draw(buffer, Rect::new(0, 0, self.size.0, self.layout.transcript), (left, y as u16));
         }
     }
 
@@ -451,40 +443,39 @@ impl App {
             Span::raw(" "),
             Span::styled(format!("Generating… {time}"), fg(P.muted)),
         ]);
-        let y = self.layout.prompt_top() - 1;
-        let x = self.reading().map_or(0, |x| x as u16);
-        frame.buffer_mut().set_line(x, y, &line, self.size.0 - x);
+        let ((left, columns), y) = (self.strip(), self.layout.prompt_top() - 1);
+        let x = self.reading().map_or(0, |x| x + self.chat().map_or(0, |chat| chat.column(&self.ui)) as u16);
+        frame.buffer_mut().set_line(x, y, &line, left + columns - x);
     }
 
     fn render_prompt(&mut self, frame: &mut Frame) {
         if !self.quit_prompt {
             return;
         }
-        let (w, _) = self.size;
-        let top = self.layout.prompt_top();
+        let ((left, columns), top) = (self.strip(), self.layout.prompt_top());
+        let window = Rect::new(left, top + 1, self.center().right() - left, self.layout.prompt_content);
         let buffer = frame.buffer_mut();
-        buffer.set_line(0, top, &Line::styled("─".repeat(w.into()), fg(P.border)), w);
+        buffer.set_line(left, top, &Line::styled("─".repeat(columns.into()), fg(P.border)), columns);
         let prompt = self.prompt_lines();
         let lines: Vec<Line> = prompt.iter().map(|line| Line::raw(line.as_str())).collect();
-        let window = Rect::new(0, top + 1, w, self.layout.prompt_content);
         self.prompt_offset = draw_rows(buffer, window, lines.len(), self.prompt_offset, |row| lines[row].clone());
         let footer = top + 1 + self.layout.prompt_content;
         for (i, line) in self.prompt_footer().iter().enumerate() {
-            buffer.set_line(0, footer + i as u16, line, w);
+            buffer.set_line(left, footer + i as u16, line, columns);
         }
     }
 
     fn render_composer(&mut self, frame: &mut Frame) {
-        let (w, _) = self.size;
         let top = self.layout.composer_top();
         let body = usize::from(self.layout.body);
-        let text = self.text_width();
+        let (left, text) = (self.transcript_left(), self.transcript_width() as u16);
+        let window = Rect { y: top + 1, height: self.layout.body, ..self.center() };
         let buffer = frame.buffer_mut();
         if let Some(line) = self.aside() {
-            buffer.set_line(COMPOSER_GUTTER, self.layout.refusal_top(), &line, text as u16);
+            buffer.set_line(left, self.layout.refusal_top(), &line, text);
         }
         self.notice_drawn = true;
-        buffer.set_style(Rect::new(COMPOSER_GUTTER, top + 1, text as u16, self.layout.body), Style::new().bg(P.shadow));
+        buffer.set_style(Rect { x: left, width: text, ..window }, Style::new().bg(P.shadow));
         let focused = self.focus == Focus::Composer;
         let editor = &self.composer.editor;
         let rows = editor.layout(self.composer_width());
@@ -504,9 +495,8 @@ impl App {
             {
                 line.spans.push(Span::styled(hint.clone(), fg(P.muted)));
             }
-            buffer.set_line(COMPOSER_GUTTER, y, &line, text as u16);
+            buffer.set_line(left, y, &line, text);
         }
-        let window = Rect::new(0, top + 1, w, self.layout.body);
         scrollbar(buffer, window, offset, rows.len());
     }
 
@@ -514,9 +504,8 @@ impl App {
         let Some(dock) = &self.dock else {
             return;
         };
-        let (w, _) = self.size;
         let top = self.layout.dock_top();
-        let text = usize::from(w.saturating_sub(4));
+        let text = self.transcript_width();
         let gap = 2;
         let buffer = frame.buffer_mut();
         if dock.rows.is_empty() {
@@ -524,7 +513,7 @@ impl App {
                 Source::Loading(..) => LOADING_MODELS.to_owned(),
                 _ => no_models(self.composer.text()),
             };
-            buffer.set_line(2, top, &Line::styled(why, fg(P.muted)), text as u16);
+            buffer.set_line(self.transcript_left(), top, &Line::styled(why, fg(P.muted)), text as u16);
             return;
         }
         let tails: Vec<String> = dock.rows.iter().map(|row| row.tail_within(text)).collect();
@@ -554,7 +543,7 @@ impl App {
                 Line::from(spans)
             })
             .collect();
-        let area = Rect::new(0, top, w, self.layout.dock);
+        let area = Rect { y: top, height: self.layout.dock, ..self.center() };
         draw_list(buffer, area, &lines, dock.offset, Some(dock.cursor), Some(band()), false);
     }
 
@@ -566,9 +555,15 @@ impl App {
         }
     }
 
+    pub fn box_cover(&self) -> Rect {
+        let border = self.box_areas().0;
+        let cover =
+            Rect { x: border.x.saturating_sub(1), width: border.width + 2, ..border }.intersection(self.frame_area());
+        self.boxes.last().map_or(Rect::default(), |_| cover)
+    }
+
     fn render_box(&mut self, frame: &mut Frame) {
-        let screen = frame.area();
-        let (border, title, window) = self.box_areas();
+        let ((border, title, window), cleared) = (self.box_areas(), self.box_cover());
         let Some(footer) = self.boxes.last().map(|surface| surface.footer()) else {
             return;
         };
@@ -576,7 +571,6 @@ impl App {
         let Some(surface) = self.boxes.last_mut() else {
             return;
         };
-        let cleared = Rect { x: border.x.saturating_sub(1), width: border.width + 2, ..border }.intersection(screen);
         frame.render_widget(Clear, cleared);
         frame.buffer_mut().set_style(cleared, theme::screen());
         frame.render_widget(Block::bordered().border_set(border::ROUNDED).border_style(fg(P.border_accent)), border);

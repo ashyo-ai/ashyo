@@ -411,6 +411,25 @@ fn the_wheel_over_the_composer_scrolls_it_and_its_bar_and_not_the_transcript() {
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((app.composer_offset, shown_transcript(&app).top), (2, bottom));
     assert_eq!((buffer[(79, top + 1)].symbol(), buffer[(79, top + 3)].symbol()), ("│", "█"), "the composer's bar");
+    assert_eq!(draw(&mut app, 160, 24)[(156, top + 3)].symbol(), "█", "in the space right of the page");
+}
+
+#[test]
+fn a_side_panel_ignores_a_click_and_a_wheel_turn_and_a_click_in_the_composer_counts_from_the_page() {
+    let (mut app, _) = scrolled_transcript();
+    type_text(&mut app, "abc");
+    draw(&mut app, 160, 24);
+    let (bottom, composer_y) = (shown_transcript(&app).top, app.layout.composer_top() + 1);
+    for x in [2, 157] {
+        mouse(&mut app, MouseEventKind::ScrollUp, x, 5);
+        click(&mut app, x, 5);
+    }
+    assert_eq!((shown_transcript(&app).top, app.focus), (bottom, Focus::Composer), "the panels do nothing");
+    mouse(&mut app, MouseEventKind::ScrollUp, 3, 5);
+    click(&mut app, 156, 5);
+    assert_eq!((shown_transcript(&app).top, app.focus), (bottom - 3, Focus::Transcript), "the spaces beside the page");
+    click(&mut app, 6, composer_y);
+    assert_eq!(app.composer.editor.cursor(), 1, "a click a column into the page");
 }
 
 #[test]
@@ -511,6 +530,7 @@ fn the_dock_lists_the_commands_over_the_composer_the_highlight_banded() {
         (P.accent, P.selected_bg, P.muted),
         "the highlight's chevron and band, and a row's description muted"
     );
+    assert_eq!(cells(&draw(&mut app, 160, 24), top, 0, 9), "   ❯ chat", "the chevron in the space left of the page");
 }
 
 #[test]
@@ -644,10 +664,13 @@ fn asked_to_quit() -> App {
 fn the_quit_command_asks_on_the_prompt_rows_while_streaming() {
     let mut app = asked_to_quit();
     assert!(!app.quit && app.focus == Focus::Prompt);
-    let buffer = draw(&mut app, 80, 24);
-    let top = app.layout.prompt_top();
-    let asked = [row(&buffer, top), row(&buffer, top + 1), row(&buffer, top + 2)];
-    assert_eq!(asked, ["─".repeat(80), QUIT_QUESTION.to_owned(), "  y: quit   n / esc: keep working".to_owned()]);
+    for (width, left, columns) in [(80, 0, 80), (160, 5, 150)] {
+        let buffer = draw(&mut app, width, 24);
+        let asked = [0, 1, 2].map(|row_at| row(&buffer, app.layout.prompt_top() + row_at));
+        let (pad, rule) = (" ".repeat(left), "─".repeat(columns));
+        let keys = format!("{pad}  y: quit   n / esc: keep working");
+        assert_eq!(asked, [format!("{pad}{rule}"), format!("{pad}{QUIT_QUESTION}"), keys], "{width} columns");
+    }
 }
 
 #[test]
@@ -883,18 +906,20 @@ fn the_exit_message_names_a_failed_close_before_the_failed_saves() {
 }
 
 #[test]
-fn a_quit_names_each_chat_until_it_is_saved() {
+fn a_quit_names_each_chat_until_it_is_saved_on_a_line_cut_at_the_pages_edge() {
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
     let empty = draw(&mut app, 80, 24);
     let (x, y) = reach(&empty, "No messages yet.", false);
-    command(&mut app, "/rename Tea");
+    let saving = format!("Saving {}", "Tea".repeat(60));
+    command(&mut app, &format!("/rename {}", &saving["Saving ".len()..]));
     add_user_turn(&app, &id, "Hello.");
     command(&mut app, "/quit");
     assert!(!app.quit, "the write is waited on");
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!(row(&buffer, y), format!("{}Saving Tea…", " ".repeat(x.into())));
+    assert_eq!(row(&buffer, y), format!("{}{}", " ".repeat(x.into()), &saving[..usize::from(78 - x)]));
     assert_eq!(fg_at(&buffer, x, y), fg_at(&empty, x, y), "muted as the empty transcript is");
+    assert_eq!(cells(&draw(&mut app, 160, 24), y, 154, 158), "e   ", "the centered page's edge");
     wait_until(&mut app, |app| app.quit);
 }
 
