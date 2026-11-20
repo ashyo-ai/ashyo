@@ -445,7 +445,7 @@ fn an_answer_for_a_closed_dock_is_dropped() {
     let Some(Source::Loading(request)) = app.dock.as_ref().map(|dock| dock.source.clone()) else {
         panic!("the picker is loading")
     };
-    press(&mut app, &[KeyCode::Esc]);
+    to_transcript(&mut app);
     let listed = vec![model("late/model", "Late", None)];
     events.send(StreamEvent::Answered { request, answer: ashyo::runtime::Answer::Models(listed) }).unwrap();
     app.drain_events();

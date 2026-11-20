@@ -73,18 +73,17 @@ impl Layout {
         let cap = (height / 2 - 2 - BAND_PADS).min(avail - MIN_TRANSCRIPT_ROWS);
         let body = (text as i32).clamp(1, cap.max(1));
         layout.body = body as u16;
-        let room = avail - body - MIN_TRANSCRIPT_ROWS;
-        if rows > 0 && room >= 1 {
-            layout.dock = rows.min(LIMIT).min(room as usize) as u16;
-        }
-        let squeezed = i32::from(activity == 2 && avail - body - i32::from(layout.dock) < MIN_TRANSCRIPT_ROWS);
-        layout.activity -= squeezed as u16;
-        layout.transcript = (avail + squeezed - body - i32::from(layout.dock)).max(0) as u16;
+        layout.transcript = (avail - body).max(0) as u16;
+        layout.dock = rows.min(LIMIT).min(usize::from(layout.transcript)) as u16;
         layout
     }
 
+    pub fn visible(&self) -> u16 {
+        self.transcript - self.dock
+    }
+
     pub fn prompt_top(&self) -> u16 {
-        self.transcript + self.gap + self.activity
+        self.visible() + self.gap + self.activity
     }
 
     pub fn refusal_top(&self) -> u16 {
@@ -262,18 +261,10 @@ impl App {
         layout
     }
 
-    pub fn dock_room(&self) -> usize {
-        usize::from(self.layout_with(LIMIT).dock)
-    }
-
     pub fn lay_out(&mut self) {
         self.composer.editor.set_width(self.composer_width());
         let rows = self.dock.as_ref().map_or(0, Dock::height);
         self.layout = self.layout_with(rows);
-        if self.dock.is_some() && self.layout.dock == 0 {
-            self.dock = None;
-            self.layout = self.layout_with(0);
-        }
         if let Some(dock) = &mut self.dock {
             let visible = usize::from(self.layout.dock);
             dock.offset = dock.offset.min(dock.rows.len().saturating_sub(visible));
@@ -297,6 +288,9 @@ impl App {
         frame.buffer_mut().set_style(area, Style::new().bg(P.shadow));
         frame.buffer_mut().set_style(self.center().outer(Margin::new(2, 0)), theme::screen());
         self.render_transcript(frame);
+        let risen = Rect { y: self.layout.visible(), height: self.layout.dock, ..self.center() };
+        frame.render_widget(Clear, risen);
+        frame.buffer_mut().set_style(risen, theme::screen());
         self.render_activity(frame);
         self.render_prompt(frame);
         self.render_composer(frame);
@@ -314,7 +308,7 @@ impl App {
             let line = Rect { width: logs.columns(window), height: window.height.min(1), ..window };
             (bar.union(line), line)
         } else {
-            let rows = self.layout.transcript.min(1);
+            let rows = self.layout.visible().min(1);
             let line = Rect::new(self.transcript_left(), 0, self.transcript_width() as u16, rows);
             (Rect { height: rows, ..self.center() }, line)
         };
@@ -423,7 +417,7 @@ impl App {
         let anchor = shown.iter().position(|(_, row, _)| row.marked);
         let asked = self.shown.as_mut().and_then(|session| session.confirmation.as_mut());
         if let (Some(asked), Some(y)) = (asked, anchor) {
-            asked.popup.draw(buffer, Rect::new(0, 0, self.size.0, self.layout.transcript), (left, y as u16));
+            asked.popup.draw(buffer, Rect::new(0, 0, self.size.0, self.layout.visible()), (left, y as u16));
         }
     }
 

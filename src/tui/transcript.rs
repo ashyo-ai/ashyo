@@ -461,7 +461,7 @@ impl App {
         let Some(Session { chat, transcript: view, .. }) = &self.shown else {
             return 0;
         };
-        let (top, visible) = (view.top, usize::from(self.layout.transcript));
+        let (top, visible) = (view.top, usize::from(self.layout.visible()));
         let blocks = &view.blocks;
         let shown = |at: usize| {
             let start = blocks.start(at);
@@ -518,7 +518,7 @@ impl App {
 
     pub fn page_mark(&mut self, up: bool) {
         self.laid_out();
-        let visible = usize::from(self.layout.transcript);
+        let visible = usize::from(self.layout.visible());
         let (Some(last), Some(Session { chat, transcript, .. })) = (self.last_turn(), &self.shown) else {
             return;
         };

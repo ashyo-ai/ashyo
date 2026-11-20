@@ -447,15 +447,28 @@ fn a_side_panel_ignores_a_click_and_a_wheel_turn_and_a_click_in_the_composer_cou
 }
 
 #[test]
-fn the_wheel_scrolls_the_dock_bringing_its_highlight() {
+fn the_dock_rises_over_the_transcript_moving_none_of_its_text_and_the_rows_it_covers_take_no_drag_click_or_wheel() {
     let (mut app, _) = scrolled_transcript();
-    type_text(&mut app, "/");
-    draw(&mut app, 80, 13);
-    assert_eq!(app.layout.dock, 1);
-    let dock_top = app.layout.dock_top();
-    mouse(&mut app, MouseEventKind::ScrollDown, 5, dock_top);
-    let open = app.dock.as_ref().unwrap();
-    assert_eq!((open.offset, open.cursor), (3, 3));
+    set_live(&mut app, Generate::Send(String::new()));
+    let text = |buffer: &Buffer| (0..6).map(|y| cells(buffer, y, 2, 78)).collect::<Vec<_>>();
+    let shown = text(&draw(&mut app, 80, 24));
+    draw(&mut app, 80, 12);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 1);
+    app.handle_input(Event::Paste("/".to_owned()));
+    draw(&mut app, 80, 12);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 10, 10);
+    let held = (shown_session(&app).selection.on, app.search_line().is_none());
+    let (buffer, layout) = (draw(&mut app, 80, 24), app.layout);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, 6);
+    mouse(&mut app, MouseEventKind::ScrollDown, 5, layout.dock_top());
+    let open = app.dock.as_ref().map(|open| (open.offset, open.cursor));
+    let kept = (held, text(&buffer), shown_transcript(&app).pinned, open);
+    assert_eq!(kept, ((false, true), shown.clone(), true, Some((3, 3))), "no drag, search line or wheel under it");
+    assert_eq!([6, 7, 8].map(|y| row(&buffer, y)), ["", "⠋ Generating… 0s", ""], "drawn over the transcript");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 7);
+    let picked = shown_session(&app).selection.anchor.is_some();
+    assert_eq!((app.focus, app.dock.is_some(), picked), (Focus::Transcript, false, false), "the list closes");
+    assert_eq!(text(&draw(&mut app, 80, 24)), shown, "and the transcript stays put");
 }
 
 fn two_turns() -> App {

@@ -144,7 +144,7 @@ impl App {
             }
             return self.box_key(key);
         }
-        if self.focus == Focus::Composer && self.dock.is_some() && self.dock_key(&key) {
+        if self.dock_key(&key) {
             return;
         }
         if self.confirmation().is_some() {
@@ -405,7 +405,6 @@ impl App {
     }
 
     fn derive_dock(&mut self) {
-        let open = self.dock.is_some();
         let temporary = self.chat().is_some_and(|chat| chat.temporary);
         let inspector = self.chat().is_some_and(|chat| chat.inspector);
         let source = self.dock.take().map(|dock| dock.source);
@@ -416,13 +415,10 @@ impl App {
             Some(Source::Loading(request)) => Some(Dock::loading(request)),
             _ => Dock::derive(text, temporary, inspector),
         };
-        if !open && self.dock_room() == 0 {
-            self.dock = None;
-        }
     }
 
     fn open_history_dock(&mut self) {
-        if self.focus != Focus::Composer || self.dock.as_ref().is_some_and(Dock::is_history) || self.dock_room() == 0 {
+        if self.focus != Focus::Composer || self.dock.as_ref().is_some_and(Dock::is_history) {
             return;
         }
         if let Some(dock) = self.history_dock(self.composer.text()) {
@@ -445,9 +441,6 @@ impl App {
         let Some(chat) = self.chat() else {
             return self.fail(Failure::refusal(self.no_chat()));
         };
-        if self.dock_room() == 0 {
-            return;
-        }
         let (id, current) = (chat.id.clone(), chat.status.model.clone());
         let request = self.start_listing(Listing::Chat(id));
         self.pending.insert(request, Awaiting::Dock(current));
@@ -544,6 +537,7 @@ impl App {
         {
             chat.reset_mark(focus == Focus::Transcript);
         }
+        self.dock.take_if(|_| focus != Focus::Composer);
         self.focus = focus;
     }
 
@@ -572,7 +566,7 @@ impl App {
             Focus::Transcript if self.chat().is_some_and(|chat| chat.anchor.is_some() && chat.edit.is_none()) => {
                 self.page_mark(up);
             }
-            _ => self.scroll_transcript(rows(self.layout.transcript)),
+            _ => self.scroll_transcript(rows(self.layout.visible())),
         }
     }
 
@@ -770,7 +764,7 @@ impl App {
             return self.scroll_composer(rows);
         }
         let top = self.search.as_ref().and(self.search_line()).map_or(0, |(_, line)| line.bottom());
-        if (top..layout.transcript).contains(&y) {
+        if (top..layout.visible()).contains(&y) {
             self.scroll_transcript(rows);
         }
     }
@@ -803,7 +797,7 @@ impl App {
         self.drag = None;
         let layout = self.layout;
         if y < layout.prompt_top() {
-            let cell = (self.chat().is_some() && y < layout.transcript).then(|| self.transcript_cell(x, y));
+            let cell = (self.chat().is_some() && y < layout.visible()).then(|| self.transcript_cell(x, y));
             self.set_focus(Focus::Transcript);
             if let Some(cell) = cell {
                 self.mark_at(y);
@@ -837,10 +831,10 @@ impl App {
                 self.composer.edit(EditKind::Other, |editor| editor.extend_selection(at));
             }
             Some(Drag::Transcript) => {
-                if self.shown.as_ref().is_none_or(|session| session.selection.anchor.is_none()) {
+                let bottom = self.layout.visible();
+                if bottom == 0 || self.shown.as_ref().is_none_or(|session| session.selection.anchor.is_none()) {
                     return;
                 }
-                let bottom = self.layout.transcript;
                 let y = if y >= bottom {
                     self.scroll_transcript(1);
                     bottom.saturating_sub(1)

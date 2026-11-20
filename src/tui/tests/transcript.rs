@@ -64,16 +64,13 @@ fn a_box_sees_a_one_row_composer_and_the_draft_returns_as_it_stood() {
 
 #[test]
 fn the_layout_shares_its_rows_between_the_prompt_the_dock_and_the_transcript() {
-    let prompted = Layout::new(24, true, Some((2, 1)), false, 1, 0);
-    let rows = (prompted.transcript, prompted.activity, prompted.prompt, prompted.prompt_content, prompted.body);
-    assert_eq!(rows, (13, 2, 3, 1, 1));
     for (layout, prompt, prompt_content, dock, transcript) in [
+        (Layout::new(24, true, Some((2, 1)), false, 1, 0), 3, 1, 0, 13),
         (Layout::new(20, false, Some((2, 30)), false, 1, 0), 8, 6, 0, 6),
-        (Layout::new(12, true, Some((2, 30)), false, 30, 0), 2, 0, 0, 3),
+        (Layout::new(12, true, Some((2, 30)), false, 30, 0), 2, 0, 0, 2),
         (Layout::new(14, true, None, false, 30, 0), 0, 0, 0, 6),
-        (Layout::new(24, false, None, false, 1, 4), 0, 0, 4, 14),
-        (Layout::new(13, false, None, false, 1, 10), 0, 0, 1, 6),
-        (Layout::new(12, true, None, false, 1, 10), 0, 0, 0, 5),
+        (Layout::new(24, false, None, false, 1, 4), 0, 0, 4, 18),
+        (Layout::new(12, true, None, false, 1, 10), 0, 0, 4, 4),
     ] {
         let shared = (layout.prompt, layout.prompt_content, layout.dock, layout.transcript);
         assert_eq!(shared, (prompt, prompt_content, dock, transcript));
