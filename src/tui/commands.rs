@@ -90,12 +90,9 @@ pub fn lookup<'a>(commands: &'a [Command], name: &str) -> Option<&'a Command> {
 }
 
 pub fn argument_hint(commands: &[Command], text: &str) -> Option<String> {
-    if text.contains('\n') {
-        return None;
-    }
     let name = text.trim_start().strip_suffix(' ')?;
     let argument = lookup(commands, name)?.argument?;
-    Some(argument.replace(['[', ']'], ""))
+    (!text.contains('\n')).then(|| argument.replace(['[', ']'], ""))
 }
 
 pub fn sent_from(argument: &str) -> Option<(Role, &str)> {

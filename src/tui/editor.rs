@@ -193,13 +193,17 @@ impl Editor {
         self.laid(width, <[Range<usize>]>::to_vec)
     }
 
+    pub fn rows_from(&self, width: usize, offset: usize, count: usize) -> Vec<Range<usize>> {
+        self.laid(width, |rows| rows.iter().skip(offset).take(count).cloned().collect())
+    }
+
     pub fn rows(&self, width: usize) -> usize {
         self.laid(width, <[Range<usize>]>::len)
     }
 
     pub fn place(&self, width: usize, at: usize) -> (usize, usize) {
         let (row, range) = self.laid(width, |rows| {
-            let row = rows.iter().rposition(|range| range.start <= at).unwrap_or(0);
+            let row = rows.partition_point(|range| range.start <= at).saturating_sub(1);
             (row, rows[row].clone())
         });
         let end = at.clamp(range.start, range.end);
@@ -341,6 +345,9 @@ impl Editor {
         let Some(width) = self.width else {
             return false;
         };
-        self.laid(width, |rows| rows.windows(2).any(|pair| pair[0].end == at && pair[1].start == at))
+        self.laid(width, |rows| {
+            let next = rows.partition_point(|range| range.start < at);
+            next > 0 && rows.get(next).is_some_and(|range| range.start == at) && rows[next - 1].end == at
+        })
     }
 }

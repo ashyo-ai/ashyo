@@ -437,19 +437,18 @@ impl App {
         buffer.set_style(Rect::new(left, top - 1, text, self.layout.body + 1), Style::new().bg(P.shadow));
         buffer.set_string(left, top + self.layout.body, "▀".repeat(text.into()), fg(P.shadow));
         let focused = self.focus == Focus::Composer;
-        let editor = &self.composer.editor;
-        let rows = editor.layout(self.composer_width());
-        let cursor = editor.cursor_row(self.composer_width());
-        let offset = follow_row(self.composer_offset, cursor, body, rows.len());
+        let (editor, width) = (&self.composer.editor, self.composer_width());
+        let (total, cursor) = (editor.rows(width), editor.cursor_row(width));
+        let offset = follow_row(self.composer_offset, cursor, body, total);
         if self.boxes.is_empty() {
             self.composer_offset = offset;
         }
         let hint = (self.dock.is_none() && editor.cursor() == editor.text().len())
             .then(|| argument_hint(COMMANDS, editor.text()))
             .flatten();
-        for (i, range) in rows.iter().skip(offset).take(body).enumerate() {
+        for (i, range) in editor.rows_from(width, offset, body).into_iter().enumerate() {
             let y = top + i as u16;
-            let mut line = editor.row(range.clone(), focused);
+            let mut line = editor.row(range, focused);
             if let Some(hint) = &hint
                 && offset + i == cursor
             {
@@ -457,7 +456,7 @@ impl App {
             }
             buffer.set_line(left, y, &line, text);
         }
-        scrollbar(buffer, window, offset, rows.len());
+        scrollbar(buffer, window, offset, total);
     }
 
     fn render_dock(&self, frame: &mut Frame) {
