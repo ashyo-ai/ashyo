@@ -489,9 +489,8 @@ impl Pane for Files {
         false
     }
 
-    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) -> Option<KeyEvent> {
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {
         self.scroll(rows, usize::from(window.height));
-        None
     }
 
     fn awaits(&self, request: u64) -> bool {

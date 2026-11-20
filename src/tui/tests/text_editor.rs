@@ -1,4 +1,3 @@
-use super::super::scroll::WHEEL_STEP;
 use super::*;
 
 fn open_description(app: &mut App, text: &str) {

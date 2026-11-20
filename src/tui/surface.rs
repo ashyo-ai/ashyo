@@ -3,7 +3,7 @@ use std::ops::{Deref, DerefMut};
 
 use ashyo::config::{ImportedItem, Ui};
 use ashyo::runtime::{self, Answer, Runtime};
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::KeyEvent;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use std::path::PathBuf;
@@ -37,10 +37,6 @@ pub enum Answered {
     Imported(ImportedItem),
 }
 
-pub fn wheel_key(rows: isize) -> KeyEvent {
-    KeyEvent::from(if rows < 0 { KeyCode::Up } else { KeyCode::Down })
-}
-
 pub trait Pane {
     fn name(&self) -> Cow<'_, str>;
 
@@ -68,9 +64,7 @@ pub trait Pane {
 
     fn clear_selection(&mut self) {}
 
-    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, _window: Rect) -> Option<KeyEvent> {
-        Some(wheel_key(rows))
-    }
+    fn wheel(&mut self, x: u16, y: u16, rows: isize, window: Rect);
 
     fn click(&mut self, _x: u16, _y: u16, _window: Rect) -> (bool, Command) {
         (false, Command::None)

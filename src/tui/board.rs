@@ -1532,13 +1532,12 @@ impl Pane for Board {
         }
     }
 
-    fn wheel(&mut self, x: u16, y: u16, rows: isize, window: Rect) -> Option<KeyEvent> {
+    fn wheel(&mut self, x: u16, y: u16, rows: isize, window: Rect) {
         if self.popup().is_some() || !(window.y..window.bottom()).contains(&y) {
-            return None;
+            return;
         }
         if let Some(text) = self.text_editor() {
-            text.scroll(rows);
-            return None;
+            return text.scroll(rows);
         }
         let categories = x < window.x + self.category_width(window.width);
         let offset = match &mut self.mode {
@@ -1547,7 +1546,6 @@ impl Pane for Board {
             _ => &mut self.offset,
         };
         *offset = offset.saturating_add_signed(rows);
-        None
     }
 
     fn click(&mut self, x: u16, y: u16, _window: Rect) -> (bool, Command) {

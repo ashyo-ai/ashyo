@@ -433,9 +433,8 @@ impl Pane for Picker {
         false
     }
 
-    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) -> Option<KeyEvent> {
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {
         self.scroll(rows, usize::from(window.height));
-        None
     }
 
     fn refuse(&mut self, text: &str) -> bool {

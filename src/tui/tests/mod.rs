@@ -52,7 +52,7 @@ use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::markdown::{Flags, Rendering};
 use super::picker::{EXPORT, Mode, Row};
 use super::popup::Popup;
-use super::scroll::MARKER_WIDTH;
+use super::scroll::{MARKER_WIDTH, WHEEL_STEP};
 use super::session::Session;
 use super::settings::{CATEGORIES, Category, FIRST_RUN, NO_ACCOUNT, Settings};
 use super::surface::{Pane, Surface};
@@ -950,11 +950,9 @@ fn assert_shift_and_ctrl_tab_keep_the_view(app: &mut App) {
     }
 }
 
-fn view(app: &mut App) -> ItemizationView {
-    match app.boxes.last() {
-        Some(Surface::Itemization(itemization)) => itemization.view,
-        _ => panic!("the itemization is open"),
-    }
+fn itemization(app: &mut App) -> &mut Itemization {
+    let Some(Surface::Itemization(itemization)) = app.boxes.last_mut() else { panic!("the itemization is open") };
+    itemization
 }
 
 fn itemized(prompt: ItemizedPrompt, moved: bool) -> Surface {

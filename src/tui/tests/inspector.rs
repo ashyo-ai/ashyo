@@ -104,18 +104,21 @@ fn an_unrecorded_itemization_shows_nothing_and_has_no_views() {
     assert_shows(&mut app, "Not recorded");
     assert_shows(&mut app, "Nothing to show for this message.");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(view(&mut app), ItemizationView::Overview);
+    assert_eq!(itemization(&mut app).view, ItemizationView::Overview);
 }
 
-fn recorded() -> App {
+fn recorded(artifact: &str) -> App {
     let (mut app, _events) = start();
-    app.boxes.push(itemized(synthetic_prompt(), false));
+    app.ui.color_scheme = ColorScheme::VioletMist;
+    let mut prompt = synthetic_prompt();
+    prompt.artifact = artifact.to_owned();
+    app.boxes = vec![itemized(prompt, false)];
     app
 }
 
 #[test]
 fn a_recorded_itemizations_overview_lists_its_counts_and_evictions() {
-    let mut app = recorded();
+    let mut app = recorded("the prompt");
     assert_eq!(footer(&mut app), "esc: close");
     for text in [
         "Recorded",
@@ -142,7 +145,7 @@ fn consecutive(screen: &[String], texts: &[&str]) -> bool {
 
 #[test]
 fn the_overviews_budget_rows_and_skipped_lore_rows_run_together() {
-    let screen = rows(&draw(&mut recorded(), 160, 60));
+    let screen = rows(&draw(&mut recorded("the prompt"), 160, 60));
     assert!(
         consecutive(&screen, &["Effective budget: 4000", "Lore budget: 340 of 1920", "Remaining: 3200"]),
         "{screen:#?}"
@@ -164,7 +167,7 @@ fn the_overviews_budget_rows_and_skipped_lore_rows_run_together() {
 
 #[test]
 fn an_overview_row_as_wide_as_the_box_stays_whole_and_a_wider_one_hangs_its_wrap() {
-    let mut app = recorded();
+    let mut app = recorded("the prompt");
     let exact = draw(&mut app, 58, 50);
     assert_eq!(row_of(&exact, "Chat history (3):"), row_of(&exact, "1000 tokens (83%) "));
     let narrow = draw(&mut app, 64, 51);
@@ -194,7 +197,7 @@ fn the_overviews_bar_fills_the_share_of_the_limit_the_count_is_held_to_over_a_bo
 }
 
 fn breakdown() -> App {
-    let mut app = recorded();
+    let mut app = recorded("the prompt");
     press(&mut app, &[KeyCode::Tab]);
     app
 }
@@ -202,7 +205,8 @@ fn breakdown() -> App {
 #[test]
 fn the_breakdown_lists_folded_rows_that_open_on_enter_over_their_source() {
     let mut app = breakdown();
-    assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Breakdown, "enter: open, esc: close".to_owned()));
+    let shown = (itemization(&mut app).view, footer(&mut app));
+    assert_eq!(shown, (ItemizationView::Breakdown, "enter: open, esc: close".to_owned()));
     assert_shows(&mut app, "▶ System prompt Be kind. ");
     assert_shows(&mut app, "A long reply. A long r");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
@@ -222,27 +226,38 @@ fn an_opened_lore_rows_trigger_line_wraps() {
 }
 
 #[test]
+fn a_wheel_turn_lands_on_the_breakdown_as_a_frame_after_the_inputs_before_it_leaving_the_highlight_for_up() {
+    let mut app = breakdown();
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    draw(&mut app, 80, 16);
+    let window = app.box_content();
+    press(&mut app, &[KeyCode::Down]);
+    mouse(&mut app, MouseEventKind::ScrollUp, window.x, window.y);
+    draw(&mut app, 80, 16);
+    let at = |app: &mut App| (itemization(app).cursor, itemization(app).reader.offset);
+    assert_eq!(at(&mut app), (3, 7 - WHEEL_STEP as usize), "the wheel scrolls up from the last row Down showed");
+    press(&mut app, &[KeyCode::Up]);
+    draw(&mut app, 80, 16);
+    assert_eq!(at(&mut app), (2, 6), "up moves it a row and scrolls it back into view");
+    mouse(&mut app, MouseEventKind::ScrollDown, window.x, window.y);
+    mouse(&mut app, MouseEventKind::ScrollUp, window.x, window.y);
+    draw(&mut app, 80, 16);
+    assert_eq!(at(&mut app), (2, 7 - WHEEL_STEP as usize), "a turn up after one past the end starts from the end");
+}
+
+#[test]
 fn tab_reaches_the_prompt_as_sent_and_cycles_back() {
     let mut app = breakdown();
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Prompt, "esc: close".to_owned()));
+    assert_eq!((itemization(&mut app).view, footer(&mut app)), (ItemizationView::Prompt, "esc: close".to_owned()));
     assert_shows(&mut app, "the prompt");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(view(&mut app), ItemizationView::Overview);
+    assert_eq!(itemization(&mut app).view, ItemizationView::Overview);
 }
 
 #[test]
 fn shift_and_ctrl_tab_keep_the_itemizations_view() {
-    assert_shift_and_ctrl_tab_keep_the_view(&mut recorded());
-}
-
-fn tabbed(artifact: &str) -> App {
-    let (mut app, _events) = start();
-    app.ui.color_scheme = ColorScheme::VioletMist;
-    let mut prompt = synthetic_prompt();
-    prompt.artifact = artifact.to_owned();
-    app.boxes = vec![itemized(prompt, false)];
-    app
+    assert_shift_and_ctrl_tab_keep_the_view(&mut recorded("the prompt"));
 }
 
 fn bar(band: &str) -> (String, String) {
@@ -251,14 +266,14 @@ fn bar(band: &str) -> (String, String) {
 
 #[test]
 fn the_itemizations_tabs_band_the_current_view_above_it() {
-    let mut app = tabbed("the prompt");
+    let mut app = recorded("the prompt");
     assert_eq!(tab_bar(&mut app, 120, 30), bar(" Overview "));
     assert_eq!(box_at(&mut app, 120, 30).1[1], "Recorded");
 }
 
 #[test]
 fn tab_moves_the_band_and_a_narrow_bar_keeps_the_current_tab_in_view() {
-    let mut app = tabbed("the prompt");
+    let mut app = recorded("the prompt");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(tab_bar(&mut app, 120, 30), bar(" Breakdown "));
     press(&mut app, &[KeyCode::Tab]);
@@ -267,19 +282,19 @@ fn tab_moves_the_band_and_a_narrow_bar_keeps_the_current_tab_in_view() {
 
 #[test]
 fn a_click_on_a_tab_switches_to_it_and_takes_the_selection_down() {
-    let mut app = tabbed("the prompt");
+    let mut app = recorded("the prompt");
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     ctrl(&mut app, 'a');
     let buffer = draw(&mut app, 120, 30);
     let window = app.box_content();
     let tabs = cells(&buffer, window.y, window.x, window.right());
     click(&mut app, window.x + column_of(&tabs, "Breakdown"), window.y);
-    assert_eq!((view(&mut app), app.selected_text().is_none()), (ItemizationView::Breakdown, true));
+    assert_eq!((itemization(&mut app).view, app.selected_text().is_none()), (ItemizationView::Breakdown, true));
 }
 
 #[test]
 fn without_an_artifact_the_prompt_tab_is_muted_and_skipped() {
-    let mut app = tabbed("");
+    let mut app = recorded("");
     let buffer = draw(&mut app, 120, 30);
     let window = app.box_content();
     let tabs = cells(&buffer, window.y, window.x, window.right());
@@ -288,7 +303,7 @@ fn without_an_artifact_the_prompt_tab_is_muted_and_skipped() {
     let p = palette(ColorScheme::VioletMist);
     assert_eq!(colors, [p.on_accent, p.dim, p.muted]);
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
-    assert_eq!(view(&mut app), ItemizationView::Overview);
+    assert_eq!(itemization(&mut app).view, ItemizationView::Overview);
 }
 
 #[test]
@@ -315,12 +330,9 @@ fn an_itemization_breakdown_row_right_aligns_its_count() {
 fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
     const NOTE: &str = "Moved after it was generated. This is the context it was generated from, not its context now.";
     let (mut app, _events) = start();
-    let open = |app: &mut App, moved| {
-        app.boxes = vec![itemized(synthetic_prompt(), moved)];
-    };
-    open(&mut app, false);
+    app.boxes = vec![itemized(synthetic_prompt(), false)];
     assert_hides(&mut app, "Moved after it was generated.");
-    open(&mut app, true);
+    app.boxes = vec![itemized(synthetic_prompt(), true)];
     let buffer = draw(&mut app, 160, 60);
     let (_, _, window) = app.box_areas();
     let note = row_of(&buffer, NOTE);
@@ -331,11 +343,8 @@ fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
 
 #[test]
 fn a_drag_on_a_cluster_in_the_prompt_as_sent_takes_it_whole() {
-    let (mut app, _events) = start();
     let heart = "\u{2665}\u{FE0F}";
-    let mut prompt = synthetic_prompt();
-    prompt.artifact = format!("a{heart}b");
-    app.boxes.push(itemized(prompt, false));
+    let mut app = recorded(&format!("a{heart}b"));
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     let buffer = draw(&mut app, 60, 24);
     let window = app.box_areas().2;
@@ -354,11 +363,8 @@ struct AsSent {
 }
 
 fn as_sent() -> AsSent {
-    let (mut app, _events) = start();
+    let mut app = recorded(ARTIFACT);
     app.ui.color_scheme = ColorScheme::AshyoDark;
-    let mut prompt = synthetic_prompt();
-    prompt.artifact = ARTIFACT.to_owned();
-    app.boxes.push(itemized(prompt, false));
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     ctrl(&mut app, 'a');
     let buffer = draw(&mut app, 60, 24);
@@ -434,13 +440,10 @@ fn another_view_or_the_first_esc_takes_the_selection_down_and_the_next_esc_close
 
 #[test]
 fn a_drag_in_the_itemization_scrolls_and_selects_past_the_window() {
-    let (mut app, _events) = start();
-    let mut prompt = synthetic_prompt();
-    prompt.artifact = (0..1000).fold(String::new(), |mut text, i| {
+    let mut app = recorded(&(0..1000).fold(String::new(), |mut text, i| {
         write!(text, "Word {i}. ").unwrap();
         text
-    });
-    app.boxes = vec![itemized(prompt, false)];
+    }));
     for key in [KeyCode::Tab, KeyCode::Down, KeyCode::Enter, KeyCode::Enter, KeyCode::Tab] {
         draw(&mut app, 120, 40);
         press(&mut app, &[key]);
@@ -453,11 +456,9 @@ fn a_drag_in_the_itemization_scrolls_and_selects_past_the_window() {
     drag(&mut app, (x, y), (x, 39));
     assert!(app.selected_text().is_some_and(|text| text.len() > 1000), "the drag below scrolled and selected");
     let up = |app: &mut App, offset: usize, from: u16, to: u16| {
-        let Some(Surface::Itemization(itemization)) = app.boxes.last_mut() else { panic!("the itemization is open") };
-        itemization.reader.offset = offset;
+        itemization(app).reader.offset = offset;
         drag(app, (x, from), (x, to));
-        let Some(Surface::Itemization(itemization)) = app.boxes.last() else { panic!("the itemization is open") };
-        (itemization.reader.offset, app.selected_text().unwrap().to_owned())
+        (itemization(app).reader.offset, app.selected_text().unwrap().to_owned())
     };
     let above = up(&mut app, 10, y, window.y);
     assert_eq!(above, up(&mut app, 9, y + 1, window.y + 1), "a drag above scrolls up one and selects to the top row");

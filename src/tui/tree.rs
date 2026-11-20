@@ -869,9 +869,8 @@ impl Pane for Tree {
         true
     }
 
-    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) -> Option<KeyEvent> {
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {
         self.scroll(rows, usize::from(window.height));
-        None
     }
 
     fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {

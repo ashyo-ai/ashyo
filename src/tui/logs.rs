@@ -20,7 +20,7 @@ use super::format::{wrap, wrap_ranges, wrap_words};
 use super::frame::Footer;
 use super::reader::{Reader, Rows, scrolled};
 use super::scroll::box_columns;
-use super::surface::{Answered, Pane, wheel_key};
+use super::surface::{Answered, Pane};
 use super::tabs;
 use super::theme::{P, band, fg};
 use super::transcript::matches;
@@ -309,8 +309,8 @@ impl Pane for Logs {
         self.reader.clear();
     }
 
-    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, _window: Rect) -> Option<KeyEvent> {
-        (self.tab == Tab::File).then(|| wheel_key(rows))
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, _window: Rect) {
+        self.reader.offset = self.reader.offset.saturating_add_signed(rows);
     }
 
     fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {

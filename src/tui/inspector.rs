@@ -87,6 +87,10 @@ impl Pane for Inspector {
         }
     }
 
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, _window: Rect) {
+        self.offset = self.offset.saturating_add_signed(rows);
+    }
+
     fn awaits(&self, request: u64) -> bool {
         self.loading == Some(request)
     }
@@ -202,6 +206,11 @@ impl Itemization {
         if !self.reader.rows.fits(window) {
             self.reader.rows = Rows::fitted(window, |width| self.lines(width.max(1)));
         }
+        let (visible, total) = (usize::from(window.height), self.reader.rows.total());
+        if let (true, Some(cursor)) = (std::mem::take(&mut self.follow), self.reader.rows.cursor) {
+            self.reader.offset = follow_row(self.reader.offset, cursor, visible, total);
+        }
+        self.reader.offset = self.reader.offset.min(total.saturating_sub(visible));
     }
 
     pub fn select_all(&mut self) {
@@ -268,13 +277,8 @@ impl Pane for Itemization {
         let (bar, window) = tabs::split(window);
         tabs::draw(buffer, bar, &self.tabs(), self.current());
         self.fit(window);
-        if let Some(cursor) = self.reader.rows.cursor.filter(|_| self.follow) {
-            let (visible, total) = (usize::from(window.height), self.reader.rows.total());
-            self.reader.offset = follow_row(self.reader.offset, cursor, visible, total);
-        }
-        self.follow = false;
         let artifact = artifact(&self.inspected);
-        self.reader.offset = self.reader.rows.draw(buffer, window, artifact, self.reader.offset);
+        self.reader.rows.draw(buffer, window, artifact, self.reader.offset);
         self.reader.paint_selection(buffer, window, artifact);
     }
 
@@ -317,6 +321,11 @@ impl Pane for Itemization {
 
     fn clear_selection(&mut self) {
         self.reader.clear();
+    }
+
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {
+        self.fit(tabs::split(window).1);
+        self.reader.offset = self.reader.offset.saturating_add_signed(rows);
     }
 
     fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {

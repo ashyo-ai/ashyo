@@ -745,12 +745,7 @@ impl App {
     fn wheel(&mut self, x: u16, y: u16, rows: isize) {
         let window = self.box_content();
         if let Some(surface) = self.boxes.last_mut() {
-            if let Some(key) = surface.wheel(x, y, rows, window) {
-                for _ in 0..rows.unsigned_abs() {
-                    self.box_key(key);
-                }
-            }
-            return;
+            return surface.wheel(x, y, rows, window);
         }
         let layout = self.layout;
         if let Some(dock) = &mut self.dock
