@@ -58,21 +58,19 @@ pub struct ChatSettings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatStatus {
     pub character: String,
-    pub provider: Option<ProviderKey>,
     pub model: Option<String>,
 }
 
 impl ChatStatus {
     pub(crate) fn new(state: &State, config: &Config) -> Result<ChatStatus> {
-        let provider = state.provider(config);
-        let model = if provider.is_some_and(|key| ConnectionPreset::persists("model", config.provider(key))) {
-            state.setting(config, Kind::Connection, "model")?.value.as_str().map(str::to_owned)
-        } else {
-            None
-        };
+        let model =
+            if state.provider(config).is_some_and(|key| ConnectionPreset::persists("model", config.provider(key))) {
+                state.setting(config, Kind::Connection, "model")?.value.as_str().map(str::to_owned)
+            } else {
+                None
+            };
         Ok(ChatStatus {
             character: state.character(config)?.name.clone(),
-            provider,
             model: model.filter(|model| !model.is_empty()),
         })
     }

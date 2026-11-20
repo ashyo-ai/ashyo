@@ -14,7 +14,7 @@ use super::format::{self, wrap, wrap_ranges};
 use super::frame::Footer;
 use super::reader::{Built, Reader, Rows, scrolled};
 use super::scroll::follow_row;
-use super::status::{bar, percent_of};
+use super::status::percent_of;
 use super::surface::{Answered, Pane};
 use super::tabs;
 use super::theme::{P, band, bold, fg};
@@ -356,6 +356,7 @@ fn hanging(text: &str, muted: usize, width: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
+#[expect(clippy::cast_precision_loss)]
 fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     let row = |label: &str, value: String| hanging(&format!("{label}: {value}"), label.len() + 2, width);
     let snapshot = &prompt.snapshot;
@@ -402,7 +403,24 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         let percent = percent_of(budget.used, budget.limit);
         let label = format!(" {percent:.0}%");
         let cells = width.saturating_sub(format::width(&label)).min(BAR_CELLS);
-        let mut spans = bar(percent, cells);
+        let fill = percent.clamp(0.0, 100.0) / 100.0 * cells as f64;
+        let full = fill as usize;
+        let color = if percent < 50.0 {
+            P.success
+        } else if percent < 80.0 {
+            P.accent
+        } else {
+            P.error
+        };
+        let mut spans = vec![Span::styled("█".repeat(full), fg(color))];
+        let mut rail = cells - full;
+        if full < cells {
+            let eighths = (((fill - full as f64) * 8.0) as usize).clamp(1, 7);
+            let part = ["▏", "▎", "▍", "▌", "▋", "▊", "▉"][eighths - 1];
+            spans.push(Span::styled(part, fg(color).bg(P.selected_bg)));
+            rail -= 1;
+        }
+        spans.push(Span::styled("░".repeat(rail), fg(P.selected_bg).bg(P.selected_bg)));
         spans.push(Span::raw(label));
         lines.push(Line::from(spans));
     }

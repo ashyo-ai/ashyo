@@ -1128,8 +1128,7 @@ fn a_model_command_with_an_id_sets_it_outright() {
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/model some/unlisted-model");
     assert!(app.dock.is_none() && composer(&app).is_empty());
-    let line = format!("{} · openrouter/some/unlisted-model", shown_chat(&app).name);
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), line);
+    assert_eq!(chat_model(&app), Some("some/unlisted-model"));
 }
 
 #[test]

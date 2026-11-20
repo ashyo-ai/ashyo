@@ -315,14 +315,6 @@ fn a_drag_beside_a_cluster_lands_on_its_edges_and_copies_it_whole() {
     assert_eq!(app.composer.editor.selected_text(), Some(format!("a{heart}").as_str()));
 }
 
-#[test]
-fn the_status_line_names_the_chat_in_the_accent() {
-    let (mut app, _events) = start();
-    new_chat(&mut app);
-    let buffer = draw(&mut app, 80, 24);
-    assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), (shown_chat(&app).name.clone(), P.accent));
-}
-
 fn picnic() -> App {
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
@@ -335,73 +327,62 @@ fn picnic() -> App {
     app
 }
 
-#[test]
-fn the_status_line_reads_the_model_in_the_accent_and_no_gauge_until_both_counts_exist() {
-    let mut app = picnic();
-    assert_eq!(shown_chat(&app).status.usage, Some(ContextUsage { used: None, size: Some(8192) }));
-    let buffer = draw(&mut app, 80, 24);
-    assert_eq!((row(&buffer, 23), fg_at(&buffer, 9, 23)), ("Picnic · openrouter/z-ai/glm-4.6".to_owned(), P.accent));
+fn edged(left: &str, right: &str) -> String {
+    format!("{left:<0$}{right}", 80 - right.chars().count())
 }
 
 #[test]
-fn the_status_line_notes_the_inspector_in_the_warning_role_dropping_the_model_first() {
+fn the_status_line_reads_the_model_alone_at_its_right_edge_until_both_counts_exist() {
+    let mut app = picnic();
+    assert_eq!(shown_chat(&app).status.usage, Some(ContextUsage { used: None, size: Some(8192) }));
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), edged("Picnic", "z-ai/glm-4.6"));
+}
+
+#[test]
+fn the_status_line_notes_the_inspector_in_the_warning_role() {
     let mut app = picnic();
     command(&mut app, "/inspect");
     let buffer = draw(&mut app, 80, 24);
-    let line = row(&buffer, 23);
-    assert_eq!(
-        (line.as_str(), fg_at(&buffer, column_of(&line, "inspect"), 23)),
-        ("Picnic · openrouter/z-ai/glm-4.6 · inspect", P.warning)
-    );
-    assert_eq!(row(&draw(&mut app, 30, 24), 23), "Picnic · inspect");
+    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, 23), "inspect"), 23), P.warning);
 }
 
-fn gauged(used: i64) -> (App, Buffer, String) {
+fn gauged(app: &mut App) {
+    shown_chat_mut(app).status.usage = Some(ContextUsage { used: Some(3100), size: Some(8192) });
+}
+
+#[test]
+fn the_status_lines_right_reads_the_model_then_the_context_measure_in_the_dim_gray() {
     let mut app = picnic();
-    shown_chat_mut(&mut app).status.usage = Some(ContextUsage { used: Some(used), size: Some(8192) });
+    gauged(&mut app);
     let buffer = draw(&mut app, 80, 24);
     let line = row(&buffer, 23);
-    (app, buffer, line)
+    assert_eq!(line, edged("Picnic", "z-ai/glm-4.6 · 3.1k / 8.2k (37%)"));
+    assert_eq!(["z-ai", "·", "3.1k"].map(|text| fg_at(&buffer, column_of(&line, text), 23)), [P.dim; 3]);
+    shown_chat_mut(&mut app).status.model = None;
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), edged("Picnic", "3.1k / 8.2k (37%)"), "a chat with no model");
 }
 
 #[test]
-fn the_status_lines_gauge_fills_the_right_with_a_bar_of_at_most_24_cells() {
-    let (_, buffer, line) = gauged(3100);
-    assert!(
-        line.starts_with("Picnic · openrouter/z-ai/glm-4.6  ") && line.ends_with("  3.1k / 8.2k (37%)"),
-        "{line:?}"
-    );
-    assert_eq!(line.chars().count(), 80);
-    assert_eq!(
-        (fg_at(&buffer, column_of(&line, "█"), 23), buffer[(column_of(&line, "░"), 23)].bg),
-        (P.success, P.selected_bg)
-    );
-    assert_eq!(line.chars().filter(|c| "█▏▎▍▌▋▊▉░".contains(*c)).count(), 24);
+fn a_narrow_status_line_drops_the_right_whole_then_the_lefts_pieces_after_the_title() {
+    let mut app = picnic();
+    command(&mut app, "/inspect");
+    app.copy_out("x");
+    gauged(&mut app);
+    assert_eq!(row(&draw(&mut app, 58, 24), 23), "Picnic · inspect · copied");
+    assert_eq!(row(&draw(&mut app, 24, 24), 23), "Picnic · copied");
 }
 
 #[test]
-fn a_narrow_status_line_drops_the_gauge_then_the_lefts_pieces_from_the_right() {
-    let (mut app, ..) = gauged(3100);
-    assert_eq!(row(&draw(&mut app, 24, 24), 23), "Picnic");
-}
-
-#[test]
-fn the_status_lines_bar_reddens_near_the_limit() {
-    let (_, buffer, line) = gauged(7000);
-    assert_eq!(fg_at(&buffer, column_of(&line, "█"), 23), P.error);
-}
-
-#[test]
-fn a_temporary_chats_status_line_annotates_it_in_its_own_style() {
+fn a_temporary_chats_status_line_names_it_and_its_mark_in_the_dim_gray() {
     let mut app = picnic();
     command(&mut app, "/temp");
     let buffer = draw(&mut app, 80, 24);
     let line = row(&buffer, 23);
     assert_eq!(line, format!("{} (temp)", shown_chat(&app).name));
     let at = column_of(&line, "(temp)");
-    assert_eq!((fg_at(&buffer, at - 2, 23), fg_at(&buffer, at + 1, 23)), (P.accent, P.text));
+    assert_eq!((fg_at(&buffer, at - 2, 23), fg_at(&buffer, at + 1, 23)), (P.dim, P.dim));
     command(&mut app, "/close");
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), "Picnic · openrouter/z-ai/glm-4.6", "the chat shown before");
+    assert_eq!(cells(&draw(&mut app, 80, 24), 23, 0, 8), "Picnic  ", "the chat shown before");
 }
 
 fn status(app: &mut App) -> String {

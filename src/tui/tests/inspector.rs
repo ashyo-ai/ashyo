@@ -136,10 +136,6 @@ fn a_recorded_itemizations_overview_lists_its_counts_and_evictions() {
     }
 }
 
-fn overview() -> Vec<String> {
-    rows(&draw(&mut recorded(), 160, 60))
-}
-
 fn consecutive(screen: &[String], texts: &[&str]) -> bool {
     let at = |text: &str| screen.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("no {text:?}"));
     texts.windows(2).all(|pair| at(pair[1]) == at(pair[0]) + 1)
@@ -147,7 +143,7 @@ fn consecutive(screen: &[String], texts: &[&str]) -> bool {
 
 #[test]
 fn the_overviews_budget_rows_and_skipped_lore_rows_run_together() {
-    let screen = overview();
+    let screen = rows(&draw(&mut recorded(), 160, 60));
     assert!(
         consecutive(&screen, &["Effective budget: 4000", "Lore budget: 340 of 1920", "Remaining: 3200"]),
         "{screen:#?}"
@@ -182,10 +178,19 @@ fn an_overview_row_as_wide_as_the_box_stays_whole_and_a_wider_one_hangs_its_wrap
 }
 
 #[test]
-fn the_overviews_bar_shows_the_share_of_the_limit_the_count_is_held_to() {
-    let screen = overview();
-    let bar = screen.iter().find(|line| line.contains('█')).unwrap();
+fn the_overviews_bar_shows_the_share_of_the_limit_the_count_is_held_to_reddening_near_it() {
+    let [(bar, low), (_, high)] = [1200, 4000].map(|used| {
+        let (mut app, _events) = start();
+        let mut prompt = synthetic_prompt();
+        prompt.budget.as_mut().unwrap().used = used;
+        app.boxes.push(itemized(prompt, false));
+        let buffer = draw(&mut app, 160, 60);
+        let y = row_of(&buffer, "█");
+        let bar = row(&buffer, y);
+        (bar.clone(), fg_at(&buffer, column_of(&bar, "█"), y))
+    });
     assert!(bar.trim_end_matches(['│', ' ']).ends_with(" 27%"), "{bar:?}");
+    assert_eq!((low, high), (P.success, P.error));
 }
 
 fn breakdown() -> App {

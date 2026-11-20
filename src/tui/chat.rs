@@ -1017,7 +1017,6 @@ fn field_height(edit: &Edit, width: usize) -> usize {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
-    pub provider: Option<String>,
     pub model: Option<String>,
     pub usage: Option<ContextUsage>,
 }
@@ -1098,11 +1097,7 @@ impl Chat {
     pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         self.refresh_marker(runtime);
         let status = runtime.chat_status(&self.id)?;
-        self.status = Status {
-            provider: status.provider.map(|key| key.name().to_owned()),
-            model: status.model,
-            usage: runtime.context_usage(&self.id).ok(),
-        };
+        self.status = Status { model: status.model, usage: runtime.context_usage(&self.id).ok() };
         self.character = status.character;
         Ok(())
     }
