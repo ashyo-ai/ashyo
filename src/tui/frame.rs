@@ -2,7 +2,7 @@ use ashyo::config::ColorScheme;
 use ashyo::view::Loading;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Alignment, Rect};
+use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
@@ -295,7 +295,7 @@ impl App {
         }
         self.lay_out();
         frame.buffer_mut().set_style(area, Style::new().bg(P.shadow));
-        frame.buffer_mut().set_style(self.center(), theme::screen());
+        frame.buffer_mut().set_style(self.center().outer(Margin::new(2, 0)), theme::screen());
         self.render_transcript(frame);
         self.render_activity(frame);
         self.render_prompt(frame);

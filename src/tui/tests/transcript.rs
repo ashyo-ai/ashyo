@@ -22,12 +22,12 @@ fn side_panels_on_the_shadow_run_the_windows_height_beside_the_page_and_the_rows
     new_chat(&mut app);
     command(&mut app, "/nope");
     let buffer = draw(&mut app, 160, 24);
-    let shade = |y: u16| [2, 3, 4, 5, 154, 155, 156, 157].map(|x| u8::from(buffer[(x, y)].bg == P.shadow));
+    let shade = |y: u16| [0, 2, 3, 5, 154, 156, 157, 159].map(|x| u8::from(buffer[(x, y)].bg == P.shadow));
     let (plain, composer) = ([1, 0, 0, 0, 0, 0, 0, 1], [1, 0, 0, 1, 1, 0, 0, 1]);
     assert_eq!([shade(0), shade(app.layout.refusal_top()), shade(21), shade(23)], [plain, plain, composer, plain]);
     let indent = |y: u16| row(&buffer, y).len() - row(&buffer, y).trim_start().len();
     assert_eq!([indent(app.layout.refusal_top()), indent(23)], [5, 5], "the notice and the status at the page's edge");
-    let edges = [(155, 0), (155, 154), (154, 153)].map(|(width, x)| draw(&mut app, width, 24)[(x, 0)].bg == P.shadow);
+    let edges = [(159, 0), (159, 158), (158, 157)].map(|(width, x)| draw(&mut app, width, 24)[(x, 0)].bg == P.shadow);
     assert_eq!(edges, [false, true, false], "no room for the left panel, then one column for the right one");
 }
 
@@ -1369,7 +1369,7 @@ fn slash_opens_the_search_line_over_the_transcripts_top_row_keeping_its_bar_and_
     let shown = [text_row(&buffer, 0), buffer[(79, 0)].symbol().to_owned(), row(&buffer, 23)];
     assert_eq!(shown, ["  🔍 MESSAGE 1".to_owned(), "█".to_owned(), status]);
     let buffer = draw(&mut app, 160, 24);
-    let wide = (cells(&buffer, 0, 154, 160), buffer[(2, 0)].bg);
+    let wide = (cells(&buffer, 0, 154, 160), buffer[(0, 0)].bg);
     assert_eq!(wide, ("  █   ".to_owned(), P.shadow), "the bar right of the page, and the left panel kept");
 }
 

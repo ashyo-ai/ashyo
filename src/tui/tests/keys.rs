@@ -425,11 +425,11 @@ fn a_side_panel_ignores_a_click_and_a_wheel_turn_and_a_click_in_the_composer_cou
     type_text(&mut app, "abc");
     draw(&mut app, 160, 24);
     let (bottom, composer_y) = (shown_transcript(&app).top, app.layout.text_top());
-    for x in [2, 157] {
+    for x in [0, 2, 157, 159] {
         mouse(&mut app, MouseEventKind::ScrollUp, x, 5);
         click(&mut app, x, 5);
     }
-    assert_eq!((shown_transcript(&app).top, app.focus), (bottom, Focus::Composer), "the panels do nothing");
+    assert_eq!((shown_transcript(&app).top, app.focus), (bottom, Focus::Composer), "panels, plain columns");
     mouse(&mut app, MouseEventKind::ScrollUp, 3, 5);
     click(&mut app, 156, 5);
     assert_eq!((shown_transcript(&app).top, app.focus), (bottom - 3, Focus::Transcript), "the spaces beside the page");
