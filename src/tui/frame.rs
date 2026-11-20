@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ashyo::config::ColorScheme;
 use ashyo::view::Loading;
 use ratatui::Frame;
@@ -35,6 +37,8 @@ pub const BOTH_QUIT_QUESTION: &str = "A generation is running and a message edit
 const QUIT_KEYS: &str = "  y: quit   n / esc: keep working";
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+pub const SPIN: Duration = Duration::from_millis(120);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Layout {
@@ -426,7 +430,7 @@ impl App {
             return;
         };
         let elapsed = self.now().saturating_duration_since(live.started);
-        let spinner = SPINNER[(elapsed.as_millis() / 120) as usize % SPINNER.len()];
+        let spinner = SPINNER[(elapsed.as_millis() / SPIN.as_millis()) as usize % SPINNER.len()];
         let seconds = elapsed.as_secs();
         let time = match seconds {
             0..60 => format!("{seconds}s"),

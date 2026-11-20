@@ -27,6 +27,7 @@ use super::composer::Composer;
 use super::field::{Field, Target};
 use super::files::{self, Files, Pick};
 use super::format;
+use super::frame::SPIN;
 use super::inspector::{Inspector, Itemization};
 use super::logs::Logs;
 use super::picker::{Entry, Picker};
@@ -229,7 +230,7 @@ pub enum Capture {
 #[derive(Clone, Copy)]
 pub enum Until<'a> {
     Answered(u64),
-    Opened(&'a str),
+    Loaded(&'a str),
     Idle,
 }
 
@@ -246,6 +247,7 @@ pub enum Awaiting {
 pub struct App {
     pub runtime: Arc<Runtime>,
     events: Receiver<StreamEvent>,
+    wake: Sender<StreamEvent>,
     deferred: VecDeque<StreamEvent>,
     pub ui: Ui,
     pub shown: Option<Session>,
@@ -303,7 +305,7 @@ fn look_at(screen: u16, now: Instant, ui: &Ui) -> Look<'_> {
     Look { width: super::frame::width_at(screen), focused: false, now, ui }
 }
 
-fn estimator() -> (Sender<Batch>, Receiver<Batch>) {
+fn estimator(wake: Sender<StreamEvent>) -> (Sender<Batch>, Receiver<Batch>) {
     let (jobs, work) = mpsc::channel::<Batch>();
     let (done, results) = mpsc::channel();
     thread::Builder::new()
@@ -311,7 +313,7 @@ fn estimator() -> (Sender<Batch>, Receiver<Batch>) {
         .spawn(move || {
             for mut batch in work {
                 let _ = panic::catch_unwind(AssertUnwindSafe(|| batch.estimate()));
-                if done.send(batch).is_err() {
+                if done.send(batch).is_err() || wake.send(StreamEvent::Wake).is_err() {
                     return;
                 }
             }
@@ -354,11 +356,16 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Failure> {
 }
 
 impl App {
-    pub fn new(runtime: Arc<Runtime>, events: Receiver<StreamEvent>, data: PathBuf) -> App {
+    pub fn new(
+        runtime: Arc<Runtime>,
+        (wake, events): (Sender<StreamEvent>, Receiver<StreamEvent>),
+        data: PathBuf,
+    ) -> App {
         let ui = runtime.config().ui;
         let mut app = App {
             runtime,
             events,
+            wake,
             deferred: VecDeque::new(),
             ui,
             shown: None,
@@ -623,12 +630,10 @@ impl App {
         self.notice_drawn = false;
     }
 
-    pub fn tick(&mut self) {
-        tui_logger::move_events();
-        if let Some(surface) = self.boxes.last_mut() {
-            surface.tick(&self.runtime);
-        }
-        let (changed, now) = (self.composer.editor.changed(), self.now());
+    pub fn tick(&mut self) -> Option<Instant> {
+        let now = self.now();
+        self.close_idle(now);
+        let changed = self.composer.editor.changed();
         match self.typing {
             (seen, _) if seen != changed => self.typing = (changed, Some(now)),
             (_, Some(at)) if now.saturating_duration_since(at) >= DRAFT_PAUSE => {
@@ -636,7 +641,18 @@ impl App {
             }
             _ => {}
         }
-        self.close_idle(now);
+        if let Some(surface) = self.boxes.last_mut() {
+            surface.tick(&self.runtime);
+        }
+        tui_logger::move_events();
+        let pause = self.typing.1.map(|at| at + DRAFT_PAUSE);
+        let flash = self.flash.as_ref().map(|(_, at)| *at + FLASH);
+        let spin = self.live().map(|live| {
+            let spun = now.saturating_duration_since(live.started).as_millis() / SPIN.as_millis();
+            live.started + SPIN * u32::try_from(spun + 1).unwrap_or(u32::MAX)
+        });
+        let idle = self.parked.iter().filter_map(|session| self.closes_at(session));
+        idle.chain([pause, flash, spin].into_iter().flatten()).filter(|&due| due > now).min()
     }
 
     fn keep_draft(&mut self) {
@@ -1116,7 +1132,7 @@ impl App {
             Ok(view) => view,
             Err(error) => return self.laid(chat_id, Err(error)),
         };
-        let (runtime, laid_out) = (Arc::clone(&self.runtime), self.laid_out.0.clone());
+        let (runtime, laid_out, wake) = (Arc::clone(&self.runtime), self.laid_out.0.clone(), self.wake.clone());
         let (id, ui, screen, now) = (chat_id.to_owned(), self.ui.clone(), self.size.0, self.now());
         thread::Builder::new()
             .name("lay-out".to_owned())
@@ -1129,6 +1145,7 @@ impl App {
                 };
                 let laid = panic::catch_unwind(AssertUnwindSafe(lay_out));
                 let _ = laid_out.send((id, laid.unwrap_or(Err(runtime::Error::Panicked("layout")))));
+                let _ = wake.send(StreamEvent::Wake);
             })
             .expect("the OS starts a thread");
         self.laying += 1;
@@ -1193,7 +1210,7 @@ impl App {
         let Some(batch) = batch else {
             return;
         };
-        let (jobs, _) = self.estimating.get_or_insert_with(estimator);
+        let (jobs, _) = self.estimating.get_or_insert_with(|| estimator(self.wake.clone()));
         let _ = jobs.send(batch);
     }
 
@@ -1490,8 +1507,12 @@ impl App {
         Ok(())
     }
 
-    pub fn receive(&mut self, wait: Duration) {
-        self.deferred.extend(self.events.recv_timeout(wait));
+    pub fn receive(&mut self, due: Option<Instant>) {
+        if self.deferred.is_empty() {
+            let wait = due.map(|due| due.saturating_duration_since(self.now()));
+            self.deferred
+                .extend(wait.map_or_else(|| self.events.recv().ok(), |wait| self.events.recv_timeout(wait).ok()));
+        }
     }
 
     pub fn drain_events(&mut self) {
@@ -1511,17 +1532,14 @@ impl App {
     pub fn wait(&mut self, until: Until<'_>) {
         self.drain_events();
         loop {
-            self.lay_down(true);
-            let waiting = match until {
-                Until::Answered(request) => self.pending.contains_key(&request),
-                Until::Opened(id) => self.opening.iter().any(|(opening, _)| opening == id),
+            match until {
+                Until::Answered(request) if self.pending.contains_key(&request) => {}
+                Until::Loaded(id) if !self.open_chats().any(|chat| chat.id == id && !chat.loading()) => {}
                 Until::Idle => break,
-            };
-            if !waiting {
-                return;
+                _ => return,
             }
-            let event = self.events.recv_timeout(Duration::from_secs(10)).expect("what the test waits for arrives");
-            self.deferred.push_back(event);
+            self.deferred
+                .push_back(self.events.recv_timeout(Duration::from_secs(10)).expect("what the test waits for arrives"));
             self.drain_events();
         }
         loop {
@@ -1531,11 +1549,8 @@ impl App {
             if self.deferred.is_empty() && self.laying == 0 && estimating.is_none() {
                 return;
             }
-            if let Some((jobs, estimates)) = estimating {
-                drop(jobs);
-                for batch in estimates {
-                    self.merge(batch);
-                }
+            for batch in estimating.map(|(_, estimates)| estimates).into_iter().flatten() {
+                self.merge(batch);
             }
             self.lay_down(true);
             self.drain_events();
@@ -1581,7 +1596,9 @@ impl App {
     }
 
     pub fn handle_event(&mut self, event: StreamEvent) {
-        self.shown.iter_mut().for_each(|session| session.kept = None);
+        if !matches!(event, StreamEvent::Wake) {
+            self.shown.iter_mut().for_each(|session| session.kept = None);
+        }
         match event {
             StreamEvent::Start { chat_id, turn } => {
                 let Some(live) = self.open_chat_mut(&chat_id).and_then(|chat| chat.live.as_mut()) else {
@@ -1673,6 +1690,7 @@ impl App {
             StreamEvent::Rescanned => self.refresh(),
             StreamEvent::Terminal(Ok(event)) => self.handle_input(event),
             StreamEvent::Terminal(Err(error)) => self.read_failed = Some(error),
+            StreamEvent::Wake => {}
         }
     }
 

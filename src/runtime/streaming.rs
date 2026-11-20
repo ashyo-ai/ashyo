@@ -47,6 +47,7 @@ pub enum StreamEvent {
     LoadFailed { chat_id: String, error: Error },
     BranchesFailed { chat_id: String, error: Error },
     Terminal(io::Result<Event>),
+    Wake,
 }
 
 #[derive(Debug, Clone, Copy)]

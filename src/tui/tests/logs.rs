@@ -18,8 +18,9 @@ fn highlighted_target(buffer: &Buffer, target: &str) -> bool {
 
 fn session_log() -> App {
     let (mut app, _events) = start();
-    record(log::Level::Info, "ashyo::runtime", "Opened the chat.");
-    record(log::Level::Warn, "ureq", "A slow answer.");
+    record(log::Level::Info, "ashyo::runtime", "Opened.");
+    let at = app.started.1;
+    app.clock = Box::new(move || (record(log::Level::Warn, "ureq", "A slow answer."), at).1);
     app.tick();
     command(&mut app, "/log");
     app
@@ -38,11 +39,10 @@ fn shift_and_ctrl_tab_keep_the_log_viewers_tab() {
 }
 
 #[test]
-fn this_sessions_records_show_oldest_first_in_the_themes_colours() {
+fn this_sessions_records_show_oldest_first_in_the_themes_colours_one_made_in_the_tick_drawn_after_it() {
     let mut app = session_log();
     let buffer = draw(&mut app, 120, 30);
-    let (info, warn) =
-        (row_of(&buffer, "INFO  ashyo::runtime Opened the chat."), row_of(&buffer, "WARN  ureq A slow answer."));
+    let (info, warn) = (row_of(&buffer, "INFO  ashyo::runtime Opened."), row_of(&buffer, "WARN  ureq A slow answer."));
     assert_eq!(warn, info + 1, "time, level, target and message");
     let warning = column_of(&row(&buffer, warn), "WARN");
     assert_eq!((fg_at(&buffer, warning, info), fg_at(&buffer, warning, warn)), (P.text, P.warning));

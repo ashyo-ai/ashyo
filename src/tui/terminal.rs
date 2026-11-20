@@ -2,7 +2,7 @@ use std::io::{self, Stdout, Write};
 use std::mem::ManuallyDrop;
 use std::panic::{self, PanicHookInfo};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
 
@@ -19,6 +19,7 @@ use crossterm::{cursor, execute};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use signal_hook::consts::{SIGHUP, SIGTERM};
+use signal_hook::iterator::Signals;
 
 pub const MOUSE_ON: &str = "\x1b[?1002h\x1b[?1006h";
 pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l";
@@ -93,11 +94,17 @@ pub fn init() -> io::Result<(Screen, bool)> {
     Ok((ManuallyDrop::new(screen?), enhanced))
 }
 
-pub fn catch_termination() -> Arc<AtomicBool> {
+pub fn catch_termination(wake: Sender<StreamEvent>) -> Arc<AtomicBool> {
     let termination = Arc::new(AtomicBool::new(false));
-    for signal in [SIGHUP, SIGTERM] {
-        signal_hook::flag::register(signal, Arc::clone(&termination)).expect("SIGHUP and SIGTERM take a handler");
-    }
+    let mut signals = Signals::new([SIGHUP, SIGTERM]).expect("SIGHUP and SIGTERM take a handler");
+    let caught = Arc::clone(&termination);
+    let forwarding = move || {
+        for _ in signals.forever() {
+            caught.store(true, Ordering::SeqCst);
+            let _ = wake.send(StreamEvent::Wake);
+        }
+    };
+    thread::Builder::new().name("signals".to_owned()).spawn(forwarding).expect("the OS starts a thread");
     termination
 }
 

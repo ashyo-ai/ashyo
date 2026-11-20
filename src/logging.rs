@@ -3,10 +3,12 @@ use std::io::Write;
 use std::mem;
 use std::panic::{self, PanicHookInfo};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 
 use ashyo::config::LogLevel;
+use ashyo::runtime::StreamEvent;
 use log::{Level, LevelFilter, Record};
 
 pub const LOG_FILE: &str = "ashyo.log";
@@ -29,6 +31,7 @@ enum Sink {
 struct State {
     level: LevelFilter,
     sink: Sink,
+    screen: Option<(ThreadId, Sender<StreamEvent>)>,
 }
 
 #[derive(Clone)]
@@ -61,7 +64,7 @@ fn deliver(file: Option<&mut File>, time: jiff::Timestamp, record: &Record) {
 
 impl Logging {
     pub fn new(data_dir: &Path) -> Logging {
-        let state = State { level: LevelFilter::Trace, sink: Sink::Holding(Vec::new()) };
+        let state = State { level: LevelFilter::Trace, sink: Sink::Holding(Vec::new()), screen: None };
         Logging { state: Arc::new(Mutex::new(state)), data_dir: data_dir.to_owned() }
     }
 
@@ -96,6 +99,15 @@ impl Logging {
             Sink::Open(file) => deliver(Some(file), time, record),
             Sink::Shut => deliver(None, time, record),
         }
+        if let Some((screen, wake)) = &state.screen
+            && *screen != thread::current().id()
+        {
+            let _ = wake.send(StreamEvent::Wake);
+        }
+    }
+
+    pub fn wake_screen(&self, wake: Sender<StreamEvent>) {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).screen = Some((thread::current().id(), wake));
     }
 
     pub fn apply(&self, level: LogLevel) -> Result<(), String> {
@@ -249,6 +261,20 @@ pub(crate) mod tests {
         assert!(error.starts_with(&format!("{}: ", data_dir.join(LOG_FILE).display())), "{error}");
         send(&*logger, Level::Info, "ashyo::tui", "Still recorded.");
         assert_eq!(session(), ["INFO  ashyo::tui Still recorded."]);
+    }
+
+    #[test]
+    fn a_record_made_off_the_screens_thread_wakes_it_and_one_made_on_it_does_not() {
+        let ((logging, logger), (wake, woken)) = (logger(&fixtures().join("absent")), std::sync::mpsc::channel());
+        logging.wake_screen(wake);
+        send(&*logger, Level::Info, "ashyo", "On it.");
+        let runtime = crate::support::scratch::runtime();
+        runtime.start_request("record", move |_| {
+            send(&*logger, Level::Info, "ashyo", "Off it.");
+            Ok(ashyo::runtime::Answer::ConnectionTested)
+        });
+        runtime.wait_idle();
+        assert_eq!(woken.try_iter().count(), 1);
     }
 
     #[test]

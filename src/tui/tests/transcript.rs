@@ -392,12 +392,12 @@ fn status(app: &mut App) -> String {
 }
 
 #[test]
-fn a_copy_shows_on_the_status_line_for_three_seconds_alone_with_no_chat() {
+fn a_copy_shows_on_the_status_line_alone_with_no_chat_until_the_loop_wakes_three_seconds_on() {
     let (mut app, _events) = start();
     app.copy_out("x");
-    assert_eq!(status(&mut app), "copied");
+    assert_eq!((status(&mut app), app.tick()), ("copied".to_owned(), Some(app.now() + Duration::from_secs(3))));
     advance(3000);
-    assert_eq!(status(&mut app), "");
+    assert_eq!((status(&mut app), app.tick()), (String::new(), None), "then waits for events alone");
 }
 
 fn five_turns() -> (App, String) {
@@ -672,11 +672,11 @@ fn activity(app: &mut App) -> String {
 }
 
 #[test]
-fn a_generations_activity_row_spins_in_the_accent_over_muted_words() {
+fn a_generations_activity_row_spins_in_the_accent_over_muted_words_waking_the_loop_for_each_step() {
     let (mut app, ..) = generating();
     let buffer = draw(&mut app, 80, 24);
-    let at = app.layout.transcript + 1;
-    assert_eq!((app.layout.activity, row(&buffer, at)), (2, "⠋ Generating… 0s".to_owned()));
+    let (at, step) = (app.layout.transcript + 1, Some(app.now() + Duration::from_millis(120)));
+    assert_eq!((app.layout.activity, row(&buffer, at), app.tick()), (2, "⠋ Generating… 0s".to_owned(), step));
     assert_eq!((fg_at(&buffer, 0, at), fg_at(&buffer, 2, at)), (P.accent, P.muted));
 }
 
@@ -1376,10 +1376,8 @@ fn searched_message_1() -> (App, Vec<usize>) {
         let turn = turns.iter().find(|turn| turn.active().unwrap().id == *message).unwrap();
         blocks.start(blocks.position(&super::chat::Key::Turn(turn.id)).unwrap())
     };
-    let found = listed(&shown_transcript(&app).matches)
-        .iter()
-        .map(|(_, message, (_, line), _)| block(message) + 1 + line)
-        .collect();
+    let found =
+        listed(&shown_transcript(&app).matches).iter().map(|(_, said, (_, line), _)| block(said) + 1 + line).collect();
     (app, found)
 }
 
@@ -1402,13 +1400,15 @@ fn the_current_match_alone_reads_bold_on_the_accent() {
 }
 
 #[test]
-fn the_kept_window_follows_the_current_match_clamped() {
+fn the_kept_window_outlasts_a_wake_and_follows_the_current_match_clamped() {
     let (mut app, found) = searched_message_1();
     let y = (found[0] - shown_transcript(&app).top) as u16;
     for (current, look) in [(1, (P.search, P.search_text)), (99, (P.accent, P.on_accent))] {
         app.transcript_mut().expect("a chat is shown").current = current;
         let buffer = draw(&mut app, 80, 24);
         assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), look, "match {current}");
+        app.handle_event(StreamEvent::Wake);
+        assert!(shown_session(&app).kept.is_some(), "kept past a wake after match {current}'s draw");
     }
 }
 
@@ -3297,11 +3297,7 @@ fn arrived_parked() -> (App, String) {
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     command(&mut app, "/new");
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
-    let parked = |app: &App| {
-        let Session { chat, transcript, .. } = app.parked.iter().find(|session| session.chat.id == id)?;
-        Some((chat.turns.len(), transcript.blocks.len()))
-    };
-    wait_until(&mut app, |app| parked(app) == Some((12, 12)));
+    app.wait(Until::Loaded(&id));
     app.perform(Action::OpenChat(id.clone()));
     (app, id)
 }

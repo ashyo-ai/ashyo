@@ -287,7 +287,7 @@ fn an_opened_chat_keeps_what_was_typed_and_takes_keys_while_it_connects() {
     let (mut app, id, gate) = opening_tea();
     replace(&mut app, "/tree");
     app.runtime.flush();
-    app.wait(Until::Opened(&id));
+    app.wait(Until::Loaded(&id));
     assert!(shown_chat(&app).id == id && context_size(&app).is_none());
     assert_eq!(composer(&app), "/tree");
     type_text(&mut app, "!");
@@ -299,7 +299,7 @@ fn an_opened_chat_keeps_what_was_typed_and_takes_keys_while_it_connects() {
 fn an_opened_chats_connection_lands_once_it_answers() {
     let (mut app, id, gate) = opening_tea();
     app.runtime.flush();
-    app.wait(Until::Opened(&id));
+    app.wait(Until::Loaded(&id));
     gate.open();
     wait_until(&mut app, |app| context_size(app) == Some(13312));
 }
@@ -792,8 +792,10 @@ fn still_saving() -> (App, String) {
     let held = saved_chat(&app, "Held");
     open_chat(&mut app, &held);
     add_user_turn(&app, &held, "Hello.");
-    command(&mut app, "/close");
+    command(&mut app, "/temp");
+    ctrl(&mut app, 's');
     app.runtime.wait_idle();
+    advance(4 * 3_600_000);
     app.tick();
     (app, held)
 }
@@ -806,7 +808,6 @@ fn a_chat_still_saving_is_noted_on_its_row() {
     let y = row_of(&buffer, "Held");
     assert_eq!(cells(&buffer, y, window.x, window.right()), format!("❯ Held{}Saving…", " ".repeat(71)));
     assert_eq!(fg_at(&buffer, window.right() - 1, y), P.muted);
-    app.runtime.flush();
 }
 
 #[test]
@@ -815,7 +816,6 @@ fn a_delete_of_a_chat_still_saving_is_refused_and_its_row_stays() {
     run_act(&mut app, "Delete");
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!((failure(&mut app).as_deref(), picker_rows(&mut app)[0].as_str()), (Some(SAVING), "Held"));
-    app.runtime.flush();
 }
 
 #[test]

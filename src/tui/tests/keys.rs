@@ -1159,23 +1159,23 @@ fn nothing_is_undone_across_a_chat_switch() {
     assert_eq!(composer(&app), "Kept on disk.");
 }
 
-fn paused(millis: u64) -> String {
+fn paused(millis: u64) -> (Option<Duration>, String) {
     let Drafts { mut app, first, .. } = drafts();
     type_text(&mut app, " end");
-    app.tick();
+    let woken = app.tick().map(|due| due.duration_since(app.now()));
     advance(millis);
     app.tick();
-    next_starts_draft(&app, &first)
+    (woken, next_starts_draft(&app, &first))
 }
 
 #[test]
-fn typing_hands_the_draft_over_once_it_pauses_a_second() {
-    assert_eq!(paused(1000), "Loose end");
+fn typing_wakes_the_loop_to_hand_the_draft_over_once_it_pauses_a_second() {
+    assert_eq!(paused(1000), (Some(Duration::from_secs(1)), "Loose end".to_owned()));
 }
 
 #[test]
 fn typing_paused_short_of_a_second_hands_nothing_over() {
-    assert_eq!(paused(999), "");
+    assert_eq!(paused(999).1, "");
 }
 
 #[test]
@@ -1232,9 +1232,10 @@ fn open(app: &App) -> Vec<String> {
 }
 
 #[test]
-fn a_parked_chat_stays_open_short_of_the_set_hours() {
-    let Hours { app, editing, replying, idle, shown } = idle_chats();
-    assert_eq!(open(&app), [shown, idle, replying, editing]);
+fn a_parked_chat_stays_open_short_of_the_set_hours_and_the_loop_wakes_when_they_are_up() {
+    let Hours { mut app, editing, replying, idle, shown } = idle_chats();
+    let due = Some(app.now() + Duration::from_millis(1));
+    assert_eq!((open(&app), app.tick()), (vec![shown, idle, replying, editing], due));
 }
 
 #[test]
@@ -1242,23 +1243,19 @@ fn a_parked_chat_closes_silently_once_idle_for_the_set_hours_unless_replying_or_
     let Hours { mut app, editing, replying, shown, .. } = idle_chats();
     advance(1);
     app.tick();
-    assert_eq!(open(&app), [shown, replying, editing]);
-    assert!(app.notice.is_none(), "silently");
+    assert_eq!((open(&app), &app.notice), (vec![shown, replying, editing], &None), "silently");
 }
 
 #[test]
 fn a_replys_end_or_a_failure_in_it_restarts_its_chats_idle_clock() {
     let Hours { mut app, replying, .. } = idle_chats();
-    advance(1);
+    advance(1000);
     app.tick();
     app.handle_event(StreamEvent::Discarded { chat_id: replying.clone(), turn: None, stopped: true });
-    advance(4 * HOUR - 1);
-    app.tick();
-    assert_eq!(open(&app).len(), 3, "the reply's end");
+    assert_eq!(app.tick(), Some(app.now() + Duration::from_millis(4 * HOUR)), "the reply's end");
+    advance(1);
     app.handle_event(StreamEvent::WriteFailed { chat_id: replying, error: Error::ChatSaving });
-    advance(4 * HOUR - 1);
-    app.tick();
-    assert_eq!(open(&app).len(), 3, "a failure arriving in it");
+    assert_eq!(app.tick(), Some(app.now() + Duration::from_millis(4 * HOUR)), "a failure arriving in it");
 }
 
 #[test]

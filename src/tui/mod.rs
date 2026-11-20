@@ -36,28 +36,25 @@ mod tree;
 
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 pub use app::App;
-
-const TICK: Duration = Duration::from_millis(50);
 
 pub fn run(screen: &mut terminal::Screen, app: &mut App, termination: &AtomicBool) -> io::Result<()> {
     let mut terminated = false;
     while !app.quit && app.read_failed.is_none() {
-        app.tick();
+        let due = app.tick();
         screen.draw(|frame| app.render(frame))?;
         let mut out = io::stdout();
         for escape in app.output.drain(..) {
             out.write_all(escape.as_bytes())?;
         }
         out.flush()?;
-        app.receive(TICK);
+        app.receive(due);
+        app.drain_events();
         if !terminated && termination.load(Ordering::SeqCst) {
             terminated = true;
             app.terminate();
         }
-        app.drain_events();
     }
     app.read_failed.take().map_or(Ok(()), Err)
 }

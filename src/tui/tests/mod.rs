@@ -115,7 +115,7 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     let (sender, receiver) = mpsc::channel();
     let forwarder = forward(&runtime, sender.clone());
     FORWARDERS.with(|forwarders| forwarders.borrow_mut().push(forwarder));
-    let mut app = App::new(runtime, receiver, data());
+    let mut app = App::new(runtime, (sender.clone(), receiver), data());
     super::theme::show(app.scheme());
     let now = Rc::new(Cell::new(app.started.1));
     let clock = Rc::clone(&now);

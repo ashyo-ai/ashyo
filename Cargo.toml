@@ -31,7 +31,7 @@ ring = { version = "0.17.14", default-features = false }
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled", "cache"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["float_roundtrip", "preserve_order"] }
-signal-hook = { version = "0.3.18", default-features = false }
+signal-hook = { version = "0.3.18", default-features = false, features = ["iterator"] }
 strum = { version = "0.28.0", default-features = false, features = ["derive"] }
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "default-themes", "regex-fancy"] }
 thiserror = { version = "2.0.21", default-features = false }
