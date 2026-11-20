@@ -505,9 +505,13 @@ impl App {
         draw_list(buffer, area, &lines, dock.offset, Some(dock.cursor), Some(band()), false);
     }
 
+    fn footer(&self) -> Option<Footer> {
+        Some(self.boxes.last()?.footer())
+    }
+
     pub fn box_content(&self) -> (Rect, Rect) {
         let window = self.box_areas().2;
-        match self.boxes.last().map(|surface| surface.footer()) {
+        match self.footer() {
             Some(footer) => box_window(&footer, window),
             None => (window, Rect { y: window.bottom(), height: 0, ..window }),
         }
@@ -515,7 +519,7 @@ impl App {
 
     fn render_box(&mut self, frame: &mut Frame) {
         let (area, title, window) = self.box_areas();
-        let Some(footer) = self.boxes.last().map(|surface| surface.footer()) else {
+        let Some(footer) = self.footer() else {
             return;
         };
         let (content, below) = box_window(&footer, window);
