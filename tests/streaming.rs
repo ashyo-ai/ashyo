@@ -1102,6 +1102,25 @@ fn an_overflow_retry_is_recorded_with_its_reply() {
 }
 
 #[test]
+fn an_overflow_retry_keeps_the_settings_its_reply_started_with() {
+    let (runtime, routes) = routed();
+    let id = keyed_openrouter_chat(&runtime);
+    let (changer, chat) = (runtime.clone(), id.clone());
+    let requests = openrouter(&routes, move |call| {
+        if call == 1 {
+            let patch = settings_patch!(sampler_overrides: crate::json::map(json!({"temperature": 0.25})));
+            changer.update_chat_settings(&chat, &patch).unwrap();
+            return rejection("Maximum context length exceeded.", 400);
+        }
+        let event = json!({"choices": [{"delta": {"content": "Recovered."}}]});
+        Answer::Events(vec![format!("data: {event}\n\n"), "data: [DONE]\n\n".to_owned()])
+    });
+    send(&runtime, &id, "Hello there.");
+    let retried = received(&requests).pop().unwrap().body;
+    assert!(!retried.contains("0.25"), "{retried}");
+}
+
+#[test]
 fn a_swipes_overflow_retry_leaves_out_the_reply_it_swipes() {
     let (runtime, routes, id, _, _) = recovered();
     let requests = overflowing(&routes, "Again.");

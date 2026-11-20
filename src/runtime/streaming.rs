@@ -376,8 +376,11 @@ impl<'a> Connection<'a> {
         Ok(())
     }
 
-    fn refreshed(&self, chat_id: &str) -> Result<(Chat, Connection<'a>)> {
-        let chat = self.runtime.with_chat(chat_id, |chat| chat.clone())?;
+    fn refreshed(&self, chat_id: &str, frozen: bool) -> Result<(Chat, Connection<'a>)> {
+        let mut chat = self.runtime.with_chat(chat_id, |chat| chat.clone())?;
+        if frozen {
+            chat.state = self.chat.state.clone();
+        }
         let mut connection = Connection::new(self.runtime, &chat, &self.config)?;
         connection.stop = self.stop.clone();
         Ok((chat, connection))
@@ -417,7 +420,7 @@ impl<'a> Connection<'a> {
     }
 
     fn ensure_context_size(&self, chat_id: &str) -> Result<()> {
-        let connection = self.refreshed(chat_id)?.1;
+        let connection = self.refreshed(chat_id, false)?.1;
         let config = &self.config;
         if effective_context_size(&connection.chat, config)?.is_some() {
             return Ok(());
@@ -441,7 +444,7 @@ impl<'a> Connection<'a> {
         self.headers()?;
         self.request_url()?;
         self.ensure_context_size(chat_id)?;
-        let (chat, connection) = self.refreshed(chat_id)?;
+        let (chat, connection) = self.refreshed(chat_id, false)?;
         let built = match frozen {
             Some(snapshot) if snapshot.budget.is_some() => connection.encode_snapshot(*snapshot),
             frozen => {
@@ -552,7 +555,7 @@ impl<'a> Connection<'a> {
                 debug!("The stopped stream of chat {chat_id} ended in an error: {}", Chain(&error));
                 break;
             }
-            let (chat, connection) = self.refreshed(chat_id)?;
+            let (chat, connection) = self.refreshed(chat_id, true)?;
             let recovered = connection.recover_overflow(&chat, &error, snapshot);
             drop(chat);
             connection.stamp_counted();
