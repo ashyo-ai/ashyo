@@ -571,11 +571,7 @@ impl<'a> Connection<'a> {
         }
         state.finish(message.reply_mut(), self.runtime.source.now());
         let finalized = (self.adapter()).finalize(&self, message, snapshot);
-        if request.stop_requested() {
-            counted(finalized, "Counting the stopped reply");
-        } else {
-            finalized?;
-        }
+        counted(finalized, if request.stop_requested() { "Counting the stopped reply" } else { "Counting the reply" });
         let template = self.chat.state.context_template(&self.config)?;
         message.content = Arc::new(Text::new(apply_context_formatting(template, &message.content, true)));
         message.content_tokens = (self.adapter()).count_content_tokens(&self, &message.content).map(stored_count);

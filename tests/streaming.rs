@@ -280,6 +280,19 @@ fn a_reply_is_the_characters_model_message_with_its_provider_model_counts_and_ti
 }
 
 #[test]
+fn a_finished_reply_whose_token_count_fails_is_kept_uncounted() {
+    let (runtime, routes) = routed();
+    routes.route(KOBOLDCPP, |path, body| match path {
+        "/api/extra/tokencount" if body.contains("Hello there.") => Answer::Body(500, "{}".to_owned()),
+        _ => koboldcpp_answer(path, body).unwrap_or_else(|| Answer::Events(koboldcpp_stream(&["Hello", " there."]))),
+    });
+    let id = brief_koboldcpp_chat(&runtime);
+    send(&runtime, &id, "Hi.");
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!((message.content.as_str(), message.reply.as_deref().unwrap().completion_tokens), ("Hello there.", 0));
+}
+
+#[test]
 fn a_koboldcpp_reply_names_the_chats_model_as_it_records_it_without_its_prefix() {
     let Sent { runtime, id, .. } = sent();
     assert_eq!(runtime.chat_status(&id).unwrap().name.as_deref(), Some("stub-model"));
