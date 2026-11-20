@@ -572,12 +572,13 @@ impl App {
             Focus::Transcript if self.chat().is_some_and(|chat| chat.anchor.is_some() && chat.edit.is_none()) => {
                 self.page_mark(up);
             }
-            _ => {
-                let rows = rows(self.layout.transcript);
-                if let Some((session, look, visible)) = self.session() {
-                    session.scroll(rows, &look, visible);
-                }
-            }
+            _ => self.scroll_transcript(rows(self.layout.transcript)),
+        }
+    }
+
+    fn scroll_transcript(&mut self, rows: isize) {
+        if let Some((session, look, visible)) = self.session() {
+            session.scroll(rows, &look, visible);
         }
     }
 
@@ -768,9 +769,7 @@ impl App {
         if (layout.composer_top()..layout.dock_top()).contains(&y) {
             return self.scroll_composer(rows);
         }
-        if let Some((session, look, visible)) = self.session() {
-            session.scroll(rows, &look, visible);
-        }
+        self.scroll_transcript(rows);
     }
 
     fn transcript_cell(&self, x: u16, y: u16) -> Option<End> {
@@ -840,9 +839,7 @@ impl App {
                 }
                 let bottom = self.layout.transcript;
                 let y = if y >= bottom {
-                    if let Some((session, look, visible)) = self.session() {
-                        session.scroll(1, &look, visible);
-                    }
+                    self.scroll_transcript(1);
                     bottom.saturating_sub(1)
                 } else {
                     y
