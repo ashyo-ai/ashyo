@@ -706,16 +706,15 @@ fn a_reply_not_yet_started_reads_waiting_longer_as_its_seconds_pass() {
     }
 }
 
-fn streaming() -> (App, mpsc::Sender<StreamEvent>, String) {
+fn streaming() -> (App, String) {
     let (mut app, events, id) = generating();
     advance(30_000);
     let reply = add_model_turn(&app, &id, "", "");
-    events.send(turn_event!(Start, &id, reply)).unwrap();
-    for content in ["Once upon", " a time"] {
-        events.send(delta(&id, content)).unwrap();
+    for event in [turn_event!(Start, &id, reply), delta(&id, "Once upon"), delta(&id, " a time")] {
+        events.send(event).unwrap();
     }
-    app.drain_events();
-    (app, events, id)
+    app.receive(None);
+    (app, id)
 }
 
 #[test]
@@ -729,11 +728,20 @@ fn a_replys_deltas_replace_the_waiting_line_and_its_time_reads_in_minutes() {
 }
 
 #[test]
+fn a_wake_within_16_ms_of_a_frame_is_held_to_its_16_ms_mark_and_one_at_the_mark_draws_at_once() {
+    let (mut app, _events) = start();
+    app.tick();
+    advance(15);
+    assert_eq!(app.held_until(), Some(app.now() + Duration::from_millis(1)));
+    advance(1);
+    assert_eq!(app.held_until(), None);
+}
+
+#[test]
 fn a_failed_generation_replaces_the_older_report_and_takes_its_reply_down() {
-    let (mut app, events, id) = streaming();
+    let (mut app, id) = streaming();
     app.report(Report::Failure("Busy.".to_owned()));
-    events.send(StreamEvent::Failed { chat_id: id, error: Error::ApiKeyRequired }).unwrap();
-    app.drain_events();
+    app.handle_event(StreamEvent::Failed { chat_id: id, error: Error::ApiKeyRequired });
     assert_eq!((app.live().is_none(), failure(&mut app).as_deref()), (true, Some("API key is required.")));
     assert_hides(&mut app, "Once upon a time");
     assert_hides(&mut app, "Generating");
@@ -747,13 +755,7 @@ fn a_discarded_generation_leaves_the_empty_chat() {
     assert_shows(&mut app, "No messages yet.");
 }
 
-struct Sent {
-    app: App,
-    id: String,
-    reply: TurnView,
-}
-
-fn sent_hi() -> Sent {
+fn sent_hi() -> (App, String, TurnView) {
     let (mut app, events) = start();
     let id = new_chat(&mut app);
     set_live(&mut app, Generate::Send("Hi.".to_owned()));
@@ -763,13 +765,11 @@ fn sent_hi() -> Sent {
     add_user_turn(&app, &id, "Unseen.");
     app.refresh();
     let reply = add_model_turn(&app, &id, "", "");
-    let mut start = reply.clone();
-    start.index = 1;
-    app.handle_event(turn_event!(Start, &id, start));
-    for content in ["Once upon", " a time."] {
-        app.handle_event(delta(&id, content));
+    let start = TurnView { index: 1, ..reply.clone() };
+    for event in [turn_event!(Start, &id, start), delta(&id, "Once upon"), delta(&id, " a time.")] {
+        app.handle_event(event);
     }
-    Sent { app, id, reply }
+    (app, id, reply)
 }
 
 fn under(app: &mut App) -> bool {
@@ -779,14 +779,14 @@ fn under(app: &mut App) -> bool {
 
 #[test]
 fn a_sent_message_lands_from_its_event_and_a_turn_without_one_stays_unseen() {
-    let Sent { mut app, .. } = sent_hi();
+    let (mut app, ..) = sent_hi();
     assert_eq!(transcript(&app), ["Hi."]);
     assert_hides(&mut app, "Unseen.");
 }
 
 #[test]
 fn a_streaming_reply_is_drawn_after_the_sent_message_without_joining_the_transcript() {
-    let Sent { mut app, .. } = sent_hi();
+    let (mut app, ..) = sent_hi();
     assert_shows(&mut app, "Assistant · #2");
     assert_shows(&mut app, "  Once upon a time.");
     assert_eq!(transcript(&app), ["Hi."]);
@@ -795,7 +795,7 @@ fn a_streaming_reply_is_drawn_after_the_sent_message_without_joining_the_transcr
 
 #[test]
 fn a_finished_reply_is_patched_in_after_the_sent_message() {
-    let Sent { mut app, id, mut reply } = sent_hi();
+    let (mut app, id, mut reply) = sent_hi();
     reword(&mut reply, "Once upon a time.");
     app.handle_event(turn_event!(Finished, &id, reply.clone()));
     assert_eq!(

@@ -43,6 +43,8 @@ const DRAFT_PAUSE: Duration = Duration::from_secs(1);
 
 const FLASH: Duration = Duration::from_secs(3);
 
+const FRAME: Duration = Duration::from_millis(16);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Report {
     Failure(String),
@@ -260,6 +262,7 @@ pub struct App {
     pub composer: Composer,
     pub composer_offset: usize,
     typing: (u64, Option<Instant>),
+    framed: Option<Instant>,
     pub focus: Focus,
     pub dock: Option<Dock>,
     pub recall: Option<(usize, String)>,
@@ -378,6 +381,7 @@ impl App {
             composer: Composer::default(),
             composer_offset: 0,
             typing: (0, None),
+            framed: None,
             focus: Focus::Composer,
             dock: None,
             recall: None,
@@ -632,6 +636,7 @@ impl App {
 
     pub fn tick(&mut self) -> Option<Instant> {
         let now = self.now();
+        self.framed = Some(now);
         self.close_idle(now);
         let changed = self.composer.editor.changed();
         match self.typing {
@@ -1507,13 +1512,21 @@ impl App {
         Ok(())
     }
 
-    pub fn receive(&mut self, due: Option<Instant>) {
-        if self.deferred.is_empty() {
-            let wait = due.map(|due| due.saturating_duration_since(self.now()));
-            self.deferred
-                .extend(wait.map_or_else(|| self.events.recv().ok(), |wait| self.events.recv_timeout(wait).ok()));
+    pub fn receive(&mut self, mut until: Option<Instant>) {
+        loop {
+            if self.deferred.is_empty() {
+                let wait = until.map(|until| until.saturating_duration_since(self.now()));
+                self.deferred
+                    .extend(wait.map_or_else(|| self.events.recv().ok(), |wait| self.events.recv_timeout(wait).ok()));
+            }
+            self.drain_events();
+            let Some(mark) = self.held_until() else { return };
+            until = Some(mark);
         }
-        self.drain_events();
+    }
+
+    pub fn held_until(&self) -> Option<Instant> {
+        self.framed.map(|framed| framed + FRAME).filter(|&mark| mark > self.now())
     }
 
     pub fn drain_events(&mut self) {
