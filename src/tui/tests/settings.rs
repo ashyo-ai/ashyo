@@ -1528,6 +1528,7 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame_under_the_rows_own_n
 #[test]
 fn a_previewed_scheme_renders_the_transcript_again() {
     let mut app = schemes();
+    draw(&mut app, 120, 30);
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     draw(&mut app, 120, 30);
     assert_eq!(link(&app), Some(Color::Rgb(0xda, 0x6b, 0xa6)));

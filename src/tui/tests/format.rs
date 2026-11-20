@@ -388,14 +388,14 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
 }
 
 #[test]
-fn an_edit_to_a_message_shows_in_the_transcript() {
+fn an_edit_to_a_message_shows_in_the_transcript_even_at_its_length() {
     let (mut app, _events) = start();
     chat_of(&mut app, &[Model("One.\n\nTwo.", "")]);
     assert_shows(&mut app, "Two.");
     let turn = shown_chat(&app).turns[0].clone();
     let message = turn.active().unwrap().id;
-    app.perform(Action::EditMessage(turn.id, message, "One.\n\nThree.".to_owned()));
-    assert_shows(&mut app, "Three.");
+    app.perform(Action::EditMessage(turn.id, message, "One.\n\nSix.".to_owned()));
+    assert_shows(&mut app, "Six.");
 }
 
 const SAID: &str = "**Bold** start of a line that wraps across rows at forty columns.\n\n\

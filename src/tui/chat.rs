@@ -203,6 +203,7 @@ struct Wrapped {
     starts: Vec<usize>,
     lines: Vec<usize>,
     stale: Option<Changed>,
+    done: bool,
 }
 
 type Mapped = Option<Range<usize>>;
@@ -841,6 +842,7 @@ struct Body {
     rendering: Option<Rendering>,
     rows: Option<Wrapped>,
     profile: Option<Arc<Profile>>,
+    fed: Option<(u64, usize, Flags)>,
 }
 
 #[derive(Default)]
@@ -1184,7 +1186,7 @@ impl Chat {
         for (said, reasoning, height, profile) in bodies {
             let slot = &mut held.entry(said).or_default().slots[usize::from(reasoning)];
             if slot.is_none() {
-                *slot = Some(Body { shape, height, rendering: None, rows: None, profile: Some(profile) });
+                *slot = Some(Body { shape, height, rendering: None, rows: None, profile: Some(profile), fed: None });
             }
         }
         if !turns.is_empty() {
@@ -2193,6 +2195,7 @@ impl Chat {
                     rendering: kept.and_then(|body| body.rendering),
                     rows: None,
                     profile: Some(profile.clone()),
+                    fed: None,
                 },
             };
             let height = body.height;
@@ -2212,18 +2215,34 @@ impl Chat {
 
     fn render(&self, rows: &mut Rows, said: Said, shape: Shape, indent: usize) {
         self.with_body(said.which, |slot| {
-            let body =
-                slot.get_or_insert_with(|| Body { shape, height: 0, rendering: None, rows: None, profile: None });
-            let Body { shape: kept, height, rendering, rows: wrapped, .. } = body;
+            let body = slot.get_or_insert_with(|| Body {
+                shape,
+                height: 0,
+                rendering: None,
+                rows: None,
+                profile: None,
+                fed: None,
+            });
+            let Body { shape: kept, height, rendering, rows: wrapped, fed, .. } = body;
             if *kept != shape {
                 *kept = shape;
                 *wrapped = None;
             }
-            let rendering = rendered(rendering, wrapped, &said);
+            let key =
+                (said.which.0.is_some() && !said.streaming).then(|| (shape.revision, said.text.len(), Flags::new()));
+            let unchanged = key.is_some() && *fed == key;
+            *fed = key;
+            let rendering = match rendering {
+                Some(rendering) if unchanged => &*rendering,
+                rendering => rendered(rendering, wrapped, &said),
+            };
             let searched = said.which.0.map(|_| said.which.1);
             let wrap = Wrap { text: said.text, indent, width: shape.width, searched };
             let wrapped = wrapped.get_or_insert_with(Wrapped::default);
-            wrapped.wrap(&rendering.lines(), &wrap);
+            if wrapped.stale.is_some() || !wrapped.done {
+                wrapped.wrap(&rendering.lines(), &wrap);
+                wrapped.done = true;
+            }
             *height = wrapped.rows.len();
             rows.body(wrapped, said.text, rendering);
         });
