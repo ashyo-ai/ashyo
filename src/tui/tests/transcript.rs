@@ -1426,6 +1426,14 @@ fn the_kept_window_outlasts_a_wake_and_follows_the_current_match_clamped() {
 }
 
 #[test]
+fn a_focus_change_keeps_the_kept_window() {
+    let mut app = searched_message_1().0;
+    draw(&mut app, 80, 24);
+    app.handle_event(StreamEvent::Terminal(Ok(Event::FocusLost)));
+    assert!(shown_session(&app).kept.is_some());
+}
+
+#[test]
 fn n_and_shift_n_step_through_the_matches_wrapping() {
     let (mut app, found) = searched_message_1();
     press(&mut app, &[KeyCode::Char('n')]);

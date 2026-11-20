@@ -1611,7 +1611,7 @@ impl App {
     }
 
     pub fn handle_event(&mut self, event: StreamEvent) {
-        if !matches!(event, StreamEvent::Wake) {
+        if !matches!(event, StreamEvent::Wake | StreamEvent::Terminal(_)) {
             self.shown.iter_mut().for_each(|session| session.kept = None);
         }
         match event {
