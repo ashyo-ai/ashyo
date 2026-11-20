@@ -701,7 +701,7 @@ fn a_filtered_page_is_the_rows_under_the_filter_line() {
     type_text(&mut app, "entry");
     draw(&mut app, 120, 30);
     press(&mut app, &[KeyCode::PageDown]);
-    let rows = usize::from(app.box_content().0.height) - 1;
+    let rows = usize::from(app.box_content().height) - 1;
     assert_eq!(board(&mut app).offset, rows);
 }
 

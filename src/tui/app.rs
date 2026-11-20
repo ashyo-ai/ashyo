@@ -279,6 +279,7 @@ pub struct App {
     pub prompt_offset: usize,
     pub notice: Option<Report>,
     pub notice_drawn: bool,
+    pub chats_notice: bool,
     flash: Option<(String, Instant)>,
     pub quit: bool,
     pub read_failed: Option<io::Error>,
@@ -398,6 +399,7 @@ impl App {
             prompt_offset: 0,
             notice: None,
             notice_drawn: false,
+            chats_notice: false,
             flash: None,
             quit: false,
             read_failed: None,
@@ -560,6 +562,10 @@ impl App {
     }
 
     pub fn refresh(&mut self) {
+        self.recheck(false);
+    }
+
+    fn recheck(&mut self, unprompted: bool) {
         let runtime = Arc::clone(&self.runtime);
         let mut failure = self.chat_mut().and_then(|chat| chat.refresh(&runtime).err());
         let entries =
@@ -579,6 +585,7 @@ impl App {
             } else {
                 self.fail(failure);
             }
+            self.chats_notice = unprompted;
         }
         self.start_searches();
     }
@@ -636,6 +643,13 @@ impl App {
             }
         }
         self.notice_drawn = false;
+        self.chats_notice = false;
+    }
+
+    pub fn dismiss_notice(&mut self) {
+        if self.boxes.is_empty() || !self.chats_notice {
+            self.set_notice(None);
+        }
     }
 
     pub fn tick(&mut self) -> Option<Instant> {
@@ -1081,7 +1095,7 @@ impl App {
             }
             Branching::Delete(_) => {}
         }
-        self.refresh();
+        self.recheck(true);
     }
 
     fn creatable(&mut self) -> bool {
@@ -1186,7 +1200,7 @@ impl App {
             self.park_session(session);
         }
         self.estimate(batch);
-        self.refresh();
+        self.recheck(true);
     }
 
     fn lay_parked(&mut self, chat_id: &str) {
@@ -1237,7 +1251,7 @@ impl App {
     fn load_failed(&mut self, chat_id: &str, report: Report) {
         self.report_on(chat_id, report);
         self.close(chat_id);
-        self.refresh();
+        self.recheck(true);
     }
 
     fn branches_failed(&mut self, chat_id: &str, error: &runtime::Error) {
@@ -1332,7 +1346,7 @@ impl App {
             }
         }
         if !closing.is_empty() {
-            self.refresh();
+            self.recheck(true);
         }
     }
 
@@ -1666,7 +1680,7 @@ impl App {
                 let runtime = Arc::clone(&self.runtime);
                 let shown = self.chat().is_some_and(|chat| chat.id == chat_id);
                 if shown {
-                    self.refresh();
+                    self.recheck(true);
                 } else if let Some(chat) = self.open_chat_mut(&chat_id) {
                     let failure = chat.refresh(&runtime).err().map(Failure::from);
                     if failure.as_ref().map(|failure| &failure.text) != chat.refresh_failed.as_ref() {
@@ -1702,7 +1716,7 @@ impl App {
                 self.saving.clear();
                 self.quit = true;
             }
-            StreamEvent::Rescanned => self.refresh(),
+            StreamEvent::Rescanned => self.recheck(true),
             StreamEvent::Terminal(Ok(event)) => self.handle_input(event),
             StreamEvent::Terminal(Err(error)) => self.read_failed = Some(error),
             StreamEvent::Wake => {}
@@ -1713,7 +1727,10 @@ impl App {
         let (shown, now) = (self.chat().is_some_and(|chat| chat.id == chat_id), self.now());
         match self.open_session_mut(chat_id) {
             Some(session) if !shown => session.idle_since = Some(now),
-            _ => self.report(report),
+            _ => {
+                self.report(report);
+                self.chats_notice = true;
+            }
         }
     }
 
@@ -1811,7 +1828,7 @@ impl App {
             session.chat.live = None;
             session.idle_since = Some(now);
         }
-        self.refresh();
+        self.recheck(true);
         self.close_failed();
     }
 }

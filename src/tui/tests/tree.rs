@@ -161,9 +161,9 @@ fn a_search_lists_the_turns_that_say_it_flat_in_the_trees_order_from_the_first()
 fn a_narrow_tree_cuts_its_tabs_search_and_keys_and_keeps_its_name() {
     let mut app = searched("second answer again");
     let buffer = draw(&mut app, 30, 20);
-    let (title, (window, below)) = (app.box_areas().1, app.box_content());
+    let (_, title, window) = app.box_areas();
     let row = |y: u16| cells(&buffer, y, title.x, title.right()).trim_end().to_owned();
-    let drawn = [row(title.y), row(window.y), row(window.y + 1), row(below.bottom() - 1)];
+    let drawn = [row(title.y), row(window.y), row(window.y + 1), row(window.bottom() - 1)];
     assert_eq!(drawn, ["Turn tree", " All   Active bra…", "🔍 … answer again", "enter: switch, es…"]);
 }
 
@@ -452,14 +452,14 @@ fn labeling_the_leaf() -> (App, String, Vec<Uuid>) {
 fn a_label_popup_on_the_last_row_opens_above_it_keeping_the_footer_and_its_note() {
     let (mut app, id, turns) = labeling_the_leaf();
     let buffer = draw(&mut app, 80, 21);
-    let (content, below) = app.box_content();
+    let (content, window) = (app.box_content(), app.box_areas().2);
     let shown = |from: u16, to: u16| -> Vec<String> {
-        (from..to).map(|y| cells(&buffer, y, below.x, below.right()).trim_end().to_owned()).collect()
+        (from..to).map(|y| cells(&buffer, y, window.x, window.right()).trim_end().to_owned()).collect()
     };
     let created = staging::turn_view(&app.runtime, &id, turns[6]).active().unwrap().time_created;
     let footer = [String::new(), format!("Created {}", format::time(created)), "enter: save, esc: back".to_owned()];
-    assert_eq!(shown(below.y, below.bottom()), footer);
-    assert_eq!(fg_at(&buffer, below.x, below.y + 1), P.text, "the note in plain text");
+    assert_eq!(shown(content.bottom(), window.bottom()), footer);
+    assert_eq!(fg_at(&buffer, window.x, content.bottom() + 1), P.text, "the note in plain text");
     let starts: String =
         shown(content.y, content.bottom()).iter().map(|row| row.trim_start().chars().next().unwrap_or('·')).collect();
     assert_eq!(starts, "A·L··❯", "above its row, beneath the tab bar");
@@ -469,7 +469,7 @@ fn a_label_popup_on_the_last_row_opens_above_it_keeping_the_footer_and_its_note(
 fn a_label_popup_narrows_to_a_window_that_cannot_hold_it() {
     let (mut app, ..) = labeling_the_leaf();
     let buffer = draw(&mut app, 60, 20);
-    let content = app.box_content().0;
+    let content = app.box_content();
     assert!(usize::from(content.width) < LABEL_LIMIT, "{content:?}");
     let y = row_of(&buffer, "Label");
     let raised = (content.x..content.right()).filter(|&x| buffer[(x, y)].bg == P.raised).count();

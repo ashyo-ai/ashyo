@@ -68,7 +68,7 @@ fn this_sessions_footer_notes_the_crates_keys_between_a_blank_row_and_esc() {
 fn the_wheel_moves_no_target_and_down_picks_the_next() {
     let mut app = session_log();
     draw(&mut app, 120, 30);
-    let window = app.box_content().0;
+    let window = app.box_content();
     mouse(&mut app, MouseEventKind::ScrollDown, window.x, window.y);
     assert!(highlighted_target(&draw(&mut app, 120, 30), "ashyo::runtime"));
     press(&mut app, &[KeyCode::Down]);
@@ -93,7 +93,7 @@ fn esc_leaves_scrollback_before_it_closes_and_each_opening_leaves_it() {
 fn a_click_on_a_log_viewer_tab_switches_to_it() {
     let mut app = session_log();
     let buffer = draw(&mut app, 120, 30);
-    let window = app.box_content().0;
+    let window = app.box_content();
     let tabs = cells(&buffer, window.y, window.x, window.right());
     click(&mut app, window.x + column_of(&tabs, "Log file"), window.y);
     settle(&mut app);
@@ -174,7 +174,7 @@ fn the_log_file_tabs_find_line_covers_its_top_row_on_the_shadow_and_scrolls_to_t
     settle(&mut app);
     press(&mut app, &[KeyCode::Home, KeyCode::Char('/')]);
     draw(&mut app, 120, 30);
-    let window = app.box_content().0;
+    let window = app.box_content();
     type_text(&mut app, "30 OF");
     let drawn = draw(&mut app, 120, 30);
     let (bar, fill) = (drawn[(window.right() - 1, window.y + 1)].symbol(), drawn[(window.x + 9, window.y + 1)].bg);
@@ -203,7 +203,7 @@ fn n_and_shift_n_step_through_the_log_file_tabs_matches_wrapping_both_ways() {
     assert_eq!(box_at(&mut app, 120, 30).1[1], "Line 230 of the log.");
     press(&mut app, &[KeyCode::Char('n')]);
     assert_eq!(box_at(&mut app, 120, 30).1[1], "Line 30 of the log.");
-    let window = app.box_content().0;
+    let window = app.box_content();
     let y = window.y + 2;
     assert_eq!(drag_select(&mut app, (window.x, y), (window.x + 6, y)), "Line 31");
 }
@@ -213,7 +213,7 @@ fn a_click_or_a_wheel_turn_outside_an_open_box_does_nothing() {
     let (mut app, _events) = log_file_tab();
     settle(&mut app);
     draw(&mut app, 240, 30);
-    let window = app.box_content().0;
+    let window = app.box_content();
     let selected = drag_select(&mut app, (window.x, window.y + 2), (window.x + 6, window.y + 2));
     click(&mut app, 1, window.y + 2);
     assert_eq!(app.selected_text(), Some(selected.as_str()), "a click on a side panel beside the box does nothing");
@@ -242,7 +242,7 @@ fn a_drag_while_the_log_file_tab_reads_again_selects_nothing() {
     let (mut app, _events) = log_file_tab();
     settle(&mut app);
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
-    let window = app.box_content().0;
+    let window = app.box_content();
     drag(&mut app, (window.x, window.y + 2), (window.x + 7, window.y + 2));
     assert_eq!(app.selected_text(), None);
 }
@@ -256,5 +256,5 @@ fn the_log_file_tab_shows_a_failed_read_in_the_error_colour() {
     settle(&mut app);
     let buffer = draw(&mut app, 120, 30);
     let failure = "Could not read ashyo.log: No such file or directory (os error 2)";
-    assert_eq!(fg_at(&buffer, app.box_content().0.x, row_of(&buffer, failure)), P.error);
+    assert_eq!(fg_at(&buffer, app.box_content().x, row_of(&buffer, failure)), P.error);
 }

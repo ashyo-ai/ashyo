@@ -122,7 +122,7 @@ impl App {
         if self.capture_key(&key) || self.too_small() {
             return;
         }
-        self.set_notice(None);
+        self.dismiss_notice();
         if self.quit_prompt {
             return self.quit_prompt_key(key);
         }
@@ -337,7 +337,7 @@ impl App {
     }
 
     fn box_key(&mut self, key: KeyEvent) {
-        let visible = usize::from(self.box_content().0.height);
+        let visible = usize::from(self.box_content().height);
         let command = self.boxes.last_mut().map_or(Command::None, |surface| surface.handle_key(key, visible));
         self.run(command);
     }
@@ -501,7 +501,7 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str) {
-        self.set_notice(None);
+        self.dismiss_notice();
         self.escaped = None;
         if text.is_empty() {
             return;
@@ -743,7 +743,7 @@ impl App {
     }
 
     fn wheel(&mut self, x: u16, y: u16, rows: isize) {
-        let window = self.box_content().0;
+        let window = self.box_content();
         if let Some(surface) = self.boxes.last_mut() {
             if let Some(key) = surface.wheel(x, y, rows, window) {
                 for _ in 0..rows.unsigned_abs() {
@@ -788,7 +788,7 @@ impl App {
         if self.search.is_some() && self.search_line().is_some_and(|(taken, _)| taken.contains(Position::new(x, y))) {
             return;
         }
-        let window = self.box_content().0;
+        let window = self.box_content();
         if let Some(surface) = self.boxes.last_mut() {
             let (dragging, command) = surface.click(x, y, window);
             self.drag = dragging.then_some(Drag::Box);
@@ -849,7 +849,7 @@ impl App {
                 }
             }
             Some(Drag::Box) => {
-                let window = self.box_content().0;
+                let window = self.box_content();
                 if let Some(surface) = self.boxes.last_mut() {
                     surface.drag_to(x, y, window);
                 }

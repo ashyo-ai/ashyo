@@ -58,7 +58,7 @@ use super::settings::{CATEGORIES, Category, FIRST_RUN, NO_ACCOUNT, Settings};
 use super::surface::{Pane, Surface};
 use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
-use super::theme::{P, palette};
+use super::theme::{P, dim, palette};
 use super::tree::Tree;
 use crate::support::http::{self, Gate, Routes};
 use crate::support::logs as logfile;
@@ -234,7 +234,7 @@ fn picker_box(app: &mut App) -> (String, Vec<String>) {
 fn box_at(app: &mut App, width: u16, height: u16) -> (String, Vec<String>) {
     let buffer = draw(app, width, height);
     let (_, title, _) = app.box_areas();
-    let window = app.box_content().0;
+    let window = app.box_content();
     let title = cells(&buffer, title.y, title.x, title.right()).trim_end().to_owned();
     let bar = window.right() - 1;
     let scrolls = (window.y..window.bottom()).any(|y| buffer[(bar, y)].symbol() == "█");
@@ -586,9 +586,8 @@ fn box_title(app: &mut App) -> String {
 }
 
 fn footer_rows(app: &mut App) -> Vec<String> {
-    let buffer = draw(app, 120, 30);
-    let below = app.box_content().1;
-    (below.y..below.bottom()).map(|y| cells(&buffer, y, below.x, below.right()).trim_end().to_owned()).collect()
+    let (buffer, content, window) = (draw(app, 120, 30), app.box_content(), app.box_areas().2);
+    (content.bottom()..window.bottom()).map(|y| cells(&buffer, y, window.x, window.right()).trim_end().into()).collect()
 }
 
 fn footer(app: &mut App) -> String {
@@ -597,7 +596,7 @@ fn footer(app: &mut App) -> String {
 
 fn search_row(app: &mut App, columns: u16) -> String {
     let buffer = draw(app, columns, 30);
-    let window = app.box_content().0;
+    let window = app.box_content();
     let (from, y) = (window.y..window.bottom())
         .flat_map(|y| (window.x..window.right()).map(move |x| (x, y)))
         .find(|&(x, y)| buffer[(x, y)].symbol() == "🔍")
@@ -932,7 +931,7 @@ fn synthetic_prompt() -> ItemizedPrompt {
 
 fn tab_bar(app: &mut App, width: u16, height: u16) -> (String, String) {
     let buffer = draw(app, width, height);
-    let window = app.box_content().0;
+    let window = app.box_content();
     let p = palette(app.ui.color_scheme);
     let band: Vec<u16> = (window.x..window.right()).filter(|&x| buffer[(x, window.y)].bg == p.accent).collect();
     for &x in &band {

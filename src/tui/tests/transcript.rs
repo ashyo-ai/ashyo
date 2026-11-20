@@ -518,21 +518,18 @@ fn refused_connection() -> App {
 }
 
 #[test]
-fn a_network_failure_under_a_box_shows_above_the_composer_not_as_the_editors_refusal() {
+fn a_network_failure_under_a_box_shows_dimmed_above_the_composer_and_outlasts_its_keys_and_pastes_until_one_after() {
     let mut app = refused_connection();
     assert_eq!(note_row(&mut app), "min 1 · max 65535 · step 1");
-    let buffer = draw(&mut app, 80, 24);
-    let text = "Connection refused.";
-    assert_eq!((row(&buffer, 17), fg_at(&buffer, 2, 17)), (format!("  {text}"), P.error));
+    let (buffer, text) = (draw(&mut app, 80, 24), "Connection refused.");
+    assert_eq!((row(&buffer, 17), fg_at(&buffer, 2, 17)), (format!("  {text}"), dim(P.error, P.text)));
     assert!(!row(&buffer, app.layout.status_top()).contains(text), "not on the status row");
-    assert_eq!(failure(&mut app).as_deref(), Some(text));
-}
-
-#[test]
-fn a_failure_never_shows_in_the_transcript() {
-    let mut app = refused_connection();
+    app.paste("5");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-    assert!(app.boxes.is_empty() && !screen(&mut app).contains("Connection refused."));
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!((app.boxes.len(), row_of(&buffer, text), fg_at(&buffer, 2, 17)), (0, 17, P.error), "undimmed");
+    press(&mut app, &[KeyCode::Char('x')]);
+    assert_eq!(app.notice, None);
 }
 
 fn reported() -> (App, String) {
@@ -2291,6 +2288,18 @@ fn a_settings_failure_replaced_before_a_draw_shows_on_the_next_refresh() {
     draw(&mut app, 80, 24);
     app.refresh();
     assert_eq!(notice_mode(&app).as_deref(), Some("0606"));
+}
+
+#[test]
+fn a_settings_failure_a_refresh_or_rescan_finds_under_a_box_is_the_chats_own_and_outlasts_its_keys() {
+    let (mut app, _, shown) = two_failing();
+    app.open_picker();
+    for (at, event) in [(0o640, StreamEvent::Refreshed { chat_id: shown }), (0o604, StreamEvent::Rescanned)] {
+        auth_at_mode(at);
+        app.handle_event(event);
+        press(&mut app, &[KeyCode::Down]);
+        assert_eq!((notice_mode(&app), app.aside().is_some()), (Some(format!("{at:04o}")), true), "on the notice line");
+    }
 }
 
 #[test]

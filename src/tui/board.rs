@@ -1366,7 +1366,7 @@ impl Pane for Board {
                 } else {
                     "close"
                 };
-                return Footer { note: self.note(), keys: format!("{keys}, esc: {escape}") };
+                return Footer { note: self.note(), keys: format!("{keys}, esc: {escape}"), notice: None };
             }
             Mode::Act(popup) | Mode::Name { popup, .. } | Mode::Delete { popup, .. } | Mode::Switch { popup, .. } => {
                 popup.keys()
@@ -1383,7 +1383,7 @@ impl Pane for Board {
             Mode::Edit(_) => "enter: save, esc: cancel",
             Mode::Text(text) => text.keys(),
         };
-        Footer { note: self.note(), keys: keys.to_owned() }
+        Footer { note: self.note(), keys: keys.to_owned(), notice: None }
     }
 
     fn render(&mut self, buffer: &mut Buffer, window: Rect) {

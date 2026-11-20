@@ -805,7 +805,7 @@ impl Pane for Tree {
             "enter: switch, esc: clear".to_owned()
         };
         let note = self.rows.get(self.cursor).map(|row| Line::raw(self.note(row.node)));
-        Footer { note, keys: self.popup.as_ref().map_or(keys, |popup| popup.keys().to_owned()) }
+        Footer { note, keys: self.popup.as_ref().map_or(keys, |popup| popup.keys().to_owned()), notice: None }
     }
 
     fn render(&mut self, buffer: &mut Buffer, window: Rect) {

@@ -3,7 +3,7 @@ use ashyo::view::Loading;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Margin, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Widget};
 
@@ -27,6 +27,7 @@ const FIXED_ROWS: i32 = 3 + BAND_PADS;
 const TRANSCRIPT_GUTTER: u16 = 2;
 pub const PAGE: usize = 150;
 const NOTE_ROWS: usize = 2;
+const FOOTER_CHROME: usize = 2;
 
 pub const QUIT_QUESTION: &str = "A generation is running. Quit anyway? [y/N]";
 pub const EDIT_QUIT_QUESTION: &str = "A message edit is open. Quit anyway? [y/N]";
@@ -113,6 +114,7 @@ pub fn width_at(screen: u16) -> usize {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Footer {
     pub note: Option<Line<'static>>,
+    pub notice: Option<Line<'static>>,
     pub keys: String,
 }
 
@@ -122,29 +124,27 @@ impl Footer {
     }
 }
 
-fn footer_lines(footer: &Footer, columns: u16, rows: usize) -> Vec<Line<'static>> {
-    let width = usize::from(columns);
-    let mut lines = vec![Line::default()];
-    if let Some(note) = &footer.note {
-        let room = rows.saturating_sub(lines.len() + 1).min(NOTE_ROWS);
-        let wrapped = cut(wrap_words(&note.to_string(), width), room, width);
-        lines.extend(wrapped.into_iter().map(|row| Line::styled(row, note.style)));
-    }
-    lines.push(Line::styled(truncate(&footer.keys, width), fg(P.muted)));
+fn footer_lines(footer: &Footer, window: Rect) -> Vec<Line<'static>> {
+    let (width, rows) = (usize::from(window.width), usize::from(window.height));
+    let wrap = |note: &Option<Line<'static>>, room: usize| -> Vec<Line<'static>> {
+        note.as_ref().map_or_else(Vec::new, |note| {
+            let rows = cut(wrap_words(&note.to_string(), width), room.min(NOTE_ROWS), width);
+            rows.into_iter().map(|row| Line::styled(row, note.style)).collect()
+        })
+    };
+    let notice = wrap(&footer.notice, rows);
+    let note = wrap(&footer.note, rows.saturating_sub(1 + FOOTER_CHROME + notice.len()));
+    let blank = (notice.is_empty() || rows > notice.len() + 1).then(Line::default);
+    let keys = Line::styled(truncate(&footer.keys, width), fg(P.muted));
+    let mut lines = [Vec::from_iter(blank), note, notice, vec![keys]].concat();
+    lines.truncate(rows);
     lines
 }
 
-pub fn box_window(footer: &Footer, window: Rect) -> (Rect, Rect) {
-    let rows = footer_lines(footer, window.width, usize::from(window.height.saturating_sub(1))).len();
-    let height = (rows as u16).min(window.height);
-    let content = Rect { height: window.height - height, ..window };
-    (content, Rect { y: content.bottom(), height, ..window })
-}
-
-fn draw_footer(buffer: &mut Buffer, footer: &Footer, area: Rect) {
-    let lines = footer_lines(footer, area.width, usize::from(area.height));
-    for (i, line) in lines.iter().take(usize::from(area.height)).enumerate() {
-        buffer.set_line(area.x, area.y + i as u16, line, area.width);
+fn draw_footer(buffer: &mut Buffer, footer: &Footer, window: Rect) {
+    let lines = footer_lines(footer, window);
+    for (y, line) in (window.bottom() - lines.len() as u16..).zip(&lines) {
+        buffer.set_line(window.x, y, line, window.width);
     }
 }
 
@@ -201,23 +201,27 @@ impl App {
         vec![Line::raw(QUIT_KEYS)]
     }
 
+    fn reported(&self) -> Option<(String, Color)> {
+        match self.notice.as_ref()? {
+            Report::Failure(message) => Some((message.clone(), P.error)),
+            Report::Notice(message) => Some((message.clone(), P.muted)),
+        }
+    }
+
     pub fn aside(&self) -> Option<Line<'static>> {
-        let resting = self.boxes.iter().find_map(|surface| surface.board()?.notice);
-        let (text, color) = match (&self.notice, resting) {
-            (Some(Report::Failure(message)), _) => (message.clone(), P.error),
-            (Some(Report::Notice(message)), _) => (message.clone(), P.muted),
-            (None, Some(notice)) => (notice.to_owned(), P.muted),
-            (None, None) => {
-                let chat = self.chat()?;
-                let count = |turns: usize| status::count(turns as i64);
-                match (chat.failure_notice(), chat.loading) {
-                    (Some(failure), _) => (failure, P.error),
-                    (None, Some(Loading::Path(read, total))) => {
-                        (format!("loading {}/{} messages", count(read), count(total)), P.muted)
-                    }
-                    (None, Some(Loading::Branches)) => ("loading other branches".to_owned(), P.muted),
-                    (None, None) => return None,
+        let (text, color) = if let Some(lined) = self.reported().filter(|_| self.boxes.is_empty() || self.chats_notice)
+        {
+            lined
+        } else {
+            let chat = self.chat()?;
+            let count = |turns: usize| status::count(turns as i64);
+            match (chat.failure_notice(), chat.loading) {
+                (Some(failure), _) => (failure, P.error),
+                (None, Some(Loading::Path(read, total))) => {
+                    (format!("loading {}/{} messages", count(read), count(total)), P.muted)
                 }
+                (None, Some(Loading::Branches)) => ("loading other branches".to_owned(), P.muted),
+                (None, None) => return None,
             }
         };
         let row = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
@@ -284,11 +288,18 @@ impl App {
         frame.buffer_mut().set_line(left, self.layout.status_top(), &status, columns);
         self.render_box(frame);
         self.render_search(frame);
+        if !self.boxes.is_empty() {
+            let (lit, buffer) = (self.box_areas().0, frame.buffer_mut());
+            for position in buffer.area.positions().filter(|&position| !lit.contains(position)) {
+                let cell = &mut buffer[position];
+                (cell.fg, cell.bg) = (theme::dim(cell.fg, P.text), theme::dim(cell.bg, P.base));
+            }
+        }
     }
 
     pub fn search_line(&self) -> Option<(Rect, Rect)> {
         let (taken, line) = if let Some(Surface::Logs(logs)) = self.boxes.last() {
-            let (bar, window) = tabs::split(self.box_content().0);
+            let (bar, window) = tabs::split(self.box_content());
             let line = Rect { width: logs.columns(window), height: window.height.min(1), ..window };
             (bar.union(line), line)
         } else {
@@ -506,23 +517,23 @@ impl App {
     }
 
     fn footer(&self) -> Option<Footer> {
-        Some(self.boxes.last()?.footer())
+        let surface = self.boxes.last()?;
+        let resting = surface.board().and_then(|board| board.notice).map(|notice| (notice.to_owned(), P.muted));
+        let notice = self.reported().filter(|_| !self.chats_notice).or(resting);
+        Some(Footer { notice: notice.map(|(text, color)| Line::styled(text, fg(color))), ..surface.footer() })
     }
 
-    pub fn box_content(&self) -> (Rect, Rect) {
+    pub fn box_content(&self) -> Rect {
         let window = self.box_areas().2;
-        match self.footer() {
-            Some(footer) => box_window(&footer, window),
-            None => (window, Rect { y: window.bottom(), height: 0, ..window }),
-        }
+        let footer = self.footer().map_or(0, |footer| footer_lines(&footer, window).len() as u16);
+        Rect { height: window.height - footer, ..window }
     }
 
     fn render_box(&mut self, frame: &mut Frame) {
         let (area, title, window) = self.box_areas();
-        let Some(footer) = self.footer() else {
+        let (Some(footer), content) = (self.footer(), self.box_content()) else {
             return;
         };
-        let (content, below) = box_window(&footer, window);
         let Some(surface) = self.boxes.last_mut() else {
             return;
         };
@@ -535,7 +546,7 @@ impl App {
         Clear.render(area, buffer);
         buffer.set_style(area, theme::screen().bg(P.shadow));
         surface.render(buffer, content);
-        draw_footer(buffer, &footer, below);
+        draw_footer(buffer, &footer, window);
         let name = truncate(&surface.name(), title.width.into());
         let style = bold(P.text).add_modifier(Modifier::BOLD);
         buffer.set_line(title.x, title.y, &Line::styled(name, style), title.width);

@@ -12,11 +12,10 @@ fn boxed() -> (App, Buffer) {
 #[test]
 fn a_box_sits_between_a_row_above_and_the_notice_row_filled_with_the_shadow() {
     let (app, buffer) = boxed();
-    let (area, ..) = app.box_areas();
-    assert_eq!((area.x, area.y, area.width, area.height), (11, 1, 58, 16));
-    let shadow = palette(ColorScheme::AshyoDark).shadow;
-    let shaded = [(10, 1), (11, 1), (68, 1), (11, 16), (69, 16)].map(|at| buffer[at].bg == shadow);
-    assert_eq!(shaded, [false, true, true, true, false], "the box's corners and the screen beside them");
+    assert_eq!(app.box_areas().0, Rect::new(11, 1, 58, 16));
+    let (shadow, dimmed) = (palette(ColorScheme::AshyoDark).shadow, Color::Rgb(5, 6, 7));
+    let shaded = [(10, 1), (11, 1), (68, 1), (11, 16), (69, 16)].map(|at| buffer[at].bg);
+    assert_eq!(shaded, [dimmed, shadow, shadow, shadow, dimmed], "the box's corners and the dimmed screen beside");
 }
 
 #[test]
@@ -24,10 +23,9 @@ fn a_box_pads_its_text_inside_its_shadow_and_meets_a_side_panel_with_no_column_c
     let (mut app, _) = boxed();
     let (_, title, window) = app.box_areas();
     assert_eq!((title.x, title.y, window.y), (13, 2, 4));
-    let wide = draw(&mut app, 240, 30);
-    let shadow = palette(ColorScheme::AshyoDark).shadow;
-    let edge = ([30, 31, 32].map(|x| wide[(x, 2)].bg == shadow), cells(&wide, 2, 30, 34));
-    assert_eq!(edge, ([true; 3], "   C".to_owned()), "the panel meets the box over it, its title 2 columns in");
+    let (wide, shadow) = (draw(&mut app, 240, 30), palette(ColorScheme::AshyoDark).shadow);
+    let edge = ([30, 31, 32].map(|x| wide[(x, 2)].bg), cells(&wide, 2, 30, 34));
+    assert_eq!(edge, ([dim(shadow, shadow), shadow, shadow], "   C".to_owned()), "the dimmed panel meets the box");
 }
 
 #[test]
@@ -42,14 +40,14 @@ fn a_boxs_title_is_its_name_in_bold_over_a_blank_shadow_row() {
 #[test]
 fn a_boxs_footer_is_a_blank_shadow_row_over_its_keys_under_the_content() {
     let (app, buffer) = boxed();
-    let ((content, below), window) = (app.box_content(), app.box_areas().2);
+    let (below, window) = (app.box_content().bottom(), app.box_areas().2);
     assert!(row(&buffer, 4).contains("Chat "));
-    assert_eq!((content.bottom(), below.y, below.bottom()), (window.bottom() - 2, content.bottom(), window.bottom()));
+    assert_eq!(below, window.bottom() - 2, "the footer's two rows end the window");
     assert_eq!(
-        [cells(&buffer, below.y, window.x, window.right()), cells(&buffer, below.y + 1, window.x, window.right())],
+        [cells(&buffer, below, window.x, window.right()), cells(&buffer, below + 1, window.x, window.right())],
         [" ".repeat(54), format!("enter: open, alt+i: import, tab: actions, esc: close{}", " ".repeat(2))]
     );
-    assert_eq!((buffer[(window.x, below.y)].bg, fg_at(&buffer, window.x, below.y + 1)), (P.shadow, P.muted));
+    assert_eq!((buffer[(window.x, below)].bg, fg_at(&buffer, window.x, below + 1)), (P.shadow, P.muted));
 }
 
 #[test]
@@ -72,7 +70,7 @@ fn a_wide_glyph_cut_by_a_boxs_edge_neither_covers_its_shadow_nor_leaves_a_bare_c
     let [first, last] = [&opening, &closing].map(|text| row_of(&shown, text));
     command(&mut app, "/chat");
     let buffer = draw(&mut app, 200, 30);
-    assert_eq!((buffer[(area.x, first)].bg, buffer[(area.right(), last)].bg), (P.shadow, P.base));
+    assert_eq!((buffer[(area.x, first)].bg, buffer[(area.right(), last)].bg), (P.shadow, dim(P.base, P.base)));
 }
 
 #[test]
@@ -480,15 +478,6 @@ fn a_refresh_for_a_closed_chat_applies_nothing() {
 }
 
 #[test]
-fn a_failed_refresh_is_reported_on_its_chat() {
-    let (mut app, events) = start();
-    let id = new_chat(&mut app);
-    events.send(StreamEvent::RefreshFailed { chat_id: id, error: Error::ChatNotLoaded }).unwrap();
-    app.drain_events();
-    assert_eq!(failure(&mut app), Some(Error::ChatNotLoaded.to_string()));
-}
-
-#[test]
 fn esc_closes_a_loading_inspector_keeping_the_text_and_its_answer_is_dropped() {
     let (mut app, events, _) = inspecting();
     let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector opens at once") };
@@ -707,7 +696,7 @@ fn tab_opens_a_menu_of_the_chats_actions_that_owns_the_keys() {
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).search.text(), "");
     draw(&mut app, 80, 12);
-    let ((cursor, offset), window) = ((picker(&mut app).cursor, picker(&mut app).offset), app.box_content().0);
+    let ((cursor, offset), window) = ((picker(&mut app).cursor, picker(&mut app).offset), app.box_content());
     mouse(&mut app, MouseEventKind::ScrollDown, window.x, window.y);
     assert_eq!((picker(&mut app).cursor, picker(&mut app).offset), (cursor, offset), "the wheel does nothing");
 }
@@ -811,7 +800,7 @@ fn still_saving() -> (App, String) {
 fn a_chat_still_saving_is_noted_on_its_row() {
     let (mut app, _) = still_saving();
     let buffer = draw(&mut app, 120, 30);
-    let window = app.box_content().0;
+    let window = app.box_content();
     let y = row_of(&buffer, "Held");
     assert_eq!(cells(&buffer, y, window.x, window.right()), format!("❯ Held{}Saving…", " ".repeat(71)));
     assert_eq!(fg_at(&buffer, window.right() - 1, y), P.muted);
@@ -1241,7 +1230,7 @@ fn a_priced_list_with_no_context_puts_the_price_at_the_edge() {
 
 fn edge(app: &mut App, (width, height): (u16, u16)) -> (String, bool, u16) {
     let buffer = draw(app, width, height);
-    let ((area, _, window), content) = (app.box_areas(), app.box_content().0);
+    let ((area, _, window), content) = (app.box_areas(), app.box_content());
     let at = |x: u16, y: u16| buffer[(x, y)].symbol().to_owned();
     let padding: String = (window.y..window.bottom()).map(|y| at(area.right() - 2, y)).collect();
     let bar = window.right() - 1;
@@ -1289,7 +1278,7 @@ fn a_boxs_bar_is_its_thumb_alone_in_the_accent() {
     let mut app = boxes_with_rows();
     command(&mut app, "/chat");
     let buffer = draw(&mut app, 80, 17);
-    let ((_, _, window), (content, _)) = (app.box_areas(), app.box_content());
+    let ((_, _, window), content) = (app.box_areas(), app.box_content());
     let bar = window.right() - 1;
     assert_eq!((buffer[(bar, window.y)].symbol(), fg_at(&buffer, bar, window.y)), ("█", P.accent));
     assert_eq!(buffer[(bar, content.bottom() - 1)].symbol(), " ", "no track below the thumb");

@@ -271,7 +271,7 @@ fn a_click_on_a_tab_switches_to_it_and_takes_the_selection_down() {
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     ctrl(&mut app, 'a');
     let buffer = draw(&mut app, 120, 30);
-    let window = app.box_content().0;
+    let window = app.box_content();
     let tabs = cells(&buffer, window.y, window.x, window.right());
     click(&mut app, window.x + column_of(&tabs, "Breakdown"), window.y);
     assert_eq!((view(&mut app), app.selected_text().is_none()), (ItemizationView::Breakdown, true));
@@ -281,7 +281,7 @@ fn a_click_on_a_tab_switches_to_it_and_takes_the_selection_down() {
 fn without_an_artifact_the_prompt_tab_is_muted_and_skipped() {
     let mut app = tabbed("");
     let buffer = draw(&mut app, 120, 30);
-    let window = app.box_content().0;
+    let window = app.box_content();
     let tabs = cells(&buffer, window.y, window.x, window.right());
     let colors = ["Overview", "Breakdown", "Prompt as sent"]
         .map(|label| fg_at(&buffer, window.x + column_of(&tabs, label), window.y));

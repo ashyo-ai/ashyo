@@ -269,7 +269,7 @@ impl Pane for Logs {
         match self.tab {
             Tab::Session if self.on => {
                 let keys = if self.scrolled { "esc: leave scrollback" } else { "esc: close" };
-                Footer { note: Some(Line::raw(SESSION_KEYS)), keys: keys.to_owned() }
+                Footer { note: Some(Line::raw(SESSION_KEYS)), keys: keys.to_owned(), notice: None }
             }
             Tab::File if !self.text.is_empty() => Footer::keys("/: find, n/N: next/previous match, esc: close"),
             _ => Footer::keys("esc: close"),

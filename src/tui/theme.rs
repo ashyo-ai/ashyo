@@ -332,3 +332,13 @@ pub fn bold(color: Color) -> Style {
 pub fn band() -> Style {
     Style::new().bg(P.selected_bg).fg(P.accent)
 }
+
+pub fn dim(color: Color, plain: Color) -> Color {
+    let scale = |value: u8| ((u16::from(value) * 105 + 127) / 255) as u8;
+    match (color, plain) {
+        (Color::Rgb(red, green, blue), _) | (_, Color::Rgb(red, green, blue)) => {
+            Color::Rgb(scale(red), scale(green), scale(blue))
+        }
+        _ => plain,
+    }
+}

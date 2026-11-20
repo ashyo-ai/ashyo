@@ -180,7 +180,7 @@ fn ctrl_shift_end_and_home_select_to_the_texts_ends() {
 #[test]
 fn page_down_moves_a_screen_shift_extends_it_and_page_up_comes_back() {
     let (mut app, _) = forty_lines();
-    let visible = usize::from(app.box_content().0.height);
+    let visible = usize::from(app.box_content().height);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     draw(&mut app, 120, 30);
     press(&mut app, &[KeyCode::PageDown]);
@@ -263,7 +263,7 @@ fn the_mouse_places_selects_and_scrolls_in_the_text_editor() {
     open_description(&mut app, &text);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     draw(&mut app, 120, 30);
-    let window = app.box_content().0;
+    let window = app.box_content();
     click(&mut app, window.x + 2, window.y + 1);
     assert_eq!((line(&mut app), cursor(&mut app)), (1, "line 0\nli".len()), "a click places the cursor");
     let dragged = drag_select(&mut app, (window.x, window.y + 2), (window.x + 6, window.y + 3));

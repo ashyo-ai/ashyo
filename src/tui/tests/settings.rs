@@ -69,20 +69,24 @@ fn first_start() -> App {
 }
 
 #[test]
-fn a_first_start_opens_the_connection_defaults_over_the_picker() {
+fn a_first_start_opens_the_connection_defaults_over_the_picker_dimming_the_screen_once() {
     let mut app = first_start();
     assert!(matches!(app.boxes[..], [Surface::Picker(_), Surface::Board(_)]));
     assert_eq!((settings_category(&mut app), settings(&mut app).chat_id.clone()), (Category::Connection, None));
-    assert_shows(&mut app, FIRST_RUN);
+    assert_eq!(base_of(&draw(&mut app, 120, 30)), dim(P.base, P.base));
+    assert_eq!(row(&draw(&mut app, 80, 13), 4).trim(), FIRST_RUN, "the hint keeps a one-row box's only row");
 }
 
 #[test]
-fn a_notice_hides_the_first_start_line_until_it_goes() {
+fn a_notice_takes_the_first_start_lines_place_in_the_footer_before_the_rows_note_and_the_content_until_the_next_key() {
     let mut app = first_start();
     app.report(Report::Notice("Imported 1 message.".to_owned()));
-    assert_hides(&mut app, FIRST_RUN);
-    app.set_notice(None);
-    assert_shows(&mut app, FIRST_RUN);
+    assert_eq!(footer_rows(&mut app)[1..3], ["No saved presets.", "Imported 1 message."], "above the keys");
+    assert_eq!(app.aside(), None, "nothing on the notice line under the box");
+    assert_eq!(row(&draw(&mut app, 80, 16), 6).trim(), "Imported 1 message.", "the note's row");
+    assert_eq!(row(&draw(&mut app, 80, 14), 4).trim(), "Imported 1 message.", "the blank row and content give way");
+    press(&mut app, &[KeyCode::F(5)]);
+    assert_eq!(footer_rows(&mut app)[1..3], ["No saved presets.", FIRST_RUN]);
 }
 
 #[test]
@@ -160,12 +164,12 @@ fn a_categorys_rows_open_with_its_status_a_blank_line_and_its_heading() {
 fn right_moves_the_chevron_to_the_rows_and_the_lists_grow_into_a_missing_note() {
     let (mut app, _) = settings_box();
     draw(&mut app, 120, 30);
-    let lists = app.box_content().0.height;
+    let lists = app.box_content().height;
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Right]);
     let rows = picker_box(&mut app).1;
     assert!(rows[2].starts_with("  Connection    │") && rows[3].contains("│❯   Preset"), "{rows:?}");
     assert_eq!(footer_rows(&mut app)[1..], ["enter: change, tab: actions, esc: close"]);
-    assert_eq!(app.box_content().0.height, lists + 2);
+    assert_eq!(app.box_content().height, lists + 2);
 }
 
 #[test]
@@ -189,7 +193,7 @@ fn overflowing() -> (App, Rect) {
 #[test]
 fn a_page_of_overflowing_rows_leaves_the_highlight() {
     let (mut app, _) = overflowing();
-    assert!(board(&mut app).rows.len() + 2 > usize::from(app.box_content().0.height), "the rows overflow");
+    assert!(board(&mut app).rows.len() + 2 > usize::from(app.box_content().height), "the rows overflow");
     let cursor = board(&mut app).cursor;
     press(&mut app, &[KeyCode::PageDown]);
     draw(&mut app, 80, 24);
@@ -236,11 +240,11 @@ const INHERITED_PORT: &str = "5001";
 
 fn assert_refused_in_footer(app: &mut App, reason: &str) {
     assert_eq!(refused(app).as_deref(), Some(reason), "no notice");
-    let buffer = draw(app, 120, 30);
-    let below = app.box_content().1;
-    let note = (below.y..below.bottom()).find(|&y| cells(&buffer, y, below.x, below.right()).trim_end() == reason);
+    let (buffer, content, window) = (draw(app, 120, 30), app.box_content(), app.box_areas().2);
+    let mut rows = content.bottom()..window.bottom();
+    let note = rows.find(|&y| cells(&buffer, y, window.x, window.right()).trim_end() == reason);
     let note = note.unwrap_or_else(|| panic!("{reason:?} not in the footer's note rows"));
-    assert_eq!((fg_at(&buffer, below.x, note), matches!(board_mode(app), BoardMode::Edit(_))), (P.error, true));
+    assert_eq!((fg_at(&buffer, window.x, note), matches!(board_mode(app), BoardMode::Edit(_))), (P.error, true));
 }
 
 fn connection_settings() -> App {
@@ -1455,6 +1459,7 @@ fn each_role_under_blue_graphite_follows_its_rule() {
         (p.selection, 0x2a_46_5f, "the highlight 35% into the base"),
         (p.code_fill, 0x22_25_2a, "the undertone 43% into the base"),
         (p.search, 0x44_7b_a7, "the highlight 70% into black"),
+        (dim(Color::Reset, p.base), 0x05_06_07, "the default color dimmed under a box as the base"),
     ] {
         assert_eq!(color, Color::from_u32(expected), "{rule}");
     }
@@ -1517,10 +1522,9 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame_under_the_rows_own_n
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(board(&mut app).previewed_scheme(), Some(ColorScheme::BlueMist));
     assert_eq!(footer_rows(&mut app)[1..], ["Choose the color scheme.", "↑↓: preview, enter: choose, esc: cancel"]);
-    let buffer = draw(&mut app, 120, 30);
-    let (area, _, _) = app.box_areas();
-    let painted = (base_of(&buffer), buffer[(area.x, area.y)].bg);
-    assert_eq!(painted, (palette(ColorScheme::BlueMist).base, palette(ColorScheme::BlueMist).shadow));
+    let (buffer, mist) = (draw(&mut app, 120, 30), palette(ColorScheme::BlueMist));
+    let area = app.box_areas().0;
+    assert_eq!((base_of(&buffer), buffer[(area.x, area.y)].bg), (dim(mist.base, P.base), mist.shadow), "dimmed under");
 }
 
 #[test]
@@ -1536,8 +1540,8 @@ fn a_previewed_scheme_renders_the_transcript_again() {
 fn esc_puts_the_scheme_back() {
     let mut app = schemes();
     press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
-    let buffer = draw(&mut app, 120, 30);
-    assert_eq!((board(&mut app).previewed_scheme(), base_of(&buffer)), (None, palette(ColorScheme::BlueGraphite).base));
+    let painted = (board(&mut app).previewed_scheme(), base_of(&draw(&mut app, 120, 30)));
+    assert_eq!(painted, (None, dim(palette(ColorScheme::BlueGraphite).base, P.base)));
 }
 
 fn violet() -> App {
@@ -1560,7 +1564,7 @@ fn esc_puts_back_the_scheme_chosen() {
     let mut app = violet();
     press(&mut app, &[KeyCode::Enter, KeyCode::Up, KeyCode::Esc]);
     let buffer = draw(&mut app, 120, 30);
-    assert_eq!(base_of(&buffer), palette(ColorScheme::VioletGraphite).base);
+    assert_eq!(base_of(&buffer), dim(palette(ColorScheme::VioletGraphite).base, P.base));
 }
 
 #[test]
