@@ -8,8 +8,8 @@ use super::{Chat, Error, Message, Overrides, Result, Role, Selection, State, Tre
 use crate::config::node::{self, DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
-    self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, LoreSettings, Persona, Protocol,
-    Provider, ProviderEndpoint, ProviderKey, Refusal, StopSequence, sampler_keys,
+    self, Character, Config, ConnectionPreset, ContextTemplate, EndpointIntent, InstructTemplate, Kind, LoreSettings,
+    Persona, Protocol, Provider, ProviderEndpoint, ProviderKey, Refusal, StopSequence, sampler_keys,
 };
 use crate::prompt::{Macros, apply_context_formatting};
 use crate::text::is_blank;
@@ -290,6 +290,14 @@ impl State {
         let provider = config.provider(self.provider(config)?);
         let value = self.value(config, Kind::Connection, "protocol").ok()?;
         provider.protocol(v::decode::<Option<Protocol>>(&value).flatten())
+    }
+
+    pub fn model(&self, config: &Config) -> Result<Option<String>> {
+        if !self.provider(config).is_some_and(|key| ConnectionPreset::persists("model", config.provider(key))) {
+            return Ok(None);
+        }
+        let model = self.value(config, Kind::Connection, "model")?;
+        Ok(model.as_str().filter(|model| !model.is_empty()).map(str::to_owned))
     }
 
     fn base_value(&self, config: &Config, kind: Kind, key: &str) -> Result<Value> {

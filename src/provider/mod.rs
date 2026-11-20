@@ -145,11 +145,7 @@ pub trait Adapter: Sync {
     }
 
     fn max_context_size(&self, connection: &Connection) -> Option<i64> {
-        let model = connection.model()?;
-        let url = connection.url(EndpointIntent::ModelList).ok()??;
-        let body = learned(connection.http_get(&url, "Context window detection failed."), "Fetching the context size")?;
-        let models = self.decode_model_list(&body);
-        models.into_iter().find(|entry| entry.id == model)?.context_length
+        learned(connection.listed_model(), "Fetching the context size")??.context_length
     }
 
     fn server_tokens(&self) -> Option<ServerTokens> {

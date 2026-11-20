@@ -68,7 +68,7 @@ impl Runtime {
             let shared = self.lock();
             let chat = shared.chat(id).ok_or(Error::ChatNotLoaded)?;
             let checked = Checked { opening: chat.opening, revision: shared.revision, auth };
-            let status = || ChatStatus::new(&chat.state, &shared.config);
+            let status = || ChatStatus::new(chat, &shared.config);
             if shared.checked.get(id) == Some(&checked) {
                 return Ok(status()?);
             }

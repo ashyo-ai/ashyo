@@ -4,10 +4,10 @@ use super::connection;
 use super::field::{ChatValue, Control, Group, NamedOption, ViewField, display, grouped, ungrouped};
 use super::library::{self, ItemValue, LibraryField};
 use super::sampler;
-use crate::chat::{Result, Setting, State};
+use crate::chat::{Chat, Result, Setting, State};
 use crate::config::node::fields;
 use crate::config::registry::Lookup;
-use crate::config::{Config, ConnectionPreset, Kind, LoreSettings, Protocol, ProviderKey};
+use crate::config::{Config, Kind, LoreSettings, Protocol, ProviderKey};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionPresetOption {
@@ -62,17 +62,8 @@ pub struct ChatStatus {
 }
 
 impl ChatStatus {
-    pub(crate) fn new(state: &State, config: &Config) -> Result<ChatStatus> {
-        let model =
-            if state.provider(config).is_some_and(|key| ConnectionPreset::persists("model", config.provider(key))) {
-                state.setting(config, Kind::Connection, "model")?.value.as_str().map(str::to_owned)
-            } else {
-                None
-            };
-        Ok(ChatStatus {
-            character: state.character(config)?.name.clone(),
-            model: model.filter(|model| !model.is_empty()),
-        })
+    pub(crate) fn new(chat: &Chat, config: &Config) -> Result<ChatStatus> {
+        Ok(ChatStatus { character: chat.state.character(config)?.name.clone(), model: chat.state.model(config)? })
     }
 }
 

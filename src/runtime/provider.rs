@@ -244,6 +244,14 @@ impl<'a> Connection<'a> {
         Ok(loaded.into_iter().chain(self.adapter().decode_model_list(&body)).collect())
     }
 
+    pub(crate) fn listed_model(&self) -> Result<Option<Model>> {
+        let (Some(model), Ok(Some(url))) = (self.model(), self.url(EndpointIntent::ModelList)) else {
+            return Ok(None);
+        };
+        let body = self.http_get(&url, "Context window detection failed.")?;
+        Ok(self.adapter().decode_model_list(&body).into_iter().find(|entry| entry.id == model))
+    }
+
     pub(crate) fn resolve_content_tokens(&self, item: &Candidate) -> Option<i64> {
         let message = item.source_message.as_ref()?;
         if let Some(count) = stamped_content_tokens(message) {
