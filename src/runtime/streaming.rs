@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
 use log::{Level, debug, info, log, trace, warn};
@@ -149,8 +149,12 @@ struct Prepared<'a> {
 impl Runtime {
     pub fn stream_events(&self) -> Receiver<StreamEvent> {
         let (sender, receiver) = mpsc::channel();
-        self.lock().stream_events = Some(sender);
+        self.stream_to(sender);
         receiver
+    }
+
+    pub fn stream_to(&self, events: Sender<StreamEvent>) {
+        self.lock().stream_events = Some(events);
     }
 
     pub(super) fn streamable_chat<'a>(shared: &'a mut Shared, chat_id: &str) -> Result<&'a mut Chat> {

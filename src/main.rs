@@ -8,8 +8,8 @@ use std::fmt::Display;
 use std::io::{self, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, mpsc};
 use std::thread;
 
 use ashyo::config::LogLevel;
@@ -58,7 +58,8 @@ fn main() -> ExitCode {
         let _ = writeln!(io::stderr(), "ashyo: {message}");
         return ExitCode::FAILURE;
     }
-    let events = runtime.stream_events();
+    let (sender, events) = mpsc::channel();
+    runtime.stream_to(sender);
     let pass_loop = {
         let runtime = Arc::clone(&runtime);
         thread::Builder::new()
