@@ -4,7 +4,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{Patch, Role, SettingsPatch, Spot, TreeViewKind};
@@ -250,7 +250,8 @@ pub struct App {
     pub ui: Ui,
     pub shown: Option<Session>,
     pub parked: Vec<Session>,
-    laying: Vec<(String, JoinHandle<Laid>)>,
+    laying: usize,
+    laid_out: (Sender<Laid>, Receiver<Laid>),
     estimating: Option<(Sender<Batch>, Receiver<Batch>)>,
     pub pending: HashMap<u64, Awaiting>,
     pub boxes: Vec<Surface>,
@@ -296,7 +297,7 @@ pub struct App {
 
 type Outcome = Result<(), Failure>;
 
-type Laid = runtime::Result<Session>;
+type Laid = (String, runtime::Result<Session>);
 
 fn look_at(screen: u16, now: Instant, ui: &Ui) -> Look<'_> {
     Look { width: super::frame::width_at(screen), focused: false, now, ui }
@@ -362,7 +363,8 @@ impl App {
             ui,
             shown: None,
             parked: Vec::new(),
-            laying: Vec::new(),
+            laying: 0,
+            laid_out: mpsc::channel(),
             estimating: None,
             pending: HashMap::new(),
             boxes: Vec::new(),
@@ -634,7 +636,7 @@ impl App {
             }
             _ => {}
         }
-        self.close_idle();
+        self.close_idle(now);
     }
 
     fn keep_draft(&mut self) {
@@ -1114,25 +1116,33 @@ impl App {
             Ok(view) => view,
             Err(error) => return self.laid(chat_id, Err(error)),
         };
-        let runtime = Arc::clone(&self.runtime);
+        let (runtime, laid_out) = (Arc::clone(&self.runtime), self.laid_out.0.clone());
         let (id, ui, screen, now) = (chat_id.to_owned(), self.ui.clone(), self.size.0, self.now());
-        let laying = thread::Builder::new()
+        thread::Builder::new()
             .name("lay-out".to_owned())
             .spawn(move || {
-                let chat = Chat::viewed(&runtime, id, view)?;
-                let mut blocks = chat.blocks(&look_at(screen, now, &ui));
-                blocks.settle();
-                Ok(Session::new(chat, blocks))
+                let lay_out = || {
+                    let chat = Chat::viewed(&runtime, id.clone(), view)?;
+                    let mut blocks = chat.blocks(&look_at(screen, now, &ui));
+                    blocks.settle();
+                    Ok(Session::new(chat, blocks))
+                };
+                let laid = panic::catch_unwind(AssertUnwindSafe(lay_out));
+                let _ = laid_out.send((id, laid.unwrap_or(Err(runtime::Error::Panicked("layout")))));
             })
             .expect("the OS starts a thread");
-        self.laying.push((chat_id.to_owned(), laying));
+        self.laying += 1;
     }
 
     fn lay_down(&mut self, wait: bool) {
-        while let Some(at) = self.laying.iter().position(|(_, laying)| wait || laying.is_finished()) {
-            let (id, laying) = self.laying.remove(at);
+        while self.laying > 0 {
+            let laid_out = &self.laid_out.1;
+            let Some((id, laid)) = (if wait { laid_out.recv().ok() } else { laid_out.try_recv().ok() }) else {
+                return;
+            };
+            self.laying -= 1;
             self.shown.iter_mut().for_each(|session| session.kept = None);
-            self.laid(&id, laying.join().unwrap_or(Err(runtime::Error::Panicked("layout"))));
+            self.laid(&id, laid);
         }
     }
 
@@ -1282,18 +1292,15 @@ impl App {
         self.parked.insert(0, session);
     }
 
-    fn close_idle(&mut self) {
-        let hours = u64::try_from(self.ui.close_idle_chats_after).unwrap_or_default();
-        if hours == 0 {
-            return;
-        }
-        let now = self.now();
+    fn closes_at(&self, session: &Session) -> Option<Instant> {
+        let hours = u64::try_from(self.ui.close_idle_chats_after).ok().filter(|&hours| hours > 0)?;
+        session.idle_since?.checked_add(Duration::from_secs(hours.saturating_mul(3600)))
+    }
+
+    fn close_idle(&mut self, now: Instant) {
         let idle = |session: &&Session| {
             let chat = &session.chat;
-            !chat.busy()
-                && chat.edit.is_none()
-                && (session.idle_since)
-                    .is_some_and(|since| now.saturating_duration_since(since).as_secs() / 3600 >= hours)
+            !chat.busy() && chat.edit.is_none() && self.closes_at(session).is_some_and(|at| at <= now)
         };
         let closing: Vec<String> = self.parked.iter().filter(idle).map(|session| session.chat.id.clone()).collect();
         for id in &closing {
@@ -1521,7 +1528,7 @@ impl App {
             self.runtime.wait_idle();
             self.deferred.extend(self.events.try_iter());
             let estimating = self.estimating.take();
-            if self.deferred.is_empty() && self.laying.is_empty() && estimating.is_none() {
+            if self.deferred.is_empty() && self.laying == 0 && estimating.is_none() {
                 return;
             }
             if let Some((jobs, estimates)) = estimating {
