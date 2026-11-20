@@ -35,7 +35,7 @@ fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
             opened.wait();
         }
     });
-    let events = runtime.stream_events();
+    let events = staging::stream_events(&runtime);
     runtime.start_open_chat(&id, 24);
     read.recv_timeout(Duration::from_secs(10)).expect("the open reads the chat");
     drop(runtime.state.shared.try_lock().expect("the read holds no lock"));
@@ -86,7 +86,7 @@ fn closed_with_four_messages() -> (Runtime, String, String, Bundle) {
 #[test]
 fn a_chat_shows_its_last_turns_and_loads_the_rest_after() {
     let (runtime, id, _, whole) = closed_with_four_messages();
-    let events = runtime.stream_events();
+    let events = staging::stream_events(&runtime);
     let count = whole.turns.len();
     runtime.start_open_chat(&id, 2);
     let StreamEvent::Opened { view, .. } = awaited(&events, |event| matches!(event, StreamEvent::Opened { .. })) else {
@@ -130,7 +130,7 @@ fn an_open_waits_for_the_chats_load_to_finish() {
 #[test]
 fn a_chat_that_fails_to_open_closes_committing_what_is_pending() {
     let (runtime, id, name, _) = closed_with_four_messages();
-    let events = runtime.stream_events();
+    let events = staging::stream_events(&runtime);
     runtime.delete_preset(Kind::Persona, "Ghost").unwrap();
     sql(&*runtime.storage, &name, "UPDATE turn SET active = 9 WHERE seq = 0", []);
     runtime.start_open_chat(&id, 2);
@@ -209,7 +209,7 @@ fn a_chats_sweep_waits_for_its_branches_and_sweeps_once_they_are_in() {
 #[test]
 fn a_chat_whose_branches_fail_stays_open_taking_no_change_until_it_is_closed() {
     let Branchy { runtime, id, name, aside, .. } = branchy();
-    let events = runtime.stream_events();
+    let events = staging::stream_events(&runtime);
     sql(&*runtime.storage, &name, "UPDATE turn SET active = 9 WHERE id = ?1", [&aside.as_bytes()[..]]);
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (opening, reader) = rest.expect("a branch to read");
@@ -358,7 +358,7 @@ fn refreshed() -> Refreshed {
         id
     };
     let (dropped, id) = (closed_chat(), closed_chat());
-    let events = runtime.stream_events();
+    let events = staging::stream_events(&runtime);
     let mark = logs::mark();
     let opened = |id: &str| {
         runtime.open_chat(id).unwrap();
@@ -569,7 +569,7 @@ fn a_chat_listed_with_its_size_and_modified_time_reads_as_unchanged_whatever_its
 #[test]
 fn a_panicking_stream_ends_its_own_generation_alone() {
     let runtime = runtime();
-    let events = runtime.stream_events();
+    let events = staging::stream_events(&runtime);
     let id = test_model_chat(&runtime, None, json!({}));
     let generation = runtime.prepare_stream(&id, &Generate::Send("Hi.".to_owned()), None).unwrap();
     runtime.spawn_stream(generation, |_, _| panic!("a stream panicked on purpose"));
@@ -605,7 +605,7 @@ fn a_stream_whose_chat_goes_while_it_streams_ends_its_generation_and_forgets_its
         _ => Answer::Body(200, "{}".to_owned()),
     });
     let id = staging::brief_koboldcpp_chat(&runtime);
-    let events = runtime.stream_events();
+    let events = staging::stream_events(&runtime);
     runtime.start_stream(runtime.prepare_stream(&id, &Generate::Send("Hi.".to_owned()), None).unwrap());
     awaited(&events, |event| matches!(event, StreamEvent::Delta { .. }));
     {

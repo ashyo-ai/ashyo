@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::Sender;
 use std::thread;
 
+use crossterm::event::Event;
 use log::{Level, debug, info, log, trace, warn};
 use serde_json::json;
 use uuid::Uuid;
@@ -44,6 +46,7 @@ pub enum StreamEvent {
     Loaded { chat_id: String },
     LoadFailed { chat_id: String, error: Error },
     BranchesFailed { chat_id: String, error: Error },
+    Terminal(io::Result<Event>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -147,12 +150,6 @@ struct Prepared<'a> {
 }
 
 impl Runtime {
-    pub fn stream_events(&self) -> Receiver<StreamEvent> {
-        let (sender, receiver) = mpsc::channel();
-        self.stream_to(sender);
-        receiver
-    }
-
     pub fn stream_to(&self, events: Sender<StreamEvent>) {
         self.lock().stream_events = Some(events);
     }

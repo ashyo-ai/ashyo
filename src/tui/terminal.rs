@@ -3,9 +3,12 @@ use std::mem::ManuallyDrop;
 use std::panic::{self, PanicHookInfo};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Sender;
+use std::thread;
 
+use ashyo::runtime::StreamEvent;
 use crossterm::event::{
-    DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange, Event, KeyCode, KeyEvent,
+    self, DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange, Event, KeyCode, KeyEvent,
     KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{
@@ -66,6 +69,17 @@ pub fn received(event: Event, enhanced: bool) -> Event {
         }
         event => event,
     }
+}
+
+pub fn read_into(events: Sender<StreamEvent>, enhanced: bool) {
+    let reading = move || loop {
+        let read = event::read().map(|event| received(event, enhanced));
+        let failed = read.is_err();
+        if events.send(StreamEvent::Terminal(read)).is_err() || failed {
+            return;
+        }
+    };
+    thread::Builder::new().name("terminal-reader".to_owned()).spawn(reading).expect("the OS starts a thread");
 }
 
 pub fn init() -> io::Result<(Screen, bool)> {

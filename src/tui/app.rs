@@ -271,6 +271,7 @@ pub struct App {
     pub notice_drawn: bool,
     flash: Option<(String, Instant)>,
     pub quit: bool,
+    pub read_failed: Option<io::Error>,
     flushed: bool,
     pub saving: Vec<(String, String)>,
     pub opening: Vec<(String, String)>,
@@ -382,6 +383,7 @@ impl App {
             notice_drawn: false,
             flash: None,
             quit: false,
+            read_failed: None,
             flushed: false,
             saving: Vec::new(),
             opening: Vec::new(),
@@ -1481,6 +1483,10 @@ impl App {
         Ok(())
     }
 
+    pub fn receive(&mut self, wait: Duration) {
+        self.deferred.extend(self.events.recv_timeout(wait));
+    }
+
     pub fn drain_events(&mut self) {
         let mut handled = false;
         while let Some(event) = self.deferred.pop_front().or_else(|| self.events.try_recv().ok()) {
@@ -1658,6 +1664,8 @@ impl App {
                 self.quit = true;
             }
             StreamEvent::Rescanned => self.refresh(),
+            StreamEvent::Terminal(Ok(event)) => self.handle_input(event),
+            StreamEvent::Terminal(Err(error)) => self.read_failed = Some(error),
         }
     }
 

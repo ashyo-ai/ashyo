@@ -38,15 +38,13 @@ use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crossterm::event;
-
 pub use app::App;
 
 const TICK: Duration = Duration::from_millis(50);
 
-pub fn run(screen: &mut terminal::Screen, app: &mut App, termination: &AtomicBool, enhanced: bool) -> io::Result<()> {
+pub fn run(screen: &mut terminal::Screen, app: &mut App, termination: &AtomicBool) -> io::Result<()> {
     let mut terminated = false;
-    while !app.quit {
+    while !app.quit && app.read_failed.is_none() {
         app.tick();
         screen.draw(|frame| app.render(frame))?;
         let mut out = io::stdout();
@@ -54,16 +52,12 @@ pub fn run(screen: &mut terminal::Screen, app: &mut App, termination: &AtomicBoo
             out.write_all(escape.as_bytes())?;
         }
         out.flush()?;
-        let mut wait = TICK;
-        while event::poll(wait)? {
-            app.handle_input(terminal::received(event::read()?, enhanced));
-            wait = Duration::ZERO;
-        }
+        app.receive(TICK);
         if !terminated && termination.load(Ordering::SeqCst) {
             terminated = true;
             app.terminate();
         }
         app.drain_events();
     }
-    Ok(())
+    app.read_failed.take().map_or(Ok(()), Err)
 }

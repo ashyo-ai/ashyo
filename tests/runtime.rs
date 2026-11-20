@@ -323,7 +323,7 @@ fn a_branch_request_answers_with_the_turns_it_moved() {
     let runtime = scratch::runtime();
     let id = chat_of_three(&runtime);
     let [a, b, c] = ["a", "b", "c"].map(uuid);
-    let events = runtime.stream_events();
+    let events = staging::stream_events(&runtime);
     let request = runtime.start_branch(&id, Branching::Move(vec![a], 2));
     let moved = match next_event(&events) {
         StreamEvent::Answered { request: answered, answer: Answer::Branched(moved) } if answered == request => moved,
@@ -693,7 +693,7 @@ fn a_reopened_chats_context_marker_waits_for_its_record_and_reads_it() {
     record_evicting_reply(&runtime, &id, 2, EvictionStrategy::OldestFirst);
     scratch::saved(&runtime, &id);
     runtime.close_chat(&id).unwrap();
-    let refreshed = runtime.stream_events();
+    let refreshed = staging::stream_events(&runtime);
     runtime.open_chat(&id).unwrap();
     wait_refreshed(&refreshed, &id);
     assert_eq!(runtime.context_marker(&id), None, "while its record is read");
@@ -919,7 +919,7 @@ fn opening_a_chat_returns_before_its_connection_answers() {
     runtime.update_chat_settings(&id, &patch).unwrap();
     runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    let events = runtime.stream_events();
+    let events = staging::stream_events(&runtime);
     let chat = runtime.open_chat(&id).unwrap();
     arrivals.recv_timeout(Duration::from_secs(10)).expect("a request arrives");
     let config = runtime.config();
@@ -937,7 +937,7 @@ fn opening_a_chat_returns_before_its_connection_answers() {
 #[test]
 fn a_panicking_worker_is_logged_and_the_runtime_goes_on() {
     let runtime = scratch::runtime();
-    let events = runtime.stream_events();
+    let events = staging::stream_events(&runtime);
     let mark = logs::mark();
     let panicked = runtime.start_request("listing", |_| panic!("a worker panicked on purpose"));
     match next_event(&events) {

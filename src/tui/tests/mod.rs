@@ -139,7 +139,7 @@ thread_local! {
 }
 
 fn forward(runtime: &Arc<Runtime>, to: mpsc::Sender<StreamEvent>) -> Forwarder {
-    let (from_runtime, sending) = (runtime.stream_events(), to.clone());
+    let (from_runtime, sending) = (staging::stream_events(runtime), to.clone());
     let forwarding =
         move || from_runtime.into_iter().map(|event| sending.send(event).is_ok()).take_while(|&sent| sent).count();
     let thread = std::thread::Builder::new().name("forwarder".to_owned()).spawn(forwarding).unwrap();

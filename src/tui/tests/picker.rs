@@ -440,12 +440,12 @@ fn after_a_quit_no_open_lands() {
 }
 
 #[test]
-fn an_answer_for_a_closed_dock_is_dropped() {
+fn an_answer_behind_the_key_in_the_channel_that_closed_its_dock_is_dropped() {
     let (mut app, held, events) = loading_model_dock();
     let Some(Source::Loading(request)) = app.dock.as_ref().map(|dock| dock.source.clone()) else {
         panic!("the picker is loading")
     };
-    to_transcript(&mut app);
+    events.send(StreamEvent::Terminal(Ok(Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::CONTROL))))).unwrap();
     let listed = vec![model("late/model", "Late", None)];
     events.send(StreamEvent::Answered { request, answer: ashyo::runtime::Answer::Models(listed) }).unwrap();
     app.drain_events();

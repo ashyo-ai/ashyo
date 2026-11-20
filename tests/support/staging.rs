@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use ashyo::chat::{Chat, Message, Patch};
@@ -180,6 +180,12 @@ pub fn turn_view(runtime: &Runtime, id: &str, turn: Uuid) -> TurnView {
 
 pub fn populate(runtime: &Runtime, id: &str, populate: impl FnOnce(&mut Chat)) {
     runtime.with_chat(id, populate).unwrap();
+}
+
+pub fn stream_events(runtime: &Runtime) -> Receiver<StreamEvent> {
+    let (sender, receiver) = mpsc::channel();
+    runtime.stream_to(sender);
+    receiver
 }
 
 pub fn wait_refreshed(events: &Receiver<StreamEvent>, id: &str) {

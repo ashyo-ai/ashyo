@@ -59,7 +59,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let (sender, events) = mpsc::channel();
-    runtime.stream_to(sender);
+    runtime.stream_to(sender.clone());
     let pass_loop = {
         let runtime = Arc::clone(&runtime);
         thread::Builder::new()
@@ -79,9 +79,10 @@ fn main() -> ExitCode {
     logging::install_panic_hook();
     let termination = tui::terminal::catch_termination();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        tui::terminal::read_into(sender, enhanced);
         let mut app = tui::App::new(Arc::clone(&runtime), events, data);
         app.logging = Some(logging);
-        let result = tui::run(&mut screen, &mut app, &termination, enhanced);
+        let result = tui::run(&mut screen, &mut app, &termination);
         (result, app.shutdown())
     }));
     tui::terminal::restore(enhanced);

@@ -127,13 +127,13 @@ fn tail_model_message(runtime: &Runtime, id: &str) -> Message {
 }
 
 fn run(runtime: &Runtime, generation: Generation) -> Vec<StreamEvent> {
-    let events = runtime.stream_events();
+    let events = staging::stream_events(runtime);
     runtime.stream(generation);
     events.try_iter().collect()
 }
 
 fn send(runtime: &Runtime, id: &str, content: &str) -> Vec<StreamEvent> {
-    let events = runtime.stream_events();
+    let events = staging::stream_events(runtime);
     runtime.stream(runtime.prepare_stream(id, &Generate::Send(content.to_owned()), None).unwrap());
     events.try_iter().collect()
 }
@@ -356,7 +356,7 @@ fn a_reopened_chat_reads_its_lore_periods_from_the_file_for_previews_and_sends()
     record_reply(&runtime, &id, "OK.");
     runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    let refreshed = runtime.stream_events();
+    let refreshed = staging::stream_events(&runtime);
     runtime.open_chat(&id).unwrap();
     wait_refreshed(&refreshed, &id);
     let sticky = "Sticky, 2 more messages";
@@ -515,7 +515,7 @@ fn failed_write() -> FailedWrite {
     scratch::backing().fail(Name::Chat(&name), Some("unwritable"));
     add_user_turn(&runtime, &id, "Hi.");
     let reply = record_reply(&runtime, &id, "Kept.");
-    let events = runtime.stream_events();
+    let events = staging::stream_events(&runtime);
     let mark = logs::mark();
     let failures = runtime.flush();
     FailedWrite { runtime, id, name, reply, events, mark, failures }
@@ -723,7 +723,7 @@ fn holding_chat(tokens: &'static [&'static str]) -> (Runtime, Routes, String, ht
 const WAIT: Duration = Duration::from_secs(5);
 
 fn start_send(runtime: &Runtime, id: &str, content: &str) -> Receiver<StreamEvent> {
-    let events = runtime.stream_events();
+    let events = staging::stream_events(runtime);
     runtime.start_stream(runtime.prepare_stream(id, &Generate::Send(content.to_owned()), None).unwrap());
     events
 }
@@ -923,7 +923,7 @@ fn deleting_a_streaming_chat_stops_it_first() {
     add_user_turn(&runtime, &id, "Hello there.");
     runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    let refreshed = runtime.stream_events();
+    let refreshed = staging::stream_events(&runtime);
     runtime.open_chat(&id).unwrap();
     wait_refreshed(&refreshed, &id);
     let events = start_send(&runtime, &id, "");
