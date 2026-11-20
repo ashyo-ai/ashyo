@@ -532,6 +532,16 @@ fn docked() -> App {
     app
 }
 
+#[test]
+fn a_resize_that_shrinks_the_dock_keeps_its_highlight_in_view() {
+    let mut app = docked();
+    draw(&mut app, 80, 24);
+    press(&mut app, &[KeyCode::Down; 9]);
+    draw(&mut app, 80, 12);
+    let dock = app.dock.as_ref().unwrap();
+    assert!((dock.offset..dock.offset + usize::from(app.layout.dock)).contains(&dock.cursor), "{}", dock.offset);
+}
+
 fn names(app: &App) -> Vec<String> {
     app.dock.as_ref().unwrap().rows.iter().map(|row| row.value.clone()).collect()
 }

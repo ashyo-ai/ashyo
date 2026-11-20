@@ -254,7 +254,7 @@ impl App {
         self.layout = self.layout_with(rows);
         if let Some(dock) = &mut self.dock {
             let visible = usize::from(self.layout.dock);
-            dock.offset = dock.offset.min(dock.rows.len().saturating_sub(visible));
+            dock.offset = follow_row(dock.offset, dock.cursor, visible, dock.rows.len());
         }
     }
 
