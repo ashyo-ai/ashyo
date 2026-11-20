@@ -38,12 +38,6 @@ impl fmt::Debug for Request {
     }
 }
 
-impl PartialEq for Request {
-    fn eq(&self, other: &Request) -> bool {
-        std::ptr::eq(self, other)
-    }
-}
-
 impl Request {
     pub fn new(
         backend: &Backend,
