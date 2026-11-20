@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::{Catalog, CatalogEntry, Error, Generate, Runtime, StreamEvent, catalog};
 use crate::chat::{self, Bundle, Chat, Named, Store};
 use crate::config::Kind;
+use crate::provider::openrouter;
 use crate::settings_patch;
 use crate::storage::{Name, Stamp};
 use crate::support::http::{Answer, Gate, Offline, Requests, Routes, received};
@@ -706,7 +707,7 @@ fn a_name_fetched_under_settings_since_changed_back_is_dropped_and_its_ask_left_
     runtime.save_preset_as(&id, Kind::Connection, "Router").unwrap();
     {
         let mut shared = runtime.lock();
-        let (opening, ask) = shared.ask_name(&id, false).unwrap();
+        let (opening, ask) = shared.ask_name(&id, None).unwrap();
         shared.config.update_item(Kind::Connection, "Router", &map(json!({"model": "b"}))).unwrap();
         let asked = id.clone();
         let refresh = move |runtime: &Runtime| runtime.refresh_opening(&asked, Some(opening), false, ask);
@@ -720,17 +721,20 @@ fn a_name_fetched_under_settings_since_changed_back_is_dropped_and_its_ask_left_
 }
 
 #[test]
-fn a_failed_name_request_is_asked_again_by_a_refresh_or_a_test_not_a_status_read_and_never_displaces_an_answer() {
-    let (runtime, id, _, requests, _) = routed_chat(usize::MAX, &[0, 1]);
+fn a_failed_name_is_asked_again_by_a_refresh_a_test_or_a_read_after_a_saved_key_and_never_displaces_an_answer() {
+    let (runtime, id, _, requests, _) = routed_chat(usize::MAX, &[0, 1, 3]);
+    named(&runtime, &id);
     let failed = named(&runtime, &id);
     let asked = received(&requests).len();
     runtime.start_connection_metadata_refresh(&id);
     runtime.wait_idle();
     runtime.test_chat_connection(&id).unwrap();
+    runtime.save_api_key(openrouter::KEY, STUB_ACCOUNT, "fresh").unwrap();
+    named(&runtime, &id);
     let mut shared = runtime.lock();
     let (naming, spent) = (shared.chat(&id).unwrap().state.naming(&shared.config), shared.requests);
-    shared.land_name(&id, spent, Some((naming, Named::Failed)));
+    shared.land_name(&id, spent, Some((naming, Named::Failed(Stamp::default()))));
     drop(shared);
     let name = runtime.chat_status(&id).unwrap().name;
-    assert_eq!((failed, asked, name.as_deref(), received(&requests).len()), (None, 1, Some("A"), 3));
+    assert_eq!((failed, asked, name.as_deref(), received(&requests).len()), (None, 1, Some("A"), 4));
 }

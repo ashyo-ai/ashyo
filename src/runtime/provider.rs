@@ -15,6 +15,7 @@ use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
 use crate::provider::{Adapter, Model, ModelProvider, bearer};
 use crate::report::Chain;
 use crate::settings_patch;
+use crate::storage::Name;
 use crate::transport::{self, Request, Stop};
 
 use super::{Error, Result, Runtime};
@@ -274,13 +275,6 @@ impl<'a> Connection<'a> {
         Ok(self.adapter().decode_model_list(&body).into_iter().find(|entry| entry.id == model))
     }
 
-    fn model_name(&self) -> Result<Option<String>> {
-        if !self.adapter().names_models() {
-            return self.adapter().provider_model(self);
-        }
-        Ok(self.listed_model()?.map(|model| model.name))
-    }
-
     pub(crate) fn resolve_content_tokens(&self, item: &Candidate) -> Option<i64> {
         let message = item.source_message.as_ref()?;
         if let Some(count) = stamped_content_tokens(message) {
@@ -370,12 +364,18 @@ impl Runtime {
         let (chat, config) = (&connection.chat, &connection.config);
         let size = sizing.then(|| fetch_chat_connection_context_size(chat, config, &connection)).flatten();
         landing.fetched = ask.map(|_| {
-            let name = learned(connection.model_name(), "Fetching the model name");
-            (chat.state.naming(config), name.map_or(Named::Failed, Named::Answered))
+            let (adapter, auth) = (connection.adapter(), self.storage.stamp(Name::Credentials));
+            let name = if adapter.names_models() {
+                connection.listed_model().map(|model| model.map(|model| model.name))
+            } else {
+                adapter.provider_model(&connection)
+            };
+            let named = learned(name, "Fetching the model name").map_or(Named::Failed(auth), Named::Answered);
+            (chat.state.naming(config), named)
         });
         let mut shared = self.lock();
-        match shared.open_chat(chat_id).map(|open| open.opening) {
-            Some(open) if open == opening => {}
+        let open = match shared.open_chat(chat_id) {
+            Some(open) if open.opening == opening => open,
             None => {
                 debug!("Dropped chat {chat_id}'s connection metadata: the chat was closed while it was fetched");
                 return Ok(false);
@@ -389,9 +389,8 @@ impl Runtime {
                 }
                 return Ok(false);
             }
-        }
+        };
         if let Some(size) = size {
-            let open = shared.open_chat(chat_id).expect("the chat was just found open");
             open.set_setting(config, Kind::Connection, "context_size", &json!(size))?;
             shared.revise();
         }
@@ -400,7 +399,7 @@ impl Runtime {
 
     pub fn test_chat_connection(&self, chat_id: &str) -> Result<()> {
         self.connection(chat_id)?.test_connection()?;
-        let ask = self.lock().ask_name(chat_id, true).and_then(|(_, ask)| ask);
+        let ask = self.lock().ask_name(chat_id, None).and_then(|(_, ask)| ask);
         self.refresh_opening(chat_id, None, true, ask).map(drop)
     }
 

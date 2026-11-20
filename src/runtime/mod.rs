@@ -31,7 +31,7 @@ use crate::chat::{self, Chat, Message, Named, Naming, Records, Role, SettingsPat
 use crate::config::{Config, ImportedItem, Kind};
 use crate::prompt::{Macros, apply_context_formatting};
 use crate::report::Chain;
-use crate::storage::{Name, Storage};
+use crate::storage::{Name, Stamp, Storage};
 use crate::transport::Network;
 use crate::view::{BranchView, ChatView, GreetingChange, TurnView};
 
@@ -115,11 +115,11 @@ impl Shared {
         self.open_chats.get_mut(id)
     }
 
-    fn ask_name(&mut self, id: &str, again: bool) -> Option<(u64, Option<u64>)> {
+    fn ask_name(&mut self, id: &str, read: Option<Stamp>) -> Option<(u64, Option<u64>)> {
         let (config, chat) = (&self.config, self.open_chats.get_mut(id)?);
         let naming = chat.state.naming(config);
-        let failed = |named: &Named| again && *named == Named::Failed;
-        if chat.named.as_ref().is_some_and(|(asked, named)| *asked == naming && !failed(named)) {
+        let retried = |named: &Named| matches!(named, Named::Failed(failed) if read.is_none_or(|auth| auth != *failed));
+        if chat.named.as_ref().is_some_and(|(asked, named)| *asked == naming && !retried(named)) {
             return Some((chat.opening, None));
         }
         let provider = chat.state.provider(config);

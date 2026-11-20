@@ -8,6 +8,7 @@ use log::error;
 use ratatui_explorer::FileExplorer;
 
 use crate::provider::{Model, ModelProvider};
+use crate::storage::Stamp;
 use crate::view::BranchView;
 
 use super::tasks::panic_message;
@@ -112,11 +113,12 @@ impl Runtime {
     }
 
     pub fn start_connection_metadata_refresh(&self, chat_id: &str) {
-        self.start_refresh(chat_id, true);
+        self.start_refresh(chat_id, None);
     }
 
-    pub(super) fn start_refresh(&self, chat_id: &str, sizing: bool) {
-        let Some((opening, ask)) = self.lock().ask_name(chat_id, sizing).filter(|&(_, ask)| sizing || ask.is_some())
+    pub(super) fn start_refresh(&self, chat_id: &str, read: Option<Stamp>) {
+        let sizing = read.is_none();
+        let Some((opening, ask)) = self.lock().ask_name(chat_id, read).filter(|&(_, ask)| sizing || ask.is_some())
         else {
             return;
         };

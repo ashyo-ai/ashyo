@@ -12,6 +12,7 @@ use crate::config::{
     Persona, Protocol, Provider, ProviderEndpoint, ProviderKey, Refusal, StopSequence, sampler_keys,
 };
 use crate::prompt::{Macros, apply_context_formatting};
+use crate::storage::Stamp;
 use crate::text::is_blank;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,7 +78,7 @@ pub type Naming = [Value; 5];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Named {
     Asked(u64),
-    Failed,
+    Failed(Stamp),
     Answered(Option<String>),
 }
 
