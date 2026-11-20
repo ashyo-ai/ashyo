@@ -29,10 +29,6 @@ impl Message {
         Message::with_participant(Role::User, participant(chat, config, Role::User), content, &chat.source)
     }
 
-    pub fn system(content: String) -> Message {
-        Message::with_participant(Role::System, SYSTEM_NAME, content, &Source::default())
-    }
-
     pub fn with_participant(role: Role, participant: impl Into<Arc<str>>, content: String, source: &Source) -> Message {
         Message {
             id: source.id(),

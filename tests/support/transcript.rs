@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use ashyo::chat::{Chat, Message, Turn};
+use ashyo::chat::{Chat, Message, Role, SYSTEM_NAME, Source, Turn};
 use ashyo::config::Config;
 use uuid::Uuid;
 
@@ -42,7 +42,7 @@ pub fn add_model_turn(chat: &mut Chat, content: &str) -> Uuid {
 }
 
 pub fn add_system_turn(chat: &mut Chat, content: &str) -> Uuid {
-    add_turn(chat, |_| Message::system(content.to_owned()))
+    add_turn(chat, |_| Message::with_participant(Role::System, SYSTEM_NAME, content.to_owned(), &Source::default()))
 }
 
 pub fn tail_turn_id(chat: &Chat) -> Uuid {

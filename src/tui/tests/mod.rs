@@ -65,7 +65,7 @@ use crate::support::logs as logfile;
 use crate::support::memory::Memory;
 use crate::support::scratch;
 use crate::support::staging::{self, STUB_ACCOUNT, sql, stage_stub_account};
-use crate::support::transcript::{model_message, tail_turn_id};
+use crate::support::transcript::{add_system_turn, model_message, tail_turn_id};
 
 fn config() -> Value {
     json!({
@@ -741,7 +741,9 @@ fn chat_of(app: &mut App, said: &[Said]) -> String {
         match *said {
             User(text) => drop(add_user_turn(app, &id, text)),
             Model(content, reasoning) => drop(add_model_turn(app, &id, content, reasoning)),
-            System(text) => drop(add_turn(app, &id, |_| Message::system(text.to_owned()))),
+            System(text) => staging::populate(&app.runtime, &id, |chat| {
+                add_system_turn(chat, text);
+            }),
         }
     }
     open_chat(app, &id);

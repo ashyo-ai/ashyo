@@ -56,7 +56,7 @@ fn finding_an_unknown_message_fails() {
 }
 
 #[test]
-fn constructors_stamp_the_selected_persona_and_character_or_the_fixed_system_name() {
+fn constructors_stamp_the_selected_persona_and_character() {
     let mut chat = Chat::new(None);
     chat.state.select(Kind::Persona, Some("Ada".to_owned()));
     chat.state.select(Kind::Character, Some("Aria".to_owned()));
@@ -67,10 +67,6 @@ fn constructors_stamp_the_selected_persona_and_character_or_the_fixed_system_nam
 
     let reply = Message::model(&chat, &Config::default());
     assert_eq!((reply.role, &*reply.participant, reply.content.as_str()), (Role::Assistant, "Aria", ""));
-
-    let system = Message::system("The storm passes.".to_owned());
-    assert_eq!((system.role, &*system.participant), (Role::System, "System"));
-    assert_eq!(*system.content, "The storm passes.");
 }
 
 #[test]
