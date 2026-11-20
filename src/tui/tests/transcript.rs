@@ -1426,6 +1426,17 @@ fn the_kept_window_outlasts_a_wake_and_follows_the_current_match_clamped() {
 }
 
 #[test]
+fn a_window_takes_from_a_block_only_the_rows_it_draws() {
+    let (mut app, _events) = start();
+    reply_chat(&mut app, &"A line.\n\n".repeat(6));
+    let (chat, look) = (shown_chat(&app), app.look());
+    let blocks = chat.blocks(&look);
+    let block = blocks.list().iter().max_by_key(|block| chat.block_height(block, &look)).unwrap();
+    let (full, kept) = (chat.block_rows(block, &look).drawn, chat.block_rows_in(block, &look, 2..5));
+    assert_eq!((full.len() > 5, kept), (true, full[2..5].to_vec()));
+}
+
+#[test]
 fn a_focus_change_keeps_the_kept_window() {
     let mut app = searched_message_1().0;
     draw(&mut app, 80, 24);

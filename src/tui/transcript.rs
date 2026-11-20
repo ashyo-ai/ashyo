@@ -153,6 +153,12 @@ fn built(chat: &Chat, blocks: &mut Blocks, at: usize, look: &Look) -> Rows {
     rows
 }
 
+fn measured(chat: &Chat, blocks: &mut Blocks, at: usize, look: &Look) -> usize {
+    let total = chat.block_height(&blocks.list()[at], look);
+    blocks.measure(at, total);
+    total
+}
+
 impl Session {
     pub fn lay_out(&mut self, look: &Look, visible: usize) {
         let (chat, view, selection) = (&self.chat, &mut self.transcript, &mut self.selection);
@@ -294,16 +300,16 @@ impl Session {
             let (pinned, count) = (view.pinned, blocks.len());
             let (mut at, row) =
                 if pinned { (count - 1, usize::MAX) } else { blocks.locate(view.top).unwrap_or((0, 0)) };
-            let mut above = built(chat, blocks, at, look).drawn;
-            let mut row = row.min(above.len());
-            if !pinned {
-                row = row.min(above.len().saturating_sub(1));
-            }
-            shown.extend(above.drain(row..).enumerate().map(|(n, each)| ((at, row + n), each)));
+            let total = measured(chat, blocks, at, look);
+            let mut row = if pinned { total } else { row.min(total.saturating_sub(1)) };
+            let from = row.saturating_sub(visible);
+            let mut above = chat.block_rows_in(&blocks.list()[at], look, from..(row + visible).min(total));
+            shown.extend(above.drain(row - from..).enumerate().map(|(n, each)| ((at, row + n), each)));
             let mut next = at;
             while shown.len() < visible && next + 1 < count {
                 next += 1;
-                let rows = built(chat, blocks, next, look).drawn;
+                let total = measured(chat, blocks, next, look);
+                let rows = chat.block_rows_in(&blocks.list()[next], look, 0..(visible - shown.len()).min(total));
                 shown.extend(rows.into_iter().enumerate().map(|(n, each)| ((next, n), each)));
             }
             while shown.len() < visible {
@@ -312,8 +318,9 @@ impl Session {
                     shown.push_front(((at, row), each));
                 } else if at > 0 {
                     at -= 1;
-                    above = built(chat, blocks, at, look).drawn;
-                    row = above.len();
+                    row = measured(chat, blocks, at, look);
+                    let from = row.saturating_sub(visible - shown.len());
+                    above = chat.block_rows_in(&blocks.list()[at], look, from..row);
                 } else {
                     break;
                 }

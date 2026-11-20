@@ -116,16 +116,35 @@ pub struct Rows {
     pub fences: Vec<Vec<Fenced>>,
     pub cursor: Option<usize>,
     counted: Option<usize>,
+    keep: Option<Range<usize>>,
+    skipped: usize,
 }
 
 impl Rows {
+    pub fn total(&self) -> usize {
+        self.drawn.len() + self.skipped + self.counted.unwrap_or(0)
+    }
+
+    fn taken(&mut self, rows: usize) -> Range<usize> {
+        let at = self.drawn.len() + self.skipped;
+        let Some(keep) = &self.keep else {
+            return 0..rows;
+        };
+        let (from, to) = (keep.start.clamp(at, at + rows) - at, keep.end.clamp(at, at + rows) - at);
+        self.skipped += rows - (to - from);
+        from..to
+    }
+
     fn push(&mut self, line: Line<'static>) {
-        self.drawn.push(Row { line, source: None, marked: false, content: None });
+        if !self.taken(1).is_empty() {
+            self.drawn.push(Row { line, source: None, marked: false, content: None });
+        }
     }
 
     fn text(&mut self, text: String, width: usize) {
-        let index = self.texts.len();
-        for range in wrap_ranges(&text, width) {
+        let (index, ranges) = (self.texts.len(), wrap_ranges(&text, width));
+        let taken = self.taken(ranges.len());
+        for range in ranges[taken].iter().cloned() {
             self.drawn.push(Row {
                 line: Line::raw(text[range.clone()].to_owned()),
                 source: Some(Source { text: index, range, indent: 0, rendered: None }),
@@ -133,8 +152,10 @@ impl Rows {
                 content: None,
             });
         }
-        self.texts.push(text);
-        self.fences.push(Vec::new());
+        if self.keep.is_none() {
+            self.texts.push(text);
+            self.fences.push(Vec::new());
+        }
     }
 
     fn body(&mut self, wrapped: &Wrapped, text: &str, rendering: &Rendering) {
@@ -142,15 +163,17 @@ impl Rows {
             *counted += wrapped.rows.len();
             return;
         }
-        let index = self.texts.len();
-        self.drawn.extend(wrapped.rows.iter().cloned().map(|mut row| {
+        let (index, taken) = (self.texts.len(), self.taken(wrapped.rows.len()));
+        self.drawn.extend(wrapped.rows[taken].iter().cloned().map(|mut row| {
             if let Some(source) = &mut row.source {
                 source.text = index;
             }
             row
         }));
-        self.texts.push(text.to_owned());
-        self.fences.push(rendering.fences());
+        if self.keep.is_none() {
+            self.texts.push(text.to_owned());
+            self.fences.push(rendering.fences());
+        }
     }
 
     fn field(&mut self, edit: &Edit, width: usize, cursor: bool) {
@@ -159,7 +182,7 @@ impl Rows {
         let at = editor.cursor_row(columns);
         for (row, range) in editor.layout(columns).into_iter().enumerate() {
             if row == at {
-                self.cursor = Some(self.drawn.len());
+                self.cursor = Some(self.drawn.len() + self.skipped);
             }
             self.push(editor.row(range, cursor));
         }
@@ -2065,10 +2088,7 @@ impl Chat {
                 None => fixed(1),
             },
             Key::Empty => fixed(1),
-            _ => {
-                let rows = self.built(block, look, Rows { counted: Some(0), ..Rows::default() });
-                (rows.drawn.len() + rows.counted.unwrap_or(0), None)
-            }
+            _ => (self.block_height(block, look), None),
         }
     }
 
@@ -2093,6 +2113,14 @@ impl Chat {
 
     pub fn block_rows(&self, block: &Block, look: &Look) -> Rows {
         self.built(block, look, Rows::default())
+    }
+
+    pub fn block_height(&self, block: &Block, look: &Look) -> usize {
+        self.built(block, look, Rows { counted: Some(0), ..Rows::default() }).total()
+    }
+
+    pub fn block_rows_in(&self, block: &Block, look: &Look, keep: Range<usize>) -> Vec<Row> {
+        self.built(block, look, Rows { keep: Some(keep), ..Rows::default() }).drawn
     }
 
     fn built(&self, block: &Block, look: &Look, mut rows: Rows) -> Rows {
