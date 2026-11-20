@@ -638,20 +638,6 @@ impl Chat {
         Ok(set)
     }
 
-    pub fn ask_name(&mut self, config: &Config, again: bool) -> bool {
-        let naming = self.state.naming(config);
-        let failed = |named: &Named| again && *named == Named::Failed;
-        if self.named.as_ref().is_some_and(|(asked, named)| *asked == naming && !failed(named)) {
-            return false;
-        }
-        let provider = self.state.provider(config);
-        let listed = provider.is_some_and(|key| key.adapter().names_models());
-        let typed = self.state.model(config).ok().flatten().filter(|_| !listed);
-        let asking = provider.is_some() && typed.is_none();
-        self.named = Some((naming, if asking { Named::Asked } else { Named::Answered(typed) }));
-        asking
-    }
-
     pub fn endpoint_url(&self, config: &Config, intent: EndpointIntent) -> Result<Option<String>> {
         let provider = config.provider(self.state.provider(config).ok_or(Error::NoProvider)?);
         provider.endpoint(intent).map(|endpoint| self.state.connection_url(config, provider, endpoint)).transpose()

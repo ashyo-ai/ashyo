@@ -116,8 +116,18 @@ impl Shared {
     }
 
     fn ask_name(&mut self, id: &str, again: bool) -> Option<(u64, bool)> {
-        let config = &self.config;
-        self.open_chats.get_mut(id).map(|chat| (chat.opening, chat.ask_name(config, again)))
+        let (config, chat) = (&self.config, self.open_chats.get_mut(id)?);
+        let naming = chat.state.naming(config);
+        let failed = |named: &Named| again && *named == Named::Failed;
+        if chat.named.as_ref().is_some_and(|(asked, named)| *asked == naming && !failed(named)) {
+            return Some((chat.opening, false));
+        }
+        let provider = chat.state.provider(config);
+        let listed = provider.is_some_and(|key| key.adapter().names_models());
+        let typed = chat.state.model(config).ok().flatten().filter(|_| !listed);
+        let asking = provider.is_some() && typed.is_none();
+        chat.named = Some((naming, if asking { Named::Asked } else { Named::Answered(typed) }));
+        Some((chat.opening, asking))
     }
 
     fn name_model(&mut self, id: &str, naming: Naming, named: Named) {
