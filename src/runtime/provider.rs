@@ -371,12 +371,12 @@ impl Runtime {
                 return Ok(false);
             }
         };
-        if let Some(naming) = naming {
-            chat.name_model(config, naming, name.flatten());
-        }
         if let Some(size) = size {
             chat.set_setting(config, Kind::Connection, "context_size", &json!(size))?;
             shared.revise();
+        }
+        if let Some(naming) = naming {
+            shared.name_model(chat_id, naming, name.flatten());
         }
         Ok(true)
     }

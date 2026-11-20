@@ -645,12 +645,6 @@ impl Chat {
         asking
     }
 
-    pub fn name_model(&mut self, config: &Config, naming: Naming, name: Option<String>) {
-        if self.state.naming(config) == naming {
-            self.named = Some((naming, name));
-        }
-    }
-
     pub fn endpoint_url(&self, config: &Config, intent: EndpointIntent) -> Result<Option<String>> {
         let provider = config.provider(self.state.provider(config).ok_or(Error::NoProvider)?);
         provider.endpoint(intent).map(|endpoint| self.state.connection_url(config, provider, endpoint)).transpose()

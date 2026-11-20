@@ -27,7 +27,7 @@ use log::{error, info};
 use serde_json::{Map, Value};
 
 use crate::auth;
-use crate::chat::{self, Chat, Message, Records, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
+use crate::chat::{self, Chat, Message, Naming, Records, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
 use crate::config::{Config, ImportedItem, Kind};
 use crate::prompt::{Macros, apply_context_formatting};
 use crate::report::Chain;
@@ -113,6 +113,13 @@ impl Shared {
 
     fn open_chat(&mut self, id: &str) -> Option<&mut Chat> {
         self.open_chats.get_mut(id)
+    }
+
+    fn name_model(&mut self, id: &str, naming: Naming, name: Option<String>) {
+        let config = &self.config;
+        if let Some(chat) = self.open_chats.get_mut(id).filter(|chat| chat.state.naming(config) == naming) {
+            chat.named = Some((naming, name));
+        }
     }
 
     fn busy(&self, id: &str) -> bool {

@@ -534,10 +534,10 @@ impl<'a> Connection<'a> {
         self.stop = Stop::with_runtime(None, &self.runtime.stopped);
         {
             let mut shared = self.runtime.lock();
-            let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
             if !self.adapter().names_models() {
-                chat.name_model(&self.config, self.chat.state.naming(&self.config), model);
+                shared.name_model(chat_id, self.chat.state.naming(&self.config), model);
             }
+            let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
             let turn = start_view(chat, target, message)?;
             shared.publish_turn(TurnEvent::Start, chat_id, turn);
             shared.publish_restamped(chat_id, target.turn_id(), &self.stamped());
