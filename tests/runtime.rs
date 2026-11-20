@@ -1017,21 +1017,21 @@ fn an_openai_compatible_or_llamacpp_chat_is_named_by_its_model_setting_at_once_w
 
 type Routed = (Runtime, String, Gate, http::Requests, mpsc::Receiver<()>);
 
-fn routed_preset(held: usize) -> Routed {
+fn routed_chat(held: usize, failed: usize) -> Routed {
     let (routes, gate, asked, (arrive, arrived)) =
         (Routes::default(), Gate::default(), AtomicUsize::new(0), mpsc::channel());
     let (hold, models) = (gate.clone(), json!({"data": [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]}));
     let requests = routes.route("openrouter.ai", move |_, _| {
-        if asked.fetch_add(1, Ordering::SeqCst) == held {
+        let at = asked.fetch_add(1, Ordering::SeqCst);
+        if at == held {
             let _ = arrive.send(());
             hold.wait();
         }
-        (200, models.to_string())
+        (if at == failed { 500 } else { 200 }, models.to_string())
     });
     let runtime = scratch::prepare_on(&Memory::default(), &routes);
     stage_stub_account(&runtime);
     let id = openrouter_chat(&runtime, "a", None, json!({"account": STUB_ACCOUNT, "context_size": 8192}));
-    runtime.save_preset_as(&id, Kind::Connection, "Router").unwrap();
     (runtime, id, gate, requests, arrived)
 }
 
@@ -1042,11 +1042,12 @@ fn edit_preset(runtime: &Runtime, id: &str) -> Option<String> {
 
 #[test]
 fn a_change_the_name_depends_on_clears_it_at_once_from_the_chat_or_its_preset_and_others_keep_it_unasked() {
-    let (runtime, id, gate, requests, _) = routed_preset(1);
+    let (runtime, id, gate, requests, _) = routed_chat(1, usize::MAX);
     let first = named(&runtime, &id);
+    runtime.save_preset_as(&id, Kind::Connection, "Router").unwrap();
     runtime.update_chat_settings(&id, &settings_patch!(sampler_overrides: map(json!({"temperature": 0.5})))).unwrap();
     runtime.start_connection_metadata_refresh(&id);
-    let kept = named(&runtime, &id);
+    let kept = runtime.chat_status(&id).unwrap().name;
     let cleared = edit_preset(&runtime, &id);
     gate.open();
     let renamed = named(&runtime, &id);
@@ -1058,7 +1059,8 @@ fn a_change_the_name_depends_on_clears_it_at_once_from_the_chat_or_its_preset_an
 
 #[test]
 fn a_name_answered_after_its_preset_was_edited_is_dropped_for_the_edits_own() {
-    let (runtime, id, gate, requests, arrived) = routed_preset(0);
+    let (runtime, id, gate, requests, arrived) = routed_chat(0, usize::MAX);
+    runtime.save_preset_as(&id, Kind::Connection, "Router").unwrap();
     let events = runtime.stream_events();
     runtime.chat_status(&id).unwrap();
     arrived.recv_timeout(Duration::from_secs(10)).expect("the first name request arrives");
@@ -1068,4 +1070,15 @@ fn a_name_answered_after_its_preset_was_edited_is_dropped_for_the_edits_own() {
     runtime.wait_idle();
     let name = runtime.chat_status(&id).unwrap().name;
     assert_eq!((name.as_deref(), http::received(&requests).len()), (Some("B"), 2));
+}
+
+#[test]
+fn a_failed_name_request_is_asked_again_by_the_next_connection_refresh_and_not_by_a_status_read() {
+    let (runtime, id, _, requests, _) = routed_chat(usize::MAX, 0);
+    let failed = named(&runtime, &id);
+    runtime.wait_idle();
+    let asked = http::received(&requests).len();
+    runtime.start_connection_metadata_refresh(&id);
+    let name = named(&runtime, &id);
+    assert_eq!((failed, asked, name.as_deref()), (None, 1, Some("A")));
 }

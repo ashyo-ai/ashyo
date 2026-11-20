@@ -72,7 +72,14 @@ pub struct SettingsPatch {
     pub lore_settings: Overrides,
 }
 
-pub type Naming = [Value; 6];
+pub type Naming = [Value; 5];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Named {
+    Asked,
+    Failed,
+    Answered(Option<String>),
+}
 
 #[macro_export]
 macro_rules! settings_patch {
@@ -303,9 +310,8 @@ impl State {
     }
 
     pub fn naming(&self, config: &Config) -> Naming {
-        let setting = |key| self.value(config, Kind::Connection, key).unwrap_or_default();
-        let preset = Value::from(self.selection(Kind::Connection));
-        [preset, setting("provider"), setting("model"), setting("address"), setting("port"), setting(BASE_URL)]
+        ["provider", "model", "address", "port", BASE_URL]
+            .map(|key| self.value(config, Kind::Connection, key).unwrap_or_default())
     }
 
     fn base_value(&self, config: &Config, kind: Kind, key: &str) -> Result<Value> {
@@ -632,16 +638,17 @@ impl Chat {
         Ok(set)
     }
 
-    pub fn ask_name(&mut self, config: &Config) -> Option<Naming> {
+    pub fn ask_name(&mut self, config: &Config, again: bool) -> Option<Naming> {
         let naming = self.state.naming(config);
-        if self.named.as_ref().is_some_and(|(asked, _)| *asked == naming) {
+        let failed = |named: &Named| again && *named == Named::Failed;
+        if self.named.as_ref().is_some_and(|(asked, named)| *asked == naming && !failed(named)) {
             return None;
         }
         let provider = self.state.provider(config);
         let listed = provider.is_some_and(|key| key.adapter().names_models());
         let typed = self.state.model(config).ok().flatten().filter(|_| !listed);
         let asking = (provider.is_some() && typed.is_none()).then(|| naming.clone());
-        self.named = Some((naming, typed));
+        self.named = Some((naming, if asking.is_some() { Named::Asked } else { Named::Answered(typed) }));
         asking
     }
 

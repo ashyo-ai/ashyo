@@ -119,7 +119,7 @@ impl Runtime {
         let asked = {
             let mut shared = self.lock();
             let shared = &mut *shared;
-            shared.open_chats.get_mut(chat_id).map(|chat| (chat.opening, chat.ask_name(&shared.config)))
+            shared.open_chats.get_mut(chat_id).map(|chat| (chat.opening, chat.ask_name(&shared.config, sizing)))
         };
         let Some((opening, naming)) = asked.filter(|(_, naming)| sizing || naming.is_some()) else {
             return;

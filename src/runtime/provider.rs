@@ -5,7 +5,7 @@ use log::{Level, debug, log, warn};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, Message, Naming, Patch, token_count};
+use crate::chat::{self, Chat, Message, Named, Naming, Patch, token_count};
 use crate::config::{Config, EndpointIntent, GenerationType, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
     Estimator, Plan, ProviderCounts, Replan, Snapshot, collect_system_prompt_candidate,
@@ -376,7 +376,7 @@ impl Runtime {
             shared.revise();
         }
         if let Some(naming) = naming {
-            shared.name_model(chat_id, naming, name.flatten());
+            shared.name_model(chat_id, naming, name.map_or(Named::Failed, Named::Answered));
         }
         Ok(true)
     }

@@ -4,7 +4,7 @@ use super::connection;
 use super::field::{ChatValue, Control, Group, NamedOption, ViewField, display, grouped, ungrouped};
 use super::library::{self, ItemValue, LibraryField};
 use super::sampler;
-use crate::chat::{Chat, Result, Setting, State};
+use crate::chat::{Chat, Named, Result, Setting, State};
 use crate::config::node::fields;
 use crate::config::registry::Lookup;
 use crate::config::{Config, Kind, LoreSettings, Protocol, ProviderKey};
@@ -67,7 +67,10 @@ impl ChatStatus {
         Ok(ChatStatus {
             character: chat.state.character(config)?.name.clone(),
             model: chat.state.model(config)?,
-            name: chat.named.as_ref().and_then(|(_, name)| name.clone()),
+            name: match &chat.named {
+                Some((_, Named::Answered(name))) => name.clone(),
+                _ => None,
+            },
         })
     }
 }

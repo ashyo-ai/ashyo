@@ -8,7 +8,7 @@ use log::{Level, debug, info, log, trace, warn};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, Message, Text, Turn};
+use crate::chat::{self, Chat, Message, Named, Text, Turn};
 use crate::config::{GenerationType, Kind};
 use crate::context::{Replan, Snapshot, effective_context_size, ensure_chat_context_size};
 use crate::prompt::apply_context_formatting;
@@ -535,7 +535,7 @@ impl<'a> Connection<'a> {
         {
             let mut shared = self.runtime.lock();
             if !self.adapter().names_models() {
-                shared.name_model(chat_id, self.chat.state.naming(&self.config), model);
+                shared.name_model(chat_id, self.chat.state.naming(&self.config), Named::Answered(model));
             }
             let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
             let turn = start_view(chat, target, message)?;
