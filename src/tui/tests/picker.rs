@@ -702,6 +702,7 @@ fn tab_opens_a_menu_of_the_chats_actions_that_owns_the_keys() {
     type_text(&mut app, "x");
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).search.text(), "");
+    draw(&mut app, 80, 12);
     let ((cursor, offset), window) = ((picker(&mut app).cursor, picker(&mut app).offset), app.box_content().0);
     mouse(&mut app, MouseEventKind::ScrollDown, window.x, window.y);
     assert_eq!((picker(&mut app).cursor, picker(&mut app).offset), (cursor, offset), "the wheel does nothing");

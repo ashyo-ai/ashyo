@@ -177,8 +177,9 @@ fn the_log_file_tabs_find_line_covers_its_top_row_and_scrolls_to_the_first_match
     draw(&mut app, 120, 30);
     let window = app.box_content().0;
     type_text(&mut app, "30 OF");
+    let bar = draw(&mut app, 120, 30)[(window.right() - 1, window.y + 1)].symbol().to_owned();
     let shown = box_at(&mut app, 120, 30).1;
-    assert_eq!(shown[1..3], ["🔍 30 OF", "Line 2 of the log."], "over the log's top row, its scrollbar kept");
+    assert_eq!(format!("{}|{bar}", shown[1..3].join("|")), "🔍 30 OF|Line 2 of the log.|█", "its top row, bar kept");
     click(&mut app, window.x + 1, window.y);
     assert_eq!(box_at(&mut app, 120, 30).1, shown, "the tabs take no click meanwhile");
     press(&mut app, &[KeyCode::Enter]);
