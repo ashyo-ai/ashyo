@@ -62,14 +62,14 @@ pub fn effective_context_size(chat: &Chat, config: &Config) -> Result<Option<i64
     Ok(chat.state.setting(config, Kind::Connection, "context_size")?.value.as_i64())
 }
 
-pub fn fetch_chat_connection_context_size(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Option<i64> {
+pub fn wants_context_size(chat: &Chat, config: &Config) -> Option<bool> {
     let auto_update =
         chat.state.setting(config, Kind::Connection, "context_size_auto_update").ok()?.value.as_bool().unwrap_or(false);
-    if effective_context_size(chat, config).ok()?.is_none() || auto_update {
-        provider.max_context_size().filter(|&size| size > 0)
-    } else {
-        None
-    }
+    Some(effective_context_size(chat, config).ok()?.is_none() || auto_update)
+}
+
+pub fn fetch_chat_connection_context_size(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Option<i64> {
+    wants_context_size(chat, config)?.then(|| provider.max_context_size()).flatten().filter(|&size| size > 0)
 }
 
 pub fn ensure_chat_context_size(chat: &mut Chat, config: &Config, provider: &dyn ProviderCounts) -> Result<()> {

@@ -385,6 +385,28 @@ fn a_refresh_answers_only_the_opening_it_was_started_for() {
 }
 
 #[test]
+fn a_fetched_context_size_lands_only_while_the_chat_still_wants_one() {
+    let (routes, gate, (arrive, arrived)) = (Routes::default(), Gate::default(), mpsc::channel());
+    let held = gate.clone();
+    routes.route("openrouter.ai", move |_, _| {
+        let _ = arrive.send(());
+        held.wait();
+        (200, json!({"data": [{"id": "test/model-1", "context_length": 4096}]}).to_string())
+    });
+    let runtime = scratch::prepare_on(&Memory::default(), &routes);
+    staging::stage_stub_account(&runtime);
+    let id = test_model_chat(&runtime, None, json!({"account": STUB_ACCOUNT}));
+    closed(&runtime, &id);
+    runtime.open_chat(&id).unwrap();
+    arrived.recv_timeout(Duration::from_secs(10)).expect("its fetch arrives");
+    staging::set_connection(&runtime, &id, json!({"context_size": 8192}));
+    gate.open();
+    runtime.wait_idle();
+    let size = staging::live_chat(&runtime, &id).state.setting(&runtime.config(), Kind::Connection, "context_size");
+    assert_eq!(size.unwrap().value, json!(8192), "the size set while the fetch ran is kept");
+}
+
+#[test]
 fn a_refresh_for_an_earlier_opening_is_warned_of_as_learning_nothing() {
     let Refreshed { runtime, id, mark, .. } = refreshed();
     runtime.wait_idle();

@@ -14,7 +14,7 @@ mod timed;
 
 pub use budget::{
     Budget, ESTIMATOR_MARGIN, PromptBudget, build_prompt_budget, effective_context_size, ensure_chat_context_size,
-    fetch_chat_connection_context_size, freeze_context_budget,
+    fetch_chat_connection_context_size, freeze_context_budget, wants_context_size,
 };
 pub(crate) use candidate::{Collected, collect_fixed_candidates, collect_system_prompt_candidate};
 pub use candidate::{FoundIn, GroupWin, Provenance, Roll, ScanSource, Transcript, Trigger};

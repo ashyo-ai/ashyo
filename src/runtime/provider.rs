@@ -9,7 +9,7 @@ use crate::chat::{self, Chat, Message, Named, Naming, Patch, token_count};
 use crate::config::{Config, EndpointIntent, GenerationType, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
     Estimator, Plan, ProviderCounts, Replan, Snapshot, collect_system_prompt_candidate,
-    fetch_chat_connection_context_size, stamped_content_tokens,
+    fetch_chat_connection_context_size, stamped_content_tokens, wants_context_size,
 };
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role};
 use crate::provider::{Adapter, Model, ModelProvider, bearer};
@@ -374,7 +374,8 @@ impl Runtime {
             (chat.state.naming(config), named)
         });
         let mut shared = self.lock();
-        let open = match shared.open_chat(chat_id) {
+        let shared = &mut *shared;
+        let open = match shared.open_chats.get_mut(chat_id) {
             Some(open) if open.opening == opening => open,
             None => {
                 debug!("Dropped chat {chat_id}'s connection metadata: the chat was closed while it was fetched");
@@ -390,8 +391,8 @@ impl Runtime {
                 return Ok(false);
             }
         };
-        if let Some(size) = size {
-            open.set_setting(config, Kind::Connection, "context_size", &json!(size))?;
+        if let Some(size) = size.filter(|_| wants_context_size(open, &shared.config) == Some(true)) {
+            open.set_setting(&shared.config, Kind::Connection, "context_size", &json!(size))?;
             shared.revise();
         }
         Ok(true)
