@@ -59,10 +59,9 @@ fn a_send_or_a_swipe_opens_the_inspector_on_its_generation() {
         let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("{path} opens the inspector") };
         assert_eq!(inspector.generate, generate);
         let (title, window) = box_at(&mut app, 120, 40);
-        let rule = "─".repeat(usize::from(app.box_content().1.width));
         assert_eq!(
             (title, footer_rows(&mut app)),
-            ("Prompt inspector".to_owned(), vec![rule, "enter: send, esc: cancel".to_owned()])
+            ("Prompt inspector".to_owned(), vec![String::new(), "enter: send, esc: cancel".to_owned()])
         );
         assert!(window.iter().any(|row| row.contains("Go on.")), "{window:?}");
     }
@@ -167,7 +166,7 @@ fn the_overviews_budget_rows_and_skipped_lore_rows_run_together() {
 fn an_overview_row_as_wide_as_the_box_stays_whole_and_a_wider_one_hangs_its_wrap() {
     let mut app = recorded();
     let exact = draw(&mut app, 58, 50);
-    assert_eq!(row_of(&exact, "│ Chat history (3):"), row_of(&exact, "1000 tokens (83%) "));
+    assert_eq!(row_of(&exact, "Chat history (3):"), row_of(&exact, "1000 tokens (83%) "));
     let narrow = draw(&mut app, 64, 51);
     for (first, next) in [
         ("  Lore (late) · Wyverns: Over the lore", "    budget (1920 tokens)"),
@@ -178,8 +177,8 @@ fn an_overview_row_as_wide_as_the_box_stays_whole_and_a_wider_one_hangs_its_wrap
 }
 
 #[test]
-fn the_overviews_bar_shows_the_share_of_the_limit_the_count_is_held_to_reddening_near_it() {
-    let [(bar, low), (_, high)] = [1200, 4000].map(|used| {
+fn the_overviews_bar_fills_the_share_of_the_limit_the_count_is_held_to_over_a_border_gray_rail_reddening_near_it() {
+    let [(bar, low, rail), (_, high, _)] = [1200, 4000].map(|used| {
         let (mut app, _events) = start();
         let mut prompt = synthetic_prompt();
         prompt.budget.as_mut().unwrap().used = used;
@@ -187,10 +186,11 @@ fn the_overviews_bar_shows_the_share_of_the_limit_the_count_is_held_to_reddening
         let buffer = draw(&mut app, 160, 60);
         let y = row_of(&buffer, "█");
         let bar = row(&buffer, y);
-        (bar.clone(), fg_at(&buffer, column_of(&bar, "█"), y))
+        let [full, empty] = ["█", "░"].map(|cell| column_of(&bar, cell));
+        (bar.clone(), fg_at(&buffer, full, y), buffer[(empty, y)].bg)
     });
-    assert!(bar.trim_end_matches(['│', ' ']).ends_with(" 27%"), "{bar:?}");
-    assert_eq!((low, high), (P.success, P.error));
+    assert!(bar.ends_with(" 27%"), "{bar:?}");
+    assert_eq!((low, high, rail), (P.success, P.error, P.border));
 }
 
 fn breakdown() -> App {

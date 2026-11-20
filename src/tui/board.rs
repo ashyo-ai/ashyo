@@ -1454,7 +1454,7 @@ impl Pane for Board {
         draw_list(buffer, right, &lines, *offset, marked, banded.then(band), true);
         let anchor = marked.and_then(|marked| marked.checked_sub(*offset)).filter(|&row| row < visible);
         if let (Some(row), Some(popup)) = (anchor, self.popup_mut()) {
-            popup.draw(buffer, window, (right.x + MARKER_WIDTH, right.y + row as u16));
+            popup.draw(buffer, window, (right.x + MARKER_WIDTH, right.y + row as u16), P.raised);
         }
     }
 

@@ -391,7 +391,7 @@ impl Pane for Picker {
         draw_list(buffer, list, &lines, self.offset, chosen, Some(band()), true);
         let row = self.cursor.checked_sub(self.offset).filter(|&row| row < visible);
         if let (Mode::Popup(popup, _), Some(row)) = (&mut self.mode, row) {
-            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
+            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16), P.raised);
         }
     }
 

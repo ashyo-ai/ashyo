@@ -57,8 +57,8 @@ fn a_box_sees_a_one_row_composer_and_the_draft_returns_as_it_stood() {
     press(&mut app, &[KeyCode::Down; 2]);
     ctrl(&mut app, 's');
     draw(&mut app, 80, 24);
-    let (layout, border) = (app.layout, app.box_areas().0);
-    assert_eq!((layout.transcript, layout.body, border.height), (11, 1, 16));
+    let (layout, area) = (app.layout, app.box_areas().0);
+    assert_eq!((layout.transcript, layout.body, area.height), (11, 1, 16));
     press(&mut app, &[KeyCode::Esc]);
     draw(&mut app, 80, 24);
     assert_eq!((app.layout.body, app.composer_offset), (8, 3));
@@ -1365,8 +1365,8 @@ fn slash_opens_the_search_line_over_the_transcripts_top_row_keeping_its_bar_and_
     let shown = [text_row(&buffer, 0), buffer[(79, 0)].symbol().to_owned(), row(&buffer, 22)];
     assert_eq!(shown, ["  🔍 MESSAGE 1".to_owned(), "█".to_owned(), status]);
     let buffer = draw(&mut app, 160, 24);
-    let wide = (cells(&buffer, 0, 154, 160), buffer[(0, 0)].bg);
-    assert_eq!(wide, ("  █   ".to_owned(), P.shadow), "the bar right of the page, and the left panel kept");
+    let wide = (cells(&buffer, 0, 154, 160), buffer[(0, 0)].bg, buffer[(20, 0)].bg);
+    assert_eq!(wide, ("  █   ".to_owned(), P.shadow, P.base), "the bar past the page, the panel, the plain line");
 }
 
 #[test]
@@ -1723,7 +1723,7 @@ fn e_does_nothing_on_a_range_of_two_or_while_a_reply_generates() {
 }
 
 #[test]
-fn a_message_popup_opens_under_its_header_in_the_border_accent() {
+fn a_message_popup_opens_under_its_header_in_the_shadow() {
     let (mut app, _events) = start();
     chat_of(&mut app, &[Model("Answer.", "")]);
     to_transcript(&mut app);
@@ -1731,7 +1731,7 @@ fn a_message_popup_opens_under_its_header_in_the_border_accent() {
     press(&mut app, &[KeyCode::Delete]);
     let buffer = draw(&mut app, 80, 24);
     let header = row_of(&buffer, "#1 ");
-    assert_eq!((fg_at(&buffer, 2, header + 1), buffer[(4, header + 2)].bg), (P.border_accent, P.selected_bg));
+    assert_eq!((buffer[(2, header + 1)].bg, buffer[(4, header + 3)].bg), (P.shadow, P.selected_bg));
 }
 
 fn thirty_marked() -> App {
@@ -1748,8 +1748,8 @@ fn a_message_popup_near_the_bottom_flips_above_and_draws_nothing_past_the_transc
     press(&mut app, &[KeyCode::Delete]);
     let buffer = draw(&mut app, 80, 24);
     let header = row_of(&buffer, "User · #30");
-    let edges = (cells(&buffer, header - 4, 2, 3), cells(&buffer, header - 1, 2, 3), row(&buffer, header));
-    assert_eq!(edges, ("╭".to_owned(), "╰".to_owned(), row(&closed, header)));
+    let edges = (buffer[(2, header - 5)].bg, buffer[(2, header - 1)].bg, row(&buffer, header));
+    assert_eq!(edges, (P.shadow, P.shadow, row(&closed, header)));
     let below = usize::from(app.layout.transcript);
     assert_eq!(rows(&buffer)[below..], rows(&closed)[below..]);
 }
@@ -1771,7 +1771,7 @@ fn header_scrolled_off() -> App {
 fn a_message_popup_opens_on_the_first_visible_row_with_its_header_scrolled_off_and_the_wheel_does_nothing() {
     let mut app = header_scrolled_off();
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((text_row(&buffer, 0), cells(&buffer, 1, 2, 3)), ("┃ message 1".to_owned(), "╭".to_owned()));
+    assert_eq!((text_row(&buffer, 0), buffer[(2, 1)].bg), ("┃ message 1".to_owned(), P.shadow));
     let top = shown_transcript(&app).top;
     mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
     assert_eq!(shown_transcript(&app).top, top);
@@ -1784,7 +1784,7 @@ fn a_message_popup_scrolls_the_window_to_the_mark() {
     mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
     press(&mut app, &[KeyCode::Delete]);
     let buffer = draw(&mut app, 80, 24);
-    assert!(row(&buffer, 0).contains("User · #2") && cells(&buffer, 1, 2, 3) == "╭");
+    assert!(row(&buffer, 0).contains("User · #2") && buffer[(2, 1)].bg == P.shadow);
 }
 
 #[test]

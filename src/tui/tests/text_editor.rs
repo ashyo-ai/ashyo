@@ -114,6 +114,7 @@ fn esc_over_changes_asks_in_a_popup_on_discard() {
     assert_eq!(asked(&app), (Some("Unsaved changes".to_owned()), Some(CLOSING.to_owned()), answers));
     assert_eq!(highlighted(&app).as_deref(), Some("Discard and close"));
     assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back");
+    assert!(draw(&mut app, 120, 30).content.iter().any(|cell| cell.bg == P.raised), "on the raised color");
 }
 
 #[test]

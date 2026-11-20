@@ -814,7 +814,7 @@ impl Pane for Tree {
         let list = self.search.draw(buffer, window);
         let row = self.draw_rows(buffer, list);
         if let (Some(popup), Some(row)) = (&mut self.popup, row) {
-            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
+            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16), P.raised);
         }
     }
 

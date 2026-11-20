@@ -301,6 +301,7 @@ fn ctrl_s_asks_for_a_file_name_suggesting_the_items() {
     ctrl(&mut app, 's');
     assert_eq!((asked(&app).0, field_text(&app)), (Some(FILE_NAME.to_owned()), Some("Ada.json".to_owned())));
     assert_eq!(footer(&mut app), "enter: save, esc: back");
+    assert!(draw(&mut app, 120, 30).content.iter().any(|cell| cell.bg == P.raised), "on the raised color");
 }
 
 #[test]

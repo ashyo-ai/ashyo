@@ -417,10 +417,10 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         if full < cells {
             let eighths = (((fill - full as f64) * 8.0) as usize).clamp(1, 7);
             let part = ["▏", "▎", "▍", "▌", "▋", "▊", "▉"][eighths - 1];
-            spans.push(Span::styled(part, fg(color).bg(P.selected_bg)));
+            spans.push(Span::styled(part, fg(color).bg(P.border)));
             rail -= 1;
         }
-        spans.push(Span::styled("░".repeat(rail), fg(P.selected_bg).bg(P.selected_bg)));
+        spans.push(Span::styled("░".repeat(rail), fg(P.border).bg(P.border)));
         spans.push(Span::raw(label));
         lines.push(Line::from(spans));
     }

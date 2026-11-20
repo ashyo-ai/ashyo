@@ -416,8 +416,8 @@ fn a_blank_preset_name_is_refused_under_its_field_which_stays_open() {
     press(&mut app, &[KeyCode::Char(' '), KeyCode::Enter]);
     assert_eq!((refused(&mut app).as_deref(), field_text(&app).as_deref()), (Some(NAME_REQUIRED), Some(" ")));
     let buffer = draw(&mut app, 120, 30);
-    let at = row_of(&buffer, &format!("│ {NAME_REQUIRED}"));
-    assert!(row(&buffer, at - 2).contains("╭─ Save as"), "under the field:\n{}", rows(&buffer).join("\n"));
+    let at = row_of(&buffer, NAME_REQUIRED);
+    assert!(row(&buffer, at - 2).ends_with("  Save as"), "under the field:\n{}", rows(&buffer).join("\n"));
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, at), NAME_REQUIRED), at), P.error);
 }
 
@@ -1412,26 +1412,27 @@ fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
 }
 
 #[test]
-fn each_scheme_paints_its_base_text_shadow_and_selection_band() {
+fn each_scheme_paints_its_base_text_shadow_and_selection_band_and_raises_a_step_past_its_shadow() {
     let (mut app, _events) = start();
     chat_of(&mut app, &[User("The quick brown fox")]);
     let rgb = Color::from_u32;
     let (dark, light) = (rgb(0x0c_0e_12), rgb(0xd6_db_e3));
-    for (scheme, base, text, selection, shadow) in [
-        (ColorScheme::Graphite, dark, light, rgb(0x2a_2c_2f), rgb(0x1a_1a_1a)),
-        (ColorScheme::Mist, light, dark, rgb(0xad_b1_b7), rgb(0xcb_d0_d8)),
-        (ColorScheme::AshyoDark, rgb(0x0b_0e_12), rgb(0xbb_c2_cf), rgb(0x22_57_a0), rgb(0x1a_1a_1a)),
-        (ColorScheme::AshyoLight, rgb(0xfa_fa_fa), rgb(0x38_3a_42), rgb(0xa0_bc_f8), rgb(0xee_ee_ee)),
+    for (scheme, base, text, selection, [shadow, raised]) in [
+        (ColorScheme::Graphite, dark, light, rgb(0x2a_2c_2f), [0x1a_1a_1a, 0x29_29_29].map(rgb)),
+        (ColorScheme::Mist, light, dark, rgb(0xad_b1_b7), [0xcb_d0_d8, 0xc0_c5_cd].map(rgb)),
+        (ColorScheme::AshyoDark, rgb(0x0b_0e_12), rgb(0xbb_c2_cf), rgb(0x22_57_a0), [0x1a_1a_1a, 0x29_29_29].map(rgb)),
+        (ColorScheme::AshyoLight, rgb(0xfa_fa_fa), rgb(0x38_3a_42), rgb(0xa0_bc_f8), [0xee_ee_ee, 0xe2_e2_e2].map(rgb)),
     ] {
         app.ui.color_scheme = scheme;
         let buffer = draw(&mut app, 40, 20);
         let y = row_of(&buffer, "The quick");
         let bands = [base, palette(scheme).selected_bg, selection, shadow];
         assert!(buffer.content.iter().all(|cell| bands.contains(&cell.bg)), "{scheme:?}: every cell on base but bands");
+        let composer = buffer[(2, app.layout.text_top())].bg;
         assert_eq!(
-            (buffer[(0, y)].bg, buffer[(4, y)].fg, buffer[(4, y)].bg, buffer[(2, app.layout.text_top())].bg),
-            (base, text, base, shadow),
-            "{scheme:?}: the message's text, and the composer on the shadow"
+            (buffer[(0, y)].bg, buffer[(4, y)].fg, buffer[(4, y)].bg, composer, palette(scheme).raised),
+            (base, text, base, shadow, raised),
+            "{scheme:?}: the message's text, the composer on the shadow, and the raised step past it"
         );
         hold(&mut app, (4, y), (12, y));
         let buffer = draw(&mut app, 40, 20);
@@ -1450,7 +1451,6 @@ fn each_role_under_blue_graphite_follows_its_rule() {
     for (color, expected, rule) in [
         (p.muted, 0x67_6a_70, "the text 45% into the base"),
         (p.dim, 0x95_99_a0, "the text 68% into the base"),
-        (p.border_accent, 0x41_72_9b, "the highlight 62% into the base"),
         (p.selected_bg, 0x23_26_2b, "the undertone 45% into the base"),
         (p.selection, 0x2a_46_5f, "the highlight 35% into the base"),
         (p.code_fill, 0x22_25_2a, "the undertone 43% into the base"),
@@ -1461,16 +1461,14 @@ fn each_role_under_blue_graphite_follows_its_rule() {
 }
 
 #[test]
-fn the_ashyo_palettes_mix_their_dim_and_border_from_doom_one_s_colors() {
+fn the_ashyo_palettes_mix_their_dim_from_doom_one_s_colors() {
     let rgb = Color::from_u32;
-    for (scheme, dim, border_accent) in
-        [(ColorScheme::AshyoDark, 0x83_88_93, 0x36_72_9b), (ColorScheme::AshyoLight, 0x76_77_7d, 0x87_a9_f5)]
-    {
+    for (scheme, dim) in [(ColorScheme::AshyoDark, 0x83_88_93), (ColorScheme::AshyoLight, 0x76_77_7d)] {
         let p = palette(scheme);
         assert_eq!(
-            (p.dim, p.border_accent, p.action),
-            (rgb(dim), rgb(border_accent), Some(rgb(dim))),
-            "{scheme:?}: the text 68% into the base, the blue 62% into the base, and actions in the dim"
+            (p.dim, p.action),
+            (rgb(dim), Some(rgb(dim))),
+            "{scheme:?}: the text 68% into the base, and actions in the dim"
         );
     }
 }
@@ -1520,9 +1518,9 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame_under_the_rows_own_n
     assert_eq!(board(&mut app).previewed_scheme(), Some(ColorScheme::BlueMist));
     assert_eq!(footer_rows(&mut app)[1..], ["Choose the color scheme.", "↑↓: preview, enter: choose, esc: cancel"]);
     let buffer = draw(&mut app, 120, 30);
-    let (border, _, _) = app.box_areas();
-    let painted = (base_of(&buffer), buffer[(border.x, border.y)].fg);
-    assert_eq!(painted, (palette(ColorScheme::BlueMist).base, palette(ColorScheme::BlueMist).border_accent));
+    let (area, _, _) = app.box_areas();
+    let painted = (base_of(&buffer), buffer[(area.x, area.y)].bg);
+    assert_eq!(painted, (palette(ColorScheme::BlueMist).base, palette(ColorScheme::BlueMist).shadow));
 }
 
 #[test]
@@ -1551,11 +1549,10 @@ fn violet() -> App {
 #[test]
 fn enter_keeps_the_scheme_chosen() {
     let mut app = violet();
-    let buffer = draw(&mut app, 120, 30);
-    let (border, _, _) = app.box_areas();
+    draw(&mut app, 120, 30);
     assert_eq!((board(&mut app).previewed_scheme(), app.ui.color_scheme), (None, ColorScheme::VioletGraphite));
     assert_eq!(value_of(&mut app, "Theme colors", 0).0, "Violet Graphite");
-    assert_eq!(buffer[(border.x, border.y)].fg, palette(ColorScheme::VioletGraphite).border_accent);
+    assert_eq!(link(&app), Some(palette(ColorScheme::VioletGraphite).accent));
 }
 
 #[test]

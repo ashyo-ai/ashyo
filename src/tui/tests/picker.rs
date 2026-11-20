@@ -10,46 +10,46 @@ fn boxed() -> (App, Buffer) {
 }
 
 #[test]
-fn a_box_sits_between_a_row_above_and_the_notice_row_its_border_in_the_accent() {
+fn a_box_sits_between_a_row_above_and_the_notice_row_filled_with_the_shadow() {
     let (app, buffer) = boxed();
-    let (border, ..) = app.box_areas();
-    assert_eq!((border.x, border.y, border.width, border.height), (11, 1, 58, 16));
-    assert_eq!((buffer[(11, 1)].symbol(), buffer[(68, 1)].symbol(), buffer[(11, 16)].symbol()), ("╭", "╮", "╰"));
-    assert_eq!(fg_at(&buffer, 11, 1), palette(ColorScheme::AshyoDark).border_accent);
+    let (area, ..) = app.box_areas();
+    assert_eq!((area.x, area.y, area.width, area.height), (11, 1, 58, 16));
+    let shadow = palette(ColorScheme::AshyoDark).shadow;
+    let shaded = [(10, 1), (11, 1), (68, 1), (11, 16), (69, 16)].map(|at| buffer[at].bg == shadow);
+    assert_eq!(shaded, [false, true, true, true, false], "the box's corners and the screen beside them");
 }
 
 #[test]
-fn a_box_pads_one_cell_inside_its_border_and_draws_over_a_side_panel() {
-    let (mut app, buffer) = boxed();
+fn a_box_pads_its_text_inside_its_shadow_and_meets_a_side_panel_with_no_column_cleared() {
+    let (mut app, _) = boxed();
     let (_, title, window) = app.box_areas();
-    assert_eq!((buffer[(10, 10)].symbol(), buffer[(12, 10)].symbol()), (" ", " "), "outside and inside the border");
     assert_eq!((title.x, title.y, window.y), (13, 2, 4));
     let wide = draw(&mut app, 240, 30);
     let shadow = palette(ColorScheme::AshyoDark).shadow;
-    assert_eq!([(29, 10), (30, 10)].map(|at| wide[at].bg == shadow), [true, false], "the panel, then the box over it");
+    let edge = ([30, 31, 32].map(|x| wide[(x, 2)].bg == shadow), cells(&wide, 2, 30, 34));
+    assert_eq!(edge, ([true; 3], "   C".to_owned()), "the panel meets the box over it, its title 2 columns in");
 }
 
 #[test]
-fn a_boxs_title_is_its_name_in_bold_over_a_titlebar_line_in_the_borders_color() {
+fn a_boxs_title_is_its_name_in_bold_over_a_blank_shadow_row() {
     let (_, buffer) = boxed();
-    assert_eq!(cells(&buffer, 2, 11, 69), format!("│ Chats — Modified ↓{}│", " ".repeat(37)));
+    assert_eq!(cells(&buffer, 2, 11, 69), format!("  Chats — Modified ↓{}", " ".repeat(38)));
     assert!(buffer[(13, 2)].modifier.contains(Modifier::BOLD));
-    assert_eq!(cells(&buffer, 3, 11, 69), format!("├{}┤", "─".repeat(56)));
-    let accent = palette(ColorScheme::AshyoDark).border_accent;
-    assert!((11..69).all(|x| fg_at(&buffer, x, 3) == accent));
+    let shadow = palette(ColorScheme::AshyoDark).shadow;
+    assert!((11..69).all(|x| buffer[(x, 3)].symbol() == " " && buffer[(x, 3)].bg == shadow));
 }
 
 #[test]
-fn a_boxs_footer_is_a_rule_over_its_keys_under_the_content() {
+fn a_boxs_footer_is_a_blank_shadow_row_over_its_keys_under_the_content() {
     let (app, buffer) = boxed();
     let ((content, below), window) = (app.box_content(), app.box_areas().2);
     assert!(row(&buffer, 4).contains("Chat "));
     assert_eq!((content.bottom(), below.y, below.bottom()), (window.bottom() - 2, content.bottom(), window.bottom()));
     assert_eq!(
         [cells(&buffer, below.y, window.x, window.right()), cells(&buffer, below.y + 1, window.x, window.right())],
-        ["─".repeat(54), format!("enter: open, alt+i: import, tab: actions, esc: close{}", " ".repeat(2))]
+        [" ".repeat(54), format!("enter: open, alt+i: import, tab: actions, esc: close{}", " ".repeat(2))]
     );
-    assert_eq!((fg_at(&buffer, window.x, below.y), fg_at(&buffer, window.x, below.y + 1)), (P.border, P.muted));
+    assert_eq!((buffer[(window.x, below.y)].bg, fg_at(&buffer, window.x, below.y + 1)), (P.shadow, P.muted));
 }
 
 #[test]
@@ -65,8 +65,8 @@ fn a_click_outside_a_box_does_nothing_and_the_box_owns_every_key() {
 fn a_wide_boxs_title_is_its_name() {
     let (mut app, _) = boxed();
     let buffer = draw(&mut app, 200, 200);
-    let (border, title, _) = app.box_areas();
-    assert_eq!(cells(&buffer, title.y, border.x, border.right()).trim_end_matches(['│', ' ']), "│ Chats — Modified ↓");
+    let (area, title, _) = app.box_areas();
+    assert_eq!(cells(&buffer, title.y, area.x, area.right()).trim_end(), "  Chats — Modified ↓");
 }
 
 #[test]
@@ -76,41 +76,38 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     let drawn = |menu: &mut Popup| -> Vec<String> {
         let room = Rect { height: 8, ..area };
         let mut buffer = Buffer::empty(room);
-        menu.draw(&mut buffer, room, (2, 3));
+        menu.draw(&mut buffer, room, (2, 3), P.raised);
         rows(&buffer)[4..8].to_vec()
     };
     assert_eq!(
         drawn(&mut menu),
-        ["  ╭─────────────╮", "  │ ❯ Details █ │", "  │   Rename    │", "  ╰─────────────╯"],
+        ["", "    ❯ Details █", "      Rename", ""],
         "capped in height to the room below, the bar widening it"
     );
     menu.handle_key(KeyEvent::from(KeyCode::Up));
-    assert_eq!(drawn(&mut menu)[1..3], ["  │   Rename    │", "  │ ❯ Export  █ │"], "scrolls to keep highlight in view");
+    assert_eq!(drawn(&mut menu)[1..3], ["      Rename", "    ❯ Export  █"], "scrolls to keep highlight in view");
     let detail = Some("Gone for good, every one of them.".to_owned());
     let mut question = Popup::confirm("Delete everything?", detail);
     let mut buffer = Buffer::empty(area);
-    question.draw(&mut buffer, area, (36, 0));
+    question.draw(&mut buffer, area, (36, 0), P.raised);
     assert_eq!(
-        rows(&buffer)[1..6],
+        rows(&buffer)[2..7],
         [
-            "                    ╭─ Delete everyt… ─╮",
-            "                    │ Gone for good,   │",
-            "                    │ every one of th… │",
-            "                    │ ❯ Keep           │",
-            "                    │   Delete         │",
+            "                      Delete everythi…",
+            "                      Gone for good,",
+            "                      every one of th…",
+            "                      ❯ Keep",
+            "                        Delete",
         ],
         "shifted left inside the container, its title and detail cut"
     );
-    assert_eq!((fg_at(&buffer, 22, 2), buffer[(23, 1)].modifier), (P.muted, Modifier::BOLD));
-    let mut buffer = Buffer::empty(Rect { height: 4, ..area });
-    question.draw(&mut buffer, Rect { height: 4, ..area }, (36, 1));
+    let painted = (fg_at(&buffer, 22, 3), buffer[(22, 2)].modifier, buffer[(20, 1)].bg, buffer[(39, 7)].bg);
+    assert_eq!(painted, (P.muted, Modifier::BOLD, P.raised, P.raised));
+    let mut buffer = Buffer::empty(Rect { height: 5, ..area });
+    question.draw(&mut buffer, Rect { height: 5, ..area }, (36, 1), P.raised);
     assert_eq!(
         rows(&buffer)[1..],
-        [
-            "                    ╭─ Delete everyt… ─╮",
-            "                    │ ❯ Keep         █ │",
-            "                    ╰──────────────────╯"
-        ],
+        ["", "                      Delete everythi…", "                      ❯ Keep         █", ""],
         "with no room on either side it covers the anchor row, the detail giving way first"
     );
 }
@@ -515,7 +512,7 @@ fn a_failed_inspection_closes_the_inspector_and_is_reported() {
 }
 
 #[test]
-fn a_box_popup_opens_under_its_row() {
+fn a_box_popup_opens_under_its_row_in_the_raised_color() {
     let (mut app, _events) = start();
     new_chat(&mut app);
     open_settings(&mut app, Category::Participants);
@@ -529,7 +526,8 @@ fn a_box_popup_opens_under_its_row() {
         .min_by_key(|&(x, _)| x);
     let (x, y) = marker.expect("the highlighted row's marker");
     assert!(row(&buffer, y).contains("Preset"), "{}", rows(&buffer).join("\n"));
-    assert_eq!(buffer[(x + MARKER_WIDTH, y + 1)].symbol(), "╭", "under its text start:\n{}", rows(&buffer).join("\n"));
+    let raised = [x + MARKER_WIDTH - 1, x + MARKER_WIDTH].map(|x| buffer[(x, y + 1)].bg == P.raised);
+    assert_eq!(raised, [false, true], "under its text start:\n{}", rows(&buffer).join("\n"));
 }
 
 #[test]
@@ -734,10 +732,12 @@ fn a_chats_delete_asks_and_keep_keeps_it() {
 }
 
 #[test]
-fn esc_closes_a_chats_menu() {
+fn a_chats_menu_opens_on_the_raised_color_and_esc_closes_it() {
     let Pinned { mut app, .. } = pinned();
     on_tea_party(&mut app);
-    press(&mut app, &[KeyCode::Tab, KeyCode::Esc]);
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(draw(&mut app, 120, 30).content.iter().any(|cell| cell.bg == P.raised), "on the raised color");
+    press(&mut app, &[KeyCode::Esc]);
     assert_eq!(picker(&mut app).mode, Mode::Rows);
 }
 
@@ -1235,15 +1235,15 @@ fn a_priced_list_with_no_context_puts_the_price_at_the_edge() {
 
 fn edge(app: &mut App, (width, height): (u16, u16)) -> (String, bool, u16) {
     let buffer = draw(app, width, height);
-    let ((border, _, window), content) = (app.box_areas(), app.box_content().0);
+    let ((area, _, window), content) = (app.box_areas(), app.box_content().0);
     let at = |x: u16, y: u16| buffer[(x, y)].symbol().to_owned();
-    let padding: String = (window.y..window.bottom()).map(|y| at(border.right() - 2, y)).collect();
+    let padding: String = (window.y..window.bottom()).map(|y| at(area.right() - 2, y)).collect();
     let bar = window.right() - 1;
     let scrolls = (window.y..window.bottom()).any(|y| at(bar, y) == "█");
     let (rows, end) =
         if scrolls { (content.y..content.bottom(), bar) } else { (window.y..window.bottom(), window.right()) };
     let last = rows.filter_map(|y| (window.x..end).rev().find(|&x| at(x, y) != " ")).max().unwrap();
-    (padding, scrolls, border.right() - 1 - last)
+    (padding, scrolls, area.right() - 1 - last)
 }
 
 fn boxes_with_rows() -> App {
@@ -1258,7 +1258,7 @@ fn boxes_with_rows() -> App {
 }
 
 #[test]
-fn every_box_keeps_one_blank_beside_its_border_and_bar() {
+fn every_box_keeps_two_blank_columns_at_its_edge_and_one_beside_its_bar() {
     let mut app = boxes_with_rows();
     for (open, reaches) in [("/settings", true), ("/chat", true), ("/tree", true), ("itemization", false)] {
         if open == "itemization" {

@@ -7,13 +7,13 @@ use ratatui::style::{Color, Modifier, Style};
 pub struct Palette {
     pub base: Color,
     pub shadow: Color,
+    pub raised: Color,
     pub text: Color,
     pub muted: Color,
     pub dim: Color,
     pub accent: Color,
     pub on_accent: Color,
     pub border: Color,
-    pub border_accent: Color,
     pub success: Color,
     pub error: Color,
     pub selected_bg: Color,
@@ -57,6 +57,7 @@ pub struct Syntax {
 struct Source {
     base: u32,
     shadow: u32,
+    raised: u32,
     undertone: u32,
     highlight: u32,
     text: u32,
@@ -103,13 +104,13 @@ impl Source {
         Palette {
             base: Color::from_u32(self.base),
             shadow: Color::from_u32(self.shadow),
+            raised: Color::from_u32(self.raised),
             text: Color::from_u32(self.text),
             muted: mix(self.text, 45, self.base),
             dim: mix(self.text, 68, self.base),
             accent: Color::from_u32(self.highlight),
             on_accent: on(self.highlight),
             border: Color::from_u32(self.undertone),
-            border_accent: mix(self.highlight, 62, self.base),
             success: Color::from_u32(self.success),
             error: Color::from_u32(self.error),
             selected_bg: mix(self.undertone, 45, self.base),
@@ -197,6 +198,7 @@ const fn graphite(highlight: u32) -> Palette {
     Source {
         base: 0x0c_0e_12,
         shadow: 0x1a_1a_1a,
+        raised: 0x29_29_29,
         undertone: 0x3e_43_49,
         highlight,
         text: 0xd6_db_e3,
@@ -211,6 +213,7 @@ const fn mist(highlight: u32) -> Palette {
     let source = Source {
         base: 0xd6_db_e3,
         shadow: 0xcb_d0_d8,
+        raised: 0xc0_c5_cd,
         undertone: 0xab_b2_bf,
         highlight,
         text: 0x0c_0e_12,
@@ -238,6 +241,7 @@ static ASHYO_DARK: Palette = Doom {
     source: Source {
         base: 0x0b_0e_12,
         shadow: 0x1a_1a_1a,
+        raised: 0x29_29_29,
         undertone: 0x3f_44_4a,
         highlight: 0x51_af_ef,
         text: 0xbb_c2_cf,
@@ -257,6 +261,7 @@ static ASHYO_LIGHT: Palette = Doom {
     source: Source {
         base: 0xfa_fa_fa,
         shadow: 0xee_ee_ee,
+        raised: 0xe2_e2_e2,
         undertone: 0xc6_c7_c7,
         highlight: 0x40_78_f2,
         text: 0x38_3a_42,

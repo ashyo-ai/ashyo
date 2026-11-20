@@ -606,7 +606,8 @@ fn the_prose_centers_in_a_page_its_header_and_text_at_the_pages_edge() {
     press(&mut app, &[KeyCode::Delete]);
     let buffer = draw(&mut app, 160, 40);
     let header = row_of(&buffer, "User · #1");
-    assert_eq!(cells(&buffer, header + 1, 5, 7), "╭─", "the question at the header's first cell");
+    let shaded = [4, 5].map(|x| buffer[(x, header + 1)].bg == P.shadow);
+    assert_eq!(shaded, [false, true], "the question at the header's first cell");
 }
 
 #[test]

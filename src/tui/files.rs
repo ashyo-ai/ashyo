@@ -434,7 +434,7 @@ impl Pane for Files {
     fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let row = self.render_listing(buffer, window);
         if let Some(asking) = &mut self.asking {
-            asking.popup_mut().draw(buffer, window, (window.x + MARKER_WIDTH, row));
+            asking.popup_mut().draw(buffer, window, (window.x + MARKER_WIDTH, row), P.raised);
         }
     }
 

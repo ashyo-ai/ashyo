@@ -377,12 +377,7 @@ const LABELED: &str = "❯   [startQ] user: first question";
 fn the_label_popup_holds_the_label_under_the_highlighted_row() {
     let mut app = start_q();
     ctrl(&mut app, 'l');
-    let popup = [
-        format!("  ╭─ Label {}╮", "─".repeat(LABEL_LIMIT - 6)),
-        format!("  │ startQ{} │", " ".repeat(LABEL_LIMIT - 6)),
-        format!("  ╰{}╯", "─".repeat(LABEL_LIMIT + 2)),
-    ];
-    assert_eq!(tree_box(&mut app).1[2..], popup);
+    assert_eq!(tree_box(&mut app).1[2..], ["", "    Label", "    startQ"]);
 }
 
 #[test]
@@ -420,8 +415,11 @@ fn too_long() -> App {
 fn the_label_field_is_exactly_as_wide_as_the_longest_label() {
     let mut app = too_long();
     let buffer = draw(&mut app, 200, 30);
-    let longest = format!("│ {} │", "x".repeat(LABEL_LIMIT));
-    assert!(row(&buffer, row_of(&buffer, "│ xxx")).contains(&longest), "{}", rows(&buffer).join("\n"));
+    let y = row_of(&buffer, &"x".repeat(LABEL_LIMIT));
+    let x = usize::from(column_of(&row(&buffer, y), "x"));
+    let raised: String =
+        (x - 3..x + LABEL_LIMIT + 3).map(|x| if buffer[(x as u16, y)].bg == P.raised { 'r' } else { '.' }).collect();
+    assert_eq!(raised, format!(".{}.", "r".repeat(LABEL_LIMIT + 4)), "two raised columns either side of the label");
 }
 
 #[test]
@@ -430,8 +428,8 @@ fn a_label_too_long_is_refused_under_the_field_and_esc_keeps_the_old_one() {
     submit(&mut app, "x");
     assert!(refused(&mut app).is_some());
     let buffer = draw(&mut app, 120, 30);
-    let at = row_of(&buffer, &format!("│ Label is {}", LABEL_LIMIT + 1));
-    assert!(row(&buffer, at - 1).contains("│ x "), "under the field's wrapped last x:\n{}", rows(&buffer).join("\n"));
+    let at = row_of(&buffer, &format!("Label is {}", LABEL_LIMIT + 1));
+    assert!(row(&buffer, at - 1).ends_with("  x"), "under the field's wrapped last x:\n{}", rows(&buffer).join("\n"));
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(tree_box(&mut app).1[1], LABELED);
 }
@@ -459,29 +457,23 @@ fn a_label_popup_on_the_last_row_opens_above_it_keeping_the_footer_and_its_note(
         (from..to).map(|y| cells(&buffer, y, below.x, below.right()).trim_end().to_owned()).collect()
     };
     let created = staging::turn_view(&app.runtime, &id, turns[6]).active().unwrap().time_created;
-    let footer = [
-        "─".repeat(usize::from(below.width)),
-        format!("Created {}", format::time(created)),
-        "enter: save, esc: back".to_owned(),
-    ];
+    let footer = [String::new(), format!("Created {}", format::time(created)), "enter: save, esc: back".to_owned()];
     assert_eq!(shown(below.y, below.bottom()), footer);
     assert_eq!(fg_at(&buffer, below.x, below.y + 1), P.text, "the note in plain text");
     let starts: String =
-        shown(content.y, content.bottom()).iter().filter_map(|row| row.trim_start().chars().next()).collect();
-    assert_eq!(starts, "Ac╭│╰❯", "above its row, beneath the tab bar");
+        shown(content.y, content.bottom()).iter().map(|row| row.trim_start().chars().next().unwrap_or('·')).collect();
+    assert_eq!(starts, "A·L··❯", "above its row, beneath the tab bar");
 }
 
 #[test]
 fn a_label_popup_narrows_to_a_window_that_cannot_hold_it() {
     let (mut app, ..) = labeling_the_leaf();
-    let buffer = draw(&mut app, 60, 19);
+    let buffer = draw(&mut app, 60, 20);
     let content = app.box_content().0;
     assert!(usize::from(content.width) < LABEL_LIMIT, "{content:?}");
-    let border = (content.y..content.bottom())
-        .map(|y| cells(&buffer, y, content.x, content.right()).trim().to_owned())
-        .find(|row| row.contains('╭'))
-        .unwrap();
-    assert_eq!(width(&border), usize::from(content.width));
+    let y = row_of(&buffer, "Label");
+    let raised = (content.x..content.right()).filter(|&x| buffer[(x, y)].bg == P.raised).count();
+    assert_eq!(raised, usize::from(content.width));
 }
 
 fn linked_tree() -> App {
@@ -714,8 +706,7 @@ fn a_label_popup_stays_drawn_while_a_refreshed_tree_searches_and_labels_its_turn
     let held = hold.lock().unwrap();
     add_user_turn(&app, &id, "fifth question");
     app.refresh();
-    let label = format!("  ╭─ Label {}╮", "─".repeat(LABEL_LIMIT - 6));
-    assert_eq!(tree_box(&mut app).1[..3], ["🔍 fourth".to_owned(), "  (searching…)".to_owned(), label]);
+    assert_eq!(tree_box(&mut app).1[..4], ["🔍 fourth", "  (searching…)", "", "    Label"]);
     press(&mut app, &[KeyCode::Enter]);
     assert!(popup(&app).is_none(), "enter with no row shown still labels");
     drop(held);

@@ -1,9 +1,9 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::symbols::border;
+use ratatui::style::Color;
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Clear, Widget};
+use ratatui::widgets::{Clear, Widget};
 
 use super::composer::Composer;
 use super::editor::{EditKind, Editor, inserted};
@@ -14,8 +14,7 @@ use super::theme::{self, P, band, bold, fg};
 pub const KEEP: usize = 0;
 pub const DELETE: usize = 1;
 
-const BORDER: u16 = 2;
-const PADDING: u16 = 1;
+const SIDES: u16 = 2;
 const BAR: usize = 2;
 const DETAIL_ROWS: usize = 2;
 
@@ -90,11 +89,11 @@ impl Popup {
         Outcome::None
     }
 
-    pub fn draw(&mut self, buffer: &mut Buffer, container: Rect, (column, row): (u16, u16)) {
-        let chrome = BORDER + 2 * PADDING;
+    pub fn draw(&mut self, buffer: &mut Buffer, container: Rect, (column, row): (u16, u16), fill: Color) {
+        let chrome = 2 * SIDES;
         let cap = usize::from((container.width / 2).saturating_sub(chrome)).max(1);
         let widest = [
-            self.title.as_deref().map(|title| width(title) + 2),
+            self.title.as_deref().map(width),
             self.items.iter().map(|item| width(item) + usize::from(MARKER_WIDTH)).max(),
             self.detail.as_deref().map(width),
         ];
@@ -107,10 +106,11 @@ impl Popup {
         let count = self.field.as_ref().map_or(self.items.len(), |field| field.editor.rows(inner));
         let wrapped = self.detail.as_deref().map(|detail| wrap_words(detail, inner)).unwrap_or_default();
         let error = self.error.as_deref().map(|error| wrap_words(error, inner)).unwrap_or_default();
-        let full = usize::from(BORDER) + wrapped.len().min(DETAIL_ROWS) + count.max(1) + error.len();
+        let ends = 2 + usize::from(self.title.is_some());
+        let full = ends + wrapped.len().min(DETAIL_ROWS) + count.max(1) + error.len();
         let below = usize::from(container.bottom().saturating_sub(row + 1));
         let above = usize::from(row.saturating_sub(container.y));
-        let least = usize::from(BORDER) + 1;
+        let least = ends + 1;
         let (top, height) = if full <= below {
             (usize::from(row) + 1, full)
         } else if full <= above {
@@ -123,7 +123,7 @@ impl Popup {
             let height = full.min(above + 1);
             (usize::from(row) + 1 - height, height)
         };
-        let body = height.saturating_sub(usize::from(BORDER));
+        let body = height.saturating_sub(ends);
         if body == 0 {
             return;
         }
@@ -137,20 +137,18 @@ impl Popup {
         let x = column.min(container.right().saturating_sub(outer)).max(container.x);
         let area = Rect::new(x, top as u16, outer, height as u16).intersection(container);
         Clear.render(area, buffer);
-        buffer.set_style(area, theme::screen());
-        Block::bordered().border_set(border::ROUNDED).border_style(fg(P.border_accent)).render(area, buffer);
-        let left = area.x + BORDER / 2 + PADDING;
+        buffer.set_style(area, theme::screen().bg(fill));
+        let (left, top) = (area.x + SIDES, area.y + ends as u16 - 1);
         if let Some(title) = &self.title {
-            let title = Line::styled(format!(" {} ", truncate(title, inner.saturating_sub(2))), bold(P.text));
-            buffer.set_line(area.x + 2, area.y, &title, inner as u16);
+            buffer.set_line(left, top - 1, &Line::styled(truncate(title, inner), bold(P.text)), inner as u16);
         }
         let mut lines = |rows: Vec<String>, kept: usize, y: u16, color| {
             for (i, line) in cut(rows, kept, inner).into_iter().enumerate() {
                 buffer.set_line(left, y + i as u16, &Line::styled(line, fg(color)), inner as u16);
             }
         };
-        lines(wrapped, detail, area.y + 1, P.muted);
-        let list = Rect::new(left, area.y + 1 + detail as u16, inner as u16, shown as u16);
+        lines(wrapped, detail, top, P.muted);
+        let list = Rect::new(left, top + detail as u16, inner as u16, shown as u16);
         lines(error, errors, list.bottom(), P.error);
         if let Some(field) = &mut self.field {
             self.offset = draw_field(buffer, list, field, self.offset).0;

@@ -728,7 +728,8 @@ impl App {
             return;
         }
         let (x, y) = (mouse.column, mouse.row);
-        let heard = if self.boxes.is_empty() { self.center() } else { self.box_cover() }.contains(Position::new(x, y));
+        let heard =
+            if self.boxes.is_empty() { self.center() } else { self.box_areas().0 }.contains(Position::new(x, y));
         match mouse.kind {
             MouseEventKind::Up(MouseButton::Left) => self.release(),
             _ if self.confirmation().is_some() => {}

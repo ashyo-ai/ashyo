@@ -7,6 +7,7 @@ use super::editor::{EditKind, Editor, line_breaks};
 use super::popup::{Outcome, Popup, draw_field};
 use super::scroll::moved;
 use super::settings::UNSAVED_CHANGES;
+use super::theme::P;
 
 pub const KEYS: &str = "ctrl+s: save, ctrl+z: undo, ctrl+r: redo, esc: close";
 
@@ -178,7 +179,7 @@ impl TextEditor {
         if let Some(popup) = &mut self.asking {
             let row = self.composer.editor.cursor_row(self.columns).saturating_sub(self.offset);
             let row = row.min(usize::from(area.height).saturating_sub(1));
-            popup.draw(buffer, area, (area.x, area.y + row as u16));
+            popup.draw(buffer, area, (area.x, area.y + row as u16), P.raised);
         }
     }
 }

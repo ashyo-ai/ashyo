@@ -4,9 +4,8 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 
 use super::app::{App, Focus, Report, Selection};
 use super::commands::{COMMANDS, argument_hint};
@@ -100,12 +99,11 @@ pub fn box_areas(screen: Rect, below: u16) -> (Rect, Rect, Rect) {
     let w = screen.width;
     let width = (w * 3 / 4).clamp(24, 24.max(w.saturating_sub(2)));
     let x = w.saturating_sub(width) / 2;
-    let border = Rect::new(x + 1, 1, width.saturating_sub(2), below.saturating_sub(1)).intersection(screen);
-    let content =
-        Rect::new(border.x + 2, border.y + 1, border.width.saturating_sub(4), border.height.saturating_sub(2));
+    let area = Rect::new(x + 1, 1, width.saturating_sub(2), below.saturating_sub(1)).intersection(screen);
+    let content = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(2));
     let title = Rect { height: 1, ..content };
     let window = Rect { y: content.y + 2, height: content.height.saturating_sub(2), ..content };
-    (border, title, window)
+    (area, title, window)
 }
 
 pub fn width_at(screen: u16) -> usize {
@@ -126,7 +124,7 @@ impl Footer {
 
 fn footer_lines(footer: &Footer, columns: u16, rows: usize) -> Vec<Line<'static>> {
     let width = usize::from(columns);
-    let mut lines = vec![Line::styled("─".repeat(width), fg(P.border))];
+    let mut lines = vec![Line::default()];
     if let Some(note) = &footer.note {
         let room = rows.saturating_sub(lines.len() + 1).min(NOTE_ROWS);
         let wrapped = cut(wrap_words(&note.to_string(), width), room, width);
@@ -310,9 +308,10 @@ impl App {
             return;
         };
         let cleared = Rect { y: line.y, height: 1, width: (line.right() + 1).min(taken.right()) - taken.x, ..taken };
+        let fill = if let Some(Surface::Logs(_)) = self.boxes.last() { P.shadow } else { P.base };
         frame.render_widget(Clear, cleared);
         let buffer = frame.buffer_mut();
-        buffer.set_style(cleared, theme::screen());
+        buffer.set_style(cleared, theme::screen().bg(fill));
         search.line(buffer, line);
     }
 
@@ -403,7 +402,7 @@ impl App {
         let anchor = shown.iter().position(|(_, row, _)| row.marked);
         let asked = self.shown.as_mut().and_then(|session| session.confirmation.as_mut());
         if let (Some(asked), Some(y)) = (asked, anchor) {
-            asked.popup.draw(buffer, Rect::new(0, 0, self.size.0, self.layout.visible()), (left, y as u16));
+            asked.popup.draw(buffer, Rect::new(0, 0, self.size.0, self.layout.visible()), (left, y as u16), P.shadow);
         }
     }
 
@@ -514,15 +513,8 @@ impl App {
         }
     }
 
-    pub fn box_cover(&self) -> Rect {
-        let border = self.box_areas().0;
-        let cover =
-            Rect { x: border.x.saturating_sub(1), width: border.width + 2, ..border }.intersection(self.frame_area());
-        self.boxes.last().map_or(Rect::default(), |_| cover)
-    }
-
     fn render_box(&mut self, frame: &mut Frame) {
-        let ((border, title, window), cleared) = (self.box_areas(), self.box_cover());
+        let (area, title, window) = self.box_areas();
         let Some(footer) = self.boxes.last().map(|surface| surface.footer()) else {
             return;
         };
@@ -530,13 +522,9 @@ impl App {
         let Some(surface) = self.boxes.last_mut() else {
             return;
         };
-        frame.render_widget(Clear, cleared);
-        frame.buffer_mut().set_style(cleared, theme::screen());
-        frame.render_widget(Block::bordered().border_set(border::ROUNDED).border_style(fg(P.border_accent)), border);
-        let inner = usize::from(border.width.saturating_sub(2));
-        let line = Line::styled(format!("├{}┤", "─".repeat(inner)), fg(P.border_accent));
-        frame.buffer_mut().set_line(border.x, border.y + 2, &line, border.width);
+        frame.render_widget(Clear, area);
         let buffer = frame.buffer_mut();
+        buffer.set_style(area, theme::screen().bg(P.shadow));
         surface.render(buffer, content);
         draw_footer(buffer, &footer, below);
         let name = truncate(&surface.name(), title.width.into());

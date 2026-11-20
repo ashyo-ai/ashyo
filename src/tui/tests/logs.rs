@@ -57,11 +57,10 @@ fn this_sessions_records_show_beside_their_targets_the_first_highlighted() {
 }
 
 #[test]
-fn this_sessions_footer_notes_the_crates_keys_between_its_rule_and_esc() {
+fn this_sessions_footer_notes_the_crates_keys_between_a_blank_row_and_esc() {
     let mut app = session_log();
     let keys = footer_rows(&mut app);
-    let rule = "─".repeat(usize::from(app.box_content().1.width));
-    assert_eq!((keys[0].as_str(), keys.last().unwrap().as_str()), (rule.as_str(), "esc: close"));
+    assert_eq!((keys[0].as_str(), keys.last().unwrap().as_str()), ("", "esc: close"));
     assert_eq!(keys[1..keys.len() - 1].join(" "), SESSION_KEYS);
 }
 
@@ -170,16 +169,18 @@ fn the_log_file_tab_holds_no_search_while_it_has_no_row_to_show_it_on() {
 }
 
 #[test]
-fn the_log_file_tabs_find_line_covers_its_top_row_and_scrolls_to_the_first_match() {
+fn the_log_file_tabs_find_line_covers_its_top_row_on_the_shadow_and_scrolls_to_the_first_match() {
     let (mut app, _events) = log_file_tab();
     settle(&mut app);
     press(&mut app, &[KeyCode::Home, KeyCode::Char('/')]);
     draw(&mut app, 120, 30);
     let window = app.box_content().0;
     type_text(&mut app, "30 OF");
-    let bar = draw(&mut app, 120, 30)[(window.right() - 1, window.y + 1)].symbol().to_owned();
+    let drawn = draw(&mut app, 120, 30);
+    let (bar, fill) = (drawn[(window.right() - 1, window.y + 1)].symbol(), drawn[(window.x + 9, window.y + 1)].bg);
     let shown = box_at(&mut app, 120, 30).1;
-    assert_eq!(format!("{}|{bar}", shown[1..3].join("|")), "🔍 30 OF|Line 2 of the log.|█", "its top row, bar kept");
+    let line = (format!("{}|{bar}", shown[1..3].join("|")), fill);
+    assert_eq!(line, ("🔍 30 OF|Line 2 of the log.|█".to_owned(), P.shadow), "its top row on the shadow, bar kept");
     click(&mut app, window.x + 1, window.y);
     assert_eq!(box_at(&mut app, 120, 30).1, shown, "the tabs take no click meanwhile");
     press(&mut app, &[KeyCode::Enter]);
@@ -220,8 +221,8 @@ fn a_click_or_a_wheel_turn_outside_an_open_box_does_nothing() {
     click(&mut app, 120, status);
     assert_eq!(app.selected_text(), Some(selected.as_str()), "nor does one in the center below the box");
     let shown = box_at(&mut app, 240, 30).1;
-    mouse(&mut app, MouseEventKind::ScrollUp, 1, window.y + 2);
-    assert_eq!(box_at(&mut app, 240, 30).1, shown, "nor does a wheel turn on the side panel");
+    mouse(&mut app, MouseEventKind::ScrollUp, window.x - 3, window.y + 2);
+    assert_eq!(box_at(&mut app, 240, 30).1, shown, "nor does a wheel turn on the panel in the column beside it");
     click(&mut app, window.x + 2, window.y);
     assert_eq!(tab_bar(&mut app, 240, 30).1, " This session ", "a click on the box over the panel reaches it");
 }
