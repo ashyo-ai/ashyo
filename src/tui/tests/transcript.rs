@@ -672,11 +672,11 @@ fn activity(app: &mut App) -> String {
 }
 
 #[test]
-fn a_generations_activity_row_spins_in_the_accent_over_muted_words_waking_the_loop_for_each_step() {
+fn a_generations_activity_row_spins_in_the_accent_over_muted_words_a_stall_skipping_steps_on_a_grid_from_its_start() {
     let (mut app, ..) = generating();
-    let buffer = draw(&mut app, 80, 24);
-    let (at, step) = (app.layout.transcript + 1, Some(app.now() + Duration::from_millis(120)));
-    assert_eq!((app.layout.activity, row(&buffer, at), app.tick()), (2, "⠋ Generating… 0s".to_owned(), step));
+    advance(370);
+    let (buffer, at) = (draw(&mut app, 80, 24), app.layout.transcript + 1);
+    assert_eq!((&*row(&buffer, at), app.tick()), ("⠸ Generating… 0s", Some(app.now() + Duration::from_millis(110))));
     assert_eq!((fg_at(&buffer, 0, at), fg_at(&buffer, 2, at)), (P.accent, P.muted));
 }
 
