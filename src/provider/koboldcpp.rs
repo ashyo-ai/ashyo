@@ -8,7 +8,7 @@ use super::{
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
 use crate::context::Snapshot;
 use crate::report::Chain;
-use crate::runtime::{Connection, Result, counted, learned};
+use crate::runtime::{Connection, Result, learned};
 
 pub const KEY: ProviderKey = ProviderKey { name: "koboldcpp", label: "KoboldCPP" };
 
@@ -36,11 +36,8 @@ fn decode_count(body: &str) -> Option<i64> {
     value(&parse_answer(body), "value").and_then(Value::as_i64)
 }
 
-fn token_count(connection: &Connection, text: &str) -> Result<Option<i64>> {
-    let Some(url) = connection.url(EndpointIntent::TokenCount)? else {
-        return Ok(None);
-    };
-    let body = connection.http_post(&url, &json!({"prompt": text}).to_string(), "Token count failed.")?;
+fn token_count(connection: &Connection, url: &str, text: &str) -> Result<Option<i64>> {
+    let body = connection.http_post(url, &json!({"prompt": text}).to_string(), "Token count failed.")?;
     Ok(decode_count(&body))
 }
 
@@ -49,11 +46,22 @@ fn count_offset(connection: &Connection, url: &str) -> Result<Option<i64>> {
     if let Some(offset) = runtime.providers(|state| state.count_offsets.get(url).copied()) {
         return Ok(Some(offset));
     }
-    let probe = token_count(connection, "")?;
+    let probe = token_count(connection, url, "")?;
     if let Some(offset) = probe {
         runtime.providers(|state| state.count_offsets.insert(url.to_owned(), offset));
     }
     Ok(probe)
+}
+
+fn server_count(connection: &Connection, text: &str, special: bool) -> Result<Option<i64>> {
+    let Some(url) = connection.url(EndpointIntent::TokenCount)? else {
+        return Ok(None);
+    };
+    let offset = if special { Some(0) } else { count_offset(connection, &url)? };
+    let Some(offset) = offset else {
+        return Ok(None);
+    };
+    Ok(token_count(connection, &url, text)?.map(|count| (count - offset).max(0)))
 }
 
 impl Adapter for Koboldcpp {
@@ -121,23 +129,7 @@ impl Adapter for Koboldcpp {
     }
 
     fn server_tokens(&self) -> Option<ServerTokens> {
-        Some(|connection, text, _| token_count(connection, text))
-    }
-
-    fn count_content_tokens(&self, connection: &Connection, text: &str) -> Option<i64> {
-        if text.is_empty() {
-            return None;
-        }
-        let count = || -> Result<Option<i64>> {
-            let Some(url) = connection.url(EndpointIntent::TokenCount)? else {
-                return Ok(None);
-            };
-            let Some(offset) = count_offset(connection, &url)? else {
-                return Ok(None);
-            };
-            Ok(token_count(connection, text)?.map(|count| (count - offset).max(0)))
-        };
-        counted(count(), "Counting content with KoboldCPP").flatten()
+        Some(server_count)
     }
 
     fn abort_generation(&self, connection: &Connection) {

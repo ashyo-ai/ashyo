@@ -416,19 +416,18 @@ fn a_counted_message_is_stamped_and_not_counted_again() {
 }
 
 #[test]
-fn a_message_whose_stamp_is_stale_is_counted_and_stamped_again() {
+fn a_message_whose_stamp_is_stale_is_counted_and_stamped_again_and_an_empty_one_is_stamped_zero() {
     let (runtime, _, id, _, _) = counted();
-    let model = add_model_turn(&runtime, &id, "A reply.");
-    runtime
-        .with_chat(&id, |chat| {
-            let message = &mut Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]).alternates[0];
-            message.content_tokens = Some(7);
-            message.content_hash = Some(chat::hash("An old reply."));
-        })
-        .unwrap();
+    let (model, empty) = (add_model_turn(&runtime, &id, "A reply."), add_model_turn(&runtime, &id, ""));
+    populate(&runtime, &id, |chat| {
+        let turn = Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[1]);
+        turn.alternates[0].stamp_content_tokens(7, chat::hash("An old reply."));
+    });
     freeze(&runtime, &id);
-    let restamped = runtime.open_chat(&id).unwrap().find_message(model).unwrap().clone();
+    let opened = runtime.open_chat(&id).unwrap();
+    let restamped = opened.find_message(model).unwrap();
     assert_eq!((restamped.content_tokens, restamped.content_hash), (Some(8), Some(chat::hash("A reply."))));
+    assert_eq!(opened.find_message(empty).unwrap().content_tokens, Some(0), "an empty message is stamped 0");
 }
 
 #[test]

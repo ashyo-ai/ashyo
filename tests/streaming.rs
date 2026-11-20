@@ -273,7 +273,7 @@ fn a_reply_is_the_characters_model_message_with_its_provider_model_counts_and_ti
     assert_eq!(spoken, ("Hello there.", Role::Assistant, character));
     assert_eq!((model.provider.as_deref(), model.model.as_deref()), (Some("KoboldCPP"), Some("stub-model")));
     let counts = (model.completion_tokens, message.content_tokens, message.content_hash.is_some());
-    assert_eq!((counts, model.reasoning_tokens, model.reasoning_hash), ((13, Some(12), true), 0, None));
+    assert_eq!((counts, model.reasoning_tokens, model.reasoning_hash), ((12, Some(12), true), 0, None));
     assert!(model.timing.reply_received_time.is_some() && model.timing.generation_duration > 0.0);
     let summary = format!(" content tokens; {:.3} s of generation", model.timing.generation_duration);
     assert!(logged.iter().any(|line| line.starts_with("INFO ") && line.ends_with(&summary)), "{logged:#?}");
@@ -768,7 +768,7 @@ fn a_stopped_reply_keeps_its_partial_text_counted_and_recorded() {
     let message = tail_model_message(&runtime, &id);
     let model = message.reply.as_deref().unwrap();
     assert_eq!(*message.content, "Partial reply.");
-    assert_eq!((model.completion_tokens, message.content_tokens), (15, Some(14)), "a stopped reply is counted");
+    assert_eq!((model.completion_tokens, message.content_tokens), (14, Some(14)), "a stopped reply is counted");
     assert!(read_record(&runtime, &id, message.id).is_some());
 }
 
