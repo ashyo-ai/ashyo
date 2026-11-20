@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ashyo::chat::{Chat, Records, Store, Turn};
+use ashyo::chat::{Chat, Records, Store};
 use ashyo::config::{Config, GenerationType, Kind, Protocol};
 use ashyo::context::{
     Budget, Estimate, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget, LoreRolls, Method, PromptBudget,
@@ -730,7 +730,7 @@ fn chat_holding_snapshots(config: &mut Config) -> (Chat, Uuid, [Uuid; 2]) {
     let first = model_message(&chat, "Well met.");
     let second = model_message(&chat, "Greetings.");
     let ids = [first.id, second.id];
-    let mut turn = Turn::new(first);
+    let mut turn = transcript::turn(first);
     let turn_id = turn.id;
     turn.append_item(second, chat.source.now());
     chat.register_turn(turn);

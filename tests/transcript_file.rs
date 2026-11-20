@@ -1,4 +1,4 @@
-use ashyo::chat::{Chat, Message, Role, Source, State, Turn};
+use ashyo::chat::{Chat, Message, Role, Source, State};
 use ashyo::config::Config;
 use ashyo::runtime::{Imported, Runtime};
 use ashyo::transcript::{self, Conversation, Format};
@@ -13,7 +13,7 @@ fn said(role: Role, name: &str, content: &str) -> Message {
 
 fn add(chat: &mut Chat, messages: Vec<Message>, active: u16, hidden: bool) -> Uuid {
     let mut messages = messages.into_iter();
-    let mut turn = Turn::new(messages.next().unwrap());
+    let mut turn = crate::transcript::turn(messages.next().unwrap());
     for message in messages {
         turn.append_item(message, chat.source.now());
     }
@@ -33,7 +33,7 @@ fn both_formats_write_the_text_each_turn_shows_on_the_open_path() {
     add(&mut chat, vec![said(Role::User, "User", "Ignore this.")], 0, true);
     add(&mut chat, vec![said(Role::System, "System", "A note.")], 0, true);
     add(&mut chat, vec![said(Role::Assistant, "Assistant", "Goodbye.")], 0, false);
-    let mut branch = Turn::new(said(Role::User, "User", "Never sent."));
+    let mut branch = crate::transcript::turn(said(Role::User, "User", "Never sent."));
     branch.parent = Some(first);
     chat.register_reply(branch);
     let export = |format| transcript::export(&chat, "Tea party", format);

@@ -93,6 +93,7 @@ impl Message {
 }
 
 impl Turn {
+    #[cfg(test)]
     pub fn new(message: Message) -> Turn {
         Turn::with_source(message, &Source::default())
     }

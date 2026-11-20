@@ -492,7 +492,7 @@ fn nyx_chat(config: &mut Config) -> Chat {
 
 fn say_hello(chat: &mut Chat, config: &Config) {
     let hello = chat::Message::human(chat, config, "Hello.".to_owned());
-    chat.register_turn(chat::Turn::new(hello));
+    chat.register_turn(crate::transcript::turn(hello));
 }
 
 fn contents(turn: &chat::Turn) -> Vec<&str> {
@@ -646,7 +646,7 @@ fn another_character_replaces_a_greeting_a_delete_left_alone_and_drops_the_link_
     let mut chat = Chat::new(None);
     say_hello(&mut chat, &config);
     let hi = chat::Message::with_participant(chat::Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned(), &chat.source);
-    chat.register_turn(chat::Turn::new(chat::Message { greeting: true, ..hi }));
+    chat.register_turn(crate::transcript::turn(chat::Message { greeting: true, ..hi }));
     let before = chat.turns.clone();
     chat.delete_turns(&[before[0].id]).unwrap();
     update(&mut chat, &mut config, &select("Hoot")).unwrap();

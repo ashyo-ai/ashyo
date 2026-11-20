@@ -62,8 +62,6 @@ impl PartialEq for Text {
     }
 }
 
-impl Eq for Text {}
-
 impl PartialEq<&str> for Text {
     fn eq(&self, other: &&str) -> bool {
         self.text == *other

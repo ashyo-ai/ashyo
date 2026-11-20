@@ -1,7 +1,7 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use ashyo::chat::{self, Bundle, Chat, Message, Meta, Patch, Role, SettingsPatch, Spot, Turn};
+use ashyo::chat::{self, Bundle, Chat, Message, Meta, Patch, Role, SettingsPatch, Spot};
 use ashyo::config::{ColorScheme, Config, GenerationType, Kind};
 use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus};
 use ashyo::prompt::CandidateKind;
@@ -203,7 +203,7 @@ fn lived() -> (Memory, Runtime, String, Chat, Bundle) {
     runtime
         .with_chat(&id, |chat| {
             let message = Message::human(chat, &Config::default(), "Hello.".to_owned());
-            let turn = Turn::new(message);
+            let turn = crate::transcript::turn(message);
             let turn_id = turn.id;
             chat.register_turn(turn);
             let reply = Message::model(chat, &Config::default());
@@ -482,7 +482,7 @@ fn turn_ops() -> (Runtime, String, Bundle) {
     runtime
         .with_chat(&id, |chat| {
             chat.register_turn(user_turn("a", &["a1", "a2", "a3"]));
-            chat.register_turn(Turn::new(Message::model(chat, &Config::default())));
+            chat.register_turn(crate::transcript::turn(Message::model(chat, &Config::default())));
         })
         .unwrap();
     runtime.rename_chat(&id, "Tea").unwrap();

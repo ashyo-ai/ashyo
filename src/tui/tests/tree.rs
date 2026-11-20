@@ -260,9 +260,10 @@ fn the_footer_notes_the_highlighted_row_s_times_message_number_and_model() {
             (part.provider, part.model) = (Some("KoboldCPP".into()), model.map(Arc::from));
             message
         };
-        let mut swiped = Turn::new(reply("05:00:00", Some("tiny")));
+        let source = ashyo::chat::Source::default();
+        let mut swiped = Turn::with_source(reply("05:00:00", Some("tiny")), &source);
         swiped.append_item(reply("06:00:00", Some("tiny")), chat.source.now());
-        for turn in [swiped, Turn::new(reply("07:00:00", None))] {
+        for turn in [swiped, Turn::with_source(reply("07:00:00", None), &source)] {
             chat.register_turn(turn);
         }
         chat.time_created

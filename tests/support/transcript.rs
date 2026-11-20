@@ -18,10 +18,14 @@ pub fn model_message(chat: &Chat, content: &str) -> Message {
     reply(chat, &Config::default(), content)
 }
 
+pub fn turn(message: Message) -> Turn {
+    Turn::with_source(message, &Source::default())
+}
+
 pub fn add_turn(chat: &mut Chat, message: impl FnOnce(&Chat) -> Message) -> Uuid {
     let message = message(chat);
     let id = message.id;
-    chat.register_turn(Turn::new(message));
+    chat.register_turn(turn(message));
     id
 }
 
