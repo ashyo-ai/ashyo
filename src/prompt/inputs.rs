@@ -15,8 +15,6 @@ pub struct Inputs {
     pub protocol: Protocol,
     pub samplers: Map<String, Value>,
     pub routing: Map<String, Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_url: Option<String>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub extra_fields: Map<String, Value>,
     pub instruct: Option<InstructTemplate>,
@@ -56,14 +54,6 @@ fn samplers(chat: &Chat, config: &Config, provider: ProviderKey, protocol: Proto
     Ok(samplers)
 }
 
-fn connection_value(chat: &Chat, config: &Config, provider: ProviderKey, key: &str) -> Result<Value> {
-    if ConnectionPreset::persists(key, config.provider(provider)) {
-        Ok(chat.state.setting(config, Kind::Connection, key)?.value)
-    } else {
-        Ok(Value::Null)
-    }
-}
-
 impl Inputs {
     pub fn freeze(chat: &Chat, config: &Config) -> Result<Inputs> {
         let provider = chat.state.provider(config).ok_or(Error::NoProvider)?;
@@ -72,16 +62,16 @@ impl Inputs {
         let context = chat.state.context_template(config)?;
         let instruct = if text { Some(chat.state.instruct_template(config)?) } else { None };
         let model = chat.state.setting(config, Kind::Connection, "model")?.value;
-        let base_url = connection_value(chat, config, provider, "base_url")?;
-        let extra_fields = connection_value(chat, config, provider, "extra_request_fields")?;
+        let extra = ConnectionPreset::persists("extra_request_fields", config.provider(provider))
+            .then(|| chat.state.setting(config, Kind::Connection, "extra_request_fields"))
+            .transpose()?;
         Ok(Inputs {
             provider,
             model: model.as_str().map(str::to_owned),
             protocol,
             samplers: samplers(chat, config, provider, protocol)?,
             routing: provider.adapter().assemble_routing(chat, config)?,
-            base_url: base_url.as_str().map(str::to_owned),
-            extra_fields: extra_fields.as_object().cloned().unwrap_or_default(),
+            extra_fields: extra.and_then(|extra| extra.value.as_object().cloned()).unwrap_or_default(),
             instruct: instruct.cloned(),
             rows: context.rows.clone(),
             example_separator: context.example_separator.clone(),

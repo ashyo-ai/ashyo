@@ -653,7 +653,7 @@ fn openai_compatible_sends_its_golden_and_merges_its_extra_request_fields_last()
     runtime.with_chat(&id, |chat| chat.keep_snapshot(message, snapshot.clone())).unwrap();
     scratch::saved(&runtime, &id);
     let recorded = runtime.read_message_itemization(&id, message).unwrap().prompt.unwrap().snapshot.inputs;
-    assert_eq!((recorded.base_url, recorded.extra_fields), (snapshot.inputs.base_url, snapshot.inputs.extra_fields));
+    assert_eq!(recorded.extra_fields, snapshot.inputs.extra_fields);
 }
 
 #[test]

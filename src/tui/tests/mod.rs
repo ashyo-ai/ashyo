@@ -815,7 +815,6 @@ fn synthetic_inputs() -> Inputs {
         protocol: Protocol::TextCompletions,
         samplers: Map::new(),
         routing: Map::new(),
-        base_url: None,
         extra_fields: Map::new(),
         instruct: None,
         rows: Vec::new(),
