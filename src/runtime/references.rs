@@ -25,17 +25,19 @@ impl Referent {
         }
     }
 
-    fn store(&self, op: Op, store: &auth::Store) -> Result<Op> {
+    fn store(&self, op: Op, store: &auth::Store) -> Result<(Op, Option<auth::Sidecar>)> {
         let Referent::Account(provider, name) = self else {
-            return Ok(op);
+            return Ok((op, None));
         };
-        Ok(match op {
+        let before = store.load()?;
+        let op = match op {
             Op::Rename(new_name) => Op::Rename(store.rename_account(*provider, name, &new_name)?),
             Op::Delete => {
                 store.remove_account(*provider, name)?;
                 Op::Delete
             }
-        })
+        };
+        Ok((op, Some(before)))
     }
 
     fn land(&self, op: Op, config: &mut Config) -> config::Result<Op> {
@@ -93,7 +95,7 @@ impl Runtime {
         op: Op,
         amend: impl FnOnce(&mut Config, &str) -> config::Result<()>,
     ) -> Result<String> {
-        let op = referent.store(op, &self.auth)?;
+        let (op, _) = referent.store(op, &self.auth)?;
         let mut guard = self.lock();
         let shared = &mut *guard;
         let op = self.commit_config(shared, |config| {
