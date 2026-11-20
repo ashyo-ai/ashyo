@@ -6,15 +6,16 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{Catalog, CatalogEntry, Error, Generate, Runtime, StreamEvent, catalog};
-use crate::chat::{self, Bundle, Chat, Store};
+use crate::chat::{self, Bundle, Chat, Named, Store};
 use crate::config::Kind;
 use crate::settings_patch;
 use crate::storage::{Name, Stamp};
-use crate::support::http::{Answer, Gate, Offline, Routes};
+use crate::support::http::{Answer, Gate, Offline, Requests, Routes, received};
+use crate::support::json::map;
 use crate::support::logs;
 use crate::support::memory::Memory;
 use crate::support::scratch::{self, runtime};
-use crate::support::staging::{self, STUB_ACCOUNT, awaited, closed, scalar, sql, test_model_chat};
+use crate::support::staging::{self, STUB_ACCOUNT, awaited, closed, scalar, sql, test_model_chat, wait_refreshed};
 use crate::transcript::Format;
 use crate::view::Loading;
 
@@ -632,4 +633,109 @@ fn a_worker_held_on_a_channel_keeps_the_idle_wait_blocked_until_it_is_released()
     runtime.spawn_worker("release", move |_| release.send(()), |_, _| {});
     runtime.wait_idle();
     assert!(ended.load(Ordering::SeqCst), "the wait returned before the held worker ended");
+}
+
+fn named(runtime: &Runtime, id: &str) -> Option<String> {
+    runtime.chat_status(id).unwrap();
+    runtime.wait_idle();
+    runtime.chat_status(id).unwrap().name
+}
+
+type Routed = (Runtime, String, Gate, Requests, mpsc::Receiver<()>);
+
+fn routed_chat(held: usize, failed: &'static [usize]) -> Routed {
+    let (routes, gate, asked, (arrive, arrived)) =
+        (Routes::default(), Gate::default(), AtomicUsize::new(0), mpsc::channel());
+    let (hold, models) = (gate.clone(), json!({"data": [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]}));
+    let requests = routes.route("openrouter.ai", move |_, _| {
+        let at = asked.fetch_add(1, Ordering::SeqCst);
+        if at == held {
+            let _ = arrive.send(());
+            hold.wait();
+        }
+        (if failed.contains(&at) { 500 } else { 200 }, models.to_string())
+    });
+    let runtime = scratch::prepare_on(&Memory::default(), &routes);
+    staging::stage_stub_account(&runtime);
+    let id = staging::openrouter_chat(&runtime, "a", None, json!({"account": STUB_ACCOUNT, "context_size": 8192}));
+    (runtime, id, gate, requests, arrived)
+}
+
+fn edit_preset(runtime: &Runtime, id: &str, model: &str) -> Option<String> {
+    runtime.save_library_object(Kind::Connection, Some("Router"), "Router", &map(json!({"model": model}))).unwrap();
+    runtime.chat_status(id).unwrap().name
+}
+
+#[test]
+fn an_openrouter_chat_is_named_as_its_model_is_listed_and_an_unlisted_model_not_at_all() {
+    let (runtime, id, ..) = routed_chat(usize::MAX, &[]);
+    let listed = named(&runtime, &id);
+    staging::set_connection(&runtime, &id, json!({"model": "c"}));
+    assert_eq!((listed.as_deref(), named(&runtime, &id)), (Some("A"), None));
+}
+
+#[test]
+fn an_openai_compatible_or_llamacpp_chat_is_named_by_its_model_setting_at_once_with_no_server() {
+    let runtime = runtime();
+    let compatible = staging::compatible_chat(&runtime, json!({"model": "m"}));
+    let names = [compatible, staging::llamacpp_chat(&runtime, json!({"model": "x.gguf"}))]
+        .map(|id| runtime.chat_status(&id).unwrap().name);
+    assert_eq!(names.each_ref().map(Option::as_deref), [Some("m"), Some("x.gguf")]);
+}
+
+#[test]
+fn a_change_the_name_depends_on_clears_it_at_once_from_the_chat_or_its_preset_and_others_keep_it_unasked() {
+    let (runtime, id, gate, requests, _) = routed_chat(1, &[]);
+    let first = named(&runtime, &id);
+    runtime.save_preset_as(&id, Kind::Connection, "Router").unwrap();
+    runtime.update_chat_settings(&id, &settings_patch!(sampler_overrides: map(json!({"temperature": 0.5})))).unwrap();
+    runtime.start_connection_metadata_refresh(&id);
+    let kept = runtime.chat_status(&id).unwrap().name;
+    let cleared = edit_preset(&runtime, &id, "b");
+    gate.open();
+    let renamed = named(&runtime, &id);
+    staging::set_connection(&runtime, &id, json!({"model": "a"}));
+    let names = [first, kept, cleared, renamed, named(&runtime, &id)];
+    assert_eq!(names.each_ref().map(Option::as_deref), [Some("A"), Some("A"), None, Some("B"), Some("A")]);
+    assert_eq!(received(&requests).len(), 3, "asked once for each change of model");
+}
+
+#[test]
+fn a_name_fetched_with_settings_changed_since_its_ask_lands_only_under_the_settings_it_was_fetched_with() {
+    let (runtime, id, gate, requests, arrived) = routed_chat(0, &[]);
+    runtime.save_preset_as(&id, Kind::Connection, "Router").unwrap();
+    let events = runtime.stream_events();
+    {
+        let mut shared = runtime.lock();
+        let (opening, _) = shared.ask_name(&id, false).unwrap();
+        shared.config.update_item(Kind::Connection, "Router", &map(json!({"model": "b"}))).unwrap();
+        let asked = id.clone();
+        let refresh = move |runtime: &Runtime| runtime.refresh_opening(&asked, Some(opening), false, true);
+        runtime.spawn_worker("connection-metadata", refresh, |_, _| {});
+    }
+    arrived.recv_timeout(Duration::from_secs(10)).expect("the request asked under a and fetched under b arrives");
+    runtime.chat_status(&id).unwrap();
+    wait_refreshed(&events, &id);
+    edit_preset(&runtime, &id, "a");
+    wait_refreshed(&events, &id);
+    gate.open();
+    runtime.wait_idle();
+    let name = runtime.chat_status(&id).unwrap().name;
+    assert_eq!((name.as_deref(), received(&requests).len()), (Some("A"), 3));
+}
+
+#[test]
+fn a_failed_name_request_is_asked_again_by_a_refresh_or_a_test_not_a_status_read_and_never_displaces_an_answer() {
+    let (runtime, id, _, requests, _) = routed_chat(usize::MAX, &[0, 1]);
+    let failed = named(&runtime, &id);
+    let asked = received(&requests).len();
+    runtime.start_connection_metadata_refresh(&id);
+    runtime.wait_idle();
+    runtime.test_chat_connection(&id).unwrap();
+    let mut shared = runtime.lock();
+    let naming = shared.chat(&id).unwrap().state.naming(&shared.config);
+    shared.name_model(&id, naming, Named::Failed);
+    drop(shared);
+    let name = runtime.chat_status(&id).unwrap().name;
+    assert_eq!((failed, asked, name.as_deref(), received(&requests).len()), (None, 1, Some("A"), 3));
 }

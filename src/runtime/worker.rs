@@ -116,12 +116,8 @@ impl Runtime {
     }
 
     pub(super) fn start_refresh(&self, chat_id: &str, sizing: bool) {
-        let asked = {
-            let mut shared = self.lock();
-            let shared = &mut *shared;
-            shared.open_chats.get_mut(chat_id).map(|chat| (chat.opening, chat.ask_name(&shared.config, sizing)))
-        };
-        let Some((opening, naming)) = asked.filter(|(_, naming)| sizing || naming.is_some()) else {
+        let Some((opening, naming)) = self.lock().ask_name(chat_id, sizing).filter(|&(_, naming)| sizing || naming)
+        else {
             return;
         };
         let chat_id = chat_id.to_owned();

@@ -115,9 +115,17 @@ impl Shared {
         self.open_chats.get_mut(id)
     }
 
+    fn ask_name(&mut self, id: &str, again: bool) -> Option<(u64, bool)> {
+        let config = &self.config;
+        self.open_chats.get_mut(id).map(|chat| (chat.opening, chat.ask_name(config, again)))
+    }
+
     fn name_model(&mut self, id: &str, naming: Naming, named: Named) {
         let config = &self.config;
-        if let Some(chat) = self.open_chats.get_mut(id).filter(|chat| chat.state.naming(config) == naming) {
+        let Some(chat) = self.open_chats.get_mut(id).filter(|chat| chat.state.naming(config) == naming) else {
+            return;
+        };
+        if named != Named::Failed || matches!(&chat.named, Some((asked, Named::Asked)) if *asked == naming) {
             chat.named = Some((naming, named));
         }
     }

@@ -275,7 +275,7 @@ fn a_passing_connection_test_refreshes_the_context_size() {
     let id = koboldcpp_chat(&runtime, Some("Be brief."));
     runtime.test_chat_connection(&id).unwrap();
     let paths: Vec<String> = received(&requests).into_iter().map(|request| request.path).collect();
-    assert_eq!(paths, ["/api/extra/generate/stream", "/api/extra/true_max_context_length"]);
+    assert_eq!(paths, ["/api/extra/generate/stream", "/api/extra/true_max_context_length", "/api/v1/model"]);
     let chat = runtime.open_chat(&id).unwrap();
     let config = runtime.config();
     let size = chat.state.setting(&config, Kind::Connection, "context_size").unwrap();

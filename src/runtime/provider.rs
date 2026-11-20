@@ -5,7 +5,7 @@ use log::{Level, debug, log, warn};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, Message, Named, Naming, Patch, token_count};
+use crate::chat::{self, Chat, Message, Named, Patch, token_count};
 use crate::config::{Config, EndpointIntent, GenerationType, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
     Estimator, Plan, ProviderCounts, Replan, Snapshot, collect_system_prompt_candidate,
@@ -340,7 +340,7 @@ impl Runtime {
         chat_id: &str,
         opening: Option<u64>,
         sizing: bool,
-        naming: Option<Naming>,
+        naming: bool,
     ) -> Result<bool> {
         let connection = match self.connection(chat_id) {
             Err(Error::Chat(chat::Error::NoProvider)) => return Ok(false),
@@ -353,10 +353,10 @@ impl Runtime {
         }
         let (chat, config) = (&connection.chat, &connection.config);
         let size = sizing.then(|| fetch_chat_connection_context_size(chat, config, &connection)).flatten();
-        let name = naming.is_some().then(|| learned(connection.model_name(), "Fetching the model name")).flatten();
+        let name = naming.then(|| learned(connection.model_name(), "Fetching the model name")).flatten();
         let mut shared = self.lock();
-        let chat = match shared.open_chat(chat_id) {
-            Some(chat) if chat.opening == opening => chat,
+        match shared.open_chat(chat_id).map(|open| open.opening) {
+            Some(open) if open == opening => {}
             None => {
                 debug!("Dropped chat {chat_id}'s connection metadata: the chat was closed while it was fetched");
                 return Ok(false);
@@ -370,20 +370,22 @@ impl Runtime {
                 }
                 return Ok(false);
             }
-        };
-        if let Some(size) = size {
-            chat.set_setting(config, Kind::Connection, "context_size", &json!(size))?;
-            shared.revise();
         }
-        if let Some(naming) = naming {
-            shared.name_model(chat_id, naming, name.map_or(Named::Failed, Named::Answered));
+        if naming {
+            shared.name_model(chat_id, chat.state.naming(config), name.map_or(Named::Failed, Named::Answered));
+        }
+        if let Some(size) = size {
+            let open = shared.open_chat(chat_id).expect("the chat was just found open");
+            open.set_setting(config, Kind::Connection, "context_size", &json!(size))?;
+            shared.revise();
         }
         Ok(true)
     }
 
     pub fn test_chat_connection(&self, chat_id: &str) -> Result<()> {
         self.connection(chat_id)?.test_connection()?;
-        self.refresh_opening(chat_id, None, true, None).map(drop)
+        let naming = self.lock().ask_name(chat_id, true).is_some_and(|(_, naming)| naming);
+        self.refresh_opening(chat_id, None, true, naming).map(drop)
     }
 
     pub fn list_library_connection_models(

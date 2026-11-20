@@ -638,17 +638,17 @@ impl Chat {
         Ok(set)
     }
 
-    pub fn ask_name(&mut self, config: &Config, again: bool) -> Option<Naming> {
+    pub fn ask_name(&mut self, config: &Config, again: bool) -> bool {
         let naming = self.state.naming(config);
         let failed = |named: &Named| again && *named == Named::Failed;
         if self.named.as_ref().is_some_and(|(asked, named)| *asked == naming && !failed(named)) {
-            return None;
+            return false;
         }
         let provider = self.state.provider(config);
         let listed = provider.is_some_and(|key| key.adapter().names_models());
         let typed = self.state.model(config).ok().flatten().filter(|_| !listed);
-        let asking = (provider.is_some() && typed.is_none()).then(|| naming.clone());
-        self.named = Some((naming, if asking.is_some() { Named::Asked } else { Named::Answered(typed) }));
+        let asking = provider.is_some() && typed.is_none();
+        self.named = Some((naming, if asking { Named::Asked } else { Named::Answered(typed) }));
         asking
     }
 
