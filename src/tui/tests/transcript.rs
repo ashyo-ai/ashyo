@@ -3,17 +3,17 @@ use ashyo::chat::{Input, Timestamp};
 use super::*;
 
 #[test]
-fn an_empty_screen_is_the_transcript_over_a_blank_row_and_a_one_row_composer_band_over_the_status_row() {
+fn an_empty_screen_is_the_transcript_over_a_blank_row_a_one_row_composer_band_and_the_status_row_over_a_blank_row() {
     let (mut app, _events) = start();
     let buffer = draw(&mut app, 80, 24);
     let layout = app.layout;
-    assert_eq!((layout.transcript, layout.body, layout.dock, layout.status_top()), (19, 1, 0, 23));
-    assert_eq!([19, 20, 21].map(|y| row(&buffer, y)), [""; 3]);
-    let shade = [19, 20, 21, 22].map(|y| [1, 2, 77, 78].map(|x| (buffer[(x, y)].bg, buffer[(x, y)].symbol() == "▀")));
+    assert_eq!((layout.transcript, layout.body, layout.dock, layout.status_top()), (18, 1, 0, 22));
+    assert_eq!([18, 19, 20, 23].map(|y| row(&buffer, y)), [""; 4]);
+    let shade = [18, 19, 20, 21].map(|y| [1, 2, 77, 78].map(|x| (buffer[(x, y)].bg, buffer[(x, y)].symbol() == "▀")));
     let band = [(P.base, false), (P.shadow, false), (P.shadow, false), (P.base, false)];
     let half = [(P.base, false), (P.base, true), (P.base, true), (P.base, false)];
     assert_eq!(shade, [[(P.base, false); 4], band, band, half], "a shadow row, the text and a half row under it");
-    assert_eq!(fg_at(&buffer, 2, 22), P.shadow);
+    assert_eq!(fg_at(&buffer, 2, 21), P.shadow);
 }
 
 #[test]
@@ -24,9 +24,9 @@ fn side_panels_on_the_shadow_run_the_windows_height_beside_the_page_and_the_rows
     let buffer = draw(&mut app, 160, 24);
     let shade = |y: u16| [0, 2, 3, 5, 154, 156, 157, 159].map(|x| u8::from(buffer[(x, y)].bg == P.shadow));
     let (plain, composer) = ([1, 0, 0, 0, 0, 0, 0, 1], [1, 0, 0, 1, 1, 0, 0, 1]);
-    assert_eq!([shade(0), shade(app.layout.refusal_top()), shade(21), shade(23)], [plain, plain, composer, plain]);
+    assert_eq!([0, app.layout.refusal_top(), 20, 22, 23].map(shade), [plain, plain, composer, plain, plain]);
     let indent = |y: u16| row(&buffer, y).len() - row(&buffer, y).trim_start().len();
-    assert_eq!([indent(app.layout.refusal_top()), indent(23)], [5, 5], "the notice and the status at the page's edge");
+    assert_eq!([indent(app.layout.refusal_top()), indent(22)], [5, 5], "the notice and the status at the page's edge");
     let edges = [(159, 0), (159, 158), (158, 157)].map(|(width, x)| draw(&mut app, width, 24)[(x, 0)].bg == P.shadow);
     assert_eq!(edges, [false, true, false], "no room for the left panel, then one column for the right one");
 }
@@ -44,7 +44,7 @@ fn tall_composer() -> App {
 #[test]
 fn the_composer_grows_to_half_the_window() {
     let app = tall_composer();
-    assert_eq!((app.layout.transcript, app.layout.body), (12, 8));
+    assert_eq!((app.layout.transcript, app.layout.body), (11, 8));
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn a_box_sees_a_one_row_composer_and_the_draft_returns_as_it_stood() {
     ctrl(&mut app, 's');
     draw(&mut app, 80, 24);
     let (layout, border) = (app.layout, app.box_areas().0);
-    assert_eq!((layout.transcript, layout.body, border.height), (12, 1, 17));
+    assert_eq!((layout.transcript, layout.body, border.height), (11, 1, 16));
     press(&mut app, &[KeyCode::Esc]);
     draw(&mut app, 80, 24);
     assert_eq!((app.layout.body, app.composer_offset), (8, 3));
@@ -66,14 +66,14 @@ fn a_box_sees_a_one_row_composer_and_the_draft_returns_as_it_stood() {
 fn the_layout_shares_its_rows_between_the_prompt_the_dock_and_the_transcript() {
     let prompted = Layout::new(24, true, Some((2, 1)), false, 1, 0);
     let rows = (prompted.transcript, prompted.activity, prompted.prompt, prompted.prompt_content, prompted.body);
-    assert_eq!(rows, (14, 2, 3, 1, 1));
+    assert_eq!(rows, (13, 2, 3, 1, 1));
     for (layout, prompt, prompt_content, dock, transcript) in [
-        (Layout::new(20, false, Some((2, 30)), false, 1, 0), 8, 6, 0, 7),
-        (Layout::new(12, true, Some((2, 30)), false, 30, 0), 2, 0, 0, 4),
-        (Layout::new(13, true, None, false, 30, 0), 0, 0, 0, 6),
-        (Layout::new(24, false, None, false, 1, 4), 0, 0, 4, 15),
-        (Layout::new(12, false, None, false, 1, 10), 0, 0, 1, 6),
-        (Layout::new(12, true, None, false, 1, 10), 0, 0, 0, 6),
+        (Layout::new(20, false, Some((2, 30)), false, 1, 0), 8, 6, 0, 6),
+        (Layout::new(12, true, Some((2, 30)), false, 30, 0), 2, 0, 0, 3),
+        (Layout::new(14, true, None, false, 30, 0), 0, 0, 0, 6),
+        (Layout::new(24, false, None, false, 1, 4), 0, 0, 4, 14),
+        (Layout::new(13, false, None, false, 1, 10), 0, 0, 1, 6),
+        (Layout::new(12, true, None, false, 1, 10), 0, 0, 0, 5),
     ] {
         let shared = (layout.prompt, layout.prompt_content, layout.dock, layout.transcript);
         assert_eq!(shared, (prompt, prompt_content, dock, transcript));
@@ -340,7 +340,7 @@ fn edged(left: &str, right: &str) -> String {
 fn the_status_line_reads_the_model_alone_at_its_right_edge_until_both_counts_exist() {
     let mut app = picnic();
     assert_eq!(shown_chat(&app).status.usage, Some(ContextUsage { used: None, size: Some(8192) }));
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), edged("Picnic", "Z.ai: GLM 4.6"));
+    assert_eq!(row(&draw(&mut app, 80, 24), 22), edged("Picnic", "Z.ai: GLM 4.6"));
 }
 
 #[test]
@@ -348,7 +348,7 @@ fn the_status_line_notes_the_inspector_in_the_warning_role() {
     let mut app = picnic();
     command(&mut app, "/inspect");
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, 23), "inspect"), 23), P.warning);
+    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, 22), "inspect"), 22), P.warning);
 }
 
 fn gauged(app: &mut App) {
@@ -360,11 +360,11 @@ fn the_status_lines_right_reads_the_model_then_the_context_measure_in_the_dim_gr
     let mut app = picnic();
     gauged(&mut app);
     let buffer = draw(&mut app, 80, 24);
-    let line = row(&buffer, 23);
+    let line = row(&buffer, 22);
     assert_eq!(line, edged("Picnic", "Z.ai: GLM 4.6 · 3.1k / 8.2k (37%)"));
-    assert_eq!(["Z.ai", "·", "3.1k"].map(|text| fg_at(&buffer, column_of(&line, text), 23)), [P.dim; 3]);
+    assert_eq!(["Z.ai", "·", "3.1k"].map(|text| fg_at(&buffer, column_of(&line, text), 22)), [P.dim; 3]);
     shown_chat_mut(&mut app).status.name = None;
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), edged("Picnic", "3.1k / 8.2k (37%)"), "a chat with no model");
+    assert_eq!(row(&draw(&mut app, 80, 24), 22), edged("Picnic", "3.1k / 8.2k (37%)"), "a chat with no model");
 }
 
 #[test]
@@ -373,8 +373,8 @@ fn a_narrow_status_line_drops_the_right_whole_then_the_lefts_pieces_after_the_ti
     command(&mut app, "/inspect");
     app.copy_out("x");
     gauged(&mut app);
-    assert_eq!(row(&draw(&mut app, 58, 24), 23), "Picnic · inspect · copied");
-    assert_eq!(row(&draw(&mut app, 24, 24), 23), "Picnic · copied");
+    assert_eq!(row(&draw(&mut app, 58, 24), 22), "Picnic · inspect · copied");
+    assert_eq!(row(&draw(&mut app, 24, 24), 22), "Picnic · copied");
 }
 
 #[test]
@@ -382,16 +382,16 @@ fn a_temporary_chats_status_line_names_it_and_its_mark_in_the_dim_gray() {
     let mut app = picnic();
     command(&mut app, "/temp");
     let buffer = draw(&mut app, 80, 24);
-    let line = row(&buffer, 23);
+    let line = row(&buffer, 22);
     assert_eq!(line, format!("{} (temp)", shown_chat(&app).name));
     let at = column_of(&line, "(temp)");
-    assert_eq!((fg_at(&buffer, at - 2, 23), fg_at(&buffer, at + 1, 23)), (P.dim, P.dim));
+    assert_eq!((fg_at(&buffer, at - 2, 22), fg_at(&buffer, at + 1, 22)), (P.dim, P.dim));
     command(&mut app, "/close");
-    assert_eq!(cells(&draw(&mut app, 80, 24), 23, 0, 8), "Picnic  ", "the chat shown before");
+    assert_eq!(cells(&draw(&mut app, 80, 24), 22, 0, 8), "Picnic  ", "the chat shown before");
 }
 
 fn status(app: &mut App) -> String {
-    row(&draw(app, 120, 24), 23)
+    row(&draw(app, 120, 24), 22)
 }
 
 #[test]
@@ -446,9 +446,9 @@ fn copied_range() -> (App, String) {
 fn the_status_lines_range_matches_and_copy_read_in_the_text_colour() {
     let (mut app, base) = copied_range();
     let buffer = draw(&mut app, 120, 24);
-    let line = row(&buffer, 23);
+    let line = row(&buffer, 22);
     assert_eq!(line, format!("{base} · 2 selected · 2/5 · copied"));
-    assert_eq!(["2 selected", "2/5", "copied"].map(|text| fg_at(&buffer, column_of(&line, text), 23)), [P.text; 3]);
+    assert_eq!(["2 selected", "2/5", "copied"].map(|text| fg_at(&buffer, column_of(&line, text), 22)), [P.text; 3]);
 }
 
 #[test]
@@ -489,7 +489,7 @@ fn a_refusal_shows_above_the_composer_and_nothing_on_the_status_row() {
     draw(&mut app, 80, 24);
     alt(&mut app, 'm');
     let buffer = draw(&mut app, 80, 24);
-    let shown = (row(&buffer, 18), fg_at(&buffer, 2, 18), row(&buffer, 23));
+    let shown = (row(&buffer, 17), fg_at(&buffer, 2, 17), row(&buffer, app.layout.status_top()));
     assert_eq!(shown, (format!("  {NO_CHAT}"), P.error, String::new()));
 }
 
@@ -501,7 +501,7 @@ fn a_refused_send_shows_above_the_composer_and_keeps_its_text() {
     press(&mut app, &[KeyCode::Enter]);
     settle(&mut app);
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((row_of(&buffer, "Choose a connection provider first."), fg_at(&buffer, 2, 18)), (18, P.error));
+    assert_eq!((row_of(&buffer, "Choose a connection provider first."), fg_at(&buffer, 2, 17)), (17, P.error));
     assert_eq!(composer(&app), "Hello there");
 }
 
@@ -522,8 +522,8 @@ fn a_network_failure_under_a_box_shows_above_the_composer_not_as_the_editors_ref
     assert_eq!(note_row(&mut app), "min 1 · max 65535 · step 1");
     let buffer = draw(&mut app, 80, 24);
     let text = "Connection refused.";
-    assert_eq!((row(&buffer, 18), fg_at(&buffer, 2, 18)), (format!("  {text}"), P.error));
-    assert!(!row(&buffer, 23).contains(text), "not on the status row");
+    assert_eq!((row(&buffer, 17), fg_at(&buffer, 2, 17)), (format!("  {text}"), P.error));
+    assert!(!row(&buffer, app.layout.status_top()).contains(text), "not on the status row");
     assert_eq!(failure(&mut app).as_deref(), Some(text));
 }
 
@@ -1183,12 +1183,12 @@ fn ranged_from_twenty() -> App {
 fn page_up_and_down_extend_a_range_a_windows_height_of_rows() {
     let mut app = ranged_from_twenty();
     press(&mut app, &[KeyCode::PageUp]);
-    assert_eq!(range_place(&app), (Some((13, 29)), first_row(&app, 13)));
+    assert_eq!(range_place(&app), (Some((14, 29)), first_row(&app, 14)));
     press(&mut app, &[KeyCode::PageDown]);
-    let bottom = first_row(&app, 19) + 2 - usize::from(app.layout.transcript);
-    assert_eq!(range_place(&app), (Some((19, 29)), bottom), "scrolling the mark's last row to the bottom");
+    let bottom = first_row(&app, 20) + 2 - usize::from(app.layout.transcript);
+    assert_eq!(range_place(&app), (Some((20, 29)), bottom), "scrolling the mark's last row to the bottom");
     press(&mut app, &[KeyCode::Down]);
-    assert_eq!(shown_chat(&app).selection(), Some((20, 29)), "down extends it by one");
+    assert_eq!(shown_chat(&app).selection(), Some((21, 29)), "down extends it by one");
 }
 
 #[test]
@@ -1346,13 +1346,13 @@ fn slashed() -> (App, String) {
 fn slash_opens_the_search_line_over_the_transcripts_top_row_keeping_its_bar_and_the_status() {
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
-    let status = row(&draw(&mut app, 80, 23), 22);
+    let status = row(&draw(&mut app, 80, 23), 21);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Home, KeyCode::Char('/')]);
     assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "  🔍");
     type_text(&mut app, "MESSAGE 1");
     let buffer = draw(&mut app, 80, 24);
-    let shown = [text_row(&buffer, 0), buffer[(79, 0)].symbol().to_owned(), row(&buffer, 23)];
+    let shown = [text_row(&buffer, 0), buffer[(79, 0)].symbol().to_owned(), row(&buffer, 22)];
     assert_eq!(shown, ["  🔍 MESSAGE 1".to_owned(), "█".to_owned(), status]);
     let buffer = draw(&mut app, 160, 24);
     let wide = (cells(&buffer, 0, 154, 160), buffer[(0, 0)].bg);
@@ -1905,7 +1905,7 @@ fn a_number_commands_usage_shows_above_the_composer_taking_a_row_from_the_transc
     let buffer = draw(&mut app, 80, 24);
     let above = app.layout.composer_top() - 1;
     assert_eq!((row(&buffer, above), fg_at(&buffer, 2, above)), ("  usage: /delete <n,n-m>".to_owned(), P.error));
-    assert_eq!(app.layout.transcript, 18);
+    assert_eq!(app.layout.transcript, 17);
 }
 
 #[test]
@@ -3141,7 +3141,7 @@ fn n_steps_to_each_match_on_one_line_and_brings_its_row_into_view() {
     find(&mut app, "needle");
     press(&mut app, &[KeyCode::Char('n')]);
     let buffer = draw(&mut app, 80, 24);
-    assert!(row(&buffer, 23).contains("2/2"), "both matches counted, the second current: {:?}", row(&buffer, 23));
+    assert!(row(&buffer, 22).contains("2/2"), "both matches counted, the second current: {:?}", row(&buffer, 22));
     let closing = (0..20).find(|&y| row(&buffer, y).contains("needle") && !row(&buffer, y).contains("opens"));
     let y = closing.unwrap_or_else(|| panic!("the second match's row in the window:\n{}", rows(&buffer).join("\n")));
     let x = column_of(&row(&buffer, y), "needle");
@@ -3262,7 +3262,7 @@ fn every_match_in_a_cut_line_highlights_its_ellipsis() {
     assert_eq!((buffer[(37, y)].bg, buffer[(36, y)].bg == P.accent), (P.accent, false), "the … stands for the match");
     press(&mut app, &[KeyCode::Char('n')]);
     let buffer = draw(&mut app, 40, 30);
-    assert!(row(&buffer, 29).contains("2/2"), "{:?}", row(&buffer, 29));
+    assert!(row(&buffer, 28).contains("2/2"), "{:?}", row(&buffer, 28));
     assert_eq!(buffer[(37, y)].bg, P.accent, "the … stands for the second match too");
 }
 
@@ -3372,7 +3372,7 @@ fn loading_path() -> (App, String) {
 fn a_loading_chat_shows_its_progress_muted_above_the_composer() {
     let (mut app, _) = loading_path();
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((row(&buffer, 18), fg_at(&buffer, 2, 18)), ("  loading 3/12.3k messages".to_owned(), P.muted));
+    assert_eq!((row(&buffer, 17), fg_at(&buffer, 2, 17)), ("  loading 3/12.3k messages".to_owned(), P.muted));
 }
 
 #[test]
@@ -3416,7 +3416,7 @@ fn loading_branches() -> (App, String) {
 #[test]
 fn a_chat_loading_its_branches_shows_so_and_offers_no_tree_or_itemization() {
     let (mut app, _) = loading_branches();
-    assert_eq!(row(&draw(&mut app, 80, 24), 18), "  loading other branches");
+    assert_eq!(row(&draw(&mut app, 80, 24), 17), "  loading other branches");
     command(&mut app, "/tree");
     assert_eq!((composer(&app), app.boxes.is_empty()), ("/tree", true));
     clear(&mut app);
@@ -3833,7 +3833,7 @@ fn a_pinned_window_holds_as_the_tail_grows() {
     events.send(turn_event!(Append, &id, added)).unwrap();
     app.drain_events();
     let buffer = draw(&mut app, 80, 24);
-    assert!(shown_transcript(&app).pinned && row(&buffer, 15).contains("Newest 14."));
+    assert!(shown_transcript(&app).pinned && row(&buffer, 14).contains("Newest 14."));
 }
 
 #[test]
@@ -3850,8 +3850,8 @@ fn the_scrollbar_settles_as_estimates_become_rows_shown() {
         session.scroll(5, &look, visible);
         let next = draw(&mut app, 80, 24);
         assert_eq!(
-            (0..14).map(|y| text_row(&next, y)).collect::<Vec<_>>(),
-            (5..19).map(|y| text_row(&buffer, y)).collect::<Vec<_>>()
+            (0..13).map(|y| text_row(&next, y)).collect::<Vec<_>>(),
+            (5..18).map(|y| text_row(&buffer, y)).collect::<Vec<_>>()
         );
         assert!(shown_transcript(&app).blocks.total() <= total);
         buffer = next;
@@ -3892,8 +3892,8 @@ fn scrolling_up_steps_the_real_rows_of_estimated_cards() {
     for _ in 0..20 {
         mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
         let next = draw(&mut app, 80, 24);
-        let shifted: Vec<String> = (3..19).map(|y| text_row(&next, y)).collect();
-        assert_eq!(shifted, (0..16).map(|y| text_row(&buffer, y)).collect::<Vec<_>>(), "three rows up");
+        let shifted: Vec<String> = (3..18).map(|y| text_row(&next, y)).collect();
+        assert_eq!(shifted, (0..15).map(|y| text_row(&buffer, y)).collect::<Vec<_>>(), "three rows up");
         buffer = next;
     }
 }

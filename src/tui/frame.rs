@@ -24,7 +24,7 @@ pub const MIN_HEIGHT: u16 = 12;
 const MIN_TRANSCRIPT_ROWS: i32 = 6;
 const PROMPT_CAP: f64 = 0.40;
 const BAND_PADS: i32 = 2;
-const COMPOSER_CHROME: i32 = 1 + BAND_PADS;
+const FIXED_ROWS: i32 = 3 + BAND_PADS;
 const TRANSCRIPT_GUTTER: u16 = 2;
 pub const PAGE: usize = 150;
 const NOTE_ROWS: usize = 2;
@@ -60,7 +60,7 @@ impl Layout {
         let height = i32::from(height);
         let activity = if active { 2 } else { 0 };
         let refusal = i32::from(refused);
-        let mut avail = height - 1 - activity - refusal - COMPOSER_CHROME;
+        let mut avail = height - activity - refusal - FIXED_ROWS;
         let mut layout = Layout { activity: activity as u16, refusal: refusal as u16, ..Layout::default() };
         if let Some((chrome, content)) = prompt {
             let chrome = i32::from(chrome);

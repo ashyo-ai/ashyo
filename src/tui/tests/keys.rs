@@ -399,7 +399,7 @@ fn the_wheel_does_nothing_over_the_search_line_the_activity_and_notice_lines_the
     app.set_notice(Some(Report::Notice("noted".to_owned())));
     draw(&mut app, 80, 24);
     let (layout, top) = (app.layout, shown_transcript(&app).top);
-    for y in (layout.transcript..layout.text_top() - 1).chain([0, layout.status_top()]) {
+    for y in (layout.transcript..layout.text_top() - 1).chain([0, layout.status_top(), layout.status_top() + 1]) {
         mouse(&mut app, MouseEventKind::ScrollUp, 5, y);
     }
     assert_eq!((shown_transcript(&app).top, layout.activity, layout.refusal), (top, 2, 1));
@@ -450,7 +450,7 @@ fn a_side_panel_ignores_a_click_and_a_wheel_turn_and_a_click_in_the_composer_cou
 fn the_wheel_scrolls_the_dock_bringing_its_highlight() {
     let (mut app, _) = scrolled_transcript();
     type_text(&mut app, "/");
-    draw(&mut app, 80, 12);
+    draw(&mut app, 80, 13);
     assert_eq!(app.layout.dock, 1);
     let dock_top = app.layout.dock_top();
     mouse(&mut app, MouseEventKind::ScrollDown, 5, dock_top);
@@ -493,7 +493,8 @@ fn a_click_focuses_the_composer_or_the_transcript_and_the_status_row_nothing() {
     for (x, y, focus, why) in [
         (10, top + 1, Focus::Composer, "the composer"),
         (10, 2, Focus::Transcript, "the transcript"),
-        (10, 23, Focus::Transcript, "the status row focuses nothing"),
+        (10, 22, Focus::Transcript, "the status row focuses nothing"),
+        (10, 23, Focus::Transcript, "nor the blank row under it"),
     ] {
         click(&mut app, x, y);
         assert_eq!(app.focus, focus, "{why}");
@@ -960,7 +961,7 @@ fn a_rename_collapses_its_spaces_and_shows_on_the_status_row() {
     command(&mut app, "/rename   Tea   time ");
     assert_eq!(refused(&mut app), None);
     assert_eq!(shown_chat(&app).name, "Tea time");
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), "Tea time");
+    assert_eq!(row(&draw(&mut app, 80, 24), 22), "Tea time");
 }
 
 #[test]

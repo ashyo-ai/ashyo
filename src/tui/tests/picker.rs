@@ -13,8 +13,8 @@ fn boxed() -> (App, Buffer) {
 fn a_box_sits_between_a_row_above_and_the_notice_row_its_border_in_the_accent() {
     let (app, buffer) = boxed();
     let (border, ..) = app.box_areas();
-    assert_eq!((border.x, border.y, border.width, border.height), (11, 1, 58, 17));
-    assert_eq!((buffer[(11, 1)].symbol(), buffer[(68, 1)].symbol(), buffer[(11, 17)].symbol()), ("╭", "╮", "╰"));
+    assert_eq!((border.x, border.y, border.width, border.height), (11, 1, 58, 16));
+    assert_eq!((buffer[(11, 1)].symbol(), buffer[(68, 1)].symbol(), buffer[(11, 16)].symbol()), ("╭", "╮", "╰"));
     assert_eq!(fg_at(&buffer, 11, 1), palette(ColorScheme::AshyoDark).border_accent);
 }
 
@@ -537,7 +537,7 @@ fn the_picker_is_up_at_start_over_a_screen_of_only_messages() {
     let (mut app, _events) = launch();
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer);
     let buffer = draw(&mut app, 80, 24);
-    assert!(row(&buffer, 23).is_empty() && row(&buffer, 0).is_empty());
+    assert!(row(&buffer, 22).is_empty() && row(&buffer, 0).is_empty());
     assert_eq!(picker_box(&mut app).1[0], "  (no chats)");
 }
 
