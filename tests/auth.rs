@@ -127,12 +127,18 @@ fn an_account_renamed_to_its_trimmed_name_keeps_its_key_unless_the_name_is_taken
 }
 
 #[test]
-fn a_removed_account_leaves_the_file_and_cannot_be_removed_again() {
+fn a_removed_account_leaves_the_file_and_cannot_be_removed_again_and_a_change_the_config_cannot_save_is_undone() {
     let (memory, runtime) = two_accounts();
     runtime.remove_account(openrouter::KEY, "Personal").unwrap();
     let missing = runtime.remove_account(openrouter::KEY, "Personal").unwrap_err();
     assert!(matches!(missing, Error::UnknownAccount { .. }));
-    assert_eq!(read(&memory)["accounts"], json!({"openrouter": {"My Work": {"type": "none"}}}));
+    let left = read(&memory);
+    assert_eq!(left["accounts"], json!({"openrouter": {"My Work": {"type": "none"}}}));
+    memory.fail(Name::Config, Some("blocked"));
+    let renamed = runtime.rename_account(openrouter::KEY, "My Work", "Home").map(drop);
+    let refused = [renamed, runtime.remove_account(openrouter::KEY, "My Work")];
+    assert!(matches!(refused, [Err(Error::Config(_)), Err(Error::Config(_))]), "{refused:?}");
+    assert_eq!(read(&memory), left);
 }
 
 #[test]
