@@ -62,11 +62,17 @@ fn a_click_outside_a_box_does_nothing_and_the_box_owns_every_key() {
 }
 
 #[test]
-fn a_wide_boxs_title_is_its_name() {
-    let (mut app, _) = boxed();
-    let buffer = draw(&mut app, 200, 200);
-    let (area, title, _) = app.box_areas();
-    assert_eq!(cells(&buffer, title.y, area.x, area.right()).trim_end(), "  Chats — Modified ↓");
+fn a_wide_glyph_cut_by_a_boxs_edge_neither_covers_its_shadow_nor_leaves_a_bare_cell_past_it() {
+    let (mut app, _events) = start();
+    draw(&mut app, 200, 30);
+    let (area, left) = (app.box_areas().0, app.transcript_left());
+    let (opening, closing) = ("🙂 left".to_owned(), format!("{}🙂", "x".repeat(usize::from(area.right() - 1 - left))));
+    chat_of(&mut app, &[User(&opening), User(&closing)]);
+    let shown = draw(&mut app, 200, 30);
+    let [first, last] = [&opening, &closing].map(|text| row_of(&shown, text));
+    command(&mut app, "/chat");
+    let buffer = draw(&mut app, 200, 30);
+    assert_eq!((buffer[(area.x, first)].bg, buffer[(area.right(), last)].bg), (P.shadow, P.base));
 }
 
 #[test]

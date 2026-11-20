@@ -5,7 +5,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph, Widget};
 
 use super::app::{App, Focus, Report, Selection};
 use super::commands::{COMMANDS, argument_hint};
@@ -522,8 +522,13 @@ impl App {
         let Some(surface) = self.boxes.last_mut() else {
             return;
         };
-        frame.render_widget(Clear, area);
         let buffer = frame.buffer_mut();
+        for (x, y) in (area.top()..area.bottom()).flat_map(|y| [(area.x - 1, y), (area.right() - 1, y)]) {
+            if width(buffer[(x, y)].symbol()) > 1 {
+                buffer.set_string(x, y, "  ", buffer[(x, y)].style());
+            }
+        }
+        Clear.render(area, buffer);
         buffer.set_style(area, theme::screen().bg(P.shadow));
         surface.render(buffer, content);
         draw_footer(buffer, &footer, below);
