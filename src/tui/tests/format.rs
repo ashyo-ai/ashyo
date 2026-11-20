@@ -610,12 +610,9 @@ fn the_prose_centers_in_a_page_its_header_and_text_at_the_pages_edge() {
 }
 
 #[test]
-fn the_empty_line_and_the_spinner_line_up_with_the_page() {
+fn the_empty_line_lines_up_with_the_page() {
     let (mut app, _events) = start();
     new_chat(&mut app);
     let buffer = draw(&mut app, 160, 30);
     assert_eq!(row(&buffer, row_of(&buffer, "No messages")), format!("{}No messages yet.", " ".repeat(5)));
-    set_live(&mut app, Generate::Send(String::new()));
-    let buffer = draw(&mut app, 160, 30);
-    assert_eq!(row(&buffer, app.layout.transcript + 1), format!("{}⠋ Generating… 0s", " ".repeat(5)));
 }

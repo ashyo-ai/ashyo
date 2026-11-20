@@ -391,9 +391,8 @@ fn the_wheel_scrolls_the_transcript_unpinning_it_and_the_window_holds() {
 }
 
 #[test]
-fn the_wheel_does_nothing_over_the_search_line_the_activity_and_notice_lines_the_blank_rows_or_the_status_bar() {
+fn the_wheel_does_nothing_over_the_search_line_the_notice_line_the_blank_rows_or_the_status_bar() {
     let (mut app, _) = scrolled_transcript();
-    set_live(&mut app, Generate::Send(String::new()));
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Char('/')]);
     app.set_notice(Some(Report::Notice("noted".to_owned())));
@@ -402,7 +401,7 @@ fn the_wheel_does_nothing_over_the_search_line_the_activity_and_notice_lines_the
     for y in (layout.transcript..layout.text_top() - 1).chain([0, layout.status_top(), layout.status_top() + 1]) {
         mouse(&mut app, MouseEventKind::ScrollUp, 5, y);
     }
-    assert_eq!((shown_transcript(&app).top, layout.activity, layout.refusal), (top, 2, 1));
+    assert_eq!((shown_transcript(&app).top, layout.refusal), (top, 1));
 }
 
 #[test]
@@ -447,9 +446,8 @@ fn a_side_panel_ignores_a_click_and_a_wheel_turn_and_a_click_in_the_composer_cou
 }
 
 #[test]
-fn the_dock_rises_over_the_transcript_moving_none_of_its_text_and_the_rows_it_covers_take_no_drag_click_or_wheel() {
+fn the_dock_rises_over_the_transcript_moving_none_of_its_text_and_the_rows_it_covers_take_no_drag_or_wheel() {
     let (mut app, _) = scrolled_transcript();
-    set_live(&mut app, Generate::Send(String::new()));
     let text = |buffer: &Buffer| (0..6).map(|y| cells(buffer, y, 2, 78)).collect::<Vec<_>>();
     let shown = text(&draw(&mut app, 80, 24));
     draw(&mut app, 80, 12);
@@ -459,16 +457,14 @@ fn the_dock_rises_over_the_transcript_moving_none_of_its_text_and_the_rows_it_co
     mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 10, 10);
     let held = (shown_session(&app).selection.on, app.search_line().is_none());
     let (buffer, layout) = (draw(&mut app, 80, 24), app.layout);
-    mouse(&mut app, MouseEventKind::ScrollUp, 5, 6);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, layout.visible());
     mouse(&mut app, MouseEventKind::ScrollDown, 5, layout.dock_top());
     let open = app.dock.as_ref().map(|open| (open.offset, open.cursor));
     let kept = (held, text(&buffer), shown_transcript(&app).pinned, open);
     assert_eq!(kept, ((false, true), shown.clone(), true, Some((3, 3))), "no drag, search line or wheel under it");
-    assert_eq!([6, 7, 8].map(|y| row(&buffer, y)), ["", "⠋ Generating… 0s", ""], "drawn over the transcript");
-    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 7);
-    let picked = shown_session(&app).selection.anchor.is_some();
-    assert_eq!((app.focus, app.dock.is_some(), picked), (Focus::Transcript, false, false), "the list closes");
-    assert_eq!(text(&draw(&mut app, 80, 24)), shown, "and the transcript stays put");
+    assert_eq!(row(&buffer, layout.visible()), "", "drawn over the transcript");
+    to_transcript(&mut app);
+    assert_eq!((app.dock.is_none(), text(&draw(&mut app, 80, 24))), (true, shown), "the list closes, the text stays");
 }
 
 fn two_turns() -> App {
@@ -1082,8 +1078,8 @@ fn parked_mid_reply() -> Parked {
 #[test]
 fn a_parked_chats_reply_goes_on_off_screen() {
     let Parked { mut app, long, .. } = parked_mid_reply();
-    draw(&mut app, 80, 24);
-    assert_eq!((app.live().is_none(), app.layout.activity), (true, 0), "the activity row is the shown chat's");
+    assert!(app.live().is_none());
+    assert_hides(&mut app, "interrupt");
     let parked = app.parked.iter().find(|session| session.chat.id == long).unwrap();
     assert_eq!(parked.chat.live.as_ref().unwrap().content, "Once upon");
 }

@@ -1,6 +1,8 @@
 use ashyo::chat::{Input, Timestamp};
 
 use super::*;
+use crate::tui::status::scanner;
+use crate::tui::theme;
 
 #[test]
 fn an_empty_screen_is_the_transcript_over_a_blank_row_a_one_row_composer_band_and_the_status_row_over_a_blank_row() {
@@ -65,12 +67,12 @@ fn a_box_sees_a_one_row_composer_and_the_draft_returns_as_it_stood() {
 #[test]
 fn the_layout_shares_its_rows_between_the_prompt_the_dock_and_the_transcript() {
     for (layout, prompt, prompt_content, dock, transcript) in [
-        (Layout::new(24, true, Some((2, 1)), false, 1, 0), 3, 1, 0, 13),
-        (Layout::new(20, false, Some((2, 30)), false, 1, 0), 8, 6, 0, 6),
-        (Layout::new(12, true, Some((2, 30)), false, 30, 0), 2, 0, 0, 2),
-        (Layout::new(14, true, None, false, 30, 0), 0, 0, 0, 6),
-        (Layout::new(24, false, None, false, 1, 4), 0, 0, 4, 18),
-        (Layout::new(12, true, None, false, 1, 10), 0, 0, 4, 4),
+        (Layout::new(24, Some((2, 1)), false, 1, 0), 3, 1, 0, 15),
+        (Layout::new(20, Some((2, 30)), false, 1, 0), 8, 6, 0, 6),
+        (Layout::new(12, Some((2, 30)), false, 30, 0), 2, 0, 0, 4),
+        (Layout::new(14, None, false, 30, 0), 0, 0, 0, 6),
+        (Layout::new(24, None, false, 1, 4), 0, 0, 4, 18),
+        (Layout::new(12, None, false, 1, 10), 0, 0, 6, 6),
     ] {
         let shared = (layout.prompt, layout.prompt_content, layout.dock, layout.transcript);
         assert_eq!(shared, (prompt, prompt_content, dock, transcript));
@@ -365,13 +367,15 @@ fn the_status_lines_right_reads_the_model_then_the_context_measure_in_the_dim_gr
 }
 
 #[test]
-fn a_narrow_status_line_drops_the_right_whole_then_the_lefts_pieces_after_the_title() {
+fn a_narrow_status_line_drops_the_right_whole_then_the_lefts_pieces_after_the_title_or_the_working_indicator() {
     let mut app = picnic();
     command(&mut app, "/inspect");
     app.copy_out("x");
     gauged(&mut app);
     assert_eq!(row(&draw(&mut app, 58, 24), 22), "Picnic · inspect · copied");
     assert_eq!(row(&draw(&mut app, 24, 24), 22), "Picnic · copied");
+    set_live(&mut app, Generate::Send(String::new()));
+    assert_eq!(row(&draw(&mut app, 39, 24), 22), "■⬝⬝⬝⬝⬝⬝⬝ interrupt ctrl+q · 0s · copied");
 }
 
 #[test]
@@ -667,26 +671,37 @@ fn generating() -> (App, mpsc::Sender<StreamEvent>, String) {
     (app, events, id)
 }
 
-fn activity(app: &mut App) -> String {
-    row(&draw(app, 80, 24), app.layout.transcript + 1)
-}
-
 #[test]
-fn a_generations_activity_row_spins_in_the_accent_over_muted_words_a_stall_skipping_steps_on_a_grid_from_its_start() {
+fn a_replys_scanner_interrupt_key_and_time_lead_the_status_bar_a_stall_skipping_to_the_step_its_40_ms_grid_reached() {
     let (mut app, ..) = generating();
     advance(370);
-    let (buffer, at) = (draw(&mut app, 80, 24), app.layout.transcript + 1);
-    assert_eq!((&*row(&buffer, at), app.tick()), ("⠸ Generating… 0s", Some(app.now() + Duration::from_millis(110))));
-    assert_eq!((fg_at(&buffer, 0, at), fg_at(&buffer, 2, at)), (P.accent, P.muted));
+    let buffer = draw(&mut app, 80, 24);
+    let shown = (row(&buffer, 22), app.tick());
+    assert_eq!(shown, ("⬝⬝⬝■■■■■ interrupt ctrl+q · 0s".to_owned(), Some(app.now() + Duration::from_millis(30))));
+    let colors = [9, 19, 26, 28].map(|x| buffer[(x, 22)].fg);
+    assert_eq!((colors, buffer[(9, 22)].modifier), ([P.text, P.dim, P.muted, P.dim], Modifier::BOLD));
+}
+
+fn scanned(step: u32) -> (String, Vec<Color>) {
+    theme::show(ColorScheme::BlueGraphite);
+    let cells = scanner(step);
+    (cells.iter().map(|cell| cell.content.as_ref()).collect(), cells.iter().filter_map(|cell| cell.style.fg).collect())
 }
 
 #[test]
-fn a_box_ends_above_the_activity_row_over_a_notice() {
-    let (mut app, ..) = generating();
-    ctrl(&mut app, 's');
-    app.report(Report::Notice("Noted.".to_owned()));
-    let buffer = draw(&mut app, 80, 24);
-    assert_eq!(row(&buffer, app.layout.prompt_top() - 1), "⠋ Generating… 0s");
+fn the_scanners_head_sweeps_right_and_back_holding_at_each_end_while_its_trail_drains() {
+    assert_eq!(
+        [0, 7, 9, 14, 18, 24, 30, 54].map(|step| scanned(step).0),
+        ["■⬝⬝⬝⬝⬝⬝⬝", "⬝⬝■■■■■■", "⬝⬝⬝■■■■■", "⬝⬝⬝⬝⬝⬝⬝⬝", "⬝⬝⬝⬝⬝■■■", "■■■■■■⬝⬝", "⬝⬝⬝⬝⬝⬝⬝⬝", "■⬝⬝⬝⬝⬝⬝⬝"]
+    );
+}
+
+#[test]
+fn the_scanners_head_and_trail_blend_the_accent_into_the_background_and_its_unlit_cells_breathe() {
+    let rgb = |colors: &[(u8, u8, u8)]| colors.iter().map(|&(r, g, b)| Color::Rgb(r, g, b)).collect::<Vec<_>>();
+    let trail = [(27, 43, 58), (35, 57, 78), (48, 82, 111), (67, 119, 162), (102, 183, 231), (97, 175, 239)];
+    assert_eq!(scanned(5).1, rgb(&[&trail[..], &[(53, 91, 124); 2]].concat()));
+    assert_eq!([scanned(0).1[1], scanned(7).1[0]], *rgb(&[(27, 43, 58), (63, 111, 151)]), "from 0.3 to full");
 }
 
 #[test]
@@ -700,8 +715,7 @@ fn a_reply_not_yet_started_reads_waiting_longer_as_its_seconds_pass() {
         (22_000, "  Provider is taking unusually long… (30s)", "30s"),
     ] {
         advance(millis);
-        let row = activity(&mut app);
-        assert!(row.ends_with(&format!("Generating… {time}")), "{row}");
+        assert!(status(&mut app).ends_with(&format!("ctrl+q · {time}")));
         assert_shows(&mut app, label);
     }
 }
@@ -723,8 +737,7 @@ fn a_replys_deltas_replace_the_waiting_line_and_its_time_reads_in_minutes() {
     assert_hides(&mut app, "Provider is taking");
     assert_shows(&mut app, "  Once upon a time");
     advance(35_000);
-    let row = activity(&mut app);
-    assert!(row.ends_with(" Generating… 1m 05s"), "{row}");
+    assert!(status(&mut app).ends_with("ctrl+q · 1m 05s"));
 }
 
 #[test]
@@ -744,7 +757,7 @@ fn a_failed_generation_replaces_the_older_report_and_takes_its_reply_down() {
     app.handle_event(StreamEvent::Failed { chat_id: id, error: Error::ApiKeyRequired });
     assert_eq!((app.live().is_none(), failure(&mut app).as_deref()), (true, Some("API key is required.")));
     assert_hides(&mut app, "Once upon a time");
-    assert_hides(&mut app, "Generating");
+    assert_hides(&mut app, "interrupt");
 }
 
 #[test]
@@ -2056,25 +2069,14 @@ fn a_drag_selects_nothing_once_its_start_is_gone() {
 }
 
 #[test]
-fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
+fn a_drag_past_the_transcripts_last_row_stays_on_its_drawn_rows() {
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
-    set_live(&mut app, Generate::Send(String::new()));
     draw(&mut app, 80, 24);
-    let layout = app.layout;
-    assert_eq!(layout.activity, 2);
-    for y in [layout.transcript, layout.transcript + 1] {
-        app.focus = Focus::Composer;
-        drag(&mut app, (10, y), (20, y));
-        assert!(app.focus == Focus::Transcript && app.output.is_empty());
-    }
-    hold(&mut app, (4, 0), (10, layout.transcript + 1));
-    let (_, head) = shown_session(&app).selection_bounds().unwrap();
-    assert!(
-        shown_transcript(&app).blocks.start(head.0) + head.1
-            < shown_transcript(&app).top + usize::from(layout.transcript),
-        "the drag stays on the transcript's drawn rows"
-    );
+    let rows = app.layout.transcript;
+    hold(&mut app, (4, 0), (10, rows + 1));
+    let ((_, head), transcript) = (shown_session(&app).selection_bounds().unwrap(), shown_transcript(&app));
+    assert!(transcript.blocks.start(head.0) + head.1 < transcript.top + usize::from(rows));
 }
 
 #[test]

@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use ashyo::config::ColorScheme;
 use ashyo::view::Loading;
 use ratatui::Frame;
@@ -36,15 +34,10 @@ pub const EDIT_QUIT_QUESTION: &str = "A message edit is open. Quit anyway? [y/N]
 pub const BOTH_QUIT_QUESTION: &str = "A generation is running and a message edit is open. Quit anyway? [y/N]";
 const QUIT_KEYS: &str = "  y: quit   n / esc: keep working";
 
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-
-pub const SPIN: Duration = Duration::from_millis(120);
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Layout {
     pub transcript: u16,
     pub gap: u16,
-    pub activity: u16,
     pub prompt: u16,
     pub prompt_content: u16,
     pub refusal: u16,
@@ -53,19 +46,11 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn new(
-        height: u16,
-        active: bool,
-        prompt: Option<(u16, usize)>,
-        refused: bool,
-        text: usize,
-        rows: usize,
-    ) -> Layout {
+    pub fn new(height: u16, prompt: Option<(u16, usize)>, refused: bool, text: usize, rows: usize) -> Layout {
         let height = i32::from(height);
-        let activity = if active { 2 } else { 0 };
         let refusal = i32::from(refused);
-        let mut avail = height - activity - refusal - FIXED_ROWS;
-        let mut layout = Layout { activity: activity as u16, refusal: refusal as u16, ..Layout::default() };
+        let mut avail = height - refusal - FIXED_ROWS;
+        let mut layout = Layout { refusal: refusal as u16, ..Layout::default() };
         if let Some((chrome, content)) = prompt {
             let chrome = i32::from(chrome);
             let cap = ((f64::from(height) * PROMPT_CAP) as i32).min(avail - MIN_TRANSCRIPT_ROWS - 1);
@@ -87,7 +72,7 @@ impl Layout {
     }
 
     pub fn prompt_top(&self) -> u16 {
-        self.visible() + self.gap + self.activity
+        self.visible() + self.gap
     }
 
     pub fn refusal_top(&self) -> u16 {
@@ -246,9 +231,7 @@ impl App {
     }
 
     pub fn box_areas(&self) -> (Rect, Rect, Rect) {
-        let layout = self.layout;
-        let below = if layout.activity > 0 { layout.prompt_top() - 1 } else { layout.composer_top().saturating_sub(1) };
-        box_areas(self.frame_area(), below)
+        box_areas(self.frame_area(), self.layout.composer_top().saturating_sub(1))
     }
 
     fn layout_with(&self, dock: usize) -> Layout {
@@ -257,7 +240,7 @@ impl App {
             (chrome, self.prompt_lines().len())
         });
         let (refused, composer) = (self.aside().is_some(), self.composer.editor.rows(self.composer_width()));
-        let mut layout = Layout::new(self.size.1, self.live().is_some(), prompt, refused, composer, dock);
+        let mut layout = Layout::new(self.size.1, prompt, refused, composer, dock);
         if !self.boxes.is_empty() {
             layout.gap = layout.body - 1;
             layout.body = 1;
@@ -295,12 +278,11 @@ impl App {
         let risen = Rect { y: self.layout.visible(), height: self.layout.dock, ..self.center() };
         frame.render_widget(Clear, risen);
         frame.buffer_mut().set_style(risen, theme::screen());
-        self.render_activity(frame);
         self.render_prompt(frame);
         self.render_composer(frame);
         self.render_dock(frame);
         let (left, columns) = self.strip();
-        let status = status::line(self.shown.as_ref(), self.flashed(), columns.into());
+        let status = status::line(self.shown.as_ref(), self.flashed(), self.now(), columns.into());
         frame.buffer_mut().set_line(left, self.layout.status_top(), &status, columns);
         self.render_box(frame);
         self.render_search(frame);
@@ -423,27 +405,6 @@ impl App {
         if let (Some(asked), Some(y)) = (asked, anchor) {
             asked.popup.draw(buffer, Rect::new(0, 0, self.size.0, self.layout.visible()), (left, y as u16));
         }
-    }
-
-    fn render_activity(&self, frame: &mut Frame) {
-        let Some(live) = self.live() else {
-            return;
-        };
-        let now = self.now();
-        let spinner = SPINNER[live.spun(now) as usize % SPINNER.len()];
-        let seconds = now.saturating_duration_since(live.started).as_secs();
-        let time = match seconds {
-            0..60 => format!("{seconds}s"),
-            60..3600 => format!("{}m {:02}s", seconds / 60, seconds % 60),
-            _ => format!("{}h {:02}m", seconds / 3600, seconds % 3600 / 60),
-        };
-        let line = Line::from(vec![
-            Span::styled(spinner, bold(P.accent)),
-            Span::raw(" "),
-            Span::styled(format!("Generating… {time}"), fg(P.muted)),
-        ]);
-        let ((left, columns), y) = (self.strip(), self.layout.prompt_top() - 1);
-        frame.buffer_mut().set_line(left, y, &line, columns);
     }
 
     fn render_prompt(&mut self, frame: &mut Frame) {

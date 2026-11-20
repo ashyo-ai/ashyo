@@ -1,13 +1,19 @@
-use ratatui::style::Style;
+use std::time::{Duration, Instant};
+
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
+use super::app::Live;
 use super::format::{spans_width, width};
 use super::session::Session;
-use super::theme::{P, fg};
+use super::theme::{P, bold, fg};
 
 pub const TEMPORARY: &str = " (temp)";
 
 const RIGHT_GAP: usize = 2;
+
+pub const SPIN: Duration = Duration::from_millis(40);
+const TRAIL: [(f64, f64); 6] = [(1.0, 1.0), (0.9, 1.15), (0.65, 1.0), (0.42, 1.0), (0.27, 1.0), (0.18, 1.0)];
 
 #[expect(clippy::cast_precision_loss)]
 pub fn count(tokens: i64) -> String {
@@ -28,15 +34,56 @@ pub fn percent_of(part: i64, whole: i64) -> f64 {
     if whole > 0 { part as f64 * 100.0 / whole as f64 } else { 0.0 }
 }
 
-pub fn line(session: Option<&Session>, flash: Option<&str>, columns: usize) -> Line<'static> {
+fn shade(strength: f64, brighten: f64) -> Color {
+    let (Color::Rgb(r, g, b), Color::Rgb(red, green, blue)) = (P.accent, P.base) else { return P.accent };
+    let lit = |at: u8| (f64::from(at) * brighten).min(255.0) * strength;
+    let channel = |at: u8, under: u8| (lit(at) + f64::from(under) * (1.0 - strength)).round() as u8;
+    Color::Rgb(channel(r, red), channel(g, green), channel(b, blue))
+}
+
+pub fn scanner(step: u32) -> Vec<Span<'static>> {
+    let frame = (step % 54) as i32;
+    let (head, ahead, held, rise) = match frame {
+        0..8 => (frame, 1, 0, f64::from(frame) / 7.0),
+        8..17 => (7, 1, frame - 8, 1.0 - f64::from(frame - 8) / 9.0),
+        17..24 => (23 - frame, -1, 0, f64::from(frame - 17) / 6.0),
+        _ => (0, -1, frame - 24, 1.0 - f64::from(frame - 24) / 30.0),
+    };
+    let unlit = Span::styled("⬝", fg(shade(0.6 * (0.3 + 0.7 * rise), 1.0)));
+    (0..8)
+        .map(|cell| match usize::try_from((head - cell) * ahead + held).ok().and_then(|at| TRAIL.get(at)) {
+            Some(&(strength, brighten)) => Span::styled("■", fg(shade(strength, brighten))),
+            None => unlit.clone(),
+        })
+        .collect()
+}
+
+fn joined(pieces: &[Vec<Span<'static>>]) -> Vec<Span<'static>> {
+    pieces.join(&[Span::styled(" ", fg(P.dim)), Span::styled("·", fg(P.muted)), Span::styled(" ", fg(P.dim))][..])
+}
+
+fn working(live: &Live, now: Instant) -> Vec<Span<'static>> {
+    let seconds = now.saturating_duration_since(live.started).as_secs();
+    let time = match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m {:02}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {:02}m", seconds / 3600, seconds % 3600 / 60),
+    };
+    let mut lead = scanner(live.spun(now));
+    lead.extend([Span::raw(" "), Span::styled("interrupt", bold(P.text)), Span::styled(" ctrl+q", fg(P.dim))]);
+    joined(&[lead, vec![Span::styled(time, fg(P.dim))]])
+}
+
+pub fn line(session: Option<&Session>, flash: Option<&str>, now: Instant, columns: usize) -> Line<'static> {
     let base = fg(P.dim);
-    let plain = |text: String| Span::styled(text, fg(P.text));
+    let plain = |text: String| vec![Span::styled(text, fg(P.text))];
     let mut left = Vec::new();
     let mut right = Vec::new();
     if let Some(Session { chat, transcript, .. }) = session {
-        left.push(Span::styled(format!("{}{}", chat.name, if chat.temporary { TEMPORARY } else { "" }), base));
+        let title = vec![Span::styled(format!("{}{}", chat.name, if chat.temporary { TEMPORARY } else { "" }), base)];
+        left.push(chat.live.as_ref().map_or(title, |live| working(live, now)));
         if chat.inspector {
-            left.push(Span::styled("inspect", fg(P.warning)));
+            left.push(vec![Span::styled("inspect", fg(P.warning))]);
         }
         if let Some((first, last)) = chat.selection().filter(|_| chat.anchor.is_some()) {
             left.push(plain(format!("{} selected", last - first + 1)));
@@ -56,16 +103,6 @@ pub fn line(session: Option<&Session>, flash: Option<&str>, columns: usize) -> L
         }
     }
     left.extend(flash.map(|text| plain(text.to_owned())));
-    let joined = |pieces: &[Span<'static>]| {
-        let mut spans = Vec::new();
-        for (i, piece) in pieces.iter().enumerate() {
-            if i > 0 {
-                spans.extend([Span::styled(" ", base), Span::styled("·", fg(P.muted)), Span::styled(" ", base)]);
-            }
-            spans.push(piece.clone());
-        }
-        spans
-    };
     let mut spans = joined(&left);
     let right = right.join(" · ");
     let pad = columns.checked_sub(spans_width(&spans) + RIGHT_GAP + width(&right)).filter(|_| !right.is_empty());
