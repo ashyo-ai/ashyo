@@ -15,7 +15,7 @@ use crate::support::json::map;
 use crate::support::logs;
 use crate::support::memory::Memory;
 use crate::support::scratch::{self, runtime};
-use crate::support::staging::{self, STUB_ACCOUNT, awaited, closed, scalar, sql, test_model_chat, wait_refreshed};
+use crate::support::staging::{self, STUB_ACCOUNT, awaited, closed, scalar, sql, test_model_chat};
 use crate::transcript::Format;
 use crate::view::Loading;
 
@@ -701,27 +701,22 @@ fn a_change_the_name_depends_on_clears_it_at_once_from_the_chat_or_its_preset_an
 }
 
 #[test]
-fn a_name_fetched_with_settings_changed_since_its_ask_lands_only_under_the_settings_it_was_fetched_with() {
+fn a_name_fetched_under_settings_since_changed_back_is_dropped_and_its_ask_left_unasked_to_be_asked_again() {
     let (runtime, id, gate, requests, arrived) = routed_chat(0, &[]);
     runtime.save_preset_as(&id, Kind::Connection, "Router").unwrap();
-    let events = runtime.stream_events();
     {
         let mut shared = runtime.lock();
-        let (opening, _) = shared.ask_name(&id, false).unwrap();
+        let (opening, ask) = shared.ask_name(&id, false).unwrap();
         shared.config.update_item(Kind::Connection, "Router", &map(json!({"model": "b"}))).unwrap();
         let asked = id.clone();
-        let refresh = move |runtime: &Runtime| runtime.refresh_opening(&asked, Some(opening), false, true);
+        let refresh = move |runtime: &Runtime| runtime.refresh_opening(&asked, Some(opening), false, ask);
         runtime.spawn_worker("connection-metadata", refresh, |_, _| {});
     }
     arrived.recv_timeout(Duration::from_secs(10)).expect("the request asked under a and fetched under b arrives");
-    runtime.chat_status(&id).unwrap();
-    wait_refreshed(&events, &id);
-    edit_preset(&runtime, &id, "a");
-    wait_refreshed(&events, &id);
+    let pending = edit_preset(&runtime, &id, "a");
     gate.open();
     runtime.wait_idle();
-    let name = runtime.chat_status(&id).unwrap().name;
-    assert_eq!((name.as_deref(), received(&requests).len()), (Some("A"), 3));
+    assert_eq!((pending, named(&runtime, &id).as_deref(), received(&requests).len()), (None, Some("A"), 2));
 }
 
 #[test]
@@ -733,8 +728,8 @@ fn a_failed_name_request_is_asked_again_by_a_refresh_or_a_test_not_a_status_read
     runtime.wait_idle();
     runtime.test_chat_connection(&id).unwrap();
     let mut shared = runtime.lock();
-    let naming = shared.chat(&id).unwrap().state.naming(&shared.config);
-    shared.name_model(&id, naming, Named::Failed);
+    let (naming, spent) = (shared.chat(&id).unwrap().state.naming(&shared.config), shared.requests);
+    shared.land_name(&id, spent, Some((naming, Named::Failed)));
     drop(shared);
     let name = runtime.chat_status(&id).unwrap().name;
     assert_eq!((failed, asked, name.as_deref(), received(&requests).len()), (None, 1, Some("A"), 3));

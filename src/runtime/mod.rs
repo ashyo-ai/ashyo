@@ -115,28 +115,29 @@ impl Shared {
         self.open_chats.get_mut(id)
     }
 
-    fn ask_name(&mut self, id: &str, again: bool) -> Option<(u64, bool)> {
+    fn ask_name(&mut self, id: &str, again: bool) -> Option<(u64, Option<u64>)> {
         let (config, chat) = (&self.config, self.open_chats.get_mut(id)?);
         let naming = chat.state.naming(config);
         let failed = |named: &Named| again && *named == Named::Failed;
         if chat.named.as_ref().is_some_and(|(asked, named)| *asked == naming && !failed(named)) {
-            return Some((chat.opening, false));
+            return Some((chat.opening, None));
         }
         let provider = chat.state.provider(config);
         let listed = provider.is_some_and(|key| key.adapter().names_models());
         let typed = chat.state.model(config).ok().flatten().filter(|_| !listed);
-        let asking = provider.is_some() && typed.is_none();
-        chat.named = Some((naming, if asking { Named::Asked } else { Named::Answered(typed) }));
-        Some((chat.opening, asking))
+        let ask = (provider.is_some() && typed.is_none()).then(|| {
+            self.requests += 1;
+            self.requests
+        });
+        chat.named = Some((naming, ask.map_or(Named::Answered(typed), Named::Asked)));
+        Some((chat.opening, ask))
     }
 
-    fn name_model(&mut self, id: &str, naming: Naming, named: Named) {
-        let config = &self.config;
-        let Some(chat) = self.open_chats.get_mut(id).filter(|chat| chat.state.naming(config) == naming) else {
-            return;
-        };
-        if named != Named::Failed || matches!(&chat.named, Some((asked, Named::Asked)) if *asked == naming) {
-            chat.named = Some((naming, named));
+    fn land_name(&mut self, id: &str, ask: u64, fetched: Option<(Naming, Named)>) {
+        let (config, chat) = (&self.config, self.open_chats.get_mut(id));
+        if let Some(chat) = chat.filter(|chat| matches!(chat.named, Some((_, Named::Asked(pending))) if pending == ask))
+        {
+            chat.named = fetched.filter(|(naming, _)| *naming == chat.state.naming(config));
         }
     }
 

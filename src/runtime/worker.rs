@@ -116,13 +116,13 @@ impl Runtime {
     }
 
     pub(super) fn start_refresh(&self, chat_id: &str, sizing: bool) {
-        let Some((opening, naming)) = self.lock().ask_name(chat_id, sizing).filter(|&(_, naming)| sizing || naming)
+        let Some((opening, ask)) = self.lock().ask_name(chat_id, sizing).filter(|&(_, ask)| sizing || ask.is_some())
         else {
             return;
         };
         let chat_id = chat_id.to_owned();
         let refresh = move |runtime: &Runtime| {
-            let refreshed = runtime.refresh_opening(&chat_id, Some(opening), sizing, naming);
+            let refreshed = runtime.refresh_opening(&chat_id, Some(opening), sizing, ask);
             (chat_id, refreshed)
         };
         self.spawn_worker("connection-metadata", refresh, |runtime, refreshed| {

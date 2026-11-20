@@ -76,7 +76,7 @@ pub type Naming = [Value; 5];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Named {
-    Asked,
+    Asked(u64),
     Failed,
     Answered(Option<String>),
 }

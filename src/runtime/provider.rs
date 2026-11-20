@@ -5,7 +5,7 @@ use log::{Level, debug, log, warn};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, Message, Named, Patch, token_count};
+use crate::chat::{self, Chat, Message, Named, Naming, Patch, token_count};
 use crate::config::{Config, EndpointIntent, GenerationType, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
     Estimator, Plan, ProviderCounts, Replan, Snapshot, collect_system_prompt_candidate,
@@ -64,6 +64,21 @@ pub(crate) fn counted<T, E: std::error::Error + 'static>(result: Result<T, E>, w
 
 pub(crate) fn stored_count(count: i64) -> u32 {
     u64::try_from(count).map_or(0, token_count)
+}
+
+struct Landing<'a> {
+    runtime: &'a Runtime,
+    chat_id: &'a str,
+    ask: Option<u64>,
+    fetched: Option<(Naming, Named)>,
+}
+
+impl Drop for Landing<'_> {
+    fn drop(&mut self) {
+        if let Some(ask) = self.ask {
+            self.runtime.lock().land_name(self.chat_id, ask, self.fetched.take());
+        }
+    }
 }
 
 pub struct Connection<'a> {
@@ -340,8 +355,9 @@ impl Runtime {
         chat_id: &str,
         opening: Option<u64>,
         sizing: bool,
-        naming: bool,
+        ask: Option<u64>,
     ) -> Result<bool> {
+        let mut landing = Landing { runtime: self, chat_id, ask, fetched: None };
         let connection = match self.connection(chat_id) {
             Err(Error::Chat(chat::Error::NoProvider)) => return Ok(false),
             Err(Error::ChatNotLoaded) if opening.is_some() => return Ok(false),
@@ -353,7 +369,10 @@ impl Runtime {
         }
         let (chat, config) = (&connection.chat, &connection.config);
         let size = sizing.then(|| fetch_chat_connection_context_size(chat, config, &connection)).flatten();
-        let name = naming.then(|| learned(connection.model_name(), "Fetching the model name")).flatten();
+        landing.fetched = ask.map(|_| {
+            let name = learned(connection.model_name(), "Fetching the model name");
+            (chat.state.naming(config), name.map_or(Named::Failed, Named::Answered))
+        });
         let mut shared = self.lock();
         match shared.open_chat(chat_id).map(|open| open.opening) {
             Some(open) if open == opening => {}
@@ -362,7 +381,7 @@ impl Runtime {
                 return Ok(false);
             }
             Some(_) => {
-                if size.is_some() || name.is_some() {
+                if size.is_some() || matches!(landing.fetched, Some((_, Named::Answered(_)))) {
                     warn!(
                         "Fetching chat {chat_id}'s connection metadata learned nothing: the chat \
                          was reopened while it was fetched"
@@ -370,9 +389,6 @@ impl Runtime {
                 }
                 return Ok(false);
             }
-        }
-        if naming {
-            shared.name_model(chat_id, chat.state.naming(config), name.map_or(Named::Failed, Named::Answered));
         }
         if let Some(size) = size {
             let open = shared.open_chat(chat_id).expect("the chat was just found open");
@@ -384,8 +400,8 @@ impl Runtime {
 
     pub fn test_chat_connection(&self, chat_id: &str) -> Result<()> {
         self.connection(chat_id)?.test_connection()?;
-        let naming = self.lock().ask_name(chat_id, true).is_some_and(|(_, naming)| naming);
-        self.refresh_opening(chat_id, None, true, naming).map(drop)
+        let ask = self.lock().ask_name(chat_id, true).and_then(|(_, ask)| ask);
+        self.refresh_opening(chat_id, None, true, ask).map(drop)
     }
 
     pub fn list_library_connection_models(
