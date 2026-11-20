@@ -5,7 +5,7 @@ use log::{Level, debug, log, warn};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, Message, Patch, token_count};
+use crate::chat::{self, Chat, Message, Naming, Patch, token_count};
 use crate::config::{Config, EndpointIntent, GenerationType, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
     Estimator, Plan, ProviderCounts, Replan, Snapshot, collect_system_prompt_candidate,
@@ -74,6 +74,7 @@ pub struct Connection<'a> {
     pub(super) stop: Stop,
     stamps: RefCell<HashMap<(Uuid, Uuid), (u32, chat::Hash)>>,
     urls: RefCell<HashMap<EndpointIntent, Option<String>>>,
+    bodies: RefCell<HashMap<String, String>>,
 }
 
 impl<'a> Connection<'a> {
@@ -87,6 +88,7 @@ impl<'a> Connection<'a> {
             stop: Stop::never(),
             stamps: RefCell::new(HashMap::new()),
             urls: RefCell::new(HashMap::new()),
+            bodies: RefCell::new(HashMap::new()),
         })
     }
 
@@ -136,7 +138,12 @@ impl<'a> Connection<'a> {
     }
 
     pub(crate) fn http_get(&self, url: &str, error_message: &str) -> Result<String> {
-        Ok(self.runtime.http_get(url, &self.headers()?, error_message, &self.stop)?)
+        if let Some(body) = self.bodies.borrow().get(url) {
+            return Ok(body.clone());
+        }
+        let body = self.runtime.http_get(url, &self.headers()?, error_message, &self.stop)?;
+        self.bodies.borrow_mut().insert(url.to_owned(), body.clone());
+        Ok(body)
     }
 
     pub(crate) fn http_post(&self, url: &str, content: &str, error_message: &str) -> Result<String> {
@@ -248,8 +255,15 @@ impl<'a> Connection<'a> {
         let (Some(model), Ok(Some(url))) = (self.model(), self.url(EndpointIntent::ModelList)) else {
             return Ok(None);
         };
-        let body = self.http_get(&url, "Context window detection failed.")?;
+        let body = self.http_get(&url, "Model listing failed.")?;
         Ok(self.adapter().decode_model_list(&body).into_iter().find(|entry| entry.id == model))
+    }
+
+    fn model_name(&self) -> Result<Option<String>> {
+        if !self.adapter().names_models() {
+            return self.adapter().provider_model(self);
+        }
+        Ok(self.listed_model()?.map(|model| model.name))
     }
 
     pub(crate) fn resolve_content_tokens(&self, item: &Candidate) -> Option<i64> {
@@ -321,7 +335,13 @@ impl Runtime {
         Ok(provider.key.adapter().decode_model_provider_list(&body))
     }
 
-    pub(super) fn refresh_opening(&self, chat_id: &str, opening: Option<u64>) -> Result<bool> {
+    pub(super) fn refresh_opening(
+        &self,
+        chat_id: &str,
+        opening: Option<u64>,
+        sizing: bool,
+        naming: Option<Naming>,
+    ) -> Result<bool> {
         let connection = match self.connection(chat_id) {
             Err(Error::Chat(chat::Error::NoProvider)) => return Ok(false),
             Err(Error::ChatNotLoaded) if opening.is_some() => return Ok(false),
@@ -331,7 +351,9 @@ impl Runtime {
         if connection.chat.opening != opening {
             return Ok(false);
         }
-        let size = fetch_chat_connection_context_size(&connection.chat, &connection.config, &connection);
+        let (chat, config) = (&connection.chat, &connection.config);
+        let size = sizing.then(|| fetch_chat_connection_context_size(chat, config, &connection)).flatten();
+        let name = naming.is_some().then(|| learned(connection.model_name(), "Fetching the model name")).flatten();
         let mut shared = self.lock();
         let chat = match shared.open_chat(chat_id) {
             Some(chat) if chat.opening == opening => chat,
@@ -340,7 +362,7 @@ impl Runtime {
                 return Ok(false);
             }
             Some(_) => {
-                if size.is_some() {
+                if size.is_some() || name.is_some() {
                     warn!(
                         "Fetching chat {chat_id}'s connection metadata learned nothing: the chat \
                          was reopened while it was fetched"
@@ -349,8 +371,10 @@ impl Runtime {
                 return Ok(false);
             }
         };
+        if let Some(naming) = naming {
+            chat.name_model(config, naming, name.flatten());
+        }
         if let Some(size) = size {
-            let config = &connection.config;
             chat.set_setting(config, Kind::Connection, "context_size", &json!(size))?;
             shared.revise();
         }
@@ -359,7 +383,7 @@ impl Runtime {
 
     pub fn test_chat_connection(&self, chat_id: &str) -> Result<()> {
         self.connection(chat_id)?.test_connection()?;
-        self.refresh_opening(chat_id, None).map(drop)
+        self.refresh_opening(chat_id, None, true, None).map(drop)
     }
 
     pub fn list_library_connection_models(

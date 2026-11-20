@@ -527,13 +527,17 @@ impl<'a> Connection<'a> {
         message: &mut Message,
     ) -> Result<()> {
         message.reply_mut().provider = Some(self.key.label().into());
-        if let Some(model) = self.adapter().provider_model(&self)? {
-            message.reply_mut().model = Some(model.into());
+        let model = self.adapter().provider_model(&self)?;
+        if let Some(model) = &model {
+            message.reply_mut().model = Some(model.as_str().into());
         }
         self.stop = Stop::with_runtime(None, &self.runtime.stopped);
         {
             let mut shared = self.runtime.lock();
             let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+            if !self.adapter().names_models() {
+                chat.name_model(&self.config, self.chat.state.naming(&self.config), model);
+            }
             let turn = start_view(chat, target, message)?;
             shared.publish_turn(TurnEvent::Start, chat_id, turn);
             shared.publish_restamped(chat_id, target.turn_id(), &self.stamped());

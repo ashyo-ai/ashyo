@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -27,7 +28,10 @@ use bundle::{contents, sorted, user_turn, uuid};
 use estimate::{NoCounts, estimated, full_snapshot};
 use http::{Gate, Routes};
 use json::map;
-use staging::{add_model_turn, add_user_turn, scalar, sql, stage_stub_account, turn_view, wait_refreshed};
+use staging::{
+    STUB_ACCOUNT, add_model_turn, add_user_turn, compatible_chat, llamacpp_chat, openrouter_chat, scalar,
+    set_connection, sql, stage_stub_account, turn_view, wait_refreshed,
+};
 
 #[test]
 fn prepare_loads_the_defaults_on_a_first_run() {
@@ -969,6 +973,7 @@ fn a_chat_s_status_reuses_a_passed_settings_check_until_they_or_the_auth_file_s_
     let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: connection);
     runtime.update_chat_settings(&id, &patch).unwrap();
     let status = runtime.chat_status(&id).unwrap();
+    runtime.wait_idle();
     let reads = || memory.reads(Name::Credentials);
     let read = reads();
     assert_eq!((runtime.chat_status(&id).unwrap(), reads()), (status, read), "unread while its stamp stands");
@@ -982,4 +987,58 @@ fn a_chat_s_status_reuses_a_passed_settings_check_until_they_or_the_auth_file_s_
     let read = reads();
     runtime.chat_status(&id).unwrap_err();
     assert!(reads() > read, "a failure checked again whatever the stamp");
+}
+
+fn named(runtime: &Runtime, id: &str) -> Option<String> {
+    runtime.chat_status(id).unwrap();
+    runtime.wait_idle();
+    runtime.chat_status(id).unwrap().name
+}
+
+#[test]
+fn an_openrouter_chat_is_named_as_listed_an_alias_by_its_own_name_and_an_unlisted_model_not_at_all() {
+    let routes = Routes::default();
+    let models = staging::fixture("openrouter/models-tilde-alias.json");
+    routes.route("openrouter.ai", move |_, _| (200, models.clone()));
+    let runtime = scratch::prepare_on(&Memory::default(), &routes);
+    stage_stub_account(&runtime);
+    let name = |model| named(&runtime, &openrouter_chat(&runtime, model, None, json!({"account": STUB_ACCOUNT})));
+    let names = ["moonshotai/kimi-k3", "~z-ai/glm-latest", "~moonshotai/kimi-latest", "test/absent"].map(name);
+    assert_eq!(names.each_ref().map(Option::as_deref), [Some("Kimi K3"), Some("GLM Latest"), None, None]);
+}
+
+#[test]
+fn an_openai_compatible_or_llamacpp_chat_is_named_by_its_model_setting_at_once_with_no_server() {
+    let runtime = scratch::runtime();
+    let chats = [compatible_chat(&runtime, json!({"model": "m"})), llamacpp_chat(&runtime, json!({"model": "x.gguf"}))];
+    let names = chats.map(|id| runtime.chat_status(&id).unwrap().name);
+    assert_eq!(names.each_ref().map(Option::as_deref), [Some("m"), Some("x.gguf")]);
+}
+
+#[test]
+fn a_change_the_name_depends_on_clears_it_at_once_from_the_chat_or_its_preset_and_others_keep_it_unasked() {
+    let (routes, gate, asked) = (Routes::default(), Gate::default(), AtomicUsize::new(0));
+    let (held, models) = (gate.clone(), json!({"data": [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]}));
+    let requests = routes.route("openrouter.ai", move |_, _| {
+        if asked.fetch_add(1, Ordering::SeqCst) == 1 {
+            held.wait();
+        }
+        (200, models.to_string())
+    });
+    let runtime = scratch::prepare_on(&Memory::default(), &routes);
+    stage_stub_account(&runtime);
+    let id = openrouter_chat(&runtime, "a", None, json!({"account": STUB_ACCOUNT, "context_size": 8192}));
+    runtime.save_preset_as(&id, Kind::Connection, "Router").unwrap();
+    let first = named(&runtime, &id);
+    runtime.update_chat_settings(&id, &settings_patch!(sampler_overrides: map(json!({"temperature": 0.5})))).unwrap();
+    runtime.start_connection_metadata_refresh(&id);
+    let kept = named(&runtime, &id);
+    runtime.save_library_object(Kind::Connection, Some("Router"), "Router", &map(json!({"model": "b"}))).unwrap();
+    let cleared = runtime.chat_status(&id).unwrap().name;
+    gate.open();
+    let renamed = named(&runtime, &id);
+    set_connection(&runtime, &id, json!({"model": "a"}));
+    let names = [first, kept, cleared, renamed, named(&runtime, &id)];
+    assert_eq!(names.each_ref().map(Option::as_deref), [Some("A"), Some("A"), None, Some("B"), Some("A")]);
+    assert_eq!(http::received(&requests).len(), 3, "asked once for each change of model");
 }

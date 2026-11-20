@@ -128,6 +128,10 @@ pub trait Adapter: Sync {
         false
     }
 
+    fn names_models(&self) -> bool {
+        false
+    }
+
     fn estimator_margin(&self) -> i64 {
         ESTIMATOR_MARGIN
     }

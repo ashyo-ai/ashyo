@@ -59,11 +59,16 @@ pub struct ChatSettings {
 pub struct ChatStatus {
     pub character: String,
     pub model: Option<String>,
+    pub name: Option<String>,
 }
 
 impl ChatStatus {
     pub(crate) fn new(chat: &Chat, config: &Config) -> Result<ChatStatus> {
-        Ok(ChatStatus { character: chat.state.character(config)?.name.clone(), model: chat.state.model(config)? })
+        Ok(ChatStatus {
+            character: chat.state.character(config)?.name.clone(),
+            model: chat.state.model(config)?,
+            name: chat.named.as_ref().and_then(|(_, name)| name.clone()),
+        })
     }
 }
 

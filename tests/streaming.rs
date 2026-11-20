@@ -280,6 +280,12 @@ fn a_reply_is_the_characters_model_message_with_its_provider_model_counts_and_ti
 }
 
 #[test]
+fn a_koboldcpp_reply_names_the_chats_model_as_it_records_it_without_its_prefix() {
+    let Sent { runtime, id, .. } = sent();
+    assert_eq!(runtime.chat_status(&id).unwrap().name.as_deref(), Some("stub-model"));
+}
+
+#[test]
 fn a_finished_send_leaves_the_chat_idle_with_its_usage_and_a_record_of_the_send() {
     let Sent { runtime, id, .. } = sent();
     let message = tail_model_message(&runtime, &id);

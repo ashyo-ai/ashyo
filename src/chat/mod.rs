@@ -37,7 +37,7 @@ pub use load::Unloaded;
 pub(crate) use read::parse_settings;
 pub use read::parse_state;
 pub(crate) use records::{ItemRow, RECORD_VERSION, RecordRows};
-pub use settings::{Patch, SLOTS, Setting, SettingsPatch, Slot};
+pub use settings::{Naming, Patch, SLOTS, Setting, SettingsPatch, Slot};
 pub use source::Source;
 pub use timestamp::Timestamp;
 pub(crate) use turn::{participant, token_count};

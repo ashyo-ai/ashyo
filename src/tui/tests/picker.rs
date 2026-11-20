@@ -252,7 +252,9 @@ fn opening_tea() -> (App, String, Gate) {
     let gate = Gate::default();
     let held = gate.clone();
     routes().route(KOBOLDCPP, move |path, body| {
-        held.wait();
+        if path.ends_with("context_length") {
+            held.wait();
+        }
         koboldcpp_backend(path, body)
     });
     let id = new_chat(&mut app);

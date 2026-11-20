@@ -63,6 +63,7 @@ impl Runtime {
     }
 
     pub fn chat_status(&self, id: &str) -> Result<ChatStatus> {
+        self.start_refresh(id, false);
         let auth = self.storage.stamp(Name::Credentials);
         let (checked, built) = {
             let shared = self.lock();

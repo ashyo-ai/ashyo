@@ -9,8 +9,8 @@ use super::load::Unloaded;
 use super::place::{Branch, Grown, Joins, Key, Links, Placed, Placement, Remembered};
 use super::walk::{self, Join, Walker};
 use super::{
-    Direction, Error, Hash, Input, Message, Result, Source, Spot, State, Stretch, Timestamp, TreeViewKind, Turn,
-    Unsaved,
+    Direction, Error, Hash, Input, Message, Naming, Result, Source, Spot, State, Stretch, Timestamp, TreeViewKind,
+    Turn, Unsaved,
 };
 use crate::config::Config;
 use crate::context::{ContextMarker, Snapshot};
@@ -32,6 +32,7 @@ pub struct Chat {
     pub prompt_total: Option<i64>,
     pub context_marker: Option<ContextMarker>,
     pub opening: u64,
+    pub named: Option<(Naming, Option<String>)>,
     pub unsaved: Unsaved,
     pub placement: Placement,
     pub revision: Revision,
@@ -112,6 +113,7 @@ impl Chat {
             prompt_total: None,
             context_marker: None,
             opening: 0,
+            named: None,
             unsaved: Unsaved::fresh(),
             placement: Placement::default(),
             revision: Revision::default(),

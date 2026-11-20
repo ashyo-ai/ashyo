@@ -11,7 +11,7 @@ use ashyo::chat::{Message, Role, Timestamp, Tokens, Turn};
 use ashyo::config::Ui;
 use ashyo::runtime::{self, Branching, Direction, Runtime};
 use ashyo::transcript;
-use ashyo::view::{BranchView, ChatView, ContextUsage, Loading, TurnView};
+use ashyo::view::{BranchView, ChatStatus, ChatView, ContextUsage, Loading, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -1018,6 +1018,7 @@ fn field_height(edit: &Edit, width: usize) -> usize {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
     pub model: Option<String>,
+    pub name: Option<String>,
     pub usage: Option<ContextUsage>,
 }
 
@@ -1096,9 +1097,9 @@ impl Chat {
 
     pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         self.refresh_marker(runtime);
-        let status = runtime.chat_status(&self.id)?;
-        self.status = Status { model: status.model, usage: runtime.context_usage(&self.id).ok() };
-        self.character = status.character;
+        let ChatStatus { character, model, name } = runtime.chat_status(&self.id)?;
+        self.status = Status { model, name, usage: runtime.context_usage(&self.id).ok() };
+        self.character = character;
         Ok(())
     }
 

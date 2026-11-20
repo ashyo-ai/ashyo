@@ -112,12 +112,21 @@ impl Runtime {
     }
 
     pub fn start_connection_metadata_refresh(&self, chat_id: &str) {
-        let Some(opening) = self.lock().open_chat(chat_id).map(|chat| chat.opening) else {
+        self.start_refresh(chat_id, true);
+    }
+
+    pub(super) fn start_refresh(&self, chat_id: &str, sizing: bool) {
+        let asked = {
+            let mut shared = self.lock();
+            let shared = &mut *shared;
+            shared.open_chats.get_mut(chat_id).map(|chat| (chat.opening, chat.ask_name(&shared.config)))
+        };
+        let Some((opening, naming)) = asked.filter(|(_, naming)| sizing || naming.is_some()) else {
             return;
         };
         let chat_id = chat_id.to_owned();
         let refresh = move |runtime: &Runtime| {
-            let refreshed = runtime.refresh_opening(&chat_id, Some(opening));
+            let refreshed = runtime.refresh_opening(&chat_id, Some(opening), sizing, naming);
             (chat_id, refreshed)
         };
         self.spawn_worker("connection-metadata", refresh, |runtime, refreshed| {

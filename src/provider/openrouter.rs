@@ -122,6 +122,10 @@ impl Adapter for Openrouter {
         refused && snapshot.inputs.model.as_deref().is_some_and(|model| !PSEUDO_MODELS.contains(&model))
     }
 
+    fn names_models(&self) -> bool {
+        true
+    }
+
     fn decode_model_list(&self, body: &str) -> Vec<Model> {
         let mut models = Vec::new();
         for item in rows(&parse_answer(body), "data") {

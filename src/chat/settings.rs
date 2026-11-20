@@ -72,6 +72,8 @@ pub struct SettingsPatch {
     pub lore_settings: Overrides,
 }
 
+pub type Naming = [Value; 6];
+
 #[macro_export]
 macro_rules! settings_patch {
     ($($part:ident: $value:expr),+ $(,)?) => {
@@ -298,6 +300,12 @@ impl State {
         }
         let model = self.value(config, Kind::Connection, "model")?;
         Ok(model.as_str().filter(|model| !model.is_empty()).map(str::to_owned))
+    }
+
+    pub fn naming(&self, config: &Config) -> Naming {
+        let setting = |key| self.value(config, Kind::Connection, key).unwrap_or_default();
+        let preset = Value::from(self.selection(Kind::Connection));
+        [preset, setting("provider"), setting("model"), setting("address"), setting("port"), setting(BASE_URL)]
     }
 
     fn base_value(&self, config: &Config, kind: Kind, key: &str) -> Result<Value> {
@@ -622,6 +630,25 @@ impl Chat {
             self.unsaved.change_state();
         }
         Ok(set)
+    }
+
+    pub fn ask_name(&mut self, config: &Config) -> Option<Naming> {
+        let naming = self.state.naming(config);
+        if self.named.as_ref().is_some_and(|(asked, _)| *asked == naming) {
+            return None;
+        }
+        let provider = self.state.provider(config);
+        let listed = provider.is_some_and(|key| key.adapter().names_models());
+        let typed = self.state.model(config).ok().flatten().filter(|_| !listed);
+        let asking = (provider.is_some() && typed.is_none()).then(|| naming.clone());
+        self.named = Some((naming, typed));
+        asking
+    }
+
+    pub fn name_model(&mut self, config: &Config, naming: Naming, name: Option<String>) {
+        if self.state.naming(config) == naming {
+            self.named = Some((naming, name));
+        }
     }
 
     pub fn endpoint_url(&self, config: &Config, intent: EndpointIntent) -> Result<Option<String>> {

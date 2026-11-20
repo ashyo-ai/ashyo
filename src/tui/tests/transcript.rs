@@ -318,12 +318,17 @@ fn a_drag_beside_a_cluster_lands_on_its_edges_and_copies_it_whole() {
 fn picnic() -> App {
     let (mut app, _events) = start();
     let id = new_chat(&mut app);
-    let connection = json!({"model": "z-ai/glm-4.6", "context_size": 8192}).as_object().unwrap().clone();
+    let listed = json!({"data": [{"id": "z-ai/glm-4.6", "name": "Z.ai: GLM 4.6"}]});
+    routes().route("openrouter.ai", move |_, _| (200, listed.to_string()));
+    stage_stub_account(&app.runtime);
+    let connection = json!({"model": "z-ai/glm-4.6", "context_size": 8192, "account": STUB_ACCOUNT});
+    let connection = connection.as_object().unwrap().clone();
     let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: connection);
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.runtime.rename_chat(&id, "Picnic").unwrap();
     shown_chat_mut(&mut app).name = "Picnic".to_owned();
     app.refresh();
+    quiet(&mut app);
     app
 }
 
@@ -335,7 +340,7 @@ fn edged(left: &str, right: &str) -> String {
 fn the_status_line_reads_the_model_alone_at_its_right_edge_until_both_counts_exist() {
     let mut app = picnic();
     assert_eq!(shown_chat(&app).status.usage, Some(ContextUsage { used: None, size: Some(8192) }));
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), edged("Picnic", "z-ai/glm-4.6"));
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), edged("Picnic", "Z.ai: GLM 4.6"));
 }
 
 #[test]
@@ -356,9 +361,9 @@ fn the_status_lines_right_reads_the_model_then_the_context_measure_in_the_dim_gr
     gauged(&mut app);
     let buffer = draw(&mut app, 80, 24);
     let line = row(&buffer, 23);
-    assert_eq!(line, edged("Picnic", "z-ai/glm-4.6 · 3.1k / 8.2k (37%)"));
-    assert_eq!(["z-ai", "·", "3.1k"].map(|text| fg_at(&buffer, column_of(&line, text), 23)), [P.dim; 3]);
-    shown_chat_mut(&mut app).status.model = None;
+    assert_eq!(line, edged("Picnic", "Z.ai: GLM 4.6 · 3.1k / 8.2k (37%)"));
+    assert_eq!(["Z.ai", "·", "3.1k"].map(|text| fg_at(&buffer, column_of(&line, text), 23)), [P.dim; 3]);
+    shown_chat_mut(&mut app).status.name = None;
     assert_eq!(row(&draw(&mut app, 80, 24), 23), edged("Picnic", "3.1k / 8.2k (37%)"), "a chat with no model");
 }
 

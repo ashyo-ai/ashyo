@@ -47,7 +47,7 @@ pub fn line(session: Option<&Session>, flash: Option<&str>, columns: usize) -> L
                 total => format!("{}/{total}", transcript.current + 1),
             }));
         }
-        right.extend(chat.status.model.clone());
+        right.extend(chat.status.name.clone());
         if let Some((used, size)) =
             chat.status.usage.and_then(|usage| usage.used.zip(usage.size)).filter(|&(_, size)| size > 0)
         {
