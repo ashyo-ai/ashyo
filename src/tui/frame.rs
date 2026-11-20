@@ -429,9 +429,9 @@ impl App {
         let Some(live) = self.live() else {
             return;
         };
-        let elapsed = self.now().saturating_duration_since(live.started);
-        let spinner = SPINNER[(elapsed.as_millis() / SPIN.as_millis()) as usize % SPINNER.len()];
-        let seconds = elapsed.as_secs();
+        let now = self.now();
+        let spinner = SPINNER[live.spun(now) as usize % SPINNER.len()];
+        let seconds = now.saturating_duration_since(live.started).as_secs();
         let time = match seconds {
             0..60 => format!("{seconds}s"),
             60..3600 => format!("{}m {:02}s", seconds / 60, seconds % 60),

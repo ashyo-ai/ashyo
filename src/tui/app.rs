@@ -112,6 +112,10 @@ impl Live {
             received: false,
         }
     }
+
+    pub fn spun(&self, now: Instant) -> u32 {
+        u32::try_from(now.saturating_duration_since(self.started).as_nanos() / SPIN.as_nanos()).unwrap_or(u32::MAX)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -652,10 +656,7 @@ impl App {
         tui_logger::move_events();
         let pause = self.typing.1.map(|at| at + DRAFT_PAUSE);
         let flash = self.flash.as_ref().map(|(_, at)| *at + FLASH);
-        let spin = self.live().map(|live| {
-            let spun = now.saturating_duration_since(live.started).as_millis() / SPIN.as_millis();
-            live.started + SPIN * u32::try_from(spun + 1).unwrap_or(u32::MAX)
-        });
+        let spin = self.live().map(|live| live.started + SPIN * live.spun(now).saturating_add(1));
         let idle = self.parked.iter().filter_map(|session| self.closes_at(session));
         idle.chain([pause, flash, spin].into_iter().flatten()).filter(|&due| due > now).min()
     }
