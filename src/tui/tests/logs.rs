@@ -68,7 +68,9 @@ fn this_sessions_footer_notes_the_crates_keys_between_its_rule_and_esc() {
 #[test]
 fn the_wheel_moves_no_target_and_down_picks_the_next() {
     let mut app = session_log();
-    mouse(&mut app, MouseEventKind::ScrollDown, 30, 10);
+    draw(&mut app, 120, 30);
+    let window = app.box_content().0;
+    mouse(&mut app, MouseEventKind::ScrollDown, window.x, window.y);
     assert!(highlighted_target(&draw(&mut app, 120, 30), "ashyo::runtime"));
     press(&mut app, &[KeyCode::Down]);
     assert!(highlighted_target(&draw(&mut app, 120, 30), "ureq"));
@@ -205,7 +207,7 @@ fn n_and_shift_n_step_through_the_log_file_tabs_matches_wrapping_both_ways() {
 }
 
 #[test]
-fn a_click_outside_an_open_box_does_nothing_and_the_wheel_reaches_the_box_anywhere() {
+fn a_click_or_a_wheel_turn_outside_an_open_box_does_nothing() {
     let (mut app, _events) = log_file_tab();
     settle(&mut app);
     draw(&mut app, 240, 30);
@@ -218,7 +220,7 @@ fn a_click_outside_an_open_box_does_nothing_and_the_wheel_reaches_the_box_anywhe
     assert_eq!(app.selected_text(), Some(selected.as_str()), "nor does one in the center below the box");
     let shown = box_at(&mut app, 240, 30).1;
     mouse(&mut app, MouseEventKind::ScrollUp, 1, window.y + 2);
-    assert_ne!(box_at(&mut app, 240, 30).1, shown, "the wheel there scrolls the box");
+    assert_eq!(box_at(&mut app, 240, 30).1, shown, "nor does a wheel turn on the side panel");
     click(&mut app, window.x + 2, window.y);
     assert_eq!(tab_bar(&mut app, 240, 30).1, " This session ", "a click on the box over the panel reaches it");
 }

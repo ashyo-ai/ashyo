@@ -367,7 +367,8 @@ fn a_terminal_too_small_shows_the_notice_and_holds_keys() {
 fn the_wheel_scrolls_the_picker_bringing_its_highlight() {
     let mut app = searched_picker();
     draw(&mut app, 80, 24);
-    mouse(&mut app, MouseEventKind::ScrollDown, 5, 23);
+    let window = app.box_content().0;
+    mouse(&mut app, MouseEventKind::ScrollDown, window.x, window.y);
     assert_eq!((picker(&mut app).offset, picker(&mut app).cursor), (3, 3));
 }
 

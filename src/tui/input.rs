@@ -733,16 +733,15 @@ impl App {
             return;
         }
         let (x, y) = (mouse.column, mouse.row);
-        let at = Position::new(x, y);
-        let heard = if self.boxes.is_empty() { self.center() } else { self.box_cover() }.contains(at);
+        let heard = if self.boxes.is_empty() { self.center() } else { self.box_cover() }.contains(Position::new(x, y));
         match mouse.kind {
             MouseEventKind::Up(MouseButton::Left) => self.release(),
             _ if self.confirmation().is_some() => {}
-            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if self.boxes.is_empty() && !heard => {}
+            MouseEventKind::Drag(MouseButton::Left) => self.drag_to(x, y),
+            _ if !heard => {}
             MouseEventKind::ScrollUp => self.wheel(x, y, -WHEEL_STEP),
             MouseEventKind::ScrollDown => self.wheel(x, y, WHEEL_STEP),
-            MouseEventKind::Down(MouseButton::Left) if heard => self.click(x, y),
-            MouseEventKind::Drag(MouseButton::Left) => self.drag_to(x, y),
+            MouseEventKind::Down(MouseButton::Left) => self.click(x, y),
             _ => {}
         }
     }
