@@ -96,9 +96,9 @@ impl Runtime {
         op: Op,
         amend: impl FnOnce(&mut Config, &str) -> config::Result<()>,
     ) -> Result<String> {
-        let (op, before) = referent.store(op, &self.auth)?;
         let mut guard = self.lock();
         let shared = &mut *guard;
+        let (op, before) = referent.store(op, &self.auth)?;
         let committed = self.commit_config(shared, |config| {
             let op = referent.land(op, config)?;
             amend(config, landed_name(referent.name(), &op))?;

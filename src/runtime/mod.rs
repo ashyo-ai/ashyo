@@ -494,7 +494,6 @@ impl Runtime {
         chat.prompt_total = inspection::recorded_prompt_total(&chat, &store)?;
         let view = viewed.then(|| ChatView::new(&chat));
         let opening = loop {
-            self.forget_unknown_account(&mut chat, &config);
             let mut guard = self.lock();
             let shared = &mut *guard;
             if shared.open_chat(id).is_some() {
@@ -511,6 +510,7 @@ impl Runtime {
                 chat.normalize_state(&config);
                 continue;
             }
+            self.forget_unknown_account(&mut chat, &shared.config);
             let chat = shared.opening(chat);
             let opening = chat.opening;
             shared.open_chats.insert(id.to_owned(), chat);
