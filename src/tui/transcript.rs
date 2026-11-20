@@ -746,11 +746,10 @@ impl App {
         let Some(Session { chat, transcript, .. }) = &mut self.shown else {
             return false;
         };
-        let column = chat.column(&self.ui);
         let Some(edit) = &mut chat.edit else {
             return false;
         };
-        edit.editor.set_width(width.saturating_sub(column).max(1));
+        edit.editor.set_width(width.max(1));
         match chat.edit_key(*key) {
             Some(command) => {
                 transcript.follow = true;

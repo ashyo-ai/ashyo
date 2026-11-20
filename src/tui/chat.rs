@@ -20,7 +20,6 @@ use uuid::Uuid;
 use super::app::{Action, Command, Generate, Live};
 use super::editor::{Editor, copying};
 use super::format::{self, fitting, wrap_ranges};
-use super::frame::PAGE;
 use super::markdown::{self, Changed, Fenced, Flags, Rendering};
 use super::theme::{P, bold, fg};
 use super::transcript::{fold_into, folded};
@@ -124,13 +123,12 @@ impl Rows {
         self.drawn.push(Row { line, source: None, marked: false, content: None });
     }
 
-    fn text(&mut self, text: String, indent: usize, width: usize) {
+    fn text(&mut self, text: String, width: usize) {
         let index = self.texts.len();
-        for range in wrap_ranges(&text, width.saturating_sub(indent)) {
-            let shown = format!("{}{}", " ".repeat(indent), &text[range.clone()]);
+        for range in wrap_ranges(&text, width) {
             self.drawn.push(Row {
-                line: Line::raw(shown),
-                source: Some(Source { text: index, range, indent, rendered: None }),
+                line: Line::raw(text[range.clone()].to_owned()),
+                source: Some(Source { text: index, range, indent: 0, rendered: None }),
                 marked: false,
                 content: None,
             });
@@ -155,20 +153,17 @@ impl Rows {
         self.fences.push(rendering.fences());
     }
 
-    fn field(&mut self, edit: &Edit, indent: usize, width: usize, cursor: bool) {
+    fn field(&mut self, edit: &Edit, width: usize, cursor: bool) {
         let editor = &edit.editor;
-        let columns = width.saturating_sub(indent).max(1);
+        let columns = width.max(1);
         let at = editor.cursor_row(columns);
         for (row, range) in editor.layout(columns).into_iter().enumerate() {
             if row == at {
                 self.cursor = Some(self.drawn.len());
             }
-            let mut line = editor.row(range, cursor);
-            line.spans.insert(0, Span::raw(" ".repeat(indent)));
-            self.push(line);
+            self.push(editor.row(range, cursor));
         }
-        let hint = format!("{}{EDIT_HINT}", " ".repeat(indent));
-        self.push(Line::styled(hint, fg(P.muted)));
+        self.push(Line::styled(EDIT_HINT, fg(P.muted)));
     }
 }
 
@@ -394,7 +389,6 @@ struct Basis {
     reshaped: u64,
     width: usize,
     ui: Ui,
-    column: usize,
 }
 
 impl Basis {
@@ -721,12 +715,11 @@ pub struct Look<'a> {
 struct Shape {
     revision: u64,
     width: usize,
-    column: usize,
 }
 
 impl Shape {
-    fn new(revision: u64, look: &Look, column: usize) -> Shape {
-        Shape { revision, width: look.width, column }
+    fn new(revision: u64, look: &Look) -> Shape {
+        Shape { revision, width: look.width }
     }
 }
 
@@ -737,8 +730,8 @@ struct Sizing {
 }
 
 impl Sizing {
-    fn new(look: &Look, column: usize) -> Sizing {
-        Sizing { shape: Shape::new(0, look, column), ui: look.ui.clone() }
+    fn new(look: &Look) -> Sizing {
+        Sizing { shape: Shape::new(0, look), ui: look.ui.clone() }
     }
 }
 
@@ -763,7 +756,7 @@ impl Batch {
         let laid = (self.turns.iter())
             .map(|turn| {
                 let said = turn.active().map_or(Uuid::nil(), |message| message.id);
-                let card = card_size(turn, &look, (shape, false), (None, false), |(_, reasoning), text, indent| {
+                let card = card_size(turn, &look, false, (None, false), |(_, reasoning), text, indent| {
                     let profile = Arc::new(Profile::new(0, text));
                     let height = profile.estimate(shape.width.saturating_sub(indent));
                     bodies.push((said, reasoning, height, Arc::clone(&profile)));
@@ -783,14 +776,13 @@ fn spaced((height, size): Height, rows: usize) -> Height {
 fn card_size(
     turn: &TurnView,
     look: &Look,
-    (shape, timed): (Shape, bool),
+    timed: bool,
     (edit, swipe): (Option<&Edit>, bool),
     mut body: impl FnMut(Which, &str, usize) -> (usize, Arc<Profile>),
 ) -> Height {
     let Some(message) = turn.active() else {
         return (1, Some(Size { rows: 1, bodies: Vec::new() }));
     };
-    let (width, column) = (look.width, shape.column);
     let model = message.reply.as_deref();
     let mut rows = 1;
     if timed && positive(message.duration()).is_some() {
@@ -808,12 +800,12 @@ fn card_size(
     if !reasoning.is_empty() {
         rows += 2 + usize::from(edit.is_some() || !blank(&message.content));
         if look.ui.verbose {
-            add((id, true), reasoning, column + 2);
+            add((id, true), reasoning, 2);
         }
     }
     match edit {
-        Some(edit) => rows += field_height(edit, width, column),
-        None if !blank(&message.content) => add((id, false), &message.content, column),
+        Some(edit) => rows += field_height(edit, look.width),
+        None if !blank(&message.content) => add((id, false), &message.content, 0),
         None => {}
     }
     rows += 2 * usize::from(swipe);
@@ -1019,8 +1011,8 @@ fn alike(old: &TurnView, copy: &TurnView) -> bool {
         || swipes(old) == swipes(copy) && old.active().map(shown) == copy.active().map(shown)
 }
 
-fn field_height(edit: &Edit, width: usize, column: usize) -> usize {
-    edit.editor.layout(width.saturating_sub(column).max(1)).len() + 1
+fn field_height(edit: &Edit, width: usize) -> usize {
+    edit.editor.layout(width.max(1)).len() + 1
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1066,7 +1058,6 @@ pub struct Chat {
     reshaped: u64,
     changes: Vec<(u64, Change)>,
     applied: Cell<u64>,
-    numbered: usize,
     places: HashMap<Uuid, u32>,
     base: u32,
     sent: VecDeque<(u64, Option<Uuid>)>,
@@ -1076,10 +1067,6 @@ pub struct Chat {
 
 fn blank(text: &str) -> bool {
     text.trim().is_empty()
-}
-
-fn numbered<'a>(turns: impl IntoIterator<Item = &'a TurnView>) -> usize {
-    turns.into_iter().filter(|turn| turn.active().is_some()).count()
 }
 
 fn swipes(message: &Message) -> bool {
@@ -1157,7 +1144,7 @@ impl Chat {
             job,
             turns: loaded.turns,
             loading: loaded.loading,
-            sizing: Sizing::new(look, self.column(look.ui)),
+            sizing: Sizing::new(look),
             laid: Vec::new(),
             bodies: Vec::new(),
         })
@@ -1200,10 +1187,9 @@ impl Chat {
 
     fn raise(&mut self, turns: Vec<TurnView>, prepared: Option<(Sizing, Vec<Height>)>) {
         let count = turns.len();
-        let numbered = numbered(&turns);
+        let numbered = turns.iter().filter(|turn| turn.active().is_some()).count();
         self.misnumbered |= numbered > self.above;
         self.above = self.above.saturating_sub(numbered);
-        self.numbered += numbered;
         let empty = self.turns.is_empty();
         self.base -= row(count);
         for (at, turn) in turns.into_iter().enumerate().rev() {
@@ -1295,7 +1281,6 @@ impl Chat {
     fn splice(&mut self, from: usize, gone: usize, laid: Vec<TurnView>) -> Vec<TurnView> {
         let (before, count) = (self.turns.len(), laid.len());
         let removed = replace_range(&mut self.turns, from..from + gone, laid);
-        self.numbered = self.numbered + numbered(self.turns.range(from..from + count)) - numbered(&removed);
         for turn in &removed {
             self.places.remove(&turn.id);
         }
@@ -1344,10 +1329,6 @@ impl Chat {
 
     pub fn turn_at(&self, block: &Block) -> usize {
         (block.at - self.base) as usize
-    }
-
-    fn sending(&self) -> bool {
-        self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Send(_)))
     }
 
     pub fn put(&mut self, turn: TurnView) -> HashMap<Uuid, Uuid> {
@@ -1423,18 +1404,12 @@ impl Chat {
         if let Some(was) = was.as_ref().filter(|&was| now.as_ref() != Some(was)) {
             self.bodies.get_mut().remove(was);
         }
-        if was.is_some() == now.is_some() {
-            self.change(Change::Turn(at));
-        } else {
-            self.numbered = self.numbered + usize::from(now.is_some()) - usize::from(was.is_some());
-            self.change(Change::Tail(at));
-        }
+        self.change(if was.is_some() == now.is_some() { Change::Turn(at) } else { Change::Tail(at) });
     }
 
     fn append(&mut self, turn: TurnView) {
         let at = turn.index as usize;
         let id = turn.id;
-        self.numbered += usize::from(turn.active().is_some());
         self.places.insert(id, self.base + row(at));
         self.turns.push_back(turn);
         self.revise(id);
@@ -1562,10 +1537,9 @@ impl Chat {
     }
 
     fn reindex(&mut self) {
-        (self.numbered, self.base) = (0, ORIGIN);
+        self.base = ORIGIN;
         self.places.clear();
         for (at, turn) in self.turns.iter().enumerate() {
-            self.numbered += usize::from(turn.active().is_some());
             self.places.insert(turn.id, ORIGIN + row(at));
         }
         self.reshape();
@@ -1793,7 +1767,7 @@ impl Chat {
     }
 
     fn basis(&self, look: &Look) -> Basis {
-        Basis { reshaped: self.reshaped, width: look.width, ui: look.ui.clone(), column: self.column(look.ui) }
+        Basis { reshaped: self.reshaped, width: look.width, ui: look.ui.clone() }
     }
 
     fn streamed(&self) -> Streamed {
@@ -1818,20 +1792,19 @@ impl Chat {
     pub fn arrange(&self, blocks: &mut Blocks, look: &Look) -> Option<Blocks> {
         self.raise_blocks(blocks, look);
         let basis = self.basis(look);
-        let column = self.column(look.ui);
         if blocks.basis.as_ref() != Some(&basis) {
             if !blocks.basis.as_ref().is_some_and(|old| old.resized(&basis)) {
                 let blocks = self.blocks(look);
                 self.applied.set(blocks.revised);
                 return Some(blocks);
             }
-            self.rescale(blocks, look, column);
+            self.rescale(blocks, look);
             blocks.basis = Some(basis);
         }
         self.amend(blocks, look);
         for n in 0..blocks.remeasured.len() {
             let at = blocks.remeasured[n];
-            let (height, _) = self.height(&blocks.list[at], look, column);
+            let (height, _) = self.height(&blocks.list[at], look);
             blocks.measure(at, height);
         }
         blocks.settle();
@@ -1850,8 +1823,7 @@ impl Chat {
         if count == 0 || blocks.basis.is_none() {
             return;
         }
-        let column = self.column(look.ui);
-        let sizing = Sizing::new(look, column);
+        let sizing = Sizing::new(look);
         let mut heights = Vec::with_capacity(count);
         for &(revision, raised) in raises.iter().rev() {
             match prepared.iter().position(|(at, kept, _)| *at == revision && *kept == sizing) {
@@ -1867,7 +1839,7 @@ impl Chat {
                 let kept = !self.remeasured(&block.key) && !self.divides(turn.id, look.ui);
                 match height.filter(|_| kept) {
                     Some(height) => (block, height, false),
-                    None => self.laid(block, look, column),
+                    None => self.laid(block, look),
                 }
             })
             .collect();
@@ -1875,12 +1847,12 @@ impl Chat {
         blocks.raise(laid, room);
     }
 
-    fn rescale(&self, blocks: &mut Blocks, look: &Look, column: usize) {
+    fn rescale(&self, blocks: &mut Blocks, look: &Look) {
         for at in 0..blocks.len() {
             let height = match &blocks.sizes[at] {
                 Some(size) => size.height(look.width),
                 None if blocks.remeasured.contains(&at) => continue,
-                None => self.height(&blocks.list[at], look, column).0,
+                None => self.height(&blocks.list[at], look).0,
             };
             blocks.measure(at, height);
         }
@@ -1938,9 +1910,8 @@ impl Chat {
         fresh.push(from..len);
         touched.sort_unstable();
         touched.dedup();
-        let column = self.column(look.ui);
         if let Some((splice, start)) = shifted {
-            self.shift(blocks, splice, start, look, column);
+            self.shift(blocks, splice, start, look);
         }
         for at in touched.iter().copied().filter(|at| !fresh.iter().any(|range| range.contains(at))) {
             let (Some(place), Some(turn)) = (self.block_at(blocks, at), self.turns.get(at)) else {
@@ -1948,7 +1919,7 @@ impl Chat {
             };
             let number = blocks.list[place].number;
             let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number };
-            self.lay(blocks, place, block, look, column);
+            self.lay(blocks, place, block, look);
         }
         if tail.is_some() {
             let mut kept = blocks.len();
@@ -2000,7 +1971,7 @@ impl Chat {
         (end == start || (turn(start, splice.from) && turn(end - 1, before - 1))).then_some(start)
     }
 
-    fn shift(&self, blocks: &mut Blocks, splice: Splice, start: usize, look: &Look, column: usize) {
+    fn shift(&self, blocks: &mut Blocks, splice: Splice, start: usize, look: &Look) {
         let turns = &self.turns;
         let before = turns.len() - splice.laid + splice.gone;
         let above = start.checked_sub(1).map(|at| &blocks.list[at]);
@@ -2012,7 +1983,7 @@ impl Chat {
                 let turn = &turns[at];
                 next += usize::from(turn.active().is_some());
                 let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number: next };
-                self.laid(block, look, column)
+                self.laid(block, look)
             })
             .collect();
         blocks.replace(start..start + splice.gone, laid);
@@ -2039,21 +2010,20 @@ impl Chat {
         blocks
     }
 
-    fn laid(&self, block: Block, look: &Look, column: usize) -> (Block, Height, bool) {
-        let height = self.height(&block, look, column);
+    fn laid(&self, block: Block, look: &Look) -> (Block, Height, bool) {
+        let height = self.height(&block, look);
         let remeasured = self.remeasured(&block.key);
         (block, height, remeasured)
     }
 
-    fn lay(&self, blocks: &mut Blocks, at: usize, block: Block, look: &Look, column: usize) {
-        let (block, height, remeasured) = self.laid(block, look, column);
+    fn lay(&self, blocks: &mut Blocks, at: usize, block: Block, look: &Look) {
+        let (block, height, remeasured) = self.laid(block, look);
         blocks.put(at, block, height, remeasured);
     }
 
     fn fill(&self, blocks: &mut Blocks, from: usize, mut number: usize, look: &Look, mut reused: Reused) {
         let turns = &self.turns;
-        let column = self.column(look.ui);
-        let add = |blocks: &mut Blocks, block: Block| self.lay(blocks, blocks.len(), block, look, column);
+        let add = |blocks: &mut Blocks, block: Block| self.lay(blocks, blocks.len(), block, look);
         for (at, turn) in turns.iter().enumerate().skip(from) {
             number += usize::from(turn.active().is_some());
             while reused.pop_front_if(|(was, ..)| *was < at).is_some() {}
@@ -2069,7 +2039,7 @@ impl Chat {
                 None => add(blocks, Block { key: Key::Turn(turn.id), at: self.base + row(at), number }),
             }
         }
-        if self.sending() {
+        if self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Send(_))) {
             add(blocks, Block { key: Key::Live, at: self.base + row(turns.len()), number: number + 1 });
         }
         if turns.is_empty() && self.live.is_none() {
@@ -2077,26 +2047,24 @@ impl Chat {
         }
     }
 
-    pub fn column(&self, ui: &Ui) -> usize {
-        if !ui.show_message_indices {
-            return 0;
+    fn named(ui: &Ui, name: &str, style: Style, number: usize) -> Vec<Span<'static>> {
+        let mut header = Vec::new();
+        if !name.is_empty() {
+            header.push(Span::styled(name.to_owned(), style));
         }
-        let highest = self.above + self.numbered + usize::from(self.sending());
-        format!("#{highest} ").len()
+        if ui.show_message_indices {
+            header.push(Span::styled(format!("{}#{number}", apart(&header)), fg(P.muted)));
+        }
+        header
     }
 
-    fn index(ui: &Ui, number: usize, column: usize) -> Option<Span<'static>> {
-        let width = column.saturating_sub(1);
-        ui.show_message_indices.then(|| Span::styled(format!("{:>width$} ", format!("#{number}")), fg(P.muted)))
-    }
-
-    fn height(&self, block: &Block, look: &Look, column: usize) -> Height {
+    fn height(&self, block: &Block, look: &Look) -> Height {
         let fixed = |rows: usize| (rows, Some(Size { rows, bodies: Vec::new() }));
         match &block.key {
             Key::Turn(id) if !self.streams(*id) => match self.block_turn(block) {
                 Some(turn) => {
                     let divider = DIVIDER_ROWS * usize::from(self.divides(turn.id, look.ui));
-                    spaced(self.card_height(turn, look, column), 1 + divider)
+                    spaced(self.card_height(turn, look), 1 + divider)
                 }
                 None => fixed(1),
             },
@@ -2132,15 +2100,11 @@ impl Chat {
     }
 
     fn built(&self, block: &Block, look: &Look, mut rows: Rows) -> Rows {
-        let column = self.column(look.ui);
         match &block.key {
-            Key::Empty => {
-                let indent = if look.width == PAGE { column } else { 0 };
-                rows.push(Line::styled(format!("{}No messages yet.", " ".repeat(indent)), fg(P.muted)));
-            }
+            Key::Empty => rows.push(Line::styled("No messages yet.", fg(P.muted))),
             Key::Live => {
                 if let Some(live) = &self.live {
-                    self.live_card(&mut rows, live, block, look, column);
+                    self.live_card(&mut rows, live, block, look);
                 }
             }
             Key::Turn(_) => {
@@ -2153,7 +2117,7 @@ impl Chat {
                 let top = rows.drawn.len();
                 let swiping = self.swiping(turn.id);
                 let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
-                let card = Card { turn: shown, number: block.number, swiping, look, column };
+                let card = Card { turn: shown, number: block.number, swiping, look };
                 self.card(&mut rows, &card);
                 let at = self.place(turn.id);
                 if self.selection().zip(at).is_some_and(|((first, last), at)| (first..=last).contains(&at)) {
@@ -2167,22 +2131,19 @@ impl Chat {
         rows
     }
 
-    fn live_card(&self, rows: &mut Rows, live: &Live, block: &Block, look: &Look, column: usize) {
+    fn live_card(&self, rows: &mut Rows, live: &Live, block: &Block, look: &Look) {
         if let Some(turn) = &live.turn {
-            let card = Card { turn, number: block.number, swiping: Some(live), look, column };
+            let card = Card { turn, number: block.number, swiping: Some(live), look };
             return self.card(rows, &card);
         }
-        let mut header = Vec::new();
-        header.extend(Self::index(look.ui, block.number, column));
-        header.push(Span::styled(self.character.clone(), bold(P.assistant)));
-        rows.push(Line::from(header));
+        rows.push(Line::from(Self::named(look.ui, &self.character, bold(P.assistant), block.number)));
         let text = live_text(live, look.now);
         let said = Said { which: (None, false), text: &text, streaming: live.received };
-        self.body(rows, said, Shape::new(0, look, column));
+        self.body(rows, said, Shape::new(0, look));
     }
 
-    fn shape(&self, turn: Uuid, look: &Look, column: usize) -> Shape {
-        Shape::new(self.revisions.get(&turn).copied().unwrap_or(0), look, column)
+    fn shape(&self, turn: Uuid, look: &Look) -> Shape {
+        Shape::new(self.revisions.get(&turn).copied().unwrap_or(0), look)
     }
 
     fn with_body<R>(&self, (id, reasoning): Which, f: impl FnOnce(&mut Option<Body>) -> R) -> R {
@@ -2216,11 +2177,11 @@ impl Chat {
         })
     }
 
-    fn card_height(&self, turn: &TurnView, look: &Look, column: usize) -> Height {
+    fn card_height(&self, turn: &TurnView, look: &Look) -> Height {
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
         let swipe = self.swipeable().is_some_and(|tail| tail.id == turn.id);
-        let shape = self.shape(turn.id, look, column);
-        card_size(turn, look, (shape, self.timed(turn)), (edit, swipe), |which, text, indent| {
+        let shape = self.shape(turn.id, look);
+        card_size(turn, look, self.timed(turn), (edit, swipe), |which, text, indent| {
             self.body_height(which, shape, text, indent)
         })
     }
@@ -2249,14 +2210,14 @@ impl Chat {
             return;
         }
         if said.which.0.is_none() && !said.streaming {
-            rows.text(said.text.to_owned(), shape.column, shape.width);
+            rows.text(said.text.to_owned(), shape.width);
             return;
         }
-        self.render(rows, said, shape, shape.column);
+        self.render(rows, said, shape, 0);
     }
 
     fn card(&self, rows: &mut Rows, card: &Card) {
-        let Card { turn, number, swiping, look, column } = *card;
+        let Card { turn, number, swiping, look } = *card;
         let Look { width, focused, now, ui, .. } = *look;
         let Some(message) = turn.active() else {
             rows.push(Line::styled("(no message)", fg(P.muted)));
@@ -2268,12 +2229,7 @@ impl Chat {
             Role::Assistant => bold(P.assistant),
             Role::System => bold(P.system),
         };
-        let mut header = Vec::new();
-        let apart = |header: &Vec<Span<'static>>| if header.is_empty() { "" } else { " · " };
-        header.extend(Self::index(ui, number, column));
-        if !message.participant.is_empty() {
-            header.push(Span::styled(message.participant.to_string(), role_style));
-        }
+        let mut header = Self::named(ui, &message.participant, role_style, number);
         if ui.show_message_timestamps {
             let time = format::time(message.time_modified.unwrap_or(message.time_created));
             header.push(Span::styled(format!("{}{time}", apart(&header)), fg(P.muted)));
@@ -2330,27 +2286,27 @@ impl Chat {
         {
             let received = model.and_then(|model| model.timing.reply_received_time);
             for line in timing_lines(message.time_created, received, seconds, generated) {
-                rows.push(Line::styled(format!("{}{line}", " ".repeat(column)), fg(P.dim)));
+                rows.push(Line::styled(line, fg(P.dim)));
             }
         }
         let streaming = swiping.is_some_and(|live| live.received);
         let id = swiping.is_none().then_some(message.id);
-        let shape = self.shape(turn.id, look, column);
+        let shape = self.shape(turn.id, look);
         if !reasoning.is_empty() {
             rows.push(Line::default());
             let summary = if swiping.is_some() && blank(&content) { "Thinking…" } else { "Thought" };
             let mark = if ui.verbose { "▼" } else { "▶" };
-            rows.push(Line::styled(format!("{:column$}{mark} {summary}", ""), fg(P.muted)));
+            rows.push(Line::styled(format!("{mark} {summary}"), fg(P.muted)));
             if ui.verbose {
                 let said = Said { which: (id, true), text: reasoning, streaming: swiping.is_some() };
-                self.render(rows, said, shape, column + 2);
+                self.render(rows, said, shape, 2);
             }
             if edit.is_some() || !blank(&content) {
                 rows.push(Line::default());
             }
         }
         match edit {
-            Some(edit) => rows.field(edit, column, width, focused),
+            Some(edit) => rows.field(edit, width, focused),
             None => self.body(rows, Said { which: (id, false), text: &content, streaming }, shape),
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
@@ -2359,7 +2315,7 @@ impl Chat {
                 _ => (turn.active_message.map_or(0, |a| a + 1), turn.message_count()),
             };
             rows.push(Line::default());
-            rows.push(Line::styled(format!("{}‹ {active}/{count} ›", " ".repeat(column)), fg(P.muted)));
+            rows.push(Line::styled(format!("‹ {active}/{count} ›"), fg(P.muted)));
         }
     }
 }
@@ -2370,7 +2326,10 @@ struct Card<'a> {
     number: usize,
     swiping: Option<&'a Live>,
     look: &'a Look<'a>,
-    column: usize,
+}
+
+fn apart(header: &[Span]) -> &'static str {
+    if header.is_empty() { "" } else { " · " }
 }
 
 fn positive(seconds: f64) -> Option<f64> {

@@ -445,8 +445,7 @@ impl App {
             Span::styled(format!("Generating… {time}"), fg(P.muted)),
         ]);
         let ((left, columns), y) = (self.strip(), self.layout.prompt_top() - 1);
-        let x = self.reading().map_or(0, |x| x + self.chat().map_or(0, |chat| chat.column(&self.ui)) as u16);
-        frame.buffer_mut().set_line(x, y, &line, left + columns - x);
+        frame.buffer_mut().set_line(left, y, &line, columns);
     }
 
     fn render_prompt(&mut self, frame: &mut Frame) {

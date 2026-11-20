@@ -212,22 +212,22 @@ fn a_held_drag_bands_from_where_it_starts() {
     let (mut app, first) = fox();
     let buffer = draw(&mut app, 40, 20);
     assert_eq!(
-        [row(&buffer, first), row(&buffer, first + 2)],
-        ["     The quick brown fox jumps over", "     far away"]
+        [row(&buffer, first), row(&buffer, first + 1)],
+        ["  The quick brown fox jumps over the", "  lazy dog and keeps running far away"]
     );
-    hold(&mut app, (9, first), (31, first + 2));
+    hold(&mut app, (6, first), (36, first + 1));
     let buffer = draw(&mut app, 40, 20);
-    assert!(buffer[(9, first)].bg == P.selection && buffer[(8, first)].bg != P.selection);
+    assert!(buffer[(6, first)].bg == P.selection && buffer[(5, first)].bg != P.selection);
 }
 
 #[test]
 fn a_drags_release_copies_it_unwrapped_and_takes_the_band_down() {
     let (mut app, first) = fox();
-    hold(&mut app, (9, first), (31, first + 2));
-    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 31, first + 2);
+    hold(&mut app, (6, first), (36, first + 1));
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 36, first + 1);
     assert_eq!((app.output.pop(), app.notice.is_none()), (Some(clipboard::copy(&FOX["The ".len()..])), true));
     let buffer = draw(&mut app, 40, 20);
-    assert!(buffer[(9, first)].bg != P.selection && !shown_session(&app).selection.on);
+    assert!(buffer[(6, first)].bg != P.selection && !shown_session(&app).selection.on);
 }
 
 #[test]
@@ -240,9 +240,9 @@ fn a_click_on_the_transcript_copies_nothing_and_focuses_it() {
 #[test]
 fn a_question_opened_mid_drag_still_lets_it_copy() {
     let (mut app, first) = fox();
-    hold(&mut app, (9, first), (14, first));
+    hold(&mut app, (6, first), (11, first));
     press(&mut app, &[KeyCode::Delete]);
-    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 14, first);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 11, first);
     assert_eq!((app.confirmation().is_some(), app.output.pop()), (true, Some(clipboard::copy("quick "))));
 }
 
@@ -709,7 +709,7 @@ fn a_box_ends_above_the_activity_row_over_a_notice() {
 #[test]
 fn a_reply_not_yet_started_reads_waiting_longer_as_its_seconds_pass() {
     let (mut app, ..) = generating();
-    assert_shows(&mut app, "#1 Assistant");
+    assert_shows(&mut app, "Assistant · #1");
     assert_hides(&mut app, "Waiting");
     for (millis, label, time) in [
         (3000, "  Waiting for model… (3s)", "3s"),
@@ -804,7 +804,7 @@ fn a_sent_message_lands_from_its_event_and_a_turn_without_one_stays_unseen() {
 #[test]
 fn a_streaming_reply_is_drawn_after_the_sent_message_without_joining_the_transcript() {
     let Sent { mut app, .. } = sent_hi();
-    assert_shows(&mut app, "#2 Assistant");
+    assert_shows(&mut app, "Assistant · #2");
     assert_shows(&mut app, "  Once upon a time.");
     assert_eq!(transcript(&app), ["Hi."]);
     assert!(under(&mut app));
@@ -1173,7 +1173,7 @@ fn shift_up_anchors_a_range_at_the_mark_each_message_in_it_drawn_marked() {
     let mut app = ranged_thirty();
     let buffer = draw(&mut app, 80, 24);
     let barred = |text: &str| buffer[(0, row_of(&buffer, text))].symbol() == "┃";
-    let bars = ["#28 User", "message 27", "#29 User", "message 28", "#30 User", "message 29"].map(barred);
+    let bars = ["User · #28", "message 27", "User · #29", "message 28", "User · #30", "message 29"].map(barred);
     assert_eq!(bars, [false, false, true, true, true, true]);
 }
 
@@ -1412,10 +1412,10 @@ fn the_current_match_alone_reads_bold_on_the_accent() {
     let (mut app, found) = searched_message_1();
     let buffer = draw(&mut app, 80, 24);
     let y = (found[0] - shown_transcript(&app).top) as u16;
-    assert_eq!(text_row(&buffer, y), "      message 1", "at the card column");
-    assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), (P.accent, P.on_accent));
-    assert!(buffer[(6, y)].modifier.contains(Modifier::BOLD));
-    assert_eq!((buffer[(5, y)].bg, buffer[(15, y)].bg), (P.base, P.base), "only the run that matches");
+    assert_eq!(text_row(&buffer, y), "  message 1", "at the page's edge");
+    assert_eq!((buffer[(2, y)].bg, buffer[(2, y)].fg), (P.accent, P.on_accent));
+    assert!(buffer[(2, y)].modifier.contains(Modifier::BOLD));
+    assert_eq!((buffer[(1, y)].bg, buffer[(11, y)].bg), (P.base, P.base), "only the run that matches");
 }
 
 #[test]
@@ -1732,7 +1732,7 @@ fn a_message_popup_near_the_bottom_flips_above_and_draws_nothing_past_the_transc
     let closed = draw(&mut app, 80, 24);
     press(&mut app, &[KeyCode::Delete]);
     let buffer = draw(&mut app, 80, 24);
-    let header = row_of(&buffer, "#30 User");
+    let header = row_of(&buffer, "User · #30");
     let edges = (cells(&buffer, header - 4, 2, 3), cells(&buffer, header - 1, 2, 3), row(&buffer, header));
     assert_eq!(edges, ("╭".to_owned(), "╰".to_owned(), row(&closed, header)));
     let below = usize::from(app.layout.transcript);
@@ -1756,7 +1756,7 @@ fn header_scrolled_off() -> App {
 fn a_message_popup_opens_on_the_first_visible_row_with_its_header_scrolled_off_and_the_wheel_does_nothing() {
     let mut app = header_scrolled_off();
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((text_row(&buffer, 0), cells(&buffer, 1, 2, 3)), ("┃     message 1".to_owned(), "╭".to_owned()));
+    assert_eq!((text_row(&buffer, 0), cells(&buffer, 1, 2, 3)), ("┃ message 1".to_owned(), "╭".to_owned()));
     let top = shown_transcript(&app).top;
     mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
     assert_eq!(shown_transcript(&app).top, top);
@@ -1769,7 +1769,7 @@ fn a_message_popup_scrolls_the_window_to_the_mark() {
     mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
     press(&mut app, &[KeyCode::Delete]);
     let buffer = draw(&mut app, 80, 24);
-    assert!(row(&buffer, 0).contains("#2 User") && cells(&buffer, 1, 2, 3) == "╭");
+    assert!(row(&buffer, 0).contains("User · #2") && cells(&buffer, 1, 2, 3) == "╭");
 }
 
 #[test]
@@ -1793,12 +1793,12 @@ fn editing_first() -> App {
 #[test]
 fn an_edit_in_the_card_swallows_tab_and_delete_and_saves_nothing_while_typed() {
     let mut app = editing_first();
-    assert_shows(&mut app, "  editing (enter: save, esc: cancel)");
+    assert_shows(&mut app, "┃ editing (enter: save, esc: cancel)");
     press(&mut app, &[KeyCode::Tab, KeyCode::Delete]);
     assert!(app.confirmation().is_none());
     chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     type_text(&mut app, "line");
-    assert_shows(&mut app, "  line");
+    assert_shows(&mut app, "┃ line");
     assert_eq!(transcript(&app), ["first", "Answer."]);
 }
 
@@ -1821,17 +1821,14 @@ fn enter_saves_the_edit_patching_the_transcript_and_marking_the_header_edited() 
 }
 
 #[test]
-fn the_edit_field_wraps_at_the_card_column() {
+fn the_edit_field_wraps_at_the_page_width() {
     let mut app = edited_first();
     press(&mut app, &[KeyCode::Char('e')]);
     replace(&mut app, "The quick brown fox jumps over the lazy dog");
     let buffer = draw(&mut app, 40, 24);
     let y = row_of(&buffer, "The quick");
     let rows: Vec<String> = (y..y + 3).map(|y| text_row(&buffer, y)).collect();
-    assert_eq!(
-        rows,
-        ["┃    The quick brown fox jumps over", "┃    the lazy dog", "┃    editing (enter: save, esc: cancel"]
-    );
+    assert_eq!(rows, ["┃ The quick brown fox jumps over the", "┃ lazy dog", "┃ editing (enter: save, esc: cancel)"]);
 }
 
 #[test]
@@ -1994,7 +1991,7 @@ fn c_marks_the_message_under_the_history_rule_a_quarter_down_the_window() {
     assert_eq!(shown_chat(&app).marked(), Some(3));
     let rule = format!("  {}", "‐".repeat(76));
     assert_eq!((y, text_row(&buffer, y), fg_at(&buffer, 2, y)), (4, rule, P.warning));
-    assert_eq!(text_row(&buffer, y + 2), "┃  #4 User", "the marked message under it");
+    assert_eq!(text_row(&buffer, y + 2), "┃ User · #4", "the marked message under it");
 }
 
 #[test]
@@ -2480,11 +2477,11 @@ fn the_card_header_follows_its_switches_and_its_token_figures() {
     for (flip, expected, why) in [
         (
             None,
-            format!("#1 {name} · {time} · koboldcpp · m"),
+            format!("{name} · #1 · {time} · koboldcpp · m"),
             "the defaults: indices and timestamps on, the count and the duration off",
         ),
-        (Some("count"), format!("#1 {name} · {time} · koboldcpp · m · 15t"), "the token count"),
-        (Some("duration"), format!("#1 {name} · {time} · koboldcpp · m · 15t · 1.75s"), "the duration"),
+        (Some("count"), format!("{name} · #1 · {time} · koboldcpp · m · 15t"), "the token count"),
+        (Some("duration"), format!("{name} · #1 · {time} · koboldcpp · m · 15t · 1.75s"), "the duration"),
         (Some("indices"), format!("{name} · {time} · koboldcpp · m · 15t · 1.75s"), "no index"),
         (Some("timestamps"), format!("{name} · koboldcpp · m · 15t · 1.75s"), "no time"),
     ] {
@@ -2547,22 +2544,22 @@ const SPARSE: Figures = Figures {
 #[test]
 fn t_draws_the_timing_lines_under_the_marked_messages_header_and_t_again_hides_them() {
     let mut app = timed(FULL);
-    assert_eq!(card_rows(&app)[1], "   Answer.", "hidden by default");
+    assert_eq!(card_rows(&app)[1], "Answer.", "hidden by default");
     toggle_timing(&mut app, 0);
     let queued_at = super::format::timestamp(Some(queued()));
     let model = shown_chat(&app).turns[0].active().and_then(|message| message.reply.as_deref()).unwrap();
     let received_at = super::format::timestamp(model.timing.reply_received_time);
     let lines = [
-        format!("   Generation queued: {queued_at}"),
-        format!("   Reply received: {received_at}"),
-        "   Time to first token: 0.75s".to_owned(),
-        "   Generation time: 1.75s".to_owned(),
-        "   Token rate: 13.1 t/s".to_owned(),
-        "   Answer.".to_owned(),
+        format!("Generation queued: {queued_at}"),
+        format!("Reply received: {received_at}"),
+        "Time to first token: 0.75s".to_owned(),
+        "Generation time: 1.75s".to_owned(),
+        "Token rate: 13.1 t/s".to_owned(),
+        "Answer.".to_owned(),
     ];
     assert_eq!(card_rows(&app)[1..7], lines, "the rate the completion and reasoning tokens over the generation time");
     toggle_timing(&mut app, 0);
-    assert_eq!(card_rows(&app)[1], "   Answer.");
+    assert_eq!(card_rows(&app)[1], "Answer.");
 }
 
 #[test]
@@ -2571,11 +2568,11 @@ fn sparse_timing_reads_unknown_and_zero_and_drops_the_rate() {
     toggle_timing(&mut app, 0);
     let queued_at = super::format::timestamp(Some(queued()));
     let lines = [
-        format!("   Generation queued: {queued_at}"),
-        "   Reply received: unknown".to_owned(),
-        "   Time to first token: 0s".to_owned(),
-        "   Generation time: 0.50s".to_owned(),
-        "   Answer.".to_owned(),
+        format!("Generation queued: {queued_at}"),
+        "Reply received: unknown".to_owned(),
+        "Time to first token: 0s".to_owned(),
+        "Generation time: 0.50s".to_owned(),
+        "Answer.".to_owned(),
     ];
     assert_eq!(card_rows(&app)[1..6], lines);
 }
@@ -2584,7 +2581,7 @@ fn sparse_timing_reads_unknown_and_zero_and_drops_the_rate() {
 fn a_reply_received_before_its_queueing_reads_zero_to_first_token() {
     let mut app = timed(Figures { received: Some(-2.0), ..SPARSE });
     toggle_timing(&mut app, 0);
-    assert_eq!(card_rows(&app)[3], "   Time to first token: 0s");
+    assert_eq!(card_rows(&app)[3], "Time to first token: 0s");
 }
 
 #[test]
@@ -2631,7 +2628,7 @@ fn a_system_message_shows_its_name_and_tree_role_in_the_text_colour() {
     let (mut app, _events) = start();
     chat_of(&mut app, &[User("Hello."), System("The storm passes.")]);
     let buffer = draw(&mut app, 80, 24);
-    let y = row_of(&buffer, "#2 System");
+    let y = row_of(&buffer, "System · #2");
     let x = column_of(&row(&buffer, y), "System");
     assert_eq!((buffer[(x, y)].fg, buffer[(x, y)].modifier.contains(Modifier::BOLD)), (P.text, true));
     command(&mut app, "/tree");
@@ -2675,58 +2672,14 @@ fn the_send_command_adds_nothing_while_a_reply_generates_keeping_the_text() {
     assert_eq!((composer(&app), shown_chat(&app).turns.len()), ("/send More.", 0));
 }
 
-fn card(app: &mut App) -> (String, String) {
-    let buffer = draw(app, 80, 40);
-    let y = row_of(&buffer, "Tell me");
-    (text_row(&buffer, y - 1), text_row(&buffer, y))
-}
-
-fn nine_cards() -> (App, mpsc::Sender<StreamEvent>, String) {
-    let (mut app, events) = start();
-    app.ui.show_message_timestamps = false;
+#[test]
+fn a_replys_timing_reasoning_body_and_swipe_counter_start_at_the_pages_edge_the_reasoning_two_further() {
+    let (mut app, _events) = start();
     app.ui.verbose = true;
-    let id = app.runtime.create_chat(false);
-    for n in 1..=8 {
-        add_user_turn(&app, &id, &format!("message {n}"));
-    }
-    add_user_turn(&app, &id, "Tell me a story.");
-    open_chat(&mut app, &id);
-    to_transcript(&mut app);
-    (app, events, id)
-}
-
-fn ten_cards() -> App {
-    let (mut app, events, id) = nine_cards();
-    let reply = add_turn(&app, &id, |chat| {
-        let mut message = Message::model(chat, &Config::default());
-        message.content = Arc::new("Here's a story.".into());
-        message.reply_mut().reasoning = Arc::new("Hmm.".into());
-        message.reply_mut().timing.generation_duration = 1.5;
-        message
-    });
-    events.send(turn_event!(Append, &id, reply)).unwrap();
-    app.drain_events();
-    toggle_timing(&mut app, 9);
-    mark(&mut app, 8);
-    app
-}
-
-#[test]
-fn a_cards_text_starts_at_its_roles_column_by_the_highest_index() {
-    let (mut app, ..) = nine_cards();
-    assert_eq!(card(&mut app), ("┃ #9 User".to_owned(), "┃    Tell me a story.".to_owned()));
-    let mut app = ten_cards();
-    assert_eq!(card(&mut app), ("┃  #9 User".to_owned(), "┃     Tell me a story.".to_owned()));
-}
-
-#[test]
-fn a_replys_timing_reasoning_body_and_swipe_counter_start_at_its_column_the_reasoning_two_further() {
-    let mut app = ten_cards();
-    let buffer = draw(&mut app, 80, 40);
-    let header = row_of(&buffer, "#10 Assistant");
-    assert!(text_row(&buffer, header).starts_with("  #10 Assistant"), "{}", text_row(&buffer, header));
-    let lines: Vec<(usize, String)> = (header + 1..header + 12)
-        .map(|y| text_row(&buffer, y))
+    chat_of(&mut app, &[Model("Here's a story.", "Hmm.")]);
+    said(&mut shown_chat_mut(&mut app).turns[0]).reply_mut().timing.generation_duration = 1.5;
+    toggle_timing(&mut app, 0);
+    let lines: Vec<(usize, String)> = (card_rows(&app)[1..12].iter())
         .map(|line| {
             let text = line.trim_start();
             (line.len() - text.len(), text.split(' ').next().unwrap().to_owned())
@@ -2734,26 +2687,19 @@ fn a_replys_timing_reasoning_body_and_swipe_counter_start_at_its_column_the_reas
         .collect();
     let at = |column: usize, word: &str| (column, word.to_owned());
     let expected = [
-        at(6, "Generation"),
-        at(6, "Reply"),
-        at(6, "Time"),
-        at(6, "Generation"),
+        at(0, "Generation"),
+        at(0, "Reply"),
+        at(0, "Time"),
+        at(0, "Generation"),
         at(0, ""),
-        at(6, "▼"),
-        at(8, "Hmm."),
+        at(0, "▼"),
+        at(2, "Hmm."),
         at(0, ""),
-        at(6, "Here's"),
+        at(0, "Here's"),
         at(0, ""),
-        at(6, "‹"),
+        at(0, "‹"),
     ];
     assert_eq!(lines, expected);
-}
-
-#[test]
-fn with_indices_hidden_a_cards_text_starts_under_its_role() {
-    let (mut app, ..) = nine_cards();
-    app.ui.show_message_indices = false;
-    assert_eq!(card(&mut app), ("┃ User".to_owned(), "┃ Tell me a story.".to_owned()));
 }
 
 fn thought_chat(app: &mut App) -> String {
@@ -2768,7 +2714,7 @@ fn ctrl_o_flips_verbose_mode_from_either_pane_and_saves_it() {
     let (mut app, _events) = start();
     thought_chat(&mut app);
     let flipped = |app: &App| {
-        let open = card_rows(app).iter().filter(|row| row.starts_with("     Thought ")).count();
+        let open = card_rows(app).iter().filter(|row| row.starts_with("  Thought ")).count();
         (open, app.flashed().map(str::to_owned), app.runtime.config().ui.verbose)
     };
     ctrl(&mut app, 'o');
@@ -2785,7 +2731,7 @@ fn a_replys_reasoning_line_reads_thought_without_its_time_and_space_folds_nothin
     said(&mut shown_chat_mut(&mut app).turns[0]).reply_mut().timing.generation_duration = 12.0;
     mark(&mut app, 0);
     let (revised, rows) = (shown_chat(&app).revised(), card_rows(&app));
-    assert_eq!(rows.iter().filter(|row| *row == "   ▶ Thought").count(), 3, "{rows:#?}");
+    assert_eq!(rows.iter().filter(|row| *row == "▶ Thought").count(), 3, "{rows:#?}");
     press(&mut app, &[KeyCode::Char(' ')]);
     assert_eq!((shown_chat(&app).revised(), card_rows(&app)), (revised, rows), "Space folds nothing");
 }
@@ -2801,10 +2747,10 @@ fn the_reasoning_line_reads_thinking_while_reasoning_streams_with_no_reply_text(
         *reasoning = "Live thought.".to_owned();
     }
     app.handle_event(thought);
-    let lines = |app: &App| card_rows(app).into_iter().filter(|row| row.starts_with("   ▶ ")).collect::<Vec<_>>();
-    assert_eq!(lines(&app), ["   ▶ Thought", "   ▶ Thought", "   ▶ Thinking…"], "reasoning alone so far");
+    let lines = |app: &App| card_rows(app).into_iter().filter(|row| row.starts_with("▶ ")).collect::<Vec<_>>();
+    assert_eq!(lines(&app), ["▶ Thought", "▶ Thought", "▶ Thinking…"], "reasoning alone so far");
     app.handle_event(delta(&id, "Answer."));
-    assert_eq!(lines(&app), ["   ▶ Thought"; 3], "and once the reply text arrives");
+    assert_eq!(lines(&app), ["▶ Thought"; 3], "and once the reply text arrives");
 }
 
 #[test]
@@ -2819,10 +2765,10 @@ fn a_reply_ends_on_its_upright_thought_line_unless_text_or_an_edit_field_follows
         let laid = (0..blocks.len()).map(|at| blocks.height(at)).sum::<usize>();
         (rows[at - 1..at + 3].join("|"), all_rows(app)[at].line.style, laid == rows.len())
     };
-    assert_eq!(around(&app), ("|   ▶ Thought||#2 User".to_owned(), Style::new().fg(P.muted), true), "no text");
+    assert_eq!(around(&app), ("|▶ Thought||User · #2".to_owned(), Style::new().fg(P.muted), true), "no text");
     mark(&mut app, 0);
     press(&mut app, &[KeyCode::Char('e')]);
-    assert_eq!(around(&app), ("|   ▶ Thought||    ".to_owned(), Style::new().fg(P.muted), true), "an edit field");
+    assert_eq!(around(&app), ("|▶ Thought|| ".to_owned(), Style::new().fg(P.muted), true), "an edit field");
 }
 
 #[test]
@@ -2879,17 +2825,17 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
     fenced_chat(&mut app, 100);
     let buffer = draw(&mut app, 80, 24);
     let mut y = row_of(&buffer, "Turn 99 opens");
-    hold(&mut app, (7, y), (19, y));
+    hold(&mut app, (2, y), (14, y));
     for _ in 0..3 {
         let (session, look, visible) = app.session().expect("a chat is shown");
         session.scroll(-1, &look, visible);
         let buffer = draw(&mut app, 80, 24);
         y = row_of(&buffer, "Turn 99 opens");
-        assert!(buffer[(7, y)].bg == P.selection && buffer[(20, y)].bg != P.selection, "the band on its text");
+        assert!(buffer[(2, y)].bg == P.selection && buffer[(15, y)].bg != P.selection, "the band on its text");
     }
-    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 19, y);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 14, y);
     assert_eq!(app.output.pop(), Some(clipboard::copy("Turn 99 opens")), "the release copies its text");
-    hold(&mut app, (7, y), (19, y));
+    hold(&mut app, (2, y), (14, y));
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "Turn 99 ")]));
     settle(&mut app);
     draw(&mut app, 80, 24);
@@ -3130,7 +3076,7 @@ fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
     draw(&mut app, 100, 24);
     press(&mut app, &[KeyCode::Down; 8]);
     let buffer = draw(&mut app, 100, 24);
-    let shown = (0..app.layout.transcript).any(|y| text_row(&buffer, y).contains("#9 User"));
+    let shown = (0..app.layout.transcript).any(|y| text_row(&buffer, y).contains("User · #9"));
     assert!(shown, "the mark's header in the window:\n{}", rows(&buffer).join("\n"));
 }
 
@@ -3282,7 +3228,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
         [(turn.id, message, (false, 0), 0)],
         "the edit's match is found"
     );
-    assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "      A needle.", "and stepped to");
+    assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "  A needle.", "and stepped to");
 }
 
 #[test]
@@ -3290,7 +3236,7 @@ fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
     for n in 0..2 {
-        add_user_turn(&app, &id, &format!("Turn {n} goes, {}hides a needle.", "word ".repeat(11)));
+        add_user_turn(&app, &id, &format!("Turn {n} goes on, {}hides a needle.", "word ".repeat(11)));
     }
     add_user_turn(&app, &id, "```rust\nlet code = \"hides a needle\";\n```");
     open_chat(&mut app, &id);
@@ -3299,7 +3245,7 @@ fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
     find(&mut app, "hides a needle");
     let buffer = draw(&mut app, 80, 24);
     for (n, look) in [(0, (P.accent, P.on_accent)), (1, (P.search, P.search_text))] {
-        let y = row_of(&buffer, &format!("Turn {n} goes,"));
+        let y = row_of(&buffer, &format!("Turn {n} goes on,"));
         let line = row(&buffer, y);
         assert!(
             line.ends_with("hides") && row(&buffer, y + 1).trim_start_matches(['┃', ' ']).starts_with("a needle."),
@@ -3359,7 +3305,7 @@ fn partial(app: &mut App, id: &str, above: usize) {
 }
 
 fn top_row(app: &mut App) -> String {
-    row(&draw(app, 80, 24), 0).trim_start().to_owned()
+    row(&draw(app, 80, 24), 0)
 }
 
 fn arrived_parked() -> (App, String) {
@@ -3382,19 +3328,19 @@ fn a_partly_loaded_chat_numbers_its_messages_from_the_stored_count() {
     let (mut app, id) = twelve_long();
     partial(&mut app, &id, 9);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    assert!(top_row(&mut app).starts_with("#10 "));
+    assert!(top_row(&mut app).contains("#10 "));
 }
 
 #[test]
 fn turns_arriving_above_while_parked_keep_the_view_laid_out_as_from_scratch() {
     let (mut app, id) = arrived_parked();
-    assert!(top_row(&mut app).starts_with("#10 "), "the view where it was");
+    assert!(top_row(&mut app).contains("#10 "), "the view where it was");
     let fresh = chat::Chat::open(&app.runtime, id.clone()).unwrap().blocks(&app.look());
     let heights = |blocks: &chat::Blocks| (0..9).map(|at| blocks.height(at)).collect::<Vec<_>>();
     assert_eq!(heights(&shown_transcript(&app).blocks), heights(&fresh));
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Home]);
-    assert!(top_row(&mut app).starts_with("#1 "), "the first message above it");
+    assert!(top_row(&mut app).contains("#1 "), "the first message above it");
 }
 
 #[test]
@@ -3658,7 +3604,7 @@ fn a_delete_renumbers_the_window_and_keeps_the_mark_on_the_newest() {
     let (mut app, ..) = renumbered();
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "Turn 199 opens");
-    assert!(row(&buffer, y - 4).contains("#199 Assistant"), "{}", row(&buffer, y - 4));
+    assert!(row(&buffer, y - 4).contains("Assistant · #199"), "{}", row(&buffer, y - 4));
     assert_eq!(buffer[(0, y)].symbol(), "┃");
 }
 
@@ -3679,7 +3625,7 @@ fn an_appended_turn_takes_the_next_number() {
     let added = add_model_turn(&app, &id, "Turn 200 opens.\n\nIt goes on.\n\nIt closes.", "");
     events.send(turn_event!(Append, &id, added)).unwrap();
     app.drain_events();
-    assert_shows(&mut app, "#200 Assistant");
+    assert_shows(&mut app, "Assistant · #200");
 }
 
 #[test]

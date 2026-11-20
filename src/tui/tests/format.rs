@@ -19,43 +19,43 @@ fn each_markdown_element_renders_as_recorded() {
                    A [link](https://example.com), ![alt](https://img.png), and <b>html</b>.\n\n\
                    | a | bb |\n|:--|--:|\n| 1 | 2 |\n| long cell | x |";
     reply_chat(&mut app, content);
-    let rule = format!("   {}", "─".repeat(app.transcript_width() - 3));
-    let fence = format!("    plain  code{}", " ".repeat(app.transcript_width() - 15));
+    let rule = "─".repeat(app.transcript_width());
+    let fence = format!(" plain  code{}", " ".repeat(app.transcript_width() - 12));
     assert_eq!(
         rendered(&app),
         [
-            "   # Title",
-            "   ",
-            "   ## Sub",
-            "   ",
-            "   Some em, strong, gone, and code.",
-            "   Next line.",
-            "   ",
+            "# Title",
+            "",
+            "## Sub",
+            "",
+            "Some em, strong, gone, and code.",
+            "Next line.",
+            "",
             &fence,
-            "   ",
-            "   ┃ quoted",
-            "   ┃ more",
-            "   ",
-            "   • one",
-            "   • two",
-            "     ◦ nested",
-            "   ",
-            "   1. first",
-            "   2. second",
-            "   ",
-            "   [ ] todo",
-            "   [✓] done",
-            "   ",
+            "",
+            "┃ quoted",
+            "┃ more",
+            "",
+            "• one",
+            "• two",
+            "  ◦ nested",
+            "",
+            "1. first",
+            "2. second",
+            "",
+            "[ ] todo",
+            "[✓] done",
+            "",
             &rule,
-            "   ",
-            "   A link (https://example.com), alt (https://img.png), and <b>html</b>.",
-            "   ",
-            "   ┌───────────┬────┐",
-            "   │ a         │ bb │",
-            "   ├───────────┼────┤",
-            "   │ 1         │  2 │",
-            "   │ long cell │  x │",
-            "   └───────────┴────┘",
+            "",
+            "A link (https://example.com), alt (https://img.png), and <b>html</b>.",
+            "",
+            "┌───────────┬────┐",
+            "│ a         │ bb │",
+            "├───────────┼────┤",
+            "│ 1         │  2 │",
+            "│ long cell │  x │",
+            "└───────────┴────┘",
         ]
     );
     let muted = Style::new().fg(P.muted);
@@ -75,7 +75,7 @@ fn each_markdown_element_renders_as_recorded() {
         ("1. ", muted, "a number"),
         ("[ ] ", muted, "a box"),
         ("✓", Style::new().fg(P.accent), "a tick"),
-        (&rule[3..], Style::new().fg(P.border), "a rule"),
+        (&rule, Style::new().fg(P.border), "a rule"),
         ("link", link, "a link"),
         (" (https://example.com)", muted, "its target"),
         ("alt", link, "an image is its link"),
@@ -112,7 +112,7 @@ fn a_fence_is_highlighted_on_the_code_fill_painted_to_the_width() {
 fn dialogue_inside_a_fence_is_left_as_code() {
     let app = rust_fence();
     assert!(spans_of(&app, "\"hi\"").iter().all(|(_, style)| style.fg != Some(P.accent)));
-    assert_eq!(rendered(&app)[1], "        \"hi\";".to_owned() + &" ".repeat(app.transcript_width() - 13));
+    assert_eq!(rendered(&app)[1], "     \"hi\";".to_owned() + &" ".repeat(app.transcript_width() - 10));
 }
 
 #[test]
@@ -155,16 +155,16 @@ fn prose_wraps_across_rows() {
     let buffer = too_wide();
     let at = row_of(&buffer, "Prose");
     let rows = (row(&buffer, at), row(&buffer, at + 1));
-    assert_eq!(rows, ("     Prose beside them wraps across".to_owned(), "     rows at forty columns.".to_owned()));
+    assert_eq!(rows, ("  Prose beside them wraps across rows".to_owned(), "  at forty columns.".to_owned()));
 }
 
 #[test]
 fn a_code_line_wider_than_its_room_is_cut_in_the_fill() {
     let buffer = too_wide();
     let code = row_of(&buffer, "let said");
-    assert_eq!(row(&buffer, code), "      let said = \"a code line far too…");
+    assert_eq!(row(&buffer, code), "   let said = \"a code line far too wi…");
     assert_eq!((buffer[(37, code)].symbol(), buffer[(37, code)].bg), ("…", P.code_fill));
-    assert_eq!(row(&buffer, code + 1).trim_end(), "      next();", "the next code line on the next row");
+    assert_eq!(row(&buffer, code + 1).trim_end(), "   next();", "the next code line on the next row");
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn a_table_wider_than_its_room_is_cut_at_its_right_edge_in_the_borders_style() {
     let buffer = too_wide();
     let table = row_of(&buffer, "┌───┬");
     let rows: Vec<String> = (table..table + 2).map(|y| row(&buffer, y)).collect();
-    assert_eq!(rows, ["     ┌───┬───────────────────────────…", "     │ a │ b                         …"]);
+    assert_eq!(rows, ["  ┌───┬──────────────────────────────…", "  │ a │ b                            …"]);
     assert!((table..table + 5).all(|y| fg_at(&buffer, 37, y) == P.border));
 }
 
@@ -185,7 +185,7 @@ fn a_quote_and_its_wrapped_rows_draw_a_heavy_bar_repeated_when_nested() {
     let at = row_of(&buffer, "A quoted");
     assert_eq!(
         (at..at + 4).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
-        ["     ┃ A quoted line that wraps at", "     ┃ forty columns.", "     ┃", "     ┃ ┃ Nested."]
+        ["  ┃ A quoted line that wraps at forty", "  ┃ columns.", "  ┃", "  ┃ ┃ Nested."]
     );
 }
 
@@ -203,7 +203,7 @@ fn a_streamed_reply_keeps_its_committed_blocks_as_the_pending_one_grows() {
     };
     send(&mut app, "# Head\n\nFirst paragraph.\n\n```rust\nfn main");
     let before = streamed(&app);
-    assert_eq!(&before[..4], ["   # Head", "   ", "   First paragraph.", "   "]);
+    assert_eq!(&before[..4], ["# Head", "", "First paragraph.", ""]);
     assert_eq!(spans_of(&app, "fn main")[1].0, "fn", "the open fence is terminated and highlighted");
     for text in ["() {", "\n    body();", "\n}"] {
         send(&mut app, text);
@@ -418,7 +418,7 @@ fn bold_and_a_bullet_render_without_their_marks() {
     let at = |text: &str| row(&buffer, row_of(&buffer, text));
     assert_eq!(
         (at("Bold"), at("An item")),
-        ("     Bold start of a line that wraps".to_owned(), "     • An item.".to_owned())
+        ("  Bold start of a line that wraps".to_owned(), "  • An item.".to_owned())
     );
 }
 
@@ -432,15 +432,15 @@ fn a_drag_over_every_row_copies_the_markdown_as_said() {
 fn a_drag_inside_a_line_copies_the_markdown_between_its_characters() {
     let (mut app, buffer) = dragged();
     let bold = row_of(&buffer, "Bold");
-    assert_eq!(drag_copy(&mut app, (6, bold), (10, bold)), "old** s");
-    assert_eq!(drag_copy(&mut app, (5, bold), (8, bold)), "Bold");
+    assert_eq!(drag_copy(&mut app, (3, bold), (7, bold)), "old** s");
+    assert_eq!(drag_copy(&mut app, (2, bold), (5, bold)), "**Bold", "from the first letter, its opening markup too");
 }
 
 #[test]
 fn a_drag_across_rows_copies_from_the_first_characters_byte_to_the_lasts() {
     let (mut app, buffer) = dragged();
     let across = row(&buffer, row_of(&buffer, "across")).find("across").unwrap() as u16;
-    let copied = drag_copy(&mut app, (across, row_of(&buffer, "across")), (7, row_of(&buffer, "An item")));
+    let copied = drag_copy(&mut app, (across, row_of(&buffer, "across")), (4, row_of(&buffer, "An item")));
     assert_eq!(copied, &SAID[said_from("across")..said_from("- An") + 3]);
 }
 
@@ -449,7 +449,7 @@ fn a_drag_over_a_table_copies_its_markdown_and_its_border_keeps_the_selection_wh
     let (mut app, buffer) = dragged();
     let table = row_of(&buffer, "┌───┬");
     assert_eq!(drag_copy(&mut app, (2, table), (39, table + 5)), &SAID[said_from("| a")..said_from("| 3 | 4 |") + 9]);
-    let inside = drag_copy(&mut app, (7, row_of(&buffer, "a │ b")), (7, row_of(&buffer, "1 │ 2")));
+    let inside = drag_copy(&mut app, (4, row_of(&buffer, "a │ b")), (4, row_of(&buffer, "1 │ 2")));
     assert_eq!(inside, &SAID[said_from("a |")..=said_from("1 |")]);
 }
 
@@ -457,8 +457,8 @@ fn a_drag_over_a_table_copies_its_markdown_and_its_border_keeps_the_selection_wh
 fn a_drag_over_a_tables_border_or_a_gap_before_a_bullet_copies_nothing() {
     let (mut app, buffer) = dragged();
     let table = row_of(&buffer, "┌───┬");
-    let drags = [(5, table), (5, table + 2), (5, table + 5)].map(|(x, y)| ((x, y), (13, y)));
-    for (from, to) in [&drags[..], &[((39, row_of(&buffer, "columns.")), (5, row_of(&buffer, "An item")))]].concat() {
+    let drags = [(2, table), (2, table + 2), (2, table + 5)].map(|(x, y)| ((x, y), (10, y)));
+    for (from, to) in [&drags[..], &[((39, row_of(&buffer, "columns.")), (2, row_of(&buffer, "An item")))]].concat() {
         drag(&mut app, from, to);
         assert!(app.output.is_empty() && app.notice.is_none(), "{from:?} to {to:?}");
     }
@@ -472,7 +472,7 @@ fn a_drag_over_a_cut_code_row_copies_its_whole_line_or_the_cells_covered() {
     let buffer = draw(&mut app, 40, 30);
     let at = row_of(&buffer, "let a");
     assert_eq!(drag_copy(&mut app, (2, at), (39, at)), cut);
-    assert_eq!(drag_copy(&mut app, (6, at), (36, at)), &cut[..31], "short of the …");
+    assert_eq!(drag_copy(&mut app, (3, at), (36, at)), &cut[..34], "short of the …");
 }
 
 #[test]
@@ -492,8 +492,8 @@ fn the_selection_band_covers_only_the_text_a_copy_takes() {
     let bands: Vec<_> = (first..=last).map(band).collect();
     assert_eq!(
         bands,
-        [Some((5, 29)), Some((5, 22)), None, Some((7, 8)), None, Some((5, 8))],
-        "from the text column after the card indent and the bullet lead to the text end, the blank rows bare"
+        [Some((2, 34)), Some((2, 17)), None, Some((4, 8)), None, Some((2, 8))],
+        "from the text column after the bullet lead to the text end, the blank rows bare"
     );
 }
 
@@ -509,19 +509,8 @@ fn crlf() -> App {
 #[test]
 fn crlf_and_non_ascii_text_renders_as_said() {
     let app = crlf();
-    let fence = format!("    cödé{}", " ".repeat(app.transcript_width() - 8));
-    let shown = [
-        "   # Café ☕",
-        "   ",
-        "   Naïve bôld téxt",
-        "   sécond line",
-        "   ",
-        "   • ítem",
-        "   ",
-        &fence,
-        "   ",
-        "   Énd.",
-    ];
+    let fence = format!(" cödé{}", " ".repeat(app.transcript_width() - 5));
+    let shown = ["# Café ☕", "", "Naïve bôld téxt", "sécond line", "", "• ítem", "", &fence, "", "Énd."];
     assert_eq!(rendered(&app), shown);
 }
 
@@ -532,12 +521,12 @@ fn crlf_and_non_ascii_text_copies_as_said() {
     let at = |text: &str| row_of(&buffer, text);
     let from = |text: &str| CRLF.find(text).unwrap();
     assert_eq!(drag_copy(&mut app, (2, at("Café")), (39, at("Énd"))), CRLF);
-    assert_eq!(drag_copy(&mut app, (7, at("Naïve")), (12, at("Naïve"))), &CRLF[from("ïve")..from("bôld") + "bô".len()]);
+    assert_eq!(drag_copy(&mut app, (4, at("Naïve")), (9, at("Naïve"))), &CRLF[from("ïve")..from("bôld") + "bô".len()]);
     assert_eq!(
-        drag_copy(&mut app, (9, at("Naïve")), (7, at("sécond"))),
+        drag_copy(&mut app, (6, at("Naïve")), (4, at("sécond"))),
         &CRLF[from("e **")..from("sécond") + "séc".len()]
     );
-    assert_eq!(drag_copy(&mut app, (7, at("cödé")), (8, at("cödé"))), "öd");
+    assert_eq!(drag_copy(&mut app, (4, at("cödé")), (5, at("cödé"))), "öd");
 }
 
 #[test]
@@ -552,7 +541,7 @@ fn a_streamed_crlf_reply_renders_its_lines() {
     }
     let rows: Vec<String> =
         (all_rows(&app).iter().skip(1)).map(|row| super::format::spans_text(&row.line.spans)).collect();
-    assert_eq!(rows, ["   Ünï cödé one", "   two é", "   ", "   three"]);
+    assert_eq!(rows, ["Ünï cödé one", "two é", "", "three"]);
 }
 
 const FENCED: &str = "Before the code.\n\n```rust\nlet a = 1;\nlet b = 2;\nlet c = 3;\n```\n\nAfter the code.";
@@ -602,31 +591,22 @@ fn a_copy_from_a_quoted_blocks_bar_keeps_the_quote() {
 }
 
 #[test]
-fn the_prose_centers_in_a_page_holding_its_index() {
+fn the_prose_centers_in_a_page_its_header_and_text_at_the_pages_edge() {
     let (mut app, _events) = start();
     measured_chat(&mut app);
     let buffer = draw(&mut app, 160, 40);
-    let header = row_of(&buffer, "#2 User");
-    let mut expected = vec!["   ┃ #2 User".to_owned()];
-    expected.extend(wrap(MEASURED, 147).iter().map(|line| format!("   ┃    {line}")));
+    let header = row_of(&buffer, "User · #2");
+    let mut expected = vec!["   ┃ User · #2".to_owned()];
+    expected.extend(wrap(MEASURED, 150).iter().map(|line| format!("   ┃ {line}")));
     let shown: Vec<String> = (header..header + expected.len() as u16).map(|y| row(&buffer, y)).collect();
-    assert_eq!(shown, expected, "the page at (W − 150) / 2 holding the index, the bar two cells left of it");
+    assert_eq!(shown, expected, "the page at (W − 150) / 2, the bar two cells left of it");
     let first = row_of(&buffer, "Reading");
-    assert_eq!(drag_copy(&mut app, (8 + 8, first), (8 + 12, first)), "prose", "a drag selects centered text");
+    assert_eq!(drag_copy(&mut app, (5 + 8, first), (5 + 12, first)), "prose", "a drag selects centered text");
     mark(&mut app, 0);
     press(&mut app, &[KeyCode::Delete]);
     let buffer = draw(&mut app, 160, 40);
-    let header = row_of(&buffer, "#1 User");
+    let header = row_of(&buffer, "User · #1");
     assert_eq!(cells(&buffer, header + 1, 5, 7), "╭─", "the question at the header's first cell");
-}
-
-#[test]
-fn the_page_keeps_its_place_without_the_index() {
-    let (mut app, _events) = start();
-    measured_chat(&mut app);
-    app.ui.show_message_indices = false;
-    let buffer = draw(&mut app, 160, 40);
-    assert_eq!(cells(&buffer, row_of(&buffer, "Reading"), 0, 6), "   ┃ R", "the bar and the text at the page's edge");
 }
 
 #[test]
@@ -634,8 +614,8 @@ fn the_empty_line_and_the_spinner_line_up_with_the_page() {
     let (mut app, _events) = start();
     new_chat(&mut app);
     let buffer = draw(&mut app, 160, 30);
-    assert_eq!(row(&buffer, row_of(&buffer, "No messages")), format!("{}No messages yet.", " ".repeat(8)));
+    assert_eq!(row(&buffer, row_of(&buffer, "No messages")), format!("{}No messages yet.", " ".repeat(5)));
     set_live(&mut app, Generate::Send(String::new()));
     let buffer = draw(&mut app, 160, 30);
-    assert_eq!(row(&buffer, app.layout.transcript + 1), format!("{}⠋ Generating… 0s", " ".repeat(8)));
+    assert_eq!(row(&buffer, app.layout.transcript + 1), format!("{}⠋ Generating… 0s", " ".repeat(5)));
 }

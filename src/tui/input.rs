@@ -258,7 +258,7 @@ impl App {
                     Some(rendered) => {
                         let range = &source.range;
                         let from = match start.2.checked_sub(source.indent) {
-                            Some(column) if first => rendered.at(column).map_or(range.end, |said| said.start),
+                            Some(column @ 1..) if first => rendered.at(column).map_or(range.end, |said| said.start),
                             _ => range.start,
                         };
                         let to = match end.2.checked_sub(source.indent) {
