@@ -391,15 +391,22 @@ fn the_wheel_scrolls_the_transcript_unpinning_it_and_the_window_holds() {
 }
 
 #[test]
-fn the_wheel_over_the_status_row_scrolls_the_transcript() {
-    let (mut app, bottom) = scrolled_transcript();
-    mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
-    mouse(&mut app, MouseEventKind::ScrollDown, 5, 23);
-    assert_eq!(shown_transcript(&app).top, bottom);
+fn the_wheel_does_nothing_over_the_search_line_the_activity_and_notice_lines_the_blank_rows_or_the_status_bar() {
+    let (mut app, _) = scrolled_transcript();
+    set_live(&mut app, Generate::Send(String::new()));
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('/')]);
+    app.set_notice(Some(Report::Notice("noted".to_owned())));
+    draw(&mut app, 80, 24);
+    let (layout, top) = (app.layout, shown_transcript(&app).top);
+    for y in (layout.transcript..layout.text_top() - 1).chain([0, layout.status_top()]) {
+        mouse(&mut app, MouseEventKind::ScrollUp, 5, y);
+    }
+    assert_eq!((shown_transcript(&app).top, layout.activity, layout.refusal), (top, 2, 1));
 }
 
 #[test]
-fn the_wheel_over_the_composer_scrolls_it_and_its_bar_and_not_the_transcript() {
+fn the_wheel_over_the_composers_band_scrolls_it_and_its_bar_and_not_the_transcript() {
     let (mut app, _) = scrolled_transcript();
     for n in 0..14 {
         type_text(&mut app, &format!("line {n}"));
@@ -409,12 +416,13 @@ fn the_wheel_over_the_composer_scrolls_it_and_its_bar_and_not_the_transcript() {
     let buffer = draw(&mut app, 80, 24);
     let (top, bottom) = (app.layout.text_top(), shown_transcript(&app).top);
     assert_eq!((app.composer_offset, bar(&buffer, &[top + 7, top + 8])), (7, "█ ".to_owned()), "a blank pad below");
-    mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 1);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, top - 2);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, top - 1);
     let buffer = draw(&mut app, 80, 24);
     let shown = (app.composer_offset, shown_transcript(&app).top, bar(&buffer, &[top, top + 2]));
-    assert_eq!(shown, (4, bottom, " █".to_owned()), "the thumb follows, the transcript kept");
+    assert_eq!(shown, (4, bottom, " █".to_owned()), "the blank row above does nothing, the thumb follows");
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 1);
-    mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 1);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 8);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((app.composer_offset, bar(&buffer, &[top - 1, top])), (0, " █".to_owned()), "a blank pad above");
     assert_eq!(draw(&mut app, 160, 24)[(156, top + 2)].symbol(), "█", "in the space right of the page");

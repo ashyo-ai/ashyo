@@ -766,10 +766,13 @@ impl App {
         if self.quit_prompt && (layout.prompt_top()..layout.refusal_top()).contains(&y) {
             return self.scroll_prompt(rows);
         }
-        if (layout.composer_top()..layout.dock_top()).contains(&y) {
+        if (layout.text_top() - 1..layout.dock_top()).contains(&y) {
             return self.scroll_composer(rows);
         }
-        self.scroll_transcript(rows);
+        let top = self.search.as_ref().and(self.search_line()).map_or(0, |(_, line)| line.bottom());
+        if (top..layout.transcript).contains(&y) {
+            self.scroll_transcript(rows);
+        }
     }
 
     fn transcript_cell(&self, x: u16, y: u16) -> Option<End> {
