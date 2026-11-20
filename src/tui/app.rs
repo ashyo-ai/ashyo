@@ -1513,6 +1513,7 @@ impl App {
             self.deferred
                 .extend(wait.map_or_else(|| self.events.recv().ok(), |wait| self.events.recv_timeout(wait).ok()));
         }
+        self.drain_events();
     }
 
     pub fn drain_events(&mut self) {

@@ -50,7 +50,6 @@ pub fn run(screen: &mut terminal::Screen, app: &mut App, termination: &AtomicBoo
         }
         out.flush()?;
         app.receive(due);
-        app.drain_events();
         if !terminated && termination.load(Ordering::SeqCst) {
             terminated = true;
             app.terminate();
