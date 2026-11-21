@@ -664,6 +664,23 @@ impl Store {
         })
     }
 
+    pub(crate) fn fork(&self, commit: &Commit, from: &Store) -> Result<()> {
+        let records = from.records()?;
+        if let Some(records) = &records {
+            from.done(records.connection.execute_batch("BEGIN").map_err(Fault::from))?;
+        }
+        let held: HashSet<Uuid> = commit.records.iter().map(|(message, _)| *message).collect();
+        let replies = (commit.turns.iter().flat_map(|turn| &turn.alternates))
+            .filter(|message| message.reply.is_some() && !held.contains(&message.id));
+        let copied = records.as_ref().map(|records| {
+            replies.filter_map(|message| {
+                let rows = records.rows(message.id).transpose()?;
+                Some(rows.map(|rows| (message.id, rows)).map_err(Fault::from))
+            })
+        });
+        self.done(self.create(|tx| write_commit(tx, commit, copied.into_iter().flatten()))).map(drop)
+    }
+
     fn read<T>(&self, read: impl FnOnce(&Connection) -> Done<T>) -> Result<T> {
         self.done((|| {
             let connection = self.connect()?;

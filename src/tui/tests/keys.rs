@@ -504,8 +504,8 @@ fn the_command_list_reads_down_to_the_band_on_its_shadow_from_its_first_command_
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
     assert_eq!((app.layout.dock, top + 9, app.layout.status_top()), (10, app.layout.composer_top(), 22));
-    let listed = ["   hide      Hide messages by number or range", "   inspect   Inspector: off"];
-    assert_eq!([row(&buffer, top + 3), row(&buffer, top + 4)], listed);
+    let listed = ["   fork      Copy this chat into a new one", "   move      Move messages to a position"];
+    assert_eq!([row(&buffer, top + 3), row(&buffer, top + 9)], listed);
     let edges = [top, top + 1].map(|y| [1, 2, 77, 78].map(|x| buffer[(x, y)].bg));
     let (fill, shadow) = ([P.base, P.accent, P.accent, P.base], [P.base, P.shadow, P.shadow, P.base]);
     assert_eq!((edges, buffer[(14, top)].fg, fg_at(&buffer, 14, top + 1)), ([fill, shadow], P.on_accent, P.muted));
@@ -915,10 +915,45 @@ fn a_quit_names_each_chat_until_it_is_saved_on_a_line_cut_at_the_pages_edge() {
     wait_until(&mut app, |app| app.quit);
 }
 
+fn quitting_while_a_fork_is_written() -> (App, Gate) {
+    let (mut app, _events) = start();
+    let id = chat_with_turns(&mut app, 2);
+    command(&mut app, "/rename Tavern");
+    let original = scratch::saved(&app.runtime, &id);
+    let gate = Gate::default();
+    let reading = gate.clone();
+    memory().on_connect(move |chat| {
+        if chat == original {
+            reading.wait();
+        }
+    });
+    app.perform(Action::ForkChat(None));
+    command(&mut app, "/quit");
+    (app, gate)
+}
+
+#[test]
+fn a_quit_names_a_fork_being_written_among_the_chats_it_saves() {
+    let (app, gate) = quitting_while_a_fork_is_written();
+    gate.open();
+    let saving: Vec<&str> = app.saving.iter().map(|(_, name)| name.as_str()).collect();
+    assert_eq!((app.quit, saving), (false, vec!["Tavern (fork)"]));
+}
+
+#[test]
+fn a_quit_waits_for_a_forks_write_and_reports_its_failure_on_exit() {
+    let (mut app, gate) = quitting_while_a_fork_is_written();
+    memory().fail(Name::Chats, Some("the chats folder is gone"));
+    gate.open();
+    wait_until(&mut app, |app| app.quit);
+    let message = app.shutdown().unwrap_err();
+    assert!(message.starts_with("Could not save Tavern (fork): "), "{message}");
+}
+
 #[test]
 fn a_message_and_each_chat_command_are_refused_without_a_chat_keeping_their_text() {
     let (mut app, _events) = start();
-    for text in "hello /rename /close /model /delete /hide /unhide /inspect /send".split(' ') {
+    for text in "hello /rename /close /model /delete /move /hide /unhide /fork /inspect /send".split(' ') {
         command(&mut app, text);
         assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).trim_end() == text, "{text}");
     }

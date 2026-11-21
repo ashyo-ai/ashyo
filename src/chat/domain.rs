@@ -316,6 +316,21 @@ impl Chat {
         Ok(())
     }
 
+    pub fn fork(&self, through: Option<Uuid>) -> Result<Chat> {
+        self.check_streamable()?;
+        let end = through.map_or(Ok(self.turns.len()), |id| self.turn_index(id).map(|at| at + 1))?;
+        let name = self.name.as_ref().map(|name| format!("{name} (fork)"));
+        let (state, turns, inputs) = (self.state.clone(), Arc::new(self.turns[..end].to_vec()), self.inputs.clone());
+        let mut fork = Chat { state, turns, inputs, ..Chat::with_source(name, self.source.clone()) };
+        for message in fork.turns.iter().flat_map(|turn| &turn.alternates) {
+            if let Some(snapshot) = self.prompt_snapshots.get(&message.id) {
+                fork.prompt_snapshots.insert(message.id, Arc::clone(snapshot));
+                fork.unsaved.record(message.id);
+            }
+        }
+        Ok(fork)
+    }
+
     pub fn rename(&mut self, name: &str) -> Result<()> {
         self.name = Some(chat_name(name)?);
         self.unsaved.change_state();
@@ -327,7 +342,8 @@ impl Chat {
 mod tests {
     use super::*;
     use crate::chat::hash;
-    use crate::chat::tests::{committed, reopened};
+    use crate::chat::tests::{committed, reopened, replied, snapshot};
+    use crate::config::{GenerationType, Kind};
     use crate::support::scratch;
 
     fn said(chat: &Chat) -> Turn {
@@ -370,6 +386,62 @@ mod tests {
         assert_eq!((read.meta().duration, read.unsaved()), (4, true), "its own once in, saved at the next tick");
         committed(&mut read, &store);
         assert!(!reopened(&store, &Config::default()).unsaved(), "one that is right is not");
+    }
+
+    fn tavern() -> Chat {
+        let mut chat = Chat::new(Some("Tavern".to_owned()));
+        for _ in 0..3 {
+            chat.register_turn(said(&chat));
+        }
+        chat.state.select(Kind::Persona, Some("Ada".to_owned()));
+        chat.keep_input("Hello.", 10);
+        chat.set_draft("Draft.");
+        chat
+    }
+
+    #[test]
+    fn a_fork_shares_the_turns_through_the_one_named_under_the_chats_name_marked_as_a_fork() {
+        let chat = tavern();
+        let fork = chat.fork(Some(chat.turns[1].id)).unwrap();
+        let shared = fork.turns.iter().zip(chat.turns.iter()).filter(|(copy, turn)| Arc::ptr_eq(copy, turn)).count();
+        assert_eq!((fork.turns.len(), shared, fork.name.as_deref()), (2, 2, Some("Tavern (fork)")));
+        assert_ne!(fork.id, chat.id);
+    }
+
+    #[test]
+    fn a_fork_takes_the_settings_and_the_input_history_and_leaves_the_draft() {
+        let chat = tavern();
+        let fork = chat.fork(None).unwrap();
+        assert_eq!((&fork.state, &fork.inputs, fork.draft.as_str()), (&chat.state, &chat.inputs, ""));
+    }
+
+    #[test]
+    fn a_fork_of_an_unnamed_chat_is_unnamed() {
+        let chat = Chat { name: None, ..tavern() };
+        assert_eq!(chat.fork(None).unwrap().name, None);
+    }
+
+    #[test]
+    fn a_fork_holds_for_its_record_only_the_prompts_of_the_replies_it_copies() {
+        let (_, config, mut chat, first) = replied(&["One."]);
+        let through = chat.turns[1].id;
+        let second = Message::model(&chat, &config);
+        let id = second.id;
+        chat.register_turn(Turn::new(second));
+        chat.keep_snapshot(id, snapshot(&chat, &config, GenerationType::Send));
+        let fork = chat.fork(Some(through)).unwrap();
+        let held: Vec<Uuid> = fork.prompt_snapshots.keys().copied().collect();
+        assert_eq!((held, fork.unsaved.holds_record(first)), (vec![first], true));
+    }
+
+    #[test]
+    fn a_fork_is_refused_while_the_chat_streams_or_loads() {
+        let streaming = Chat { streaming: true, ..tavern() };
+        assert!(matches!(streaming.fork(None), Err(Error::StreamingInProgress)));
+        let (mut chat, store) = (tavern(), scratch::store());
+        committed(&mut chat, &store);
+        let (loading, _reader) = Chat::open(&store, &Config::default(), 2).unwrap();
+        assert!(matches!(loading.fork(None), Err(Error::StillLoading)));
     }
 
     struct Stamping {

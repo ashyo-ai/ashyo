@@ -74,6 +74,8 @@ struct Shared {
     writing: Vec<String>,
     sweeping: Vec<String>,
     loading: Vec<String>,
+    forks: Vec<String>,
+    unforked: Vec<(String, String)>,
     failing: HashSet<String>,
     unswept: HashSet<String>,
     orphaned: HashSet<String>,
@@ -181,14 +183,16 @@ pub struct Runtime {
 
 type Opened = (Option<ChatView>, Option<(u64, chat::Reader)>);
 
-struct Loading<'a> {
+struct Listed<'a> {
     runtime: &'a Runtime,
     id: String,
+    list: fn(&mut Shared) -> &mut Vec<String>,
 }
 
-impl Drop for Loading<'_> {
+impl Drop for Listed<'_> {
     fn drop(&mut self) {
-        self.runtime.lock().loading.retain(|loading| *loading != self.id);
+        (self.list)(&mut self.runtime.lock()).retain(|listed| *listed != self.id);
+        self.runtime.state.settled.notify_all();
     }
 }
 
@@ -229,6 +233,8 @@ impl Runtime {
                     writing: Vec::new(),
                     sweeping: Vec::new(),
                     loading: Vec::new(),
+                    forks: Vec::new(),
+                    unforked: Vec::new(),
                     failing: HashSet::new(),
                     unswept: HashSet::new(),
                     orphaned: HashSet::new(),
@@ -369,6 +375,36 @@ impl Runtime {
         );
     }
 
+    pub fn start_fork(&self, chat_id: &str, through: Option<Uuid>, rows: usize) -> Result<(String, String)> {
+        let (fork, from) = {
+            let mut shared = self.lock();
+            let chat = shared.chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+            let (fork, from) = (chat.fork(through)?, self.store(&Runtime::chat_name(&shared, chat)));
+            shared.forks.push(fork.id.clone());
+            (fork, from)
+        };
+        let opening = (fork.id.clone(), catalog::display_name(&fork.meta()));
+        let forked = chat_id.to_owned();
+        self.start_opening(&opening.0, rows, move |runtime| runtime.write_fork(fork, &from, &forked));
+        Ok(opening)
+    }
+
+    fn write_fork(&self, mut fork: Chat, from: &Store, forked: &str) -> Result<()> {
+        let _forking = Listed { runtime: self, id: fork.id.clone(), list: |shared| &mut shared.forks };
+        let name = Runtime::chat_name(&self.lock(), &fork);
+        let store = self.store(&name);
+        let commit = fork.take_commit(&store);
+        if let Err(error) = store.fork(&commit, from) {
+            let error = Error::NotSaved { chat: catalog::display_name(&commit.meta), source: Box::new(error.into()) };
+            self.lock().unforked.push((fork.id.clone(), error.to_string()));
+            return Err(error);
+        }
+        let entry = catalog::entry_at(&*self.storage, commit.meta, &name, store.stamp());
+        self.lock().catalog.insert(fork.id.clone(), entry);
+        info!("Forked chat {forked} into chat {}", fork.id);
+        Ok(())
+    }
+
     pub fn open_chat(&self, id: &str) -> Result<Chat> {
         self.load_chat(id, false, usize::MAX)?;
         let loaded = self.state.wait_while(|shared| shared.chat(id).is_some_and(|chat| chat.unloaded.is_some()));
@@ -429,7 +465,7 @@ impl Runtime {
             return reopened(self);
         }
         self.state.wait_while(|shared| shared.busy(id)).loading.push(id.to_owned());
-        let _loading = Loading { runtime: self, id: id.to_owned() };
+        let _loading = Listed { runtime: self, id: id.to_owned(), list: |shared| &mut shared.loading };
         let store = self.listed_store(id)?;
         let (mut config, mut revision) = {
             let shared = self.lock();
@@ -514,7 +550,8 @@ impl Runtime {
     }
 
     pub fn saving(&self) -> Vec<String> {
-        let mut saving: Vec<String> = self.lock().closed.keys().cloned().collect();
+        let shared = self.lock();
+        let mut saving: Vec<String> = shared.closed.keys().chain(&shared.forks).cloned().collect();
         saving.sort_unstable();
         saving
     }

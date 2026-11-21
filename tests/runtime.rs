@@ -337,6 +337,45 @@ fn a_refused_turn_change_writes_nothing() {
     assert_eq!(scratch::listed(&runtime, &id).unwrap(), before);
 }
 
+fn forked(runtime: &Runtime, id: &str, through: Option<Uuid>) -> String {
+    let events = staging::stream_events(runtime);
+    let (fork, _) = runtime.start_fork(id, through, usize::MAX).unwrap();
+    staging::awaited(&events, |event| matches!(event, StreamEvent::Opened { chat_id, .. } if *chat_id == fork));
+    fork
+}
+
+#[test]
+fn a_fork_is_written_at_once_while_another_chat_streams_and_opens_as_it_was_saved() {
+    let (memory, runtime) = scratch::prepared();
+    let id = chat_of_three(&runtime);
+    let streaming = runtime.create_chat();
+    runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
+    let fork = forked(&runtime, &id, Some(uuid("b")));
+    let opened = runtime.open_chat(&fork).unwrap();
+    let name = scratch::listed(&runtime, &fork).unwrap().name;
+    assert_eq!(memory.store(&name).open().unwrap(), contents(&opened));
+}
+
+#[test]
+fn a_fork_carries_the_records_of_the_replies_it_copies_from_the_chats_file_and_from_memory() {
+    let runtime = scratch::runtime();
+    let id = runtime.create_chat();
+    connect(&runtime, &id);
+    add_user_turn(&runtime, &id, "Begin.");
+    let filed = record_reply(&runtime, &id, "Very well.");
+    staging::closed(&runtime, &id);
+    runtime.open_chat(&id).unwrap();
+    add_user_turn(&runtime, &id, "Continue.");
+    let held = record_reply(&runtime, &id, "As you wish.");
+    let fork = forked(&runtime, &id, None);
+    runtime.flush();
+    for reply in [filed, held] {
+        let itemized = |chat: &str| runtime.read_message_itemization(chat, reply).unwrap();
+        assert_eq!(itemized(&fork).status, ItemizationStatus::Recorded);
+        assert_eq!(itemized(&fork), itemized(&id));
+    }
+}
+
 #[test]
 fn renaming_an_unknown_chat_is_refused() {
     let runtime = scratch::runtime();

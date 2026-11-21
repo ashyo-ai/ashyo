@@ -25,10 +25,19 @@ impl Runtime {
     }
 
     pub fn start_flush(&self) {
-        self.spawn_worker("flush", Runtime::flush, |runtime, failures| {
+        self.spawn_worker("flush", Runtime::flush_last, |runtime, failures| {
             let failures = failures.unwrap_or_else(|error| vec![error.to_string()]);
             runtime.lock().publish(StreamEvent::Flushed { failures });
         });
+    }
+
+    pub fn flush_last(&self) -> Vec<String> {
+        let unforked = std::mem::take(&mut self.state.wait_while(|shared| !shared.forks.is_empty()).unforked);
+        unforked.into_iter().map(|(_, failure)| failure).chain(self.flush()).collect()
+    }
+
+    pub fn forget_fork_failure(&self, id: &str) {
+        self.lock().unforked.retain(|(fork, _)| fork != id);
     }
 
     pub fn flush(&self) -> Vec<String> {

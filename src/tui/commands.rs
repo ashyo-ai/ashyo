@@ -38,9 +38,11 @@ impl Command {
 pub const MODEL: &str = "/model";
 pub const RENAME: &str = "/rename";
 pub const NEW: &str = "/new";
+pub const FORK: &str = "/fork";
 pub const CHAT: &str = "/chat";
 pub const CLOSE: &str = "/close";
 pub const DELETE: &str = "/delete";
+pub const MOVE: &str = "/move";
 pub const HIDE: &str = "/hide";
 pub const UNHIDE: &str = "/unhide";
 pub const INSPECT: &str = "/inspect";
@@ -56,9 +58,11 @@ pub const COMMANDS: &[Command] = &[
     Command::text(MODEL, "[<id>]", "Open the model picker, or switch straight to one model for later turns"),
     Command::text(RENAME, "<title>", "Rename the chat"),
     Command::bare(NEW, "Start a new chat, leaving this one as it is"),
+    Command::text(FORK, "[<n>]", "Copy this chat into a new one").held(Chat::busy),
     Command::bare(CHAT, "Open the chat picker"),
     Command::bare(CLOSE, "Close this chat").in_chat(),
     Command::text(DELETE, NUMBERS, "Delete messages by number or range").held(Chat::busy),
+    Command::text(MOVE, "<n,n-m> <position>", "Move messages to a position").held(Chat::busy),
     Command::text(HIDE, NUMBERS, "Hide messages by number or range").held(Chat::busy),
     Command::text(UNHIDE, NUMBERS, "Unhide messages by number or range").held(Chat::busy),
     Command::text(
@@ -102,6 +106,10 @@ pub fn sent_from(argument: &str) -> Option<(Role, &str)> {
     };
     let text = text.trim();
     (!text.is_empty()).then_some((role, text))
+}
+
+pub fn number(text: &str) -> Option<usize> {
+    text.bytes().all(|byte| byte.is_ascii_digit()).then(|| text.parse().ok()).flatten()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

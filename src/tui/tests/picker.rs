@@ -388,6 +388,68 @@ fn a_chat_picked_again_while_it_opens_loads_once_as_the_newest_pick() {
     assert_eq!((shown_chat(&app).id.as_str(), open_chats_named(&app, &twice)), (twice.as_str(), 1));
 }
 
+fn forking(text: &str) -> (App, String) {
+    let (mut app, _events) = start();
+    let id = chat_with_turns(&mut app, 3);
+    command(&mut app, "/rename Tavern");
+    command(&mut app, text);
+    (app, id)
+}
+
+#[test]
+fn fork_shows_a_copy_named_after_the_chat_once_it_opens_and_parks_the_chat() {
+    let (mut app, id) = forking("/fork");
+    assert_shows(&mut app, "Opening Tavern (fork)…");
+    opened(&mut app);
+    let parked: Vec<&str> = app.parked.iter().map(|session| session.chat.id.as_str()).collect();
+    assert_eq!((shown_chat(&app).id != id, parked), (true, vec![id.as_str()]));
+}
+
+#[test]
+fn fork_with_a_number_copies_the_chat_through_that_message() {
+    let (mut app, _) = forking("/fork 2");
+    opened(&mut app);
+    assert_eq!(transcript(&app), ["message 0", "message 1"]);
+}
+
+fn failing_fork() -> (App, String) {
+    let (mut app, _events) = start();
+    let id = chat_with_turns(&mut app, 1);
+    command(&mut app, "/rename Tavern");
+    scratch::saved(&app.runtime, &id);
+    memory().fail(Name::Chats, Some("the chats folder is gone"));
+    app.perform(Action::ForkChat(None));
+    (app, id)
+}
+
+#[test]
+fn a_fork_that_cannot_be_saved_is_reported_once_by_name_and_its_chat_shows_again() {
+    let (mut app, id) = failing_fork();
+    opened(&mut app);
+    let failed = failure(&mut app).unwrap_or_default();
+    assert!(failed.starts_with("Could not save Tavern (fork): ") && shown_chat(&app).id == id, "{failed}");
+    assert_eq!(app.shutdown(), Ok(()), "not again on exit");
+}
+
+#[test]
+fn a_fork_that_failed_before_a_quit_could_show_it_is_reported_on_exit() {
+    let (mut app, _) = failing_fork();
+    app.runtime.wait_idle();
+    command(&mut app, "/quit");
+    let message = app.shutdown().unwrap_err();
+    assert!(message.starts_with("Could not save Tavern (fork): "), "{message}");
+}
+
+#[test]
+fn fork_refuses_a_number_past_the_last_message_or_any_other_argument_with_its_usage() {
+    let (mut app, _events) = start();
+    chat_with_turns(&mut app, 3);
+    for text in ["/fork 4", "/fork 0", "/fork 1-2", "/fork x"] {
+        command(&mut app, text);
+        assert_eq!(refused(&mut app).as_deref(), Some("usage: /fork [<n>]"), "{text}");
+    }
+}
+
 #[test]
 fn a_delete_forgets_a_chat_opening_and_its_load_lands_nowhere_silently() {
     let (mut app, id) = showing();

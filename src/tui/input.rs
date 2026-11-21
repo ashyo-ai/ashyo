@@ -11,8 +11,8 @@ use super::board::Board;
 use super::chat::Rows;
 use super::clipboard;
 use super::commands::{
-    CHAT, CLOSE, COMMANDS, DELETE, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, UNHIDE,
-    Unnumbered, lookup, message_numbers, sent_from,
+    CHAT, CLOSE, COMMANDS, DELETE, FORK, HIDE, INSPECT, LIBRARY, LOG, MODEL, MOVE, NEW, QUIT, RENAME, SEND, SETTINGS,
+    UNHIDE, Unnumbered, lookup, message_numbers, number, sent_from,
 };
 use super::completion::Dock;
 use super::editor::{EditKind, copying, line_breaks};
@@ -607,7 +607,8 @@ impl App {
                 MODEL if argument.is_empty() => self.command(Action::PickModel(Target::Connection("model"))),
                 MODEL if argument.split_whitespace().nth(1).is_some() => usage("/model <id>"),
                 MODEL => self.command(Action::Set(Target::Connection("model"), Value::String(argument.to_owned()))),
-                DELETE | HIDE | UNHIDE => self.by_number(name, argument),
+                DELETE | HIDE | UNHIDE | MOVE => self.by_number(name, argument),
+                FORK => self.fork(argument),
                 INSPECT => {
                     if let Some(chat) = self.chat_mut() {
                         chat.inspector = !chat.inspector;
@@ -646,18 +647,39 @@ impl App {
         let Some(chat) = self.chat() else {
             return Ok(());
         };
-        let turns = match message_numbers(argument, chat.turns.len()) {
+        let count = chat.turns.len();
+        let (list, position) = match name {
+            MOVE => argument.rsplit_once(char::is_whitespace).ok_or_else(|| usage_hinted(name))?,
+            _ => (argument, ""),
+        };
+        let turns: Vec<_> = match message_numbers(list, count) {
             Ok(numbers) => numbers.into_iter().map(|number| chat.turns[number - 1].id).collect(),
             Err(Unnumbered::Malformed) => return Err(usage_hinted(name)),
             Err(Unnumbered::Missing(number)) => {
-                let count = format::count(chat.turns.len(), "message");
+                let count = format::count(count, "message");
                 return Err(Failure::refusal(format!("no message #{number}; the chat has {count}")));
             }
         };
         self.command(match name {
             DELETE => Action::DeleteTurns(turns),
+            MOVE => {
+                let fits = |&at: &usize| at > 0 && at - 1 + turns.len() <= count;
+                let at = number(position).filter(fits).ok_or_else(|| usage_hinted(name))?;
+                Action::MoveTurns(turns, at - 1)
+            }
             _ => Action::SetTurnsHidden(turns, name == HIDE),
         })
+    }
+
+    fn fork(&mut self, argument: &str) -> Outcome {
+        let Some(chat) = self.chat() else {
+            return Ok(());
+        };
+        let through = (!argument.is_empty()).then(|| {
+            let at = number(argument).filter(|at| (1..=chat.turns.len()).contains(at));
+            at.map(|at| chat.turns[at - 1].id).ok_or_else(|| usage_hinted(FORK))
+        });
+        self.command(Action::ForkChat(through.transpose()?))
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {

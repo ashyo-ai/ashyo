@@ -135,6 +135,7 @@ pub enum Action {
     SetTurnsHidden(Vec<Uuid>, bool),
     DeleteTurns(Vec<Uuid>),
     MoveTurns(Vec<Uuid>, usize),
+    ForkChat(Option<Uuid>),
     CycleTurn(Uuid, Direction),
     Itemization(Uuid),
     OpenSettings,
@@ -765,6 +766,11 @@ impl App {
             }
             Action::DeleteTurns(turns) => self.change_turns(TurnChange::Delete(turns))?,
             Action::MoveTurns(turns, index) => self.change_turns(TurnChange::Move(turns, index))?,
+            Action::ForkChat(through) => {
+                let (id, label) = runtime.start_fork(&self.chat_id()?, through, self.transcript_rows())?;
+                self.opening.push((id.clone(), label));
+                self.start_opening(id);
+            }
             Action::CycleTurn(turn, direction) => {
                 let turn = runtime.swipe_turn(&self.chat_id()?, turn, direction)?;
                 self.put(turn);
@@ -1042,7 +1048,10 @@ impl App {
         }
         let view = match view {
             Ok(view) => view,
-            Err(error) => return self.laid(chat_id, Err(error)),
+            Err(error) => {
+                self.runtime.forget_fork_failure(chat_id);
+                return self.laid(chat_id, Err(error));
+            }
         };
         let (runtime, laid_out, wake) = (Arc::clone(&self.runtime), self.laid_out.0.clone(), self.wake.clone());
         let (id, ui, screen, now) = (chat_id.to_owned(), self.ui.clone(), self.size.0, self.now());
@@ -1667,7 +1676,10 @@ impl App {
     pub fn leave(&mut self) {
         let closed = self.close_all();
         self.left.extend(closed.err());
-        let name = |id: &String| self.runtime.catalog_entry(id).map_or_else(|| id.clone(), |entry| entry.display_name);
+        let name = |id: &String| {
+            let opening = self.opening.iter().find(|(opening, _)| opening == id);
+            opening.map_or_else(|| self.chat_label(id), |(_, name)| name.clone())
+        };
         self.saving = self.runtime.saving().iter().map(|id| (id.clone(), name(id))).collect();
         self.boxes.clear();
         self.search = None;
@@ -1689,7 +1701,7 @@ impl App {
         let mut failures = std::mem::take(&mut self.left);
         failures.extend(self.close_all().err());
         if !self.flushed {
-            failures.extend(self.runtime.flush());
+            failures.extend(self.runtime.flush_last());
         }
         self.flushed = true;
         if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }

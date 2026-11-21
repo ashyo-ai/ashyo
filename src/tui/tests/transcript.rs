@@ -1932,10 +1932,29 @@ fn a_malformed_or_missing_number_is_refused() {
 }
 
 #[test]
+fn move_takes_a_list_of_messages_apart_as_delete_does() {
+    let (mut app, _events) = start();
+    chat_with_turns(&mut app, 8);
+    command(&mut app, "/move 6,2 1");
+    settle(&mut app);
+    let moved: Vec<String> = transcript(&app).iter().map(|said| said.replace("message ", "")).collect();
+    assert_eq!(moved, ["1", "5", "0", "2", "3", "4", "6", "7"]);
+}
+
+#[test]
+fn move_refuses_a_position_that_carries_its_last_message_past_the_end_with_its_usage() {
+    let mut app = five();
+    for text in ["/move 3-4 5", "/move 3-4 0", "/move 3-4", "/move 3-4 x"] {
+        command(&mut app, text);
+        assert_eq!(refused(&mut app).as_deref(), Some("usage: /move <n,n-m> <position>"), "{text}");
+    }
+}
+
+#[test]
 fn the_number_commands_do_nothing_while_a_reply_generates_keeping_the_text() {
     let mut app = five();
     set_live(&mut app, Generate::Send(String::new()));
-    for text in ["/delete 1", "/hide 1", "/unhide 2"] {
+    for text in ["/delete 1", "/hide 1", "/unhide 2", "/move 1 2", "/fork 1"] {
         command(&mut app, text);
         assert_eq!((composer(&app).to_owned(), refused(&mut app)), (text.to_owned(), None), "{text}");
     }

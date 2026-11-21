@@ -2,12 +2,16 @@ use std::collections::HashSet;
 use std::fmt;
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use super::database::{Done, Texts, each_row, hash_bytes, pairs};
-use super::{Hash, hash};
+use super::{Hash, Records, Result, hash};
 
 pub(crate) const RECORD_VERSION: u64 = 0;
+
+const CHAT_MESSAGE: &str = "chat_message";
 
 pub(crate) struct ItemRow {
     pub(crate) content: String,
@@ -79,6 +83,29 @@ pub(super) fn write_record(connection: &Connection, texts: &mut Texts, rows: Rec
     Ok(connection.last_insert_rowid())
 }
 
+impl Records {
+    pub(crate) fn rows(&self, message: Uuid) -> Result<Option<RecordRows>> {
+        let Some(Value::Object(record)) = self.record(message)? else {
+            return Ok(None);
+        };
+        let stored = |hash: Option<&Value>| -> Result<(Hash, String)> {
+            let hash = hash.and_then(Value::as_str).unwrap_or_default();
+            Ok((hash_bytes(hash).unwrap_or_default(), self.text(hash)?.unwrap_or_default()))
+        };
+        let ranges = record.get("items").and_then(|items| Vec::<(u64, u64)>::deserialize(items).ok());
+        let mut items = Vec::new();
+        for (from, to) in ranges.unwrap_or_default() {
+            for (_, entry) in self.items(from, to)? {
+                let (key, content) = stored(entry.get("content_hash"))?;
+                let held = entry.get("kind").and_then(Value::as_str) != Some(CHAT_MESSAGE);
+                items.push(ItemRow { content, key, held, entry: entry.to_string() });
+            }
+        }
+        let (inputs_key, inputs) = stored(record.get("inputs_hash"))?;
+        Ok(Some(RecordRows { items, inputs, inputs_key, record }))
+    }
+}
+
 fn mark_context_record_references(record: &Value, hashes: &mut HashSet<String>, seqs: &mut HashSet<u64>) -> bool {
     if let Some(hash) = record.get("inputs_hash").and_then(Value::as_str) {
         hashes.insert(hash.to_owned());
@@ -126,7 +153,7 @@ pub(super) fn sweep(connection: &Connection) -> Done<Swept> {
             }
             let entry: Value = serde_json::from_str(&entry).unwrap_or_default();
             if let Some(hash) = entry.get("content_hash").and_then(Value::as_str)
-                && entry.get("kind").and_then(Value::as_str) != Some("chat_message")
+                && entry.get("kind").and_then(Value::as_str) != Some(CHAT_MESSAGE)
             {
                 hashes.insert(hash.to_owned());
             }
