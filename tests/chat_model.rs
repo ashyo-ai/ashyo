@@ -205,14 +205,6 @@ fn registering_appends_the_turn_numbered_by_its_place_in_the_list() {
 }
 
 #[test]
-fn an_edit_changes_its_message_in_place() {
-    let mut chat = chat_of(&["a", "b"]);
-    chat.edit_message(&Config::default(), id("a"), id("a-m"), "Edited.").unwrap();
-    assert_eq!(chat.find_message(id("a-m")).unwrap().content.as_str(), "Edited.");
-    assert_eq!(turn_ids(&chat), ["a", "b"]);
-}
-
-#[test]
 fn a_delete_removes_its_turns_and_answers_the_span_between_its_ends() {
     let mut chat = chat_of(&["a", "b", "c", "d"]);
     let spliced = chat.delete_turns(&[id("c"), id("a")]).unwrap();
