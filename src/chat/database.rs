@@ -555,7 +555,7 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
         orphaning |= stored != Some(None);
         tx.execute("UPDATE message SET record = ?1 WHERE id = ?2", params![record, &id[..]])?;
     }
-    for &id in &commit.removed {
+    for &id in commit.unsaved.removed() {
         orphaning |= tx.prepare_cached("DELETE FROM message WHERE turn = ?1")?.execute([id.as_bytes()])? > 0;
         tx.prepare_cached("DELETE FROM turn WHERE id = ?1")?.execute([id.as_bytes()])?;
     }

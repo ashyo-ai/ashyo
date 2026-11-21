@@ -119,7 +119,6 @@ pub(crate) struct Commit {
     pub(crate) state: State,
     pub(crate) whole: bool,
     pub(crate) turns: Arc<Vec<Arc<Turn>>>,
-    pub(crate) removed: Vec<Uuid>,
     pub(crate) unsaved: Unsaved,
     pub(crate) records: Vec<(Uuid, Arc<Snapshot>)>,
     pub(crate) draft: String,
@@ -166,8 +165,8 @@ impl Chat {
         let records = (unsaved.records.iter())
             .filter_map(|&id| Some((id, Arc::clone(self.prompt_snapshots.get(&id)?))))
             .collect();
-        let (turns, removed) = if whole {
-            (Arc::clone(&self.turns), Vec::new())
+        let turns = if whole {
+            Arc::clone(&self.turns)
         } else {
             let mut touched: HashSet<Uuid> = unsaved.touched().collect();
             let mut turns = Vec::with_capacity(touched.len());
@@ -180,12 +179,12 @@ impl Chat {
                 }
             }
             turns.reverse();
-            (Arc::new(turns), unsaved.removed().to_vec())
+            Arc::new(turns)
         };
         let (state, draft) = (self.state.clone(), self.draft.clone());
         let inputs = self.inputs.iter().take(if whole { usize::MAX } else { unsaved.inputs }).cloned().collect();
         let input_count = self.inputs.len();
-        Commit { meta, state, whole, turns, removed, unsaved, records, draft, inputs, input_count }
+        Commit { meta, state, whole, turns, unsaved, records, draft, inputs, input_count }
     }
 
     pub(crate) fn land_commit(&mut self, commit: &Commit) {
