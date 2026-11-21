@@ -2,13 +2,20 @@
 
 use ashyo::chat::Chat;
 use ashyo::config::{Config, GenerationType};
-use ashyo::context::{Budget, Estimator, LoreRolls, Plan, ProviderCounts, Snapshot, Transcript};
+use ashyo::context::{
+    Budget, Estimator, LoreRolls, Plan, ProviderCounts, Snapshot, Transcript, estimate_token_weight,
+    measure_token_weight,
+};
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Macros, Placement, Role};
 use uuid::Uuid;
 
 pub struct NoCounts;
 
 impl ProviderCounts for NoCounts {}
+
+pub fn tokens(text: &str) -> i64 {
+    estimate_token_weight(measure_token_weight(text)).value.unwrap()
+}
 
 pub fn estimator(provider: &dyn ProviderCounts) -> Estimator<'_> {
     Estimator { provider }

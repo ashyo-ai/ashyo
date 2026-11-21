@@ -4,7 +4,6 @@ use ashyo::chat::{Chat, Message, Turn};
 use ashyo::config::{Config, GenerationType, Kind, ProviderKey};
 use ashyo::context::{
     Budget, GroupWin, LoreBudget, LoreRolls, Numbers, Roll, SkipReason, Snapshot, TimedEffect, TimedEffects, Trigger,
-    estimate_token_weight, measure_token_weight,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
@@ -17,7 +16,7 @@ use crate::transcript;
 
 use ashyo::settings_patch;
 use chats::{chat, stage_context};
-use estimate::{NoCounts, estimator, frame, full_snapshot};
+use estimate::{NoCounts, estimator, frame, full_snapshot, tokens};
 use json::map;
 use transcript::{add_model_turn, add_user_turn, tail_turn_id};
 use uuid::Uuid;
@@ -60,10 +59,6 @@ fn fired(chat: &Chat, config: &Config, request_type: GenerationType, skipped_tur
 
 fn activated(content: &str, trigger: &str) -> (String, String) {
     (content.to_owned(), trigger.to_owned())
-}
-
-fn tokens(text: &str) -> i64 {
-    estimate_token_weight(measure_token_weight(text)).value.unwrap()
 }
 
 fn keyed(content: &str, keys: &[&str]) -> Value {

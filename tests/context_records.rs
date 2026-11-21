@@ -4,8 +4,7 @@ use ashyo::chat::{Chat, Records, Store};
 use ashyo::config::{Config, GenerationType, Kind, Protocol};
 use ashyo::context::{
     Budget, Estimate, Itemization, ItemizationStatus, ItemizedPrompt, LoreBudget, LoreRolls, Method, PromptBudget,
-    ProviderCounts, Snapshot, build_prompt_estimate, estimate_token_weight, hash_context_content, measure_token_weight,
-    read_message_itemization,
+    ProviderCounts, Snapshot, build_prompt_estimate, hash_context_content, read_message_itemization,
 };
 use ashyo::prompt::{CandidateKind, Placement, Role};
 use ashyo::provider::koboldcpp;
@@ -24,7 +23,7 @@ use crate::transcript;
 
 use bundle::sorted;
 use chats::{chat, openrouter_chat, stage_context, stage_instruct};
-use estimate::{NoCounts, estimator, placed};
+use estimate::{NoCounts, estimator, placed, tokens};
 use json::map;
 use staging::{live_chat, scalar};
 use transcript::{add_model_turn, add_user_turn, model_message};
@@ -876,7 +875,7 @@ fn the_lore_budget_and_the_entries_it_skipped_reach_the_itemization_through_the_
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
     let (runtime, store, mut chat) =
         registered(chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller.")));
-    let used = estimate_token_weight(measure_token_weight("It burned.")).value.unwrap();
+    let used = tokens("It burned.");
     let cap = used + 1;
     let (books, settings) = (Some(vec!["World".to_owned()]), map(json!({"lore_budget_cap": cap})));
     chat.update_settings(&mut config, &ashyo::settings_patch!(lore_books: books, lore_settings: settings)).unwrap();

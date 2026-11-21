@@ -26,7 +26,7 @@ use crate::staging;
 use crate::transcript;
 
 use chats::{chat, config, openrouter_chat, stage_context, stage_instruct};
-use estimate::{NoCounts, candidates, estimate_every_item, estimated, estimator, full_snapshot, placed};
+use estimate::{NoCounts, candidates, estimate_every_item, estimated, estimator, full_snapshot, placed, tokens};
 use json::map;
 use staging::{rain_trigger, roll_rain};
 use transcript::{
@@ -283,7 +283,7 @@ fn token_weights_add_and_subtract_and_round_to_whole_tokens() {
 fn measure_drift(snapshot: &Snapshot) -> (i64, i64) {
     let rendered = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items()).unwrap();
     let estimate = build_prompt_estimate(snapshot);
-    let drift = (estimate.total - estimate_token_weight(measure_token_weight(&rendered)).value.unwrap()).abs();
+    let drift = (estimate.total - tokens(&rendered)).abs();
     let nodes = (snapshot.plan.selected.len() + estimate.overhead.len()) as i64;
     (drift, nodes)
 }
@@ -417,10 +417,6 @@ fn message(chat: &mut Chat, index: usize) -> &mut chat::Message {
     &mut Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[index]).alternates[0]
 }
 
-fn byte_class_count(text: &str) -> i64 {
-    estimate_token_weight(measure_token_weight(text)).value.unwrap()
-}
-
 #[test]
 fn a_single_user_item_is_priced_with_its_speaker_label_and_stores_its_content_s_byte_class_count() {
     let mut config = config(&json!([{"section": "system_prompt"}]));
@@ -431,7 +427,7 @@ fn a_single_user_item_is_priced_with_its_speaker_label_and_stores_its_content_s_
     let snapshot = estimated(&chat, &config, &counts);
     let weight = measure_token_weight;
     assert_eq!(snapshot.plan.candidates[1].estimate, estimate_token_weight(weight("User: ") + weight("Hello there.")));
-    assert_eq!(*counts.0.borrow(), [("Hello there.".to_owned(), byte_class_count("Hello there."))]);
+    assert_eq!(*counts.0.borrow(), [("Hello there.".to_owned(), tokens("Hello there."))]);
 }
 
 #[test]
@@ -456,8 +452,7 @@ fn an_estimate_is_stored_only_on_a_message_without_a_current_figure_of_its_own()
     reworded.content_hash = Some(chat::hash("Before the rewording."));
     let counts = StoringCounts::default();
     estimated(&chat, &config, &counts);
-    let stored =
-        ["Edited.", "Unreported.", "Reworded.", "Fresh."].map(|text| (text.to_owned(), byte_class_count(text)));
+    let stored = ["Edited.", "Unreported.", "Reworded.", "Fresh."].map(|text| (text.to_owned(), tokens(text)));
     assert_eq!(*counts.0.borrow(), stored);
 }
 

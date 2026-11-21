@@ -5,9 +5,7 @@ use std::sync::Arc;
 
 use ashyo::chat::{self, Message, SettingsPatch};
 use ashyo::config::{Config, ConnectionPreset, GenerationType, Kind, Protocol};
-use ashyo::context::{
-    Estimate, ItemizedPrompt, Method, ProviderCounts, Snapshot, estimate_token_weight, measure_token_weight,
-};
+use ashyo::context::{Estimate, ItemizedPrompt, Method, ProviderCounts, Snapshot};
 use ashyo::prompt::Inputs;
 use ashyo::provider::{ADAPTERS, Price, ProviderKey, koboldcpp, openai_compatible, openrouter};
 use ashyo::runtime::{Connection, Generate, Runtime};
@@ -17,6 +15,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::bundle;
+use crate::estimate;
 use crate::http;
 use crate::json;
 use crate::memory::Memory;
@@ -25,6 +24,7 @@ use crate::staging;
 use crate::transcript;
 
 use bundle::contents;
+use estimate::tokens;
 use http::{Routes, received};
 use json::map;
 use scratch::{files, runtime};
@@ -678,7 +678,7 @@ fn openai_compatible_counts_a_reply_without_usage_by_its_byte_classes() {
     message.content = Arc::new("Hello there, traveler.".into());
     message.reply_mut().reasoning = Arc::new("A greeting.".into());
     message.reply_mut().completion_tokens = 3;
-    let count = |text: &str| u32::try_from(estimate_token_weight(measure_token_weight(text)).value.unwrap()).unwrap();
+    let count = |text: &str| u32::try_from(tokens(text)).unwrap();
     let streamed = |reported: Option<i64>, streamed_reasoning| {
         let measured_count = reported.map(|count| Estimate::measured(count, Method::TokenCount));
         Snapshot { measured_count, streamed_reasoning, ..freeze(&runtime, &id) }
