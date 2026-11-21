@@ -430,13 +430,13 @@ fn a_side_panel_ignores_a_click_and_a_wheel_turn_and_a_click_in_the_composer_cou
     type_text(&mut app, "abc");
     draw(&mut app, 160, 24);
     let (bottom, composer_y) = (shown_transcript(&app).top, app.layout.text_top());
-    for x in [0, 2, 157, 159] {
+    for x in [0, 1, 158, 159] {
         mouse(&mut app, MouseEventKind::ScrollUp, x, 5);
         click(&mut app, x, 5);
     }
     assert_eq!((shown_transcript(&app).top, app.focus), (bottom, Focus::Composer), "the panels, to their edges");
-    mouse(&mut app, MouseEventKind::ScrollUp, 3, 5);
-    click(&mut app, 156, 5);
+    mouse(&mut app, MouseEventKind::ScrollUp, 2, 5);
+    click(&mut app, 157, 5);
     assert_eq!((shown_transcript(&app).top, app.focus), (bottom - 3, Focus::Transcript), "the spaces beside the page");
     click(&mut app, 6, composer_y);
     assert_eq!(app.composer.editor.cursor(), 1, "a click a column into the page");
@@ -551,16 +551,16 @@ fn the_dock_lists_the_commands_over_the_composer_the_highlight_filled() {
     assert_eq!(app.layout.dock, 10);
     let shown = [row(&buffer, top), row(&buffer, top + 3), row(&buffer, top + 4)];
     let listed = [
-        " »chat      Open the chat picker",
-        "  hide      Hide messages by number or range",
-        "  inspect   Inspector: off",
+        "  »chat      Open the chat picker",
+        "   hide      Hide messages by number or range",
+        "   inspect   Inspector: off",
     ];
     assert_eq!(shown, listed);
     assert_eq!(
         (
-            [78, 79].map(|x| buffer[(x, top)].bg),
-            (buffer[(13, top)].bg, buffer[(13, top)].fg),
-            fg_at(&buffer, 13, top + 1)
+            [77, 78].map(|x| buffer[(x, top)].bg),
+            (buffer[(14, top)].bg, buffer[(14, top)].fg),
+            fg_at(&buffer, 14, top + 1)
         ),
         ([P.accent, P.base], (P.accent, P.on_accent), P.muted),
         "the fill a column past the text, its description in the fill's text, and a row's description muted"
@@ -705,6 +705,8 @@ fn the_quit_command_asks_on_the_prompt_rows_while_streaming() {
         let keys = format!("{pad}  y: quit   n / esc: keep working");
         assert_eq!(asked, [format!("{pad}{rule}"), format!("{pad}{QUIT_QUESTION}"), keys], "{width} columns");
     }
+    draw(&mut app, 45, 24);
+    assert_eq!(app.prompt_lines(), ["A generation is running. Quit anyway?", "[y/N]"], "at the page's text edge");
 }
 
 #[test]
@@ -951,7 +953,7 @@ fn a_quit_names_each_chat_until_it_is_saved_on_a_line_cut_at_the_pages_edge() {
     command(&mut app, "/quit");
     assert!(!app.quit, "the write is waited on");
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!(row(&buffer, y), format!("{}{}", " ".repeat(x.into()), &saving[..usize::from(78 - x)]));
+    assert_eq!(row(&buffer, y), format!("{}{}", " ".repeat(x.into()), &saving[..usize::from(77 - x)]));
     assert_eq!(fg_at(&buffer, x, y), fg_at(&empty, x, y), "muted as the empty transcript is");
     assert_eq!(cells(&draw(&mut app, 160, 24), y, 154, 158), "e   ", "the centered page's edge");
     wait_until(&mut app, |app| app.quit);

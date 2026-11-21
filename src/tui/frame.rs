@@ -24,7 +24,7 @@ const MIN_TRANSCRIPT_ROWS: i32 = 6;
 const PROMPT_CAP: f64 = 0.40;
 const MAX_BODY_ROWS: i32 = 12;
 const FIXED_ROWS: i32 = 5;
-const TRANSCRIPT_GUTTER: u16 = 2;
+const TRANSCRIPT_GUTTER: u16 = 3;
 pub const PAGE: usize = 150;
 const NOTE_ROWS: usize = 2;
 const FOOTER_CHROME: usize = 2;
@@ -157,10 +157,6 @@ impl App {
         self.size.0 < MIN_WIDTH || self.size.1 < MIN_HEIGHT
     }
 
-    pub fn composer_width(&self) -> usize {
-        self.transcript_width().saturating_sub(1)
-    }
-
     pub fn reading(&self) -> Option<u16> {
         (self.transcript_width() == PAGE).then(|| (self.size.0 - PAGE as u16) / 2)
     }
@@ -191,7 +187,7 @@ impl App {
             (false, true) => EDIT_QUIT_QUESTION,
             _ => QUIT_QUESTION,
         };
-        wrap_words(question, usize::from(self.center().right() - self.strip().0 - 2))
+        wrap_words(question, usize::from(self.center().right() - TRANSCRIPT_GUTTER - self.strip().0))
     }
 
     fn prompt_footer(&self) -> Vec<Line<'static>> {
@@ -241,7 +237,7 @@ impl App {
             let chrome = 1 + self.prompt_footer().len() as u16;
             (chrome, self.prompt_lines().len())
         });
-        let (refused, composer) = (self.aside().is_some(), self.composer.editor.rows(self.composer_width()));
+        let (refused, composer) = (self.aside().is_some(), self.composer.editor.rows(self.transcript_width()));
         let mut layout = Layout::new(self.size.1, prompt, refused, composer, dock);
         if !self.boxes.is_empty() {
             layout.gap = layout.body - 1;
@@ -251,7 +247,7 @@ impl App {
     }
 
     pub fn lay_out(&mut self) {
-        self.composer.editor.set_width(self.composer_width());
+        self.composer.editor.set_width(self.transcript_width());
         let rows = self.dock.as_ref().map_or(0, Dock::height);
         self.layout = self.layout_with(rows);
         if let Some(dock) = &mut self.dock {
@@ -440,10 +436,11 @@ impl App {
             buffer.set_line(left, self.layout.refusal_top(), &line, text);
         }
         self.notice_drawn = true;
-        buffer.set_style(Rect::new(left, top - 1, text, self.layout.body + 1), Style::new().bg(P.shadow));
-        buffer.set_string(left, top + self.layout.body, "▀".repeat(text.into()), fg(P.shadow));
+        let band = Rect::new(left - 1, top - 1, text + 2, self.layout.body + 1);
+        buffer.set_style(band, Style::new().bg(P.shadow));
+        buffer.set_string(band.x, band.bottom(), "▀".repeat(band.width.into()), fg(P.shadow));
         let focused = self.focus == Focus::Composer;
-        let (editor, width) = (&self.composer.editor, self.composer_width());
+        let (editor, width) = (&self.composer.editor, usize::from(text));
         let (total, cursor) = (editor.rows(width), editor.cursor_row(width));
         let offset = follow_row(self.composer_offset, cursor, body, total);
         if self.boxes.is_empty() {
@@ -460,7 +457,7 @@ impl App {
             {
                 line.spans.push(Span::styled(hint.clone(), fg(P.muted)));
             }
-            buffer.set_line(left, y, &line, text);
+            buffer.set_line(left, y, &line, text + 1);
         }
     }
 

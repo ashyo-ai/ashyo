@@ -583,11 +583,11 @@ impl App {
     }
 
     fn composer_overflows(&self) -> bool {
-        self.composer.editor.rows(self.composer_width()) > usize::from(self.layout.body)
+        self.composer.editor.rows(self.transcript_width()) > usize::from(self.layout.body)
     }
 
     fn scroll_composer(&mut self, rows: isize) {
-        let (width, visible) = (self.composer_width(), usize::from(self.layout.body));
+        let (width, visible) = (self.transcript_width(), usize::from(self.layout.body));
         self.composer_offset = self.composer.scroll(self.composer_offset, rows, visible, width);
     }
 
@@ -776,7 +776,7 @@ impl App {
     fn composer_byte(&self, x: u16, y: u16) -> usize {
         let row = self.composer_offset + usize::from(y.saturating_sub(self.layout.text_top()));
         let column = usize::from(x.saturating_sub(self.transcript_left()));
-        self.composer.editor.position(self.composer_width(), row, column)
+        self.composer.editor.position(self.transcript_width(), row, column)
     }
 
     fn click(&mut self, x: u16, y: u16) {

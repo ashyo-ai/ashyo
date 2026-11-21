@@ -155,16 +155,16 @@ fn prose_wraps_across_rows() {
     let buffer = too_wide();
     let at = row_of(&buffer, "Prose");
     let rows = (row(&buffer, at), row(&buffer, at + 1));
-    assert_eq!(rows, ("  Prose beside them wraps across rows".to_owned(), "  at forty columns.".to_owned()));
+    assert_eq!(rows, ("   Prose beside them wraps across".to_owned(), "   rows at forty columns.".to_owned()));
 }
 
 #[test]
 fn a_code_line_wider_than_its_room_is_cut_in_the_fill() {
     let buffer = too_wide();
     let code = row_of(&buffer, "let said");
-    assert_eq!(row(&buffer, code), "   let said = \"a code line far too wi…");
-    assert_eq!((buffer[(37, code)].symbol(), buffer[(37, code)].bg), ("…", P.code_fill));
-    assert_eq!(row(&buffer, code + 1).trim_end(), "   next();", "the next code line on the next row");
+    assert_eq!(row(&buffer, code), "    let said = \"a code line far too …");
+    assert_eq!((buffer[(36, code)].symbol(), buffer[(36, code)].bg), ("…", P.code_fill));
+    assert_eq!(row(&buffer, code + 1).trim_end(), "    next();", "the next code line on the next row");
 }
 
 #[test]
@@ -172,8 +172,8 @@ fn a_table_wider_than_its_room_is_cut_at_its_right_edge_in_the_borders_style() {
     let buffer = too_wide();
     let table = row_of(&buffer, "┌───┬");
     let rows: Vec<String> = (table..table + 2).map(|y| row(&buffer, y)).collect();
-    assert_eq!(rows, ["  ┌───┬──────────────────────────────…", "  │ a │ b                            …"]);
-    assert!((table..table + 5).all(|y| fg_at(&buffer, 37, y) == P.border));
+    assert_eq!(rows, ["   ┌───┬────────────────────────────…", "   │ a │ b                          …"]);
+    assert!((table..table + 5).all(|y| fg_at(&buffer, 36, y) == P.border));
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn a_quote_and_its_wrapped_rows_draw_a_heavy_bar_repeated_when_nested() {
     let at = row_of(&buffer, "A quoted");
     assert_eq!(
         (at..at + 4).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
-        ["  ┃ A quoted line that wraps at forty", "  ┃ columns.", "  ┃", "  ┃ ┃ Nested."]
+        ["   ┃ A quoted line that wraps at", "   ┃ forty columns.", "   ┃", "   ┃ ┃ Nested."]
     );
 }
 
@@ -418,29 +418,29 @@ fn bold_and_a_bullet_render_without_their_marks() {
     let at = |text: &str| row(&buffer, row_of(&buffer, text));
     assert_eq!(
         (at("Bold"), at("An item")),
-        ("  Bold start of a line that wraps".to_owned(), "  • An item.".to_owned())
+        ("   Bold start of a line that wraps".to_owned(), "   • An item.".to_owned())
     );
 }
 
 #[test]
 fn a_drag_over_every_row_copies_the_markdown_as_said() {
     let (mut app, buffer) = dragged();
-    assert_eq!(drag_copy(&mut app, (2, row_of(&buffer, "Bold")), (39, row_of(&buffer, "The end"))), SAID);
+    assert_eq!(drag_copy(&mut app, (3, row_of(&buffer, "Bold")), (39, row_of(&buffer, "The end"))), SAID);
 }
 
 #[test]
 fn a_drag_inside_a_line_copies_the_markdown_between_its_characters() {
     let (mut app, buffer) = dragged();
     let bold = row_of(&buffer, "Bold");
-    assert_eq!(drag_copy(&mut app, (3, bold), (7, bold)), "old** s");
-    assert_eq!(drag_copy(&mut app, (2, bold), (5, bold)), "**Bold", "from the first letter, its opening markup too");
+    assert_eq!(drag_copy(&mut app, (4, bold), (8, bold)), "old** s");
+    assert_eq!(drag_copy(&mut app, (3, bold), (6, bold)), "**Bold", "from the first letter, its opening markup too");
 }
 
 #[test]
 fn a_drag_across_rows_copies_from_the_first_characters_byte_to_the_lasts() {
     let (mut app, buffer) = dragged();
     let across = row(&buffer, row_of(&buffer, "across")).find("across").unwrap() as u16;
-    let copied = drag_copy(&mut app, (across, row_of(&buffer, "across")), (4, row_of(&buffer, "An item")));
+    let copied = drag_copy(&mut app, (across, row_of(&buffer, "across")), (5, row_of(&buffer, "An item")));
     assert_eq!(copied, &SAID[said_from("across")..said_from("- An") + 3]);
 }
 
@@ -448,8 +448,8 @@ fn a_drag_across_rows_copies_from_the_first_characters_byte_to_the_lasts() {
 fn a_drag_over_a_table_copies_its_markdown_and_its_border_keeps_the_selection_whole() {
     let (mut app, buffer) = dragged();
     let table = row_of(&buffer, "┌───┬");
-    assert_eq!(drag_copy(&mut app, (2, table), (39, table + 5)), &SAID[said_from("| a")..said_from("| 3 | 4 |") + 9]);
-    let inside = drag_copy(&mut app, (4, row_of(&buffer, "a │ b")), (4, row_of(&buffer, "1 │ 2")));
+    assert_eq!(drag_copy(&mut app, (3, table), (39, table + 5)), &SAID[said_from("| a")..said_from("| 3 | 4 |") + 9]);
+    let inside = drag_copy(&mut app, (5, row_of(&buffer, "a │ b")), (5, row_of(&buffer, "1 │ 2")));
     assert_eq!(inside, &SAID[said_from("a |")..=said_from("1 |")]);
 }
 
@@ -457,8 +457,8 @@ fn a_drag_over_a_table_copies_its_markdown_and_its_border_keeps_the_selection_wh
 fn a_drag_over_a_tables_border_or_a_gap_before_a_bullet_copies_nothing() {
     let (mut app, buffer) = dragged();
     let table = row_of(&buffer, "┌───┬");
-    let drags = [(2, table), (2, table + 2), (2, table + 5)].map(|(x, y)| ((x, y), (10, y)));
-    for (from, to) in [&drags[..], &[((39, row_of(&buffer, "columns.")), (2, row_of(&buffer, "An item")))]].concat() {
+    let drags = [(3, table), (3, table + 2), (3, table + 5)].map(|(x, y)| ((x, y), (10, y)));
+    for (from, to) in [&drags[..], &[((39, row_of(&buffer, "columns.")), (3, row_of(&buffer, "An item")))]].concat() {
         drag(&mut app, from, to);
         assert!(app.output.is_empty() && app.notice.is_none(), "{from:?} to {to:?}");
     }
@@ -471,8 +471,8 @@ fn a_drag_over_a_cut_code_row_copies_its_whole_line_or_the_cells_covered() {
     reply_chat(&mut app, &format!("```rust\n{cut}\nlet b = 2;\n```"));
     let buffer = draw(&mut app, 40, 30);
     let at = row_of(&buffer, "let a");
-    assert_eq!(drag_copy(&mut app, (2, at), (39, at)), cut);
-    assert_eq!(drag_copy(&mut app, (3, at), (36, at)), &cut[..34], "short of the …");
+    assert_eq!(drag_copy(&mut app, (3, at), (39, at)), cut);
+    assert_eq!(drag_copy(&mut app, (4, at), (35, at)), &cut[..32], "short of the …");
 }
 
 #[test]
@@ -483,7 +483,7 @@ fn the_selection_band_covers_only_the_text_a_copy_takes() {
     reply_chat(&mut app, "A paragraph that wraps across rows at forty columns.\n\n- An item.\n\nThe end.");
     let buffer = draw(&mut app, 40, 30);
     let (first, last) = (row_of(&buffer, "A paragraph"), row_of(&buffer, "The end"));
-    hold(&mut app, (2, first), (39, last));
+    hold(&mut app, (3, first), (39, last));
     let buffer = draw(&mut app, 40, 30);
     let band = |y: u16| {
         let x: Vec<u16> = (0..40).filter(|&x| buffer[(x, y)].bg == selection).collect();
@@ -492,7 +492,7 @@ fn the_selection_band_covers_only_the_text_a_copy_takes() {
     let bands: Vec<_> = (first..=last).map(band).collect();
     assert_eq!(
         bands,
-        [Some((2, 34)), Some((2, 17)), None, Some((4, 8)), None, Some((2, 8))],
+        [Some((3, 34)), Some((3, 17)), None, Some((5, 8)), None, Some((3, 8))],
         "from the text column after the bullet lead to the text end, the blank rows bare"
     );
 }
@@ -520,13 +520,13 @@ fn crlf_and_non_ascii_text_copies_as_said() {
     let buffer = draw(&mut app, 40, 30);
     let at = |text: &str| row_of(&buffer, text);
     let from = |text: &str| CRLF.find(text).unwrap();
-    assert_eq!(drag_copy(&mut app, (2, at("Café")), (39, at("Énd"))), CRLF);
-    assert_eq!(drag_copy(&mut app, (4, at("Naïve")), (9, at("Naïve"))), &CRLF[from("ïve")..from("bôld") + "bô".len()]);
+    assert_eq!(drag_copy(&mut app, (3, at("Café")), (39, at("Énd"))), CRLF);
+    assert_eq!(drag_copy(&mut app, (5, at("Naïve")), (10, at("Naïve"))), &CRLF[from("ïve")..from("bôld") + "bô".len()]);
     assert_eq!(
-        drag_copy(&mut app, (6, at("Naïve")), (4, at("sécond"))),
+        drag_copy(&mut app, (7, at("Naïve")), (5, at("sécond"))),
         &CRLF[from("e **")..from("sécond") + "séc".len()]
     );
-    assert_eq!(drag_copy(&mut app, (4, at("cödé")), (5, at("cödé"))), "öd");
+    assert_eq!(drag_copy(&mut app, (5, at("cödé")), (6, at("cödé"))), "öd");
 }
 
 #[test]
@@ -596,10 +596,10 @@ fn the_prose_centers_in_a_page_its_header_and_text_at_the_pages_edge() {
     measured_chat(&mut app);
     let buffer = draw(&mut app, 160, 40);
     let header = row_of(&buffer, "User · #2");
-    let mut expected = vec!["   ┃ User · #2".to_owned()];
-    expected.extend(wrap(MEASURED, 150).iter().map(|line| format!("   ┃ {line}")));
+    let mut expected = vec!["  ┃  User · #2".to_owned()];
+    expected.extend(wrap(MEASURED, 150).iter().map(|line| format!("  ┃  {line}")));
     let shown: Vec<String> = (header..header + expected.len() as u16).map(|y| row(&buffer, y)).collect();
-    assert_eq!(shown, expected, "the page at (W − 150) / 2, the bar two cells left of it");
+    assert_eq!(shown, expected, "the page at (W − 150) / 2, the bar three cells left of it");
     let first = row_of(&buffer, "Reading");
     assert_eq!(drag_copy(&mut app, (5 + 8, first), (5 + 12, first)), "prose", "a drag selects centered text");
     mark(&mut app, 0);

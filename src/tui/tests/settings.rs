@@ -1151,7 +1151,7 @@ fn a_loaded_model_row_heads_the_model_dock_and_empties_the_model() {
     let mut app = llamacpp();
     alt(&mut app, 'm');
     let rows: Vec<String> = dock_rows(&mut app).iter().map(|row| row.trim_end().to_owned()).collect();
-    assert_eq!(rows, [" »Loaded model", "  first.gguf •"]);
+    assert_eq!(rows, ["  »Loaded model", "   first.gguf •"]);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(shown_chat(&app).status.model, None);
 }

@@ -131,7 +131,7 @@ fn a_model_dock_shows_a_loading_row_and_takes_keys_meanwhile() {
     let (mut app, held, _events) = loading_model_dock();
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
-    assert_eq!((row(&buffer, top), fg_at(&buffer, 2, top)), ("  Loading models…".to_owned(), P.muted));
+    assert_eq!((row(&buffer, top), fg_at(&buffer, 3, top)), ("   Loading models…".to_owned(), P.muted));
     type_text(&mut app, "model-");
     assert_eq!(composer(&app), "model-");
     held.open();
@@ -1039,9 +1039,9 @@ fn the_model_dock_lists_each_models_name_the_chats_marked_its_id_and_its_context
     assert_eq!(
         dock_rows(&mut app),
         [
-            " »Model One      test/model-1                                   262144 context",
-            "  Auto Router    openrouter/auto",
-            "  Model Three •  test/model-3                                     8192 context",
+            "  »Model One      test/model-1                                 262144 context",
+            "   Auto Router    openrouter/auto",
+            "   Model Three •  test/model-3                                   8192 context",
         ]
     );
 }
@@ -1061,7 +1061,7 @@ fn the_model_dock_narrows_by_name_or_id_in_any_case_and_says_when_nothing_matche
         assert_eq!(dock_values(&mut app), listed, "{typed}");
     }
     type_text(&mut app, "x");
-    assert_eq!(dock_rows(&mut app), ["  No matches for \"model-x\"."]);
+    assert_eq!(dock_rows(&mut app), ["   No matches for \"model-x\"."]);
 }
 
 #[test]
@@ -1092,7 +1092,7 @@ fn the_model_dock_says_when_there_are_no_models() {
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     alt(&mut app, 'm');
-    assert_eq!(dock_rows(&mut app), ["  No models."]);
+    assert_eq!(dock_rows(&mut app), ["   No models."]);
 }
 
 #[test]
@@ -1172,10 +1172,10 @@ fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
     assert_eq!(
         dock_rows(&mut app),
         [
-            " »Model One      test/model-1                    $3/$15 per M   262144 context",
-            "  Auto Router    openrouter/auto                               2000000 context",
-            "  Model Three •  test/model-3                            free",
-            "  Model Four     test/model-4                $0.5/$1.25 per M     8192 context",
+            "  »Model One      test/model-1                  $3/$15 per M   262144 context",
+            "   Auto Router    openrouter/auto                             2000000 context",
+            "   Model Three •  test/model-3                          free",
+            "   Model Four     test/model-4              $0.5/$1.25 per M     8192 context",
         ],
         "dollars per million tokens in and out, free at zero, none for a router, the context at the edge"
     );
@@ -1194,16 +1194,16 @@ fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
 #[test]
 fn a_model_list_too_narrow_for_the_price_and_the_context_drops_the_context() {
     let mut app = priced_dock();
-    let buffer = draw(&mut app, 36, 24);
+    let buffer = draw(&mut app, 38, 24);
     let top = app.layout.dock_top();
     let rows: Vec<String> = (top..top + app.layout.dock).map(|y| row(&buffer, y)).collect();
     assert_eq!(
         rows,
         [
-            " »Model One           $3/$15 per M",
-            "  Auto Router",
-            "  Model Three •               free",
-            "  Model Four      $0.5/$1.25 per M",
+            "  »Model One           $3/$15 per M",
+            "   Auto Router",
+            "   Model Three •               free",
+            "   Model Four      $0.5/$1.25 per M",
         ],
         "the price takes the right edge of a dock too narrow for both"
     );
@@ -1225,7 +1225,7 @@ fn a_priced_list_with_no_context_puts_the_price_at_the_edge() {
     replace(&mut app, "three");
     assert_eq!(
         dock_rows(&mut app),
-        [" »Model Three •  test/model-3                                             free"],
+        ["  »Model Three •  test/model-3                                           free"],
         "at the right edge where the context would end"
     );
 }
