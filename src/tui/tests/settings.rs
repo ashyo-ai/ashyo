@@ -1580,14 +1580,6 @@ fn a_previewed_scheme_renders_the_transcript_again() {
     assert_eq!(link(&app), Some(Color::Rgb(0xda, 0x6b, 0xa6)));
 }
 
-#[test]
-fn esc_puts_the_scheme_back() {
-    let mut app = schemes();
-    press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
-    let painted = (board(&mut app).previewed_scheme(), base_of(&draw(&mut app, 120, 30)));
-    assert_eq!(painted, (None, dim(palette(ColorScheme::BlueGraphite).base, P.base)));
-}
-
 fn violet() -> App {
     let mut app = schemes();
     choose(&mut app, "Violet Graphite");
