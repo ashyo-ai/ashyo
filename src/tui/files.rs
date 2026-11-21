@@ -19,8 +19,9 @@ use super::board::{LOADING, NAME_REQUIRED};
 use super::format::{clusters, truncate, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
-use super::scroll::{PAD, drag_row, draw_empty, draw_window, follow_row, list_columns, moved};
+use super::scroll::{PAD, draw_empty, draw_window, follow_row, list_columns, scrolled};
 use super::surface::{Answered, Pane};
+use super::tabs;
 use super::theme::{P, bold, fg, highlight};
 use crate::disk::{DialogState, Writer};
 
@@ -372,24 +373,8 @@ impl Files {
         }
     }
 
-    pub fn scroll(&mut self, rows: isize, visible: usize) {
-        if self.asking.is_some() {
-            return;
-        }
-        let Some(explorer) = self.explorer.as_mut().filter(|_| self.loading.is_none()) else {
-            return;
-        };
-        let visible = visible.saturating_sub(1);
-        let total = explorer.files().len();
-        self.offset = moved(self.offset, rows, visible, total);
-        if total > 0 {
-            explorer.set_selected_idx(drag_row(explorer.selected_idx(), self.offset, visible, total));
-        }
-    }
-
     fn render_listing(&mut self, buffer: &mut Buffer, window: Rect) -> u16 {
-        let top = Rect { height: window.height.min(1), ..window };
-        let list = Rect { y: top.bottom(), height: window.height - top.height, ..window };
+        let (top, list) = tabs::split(window);
         let Some(explorer) = &self.explorer else {
             if self.loading.is_some() {
                 draw_empty(buffer, list, LOADING);
@@ -490,8 +475,15 @@ impl Pane for Files {
         false
     }
 
-    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {
-        self.scroll(rows, usize::from(window.height));
+    fn scroll(&mut self, rows: isize, visible: usize) {
+        let idle = self.asking.is_none() && self.loading.is_none();
+        let Some(explorer) = self.explorer.as_ref().filter(|_| idle) else {
+            return;
+        };
+        let (total, at) = (explorer.files().len(), explorer.selected_idx());
+        let (offset, at) = scrolled(self.offset, at, rows, visible.saturating_sub(1), total);
+        self.offset = offset;
+        self.select(at);
     }
 
     fn awaits(&self, request: u64) -> bool {

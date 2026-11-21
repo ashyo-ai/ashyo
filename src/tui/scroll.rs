@@ -78,11 +78,12 @@ pub fn follow_row(offset: usize, cursor: usize, visible: usize, total: usize) ->
     offset.min(total.saturating_sub(visible))
 }
 
-pub fn drag_row(cursor: usize, offset: usize, visible: usize, total: usize) -> usize {
+pub fn scrolled(offset: usize, cursor: usize, rows: isize, visible: usize, total: usize) -> (usize, usize) {
+    let offset = moved(offset, rows, visible, total);
     if visible == 0 || total == 0 {
-        return cursor;
+        return (offset, cursor);
     }
-    cursor.clamp(offset, (offset + visible - 1).min(total - 1))
+    (offset, cursor.clamp(offset, (offset + visible - 1).min(total - 1)))
 }
 
 pub fn nearest_row(index: usize, direction: isize, total: usize, selectable: impl Fn(usize) -> bool) -> usize {

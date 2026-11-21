@@ -12,7 +12,7 @@ use super::app::{Action, Command};
 use super::completion::{Choice, LOADING_MODELS, no_models};
 use super::field::Target;
 use super::frame::Footer;
-use super::scroll::{drag_row, draw_empty, draw_window, follow_row, list_columns, moved};
+use super::scroll::{draw_empty, draw_window, follow_row, list_columns, scrolled};
 use super::search::Search;
 use super::surface::{Answered, Pane};
 use super::theme::highlight;
@@ -41,11 +41,6 @@ impl Models {
         let rows = Choice::models(self.listed.iter().filter(matches), &self.current);
         self.rows = rows.into_iter().map(without_id).collect();
         (self.cursor, self.offset) = (0, 0);
-    }
-
-    fn scroll(&mut self, rows: isize, visible: usize) {
-        self.offset = moved(self.offset, rows, visible, self.rows.len());
-        self.cursor = drag_row(self.cursor, self.offset, visible, self.rows.len());
     }
 }
 
@@ -105,6 +100,10 @@ impl Pane for Models {
         self.search.paste(text);
         self.narrow();
         false
+    }
+
+    fn scroll(&mut self, rows: isize, visible: usize) {
+        (self.offset, self.cursor) = scrolled(self.offset, self.cursor, rows, visible, self.rows.len());
     }
 
     fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {

@@ -3,7 +3,7 @@ use ratatui::text::{Line, Span};
 
 use super::commands::{COMMANDS, Command, description, lookup};
 use super::format::{truncate, width};
-use super::scroll::{drag_row, moved};
+use super::scroll::scrolled;
 use super::search::no_matches;
 use super::theme::{P, fg};
 
@@ -127,8 +127,7 @@ impl Dock {
     }
 
     pub fn scroll(&mut self, rows: isize, visible: usize) {
-        self.offset = moved(self.offset, rows, visible, self.rows.len());
-        self.cursor = drag_row(self.cursor, self.offset, visible, self.rows.len());
+        (self.offset, self.cursor) = scrolled(self.offset, self.cursor, rows, visible, self.rows.len());
     }
 
     pub fn accepted(&self) -> String {

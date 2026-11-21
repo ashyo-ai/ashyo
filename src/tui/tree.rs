@@ -18,7 +18,7 @@ use super::app::{Action, Command};
 use super::format::{self, clusters, spans_width, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
-use super::scroll::{PAD, drag_row, draw_empty, draw_window, follow_row, list_columns, moved};
+use super::scroll::{PAD, draw_empty, draw_window, follow_row, list_columns, scrolled};
 use super::search::{Search, no_matches};
 use super::surface::{Answered, Pane};
 use super::tabs;
@@ -638,16 +638,6 @@ impl Tree {
         Command::Do(Action::SetTreeView(view))
     }
 
-    pub fn scroll(&mut self, rows: isize, visible: usize) {
-        if self.popup().is_some() {
-            return;
-        }
-        let visible = self.listed(visible);
-        let total = self.rows.len();
-        self.offset = moved(self.offset, rows, visible, total);
-        self.cursor = drag_row(self.cursor, self.offset, visible, total);
-    }
-
     fn row_key(&mut self, code: KeyCode, chosen: Option<TreeRow>, visible: usize) {
         let listed = self.listed(visible);
         match code {
@@ -868,8 +858,11 @@ impl Pane for Tree {
         true
     }
 
-    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {
-        self.scroll(rows, usize::from(window.height));
+    fn scroll(&mut self, rows: isize, visible: usize) {
+        if self.popup().is_none() {
+            (self.offset, self.cursor) =
+                scrolled(self.offset, self.cursor, rows, self.listed(visible), self.rows.len());
+        }
     }
 
     fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {

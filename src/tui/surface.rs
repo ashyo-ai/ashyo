@@ -66,7 +66,11 @@ pub trait Pane {
 
     fn clear_selection(&mut self) {}
 
-    fn wheel(&mut self, x: u16, y: u16, rows: isize, window: Rect);
+    fn scroll(&mut self, _rows: isize, _visible: usize) {}
+
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {
+        self.scroll(rows, usize::from(window.height));
+    }
 
     fn click(&mut self, _x: u16, _y: u16, _window: Rect) -> (bool, Command) {
         (false, Command::None)

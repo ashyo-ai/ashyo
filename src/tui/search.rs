@@ -80,12 +80,17 @@ impl Search {
         (start, self.end(start, room))
     }
 
+    pub fn list(&self, area: Rect) -> Rect {
+        let line = u16::from(!self.is_empty()).min(area.height);
+        Rect { y: area.y + line, height: area.height - line, ..area }
+    }
+
     pub fn draw(&mut self, buffer: &mut Buffer, area: Rect) -> Rect {
-        if self.is_empty() || area.height == 0 {
-            return area;
+        let list = self.list(area);
+        if list != area {
+            self.line(buffer, area);
         }
-        self.line(buffer, area);
-        Rect { y: area.y + 1, height: area.height - 1, ..area }
+        list
     }
 
     pub fn line(&mut self, buffer: &mut Buffer, area: Rect) {

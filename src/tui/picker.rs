@@ -19,7 +19,7 @@ use super::files::{ChatExport, Pick};
 use super::format::{self, truncate, width, wrap_words};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
-use super::scroll::{PAD, drag_row, draw_empty, draw_list, draw_rows, follow_row, list_columns, moved, nearest_row};
+use super::scroll::{PAD, draw_empty, draw_list, draw_rows, follow_row, list_columns, nearest_row, scrolled};
 use super::search::{Search, no_matches};
 use super::surface::Pane;
 use super::theme::{P, bold, fg, highlight};
@@ -197,23 +197,6 @@ impl Picker {
         if !name.to_lowercase().contains(&self.search.text().to_lowercase()) {
             self.narrow(|picker| picker.search.clear());
         }
-    }
-
-    pub fn scroll(&mut self, rows: isize, visible: usize) {
-        if self.popup().is_some() {
-            return;
-        }
-        if let Mode::Details(offset) = &mut self.mode {
-            *offset = offset.saturating_add_signed(rows);
-            return;
-        }
-        let visible = self.search.listed(visible);
-        let listed = listed(&self.open, &self.disk, self.search.text());
-        let total = listed.len();
-        let chat = |i: usize| matches!(listed[i], Row::Chat(_));
-        self.offset = moved(self.offset, rows, visible, total);
-        let dragged = drag_row(self.cursor, self.offset, visible, total);
-        self.cursor = nearest_row(dragged, rows, total, chat);
     }
 
     fn back(&mut self, step: Step) {
@@ -432,8 +415,18 @@ impl Pane for Picker {
         false
     }
 
-    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {
-        self.scroll(rows, usize::from(window.height));
+    fn scroll(&mut self, rows: isize, visible: usize) {
+        if self.popup().is_some() {
+            return;
+        }
+        if let Mode::Details(offset) = &mut self.mode {
+            *offset = offset.saturating_add_signed(rows);
+            return;
+        }
+        let listed = listed(&self.open, &self.disk, self.search.text());
+        let (offset, dragged) = scrolled(self.offset, self.cursor, rows, self.search.listed(visible), listed.len());
+        self.offset = offset;
+        self.cursor = nearest_row(dragged, rows, listed.len(), |i| matches!(listed[i], Row::Chat(_)));
     }
 
     fn refuse(&mut self, text: &str) -> bool {
