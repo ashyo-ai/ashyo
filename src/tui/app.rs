@@ -670,7 +670,7 @@ impl App {
         if self.shown.is_some() {
             self.keep_draft();
             self.composer.take();
-            self.dock = None;
+            (self.dock, self.search) = (None, None);
             self.recall = None;
             self.typing.0 = self.composer.editor.changed();
         }

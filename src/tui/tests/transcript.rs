@@ -3417,15 +3417,22 @@ fn a_failed_load_closes_a_parked_chat_leaving_the_runtimes_log_line_alone() {
 }
 
 #[test]
-fn a_box_opening_by_itself_closes_the_search_line_and_takes_the_keys() {
-    let (mut app, id) = loading_branches();
-    to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Char('/')]);
-    type_text(&mut app, "tea");
-    let error = Error::NotLoaded { chat: "Hello".to_owned(), source: Box::new(Error::ChatNotLoaded) };
-    app.handle_event(StreamEvent::LoadFailed { chat_id: id, error });
-    type_text(&mut app, "x");
-    assert!(app.search.is_none() && picker(&mut app).search.text() == "x");
+fn the_search_line_closes_with_the_chat_it_searches_and_what_shows_next_takes_the_keys() {
+    for parked in [false, true] {
+        let (mut app, _events) = start();
+        if parked {
+            chat_of(&mut app, &[User("Parked here")]);
+        }
+        let id = chat_of(&mut app, &[User("Hello there.")]);
+        to_transcript(&mut app);
+        press(&mut app, &[KeyCode::Char('/')]);
+        type_text(&mut app, "tea");
+        let error = Error::NotLoaded { chat: "Hello".to_owned(), source: Box::new(Error::ChatNotLoaded) };
+        app.handle_event(StreamEvent::LoadFailed { chat_id: id, error });
+        type_text(&mut app, "x");
+        let typed = if parked { composer(&app).to_owned() } else { picker(&mut app).search.text().to_owned() };
+        assert!(app.search.is_none() && typed == "x", "parked: {parked}");
+    }
 }
 
 fn opened_with(app: &mut App, text: &str) -> String {
