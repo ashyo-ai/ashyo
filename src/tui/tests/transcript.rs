@@ -1824,6 +1824,17 @@ fn the_edit_field_wraps_at_the_page_width() {
 }
 
 #[test]
+fn the_edit_fields_cursor_after_a_full_row_sits_in_the_right_space_and_nothing_else_reaches_it() {
+    let mut app = editing_first();
+    replace(&mut app, &"a".repeat(24));
+    let buffer = draw(&mut app, 30, 24);
+    let y = row_of(&buffer, "aaaa");
+    let reach = |y: u16| (buffer[(27, y)].symbol().to_owned(), buffer[(27, y)].modifier);
+    let (cursor, plain) = ((" ".to_owned(), Modifier::REVERSED), (" ".to_owned(), Modifier::empty()));
+    assert_eq!([reach(y), reach(y + 1)], [cursor, plain], "the cursor reaches the right space, the hint stays cut");
+}
+
+#[test]
 fn esc_puts_the_edited_text_back() {
     let mut app = edited_first();
     press(&mut app, &[KeyCode::Char('e')]);

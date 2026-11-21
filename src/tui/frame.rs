@@ -378,7 +378,7 @@ impl App {
             if focused && row.marked {
                 buffer[(left - TRANSCRIPT_GUTTER, y)].set_symbol("┃").set_style(fg(P.accent));
             }
-            buffer.set_line(left, y, &row.line, text);
+            buffer.set_line(left, y, &row.line, text + u16::from(row.field));
             for (columns, here) in lit {
                 let style = if *here {
                     highlight().add_modifier(Modifier::BOLD)

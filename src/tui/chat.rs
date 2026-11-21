@@ -66,12 +66,13 @@ fn replace_range<T>(deque: &mut VecDeque<T>, range: Range<usize>, laid: Vec<T>) 
     removed
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Row {
     pub line: Line<'static>,
     pub source: Option<Source>,
     pub marked: bool,
     pub content: Option<Content>,
+    pub field: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,8 +137,12 @@ impl Rows {
     }
 
     fn push(&mut self, line: Line<'static>) {
+        self.put(Row { line, ..Row::default() });
+    }
+
+    fn put(&mut self, row: Row) {
         if !self.taken(1).is_empty() {
-            self.drawn.push(Row { line, source: None, marked: false, content: None });
+            self.drawn.push(row);
         }
     }
 
@@ -145,12 +150,8 @@ impl Rows {
         let (index, ranges) = (self.texts.len(), wrap_ranges(&text, width));
         let taken = self.taken(ranges.len());
         for range in ranges[taken].iter().cloned() {
-            self.drawn.push(Row {
-                line: Line::raw(text[range.clone()].to_owned()),
-                source: Some(Source { text: index, range, indent: 0, rendered: None }),
-                marked: false,
-                content: None,
-            });
+            let source = Some(Source { text: index, range: range.clone(), indent: 0, rendered: None });
+            self.drawn.push(Row { line: Line::raw(text[range].to_owned()), source, ..Row::default() });
         }
         if self.keep.is_none() {
             self.texts.push(text);
@@ -184,7 +185,7 @@ impl Rows {
             if row == at {
                 self.cursor = Some(self.drawn.len() + self.skipped);
             }
-            self.push(editor.row(range, cursor));
+            self.put(Row { line: editor.row(range, cursor), field: true, ..Row::default() });
         }
         self.push(Line::styled(EDIT_HINT, fg(P.muted)));
     }
@@ -299,8 +300,7 @@ impl Wrapped {
             let mut spans = vec![margin];
             spans.extend(line.lead.iter().cloned());
             spans.push(Span::styled("─".repeat(columns), fg(P.border)));
-            let row = Row { line: Line::from(spans), source: None, marked: false, content: None };
-            return self.push(row, 0);
+            return self.push(Row { line: Line::from(spans), ..Row::default() }, 0);
         }
         if let Some(source) = source.as_ref().filter(|_| held > 0) {
             self.grown(held, source);
@@ -375,7 +375,7 @@ impl Wrapped {
                     rendered: Some(Rendered { cells, line: line_source.clone() }),
                 }
             });
-            self.push(Row { line: Line::from(spans), source, marked: false, content }, range.start);
+            self.push(Row { line: Line::from(spans), source, content, ..Row::default() }, range.start);
         }
     }
 }
