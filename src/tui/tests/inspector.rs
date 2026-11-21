@@ -203,12 +203,19 @@ fn breakdown() -> App {
 }
 
 #[test]
-fn the_breakdown_lists_folded_rows_that_open_on_enter_over_their_source() {
+fn the_breakdown_lists_folded_rows_the_highlight_filled_that_open_on_enter_over_their_source() {
     let mut app = breakdown();
     let shown = (itemization(&mut app).view, footer(&mut app));
     assert_eq!(shown, (ItemizationView::Breakdown, "enter: open, esc: close".to_owned()));
     assert_shows(&mut app, "▶ System prompt Be kind. ");
     assert_shows(&mut app, "A long reply. A long r");
+    let buffer = draw(&mut app, 160, 50);
+    let y = row_of(&buffer, "▶ Chat Message Hello there");
+    let cell = &buffer[(column_of(&row(&buffer, y), "Hello there"), y)];
+    assert_eq!((cell.bg, cell.fg), (P.accent, P.on_accent), "the highlight filled over its muted preview");
+    let narrow = draw(&mut app, 36, 50);
+    let end = (app.box_content().right() - 1, row_of(&narrow, "»▶ Chat Message"));
+    assert_eq!((narrow[end].symbol(), narrow[end].bg), (" ", P.accent), "a wide header stops before the pad");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     let open = draw(&mut app, 160, 50);
     let source = row_of(&open, "Context Template · Eviction: Never · Always included");
@@ -221,8 +228,8 @@ fn an_opened_lore_rows_trigger_line_wraps() {
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
     assert_shows(&mut app, "Lore book “World” · Eviction: On overflow · Matched “rain”, rolled 23 of 30%");
     let narrow = draw(&mut app, 80, 50);
-    let trigger = row_of(&narrow, "  Lore book “World” · Eviction: On overflow · Matched");
-    assert_eq!(row_of(&narrow, "  “rain”, rolled 23 of 30%"), trigger + 1);
+    let trigger = row_of(&narrow, "   Lore book “World” · Eviction: On overflow ·");
+    assert_eq!(row_of(&narrow, "   Matched “rain”, rolled 23 of 30%"), trigger + 1);
 }
 
 #[test]
@@ -316,14 +323,14 @@ fn an_itemization_breakdown_row_right_aligns_its_count() {
         row.chars().count()
     };
     let rows = box_at(&mut app, 120, 40).1;
-    let width = usize::from(app.box_areas().2.width);
-    assert_eq!(padded(&rows, "▶ Chat Message Hello there", "4 tokens"), width, "a short preview's count ends the row");
-    let long = rows.iter().find(|row| row.starts_with("▶ Chat Message · Turn 3")).unwrap();
+    let width = usize::from(app.box_areas().2.width) - 1;
+    assert_eq!(padded(&rows, "»▶ Chat Message Hello there", "4 tokens"), width, "a count ends a column inside the row");
+    let long = rows.iter().find(|row| row.starts_with(" ▶ Chat Message · Turn 3")).unwrap();
     assert!(long.ends_with("… 40 tokens"), "the cut, one space, the count: {long:?}");
     assert_eq!(long.chars().count(), width, "counts end in the same column");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     let rows = box_at(&mut app, 120, 40).1;
-    assert_eq!(padded(&rows, "▼ System prompt", "3 tokens"), width, "an open row: header and count, no preview");
+    assert_eq!(padded(&rows, "»▼ System prompt", "3 tokens"), width, "an open row: header and count, no preview");
 }
 
 #[test]

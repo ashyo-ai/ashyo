@@ -20,11 +20,11 @@ use super::format::{self, truncate, width, wrap_words};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::{
-    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_list, draw_rows, fitted, follow_row, moved, nearest_row,
+    PAD, drag_row, draw_empty, draw_list, draw_rows, fitted, follow_row, list_columns, moved, nearest_row,
 };
 use super::search::{Search, no_matches};
 use super::surface::Pane;
-use super::theme::{P, band, bold, fg};
+use super::theme::{P, bold, fg, highlight};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -373,7 +373,7 @@ impl Pane for Picker {
         let list = self.search.draw(buffer, window);
         let visible = usize::from(list.height);
         let rows = listed(&self.open, &self.disk, self.search.text());
-        let text = usize::from(box_columns(list, rows.len()).saturating_sub(MARKER_WIDTH));
+        let text = usize::from(list_columns(list, rows.len()));
         if rows.is_empty() {
             let why = if self.search.is_empty() { "(no chats)".to_owned() } else { no_matches(self.search.text()) };
             draw_empty(buffer, list, &why);
@@ -387,11 +387,11 @@ impl Pane for Picker {
                 Row::Chat(entry) => Line::raw(truncate(&entry.label, text)),
             })
             .collect();
-        let chosen = matches!(rows.get(self.cursor), Some(Row::Chat(_))).then_some(self.cursor);
-        draw_list(buffer, list, &lines, self.offset, chosen, Some(band()), true);
+        let chosen = matches!(rows.get(self.cursor), Some(Row::Chat(_))).then_some((self.cursor, highlight()));
+        draw_list(buffer, list, &lines, self.offset, chosen, true);
         let row = self.cursor.checked_sub(self.offset).filter(|&row| row < visible);
         if let (Mode::Popup(popup, _), Some(row)) = (&mut self.mode, row) {
-            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16), P.raised);
+            popup.draw(buffer, window, (list.x + PAD, list.y + row as u16), P.raised);
         }
     }
 

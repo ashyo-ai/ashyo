@@ -19,9 +19,9 @@ use super::board::{LOADING, NAME_REQUIRED};
 use super::format::{clusters, truncate, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
-use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
+use super::scroll::{PAD, drag_row, draw_empty, draw_window, follow_row, list_columns, moved};
 use super::surface::{Answered, Pane};
-use super::theme::{P, band, bold, fg};
+use super::theme::{P, bold, fg, highlight};
 use crate::disk::{DialogState, Writer};
 
 pub const IMPORT_KEYS: &str = "enter: open or pick, backspace: parent, alt+h: hidden files, esc: back";
@@ -396,9 +396,9 @@ impl Files {
             }
             return top.y;
         };
-        let columns = top.width.saturating_sub(MARKER_WIDTH);
+        let columns = top.width.saturating_sub(2 * PAD);
         let path = heading(&explorer.cwd().display().to_string(), usize::from(columns));
-        buffer.set_line(top.x + MARKER_WIDTH, top.y, &Line::styled(path, bold(P.text)), columns);
+        buffer.set_line(top.x + PAD, top.y, &Line::styled(path, bold(P.text)), columns);
         if self.loading.is_some() && self.asking.is_none() {
             draw_empty(buffer, list, LOADING);
             return top.y;
@@ -406,11 +406,11 @@ impl Files {
         let (files, at, visible) = (explorer.files(), explorer.selected_idx(), usize::from(list.height));
         let total = files.len();
         self.offset = follow_row(self.offset, at, visible, total);
-        let text = usize::from(box_columns(list, total).saturating_sub(MARKER_WIDTH));
+        let text = usize::from(list_columns(list, total));
         let shown = &files[self.offset..(self.offset + visible).min(total)];
         let lines: Vec<Line> = shown.iter().map(|file| Line::raw(truncate(&file.name, text))).collect();
         let cursor = (at < total).then_some(at);
-        draw_window(buffer, list, (&lines, total), self.offset, cursor, Some(band()), true);
+        draw_window(buffer, list, (&lines, total), self.offset, cursor.map(|at| (at, highlight())), true);
         let row = cursor.and_then(|at| at.checked_sub(self.offset)).filter(|&row| row < visible);
         row.map_or(top.y, |row| list.y + row as u16)
     }
@@ -434,7 +434,7 @@ impl Pane for Files {
     fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let row = self.render_listing(buffer, window);
         if let Some(asking) = &mut self.asking {
-            asking.popup_mut().draw(buffer, window, (window.x + MARKER_WIDTH, row), P.raised);
+            asking.popup_mut().draw(buffer, window, (window.x + PAD, row), P.raised);
         }
     }
 

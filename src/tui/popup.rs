@@ -8,8 +8,8 @@ use ratatui::widgets::{Clear, Widget};
 use super::composer::Composer;
 use super::editor::{EditKind, Editor, inserted};
 use super::format::{cut, truncate, width, wrap_words};
-use super::scroll::{MARKER_WIDTH, box_columns, draw_list, follow_row, scrollbar};
-use super::theme::{self, P, band, bold, fg};
+use super::scroll::{PAD, box_columns, draw_list, follow_row, list_columns, scrollbar};
+use super::theme::{self, P, bold, fg, highlight};
 
 pub const KEEP: usize = 0;
 pub const DELETE: usize = 1;
@@ -94,7 +94,7 @@ impl Popup {
         let cap = usize::from((container.width / 2).saturating_sub(chrome)).max(1);
         let widest = [
             self.title.as_deref().map(width),
-            self.items.iter().map(|item| width(item) + usize::from(MARKER_WIDTH)).max(),
+            self.items.iter().map(|item| width(item) + usize::from(2 * PAD)).max(),
             self.detail.as_deref().map(width),
         ];
         let mut inner = match &self.field {
@@ -154,10 +154,10 @@ impl Popup {
             self.offset = draw_field(buffer, list, field, self.offset).0;
             return;
         }
-        let text = usize::from(box_columns(list, count).saturating_sub(MARKER_WIDTH));
+        let text = usize::from(list_columns(list, count));
         let lines: Vec<Line> = self.items.iter().map(|item| Line::raw(truncate(item, text))).collect();
         self.offset = follow_row(self.offset, self.cursor, shown, count);
-        draw_list(buffer, list, &lines, self.offset, Some(self.cursor), Some(band()), true);
+        draw_list(buffer, list, &lines, self.offset, Some((self.cursor, highlight())), true);
     }
 }
 

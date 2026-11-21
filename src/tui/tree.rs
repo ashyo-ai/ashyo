@@ -18,11 +18,11 @@ use super::app::{Action, Command};
 use super::format::{self, clusters, spans_width, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
-use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
+use super::scroll::{PAD, drag_row, draw_empty, draw_window, follow_row, list_columns, moved};
 use super::search::{Search, no_matches};
 use super::surface::{Answered, Pane};
 use super::tabs;
-use super::theme::{P, fg};
+use super::theme::{P, fg, highlight};
 
 const ROOT: usize = 0;
 
@@ -764,7 +764,7 @@ impl Tree {
         }
         let visible = usize::from(list.height);
         let total = self.rows.len();
-        let text = usize::from(box_columns(list, total).saturating_sub(MARKER_WIDTH));
+        let text = usize::from(list_columns(list, total));
         if total == 0 {
             draw_empty(buffer, list, &no_matches(self.search.text()));
             return Some(0);
@@ -779,8 +779,7 @@ impl Tree {
                 shown.iter().map(|row| cut(self.row_line(row, text), text)).collect()
             }
         };
-        let band = Style::new().bg(P.selected_bg);
-        draw_window(buffer, list, (&lines, total), self.offset, Some(self.cursor), Some(band), true);
+        draw_window(buffer, list, (&lines, total), self.offset, Some((self.cursor, highlight())), true);
         self.drawn = Some((shape, lines));
         self.cursor.checked_sub(self.offset).filter(|&row| row < visible)
     }
@@ -814,7 +813,7 @@ impl Pane for Tree {
         let list = self.search.draw(buffer, window);
         let row = self.draw_rows(buffer, list);
         if let (Some(popup), Some(row)) = (&mut self.popup, row) {
-            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16), P.raised);
+            popup.draw(buffer, window, (list.x + PAD, list.y + row as u16), P.raised);
         }
     }
 

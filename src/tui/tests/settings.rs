@@ -109,9 +109,9 @@ fn the_settings_box_lists_the_categories_beside_the_rows_named_left_valued_right
     let (mut app, _) = settings_box();
     let (title, rows) = picker_box(&mut app);
     assert_eq!(title, SETTINGS);
-    assert!(rows[0].starts_with("❯ General       │  ") && rows[1].starts_with("  Appearance    │"), "{rows:?}");
+    assert!(rows[0].starts_with("»General       │ ") && rows[1].starts_with(" Appearance    │"), "{rows:?}");
     let idle = rows[0].split('│').nth(1).unwrap().trim_end();
-    assert!(idle.starts_with("  Close idle chats after ") && idle.ends_with(" 4"), "no chevron off focus: {idle:?}");
+    assert!(idle.starts_with(" Close idle chats after ") && idle.ends_with(" 4"), "no fill off focus: {idle:?}");
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn the_samplers_category_is_inert_and_stepped_over_without_a_protocol() {
     let (mut app, _) = settings_box();
     let buffer = draw(&mut app, 120, 30);
     let (_, _, window) = app.box_areas();
-    assert_eq!(fg_at(&buffer, window.x + 2, window.y + 3), P.muted);
+    assert_eq!(fg_at(&buffer, window.x + 1, window.y + 3), P.muted);
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     assert_eq!(settings_category(&mut app), Category::Prompt);
 }
@@ -154,20 +154,20 @@ fn a_categorys_rows_open_with_its_status_a_blank_line_and_its_heading() {
     let mut app = connection_rows();
     let (_, rows) = picker_box(&mut app);
     assert!(
-        rows[0].contains("│  No unsaved changes.") && rows[1].ends_with('│') && rows[2].contains("│  Preset"),
+        rows[0].contains("│ No unsaved changes.") && rows[1].ends_with('│') && rows[2].contains("│ Preset"),
         "{rows:?}"
     );
     assert!(rows[3].contains("  Preset") && rows[3].ends_with("None"));
 }
 
 #[test]
-fn right_moves_the_chevron_to_the_rows_and_the_lists_grow_into_a_missing_note() {
+fn right_moves_the_highlight_to_the_rows_and_the_lists_grow_into_a_missing_note() {
     let (mut app, _) = settings_box();
     draw(&mut app, 120, 30);
     let lists = app.box_content().height;
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Right]);
     let rows = picker_box(&mut app).1;
-    assert!(rows[2].starts_with("  Connection    │") && rows[3].contains("│❯   Preset"), "{rows:?}");
+    assert!(rows[2].starts_with(" Connection    │") && rows[3].contains("│»  Preset"), "{rows:?}");
     assert_eq!(footer_rows(&mut app)[1..], ["enter: change, tab: actions, esc: close"]);
     assert_eq!(app.box_content().height, lists + 2);
 }
@@ -307,9 +307,10 @@ fn port_set() -> App {
 fn an_overridden_value_is_marked_in_the_warning_role_counting_one_unsaved_change() {
     let mut app = port_set();
     assert_eq!(value_of(&mut app, "Port", 0), ("5003".to_owned(), true));
+    press(&mut app, &[KeyCode::Up]);
     let buffer = draw(&mut app, 120, 30);
     let y = row_of(&buffer, "∗ Port");
-    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), "∗ Port"), y), P.warning);
+    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), "∗ Port"), y), P.warning, "off the highlight");
     assert_shows(&mut app, "1 unsaved change.");
 }
 
@@ -509,7 +510,7 @@ fn a_text_row_edits_in_its_row_and_esc_puts_the_value_back() {
     open_row(&mut app, "Address");
     assert_eq!(footer(&mut app), "enter: save, esc: cancel");
     replace(&mut app, "127.0.0.2");
-    assert!(picker_box(&mut app).1.iter().any(|row| row.contains("│❯   Address  127.0.0.2")));
+    assert!(picker_box(&mut app).1.iter().any(|row| row.contains("│   Address  127.0.0.2")));
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app) && value_of(&mut app, "Address", 0).0 == "127.0.0.1");
 }
@@ -993,7 +994,7 @@ fn typing_narrows_the_model_list_under_a_search_atop_the_rows_pane() {
     assert_eq!(search_row(&mut app, 120), "🔍 AUTO|");
     let shown = picker_box(&mut app).1;
     assert!(
-        shown[0].starts_with("  General       │🔍 AUTO") && shown[1].contains("│❯ Auto Router"),
+        shown[0].starts_with(" General       │🔍 AUTO") && shown[1].contains("│»Auto Router"),
         "{}",
         shown.join("\n")
     );
@@ -1135,7 +1136,7 @@ fn a_compatible_model_list_opens_on_a_failed_listing_noting_and_logging_it() {
     assert_eq!(list_labels(&mut app), ["Use local"]);
     let rows = picker_box(&mut app).1;
     let at = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("no {text:?}"));
-    assert_eq!(at("│❯ Use local"), at("│  Model listing failed.") + 1, "the failure noted above it");
+    assert_eq!(at("│»Use local"), at("│ Model listing failed.") + 1, "the failure noted above it");
     assert_eq!(logfile::errors_since(mark, "Model listing failed.").len(), 1);
 }
 
@@ -1157,7 +1158,7 @@ fn a_loaded_model_row_heads_the_model_dock_and_empties_the_model() {
     let mut app = llamacpp();
     alt(&mut app, 'm');
     let rows: Vec<String> = dock_rows(&mut app).iter().map(|row| row.trim_end().to_owned()).collect();
-    assert_eq!(rows, ["❯ Loaded model", "  first.gguf •"]);
+    assert_eq!(rows, [" »Loaded model", "  first.gguf •"]);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(shown_chat(&app).status.model, None);
 }
@@ -1392,26 +1393,16 @@ fn the_appearance_rows_have_no_status_row_and_a_boolean_flips_on_enter() {
 }
 
 #[test]
-fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
-    let (mut app, _events) = start();
-    command(&mut app, "/settings");
-    for (key, on_rows) in [(KeyCode::Right, true), (KeyCode::Left, false)] {
+fn the_pane_with_the_keys_fills_its_chosen_row_and_the_other_draws_its_chosen_row_in_the_accent() {
+    let (mut app, _) = settings_box();
+    let (filled, lit) = ((P.accent, P.on_accent), (P.shadow, P.accent));
+    for (key, looks) in [(KeyCode::Right, [lit, filled]), (KeyCode::Left, [filled, lit])] {
         press(&mut app, &[key]);
         let buffer = draw(&mut app, 120, 30);
-        let (_, _, window) = app.box_areas();
+        let (window, y) = (app.box_areas().2, row_of(&buffer, "Close idle chats after"));
         let divider = (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "│").unwrap();
-        let tab = &buffer[(window.x, window.y)];
-        let tab = (tab.symbol(), tab.bg);
-        let rows = window.y..window.bottom();
-        let marked: Vec<u16> = rows.clone().filter(|&y| buffer[(divider + 1, y)].symbol() == "❯").collect();
-        let banded: Vec<u16> = rows.filter(|&y| buffer[(divider + 1, y)].bg == P.selected_bg).collect();
-        if on_rows {
-            assert_eq!(tab, (" ", P.selected_bg), "the chosen tab keeps its band, not the chevron");
-            assert!(marked.len() == 1 && marked == banded, "the rows pane's row has both: {marked:?} {banded:?}");
-        } else {
-            assert_eq!(tab, ("❯", P.selected_bg), "the chosen tab has both, as before");
-            assert!(marked.is_empty() && banded.is_empty(), "the rows pane's row has neither");
-        }
+        let look = |x: u16, y: u16| (buffer[(x, y)].bg, buffer[(x, y)].fg);
+        assert_eq!([look(window.x + 1, window.y), look(divider + 2, y)], looks, "{key:?}");
     }
 }
 
@@ -1430,7 +1421,7 @@ fn each_scheme_paints_its_base_text_shadow_and_selection_band_and_raises_a_step_
         app.ui.color_scheme = scheme;
         let buffer = draw(&mut app, 40, 20);
         let y = row_of(&buffer, "The quick");
-        let bands = [base, palette(scheme).selected_bg, selection, shadow];
+        let bands = [base, selection, shadow];
         assert!(buffer.content.iter().all(|cell| bands.contains(&cell.bg)), "{scheme:?}: every cell on base but bands");
         let composer = buffer[(2, app.layout.text_top())].bg;
         assert_eq!(
@@ -1455,7 +1446,6 @@ fn each_role_under_blue_graphite_follows_its_rule() {
     for (color, expected, rule) in [
         (p.muted, 0x67_6a_70, "the text 45% into the base"),
         (p.dim, 0x95_99_a0, "the text 68% into the base"),
-        (p.selected_bg, 0x23_26_2b, "the undertone 45% into the base"),
         (p.selection, 0x2a_46_5f, "the highlight 35% into the base"),
         (p.code_fill, 0x22_25_2a, "the undertone 43% into the base"),
         (p.search, 0x44_7b_a7, "the highlight 70% into black"),
@@ -1691,7 +1681,7 @@ fn a_locked_context_rows_checkbox_is_muted() {
     let drawn = drawn_rows(&mut app);
     let at = drawn.iter().position(|row| row.contains("Rows ")).unwrap();
     let checkboxes: Vec<&str> =
-        drawn[at + 1..at + 6].iter().map(|row| row.trim_start_matches('❯').trim_start()).collect();
+        drawn[at + 1..at + 6].iter().map(|row| row.trim_start_matches('»').trim_start()).collect();
     let buffer = draw(&mut app, 120, 30);
     let muted: Vec<bool> = (checkboxes.iter())
         .map(|text| {

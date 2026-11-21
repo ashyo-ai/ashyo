@@ -11,11 +11,11 @@ use super::app::{App, Focus, Report, Selection};
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{Dock, LIMIT, LOADING_MODELS, Source, no_models};
 use super::format::{cut, spans_width, truncate, width, wrap_words};
-use super::scroll::{draw_list, draw_rows, follow_row, scrollbar};
+use super::scroll::{LIST_CHROME, PAD, draw_list, draw_rows, follow_row, scrollbar};
 use super::status;
 use super::surface::Surface;
 use super::tabs;
-use super::theme::{self, P, band, bold, fg};
+use super::theme::{self, P, bold, fg, highlight};
 
 pub const MIN_WIDTH: u16 = 24;
 pub const MIN_HEIGHT: u16 = 12;
@@ -388,7 +388,7 @@ impl App {
             buffer.set_line(left, y, &row.line, text);
             for (columns, here) in lit {
                 let style = if *here {
-                    Style::new().bg(P.accent).fg(P.on_accent).add_modifier(Modifier::BOLD)
+                    highlight().add_modifier(Modifier::BOLD)
                 } else {
                     Style::new().bg(P.search).fg(P.search_text)
                 };
@@ -491,17 +491,15 @@ impl App {
         let names = dock.rows.iter().map(|row| width(&row.label));
         let name_width = (names.max().unwrap_or(0)).min(text.saturating_sub(tail_column).max(1));
         let description_width = text.saturating_sub(name_width + gap + tail_column);
-        let lines: Vec<Line> = (dock.rows.iter().zip(tails).enumerate())
-            .map(|(i, (row, tail))| {
-                let chosen = i == dock.cursor;
+        let lines: Vec<Line> = (dock.rows.iter().zip(tails))
+            .map(|(row, tail)| {
                 let name = truncate(&row.label, name_width);
                 let pad = " ".repeat(name_width.saturating_sub(width(&name)));
                 let mut spans = vec![Span::raw(format!("{name}{pad}"))];
                 if !row.description.is_empty() && description_width >= 12 {
                     let description = truncate(&row.description, description_width);
-                    let style = if chosen { Style::new() } else { fg(P.muted) };
                     spans.push(Span::raw(" ".repeat(gap)));
-                    spans.push(Span::styled(description, style));
+                    spans.push(Span::styled(description, fg(P.muted)));
                 }
                 if tail_column > 0 {
                     let taken = spans_width(&spans);
@@ -512,8 +510,8 @@ impl App {
                 Line::from(spans)
             })
             .collect();
-        let area = Rect { y: top, height: self.layout.dock, ..self.center() };
-        draw_list(buffer, area, &lines, dock.offset, Some(dock.cursor), Some(band()), false);
+        let area = Rect::new(self.transcript_left() - PAD, top, text as u16 + LIST_CHROME, self.layout.dock);
+        draw_list(buffer, area, &lines, dock.offset, Some((dock.cursor, highlight())), false);
     }
 
     fn footer(&self) -> Option<Footer> {

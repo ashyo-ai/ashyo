@@ -52,7 +52,7 @@ use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::markdown::{Flags, Rendering};
 use super::picker::{EXPORT, Mode, Row};
 use super::popup::Popup;
-use super::scroll::{MARKER_WIDTH, WHEEL_STEP};
+use super::scroll::{PAD, WHEEL_STEP};
 use super::session::Session;
 use super::settings::{CATEGORIES, Category, FIRST_RUN, NO_ACCOUNT, Settings};
 use super::surface::{Pane, Surface};
@@ -355,7 +355,9 @@ fn row(buffer: &Buffer, y: u16) -> String {
 
 fn cells(buffer: &Buffer, y: u16, from: u16, to: u16) -> String {
     let wide = |x: u16| x > from && width(buffer[(x - 1, y)].symbol()) > 1;
-    (from..to).filter(|&x| !wide(x)).map(|x| buffer[(x, y)].symbol()).collect()
+    let pad = |x: u16| buffer[(x, y)].symbol() == " " && !buffer[(x, y)].modifier.contains(Modifier::BOLD);
+    let fill = (0..buffer.area.width).find(|&x| buffer[(x, y)].bg == P.accent).filter(|&x| pad(x));
+    (from..to).filter(|&x| !wide(x)).map(|x| if fill == Some(x) { "»" } else { buffer[(x, y)].symbol() }).collect()
 }
 
 fn row_of(buffer: &Buffer, text: &str) -> u16 {
@@ -990,7 +992,7 @@ fn shown(app: &mut App) -> String {
 }
 
 fn right_rows(app: &mut App) -> Vec<String> {
-    (picker_box(app).1.iter()).filter_map(|row| row.split('│').nth(1).map(|right| right.replace('❯', " "))).collect()
+    (picker_box(app).1.iter()).filter_map(|row| row.split('│').nth(1).map(|right| right.replace('»', " "))).collect()
 }
 
 fn section_columns(rows: &[String], heading: &str) -> (u16, u16) {
@@ -1126,11 +1128,11 @@ fn forked_chat(app: &mut App) -> (String, Vec<Uuid>) {
 }
 
 const TREE_ROWS: [&str; 5] = [
-    "    chat",
-    "    user: first question",
-    "  ▶ assistant: first answer",
-    "    user: other question",
-    "❯   assistant: other answer",
+    "   chat",
+    "   user: first question",
+    " ▶ assistant: first answer",
+    "   user: other question",
+    "»  assistant: other answer",
 ];
 
 fn tree_colors(app: &mut App) -> Vec<(Color, bool)> {

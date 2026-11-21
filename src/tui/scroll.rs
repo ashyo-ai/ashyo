@@ -4,17 +4,22 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 
 use super::format::wrap_words;
-use super::theme::{P, bold, fg};
+use super::theme::{P, fg};
 
-pub const MARKER: &str = "❯ ";
-pub const MARKER_WIDTH: u16 = 2;
+pub const PAD: u16 = 1;
 
-pub const LIST_CHROME: u16 = MARKER_WIDTH + 2;
+const BAR: u16 = 1;
+
+pub const LIST_CHROME: u16 = 2 * PAD + BAR;
 
 const BAR_GUTTER: u16 = 2;
 
 pub fn box_columns(window: Rect, total: usize) -> u16 {
     if total > usize::from(window.height) { window.width.saturating_sub(BAR_GUTTER) } else { window.width }
+}
+
+pub fn list_columns(window: Rect, total: usize) -> u16 {
+    box_columns(window, total).saturating_sub(2 * PAD)
 }
 
 pub fn fitted<R>(window: Rect, mut build: impl FnMut(usize) -> R, len: impl Fn(&R) -> usize) -> R {
@@ -44,12 +49,11 @@ pub fn draw_list(
     area: Rect,
     lines: &[Line],
     offset: usize,
-    cursor: Option<usize>,
-    band: Option<Style>,
+    highlight: Option<(usize, Style)>,
     boxed: bool,
 ) {
     let shown = lines.get(offset..).unwrap_or_default();
-    draw_window(buffer, area, (shown, lines.len()), offset, cursor, band, boxed);
+    draw_window(buffer, area, (shown, lines.len()), offset, highlight, boxed);
 }
 
 pub fn draw_window(
@@ -57,34 +61,27 @@ pub fn draw_window(
     area: Rect,
     (lines, total): (&[Line], usize),
     offset: usize,
-    cursor: Option<usize>,
-    band: Option<Style>,
+    highlight: Option<(usize, Style)>,
     boxed: bool,
 ) {
     let visible = usize::from(area.height);
-    let spare = if boxed { area.width - box_columns(area, total) } else { BAR_GUTTER };
-    let text = area.width.saturating_sub(MARKER_WIDTH + spare);
+    let fill = if boxed { box_columns(area, total) } else { area.width.saturating_sub(BAR) };
     for (row, line) in lines.iter().take(visible).enumerate() {
         let y = area.y + row as u16;
-        if cursor == Some(offset + row) {
-            if let Some(band) = band {
-                let row = Rect::new(area.x, y, area.width.saturating_sub(spare.min(1)), 1);
-                buffer.set_style(row, band);
-            }
-            let marker = Line::styled(MARKER, bold(P.accent));
-            buffer.set_line(area.x, y, &marker, MARKER_WIDTH);
+        buffer.set_line(area.x + PAD, y, line, fill.saturating_sub(2 * PAD));
+        if let Some((_, style)) = highlight.filter(|&(at, _)| at == offset + row) {
+            buffer.set_style(Rect::new(area.x, y, fill, 1), style);
         }
-        buffer.set_line(area.x + MARKER_WIDTH, y, line, text);
     }
     scrollbar(buffer, area, offset, total);
 }
 
 pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
-    let text = area.width.saturating_sub(MARKER_WIDTH);
+    let text = area.width.saturating_sub(2 * PAD);
     let lines = wrap_words(why, usize::from(text));
     for (i, line) in lines.iter().take(usize::from(area.height)).enumerate() {
         let line = Line::styled(line.clone(), fg(P.muted));
-        buffer.set_line(area.x + MARKER_WIDTH, area.y + i as u16, &line, text);
+        buffer.set_line(area.x + PAD, area.y + i as u16, &line, text);
     }
 }
 

@@ -16,7 +16,6 @@ pub struct Palette {
     pub border: Color,
     pub success: Color,
     pub error: Color,
-    pub selected_bg: Color,
     pub selection: Color,
     pub user: Color,
     pub assistant: Color,
@@ -113,7 +112,6 @@ impl Source {
             border: Color::from_u32(self.undertone),
             success: Color::from_u32(self.success),
             error: Color::from_u32(self.error),
-            selected_bg: mix(self.undertone, 45, self.base),
             selection: mix(self.highlight, 35, self.base),
             user: Color::from_u32(self.highlight),
             assistant: Color::from_u32(self.success),
@@ -146,7 +144,6 @@ impl Doom {
         let source = self.source.palette(Color::from_u32(self.search), Some(self.syntax));
         Palette {
             muted: Color::from_u32(self.muted),
-            selected_bg: Color::from_u32(self.fill),
             selection: Color::from_u32(self.selection),
             code_fill: Color::from_u32(self.fill),
             search_text: Color::from_u32(self.search_text),
@@ -329,8 +326,8 @@ pub fn bold(color: Color) -> Style {
     fg(color).add_modifier(Modifier::BOLD)
 }
 
-pub fn band() -> Style {
-    Style::new().bg(P.selected_bg).fg(P.accent)
+pub fn highlight() -> Style {
+    Style::new().bg(P.accent).fg(P.on_accent)
 }
 
 pub fn dim(color: Color, plain: Color) -> Color {

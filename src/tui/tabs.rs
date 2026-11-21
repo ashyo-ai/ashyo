@@ -1,10 +1,10 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::Line;
 
 use super::format::{truncate, width};
-use super::theme::{P, fg};
+use super::theme::{P, fg, highlight};
 
 pub fn split(window: Rect) -> (Rect, Rect) {
     let bar = Rect { height: window.height.min(1), ..window };
@@ -44,7 +44,7 @@ pub fn draw(buffer: &mut Buffer, row: Rect, tabs: &[(&str, bool)], current: usiz
     }
     for (index, x, text) in layout(usize::from(row.width), tabs, current) {
         let style = match tabs[index] {
-            _ if index == current => Style::new().bg(P.accent).fg(P.on_accent).add_modifier(Modifier::BOLD),
+            _ if index == current => highlight().add_modifier(Modifier::BOLD),
             (_, true) => fg(P.dim),
             (_, false) => fg(P.muted),
         };

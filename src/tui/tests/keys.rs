@@ -126,7 +126,7 @@ fn the_composer_undoes_every_step_back_to_its_first_without_splitting_a_characte
 }
 
 fn unmarked(app: &mut App) -> Vec<String> {
-    box_at(app, 120, 30).1.iter().map(|row| row.replace('❯', " ")).collect()
+    box_at(app, 120, 30).1.iter().map(|row| row.replace('»', " ")).collect()
 }
 
 fn place(app: &mut App) -> (usize, usize) {
@@ -547,24 +547,27 @@ fn names(app: &App) -> Vec<String> {
 }
 
 #[test]
-fn the_dock_lists_the_commands_over_the_composer_the_highlight_banded() {
+fn the_dock_lists_the_commands_over_the_composer_the_highlight_filled() {
     let mut app = docked();
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
     assert_eq!(app.layout.dock, 10);
     let shown = [text_row(&buffer, top), text_row(&buffer, top + 3), text_row(&buffer, top + 4)];
     let listed = [
-        "❯ chat      Open the chat picker",
+        " »chat      Open the chat picker",
         "  hide      Hide messages by number or range",
         "  inspect   Inspector: off",
     ];
     assert_eq!(shown, listed);
     assert_eq!(
-        (buffer[(0, top)].fg, buffer[(10, top)].bg, fg_at(&buffer, 13, top + 1)),
-        (P.accent, P.selected_bg, P.muted),
-        "the highlight's chevron and band, and a row's description muted"
+        (
+            [78, 79].map(|x| buffer[(x, top)].bg),
+            (buffer[(13, top)].bg, buffer[(13, top)].fg),
+            fg_at(&buffer, 13, top + 1)
+        ),
+        ([P.accent, P.base], (P.accent, P.on_accent), P.muted),
+        "the fill a column past the text, its description in the fill's text, and a row's description muted"
     );
-    assert_eq!(cells(&draw(&mut app, 160, 24), top, 0, 9), "   ❯ chat", "the chevron in the space left of the page");
 }
 
 #[test]

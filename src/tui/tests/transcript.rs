@@ -1731,7 +1731,7 @@ fn a_message_popup_opens_under_its_header_in_the_shadow() {
     press(&mut app, &[KeyCode::Delete]);
     let buffer = draw(&mut app, 80, 24);
     let header = row_of(&buffer, "#1 ");
-    assert_eq!((buffer[(2, header + 1)].bg, buffer[(4, header + 3)].bg), (P.shadow, P.selected_bg));
+    assert_eq!((buffer[(2, header + 1)].bg, buffer[(4, header + 3)].bg), (P.shadow, P.accent));
 }
 
 fn thirty_marked() -> App {
@@ -2431,7 +2431,7 @@ fn history_dock() -> App {
 #[test]
 fn the_history_dock_lists_the_shown_chats_inputs_newest_first_each_on_one_line_with_its_age() {
     let rows = [
-        "❯ just now                                                                 now",
+        " »just now                                                                 now",
         "  minutes                                                                   3m",
         "  two lines                                                                 3d",
     ];
@@ -2648,8 +2648,9 @@ fn a_system_message_shows_its_name_and_tree_role_in_the_text_colour() {
     let x = column_of(&row(&buffer, y), "System");
     assert_eq!((buffer[(x, y)].fg, buffer[(x, y)].modifier.contains(Modifier::BOLD)), (P.text, true));
     command(&mut app, "/tree");
-    assert_eq!(tree_box(&mut app).1[2], "❯   system: The storm passes.");
-    assert_eq!(tree_colors(&mut app)[2], (P.text, false));
+    assert_eq!(tree_box(&mut app).1[2], "»  system: The storm passes.");
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(tree_colors(&mut app)[2], (P.text, false), "its role color off the highlight");
 }
 
 #[test]

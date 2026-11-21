@@ -98,13 +98,13 @@ fn in_zed() -> (App, Written) {
 fn the_file_dialog_waits_on_its_worker_for_the_listing() {
     let (mut app, _) = at_home("imports");
     import_character(&mut app);
-    assert_eq!(picker_box(&mut app).1[..2], ["", &format!("  {LOADING}")]);
+    assert_eq!(picker_box(&mut app).1[..2], ["", &format!(" {LOADING}")]);
 }
 
 #[test]
 fn the_import_dialog_lists_folders_then_json_files_in_any_case_from_the_first_entry_under_its_keys() {
     let (mut app, _) = imports();
-    let listed = ["  ../", "❯ sub/", "  Nova.JSON", "  bad.json", "  gone.json", "  warm.json"];
+    let listed = [" ../", "»sub/", " Nova.JSON", " bad.json", " gone.json", " warm.json"];
     assert_eq!(listing(&mut app)[1..], listed);
     assert_eq!(cwd(&mut app), dialog("imports"));
     assert_eq!((box_title(&mut app), footer(&mut app)), ("Import".to_owned(), IMPORT_KEYS.to_owned()));
@@ -137,16 +137,16 @@ fn no_letter_moves_the_file_dialogs_highlight() {
     for c in "jkhl".chars() {
         press(&mut app, &[KeyCode::Char(c)]);
     }
-    assert_eq!(listing(&mut app)[2], "❯ sub/");
+    assert_eq!(listing(&mut app)[2], "»sub/");
 }
 
 #[test]
 fn right_or_enter_opens_a_folder_on_its_first_entry() {
     let (mut app, _) = imports();
     press(&mut app, &[KeyCode::Right]);
-    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ zed/", "  deep.json"]);
+    assert_eq!(listing(&mut app)[1..], [" ../", "»zed/", " deep.json"]);
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(listing(&mut app)[2], "❯ 00.json");
+    assert_eq!(listing(&mut app)[2], "»00.json");
 }
 
 #[test]
@@ -155,23 +155,23 @@ fn the_wheel_scrolls_the_file_listing_and_drags_the_highlight_along() {
     box_at(&mut app, 240, 18);
     let window = app.box_content();
     mouse(&mut app, MouseEventKind::ScrollDown, window.x, window.y);
-    assert_eq!(box_at(&mut app, 240, 18).1[1], "❯ 02.json");
+    assert_eq!(box_at(&mut app, 240, 18).1[1], "»02.json");
 }
 
 #[test]
 fn backspace_opens_the_parent_on_the_folder_just_left() {
     let (mut app, _) = in_zed();
     press(&mut app, &[KeyCode::Backspace]);
-    assert_eq!(listing(&mut app)[2], "❯ zed/");
+    assert_eq!(listing(&mut app)[2], "»zed/");
     press(&mut app, &[KeyCode::Backspace]);
-    assert_eq!(listing(&mut app)[2], "❯ sub/");
+    assert_eq!(listing(&mut app)[2], "»sub/");
 }
 
 #[test]
 fn alt_h_shows_the_hidden_files_and_remembers_the_choice() {
     let (mut app, written) = imports();
     alt(&mut app, 'h');
-    let listed = ["  ../", "❯ sub/", "  .secret.json", "  Nova.JSON", "  bad.json", "  gone.json", "  warm.json"];
+    let listed = [" ../", "»sub/", " .secret.json", " Nova.JSON", " bad.json", " gone.json", " warm.json"];
     assert_eq!(listing(&mut app)[1..], listed);
     assert_eq!(remembered(&app, &written), Some(json!({"directory": null, "hidden": true})));
 }
@@ -180,9 +180,9 @@ fn alt_h_shows_the_hidden_files_and_remembers_the_choice() {
 fn up_stops_at_the_top_and_end_goes_to_the_last_entry() {
     let (mut app, _) = imports();
     press(&mut app, &[KeyCode::Up, KeyCode::Up]);
-    assert_eq!(listing(&mut app)[1], "❯ ../");
+    assert_eq!(listing(&mut app)[1], "»../");
     press(&mut app, &[KeyCode::End]);
-    assert_eq!(listing(&mut app)[6], "❯ warm.json");
+    assert_eq!(listing(&mut app)[6], "»warm.json");
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn the_parent_entry_opens_the_parent_on_the_folder_just_left() {
     press(&mut app, &[KeyCode::Home, KeyCode::Enter]);
     let parent = listing(&mut app);
     assert_eq!(cwd(&mut app), staging::fixtures().join("dialog"));
-    assert!(parent.contains(&"❯ imports/".to_owned()), "{parent:?}");
+    assert!(parent.contains(&"»imports/".to_owned()), "{parent:?}");
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn a_refused_pick_keeps_the_dialog_open_on_its_note_logged_at_info() {
     let mark = logfile::mark();
     pick_at(&mut app, 3);
     let refusal = "Not a valid item file.";
-    assert_eq!(listing(&mut app)[4], "❯ bad.json", "the dialog stays open");
+    assert_eq!(listing(&mut app)[4], "»bad.json", "the dialog stays open");
     assert_eq!(note_row(&mut app), refusal);
     let (infos, errors) = (logfile::infos_since(mark, refusal), logfile::errors_since(mark, refusal));
     assert!(!infos.is_empty() && errors.is_empty(), "logged at info, never as an error");
@@ -291,7 +291,7 @@ fn exports() -> (App, Written) {
 #[test]
 fn an_export_lists_folders_and_json_files_under_its_title_and_keys() {
     let (mut app, _) = exports();
-    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ old/", "  data.json"]);
+    assert_eq!(listing(&mut app)[1..], [" ../", "»old/", " data.json"]);
     assert_eq!((box_title(&mut app), files(&mut app).footer().keys), ("Export".to_owned(), EXPORT_KEYS.to_owned()));
 }
 
@@ -436,7 +436,7 @@ fn a_chat_export_lists_its_formats_extension_alone() {
     let (mut app, _) = at_home("exports");
     sharegpt(&mut app);
     assert_eq!(box_title(&mut app), "Export");
-    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ old/", "  data.json"]);
+    assert_eq!(listing(&mut app)[1..], [" ../", "»old/", " data.json"]);
 }
 
 #[test]
@@ -474,7 +474,7 @@ fn imported(app: &mut App, at: usize) -> Option<Report> {
 #[test]
 fn alt_i_lists_the_transcripts_under_import() {
     let mut app = transcripts();
-    let listed = ["  ../", "❯ bad.json", "  one.json", "  tea.jsonl", "  two.json", "  zed.json"];
+    let listed = [" ../", "»bad.json", " one.json", " tea.jsonl", " two.json", " zed.json"];
     assert_eq!(listing(&mut app)[1..], listed);
     assert_eq!((box_title(&mut app), footer(&mut app)), ("Import".to_owned(), IMPORT_KEYS.to_owned()));
 }

@@ -13,13 +13,8 @@ fn a_chat_that_never_went_back_is_one_flat_list_under_the_tab_bar() {
     chat_of(&mut app, &[User("question 0"), Model("answer 0", ""), User("question 1"), Model("answer 1", "")]);
     command(&mut app, "/tree");
     assert_eq!(footer(&mut app), "enter: switch, esc: close");
-    let flat = [
-        "    chat",
-        "    user: question 0",
-        "    assistant: answer 0",
-        "    user: question 1",
-        "❯   assistant: answer 1",
-    ];
+    let flat =
+        ["   chat", "   user: question 0", "   assistant: answer 0", "   user: question 1", "»  assistant: answer 1"];
     assert_eq!(tree_box(&mut app), ("Turn tree".to_owned(), flat.map(str::to_owned).to_vec()));
     assert_eq!(box_at(&mut app, 120, 30).1[0], " All   Active branch");
 }
@@ -43,17 +38,17 @@ fn an_opened_fork_shows_its_branch_muted_before_the_main_line() {
     let mut app = opened_fork();
     assert_eq!(footer(&mut app), "enter: switch, ← close, esc: close");
     let rows = [
-        "    chat",
-        "    user: first question",
-        "❯ ▼ assistant: first answer",
-        "  ▶ ├─ user: second question",
-        "    │  assistant: second answer again",
-        "    user: other question",
-        "    assistant: other answer",
+        "   chat",
+        "   user: first question",
+        "»▼ assistant: first answer",
+        " ▶ ├─ user: second question",
+        "   │  assistant: second answer again",
+        "   user: other question",
+        "   assistant: other answer",
     ];
     assert_eq!(tree_box(&mut app).1, rows);
     let (user, assistant, muted) = ((P.user, false), (P.assistant, false), (P.muted, true));
-    assert_eq!(tree_colors(&mut app), [muted, user, assistant, muted, muted, user, assistant]);
+    assert_eq!(tree_colors(&mut app), [muted, user, (P.on_accent, false), muted, muted, user, assistant]);
 }
 
 #[test]
@@ -61,7 +56,7 @@ fn a_fork_inside_a_branch_has_its_own_glyph_and_carries_the_outer_rail() {
     let mut app = opened_fork();
     press(&mut app, &[KeyCode::Down, KeyCode::Right]);
     let rows =
-        ["❯ ▼ ├─ user: second question", "    │  ├─ assistant: second answer", "    │  assistant: second answer again"];
+        ["»▼ ├─ user: second question", "   │  ├─ assistant: second answer", "   │  assistant: second answer again"];
     assert_eq!(tree_box(&mut app).1[3..6], rows);
 }
 
@@ -70,14 +65,14 @@ fn a_fork_at_the_paths_end_is_folded_and_opened_has_every_child_a_branch() {
     let mut app = opened_fork();
     press(&mut app, &[KeyCode::Enter]);
     command(&mut app, "/tree");
-    assert_eq!(tree_box(&mut app).1.last().unwrap(), "❯ ▶ assistant: first answer");
+    assert_eq!(tree_box(&mut app).1.last().unwrap(), "»▶ assistant: first answer");
     press(&mut app, &[KeyCode::Right]);
     let rows = [
-        "❯ ▼ assistant: first answer",
-        "  ▶ ├─ user: second question",
-        "    │  assistant: second answer again",
-        "    └─ user: other question",
-        "       assistant: other answer",
+        "»▼ assistant: first answer",
+        " ▶ ├─ user: second question",
+        "   │  assistant: second answer again",
+        "   └─ user: other question",
+        "      assistant: other answer",
     ];
     assert_eq!(tree_box(&mut app).1[2..], rows);
     assert_eq!(tree_colors(&mut app)[3..], [(P.muted, true); 4], "nothing past the leaf on the active path");
@@ -103,11 +98,11 @@ fn every_key_of_the_tree_moves_folds_and_switches_views() {
         (
             &[],
             Rows(&[
-                "    chat",
-                "    user: first question",
-                "    assistant: first answer",
-                "    user: other question",
-                "❯   assistant: other answer",
+                "   chat",
+                "   user: first question",
+                "   assistant: first answer",
+                "   user: other question",
+                "»  assistant: other answer",
             ]),
             "only the path, without forks or glyphs, its text where it stood",
         ),
@@ -134,7 +129,7 @@ fn a_search_on_the_active_branch_skips_the_turns_off_the_path() {
     let (mut app, ..) = forked_tree();
     press(&mut app, &[KeyCode::Tab]);
     type_text(&mut app, "second");
-    assert_eq!(tree_box(&mut app).1, ["🔍 second", "  No matches for \"second\"."]);
+    assert_eq!(tree_box(&mut app).1, ["🔍 second", " No matches for \"second\"."]);
     assert_eq!(footer(&mut app), "esc: clear", "enter switches to nothing");
 }
 
@@ -147,12 +142,8 @@ fn searched(text: &str) -> App {
 #[test]
 fn a_search_lists_the_turns_that_say_it_flat_in_the_trees_order_from_the_first() {
     let mut app = searched("second");
-    let rows = [
-        "🔍 second",
-        "❯   user: second question",
-        "    assistant: second answer",
-        "    assistant: second answer again",
-    ];
+    let rows =
+        ["🔍 second", "»  user: second question", "   assistant: second answer", "   assistant: second answer again"];
     assert_eq!(tree_box(&mut app).1, rows);
     assert_eq!(footer(&mut app), "enter: switch, esc: clear");
 }
@@ -172,13 +163,13 @@ fn a_cleared_search_folds_its_highlight_away_onto_the_first_row() {
     let mut app = searched("second");
     press(&mut app, &[KeyCode::Backspace; 6]);
     let (_, rows) = tree_box(&mut app);
-    assert!(rows[0] == "❯   chat" && rows.len() == 5, "{rows:?}");
+    assert!(rows[0] == "»  chat" && rows.len() == 5, "{rows:?}");
 }
 
 #[test]
 fn a_match_in_a_folded_branch_is_listed_with_the_rest() {
     let mut app = searched("question");
-    let rows = ["❯   user: first question", "    user: second question", "    user: other question"];
+    let rows = ["»  user: first question", "   user: second question", "   user: other question"];
     assert_eq!(tree_box(&mut app).1[1..], rows);
 }
 
@@ -186,14 +177,14 @@ fn a_match_in_a_folded_branch_is_listed_with_the_rest() {
 fn esc_brings_the_tree_back_its_fork_folded_and_the_highlight_kept() {
     let mut app = searched("question");
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(tree_box(&mut app).1[1..3], ["❯   user: first question", "  ▶ assistant: first answer"]);
+    assert_eq!(tree_box(&mut app).1[1..3], ["»  user: first question", " ▶ assistant: first answer"]);
 }
 
 #[test]
 fn a_replys_words_find_only_it_and_esc_clears_them() {
     let mut app = searched("again");
     assert_eq!(search_row(&mut app, 120), "🔍 again|");
-    assert_eq!(tree_box(&mut app).1, ["🔍 again", "❯   assistant: second answer again"]);
+    assert_eq!(tree_box(&mut app).1, ["🔍 again", "»  assistant: second answer again"]);
     press(&mut app, &[KeyCode::Esc]);
     assert!(tree(&mut app).search.is_empty() && tree_box(&mut app).1.len() == 5);
 }
@@ -203,9 +194,9 @@ fn a_label_is_drawn_before_the_role_and_searched() {
     let (mut app, ..) = forked_tree();
     ctrl(&mut app, 'l');
     submit(&mut app, "  keep ");
-    assert_eq!(tree_box(&mut app).1[4], "❯   [keep] assistant: other answer");
+    assert_eq!(tree_box(&mut app).1[4], "»  [keep] assistant: other answer");
     type_text(&mut app, "kee");
-    assert_eq!(tree_box(&mut app).1, ["🔍 kee", "❯   [keep] assistant: other answer"]);
+    assert_eq!(tree_box(&mut app).1, ["🔍 kee", "»  [keep] assistant: other answer"]);
 }
 
 #[test]
@@ -220,11 +211,11 @@ fn a_page_drags_the_highlight_to_the_windows_edge() {
     open_chat(&mut app, &long);
     command(&mut app, "/tree");
     let window = |app: &mut App| box_at(app, 80, 24).1;
-    assert_eq!(window(&mut app).last().unwrap(), "❯   assistant: answer 19 continued");
+    assert_eq!(window(&mut app).last().unwrap(), "»  assistant: answer 19 continued");
     press(&mut app, &[KeyCode::PageUp, KeyCode::PageUp]);
-    assert!(window(&mut app).last().unwrap().starts_with("❯"), "up to the window's last row");
+    assert!(window(&mut app).last().unwrap().starts_with("»"), "up to the window's last row");
     press(&mut app, &[KeyCode::PageDown]);
-    assert!(window(&mut app)[1].starts_with("❯"), "down to its first, under the tab bar");
+    assert!(window(&mut app)[1].starts_with("»"), "down to its first, under the tab bar");
 }
 
 #[test]
@@ -334,7 +325,7 @@ fn the_chat_row_starts_the_chat_over_beside_its_old_tree() {
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home, KeyCode::Enter]);
     command(&mut app, "/tree");
-    assert_eq!(tree_box(&mut app).1, ["  ▶ chat", "❯   assistant: Hi."], "the root a fork, its glyph on the chat row");
+    assert_eq!(tree_box(&mut app).1, [" ▶ chat", "»  assistant: Hi."], "the root a fork, its glyph on the chat row");
 }
 
 fn labeling() -> (App, String, Vec<Uuid>) {
@@ -371,13 +362,13 @@ fn start_q() -> App {
     app
 }
 
-const LABELED: &str = "❯   [startQ] user: first question";
+const LABELED: &str = "»  [startQ] user: first question";
 
 #[test]
 fn the_label_popup_holds_the_label_under_the_highlighted_row() {
     let mut app = start_q();
     ctrl(&mut app, 'l');
-    assert_eq!(tree_box(&mut app).1[2..], ["", "    Label", "    startQ"]);
+    assert_eq!(tree_box(&mut app).1[2..], ["", "   Label", "   startQ"]);
 }
 
 #[test]
@@ -400,7 +391,7 @@ fn relabeled(app: &mut App, text: &str) {
 fn new_label_text_replaces_the_old() {
     let mut app = start_q();
     relabeled(&mut app, "  opening ");
-    assert_eq!(tree_box(&mut app).1[1], "❯   [opening] user: first question");
+    assert_eq!(tree_box(&mut app).1[1], "»  [opening] user: first question");
 }
 
 fn too_long() -> App {
@@ -438,7 +429,7 @@ fn a_label_too_long_is_refused_under_the_field_and_esc_keeps_the_old_one() {
 fn blank_label_text_clears_the_label() {
     let mut app = start_q();
     relabeled(&mut app, "  ");
-    assert_eq!(tree_box(&mut app).1[1], "❯   user: first question");
+    assert_eq!(tree_box(&mut app).1[1], "»  user: first question");
 }
 
 fn labeling_the_leaf() -> (App, String, Vec<Uuid>) {
@@ -462,7 +453,7 @@ fn a_label_popup_on_the_last_row_opens_above_it_keeping_the_footer_and_its_note(
     assert_eq!(fg_at(&buffer, window.x, content.bottom() + 1), P.text, "the note in plain text");
     let starts: String =
         shown(content.y, content.bottom()).iter().map(|row| row.trim_start().chars().next().unwrap_or('·')).collect();
-    assert_eq!(starts, "A·L··❯", "above its row, beneath the tab bar");
+    assert_eq!(starts, "A·L··»", "above its row, beneath the tab bar");
 }
 
 #[test]
@@ -494,12 +485,12 @@ fn linked_tree() -> App {
 #[test]
 fn a_label_on_a_row_read_through_a_link_keeps_the_highlight_on_its_row() {
     let rows = [
-        "  ▼ chat",
-        "    ├─ user: first question",
-        "    │  assistant: first answer",
-        "    │  user: second question",
-        "❯   [kept] assistant: first answer",
-        "    user: second question",
+        " ▼ chat",
+        "   ├─ user: first question",
+        "   │  assistant: first answer",
+        "   │  user: second question",
+        "»  [kept] assistant: first answer",
+        "   user: second question",
     ];
     assert_eq!(tree_box(&mut linked_tree()).1, rows, "the label on the active branch's own copy, highlighted");
 }
@@ -511,7 +502,7 @@ fn a_label_on_the_other_branchs_shared_turn_copies_the_active_one_as_it_was_and_
     ctrl(&mut app, 'l');
     submit(&mut app, "theirs");
     let rows =
-        ["❯   │  [theirs] user: second question", "    [kept] assistant: first answer", "    user: second question"];
+        ["»  │  [theirs] user: second question", "   [kept] assistant: first answer", "   user: second question"];
     assert_eq!(tree_box(&mut app).1[3..], rows);
     let leaf = tree(&mut app).built.1;
     assert_eq!(shown_chat(&app).turns.back().map(|turn| turn.id), leaf, "the shown path ends at the tree's leaf");
@@ -556,7 +547,7 @@ fn an_excerpt_collapses_its_space() {
     add_user_turn(&app, &id, &format!("{}late\n\n  words", " ".repeat(2000)));
     open_chat(&mut app, &id);
     command(&mut app, "/tree");
-    assert_eq!(tree_box(&mut app).1.last().unwrap(), "❯   user: late words");
+    assert_eq!(tree_box(&mut app).1.last().unwrap(), "»  user: late words");
 }
 
 struct Held {
@@ -592,7 +583,7 @@ fn a_search_shows_its_text_at_once_and_one_searching_row_where_no_match_would_si
     press(&mut app, &[KeyCode::Esc]);
     let held = hold.lock().unwrap();
     type_text(&mut app, "answer");
-    assert_eq!(tree_box(&mut app).1, ["🔍 answer", "  (searching…)"]);
+    assert_eq!(tree_box(&mut app).1, ["🔍 answer", " (searching…)"]);
     let buffer = draw(&mut app, 120, 30);
     let ((x, y), line) = (reach(&buffer, "(searching…)", false), row_of(&nothing, "No matches for"));
     assert_eq!((x, y), (column_of(&row(&nothing, line), "No matches"), line));
@@ -622,10 +613,10 @@ fn a_search_lands_every_row_together_with_the_highlight_on_the_row_it_was_on() {
     landed(&mut app);
     let rows = [
         "🔍 answer",
-        "    assistant: first answer",
-        "    assistant: second answer",
-        "    assistant: second answer again",
-        "❯   assistant: other answer",
+        "   assistant: first answer",
+        "   assistant: second answer",
+        "   assistant: second answer again",
+        "»  assistant: other answer",
     ];
     assert_eq!(tree_box(&mut app).1, rows);
     wait_until(&mut app, |_| stopped_searches(&stopped) == 5);
@@ -640,7 +631,7 @@ fn a_retyped_search_lands_only_its_last() {
     type_text(&mut app, "other");
     drop(held);
     landed(&mut app);
-    assert_eq!(tree_box(&mut app).1, ["🔍 other", "    user: other question", "❯   assistant: other answer"]);
+    assert_eq!(tree_box(&mut app).1, ["🔍 other", "   user: other question", "»  assistant: other answer"]);
 }
 
 #[test]
@@ -650,7 +641,7 @@ fn an_edit_at_the_searchs_start_searches_again_and_a_move_searches_nothing() {
     landed(&mut app);
     let held = hold.lock().unwrap();
     press(&mut app, &[KeyCode::Home, KeyCode::Delete]);
-    assert_eq!(tree_box(&mut app).1, ["🔍 first", "  (searching…)"]);
+    assert_eq!(tree_box(&mut app).1, ["🔍 first", " (searching…)"]);
     drop(held);
     landed(&mut app);
     press(&mut app, &[KeyCode::Right]);
@@ -679,7 +670,7 @@ fn tab_restarts_a_search_in_the_view_it_switches_to() {
     assert!(tree(&mut app).view == TreeViewKind::ActiveBranch && tree(&mut app).searching());
     drop(held);
     landed(&mut app);
-    assert_eq!(tree_box(&mut app).1, ["🔍 second", "  No matches for \"second\"."]);
+    assert_eq!(tree_box(&mut app).1, ["🔍 second", " No matches for \"second\"."]);
 }
 
 #[test]
@@ -691,7 +682,7 @@ fn a_refreshed_tree_is_searched_again() {
     app.refresh();
     drop(held);
     landed(&mut app);
-    assert_eq!(tree_box(&mut app).1, ["🔍 fourth", "❯   user: fourth question"]);
+    assert_eq!(tree_box(&mut app).1, ["🔍 fourth", "»  user: fourth question"]);
 }
 
 #[test]
@@ -706,12 +697,12 @@ fn a_label_popup_stays_drawn_while_a_refreshed_tree_searches_and_labels_its_turn
     let held = hold.lock().unwrap();
     add_user_turn(&app, &id, "fifth question");
     app.refresh();
-    assert_eq!(tree_box(&mut app).1[..4], ["🔍 fourth", "  (searching…)", "", "    Label"]);
+    assert_eq!(tree_box(&mut app).1[..4], ["🔍 fourth", " (searching…)", "", "   Label"]);
     press(&mut app, &[KeyCode::Enter]);
     assert!(popup(&app).is_none(), "enter with no row shown still labels");
     drop(held);
     landed(&mut app);
-    assert_eq!(tree_box(&mut app).1[1..], ["❯   [kept] user: fourth question"]);
+    assert_eq!(tree_box(&mut app).1[1..], ["»  [kept] user: fourth question"]);
 }
 
 #[test]
@@ -740,7 +731,7 @@ fn events_that_come_during_a_searchs_key_are_handled_after_it_in_order() {
     }
     let unanswered = |app: &App| strays.iter().filter(|request| app.pending.contains_key(request)).count();
     type_text(&mut app, "first");
-    assert_eq!(tree_box(&mut app).1[1..], ["❯   user: first question", "    assistant: first answer"]);
+    assert_eq!(tree_box(&mut app).1[1..], ["»  user: first question", "   assistant: first answer"]);
     assert_eq!((app.notice.clone(), unanswered(&app)), (None, 2), "not handled inside the key");
     app.drain_events();
     assert_eq!((unanswered(&app), app.notice.clone()), (0, Some(Report::Failure(Error::ApiKeyRequired.to_string()))));
@@ -769,7 +760,7 @@ fn a_search_finds_its_words_in_order_and_a_capital_only_as_typed() {
     ] {
         type_text(&mut app, search);
         let rows = tree_box(&mut app).1;
-        let rows: Vec<&str> = rows[1..].iter().map(|row| row.trim_start_matches(['❯', ' '])).collect();
+        let rows: Vec<&str> = rows[1..].iter().map(|row| row.trim_start_matches(['»', ' '])).collect();
         assert_eq!(rows, found, "{why}");
         press(&mut app, &[KeyCode::Esc]);
     }
@@ -839,7 +830,7 @@ fn a_search_shows_a_shared_answer_under_each_branch_with_its_label() {
     type_text(&mut app, "answer");
     assert_eq!(
         tree_box(&mut app).1[1..],
-        ["    assistant: first answer", "❯   [kept] assistant: first answer"],
+        ["   assistant: first answer", "»  [kept] assistant: first answer"],
         "the answer under each branch, its copy carrying the label"
     );
 }

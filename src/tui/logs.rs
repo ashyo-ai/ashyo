@@ -22,7 +22,7 @@ use super::reader::{Reader, Rows, scrolled};
 use super::scroll::box_columns;
 use super::surface::{Answered, Pane};
 use super::tabs;
-use super::theme::{P, band, fg};
+use super::theme::{P, fg, highlight};
 use super::transcript::matches;
 use crate::logging::LOG_FILE;
 
@@ -215,8 +215,8 @@ impl Logs {
             .border_type(BorderType::Rounded)
             .border_style(fg(P.border))
             .style(fg(P.text))
-            .highlight_style(band())
-            .style_show(Style::new().bg(P.accent).fg(P.on_accent))
+            .highlight_style(highlight())
+            .style_show(highlight())
             .style_hide(fg(P.muted))
             .style_error(fg(P.error))
             .style_warn(fg(P.warning))
@@ -250,7 +250,7 @@ impl Logs {
                 break;
             }
             let style = if at == self.current {
-                Style::new().bg(P.accent).fg(P.on_accent).add_modifier(Modifier::BOLD)
+                highlight().add_modifier(Modifier::BOLD)
             } else {
                 Style::new().bg(P.search).fg(P.search_text)
             };

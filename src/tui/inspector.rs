@@ -13,11 +13,11 @@ use super::board::LOADING;
 use super::format::{self, wrap, wrap_ranges};
 use super::frame::Footer;
 use super::reader::{Built, Reader, Rows, scrolled};
-use super::scroll::follow_row;
+use super::scroll::{PAD, follow_row};
 use super::status::percent_of;
 use super::surface::{Answered, Pane};
 use super::tabs;
-use super::theme::{P, band, bold, fg};
+use super::theme::{P, bold, fg, highlight};
 
 const BAR_CELLS: usize = 24;
 
@@ -218,30 +218,34 @@ impl Itemization {
     }
 
     fn breakdown(&self, prompt: &ItemizedPrompt, width: usize) -> (Vec<Line<'static>>, usize) {
+        let (width, pad) = (width.saturating_sub(usize::from(2 * PAD)), " ".repeat(usize::from(PAD)));
         let mut lines = Vec::new();
         let mut cursor = 0;
         for (index, item) in prompt.items.iter().enumerate() {
             let open = self.expanded.get(index).copied().unwrap_or(false);
-            let estimate = match item.candidate.estimate.value {
+            let mut estimate = match item.candidate.estimate.value {
                 Some(value) => format::count(value.max(0) as usize, "token"),
                 None => "—".to_owned(),
             };
             let content = &item.candidate.content;
             let toggle = if open { "▼" } else { "▶" };
-            let title = format!("{toggle} {} ", item.presentation.header);
+            let mut title = format!("{toggle} {} ", item.presentation.header);
+            title.truncate(format::fitting(&title, width));
+            estimate.truncate(format::fitting(&estimate, width - format::width(&title)));
             let room = width.saturating_sub(format::width(&title) + 1 + format::width(&estimate));
             let preview = if open { String::new() } else { format::truncate(&content.replace('\n', " "), room) };
             let used = format::width(&title) + format::width(&preview) + format::width(&estimate);
             let header = vec![
+                Span::raw(pad.clone()),
                 Span::styled(title, Style::new().add_modifier(Modifier::BOLD)),
                 Span::styled(preview, fg(P.muted)),
                 Span::raw(" ".repeat(width.saturating_sub(used))),
-                Span::raw(estimate),
+                Span::raw(format!("{estimate}{pad}")),
             ];
             let mut header = Line::from(header);
             if index == self.cursor {
                 cursor = lines.len();
-                header = header.style(band());
+                header.spans.iter_mut().for_each(|span| span.style = span.style.patch(highlight()));
             }
             lines.push(header);
             if open {
@@ -249,10 +253,10 @@ impl Itemization {
                 let provenance =
                     format!("{} · {eviction} · {}", item.origin(), item.candidate.provenance.trigger_label());
                 for line in wrap(&provenance, width.saturating_sub(2)) {
-                    lines.push(Line::styled(format!("  {line}"), fg(P.muted)));
+                    lines.push(Line::styled(format!("{pad}  {line}"), fg(P.muted)));
                 }
                 for line in wrap(content, width.saturating_sub(2)) {
-                    lines.push(Line::raw(format!("  {line}")));
+                    lines.push(Line::raw(format!("{pad}  {line}")));
                 }
             }
         }

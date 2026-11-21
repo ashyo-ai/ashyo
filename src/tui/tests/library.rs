@@ -15,15 +15,15 @@ fn the_library_shows_the_item_row_and_its_fields_display_text_beside_the_kinds()
     let (title, rows) = picker_box(&mut app);
     let right: Vec<&str> = (rows.iter()).filter_map(|row| row.split('│').nth(1)).collect();
     assert_eq!(title, "Library");
-    assert!(right[0].starts_with("  Connection preset ") && right[0].ends_with(" Local"), "{:?}", right[0]);
+    assert!(right[0].starts_with(" Connection preset ") && right[0].ends_with(" Local"), "{:?}", right[0]);
     assert!(right[3].ends_with(" KoboldCPP"), "the Provider row:\n{}", right.join("\n"));
 }
 
 #[test]
-fn the_item_pane_marks_its_highlight_in_the_chevrons_blank_over_its_keys() {
+fn the_item_pane_fills_its_highlight_over_its_keys() {
     let mut app = library_box();
     press(&mut app, &[KeyCode::Right]);
-    assert!(drawn_rows(&mut app)[0].starts_with("❯ Connection preset "));
+    assert!(drawn_rows(&mut app)[0].starts_with("»Connection preset "));
     assert_eq!(footer(&mut app), "enter: change, tab: actions, esc: close");
 }
 
@@ -61,8 +61,8 @@ fn down_skips_the_blank_line_to_a_sibling_in_the_item_rows_column() {
     let mut app = personas();
     press(&mut app, &[KeyCode::Down]);
     let drawn = drawn_rows(&mut app);
-    assert!(drawn[0].starts_with("  Persona ") && drawn[1].is_empty(), "{}", drawn.join("\n"));
-    assert!(drawn[2].starts_with("❯ ") && !drawn[2].starts_with("❯  "), "{}", drawn.join("\n"));
+    assert!(drawn[0].starts_with(" Persona ") && drawn[1].is_empty(), "{}", drawn.join("\n"));
+    assert!(drawn[2].starts_with("»N"), "{}", drawn.join("\n"));
 }
 
 #[test]
@@ -222,8 +222,8 @@ fn an_empty_kind_reads_two_lines_over_its_new_item_whose_actions_are_new_and_imp
     let mut app = empty_kind();
     let (_, rows) = picker_box(&mut app);
     let right: Vec<&str> = (rows.iter().take(4)).map(|row| row.split('│').nth(1).unwrap().trim_end()).collect();
-    let (heading, empty) = ("  No sampler presets (chat)", format!("  {EMPTY}"));
-    assert_eq!(right, [heading, &empty, "", &format!("❯ {NEW_ITEM}")]);
+    let (heading, empty) = (" No sampler presets (chat)", format!(" {EMPTY}"));
+    assert_eq!(right, [heading, &empty, "", &format!("»{NEW_ITEM}")]);
     assert_eq!(acts(&mut app), ["New", "Import"]);
 }
 
@@ -271,7 +271,7 @@ fn a_characters_greetings_are_drawn_as_checkboxes_over_a_blank_one() {
     let mut app = aria();
     let drawn = drawn_rows(&mut app);
     let at = drawn.iter().position(|row| row.contains("Greetings ")).unwrap();
-    assert_eq!(drawn[at + 1..at + 4], ["    [x] Hi.", "    [x] Hello.", "    [ ]"], "{}", drawn.join("\n"));
+    assert_eq!(drawn[at + 1..at + 4], ["   [x] Hi.", "   [x] Hello.", "   [ ]"], "{}", drawn.join("\n"));
 }
 
 #[test]
@@ -348,7 +348,7 @@ fn a_characters_examples_are_drawn_whole_over_a_muted_add_row() {
     let mut app = examples();
     let drawn = drawn_rows(&mut app);
     let at = drawn.iter().position(|row| row.contains("Example messages ")).unwrap();
-    assert_eq!(drawn[at + 1..at + 3], ["    A: One. B: Two.", &format!("    {NEW_EXAMPLE}")], "{}", drawn.join("\n"));
+    assert_eq!(drawn[at + 1..at + 3], ["   A: One. B: Two.", &format!("   {NEW_EXAMPLE}")], "{}", drawn.join("\n"));
     let buffer = draw(&mut app, 120, 30);
     let y = row_of(&buffer, NEW_EXAMPLE);
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), NEW_EXAMPLE), y), P.muted);

@@ -85,11 +85,11 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     };
     assert_eq!(
         drawn(&mut menu),
-        ["", "    ❯ Details █", "      Rename", ""],
+        ["", "    »Details  █", "     Rename", ""],
         "capped in height to the room below, the bar widening it"
     );
     menu.handle_key(KeyEvent::from(KeyCode::Up));
-    assert_eq!(drawn(&mut menu)[1..3], ["      Rename", "    ❯ Export  █"], "scrolls to keep highlight in view");
+    assert_eq!(drawn(&mut menu)[1..3], ["     Rename", "    »Export   █"], "scrolls to keep highlight in view");
     let detail = Some("Gone for good, every one of them.".to_owned());
     let mut question = Popup::confirm("Delete everything?", detail);
     let mut buffer = Buffer::empty(area);
@@ -100,8 +100,8 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
             "                      Delete everythi…",
             "                      Gone for good,",
             "                      every one of th…",
-            "                      ❯ Keep",
-            "                        Delete",
+            "                      »Keep",
+            "                       Delete",
         ],
         "shifted left inside the container, its title and detail cut"
     );
@@ -111,7 +111,7 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     question.draw(&mut buffer, Rect { height: 5, ..area }, (36, 1), P.raised);
     assert_eq!(
         rows(&buffer)[1..],
-        ["", "                      Delete everythi…", "                      ❯ Keep         █", ""],
+        ["", "                      Delete everythi…", "                      »Keep          █", ""],
         "with no room on either side it covers the anchor row, the detail giving way first"
     );
 }
@@ -517,11 +517,11 @@ fn a_box_popup_opens_under_its_row_in_the_raised_color() {
     let window = app.box_areas().2;
     let marker = (window.y..window.bottom())
         .flat_map(|y| (window.x..window.right()).map(move |x| (x, y)))
-        .filter(|&(x, y)| buffer[(x, y)].symbol() == "❯")
+        .filter(|&(x, y)| buffer[(x, y)].bg == P.accent)
         .min_by_key(|&(x, _)| x);
-    let (x, y) = marker.expect("the highlighted row's marker");
+    let (x, y) = marker.expect("the highlighted row's fill");
     assert!(row(&buffer, y).contains("Preset"), "{}", rows(&buffer).join("\n"));
-    let raised = [x + MARKER_WIDTH - 1, x + MARKER_WIDTH].map(|x| buffer[(x, y + 1)].bg == P.raised);
+    let raised = [x + PAD - 1, x + PAD].map(|x| buffer[(x, y + 1)].bg == P.raised);
     assert_eq!(raised, [false, true], "under its text start:\n{}", rows(&buffer).join("\n"));
 }
 
@@ -531,7 +531,7 @@ fn the_picker_is_up_at_start_over_a_screen_of_only_messages() {
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer);
     let buffer = draw(&mut app, 80, 24);
     assert!(row(&buffer, 22).is_empty() && row(&buffer, 0).is_empty());
-    assert_eq!(picker_box(&mut app).1[0], "  (no chats)");
+    assert_eq!(picker_box(&mut app).1[0], " (no chats)");
 }
 
 #[test]
@@ -569,7 +569,7 @@ fn the_picker_lists_the_chats_newest_modified_first() {
         (title.as_str(), footer.as_str()),
         ("Chats — Modified ↓", "enter: open, alt+i: import, tab: actions, esc: close")
     );
-    assert_eq!(rows[..3], ["❯ Tea party", "  Garden tea", "  Picnic"]);
+    assert_eq!(rows[..3], ["»Tea party", " Garden tea", " Picnic"]);
 }
 
 #[test]
@@ -605,7 +605,7 @@ fn the_open_chats_are_pinned_above_a_rule_the_last_shown_first_and_a_temporary_o
     let Pinned { mut app, unnamed, temporary, .. } = pinned();
     assert_eq!(picker_rows(&mut app)[..3], [unnamed.as_str(), "Garden tea", "─"]);
     assert!(picker(&mut app).rows().iter().all(|row| !matches!(row, Row::Chat(entry) if entry.id == temporary)));
-    assert_eq!(picker_box(&mut app).1[2], format!("  {}", "─".repeat(82)));
+    assert_eq!(picker_box(&mut app).1[2], format!(" {}", "─".repeat(82)));
 }
 
 #[test]
@@ -628,7 +628,7 @@ fn a_pickers_search_narrows_ignoring_case_and_keeps_the_highlight_on_its_chat() 
         (footer(&mut app), search_row(&mut app, 120)),
         ("enter: open, esc: clear".to_owned(), "🔍 tea|".to_owned())
     );
-    assert_eq!(picker_box(&mut app).1[1..3], ["❯ Garden tea".to_owned(), format!("  {}", "─".repeat(82))]);
+    assert_eq!(picker_box(&mut app).1[1..3], ["»Garden tea".to_owned(), format!(" {}", "─".repeat(82))]);
 }
 
 #[test]
@@ -637,7 +637,7 @@ fn a_pickers_search_matching_nothing_says_so() {
     type_text(&mut app, "tea x");
     assert!(picker_rows(&mut app).is_empty());
     assert_eq!(footer(&mut app), "esc: clear");
-    assert_eq!(picker_box(&mut app).1[1], "  No matches for \"tea x\".");
+    assert_eq!(picker_box(&mut app).1[1], " No matches for \"tea x\".");
 }
 
 #[test]
@@ -654,7 +654,7 @@ fn esc_clears_a_pickers_search_first_and_its_row_goes() {
     type_text(&mut app, "tea");
     press(&mut app, &[KeyCode::Esc]);
     assert!(picker(&mut app).search.is_empty() && picker_rows(&mut app).len() == 6);
-    assert_eq!(picker_box(&mut app).1[0], format!("  {unnamed}"));
+    assert_eq!(picker_box(&mut app).1[0], format!(" {unnamed}"));
 }
 
 #[test]
@@ -785,6 +785,7 @@ fn the_last_close_opens_the_picker() {
 
 fn still_saving() -> (App, String) {
     let (mut app, _events) = start();
+    saved_chat(&app, "Spare");
     let held = saved_chat(&app, "Held");
     open_chat(&mut app, &held);
     add_user_turn(&app, &held, "Hello.");
@@ -799,11 +800,12 @@ fn still_saving() -> (App, String) {
 #[test]
 fn a_chat_still_saving_is_noted_on_its_row() {
     let (mut app, _) = still_saving();
+    press(&mut app, &[KeyCode::Down]);
     let buffer = draw(&mut app, 120, 30);
     let window = app.box_content();
     let y = row_of(&buffer, "Held");
-    assert_eq!(cells(&buffer, y, window.x, window.right()), format!("❯ Held{}Saving…", " ".repeat(71)));
-    assert_eq!(fg_at(&buffer, window.right() - 1, y), P.muted);
+    assert_eq!(cells(&buffer, y, window.x, window.right()), format!(" Held{}Saving… ", " ".repeat(71)));
+    assert_eq!(fg_at(&buffer, window.right() - 2, y), P.muted, "off the highlight");
 }
 
 #[test]
@@ -1037,7 +1039,7 @@ fn the_model_dock_lists_each_models_name_the_chats_marked_its_id_and_its_context
     assert_eq!(
         dock_rows(&mut app),
         [
-            "❯ Model One      test/model-1                                   262144 context",
+            " »Model One      test/model-1                                   262144 context",
             "  Auto Router    openrouter/auto",
             "  Model Three •  test/model-3                                     8192 context",
         ]
@@ -1170,7 +1172,7 @@ fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
     assert_eq!(
         dock_rows(&mut app),
         [
-            "❯ Model One      test/model-1                    $3/$15 per M   262144 context",
+            " »Model One      test/model-1                    $3/$15 per M   262144 context",
             "  Auto Router    openrouter/auto                               2000000 context",
             "  Model Three •  test/model-3                            free",
             "  Model Four     test/model-4                $0.5/$1.25 per M     8192 context",
@@ -1180,10 +1182,10 @@ fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
     assert_eq!(
         priced_model_row(&mut app, 120),
         [
-            "  General       │  Model One  test/model-1             $3/$15 per M   262144 context",
-            "  Appearance    │  Auto Router  openrouter/auto                      2000000 context",
-            "  Connection    │❯ Model Three •  test/model-3                 free",
-            "  Samplers      │  Model Four  test/model-4        $0.5/$1.25 per M     8192 context",
+            " General       │ Model One  test/model-1              $3/$15 per M   262144 context",
+            " Appearance    │ Auto Router  openrouter/auto                       2000000 context",
+            " Connection    │»Model Three •  test/model-3                  free",
+            " Samplers      │ Model Four  test/model-4         $0.5/$1.25 per M     8192 context",
         ],
         "the Model row lists them alike"
     );
@@ -1198,7 +1200,7 @@ fn a_model_list_too_narrow_for_the_price_and_the_context_drops_the_context() {
     assert_eq!(
         rows,
         [
-            "❯ Model One           $3/$15 per M",
+            " »Model One           $3/$15 per M",
             "  Auto Router",
             "  Model Three •               free",
             "  Model Four      $0.5/$1.25 per M",
@@ -1208,10 +1210,10 @@ fn a_model_list_too_narrow_for_the_price_and_the_context_drops_the_context() {
     assert_eq!(
         priced_model_row(&mut app, 80),
         [
-            "  General       │  Model One  test/mode…  $3/$15 per M",
-            "  Appearance    │  Auto Router  openrouter/auto",
-            "  Connection    │❯ Model Three •  test/model-3    free",
-            "  Samplers      │  Model Four  test…  $0.5/$1.25 per M",
+            " General       │ Model One  test/model…  $3/$15 per M",
+            " Appearance    │ Auto Router  openrouter/auto",
+            " Connection    │»Model Three •  test/model-3     free",
+            " Samplers      │ Model Four  test/…  $0.5/$1.25 per M",
         ],
         "and of an 80-column Model row, each name keeping what its own price leaves"
     );
@@ -1223,7 +1225,7 @@ fn a_priced_list_with_no_context_puts_the_price_at_the_edge() {
     replace(&mut app, "three");
     assert_eq!(
         dock_rows(&mut app),
-        ["❯ Model Three •  test/model-3                                             free"],
+        [" »Model Three •  test/model-3                                             free"],
         "at the right edge where the context would end"
     );
 }
@@ -1231,7 +1233,7 @@ fn a_priced_list_with_no_context_puts_the_price_at_the_edge() {
 fn edge(app: &mut App, (width, height): (u16, u16)) -> (String, bool, u16) {
     let buffer = draw(app, width, height);
     let ((area, _, window), content) = (app.box_areas(), app.box_content());
-    let at = |x: u16, y: u16| buffer[(x, y)].symbol().to_owned();
+    let at = |x: u16, y: u16| if buffer[(x, y)].bg == P.accent { "▒" } else { buffer[(x, y)].symbol() }.to_owned();
     let padding: String = (window.y..window.bottom()).map(|y| at(area.right() - 2, y)).collect();
     let bar = window.right() - 1;
     let scrolls = (window.y..window.bottom()).any(|y| at(bar, y) == "█");
@@ -1255,20 +1257,22 @@ fn boxes_with_rows() -> App {
 #[test]
 fn every_box_keeps_two_blank_columns_at_its_edge_and_one_beside_its_bar() {
     let mut app = boxes_with_rows();
-    for (open, reaches) in [("/settings", true), ("/chat", true), ("/tree", true), ("itemization", false)] {
+    for open in ["/settings", "/chat", "/tree", "itemization"] {
         if open == "itemization" {
             app.boxes.push(itemized(synthetic_prompt(), false));
         } else {
             command(&mut app, open);
         }
-        if open == "/settings" {
-            press(&mut app, &[KeyCode::Down]);
-        }
-        let ends = |gap: u16, at: u16| gap == at || (!reaches && gap > at);
+        let keys: &[KeyCode] = match open {
+            "/settings" => &[KeyCode::Down, KeyCode::Right],
+            "itemization" => &[KeyCode::Tab],
+            _ => &[],
+        };
+        press(&mut app, keys);
         let (padding, scrolls, gap) = edge(&mut app, (200, 80));
-        assert_eq!((padding.trim(), scrolls, ends(gap, 2)), ("", false, true), "{open}: fitting, gap {gap}");
+        assert_eq!((padding.trim(), scrolls, gap), ("", false, 2), "{open}: fitting");
         let (padding, scrolls, gap) = edge(&mut app, (80, 17));
-        assert_eq!((padding.trim(), scrolls, ends(gap, 4)), ("", true, true), "{open}: scrolling, gap {gap}");
+        assert_eq!((padding.trim(), scrolls, gap), ("", true, 4), "{open}: scrolling");
         app.boxes.clear();
     }
 }

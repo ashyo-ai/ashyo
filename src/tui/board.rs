@@ -19,11 +19,11 @@ use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, width};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
-use super::scroll::{LIST_CHROME, MARKER_WIDTH, box_columns, draw_list, fitted, follow_row, nearest_row};
+use super::scroll::{LIST_CHROME, PAD, draw_list, fitted, follow_row, list_columns, nearest_row};
 use super::search::{Search, no_matches};
 use super::surface::{Answered, Pane};
 use super::text_editor::{TextEditor, Typed};
-use super::theme::{P, band, bold, fg};
+use super::theme::{P, bold, fg, highlight};
 
 pub const NOTHING_TO_ADD: &str = "Nothing left to add.";
 
@@ -1404,12 +1404,8 @@ impl Pane for Board {
             self.category_offset = follow_row(self.category_offset, self.category, visible, names.len());
         }
         self.category_offset = (self.category_offset).min(names.len().saturating_sub(visible));
-        draw_list(buffer, categories, &names, self.category_offset, Some(self.category), Some(band()), false);
-        let row = self.category.wrapping_sub(self.category_offset);
-        if self.on_rows && row < visible {
-            let blank = " ".repeat(usize::from(MARKER_WIDTH));
-            buffer.set_string(categories.x, categories.y + row as u16, blank, band());
-        }
+        let chosen = |at: usize, focused: bool| (at, if focused { highlight() } else { fg(P.accent) });
+        draw_list(buffer, categories, &names, self.category_offset, Some(chosen(self.category, !self.on_rows)), false);
         for y in window.y..window.y + lists {
             buffer[(divider, y)].set_symbol("│").set_style(fg(P.border));
         }
@@ -1419,11 +1415,11 @@ impl Pane for Board {
             _ => self.content.filter_mut().map_or(right, |filter| filter.draw(buffer, right)),
         };
         let visible = usize::from(right.height);
-        let (lines, marked, followed, banded) = if matches!(self.mode, Mode::Edit(_) | Mode::List(_)) {
+        let (lines, marked, followed, lit) = if matches!(self.mode, Mode::Edit(_) | Mode::List(_)) {
             fitted(
                 right,
                 |columns| {
-                    let columns = columns.saturating_sub(usize::from(MARKER_WIDTH));
+                    let columns = columns.saturating_sub(usize::from(2 * PAD));
                     if let Mode::List(list) = &self.mode {
                         let (lines, cursor) = list.lines(columns);
                         (lines, cursor, cursor, true)
@@ -1436,7 +1432,7 @@ impl Pane for Board {
             )
         } else {
             let total = 2 * usize::from(self.content.status(self.category).is_some()) + self.rows.len();
-            let columns = usize::from(box_columns(right, total).saturating_sub(MARKER_WIDTH));
+            let columns = usize::from(list_columns(right, total));
             let (lines, marked, followed) = self.row_lines(columns);
             (lines, Some(marked), Some(followed), true)
         };
@@ -1450,11 +1446,10 @@ impl Pane for Board {
             *offset = follow_row(*offset, followed, visible, total);
         }
         *offset = (*offset).min(total.saturating_sub(visible));
-        let marked = marked.filter(|_| on_rows);
-        draw_list(buffer, right, &lines, *offset, marked, banded.then(band), true);
+        draw_list(buffer, right, &lines, *offset, marked.filter(|_| lit).map(|row| chosen(row, on_rows)), true);
         let anchor = marked.and_then(|marked| marked.checked_sub(*offset)).filter(|&row| row < visible);
         if let (Some(row), Some(popup)) = (anchor, self.popup_mut()) {
-            popup.draw(buffer, window, (right.x + MARKER_WIDTH, right.y + row as u16), P.raised);
+            popup.draw(buffer, window, (right.x + PAD, right.y + row as u16), P.raised);
         }
     }
 

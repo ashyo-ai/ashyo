@@ -13,7 +13,7 @@ fn record(level: log::Level, target: &str, message: &str) {
 fn highlighted_target(buffer: &Buffer, target: &str) -> bool {
     let listed = format!(":{target}");
     let y = row_of(buffer, &listed);
-    buffer[(column_of(&row(buffer, y), &listed) + 1, y)].bg == P.selected_bg
+    buffer[(column_of(&row(buffer, y), &listed) + 1, y)].bg == P.accent
 }
 
 fn session_log() -> App {
