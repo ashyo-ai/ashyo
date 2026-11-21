@@ -214,9 +214,6 @@ fn the_breakdown_lists_folded_rows_the_highlight_filled_that_open_on_enter_over_
     let y = row_of(&buffer, "▶ Chat Message Hello there");
     let cell = &buffer[(column_of(&row(&buffer, y), "Hello there"), y)];
     assert_eq!((cell.bg, cell.fg), (P.accent, P.on_accent), "the highlight filled over its muted preview");
-    let narrow = draw(&mut app, 36, 50);
-    let end = (app.box_content().right() - 1, row_of(&narrow, "»▶ Chat Message"));
-    assert_eq!((narrow[end].symbol(), narrow[end].bg), (" ", P.accent), "a wide header stops before the pad");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     let open = draw(&mut app, 160, 50);
     let source = row_of(&open, "Context Template · Eviction: Never · Always included");
@@ -356,6 +353,15 @@ fn an_itemization_breakdown_row_right_aligns_its_count() {
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     let rows = box_at(&mut app, 120, 40).1;
     assert_eq!(padded(&rows, "»▼ System prompt", "3 tokens"), width, "an open row: header and count, no preview");
+}
+
+#[test]
+fn a_breakdown_row_too_wide_for_its_box_cuts_its_title_and_keeps_its_count_whole() {
+    let mut app = breakdown();
+    let narrow = draw(&mut app, 36, 50);
+    let (window, y) = (app.box_content(), row_of(&narrow, "»▶ "));
+    assert_eq!(cells(&narrow, y, window.x, window.right()), "»▶ Chat Me… 4 tokens ", "the cut, one space, the count");
+    assert_eq!(narrow[(window.right() - 1, y)].bg, P.accent, "the count stops at the fill's pad");
 }
 
 #[test]

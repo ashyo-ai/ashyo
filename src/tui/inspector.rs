@@ -218,15 +218,14 @@ impl Itemization {
         let mut cursor = 0;
         for (index, item) in prompt.items.iter().enumerate() {
             let open = self.expanded.get(index).copied().unwrap_or(false);
-            let mut estimate = match item.candidate.estimate.value {
+            let estimate = match item.candidate.estimate.value {
                 Some(value) => format::count(value.max(0) as usize, "token"),
                 None => "—".to_owned(),
             };
             let content = &item.candidate.content;
             let toggle = if open { "▼" } else { "▶" };
-            let mut title = format!("{toggle} {} ", item.presentation.header);
-            title.truncate(format::fitting(&title, width));
-            estimate.truncate(format::fitting(&estimate, width - format::width(&title)));
+            let title = format!("{toggle} {}", item.presentation.header);
+            let title = format!("{} ", format::truncate(&title, width.saturating_sub(format::width(&estimate) + 1)));
             let room = width.saturating_sub(format::width(&title) + 1 + format::width(&estimate));
             let preview = if open { String::new() } else { format::truncate(&content.replace('\n', " "), room) };
             let used = format::width(&title) + format::width(&preview) + format::width(&estimate);
