@@ -724,7 +724,7 @@ impl Chat {
         } else if self.state.selection(Kind::Persona) != persona.as_deref() {
             self.refresh_greeting(config)?;
         }
-        if patch.character.is_some() && self.unloaded.is_none() && self.turns.is_empty() {
+        if patch.character.is_some() && self.turns.is_empty() {
             self.insert_selected_character_greetings(config)?;
         }
         self.mark_modified();

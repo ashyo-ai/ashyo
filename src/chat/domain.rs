@@ -115,7 +115,6 @@ impl Chat {
     }
 
     fn indices(&self, ids: &[Uuid]) -> Result<Vec<usize>> {
-        self.check_loaded()?;
         let ids: HashSet<Uuid> = ids.iter().copied().collect();
         let named = self.turns.iter().enumerate().filter(|(_, turn)| ids.contains(&turn.id));
         let found: Vec<usize> = named.map(|(at, _)| at).collect();
