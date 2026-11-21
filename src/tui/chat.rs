@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Instant;
 
-use ashyo::chat::{Message, Role, Timestamp, Tokens, Turn};
+use ashyo::chat::{Message, Role, Timestamp, Tokens};
 use ashyo::config::Ui;
-use ashyo::runtime::{self, Branching, Direction, Runtime};
+use ashyo::runtime::{self, Direction, Runtime, TurnChange};
 use ashyo::transcript;
-use ashyo::view::{BranchView, ChatStatus, ChatView, ContextUsage, Loading, TurnView};
+use ashyo::view::{ChangedTurns, ChatStatus, ChatView, ContextUsage, Loading, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -468,16 +468,6 @@ impl Matches {
         let (turn, message, (reasoning, line), first) = self.lines[held];
         (at < self.total).then_some((turn, message, (reasoning, line as usize), at - first as usize))
     }
-
-    pub fn rename(&mut self, renamed: &HashMap<Uuid, Uuid>) {
-        for (turn, message, ..) in &mut self.lines {
-            for id in [turn, message] {
-                if let Some(&copy) = renamed.get(id) {
-                    *id = copy;
-                }
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -703,27 +693,12 @@ impl Blocks {
         }
     }
 
-    pub fn rename(&mut self, renamed: &HashMap<Uuid, Uuid>) {
-        self.touch();
-        for block in &mut self.list {
-            rename(&mut block.key, renamed);
-        }
-    }
-
     pub fn adopt(&mut self, mut next: Blocks) {
         let same = self.heights.iter().zip(&next.heights).take_while(|(old, new)| old == new).count();
         next.starts = std::mem::take(&mut self.starts);
         next.stale = Some(self.stale.map_or(same, |from| from.min(same)));
         *self = next;
         self.settle();
-    }
-}
-
-pub fn rename(key: &mut Key, renamed: &HashMap<Uuid, Uuid>) {
-    if let Key::Turn(id) = key
-        && let Some(&copy) = renamed.get(id)
-    {
-        *id = copy;
     }
 }
 
@@ -1067,13 +1042,11 @@ pub struct Chat {
     timed: HashSet<Uuid>,
     pub edit: Option<Edit>,
     marker: Option<Uuid>,
-    pub pending: Option<(u64, Branching)>,
+    pub pending: Option<(u64, TurnChange)>,
     pub refresh_failed: Option<String>,
     pub refresh_logged: Option<String>,
     pub status: Status,
     pub live: Option<Live>,
-    pub failed: Option<(String, String)>,
-    misnumbered: bool,
     bodies: RefCell<HashMap<Uuid, Held>>,
     preview: RefCell<[Option<Body>; 2]>,
     revisions: HashMap<Uuid, u64>,
@@ -1093,14 +1066,6 @@ fn blank(text: &str) -> bool {
 
 fn swipes(message: &Message) -> bool {
     message.role == Role::Assistant && (message.reply.is_some() || message.greeting)
-}
-
-fn carry(timed: &mut HashSet<Uuid>, from: &Turn, to: &Turn) {
-    for (said, copy) in from.alternates.iter().zip(&to.alternates) {
-        if timed.remove(&said.id) {
-            timed.insert(copy.id);
-        }
-    }
 }
 
 impl Chat {
@@ -1174,7 +1139,7 @@ impl Chat {
         }
         self.sent.pop_front();
         let Batch { turns, loading, sizing, laid, bodies, .. } = batch;
-        let room = turns.len() + if let Some(Loading::Path(read, total)) = loading { total - read } else { 0 };
+        let room = turns.len() + loading.map_or(0, |loading| loading.total - loading.read);
         self.turns.reserve(room);
         self.places.reserve(room);
         let shape = sizing.shape;
@@ -1196,18 +1161,15 @@ impl Chat {
 
     fn loaded(&mut self, loading: Option<Loading>) {
         self.loading = loading;
-        let path = !matches!(loading, Some(Loading::Path(..)));
-        if path && (self.above > 0 || self.misnumbered) {
-            (self.above, self.misnumbered) = (0, false);
+        if loading.is_none() && self.above > 0 {
+            self.above = 0;
             self.reshape();
         }
     }
 
     fn raise(&mut self, turns: Vec<TurnView>, prepared: Option<(Sizing, Vec<Height>)>) {
         let count = turns.len();
-        let numbered = turns.iter().filter(|turn| turn.active().is_some()).count();
-        self.misnumbered |= numbered > self.above;
-        self.above = self.above.saturating_sub(numbered);
+        self.above = self.above.saturating_sub(count);
         let empty = self.turns.is_empty();
         self.base -= row(count);
         for (at, turn) in turns.into_iter().enumerate().rev() {
@@ -1234,26 +1196,11 @@ impl Chat {
     }
 
     pub fn busy(&self) -> bool {
-        self.live.is_some() || self.pending.is_some() || self.partial()
-    }
-
-    pub fn partial(&self) -> bool {
-        matches!(self.loading, Some(Loading::Path(..))) || self.failed.is_some()
+        self.live.is_some() || self.pending.is_some() || self.loading()
     }
 
     pub fn loading(&self) -> bool {
-        self.loading.is_some() || self.failed.is_some()
-    }
-
-    pub fn failure_notice(&self) -> Option<String> {
-        let (notice, _) = self.failed.as_ref()?;
-        let waiting = match (self.live.is_some(), self.edit.is_some()) {
-            (true, false) => " The chat will close when the reply finishes.",
-            (false, true) => " The chat will close when you save or cancel the edit.",
-            (true, true) => " The chat will close when the reply finishes and you save or cancel the edit.",
-            (false, false) => "",
-        };
-        Some(format!("{notice}{waiting}"))
+        self.loading.is_some()
     }
 
     fn revise(&mut self, turn: Uuid) {
@@ -1314,50 +1261,7 @@ impl Chat {
         (block.at - self.base) as usize
     }
 
-    pub fn put(&mut self, turn: TurnView) -> HashMap<Uuid, Uuid> {
-        if let Some(was) = turn.was.filter(|&was| was != turn.id && self.place(was).is_some()) {
-            return self.put_copy(was, turn);
-        }
-        self.put_view(turn);
-        HashMap::new()
-    }
-
-    fn put_copy(&mut self, was: Uuid, copy: TurnView) -> HashMap<Uuid, Uuid> {
-        let at = self.place(was).expect("the replaced turn is shown");
-        let id = copy.id;
-        let mut renamed = HashMap::from([(was, id)]);
-        let shown = &self.turns[at];
-        carry(&mut self.timed, shown, &copy);
-        if let (Some(said), Some(message)) = (shown.active(), copy.active())
-            && shown.active_message == copy.active_message
-        {
-            renamed.insert(said.id, message.id);
-            if let Some(body) = self.bodies.get_mut().remove(&said.id) {
-                self.bodies.get_mut().insert(message.id, body);
-            }
-        }
-        if let Some(revision) = self.revisions.remove(&was) {
-            self.revisions.insert(id, revision);
-        }
-        if let Some(edit) = self.edit.as_mut().filter(|edit| edit.turn == was) {
-            edit.turn = id;
-            if let Some(&message) = renamed.get(&edit.message) {
-                edit.message = message;
-            }
-        }
-        if let Some(live) = &mut self.live
-            && let Generate::Swipe(turn) = &mut live.generate
-            && *turn == was
-        {
-            *turn = id;
-        }
-        self.places.remove(&was);
-        self.places.insert(id, self.base + row(at));
-        self.put_over(TurnView { index: row(at), was: None, ..copy }, alike);
-        renamed
-    }
-
-    fn put_view(&mut self, turn: TurnView) {
+    pub fn put(&mut self, turn: TurnView) {
         let at = turn.index as usize;
         match self.place(turn.id) {
             Some(was) if was == at => self.put_over(turn, same),
@@ -1453,70 +1357,23 @@ impl Chat {
         }
     }
 
-    pub fn branched(&mut self, branch: BranchView) -> HashMap<Uuid, Uuid> {
+    pub fn changed(&mut self, change: ChangedTurns) {
         let id = |at: Option<usize>| at.and_then(|at| self.turns.get(at)).map(|turn| turn.id);
         let (first, anchor, mark) = (self.selection().map(|(first, _)| first), id(self.anchor), id(self.marked()));
-        let (from, before) = (branch.from.min(self.turns.len()), self.turns.len());
-        if self.edit.as_ref().is_some_and(|edit| self.place(edit.turn).is_some_and(|at| at >= from)) {
+        let from = change.from.min(self.turns.len());
+        let (gone, count) = (change.gone.min(self.turns.len() - from), change.turns.len());
+        let removed = self.splice(from, gone, change.turns);
+        self.forget(removed, from..from + count);
+        if self.edit.as_ref().is_some_and(|edit| self.place(edit.turn).is_none()) {
             self.edit = None;
         }
-        let mut copies = branch.copies;
-        let pairs = copies.iter().rev().zip(self.turns.range(from..).rev());
-        let suffix = pairs.take_while(|((original, copy), old)| copy.id == *original && old.id == *original).count();
-        let shifted = copies.split_off(copies.len() - suffix);
-        let gone = before - suffix - from;
-        let found: Vec<(Option<Uuid>, Option<Arc<Turn>>)> = {
-            let olds: HashMap<Uuid, &TurnView> =
-                self.turns.range(from..from + gone).map(|turn| (turn.id, turn)).collect();
-            (copies.iter())
-                .map(|(original, copy)| {
-                    let old = olds.get(original);
-                    let said = old.and_then(|old| Some(old.active()?.id));
-                    (said, old.filter(|old| alike(old, copy)).map(|old| Arc::clone(&old.turn)))
-                })
-                .collect()
-        };
-        let mut renamed = HashMap::new();
-        for (&(original, ref copy), (said, kept)) in copies.iter().zip(found) {
-            let body = said.and_then(|said| self.bodies.get_mut().remove(&said));
-            let revision = self.revisions.remove(&original);
-            if let Some(old) = kept {
-                carry(&mut self.timed, &old, copy);
-                if let (Some(said), Some(message)) = (said, copy.active())
-                    && said != message.id
-                {
-                    renamed.insert(said, message.id);
-                }
-                if let (Some(body), Some(message)) = (body, copy.active()) {
-                    self.bodies.get_mut().insert(message.id, body);
-                }
-                if let Some(revision) = revision {
-                    self.revisions.insert(copy.id, revision);
-                }
-            } else {
-                self.revise(copy.id);
-            }
-            if original != copy.id {
-                renamed.insert(original, copy.id);
-            }
-        }
-        let count = copies.len();
-        let removed = self.splice(from, gone, copies.into_iter().map(|(_, copy)| copy).collect());
-        self.forget(removed, from..from + count);
-        for (_, turn) in shifted {
-            if !same(&self.turns[turn.index as usize], &turn) {
-                self.put_over(turn, same);
-            }
-        }
-        let place = |id: Uuid| self.place(renamed.get(&id).copied().unwrap_or(id));
-        match (anchor.map(place), mark.map(place)) {
+        match (anchor.map(|id| self.place(id)), mark.map(|id| self.place(id))) {
             (anchor @ (Some(Some(_)) | None), Some(Some(at))) => {
                 (self.anchor, self.mark) = (anchor.flatten(), Some(at));
             }
             (_, Some(None)) | (Some(None), _) => (self.anchor, self.mark) = (None, first),
             _ => {}
         }
-        renamed
     }
 
     fn reindex(&mut self) {
@@ -1826,7 +1683,7 @@ impl Chat {
                 }
             })
             .collect();
-        let room = if let Some(Loading::Path(read, total)) = self.loading { total - read } else { 0 };
+        let room = self.loading.map_or(0, |loading| loading.total - loading.read);
         blocks.raise(laid, room);
     }
 

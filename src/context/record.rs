@@ -209,7 +209,7 @@ struct LoreRecord {
 
 pub fn read_timed_effects(records: Option<&Records>, chat: &Chat, skipped_turn: Option<Uuid>) -> Result<TimedEffects> {
     let mut recorded: Option<HashSet<Uuid>> = None;
-    for turn in chat.path().into_iter().rev().filter(|turn| Some(turn.id) != skipped_turn) {
+    for turn in chat.turns.iter().rev().filter(|turn| Some(turn.id) != skipped_turn) {
         let Some(message) = turn.active().filter(|message| message.reply.is_some()) else {
             continue;
         };
@@ -220,15 +220,13 @@ pub fn read_timed_effects(records: Option<&Records>, chat: &Chat, skipped_turn: 
         let Some(records) = records else {
             continue;
         };
-        for source in chat.unsaved.origins(id) {
-            if recorded.as_ref().is_none_or(|recorded| recorded.contains(&source))
-                && let Some(record) = records.record(source)?
-            {
-                return Ok(match LoreRecord::deserialize(&record) {
-                    Ok(LoreRecord { version: RECORD_VERSION, lore }) => lore.timed,
-                    _ => TimedEffects::default(),
-                });
-            }
+        if recorded.as_ref().is_none_or(|recorded| recorded.contains(&id))
+            && let Some(record) = records.record(id)?
+        {
+            return Ok(match LoreRecord::deserialize(&record) {
+                Ok(LoreRecord { version: RECORD_VERSION, lore }) => lore.timed,
+                _ => TimedEffects::default(),
+            });
         }
         if recorded.is_none() {
             recorded = Some(records.recorded_messages()?);
@@ -247,7 +245,7 @@ mod tests {
     use crate::prompt::Macros;
 
     #[test]
-    fn the_nearest_recorded_reply_is_read_and_one_copied_since_the_last_save_reads_its_origin_s_record() {
+    fn the_nearest_recorded_reply_s_lore_periods_are_read_from_its_record() {
         let mut config = Config::default();
         let mut chat = Chat::new(None);
         let provider = Patch::from(ProviderKey::all().next());
@@ -270,20 +268,8 @@ mod tests {
         chat.register_turn(Turn::new(Message::model(&chat, &config)));
         let store = crate::support::scratch::store();
         committed(&mut chat, &store);
-        let mut chat = Chat::from_bundle(store.open().unwrap());
-        let turn = chat.message_turn(reply).unwrap().id;
-        chat.move_turns(&[turn], 0).unwrap();
+        let chat = Chat::from_bundle(store.open().unwrap());
         let records = store.records().unwrap();
-        let read = |chat: &Chat| read_timed_effects(records.as_ref(), chat, None).unwrap();
-        assert_eq!(read(&chat), snapshot.lore.timed, "before its save");
-        let commit = chat.take_commit(&store);
-        assert_eq!(read(&chat), snapshot.lore.timed, "while its save is under way");
-        chat.move_turns(&[chat.path()[0].id], 1).unwrap();
-        assert_eq!(read(&chat), snapshot.lore.timed, "and a copy of it made meanwhile");
-        store.commit(&commit).unwrap();
-        chat.land_commit(&commit);
-        assert_eq!(read(&chat), snapshot.lore.timed, "once the first save landed");
-        committed(&mut chat, &store);
-        assert_eq!(read(&chat), snapshot.lore.timed, "and once the second did");
+        assert_eq!(read_timed_effects(records.as_ref(), &chat, None).unwrap(), snapshot.lore.timed);
     }
 }

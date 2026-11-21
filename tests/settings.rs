@@ -515,7 +515,7 @@ fn greeted() -> (Config, Chat) {
 fn selecting_a_character_seeds_an_empty_chat_with_one_visible_turn_of_its_greetings() {
     let (_, chat) = greeted();
     let turn = chat.tail_turn().unwrap();
-    assert_eq!((chat.item_count(), turn.parent, chat.leaf()), (1, None, Some(turn.id)), "the first turn and the leaf");
+    assert_eq!(chat.item_count(), 1, "the first turn");
     assert_eq!((turn.hidden, turn.active_message), (false, Some(0)));
     assert_eq!(contents(turn), ["You made it after all.", "Back again?", "Nyx waits for Ada by the gate."]);
 }
@@ -607,7 +607,6 @@ fn another_character_replaces_a_greeting_only_chat_s_greetings() {
     let turn = chat.tail_turn().unwrap().clone();
     assert_ne!(turn.id, first);
     assert_eq!(contents(&turn), ["Hoo."]);
-    assert_eq!(chat.leaf(), Some(turn.id));
     update(&mut chat, &mut config, &select("Hoot")).unwrap();
     assert_eq!(chat.tail_turn().unwrap().id, turn.id);
 }
@@ -618,7 +617,6 @@ fn a_character_without_greetings_leaves_a_greeting_only_chat_empty() {
     let mut chat = nyx_chat(&mut config);
     update(&mut chat, &mut config, &select("Aria")).unwrap();
     assert!(chat.turns.is_empty());
-    assert_eq!(chat.leaf(), None);
 }
 
 #[test]
@@ -633,25 +631,20 @@ fn a_character_switch_keeps_the_greeting_once_a_turn_follows() {
     update(&mut chat, &mut config, &select("Aria")).unwrap();
     assert_eq!(chat.turns, before);
     assert_eq!(contents(&chat.turns[0])[0], "You made it after all.");
-    chat.switch_leaf(Some(before[0].id)).unwrap();
-    update(&mut chat, &mut config, &select("Hoot")).unwrap();
-    assert_eq!(chat.turns[..2], before[..], "a greeting something hangs from stays");
-    assert_eq!((chat.item_count(), contents(chat.tail_turn().unwrap())), (1, vec!["Hoo."]));
 }
 
 #[test]
-fn another_character_replaces_a_greeting_a_delete_left_alone_and_drops_the_link_that_led_to_it() {
+fn another_character_replaces_a_greeting_a_delete_left_alone() {
     let mut config = config();
     add_hoot(&mut config);
     let mut chat = Chat::new(None);
     say_hello(&mut chat, &config);
     let hi = chat::Message::with_participant(chat::Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned(), &chat.source);
     chat.register_turn(crate::transcript::turn(chat::Message { greeting: true, ..hi }));
-    let before = chat.turns.clone();
-    chat.delete_turns(&[before[0].id]).unwrap();
+    let said = chat.turns[0].id;
+    chat.delete_turns(&[said]).unwrap();
     update(&mut chat, &mut config, &select("Hoot")).unwrap();
-    assert_eq!(chat.turns[..2], before[..], "the branch the greeting came from stays");
-    assert_eq!((chat.turns.len(), contents(chat.tail_turn().unwrap())), (3, vec!["Hoo."]));
+    assert_eq!((chat.turns.len(), contents(chat.tail_turn().unwrap())), (1, vec!["Hoo."]));
 }
 
 fn swiped_greeting(config: &mut Config) -> (Chat, Uuid) {
@@ -668,7 +661,7 @@ fn a_persona_switch_reseeds_an_untouched_greeting_keeping_its_swipe_and_switch()
     let mut config = nyx_config();
     let (chat, first) = swiped_greeting(&mut config);
     let turn = chat.tail_turn().unwrap().clone();
-    assert_eq!((chat.turns.len(), chat.leaf()), (1, Some(turn.id)), "the old greeting dropped");
+    assert_eq!(chat.turns.len(), 1, "the old greeting dropped");
     assert_ne!(turn.id, first);
     assert_eq!(turn.active().unwrap().content.as_str(), "Nyx waits for Ada by the gate.");
     assert_eq!((turn.active_message, turn.hidden), (Some(2), true));

@@ -1,8 +1,7 @@
 use serde_json::{Map, Value};
-use uuid::Uuid;
 
 use super::settings::{SLOTS, Slot};
-use super::{Error, LoreSettings, Overrides, Result, Selection, State, TreeViewKind};
+use super::{Error, LoreSettings, Overrides, Result, Selection, State};
 use crate::config::node::load_fields;
 use crate::config::{self, Refusal};
 
@@ -50,13 +49,6 @@ impl<'a> Object<'a> {
         }
     }
 
-    fn optional<T>(&self, key: &str, decode: impl FnOnce(&'a Value) -> Option<T>) -> Result<Option<T>> {
-        match self.map.get(key) {
-            None => Ok(None),
-            Some(value) => decode(value).map(Some).ok_or_else(|| invalid(self.path(key))),
-        }
-    }
-
     fn object(&self, key: &str, known: &[&str]) -> Result<Object<'a>> {
         Object::new(self.get(key)?, self.path(key), &[known])
     }
@@ -64,10 +56,6 @@ impl<'a> Object<'a> {
 
 fn string(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
-}
-
-fn leaf(value: &Value) -> Option<Uuid> {
-    super::database::uuid(value.as_str()?).ok().map(Uuid::from_bytes)
 }
 
 fn overrides(value: &Value) -> Option<Overrides> {
@@ -99,25 +87,15 @@ fn lore(object: &Object<'_>) -> Result<LoreSettings> {
     Ok(lore)
 }
 
-fn tree_view(value: &Value) -> Option<TreeViewKind> {
-    match value.as_str()? {
-        "all" => Some(TreeViewKind::All),
-        "active_branch" => Some(TreeViewKind::ActiveBranch),
-        _ => None,
-    }
-}
-
 fn state(value: &Value) -> Result<State> {
-    let object = Object::new(value, "state".to_owned(), &[&["kind"], &slot_keys(), &[LORE, "leaf", "tree_view"]])?;
+    let object = Object::new(value, "state".to_owned(), &[&["kind"], &slot_keys(), &[LORE]])?;
     object.decode("kind", |value| (value.as_str() == Some("state")).then_some(()))?;
-    let leaf = object.optional("leaf", leaf)?;
-    let tree_view = object.optional("tree_view", tree_view)?.unwrap_or_default();
-    Ok(State { leaf, tree_view, ..settings(&object)? })
+    settings(&object)
 }
 
 fn settings(object: &Object<'_>) -> Result<State> {
     let selections = SLOTS.iter().map(|slot| Ok((slot.kind, selection(object, slot)?))).collect::<Result<_>>()?;
-    Ok(State { selections, lore: lore(object)?, leaf: None, tree_view: TreeViewKind::All })
+    Ok(State { selections, lore: lore(object)? })
 }
 
 pub(crate) fn parse_settings(value: &Value, path: &str) -> Result<State> {

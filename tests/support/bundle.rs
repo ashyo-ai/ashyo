@@ -66,15 +66,11 @@ pub fn generated(id: &str, generation_duration: f64) -> Message {
 pub fn turn(id: &str, alternates: Vec<Message>, active: u16) -> Turn {
     Turn {
         id: uuid(id),
-        parent: None,
-        label: None,
         hidden: false,
         time_created: ts("2026-08-02T10:00:00.000000Z"),
         time_modified: None,
         active_message: (!alternates.is_empty()).then_some(active),
         alternates,
-        shares: None,
-        copy_of: None,
     }
 }
 
@@ -82,11 +78,8 @@ pub fn user_turn(name: &str, messages: &[&str]) -> Turn {
     turn(name, messages.iter().map(|name| user(name)).collect(), 0)
 }
 
-pub fn bundle(id: &str, persona: &str, character: &str, mut turns: Vec<Turn>) -> Bundle {
-    for index in 1..turns.len() {
-        turns[index].parent = Some(turns[index - 1].id);
-    }
-    let mut state = State { leaf: turns.last().map(|turn| turn.id), ..State::default() };
+pub fn bundle(id: &str, persona: &str, character: &str, turns: Vec<Turn>) -> Bundle {
+    let mut state = State::default();
     for kind in [Kind::SystemPrompt, Kind::ContextTemplate, Kind::InstructTemplate] {
         state.select(kind, None);
     }

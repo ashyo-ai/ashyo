@@ -23,16 +23,8 @@ pub(super) fn changed(
     turn_id: Uuid,
     change: impl FnOnce(&mut Chat) -> chat::Result<()>,
 ) -> chat::Result<TurnView> {
-    let position = chat.position(chat.follow(turn_id));
     change(chat)?;
-    let view = match position.and_then(|position| Some((position, chat.path_turn(position)?))) {
-        Some((position, turn)) => {
-            let was = (turn.id != turn_id).then_some(turn_id);
-            TurnView { was, ..TurnView::new(turn, position) }
-        }
-        None => view_turn(chat, chat.follow(turn_id))?,
-    };
-    Ok(view)
+    view_turn(chat, turn_id)
 }
 
 impl Runtime {

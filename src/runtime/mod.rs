@@ -33,7 +33,7 @@ use crate::prompt::{Macros, apply_context_formatting};
 use crate::report::Chain;
 use crate::storage::{Name, Stamp, Storage};
 use crate::transport::Network;
-use crate::view::{BranchView, ChatView, GreetingChange, TurnView};
+use crate::view::{ChangedTurns, ChatView, GreetingChange, TurnView};
 
 pub use crate::chat::Direction;
 pub use catalog::{Catalog, CatalogEntry};
@@ -60,7 +60,7 @@ fn typed(chat: &Chat, config: &Config, content: &str) -> chat::Result<String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Branching {
+pub enum TurnChange {
     Delete(Vec<Uuid>),
     Move(Vec<Uuid>, usize),
 }
@@ -369,9 +369,7 @@ impl Runtime {
         {
             return Err(self.fail_load(id, opening, error).unwrap_or(Error::ChatNotLoaded));
         }
-        let loaded = self.state.wait_while(|shared| {
-            shared.chat(id).and_then(|chat| chat.unloaded.as_ref()).is_some_and(|unloaded| !unloaded.failed)
-        });
+        let loaded = self.state.wait_while(|shared| shared.chat(id).is_some_and(|chat| chat.unloaded.is_some()));
         loaded.chat(id).cloned().ok_or(Error::ChatNotLoaded)
     }
 
@@ -381,8 +379,10 @@ impl Runtime {
             "load",
             move |runtime| runtime.load_rest(&loading, opening, reader),
             move |runtime, loaded| {
-                if let Err(error) = loaded.flatten() {
-                    runtime.fail_background_load(&id, opening, error);
+                if let Err(error) = loaded.flatten()
+                    && let Some(error) = runtime.fail_load(&id, opening, error)
+                {
+                    runtime.lock().publish(StreamEvent::LoadFailed { chat_id: id, error });
                 }
             },
         );
@@ -398,49 +398,18 @@ impl Runtime {
             chat.merge(batch);
             shared.publish(StreamEvent::Loaded { chat_id: id.to_owned() });
         }
-        while reader.branches(reader.read().clamp(BATCH.0, BATCH.1))? {
-            if !self.lock().open_chats.get(id).is_some_and(loading) {
-                return Ok(());
-            }
-        }
         let count = reader.total;
-        let finished = chat::Finished::new(reader)?;
-        let writer = self.state.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        reader.finish()?;
         let mut shared = self.lock();
         let Some(chat) = shared.open_chats.get_mut(id).filter(|chat| loading(chat)) else {
             return Ok(());
         };
-        let rest = chat.land_load(finished);
+        chat.land_load();
         shared.publish(StreamEvent::Loaded { chat_id: id.to_owned() });
         self.state.settled.notify_all();
-        drop((shared, writer, rest));
+        drop(shared);
         info!("Loaded chat {id}: {count} turns");
         Ok(())
-    }
-
-    fn fail_background_load(&self, id: &str, opening: u64, error: Error) {
-        let mut guard = self.lock();
-        let shared = &mut *guard;
-        let open = shared.open_chats.get_mut(id).filter(|chat| chat.opening == opening);
-        let Some(chat) = open.filter(|chat| chat.path_read() && chat.unloaded.is_some()) else {
-            drop(guard);
-            if let Some(error) = self.fail_load(id, opening, error) {
-                self.lock().publish(StreamEvent::LoadFailed { chat_id: id.to_owned(), error });
-            }
-            return;
-        };
-        if let Some(unloaded) = &mut chat.unloaded {
-            unloaded.failed = true;
-        }
-        self.state.settled.notify_all();
-        error!("Could not load the other branches of chat {id}: {}", Chain(&error));
-        let name = catalog::display_name(&chat.meta());
-        let reason = error.to_string();
-        let reason = if reason.ends_with('.') { reason } else { format!("{reason}.") };
-        shared.publish(StreamEvent::BranchesFailed {
-            chat_id: id.to_owned(),
-            error: Error::BranchesNotLoaded { chat: name, reason },
-        });
     }
 
     fn fail_load(&self, id: &str, opening: u64, error: Error) -> Option<Error> {
@@ -449,10 +418,7 @@ impl Runtime {
         if shared.open_chats.get(id).is_none_or(|chat| chat.opening != opening) {
             return None;
         }
-        let mut chat = shared.open_chats.remove(id).expect("the chat is open");
-        if let Some(unloaded) = &mut chat.unloaded {
-            unloaded.failed = true;
-        }
+        let chat = shared.open_chats.remove(id).expect("the chat is open");
         error!("Could not load chat {id}: {}", Chain(&error));
         let name = catalog::display_name(&chat.meta());
         self.put_away(shared, chat);
@@ -535,7 +501,6 @@ impl Runtime {
 
     fn put_away(&self, shared: &mut Shared, mut chat: Chat) -> bool {
         self.state.settled.notify_all();
-        chat.close_load();
         let id = chat.id.clone();
         let pending = chat.unwritten() || shared.writing.contains(&id);
         if pending {
@@ -601,21 +566,21 @@ impl Runtime {
         Ok(change(chat)?)
     }
 
-    pub fn branch(&self, chat_id: &str, branching: &Branching) -> Result<BranchView> {
+    pub fn change_turns(&self, chat_id: &str, change: &TurnChange) -> Result<ChangedTurns> {
         self.change_chat(chat_id, |chat| {
             chat.check_streamable()?;
-            let branched = match branching {
-                Branching::Delete(turns) => chat.delete_turns(turns)?,
-                Branching::Move(turns, index) => chat.move_turns(turns, *index)?,
+            let spliced = match change {
+                TurnChange::Delete(turns) => chat.delete_turns(turns)?,
+                TurnChange::Move(turns, index) => chat.move_turns(turns, *index)?,
             };
-            BranchView::new(chat, branched)
+            Ok(ChangedTurns::new(chat, spliced))
         })
     }
 
-    pub fn start_branch(&self, chat_id: &str, branching: Branching) -> u64 {
+    pub fn start_change_turns(&self, chat_id: &str, change: TurnChange) -> u64 {
         let chat_id = chat_id.to_owned();
-        self.start_request("branch", move |runtime| {
-            Ok(Answer::Branched(Box::new(runtime.branch(&chat_id, &branching)?)))
+        self.start_request("turns", move |runtime| {
+            Ok(Answer::TurnsChanged(Box::new(runtime.change_turns(&chat_id, &change)?)))
         })
     }
 
@@ -646,7 +611,7 @@ impl Runtime {
             }
             let mut changed = Vec::new();
             for &id in turn_ids {
-                if chat.find_turn(chat.follow(id))?.hidden != hidden {
+                if chat.find_turn(id)?.hidden != hidden {
                     changed.push(view::changed(chat, id, |chat| chat.toggle_turn(id))?);
                 }
             }
@@ -719,7 +684,7 @@ impl Runtime {
     pub fn update_chat_settings(&self, chat_id: &str, patch: &SettingsPatch) -> Result<GreetingChange> {
         self.change_settings(chat_id, |chat, config| {
             let only = (chat.item_count() == 1).then(|| chat.tail_turn().map(|turn| turn.id)).flatten();
-            let empty = chat.leaf().is_none();
+            let empty = chat.item_count() == 0;
             chat.update_settings(config, patch)?;
             let removed = only.filter(|id| chat.tail_turn().is_none_or(|tail| tail.id != *id));
             let seeded = (chat.tail_turn()).filter(|_| empty || removed.is_some()).map(|turn| TurnView::new(turn, 0));

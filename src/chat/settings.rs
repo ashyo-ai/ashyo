@@ -2,9 +2,8 @@ use std::sync::Arc;
 
 use log::debug;
 use serde_json::{Map, Value};
-use uuid::Uuid;
 
-use super::{Chat, Error, Message, Overrides, Result, Role, Selection, State, TreeViewKind, Turn};
+use super::{Chat, Error, Message, Overrides, Result, Role, Selection, State, Turn};
 use crate::config::node::{self, DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
@@ -153,12 +152,7 @@ impl Default for State {
         let selection = |slot: &Slot| {
             (slot.kind, Selection { preset: slot.kind.default_name().map(str::to_owned), ..Selection::default() })
         };
-        State {
-            selections: SLOTS.iter().map(selection).collect(),
-            lore: LoreSettings::default(),
-            leaf: None,
-            tree_view: TreeViewKind::All,
-        }
+        State { selections: SLOTS.iter().map(selection).collect(), lore: LoreSettings::default() }
     }
 }
 
@@ -691,18 +685,19 @@ impl Chat {
         Ok(strings)
     }
 
-    fn greeting_path(&self) -> Option<Uuid> {
-        match self.path().as_slice() {
-            [turn] if self.path_read() && turn.alternates.iter().all(|message| message.greeting) => self.state.leaf,
+    fn greeting_turn(&self) -> Option<Arc<Turn>> {
+        match self.turns.as_slice() {
+            [turn] if self.unloaded.is_none() && turn.alternates.iter().all(|message| message.greeting) => {
+                Some(Arc::clone(turn))
+            }
             _ => None,
         }
     }
 
     fn refresh_greeting(&mut self, config: &Config) -> Result<()> {
-        let Some(greeting) = self.greeting_path().filter(|_| !self.streaming) else {
+        let Some(turn) = self.greeting_turn().filter(|_| !self.streaming) else {
             return Ok(());
         };
-        let turn = Arc::clone(self.path()[0]);
         if turn.alternates.iter().any(|message| message.time_modified.is_some()) {
             return Ok(());
         }
@@ -712,8 +707,7 @@ impl Chat {
         let count = seeded.item_count();
         seeded.active_message = turn.active_message.filter(|&at| usize::from(at) < count).or(Some(0));
         seeded.hidden = turn.hidden;
-        self.drop_leaf();
-        self.drop_greeting(greeting)?;
+        self.remove_turn(0);
         self.register_turn(seeded);
         Ok(())
     }
@@ -724,14 +718,13 @@ impl Chat {
         let persona = self.state.selection(Kind::Persona).map(str::to_owned);
         self.state.update_settings(config, patch)?;
         if self.state.selection(Kind::Character) != character.as_deref() {
-            if let Some(greeting) = self.greeting_path() {
-                self.drop_leaf();
-                self.drop_greeting(greeting)?;
+            if self.greeting_turn().is_some() {
+                self.remove_turn(0);
             }
         } else if self.state.selection(Kind::Persona) != persona.as_deref() {
             self.refresh_greeting(config)?;
         }
-        if patch.character.is_some() && self.path_read() && self.path().is_empty() {
+        if patch.character.is_some() && self.unloaded.is_none() && self.turns.is_empty() {
             self.insert_selected_character_greetings(config)?;
         }
         self.mark_modified();

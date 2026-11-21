@@ -6,7 +6,7 @@ use ashyo::config::{ColorScheme, Config, GenerationType, Kind};
 use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus};
 use ashyo::prompt::CandidateKind;
 use ashyo::provider::{koboldcpp, openrouter};
-use ashyo::runtime::{Answer, Branching, CatalogEntry, Direction, Error, Runtime, StreamEvent};
+use ashyo::runtime::{Answer, CatalogEntry, Direction, Error, Runtime, StreamEvent, TurnChange};
 use ashyo::settings_patch;
 use ashyo::storage::{Name, Stamp, Storage};
 use ashyo::transcript::Format;
@@ -66,13 +66,12 @@ fn cataloged() -> Cataloged {
     let (unnamed_name, damaged_name, written_coffee) = (name(&unnamed), name(&damaged), name(&coffee));
     drop(runtime);
     memory.rename(&written_coffee, "coffee.db");
-    let version = |connection: rusqlite::Connection| Ok(connection.pragma_update(None, "user_version", 12)?);
+    let version = |connection: rusqlite::Connection| Ok(connection.pragma_update(None, "user_version", 13)?);
     memory.publish(Name::Chat("newer.db"), Box::new(version)).unwrap();
     memory.publish(Name::Chat("broken.db"), Box::new(|_| Ok(()))).unwrap();
     memory.fail(Name::Chat("broken.db"), Some("file is not a database"));
-    let capitals = "UPDATE chat SET state = json_set(state, '$.leaf', ?1)";
-    let leaf = uuid("leaf").to_string().to_uppercase();
-    memory.connection(&damaged_name).execute(capitals, [leaf]).unwrap();
+    let nameless = "UPDATE chat SET state = json_set(state, '$.persona.preset', 1)";
+    memory.connection(&damaged_name).execute(nameless, []).unwrap();
     let [unnamed_meta, coffee_meta] =
         [unnamed_name.as_str(), "coffee.db"].map(|name| memory.store(name).open().unwrap().meta);
     let mark = logs::mark();
@@ -90,12 +89,12 @@ fn cataloged() -> Cataloged {
 #[test]
 fn the_catalog_skips_a_newer_broken_or_invalid_chat_with_one_warning_each() {
     let Cataloged { mark, damaged, .. } = cataloged();
-    let skipped = "Skipped chat newer.db: chat newer.db has format version 12, not the 11 this app reads";
+    let skipped = "Skipped chat newer.db: chat newer.db has format version 13, not the 12 this app reads";
     assert_eq!(logs::reports_since(mark, skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     assert_eq!(logs::reports_since(mark, "Skipped chat broken.db: chat database").len(), 1);
     let skipped = logs::reports_since(mark, &format!("Skipped chat {damaged}: "));
-    let named = |report: &String| report.ends_with("invalid value for chat field at state.leaf");
-    assert!(matches!(&skipped[..], [report] if named(report)), "a leaf in capitals: {skipped:?}");
+    let named = |report: &String| report.ends_with("invalid value for chat field at state.persona.preset");
+    assert!(matches!(&skipped[..], [report] if named(report)), "a persona preset that is no name: {skipped:?}");
 }
 
 #[test]
@@ -124,8 +123,8 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
     let id = runtime.create_chat();
     runtime.close_chat(&id).unwrap();
     let name = scratch::saved(&runtime, &id);
-    memory.connection(&name).pragma_update(None, "user_version", 10).unwrap();
-    let refused = format!("chat {name} has format version 10, not the 11 this app reads");
+    memory.connection(&name).pragma_update(None, "user_version", 11).unwrap();
+    let refused = format!("chat {name} has format version 11, not the 12 this app reads");
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     assert!(matches!(&opened, Err(error) if error.to_string() == refused), "{opened:?}");
     let exported = runtime.export_transcript(&id, "Tea", Format::Markdown);
@@ -309,29 +308,30 @@ fn a_rename_trims_saves_and_lists_the_name_and_a_blank_one_is_refused() {
 }
 
 #[test]
-fn a_branch_request_answers_with_the_turns_it_moved() {
+fn a_turn_change_request_answers_with_the_turns_between_its_ends() {
     let runtime = scratch::runtime();
     let id = chat_of_three(&runtime);
     let [a, b, c] = ["a", "b", "c"].map(uuid);
     let events = staging::stream_events(&runtime);
-    let request = runtime.start_branch(&id, Branching::Move(vec![a], 2));
-    let moved = match next_event(&events) {
-        StreamEvent::Answered { request: answered, answer: Answer::Branched(moved) } if answered == request => moved,
+    let request = runtime.start_change_turns(&id, TurnChange::Move(vec![a], 2));
+    let changed = match next_event(&events) {
+        StreamEvent::Answered { request: answered, answer: Answer::TurnsChanged(changed) } if answered == request => {
+            changed
+        }
         event => panic!("not the move's answer: {event:?}"),
     };
-    let originals: Vec<Uuid> = moved.copies.iter().map(|(original, _)| *original).collect();
-    assert_eq!((moved.from, originals), (0, vec![b, c, a]));
-    let copy = moved.copies[2].1.clone();
-    assert_eq!((copy.index, &copy), (2, &turn_view(&runtime, &id, copy.id)));
+    let turns: Vec<(Uuid, u32)> = changed.turns.iter().map(|turn| (turn.id, turn.index)).collect();
+    assert_eq!((changed.from, changed.gone, turns), (0, 3, vec![(b, 0), (c, 1), (a, 2)]));
+    assert_eq!(changed.turns[2], turn_view(&runtime, &id, a));
 }
 
 #[test]
-fn a_refused_branch_writes_nothing() {
+fn a_refused_turn_change_writes_nothing() {
     let runtime = scratch::runtime();
     let id = chat_of_three(&runtime);
     runtime.flush();
     let before = scratch::listed(&runtime, &id).unwrap();
-    let error = runtime.branch(&id, &Branching::Delete(vec![Uuid::nil()])).unwrap_err();
+    let error = runtime.change_turns(&id, &TurnChange::Delete(vec![Uuid::nil()])).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
     runtime.flush();
     assert_eq!(scratch::listed(&runtime, &id).unwrap(), before);
@@ -353,20 +353,6 @@ fn chat_of_three(runtime: &Runtime) -> String {
         })
         .unwrap();
     id
-}
-
-#[test]
-fn a_turn_a_copy_replaced_is_hidden_and_unhidden_through_its_copy() {
-    let runtime = scratch::runtime();
-    let id = chat_of_three(&runtime);
-    let (a, c) = (uuid("a"), uuid("c"));
-    runtime.branch(&id, &Branching::Delete(vec![a])).unwrap();
-    let hidden = runtime.set_turns_hidden(&id, std::slice::from_ref(&c), true).unwrap();
-    assert_eq!(hidden[0].was, Some(c), "a copy in the shared turn's place");
-    let again = runtime.set_turns_hidden(&id, std::slice::from_ref(&c), true).unwrap();
-    assert!(again.is_empty(), "the copy already hidden");
-    let unhidden = runtime.set_turns_hidden(&id, std::slice::from_ref(&c), false).unwrap();
-    assert!(!unhidden[0].hidden && unhidden[0].id == hidden[0].id && unhidden[0].was == Some(c));
 }
 
 #[test]
@@ -609,7 +595,7 @@ fn said_turns(runtime: &Runtime, id: &str, count: usize) -> Vec<Uuid> {
     for n in 0..count {
         add_user_turn(runtime, id, &format!("Message {n}."));
     }
-    runtime.with_chat(id, |chat| chat.path().iter().map(|turn| turn.id).collect()).unwrap()
+    runtime.with_chat(id, |chat| chat.turns.iter().map(|turn| turn.id).collect()).unwrap()
 }
 
 #[test]
@@ -648,22 +634,18 @@ fn a_prompt_that_evicted_example_messages_alone_sets_no_context_marker() {
 }
 
 #[test]
-fn the_context_marker_keeps_to_its_message_through_an_edit_and_a_move_hides_it() {
+fn the_context_marker_keeps_to_its_turn_through_a_delete_an_edit_and_a_move_and_goes_with_it() {
     let runtime = scratch::runtime();
     let id = runtime.create_chat();
     let turns = said_turns(&runtime, &id, 4);
     record_evicting_reply(&runtime, &id, 2, EvictionStrategy::OldestFirst);
-    runtime.branch(&id, &Branching::Delete(vec![turns[0]])).unwrap();
-    assert_eq!(runtime.context_marker(&id), Some(turns[2]), "shared into the branch the delete made");
+    runtime.change_turns(&id, &TurnChange::Delete(vec![turns[0]])).unwrap();
     let said = runtime.with_chat(&id, |chat| chat.find_turn(turns[2]).unwrap().alternates[0].id).unwrap();
-    let edited = runtime.edit_message(&id, turns[2], said, "Edited.").unwrap().id;
-    assert_ne!(edited, turns[2], "the edit copied the shared turn");
-    assert_eq!(runtime.context_marker(&id), Some(edited), "on the copy the edit made");
-    let reply = runtime.with_chat(&id, |chat| chat.tail_turn().unwrap().id).unwrap();
-    runtime.branch(&id, &Branching::Move(vec![reply], 2)).unwrap();
-    assert_eq!(runtime.context_marker(&id), Some(edited), "a move below it copies the reply, not its message");
-    runtime.branch(&id, &Branching::Move(vec![turns[1]], 1)).unwrap();
-    assert_eq!(runtime.context_marker(&id), None, "gone with the copies a move of it made");
+    runtime.edit_message(&id, turns[2], said, "Edited.").unwrap();
+    runtime.change_turns(&id, &TurnChange::Move(vec![turns[2]], 0)).unwrap();
+    assert_eq!(runtime.context_marker(&id), Some(turns[2]));
+    runtime.change_turns(&id, &TurnChange::Delete(vec![turns[2]])).unwrap();
+    assert_eq!(runtime.context_marker(&id), None, "gone with its turn");
 }
 
 fn recorded_twice() -> (Runtime, String, String, Uuid) {

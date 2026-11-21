@@ -72,9 +72,10 @@ impl Fact {
                     Numbers::Recorded(numbers) => *numbers.get(&parent)?,
                     Numbers::Live(chat, draft) => {
                         let chat = chat?;
-                        match draft.filter(|draft| draft.id == parent) {
-                            Some(draft) => chat.index_under(draft.parent) + 1,
-                            None => chat.turn_position(parent).ok()? + 1,
+                        if draft.is_some_and(|draft| draft.id == parent) {
+                            chat.item_count() + 1
+                        } else {
+                            chat.turn_position(parent).ok()? + 1
                         }
                     }
                 };

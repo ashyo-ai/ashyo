@@ -1140,8 +1140,7 @@ fn the_boxes_serving_a_chat_close_with_it_and_the_rest_stay() {
     app.perform(Action::OpenLogs);
     app.boxes.push(itemized(synthetic_prompt(), false));
     app.perform(Action::OpenSettings);
-    let error = Error::BranchesNotLoaded { chat: id.clone(), reason: "Chat not loaded.".to_owned() };
-    app.handle_event(StreamEvent::BranchesFailed { chat_id: id, error });
+    app.handle_event(StreamEvent::LoadFailed { chat_id: id, error: Error::ChatNotLoaded });
     assert!(matches!(app.boxes[..], [Surface::Logs(_), Surface::Picker(_)]), "the log viewer stays under the picker");
 }
 

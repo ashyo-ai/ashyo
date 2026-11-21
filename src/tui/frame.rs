@@ -209,14 +209,8 @@ impl App {
         } else {
             let chat = self.chat()?;
             let count = |turns: usize| status::count(turns as i64);
-            match (chat.failure_notice(), chat.loading) {
-                (Some(failure), _) => (failure, P.error),
-                (None, Some(Loading::Path(read, total))) => {
-                    (format!("loading {}/{} messages", count(read), count(total)), P.muted)
-                }
-                (None, Some(Loading::Branches)) => ("loading other branches".to_owned(), P.muted),
-                (None, None) => return None,
-            }
+            let Loading { read, total } = chat.loading?;
+            (format!("loading {}/{} messages", count(read), count(total)), P.muted)
         };
         let row = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
         Some(Line::styled(truncate(&row, self.transcript_width()), fg(color)))

@@ -9,7 +9,7 @@ use ratatui_explorer::FileExplorer;
 
 use crate::provider::{Model, ModelProvider};
 use crate::storage::Stamp;
-use crate::view::BranchView;
+use crate::view::ChangedTurns;
 
 use super::tasks::panic_message;
 use super::{Connection, Error, Imported, Preview, Result, Runtime, StreamEvent};
@@ -20,7 +20,7 @@ pub enum Answer {
     ModelProviders(Vec<ModelProvider>),
     ConnectionTested,
     Inspection(Box<Preview>),
-    Branched(Box<BranchView>),
+    TurnsChanged(Box<ChangedTurns>),
     Listed(Result<Box<FileExplorer>, (PathBuf, io::Error)>),
     Saved(Saved),
     Transcribed(Result<Imported>),

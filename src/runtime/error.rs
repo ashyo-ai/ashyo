@@ -50,8 +50,6 @@ pub enum Error {
     NotSaved { chat: String, source: Box<Error> },
     #[error("Could not load {chat}: {source}")]
     NotLoaded { chat: String, source: Box<Error> },
-    #[error("Could not load the other branches of {chat}: {reason}")]
-    BranchesNotLoaded { chat: String, reason: String },
 }
 
 impl From<auth::Error> for Error {
@@ -117,8 +115,7 @@ impl Error {
             | Error::Transport(_)
             | Error::Panicked(_)
             | Error::NotSaved { .. }
-            | Error::NotLoaded { .. }
-            | Error::BranchesNotLoaded { .. } => false,
+            | Error::NotLoaded { .. } => false,
             _ => true,
         }
     }

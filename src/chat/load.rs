@@ -1,11 +1,7 @@
-use std::mem;
 use std::sync::Arc;
 
-use uuid::Uuid;
-
-use super::database::{Batch, Read, Reader};
+use super::database::Reader;
 use super::domain::collapse_extra_whitespace;
-use super::place::Links;
 use super::settings::SLOTS;
 use super::{Bundle, Chat, Message, Meta, Result, State, Store, Turn, Unsaved};
 use crate::config::{Config, Kind};
@@ -39,37 +35,8 @@ fn duration(turn: &Turn) -> f64 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unloaded {
     pub above: usize,
-    pub path: bool,
-    pub read: usize,
-    pub failed: bool,
-    nodes: usize,
     seconds: f64,
     stored: u64,
-    pending: Vec<Uuid>,
-}
-
-impl Unloaded {
-    pub fn partial(&self) -> bool {
-        !self.path || self.failed
-    }
-}
-
-pub(crate) struct Finished {
-    read: Read,
-    links: Links,
-}
-
-impl Finished {
-    pub(crate) fn new(reader: Reader) -> Result<Finished> {
-        let read = reader.finish()?;
-        let shapes = read.links();
-        let mut links = Links::indexed(&shapes);
-        let placed = (read.order.iter().enumerate()).filter(|(_, slot)| slot.is_none()).map(|(at, _)| at);
-        for at in placed {
-            links.link(&shapes, at, &shapes[at]);
-        }
-        Ok(Finished { read, links })
-    }
 }
 
 impl Chat {
@@ -96,7 +63,7 @@ impl Chat {
 
     pub fn meta(&self) -> Meta {
         let unread = self.unloaded.as_ref().map_or(0.0, |unloaded| unloaded.seconds.max(0.0));
-        let seconds = self.path().into_iter().map(|turn| duration(turn)).sum::<f64>() + unread;
+        let seconds = self.turns.iter().map(|turn| duration(turn)).sum::<f64>() + unread;
         let tail = self.tail_turn().and_then(|turn| turn.active());
         Meta {
             id: self.id.clone(),
@@ -112,24 +79,14 @@ impl Chat {
     }
 
     pub(crate) fn open(store: &Store, config: &Config, rows: usize) -> Result<(Chat, Option<Reader>)> {
-        let (bundle, mut reader) = store.reader(rows)?;
+        let (bundle, reader) = store.reader(rows)?;
         let read: f64 = bundle.turns.iter().map(|turn| duration(turn)).sum();
-        let positions = reader.positions();
         #[expect(clippy::cast_precision_loss)]
-        let unread = bundle.meta.duration as f64 - read;
-        let unloaded = Unloaded {
-            above: if reader.path_read() { 0 } else { (bundle.meta.turn_count as usize).saturating_sub(positions) },
-            path: reader.path_read(),
-            read: positions,
-            failed: false,
-            nodes: reader.read(),
-            seconds: if reader.path_read() { 0.0 } else { unread },
-            stored: bundle.meta.duration,
-            pending: Vec::new(),
-        };
-        let joins = reader.joins.take().unwrap_or_default();
-        let mut chat = Chat { unloaded: Some(unloaded), joins, ..Chat::from_bundle(bundle) };
-        let reader = if reader.read() < reader.total {
+        let seconds = bundle.meta.duration as f64 - read;
+        let above = reader.total - reader.read();
+        let unloaded = Unloaded { above, seconds, stored: bundle.meta.duration };
+        let mut chat = Chat { unloaded: Some(unloaded), ..Chat::from_bundle(bundle) };
+        let reader = if above > 0 {
             Some(reader)
         } else {
             chat.finish_load(reader)?;
@@ -139,93 +96,25 @@ impl Chat {
         Ok((chat, reader))
     }
 
-    pub(crate) fn merge(&mut self, batch: Batch) {
+    pub(crate) fn merge(&mut self, batch: Vec<Arc<Turn>>) {
         let Some(unloaded) = &mut self.unloaded else {
             return;
         };
-        let positions = batch.turns.iter().filter(|turn| turn.shares.is_none()).count();
-        unloaded.read += positions;
-        unloaded.nodes += batch.turns.len();
-        unloaded.seconds -= batch.turns.iter().map(|turn| duration(turn)).sum::<f64>();
-        unloaded.above = unloaded.above.saturating_sub(positions);
-        if let Some(joins) = batch.joins {
-            self.joins = joins;
-            (unloaded.path, unloaded.above, unloaded.seconds) = (true, 0, 0.0);
-        }
-        let from = self.turns.len();
-        self.turns_mut().extend(batch.turns);
-        self.place_merged(from);
+        unloaded.above = unloaded.above.saturating_sub(batch.len());
+        unloaded.seconds -= batch.iter().map(|turn| duration(turn)).sum::<f64>();
+        self.turns_mut().splice(0..0, batch);
     }
 
     pub(crate) fn finish_load(&mut self, reader: Reader) -> Result<()> {
-        let finished = Finished::new(reader)?;
-        self.land_load(finished);
+        reader.finish()?;
+        self.land_load();
         Ok(())
     }
 
-    pub(crate) fn land_load(&mut self, mut finished: Finished) -> Finished {
-        let Some(unloaded) = self.unloaded.as_ref() else {
-            return finished;
-        };
-        let (walked, count) = (unloaded.nodes, finished.read.order.len());
-        let branched = |id: Uuid| finished.read.branches.iter().any(|turn| turn.hangs_from(id));
-        let hangs = |id: Uuid| branched(id) || self.hangs_from(id);
-        let removed: Vec<Uuid> = unloaded.pending.iter().copied().filter(|&id| !hangs(id)).collect();
-        let at = |index: usize| if index < walked { finished.read.at[index] } else { count + index - walked };
-        let total = count + self.turns.len() - walked;
-        let mut links = mem::take(&mut finished.links);
-        let branch = {
-            let placed = self.placed();
-            placed.links.land(at, total, &mut links);
-            placed.branch().remap(at, total)
-        };
-        let stored = self.unloaded.take().map(|unloaded| unloaded.stored);
-        let mut held = Arc::unwrap_or_clone(mem::take(&mut self.turns));
-        let made = held.split_off(walked);
-        let mut held: Vec<Option<Arc<Turn>>> = held.into_iter().map(Some).collect();
-        let mut branches = mem::take(&mut finished.read.branches).into_iter();
-        let mut turns = Vec::with_capacity(count + made.len());
-        for slot in &finished.read.order {
-            let turn = match slot {
-                Some(index) => held[*index].take(),
-                None => branches.next().map(Arc::new),
-            };
-            turns.push(turn.expect("the order names every turn read once"));
-        }
-        turns.extend(made);
-        links.index_from(&turns, count, false);
-        self.turns = Arc::new(turns);
-        self.land_placement(links, branch);
-        for &id in &removed {
-            if let Ok(index) = self.turn_index(id) {
-                self.remove_turn(index);
-            }
-        }
-        if stored.is_some_and(|stored| stored != self.meta().duration) {
+    pub(crate) fn land_load(&mut self) {
+        if self.unloaded.take().is_some_and(|unloaded| unloaded.stored != self.meta().duration) {
             self.unsaved.change_state();
         }
-        finished
-    }
-
-    pub(crate) fn close_load(&mut self) {
-        if let Some(unloaded) = self.unloaded.as_mut().filter(|unloaded| !unloaded.failed) {
-            for id in mem::take(&mut unloaded.pending) {
-                self.unsaved.remove_if_bare(id);
-            }
-        }
-    }
-
-    pub(super) fn drop_greeting(&mut self, id: Uuid) -> Result<()> {
-        if self.hangs_from(id) {
-            return Ok(());
-        }
-        let index = self.turn_index(id)?;
-        if let Some(unloaded) = self.unloaded.as_mut().filter(|unloaded| index < unloaded.nodes) {
-            unloaded.pending.push(id);
-        } else {
-            self.remove_turn(index);
-        }
-        Ok(())
     }
 
     pub(crate) fn normalize_state(&mut self, config: &Config) {

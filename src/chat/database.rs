@@ -14,13 +14,11 @@ use uuid::Uuid;
 use xxhash_rust::xxh3::xxh3_128;
 use zstd::bulk::{Compressor, Decompressor};
 
-use super::place::{Branch, Joins, Links, Remembered};
 use super::records::{self, write_record};
 use super::unsaved::Commit;
-use super::walk::{self, Joined, Linked, Reached, Shape, Walker};
 use super::{
-    Bundle, Error, Hash, Message, Meta, ModelReply, Result, Role, SWIPE_LIMIT, State, Stretch, Text, Timestamp, Timing,
-    Turn, parse_state, state_to_string, token_count,
+    Bundle, Error, Hash, Message, Meta, ModelReply, Result, Role, SWIPE_LIMIT, State, Text, Timestamp, Timing, Turn,
+    parse_state, state_to_string, token_count,
 };
 use crate::storage::{Name, Stamp, Storage};
 
@@ -48,19 +46,14 @@ CREATE TABLE text (
     data BLOB NOT NULL
 );
 CREATE TABLE turn (
-    seq INTEGER PRIMARY KEY,
-    id BLOB NOT NULL UNIQUE,
-    parent BLOB,
-    label TEXT,
+    id BLOB PRIMARY KEY,
+    position INTEGER NOT NULL,
     hidden INTEGER NOT NULL,
     time_created INTEGER NOT NULL,
     time_modified INTEGER,
-    active INTEGER,
-    first_turn BLOB,
-    last_turn BLOB,
-    copy_of BLOB
-);
-CREATE INDEX turn_link ON turn (seq) WHERE first_turn IS NOT NULL;
+    active INTEGER
+) WITHOUT ROWID;
+CREATE INDEX turn_position ON turn (position);
 CREATE TABLE message (
     id BLOB PRIMARY KEY,
     turn BLOB NOT NULL,
@@ -100,7 +93,7 @@ const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant,
                                completion_tokens, reasoning_tokens, reasoning_hash, generation_duration, \
                                reply_received_time, greeting";
 
-pub(crate) const VERSION: i64 = 11;
+pub(crate) const VERSION: i64 = 12;
 
 const LEVEL: i32 = 3;
 pub(crate) const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
@@ -146,21 +139,9 @@ pub(crate) fn uuid(id: &str) -> Done<[u8; 16]> {
     }
 }
 
-fn id(bytes: &[u8]) -> Done<Uuid> {
-    Uuid::from_slice(bytes).map_err(|_| corrupt("an id"))
-}
-
-fn id_column(id: Option<Uuid>) -> Column {
-    id.map_or(Column::Null, |id| Column::Blob(id.as_bytes().to_vec()))
-}
-
 fn required_id(row: &Row, column: usize, what: &str) -> Done<Uuid> {
     let bytes = row.get_ref(column)?.as_blob().map_err(|_| corrupt(what))?;
     Uuid::from_slice(bytes).map_err(|_| corrupt(what))
-}
-
-fn optional_id(row: &Row, column: usize) -> Done<Option<Uuid>> {
-    row.get_ref(column)?.as_blob_or_null().map_err(|_| corrupt("an id"))?.map(id).transpose()
 }
 
 fn time(micros: i64) -> Done<Timestamp> {
@@ -438,12 +419,11 @@ fn read_chat(connection: &Connection) -> Done<(Meta, State)> {
     query_one(connection, &format!("SELECT {CHAT_COLUMNS} FROM chat"), [], read)?.ok_or_else(|| corrupt("the chat"))
 }
 
-static INSERT_TURN: LazyLock<String> = LazyLock::new(|| {
-    format!("INSERT OR REPLACE INTO turn ({TURN_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)")
-});
+static INSERT_TURN: LazyLock<String> =
+    LazyLock::new(|| format!("INSERT OR REPLACE INTO turn ({TURN_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"));
 
-const UPDATE_TURN: &str = "UPDATE turn SET parent = ?2, label = ?3, hidden = ?4, time_created = ?5, time_modified = ?6, \
-     active = ?7, first_turn = ?8, last_turn = ?9, copy_of = ?10 WHERE id = ?1";
+const UPDATE_TURN: &str =
+    "UPDATE turn SET hidden = ?2, time_created = ?3, time_modified = ?4, active = ?5 WHERE id = ?1";
 
 static UPSERT_MESSAGE: LazyLock<String> = LazyLock::new(|| {
     let numbered = (1..=21).map(|n| format!("?{n}")).collect::<Vec<_>>().join(", ");
@@ -456,19 +436,29 @@ static UPSERT_MESSAGE: LazyLock<String> = LazyLock::new(|| {
 });
 
 fn turn_values(turn: &Turn) -> Vec<Column> {
-    let stretch = turn.shares;
     vec![
-        id_column(Some(turn.id)),
-        id_column(turn.parent),
-        turn.label.clone().map_or(Column::Null, Column::Text),
+        Column::Blob(turn.id.as_bytes().to_vec()),
         Column::Integer(i64::from(turn.hidden)),
         Column::Integer(turn.time_created.as_microsecond()),
         turn.time_modified.map_or(Column::Null, |time| Column::Integer(time.as_microsecond())),
         turn.active_message.map_or(Column::Null, |active| Column::Integer(i64::from(active))),
-        id_column(stretch.map(|stretch| stretch.first)),
-        id_column(stretch.map(|stretch| stretch.last)),
-        id_column(turn.copy_of),
     ]
+}
+
+fn positions(tx: &Transaction, placed: Vec<Uuid>, whole: bool) -> Done<HashMap<Uuid, i64>> {
+    let mut held = Vec::with_capacity(placed.len());
+    let mut next = 0;
+    if !whole {
+        let mut stored = tx.prepare_cached("SELECT position FROM turn WHERE id = ?1")?;
+        for id in &placed {
+            held.extend(stored.query_row([id.as_bytes()], |row| row.get::<_, i64>(0)).optional()?);
+        }
+        next = tx.query_row("SELECT coalesce(max(position) + 1, 0) FROM turn", [], |row| row.get(0))?;
+    }
+    let fresh = i64::try_from(placed.len() - held.len()).map_err(|_| corrupt("a count"))?;
+    held.extend(next..next + fresh);
+    held.sort_unstable();
+    Ok(placed.into_iter().zip(held).collect())
 }
 
 fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, existing: bool) -> Done<bool> {
@@ -544,50 +534,32 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
         return Err(taken());
     }
     let mut texts = Texts::load(tx)?;
-    let unsaved = &commit.unsaved;
-    let mut copied = Vec::new();
-    let mut records = tx.prepare("SELECT record FROM message WHERE id = ?1")?;
-    for (copy, origin) in unsaved.copies() {
-        let record = records.query_row([origin.as_bytes()], |row| row.get::<_, Option<i64>>(0)).optional()?;
-        if let Some(record) = record.flatten() {
-            copied.push((*copy.as_bytes(), record));
-        }
-    }
-    let mut seq: i64 =
-        if whole { 0 } else { tx.query_row("SELECT coalesce(max(seq) + 1, 0) FROM turn", [], |row| row.get(0))? };
+    let placed = commit.turns.iter().filter(|turn| whole || commit.unsaved.is_placed(turn.id));
+    let positions = positions(tx, placed.map(|turn| turn.id).collect(), whole)?;
     let mut orphaning = false;
     for turn in commit.turns.iter() {
-        if whole
-            || unsaved.is_appended(turn.id)
-            || tx.prepare_cached(UPDATE_TURN)?.execute(params_from_iter(turn_values(turn)))? == 0
-        {
-            let values = std::iter::once(Column::Integer(seq)).chain(turn_values(turn));
-            tx.prepare_cached(&INSERT_TURN)?.execute(params_from_iter(values))?;
-            seq += 1;
-        }
+        match positions.get(&turn.id) {
+            Some(&position) => {
+                let values = std::iter::once(Column::Integer(position)).chain(turn_values(turn));
+                tx.prepare_cached(&INSERT_TURN)?.execute(params_from_iter(values))?
+            }
+            None => tx.prepare_cached(UPDATE_TURN)?.execute(params_from_iter(turn_values(turn)))?,
+        };
         orphaning |= write_messages(tx, &mut texts, turn, !whole)?;
     }
-    for &(message, made_for, ref snapshot) in &commit.records {
-        let record = write_record(tx, &mut texts, snapshot.record_rows(made_for))?;
+    let mut records = tx.prepare("SELECT record FROM message WHERE id = ?1")?;
+    for (message, snapshot) in &commit.records {
+        let record = write_record(tx, &mut texts, snapshot.record_rows(*message))?;
         let id = message.as_bytes();
         let stored: Option<Option<i64>> = records.query_row([id], |row| row.get(0)).optional()?;
         orphaning |= stored != Some(None);
         tx.execute("UPDATE message SET record = ?1 WHERE id = ?2", params![record, &id[..]])?;
-    }
-    for (copy, record) in copied {
-        let sql = "UPDATE message SET record = ?2 WHERE id = ?1 AND record IS NULL";
-        tx.execute(sql, params![&copy[..], record])?;
     }
     for &id in &commit.removed {
         orphaning |= tx.prepare_cached("DELETE FROM message WHERE turn = ?1")?.execute([id.as_bytes()])? > 0;
         tx.prepare_cached("DELETE FROM turn WHERE id = ?1")?.execute([id.as_bytes()])?;
     }
     if !whole {
-        let bare = "NOT EXISTS (SELECT 1 FROM turn WHERE parent = ?1 OR first_turn = ?1 OR last_turn = ?1)";
-        for id in unsaved.bare() {
-            orphaning |= tx.execute(&format!("DELETE FROM message WHERE turn = ?1 AND {bare}"), [id.as_bytes()])? > 0;
-            tx.execute(&format!("DELETE FROM turn WHERE id = ?1 AND {bare}"), [id.as_bytes()])?;
-        }
         let assignments: Vec<String> =
             CHAT_COLUMNS.split(", ").enumerate().map(|(index, column)| format!("{column} = ?{}", index + 1)).collect();
         let sql = format!("UPDATE chat SET {}", assignments.join(", "));
@@ -754,18 +726,11 @@ impl Store {
                 store: self.clone(),
                 connection,
                 messages: Messages::default(),
-                leaf: state.leaf,
-                walker: Walker::chain(state.leaf),
-                linked: false,
-                positions: 0,
-                joins: None,
-                seen: HashSet::new(),
-                after: -1,
-                walked: Vec::new(),
-                branches: Vec::new(),
+                before: i64::MAX,
+                read: 0,
                 total: usize::try_from(total).map_err(|_| corrupt("a count"))?,
             };
-            let turns = reader.path_turns(rows)?;
+            let turns = if reader.total > 0 { reader.turns(rows)? } else { Vec::new() };
             Ok((Bundle { meta, state, turns, draft, inputs }, reader))
         })())
     }
@@ -779,28 +744,18 @@ impl Store {
     }
 }
 
-const TURN_COLUMNS: &str =
-    "seq, id, parent, label, hidden, time_created, time_modified, active, first_turn, last_turn, copy_of";
+const TURN_COLUMNS: &str = "position, id, hidden, time_created, time_modified, active";
 
 fn read_turn(row: &Row) -> Done<(i64, Turn)> {
-    let active: Option<i64> = row.get(7)?;
+    let active: Option<i64> = row.get(5)?;
     let active = active.map(|active| u16::try_from(active).map_err(|_| corrupt("an active message")));
-    let shares = match [optional_id(row, 8)?, optional_id(row, 9)?] {
-        [Some(first), Some(last)] => Some(Stretch { first, last }),
-        [None, None] => None,
-        _ => return Err(corrupt("a link's stretch")),
-    };
     let turn = Turn {
         id: required_id(row, 1, "an id")?,
-        parent: optional_id(row, 2)?,
-        label: row.get(3)?,
-        hidden: row.get(4)?,
-        time_created: time(row.get(5)?)?,
-        time_modified: row.get::<_, Option<i64>>(6)?.map(time).transpose()?,
+        hidden: row.get(2)?,
+        time_created: time(row.get(3)?)?,
+        time_modified: row.get::<_, Option<i64>>(4)?.map(time).transpose()?,
         active_message: active.transpose()?,
         alternates: Vec::new(),
-        shares,
-        copy_of: optional_id(row, 10)?,
     };
     Ok((row.get(0)?, turn))
 }
@@ -946,9 +901,6 @@ impl Messages {
 }
 
 fn place_messages(turn: &mut Turn, mut messages: Vec<(i64, Message)>) -> Done<()> {
-    if turn.shares.is_some() && (!messages.is_empty() || turn.active_message.is_some()) {
-        return Err(corrupt("a link's stretch"));
-    }
     if messages.len() > SWIPE_LIMIT {
         return Err(corrupt("a turn's message count"));
     }
@@ -956,61 +908,8 @@ fn place_messages(turn: &mut Turn, mut messages: Vec<(i64, Message)>) -> Done<()
     let mut alternates = Vec::with_capacity(messages.len());
     alternates.extend(messages.into_iter().map(|(_, message)| message));
     turn.alternates = alternates;
-    let valid = match turn.active_message {
-        None => turn.alternates.is_empty(),
-        Some(active) => usize::from(active) < turn.alternates.len(),
-    };
-    if !valid {
+    if turn.active_message.is_none_or(|active| usize::from(active) >= turn.alternates.len()) {
         return Err(corrupt("an active message"));
-    }
-    Ok(())
-}
-
-fn check_tree<T: Linked>(turns: &[T]) -> Done<()> {
-    let at: HashMap<Uuid, usize> = turns.iter().enumerate().map(|(index, turn)| (turn.id(), index)).collect();
-    check_parents(turns, &at)?;
-    for turn in turns {
-        let Some((first, last)) = turn.stretch() else {
-            continue;
-        };
-        if !at.contains_key(&first) {
-            return Err(corrupt("a link's stretch"));
-        }
-        let mut walker = Walker::stretch(turn.id(), first, last);
-        for _ in 0..=turns.len() {
-            let Some(&id) = walker.next() else {
-                break;
-            };
-            let node = &turns[*at.get(&id).ok_or_else(|| corrupt("a link's stretch"))?];
-            walker.visit(id, node.parent_id(), node.stretch());
-        }
-        if walker.next().is_some() || walker.broken() {
-            return Err(corrupt("a link's stretch"));
-        }
-    }
-    Ok(())
-}
-
-fn check_parents<T: Linked>(turns: &[T], at: &HashMap<Uuid, usize>) -> Done<()> {
-    let mut rooted = vec![false; turns.len()];
-    let mut chain = Vec::new();
-    for (index, turn) in turns.iter().enumerate() {
-        chain.push(index);
-        let mut parent = turn.parent_id();
-        while let Some(id) = parent {
-            let next = *at.get(&id).ok_or_else(|| corrupt("a turn's parent"))?;
-            if rooted[next] {
-                break;
-            }
-            if chain.len() > turns.len() {
-                return Err(corrupt("a turn's parent"));
-            }
-            chain.push(next);
-            parent = turns[next].parent_id();
-        }
-        for index in chain.drain(..) {
-            rooted[index] = true;
-        }
     }
     Ok(())
 }
@@ -1019,7 +918,7 @@ fn read_bundle(connection: &Connection) -> Done<Bundle> {
     let (meta, state) = read_chat(connection)?;
     let mut turns = Vec::new();
     let mut at: HashMap<Uuid, usize> = HashMap::new();
-    each_row(connection, &format!("SELECT {TURN_COLUMNS} FROM turn ORDER BY seq"), [], |row| {
+    each_row(connection, &format!("SELECT {TURN_COLUMNS} FROM turn ORDER BY position"), [], |row| {
         let (_, turn) = read_turn(row)?;
         at.insert(turn.id, turns.len());
         turns.push(turn);
@@ -1036,44 +935,8 @@ fn read_bundle(connection: &Connection) -> Done<Bundle> {
     for (turn, messages) in turns.iter_mut().zip(placed) {
         place_messages(turn, messages)?;
     }
-    check_tree(&turns)?;
-    if let Some(leaf) = state.leaf
-        && !turns.iter().any(|turn| turn.id == leaf)
-    {
-        return Err(corrupt("the leaf"));
-    }
     let turns = turns.into_iter().map(Arc::new).collect();
     Ok(Bundle { meta, state, turns, draft: read_draft(connection)?, inputs: read_inputs(connection)? })
-}
-
-pub(crate) struct Batch {
-    pub(crate) turns: Vec<Arc<Turn>>,
-    pub(crate) joins: Option<Joins>,
-}
-
-pub(crate) struct Read {
-    pub(crate) path: Vec<Shape>,
-    pub(crate) order: Vec<Option<usize>>,
-    pub(crate) at: Vec<usize>,
-    pub(crate) branches: Vec<Turn>,
-}
-
-impl Read {
-    pub(crate) fn links(&self) -> Vec<Shape> {
-        let mut branches = self.branches.iter();
-        (self.order.iter())
-            .map(|slot| match slot {
-                Some(at) => self.path[*at],
-                None => shaped(branches.next().expect("the order names each branch turn once")),
-            })
-            .collect()
-    }
-}
-
-type Walked = (i64, Shape);
-
-fn shaped(turn: &Turn) -> Shape {
-    (turn.id, turn.parent, turn.stretch())
 }
 
 const CHUNK: usize = 8192;
@@ -1084,145 +947,43 @@ pub(crate) struct Reader {
     store: Store,
     connection: Connection,
     messages: Messages,
-    leaf: Option<Uuid>,
-    walker: Walker<Uuid>,
-    linked: bool,
-    positions: usize,
-    pub(crate) joins: Option<Joins>,
-    seen: HashSet<Uuid>,
-    after: i64,
-    walked: Vec<Walked>,
-    branches: Vec<(i64, Turn)>,
+    before: i64,
+    read: usize,
     pub(crate) total: usize,
-}
-
-struct Fetching<'a> {
-    remembered: Remembered<'a, Shape>,
-    connection: &'a Connection,
-    fetched: HashMap<Uuid, (Option<Uuid>, Option<Uuid>)>,
-    climbs: HashMap<Uuid, (Option<Uuid>, Uuid)>,
-}
-
-impl Joined for Fetching<'_> {
-    type Error = Fault;
-
-    fn position(&self, turn: Uuid) -> Option<usize> {
-        self.remembered.position(turn)
-    }
-
-    fn reach(&mut self, from: Uuid, limit: usize) -> Done<Reached> {
-        let (mut id, mut climbed, mut below) = (from, Vec::new(), None);
-        let reached = loop {
-            if self.remembered.held(id).is_some() {
-                break Some(id);
-            }
-            if let Some(&(reached, last)) = self.climbs.get(&id) {
-                below = Some(last);
-                break reached;
-            }
-            if climbed.len() > limit {
-                return Err(self.endless());
-            }
-            let (parent, shared) = self.node(id)?;
-            below = Some(shared.unwrap_or(id));
-            climbed.push(id);
-            match parent {
-                Some(parent) => id = parent,
-                None => break None,
-            }
-        };
-        let steps = climbed.len();
-        if let Some(last) = below {
-            for each in climbed {
-                self.climbs.insert(each, (reached, last));
-            }
-        }
-        let held = reached.and_then(|reached| self.remembered.held(reached));
-        Ok(Reached { held, below, steps })
-    }
-
-    fn endless(&self) -> Fault {
-        corrupt("a link's stretch")
-    }
-}
-
-impl Fetching<'_> {
-    fn node(&mut self, id: Uuid) -> Done<(Option<Uuid>, Option<Uuid>)> {
-        if let Some(known) = self.remembered.node(id) {
-            return Ok(known);
-        }
-        if let Some(&known) = self.fetched.get(&id) {
-            return Ok(known);
-        }
-        let sql = "SELECT parent, first_turn FROM turn WHERE id = ?1";
-        let row = self.connection.query_row(sql, [id.as_bytes()], |row| Ok((optional_id(row, 0), optional_id(row, 1))));
-        let (parent, first) = row.optional()?.ok_or_else(|| corrupt("a link's stretch"))?;
-        let found = (parent?, first?);
-        self.fetched.insert(id, found);
-        Ok(found)
-    }
 }
 
 impl Reader {
     pub(crate) fn read(&self) -> usize {
-        self.walked.len() + self.branches.len()
+        self.read
     }
 
-    pub(crate) fn positions(&self) -> usize {
-        self.positions
-    }
-
-    pub(crate) fn path_read(&self) -> bool {
-        self.linked
-    }
-
-    pub(crate) fn next(&mut self, count: usize) -> Result<Option<Batch>> {
-        if self.path_read() {
+    pub(crate) fn next(&mut self, count: usize) -> Result<Option<Vec<Arc<Turn>>>> {
+        if self.read >= self.total {
             return Ok(None);
         }
-        let turns = self.path_turns(count);
-        Ok(Some(Batch { turns: self.store.done(turns)?, joins: self.joins.take() }))
+        let turns = self.turns(count);
+        self.store.done(turns).map(Some)
     }
 
-    pub(crate) fn branches(&mut self, count: usize) -> Result<bool> {
-        if self.read() >= self.total {
-            return Ok(false);
-        }
-        let read = self.branch_turns(count);
-        Ok(self.store.done(read)? > 0 && self.read() < self.total)
-    }
-
-    pub(crate) fn finish(self) -> Result<Read> {
-        let Reader { store, connection, messages, walked, branches, .. } = self;
-        let finish = || -> Done<Read> {
+    pub(crate) fn finish(self) -> Result<()> {
+        let Reader { store, connection, messages, .. } = self;
+        store.done((|| {
             let count: i64 = connection.query_row("SELECT count(*) FROM message", [], |row| row.get(0))?;
             if usize::try_from(count).ok() != Some(messages.read) {
                 return Err(corrupt("a message's turn"));
             }
-            let mut sorted: Vec<usize> = (0..walked.len()).collect();
-            sorted.sort_unstable_by_key(|&at| walked[at].0);
-            let mut seqs = branches.iter().map(|&(seq, _)| seq).peekable();
-            let (mut order, mut at) = (Vec::with_capacity(walked.len() + branches.len()), vec![0; walked.len()]);
-            for step in sorted {
-                while seqs.next_if(|&seq| seq < walked[step].0).is_some() {
-                    order.push(None);
-                }
-                at[step] = order.len();
-                order.push(Some(step));
-            }
-            order.extend(seqs.map(|_| None));
-            let path = walked.into_iter().map(|(_, shape)| shape).collect();
-            let read = Read { path, order, at, branches: branches.into_iter().map(|(_, turn)| turn).collect() };
-            check_tree(&read.links())?;
-            Ok(read)
-        };
-        store.done(finish())
+            Ok(())
+        })())
     }
 
-    fn with_messages(&mut self, found: Vec<(i64, Turn)>) -> Done<Vec<(i64, Turn)>> {
+    fn turns(&mut self, count: usize) -> Done<Vec<Arc<Turn>>> {
+        let sql = format!("SELECT {TURN_COLUMNS} FROM turn WHERE position < ?1 ORDER BY position DESC LIMIT ?2");
+        let limit = i64::try_from(count.max(1)).unwrap_or(i64::MAX);
+        let mut found = rows(&self.connection, &sql, params![self.before, limit], read_turn)?;
+        self.before = found.last().ok_or_else(|| corrupt("a turn's position"))?.0;
+        found.reverse();
         let mut placed: Placed = found.iter().map(|_| Vec::with_capacity(1)).collect();
-        let owned = found.iter().filter(|(_, turn)| turn.shares.is_none());
-        let ids: Vec<&[u8]> = owned.map(|(_, turn)| &turn.id.as_bytes()[..]).collect();
+        let ids: Vec<&[u8]> = found.iter().map(|(_, turn)| &turn.id.as_bytes()[..]).collect();
         let slots: HashMap<Uuid, usize> = found.iter().enumerate().map(|(slot, (_, turn))| (turn.id, slot)).collect();
         let (connection, messages) = (&self.connection, &mut self.messages);
         let sql = |marks: &str| messages_sql(&format!(" WHERE m.turn IN ({marks})"));
@@ -1233,96 +994,12 @@ impl Reader {
         })?;
         messages.fill(connection, &mut placed)?;
         let mut turns = Vec::with_capacity(found.len());
-        for ((seq, mut turn), messages) in found.into_iter().zip(placed) {
+        for ((_, mut turn), messages) in found.into_iter().zip(placed) {
             place_messages(&mut turn, messages)?;
-            turns.push((seq, turn));
+            turns.push(Arc::new(turn));
         }
+        self.read += turns.len();
         Ok(turns)
-    }
-
-    fn path_turns(&mut self, count: usize) -> Done<Vec<Arc<Turn>>> {
-        let mut found = Vec::new();
-        let mut positions = 0;
-        let mut statement = self.connection.prepare(&format!("SELECT {TURN_COLUMNS} FROM turn WHERE id = ?1"))?;
-        while positions < count
-            && let Some(&id) = self.walker.next()
-        {
-            let what = if self.seen.is_empty() { "the leaf" } else { "a turn's parent" };
-            let row = statement.query_row([id.as_bytes()], |row| Ok(read_turn(row))).optional()?;
-            let (seq, turn) = row.ok_or_else(|| corrupt(what))??;
-            if !self.seen.insert(turn.id) {
-                return Err(corrupt("a turn's parent"));
-            }
-            self.walker.visit(turn.id, turn.parent, turn.stretch());
-            positions += usize::from(turn.shares.is_none());
-            found.push((seq, turn));
-        }
-        drop(statement);
-        if self.walker.broken() {
-            return Err(corrupt("a link's stretch"));
-        }
-        self.positions += positions;
-        found.reverse();
-        let turns = self.with_messages(found)?;
-        self.walked.extend(turns.iter().map(|(seq, turn)| (*seq, shaped(turn))));
-        let mut turns: Vec<Arc<Turn>> = turns.into_iter().map(|(_, turn)| Arc::new(turn)).collect();
-        if self.walker.next().is_none() && !self.linked {
-            turns.extend(self.link_turns()?.into_iter().map(Arc::new));
-        }
-        Ok(turns)
-    }
-
-    fn link_turns(&mut self) -> Done<Vec<Turn>> {
-        let sql = format!("SELECT {TURN_COLUMNS} FROM turn WHERE first_turn IS NOT NULL ORDER BY seq");
-        let mut links = Vec::new();
-        let mut found = Vec::new();
-        each_row(&self.connection, &sql, [], |row| {
-            let (seq, turn) = read_turn(row)?;
-            let stretch = turn.shares.ok_or_else(|| corrupt("a link's stretch"))?;
-            links.push((turn.id, stretch));
-            if self.seen.insert(turn.id) {
-                self.walked.push((seq, shaped(&turn)));
-                found.push(turn);
-            }
-            Ok(())
-        })?;
-        let shapes: Vec<Shape> = self.walked.iter().map(|&(_, walked)| walked).collect();
-        let known = Links::new(&shapes);
-        let branch = Branch::walk(&shapes, &known, self.leaf, 0);
-        let remembered = Remembered::new(&shapes, &known, &branch);
-        let mut fetching =
-            Fetching { remembered, connection: &self.connection, fetched: HashMap::new(), climbs: HashMap::new() };
-        let mut joins = std::collections::BTreeMap::new();
-        for (id, stretch) in links {
-            if let Some(join) = walk::join(stretch.first, stretch.last, &mut fetching, self.total)? {
-                joins.insert(id, join);
-            }
-        }
-        self.joins = Some(Joins(joins));
-        self.linked = true;
-        Ok(found)
-    }
-
-    fn branch_turns(&mut self, count: usize) -> Done<usize> {
-        let mut statement =
-            self.connection.prepare(&format!("SELECT {TURN_COLUMNS} FROM turn WHERE seq > ?1 ORDER BY seq"))?;
-        let mut rows = statement.query([self.after])?;
-        let mut found = Vec::new();
-        while found.len() < count
-            && let Some(row) = rows.next()?
-        {
-            let (seq, id): (i64, Uuid) = (row.get(0)?, required_id(row, 1, "an id")?);
-            self.after = seq;
-            if !self.seen.contains(&id) {
-                found.push(read_turn(row)?);
-            }
-        }
-        drop(rows);
-        drop(statement);
-        let turns = self.with_messages(found)?;
-        let read = turns.len();
-        self.branches.extend(turns);
-        Ok(read)
     }
 }
 

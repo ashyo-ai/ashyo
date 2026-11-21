@@ -173,7 +173,7 @@ pub fn add_model_turn(runtime: &Runtime, id: &str, content: &str) -> Uuid {
 pub fn turn_view(runtime: &Runtime, id: &str, turn: Uuid) -> TurnView {
     let view = |chat: &mut Chat| {
         let index = u32::try_from(chat.turn_position(turn).unwrap()).unwrap();
-        TurnView { turn: Arc::clone(chat.find_turn(turn).unwrap()), index, was: None }
+        TurnView { turn: Arc::clone(chat.find_turn(turn).unwrap()), index }
     };
     runtime.with_chat(id, view).unwrap()
 }

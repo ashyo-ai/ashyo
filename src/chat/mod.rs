@@ -3,7 +3,6 @@ mod database;
 mod domain;
 mod error;
 mod load;
-mod place;
 mod read;
 mod records;
 mod settings;
@@ -13,7 +12,6 @@ pub(crate) mod tests;
 mod timestamp;
 mod turn;
 mod unsaved;
-mod walk;
 mod write;
 
 use std::collections::BTreeMap;
@@ -30,9 +28,8 @@ pub use content::Text;
 pub use database::{Fault, Records, Store, hash};
 pub(crate) use database::{Reader, default_name, hex};
 pub(crate) use domain::chat_name;
-pub use domain::{Branched, Chat, collapse_extra_whitespace};
+pub use domain::{Chat, Spliced, collapse_extra_whitespace};
 pub use error::{Error, Result};
-pub(crate) use load::Finished;
 pub use load::Unloaded;
 pub(crate) use read::parse_settings;
 pub use read::parse_state;
@@ -80,25 +77,6 @@ pub struct State {
     #[serde(flatten, serialize_with = "write::selections")]
     pub selections: BTreeMap<Kind, Selection>,
     pub lore: LoreSettings,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub leaf: Option<Uuid>,
-    #[serde(skip_serializing_if = "TreeViewKind::is_all")]
-    pub tree_view: TreeViewKind,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TreeViewKind {
-    #[default]
-    All,
-    ActiveBranch,
-}
-
-impl TreeViewKind {
-    #[expect(clippy::trivially_copy_pass_by_ref)]
-    fn is_all(&self) -> bool {
-        *self == TreeViewKind::All
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -110,21 +88,11 @@ pub struct Selection {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Turn {
     pub id: Uuid,
-    pub parent: Option<Uuid>,
-    pub label: Option<String>,
     pub hidden: bool,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
     pub active_message: Option<u16>,
     pub alternates: Vec<Message>,
-    pub shares: Option<Stretch>,
-    pub copy_of: Option<Uuid>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Stretch {
-    pub first: Uuid,
-    pub last: Uuid,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -58,10 +58,8 @@ impl Runtime {
             Generate::Send(ref content) => {
                 let chat = Runtime::streamable_chat(&mut shared, chat_id)?.clone();
                 let content = typed(&chat, &config, content)?;
-                let draft = (!content.is_empty()).then(|| Turn {
-                    parent: chat.leaf(),
-                    ..Turn::with_source(Message::human(&chat, &config, content), &chat.source)
-                });
+                let draft = (!content.is_empty())
+                    .then(|| Turn::with_source(Message::human(&chat, &config, content), &chat.source));
                 (chat, draft, (GenerationType::Send, None))
             }
             Generate::Swipe(turn_id) => {
@@ -105,30 +103,27 @@ impl Runtime {
             _ => {
                 let Some(turn) = chat.prompt_snapshots.get(&reply).map(|snapshot| snapshot.history_start()) else {
                     chat.context_marker = Some(ContextMarker::Reading(reply));
-                    let sources = chat.unsaved.origins(reply).collect();
                     let store = self.store(&Runtime::chat_name(shared, shared.chat(chat_id)?));
                     drop(guard);
-                    self.start_context_marker_read(chat_id, reply, store, sources);
+                    self.start_context_marker_read(chat_id, reply, store);
                     return None;
                 };
                 chat.context_marker = Some(ContextMarker::Read(reply, turn));
                 turn
             }
         };
-        chat.standing_turn(turn?)
+        turn.filter(|&turn| chat.find_turn(turn).is_ok())
     }
 
-    fn start_context_marker_read(&self, chat_id: &str, reply: Uuid, store: Store, sources: Vec<Uuid>) {
+    fn start_context_marker_read(&self, chat_id: &str, reply: Uuid, store: Store) {
         let read = move |_: &Runtime| -> Result<Option<Uuid>> {
             let Some(records) = store.records()? else {
                 return Ok(None);
             };
-            for source in sources {
-                if let Some(record) = records.record(source)? {
-                    return Ok(context::read_history_start(&records, &record)?);
-                }
+            match records.record(reply)? {
+                Some(record) => Ok(context::read_history_start(&records, &record)?),
+                None => Ok(None),
             }
-            Ok(None)
         };
         let chat_id = chat_id.to_owned();
         self.spawn_worker("context-marker", read, move |runtime, read| {

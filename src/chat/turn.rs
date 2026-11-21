@@ -3,8 +3,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::{
-    Chat, Direction, Hash, Message, ModelReply, Role, SWIPE_LIMIT, SYSTEM_NAME, Source, Stretch, Text, Timestamp,
-    Tokens, Turn,
+    Chat, Direction, Hash, Message, ModelReply, Role, SWIPE_LIMIT, SYSTEM_NAME, Source, Text, Timestamp, Tokens, Turn,
 };
 use crate::config::{Config, Kind};
 
@@ -99,41 +98,16 @@ impl Turn {
     }
 
     pub fn with_source(message: Message, source: &Source) -> Turn {
-        let mut turn = Turn::bare(None, None, source);
-        turn.append_item(message, source.now());
-        turn
-    }
-
-    pub(super) fn link(first: Uuid, last: Uuid, parent: Option<Uuid>, source: &Source) -> Turn {
-        Turn::bare(parent, Some(Stretch { first, last }), source)
-    }
-
-    fn bare(parent: Option<Uuid>, shares: Option<Stretch>, source: &Source) -> Turn {
-        Turn {
+        let mut turn = Turn {
             id: source.id(),
-            parent,
-            label: None,
             hidden: false,
             time_created: source.now(),
             time_modified: None,
             active_message: None,
             alternates: Vec::new(),
-            shares,
-            copy_of: None,
-        }
-    }
-
-    pub(super) fn copied(mut self, source: &Source) -> Turn {
-        self.id = source.id();
-        self.copy_of = None;
-        for message in &mut self.alternates {
-            message.id = source.id();
-        }
-        self
-    }
-
-    pub(super) fn hangs_from(&self, id: Uuid) -> bool {
-        self.parent == Some(id) || self.shares.is_some_and(|stretch| stretch.first == id || stretch.last == id)
+        };
+        turn.append_item(message, source.now());
+        turn
     }
 
     pub(super) fn mark_moved(&mut self) {

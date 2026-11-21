@@ -1,13 +1,10 @@
-use std::cell::Ref;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use uuid::Uuid;
 
 use super::load::Unloaded;
-use super::place::{Branch, Grown, Joins, Key, Links, Placed, Placement, Remembered};
-use super::walk::{self, Join, Walker};
-use super::{Direction, Error, Hash, Message, Named, Naming, Result, Source, State, Stretch, Timestamp, Turn, Unsaved};
+use super::{Direction, Error, Hash, Message, Named, Naming, Result, Source, State, Timestamp, Turn, Unsaved};
 use crate::config::Config;
 use crate::context::{ContextMarker, Snapshot};
 use crate::prompt::apply_context_formatting;
@@ -23,29 +20,22 @@ pub struct Chat {
     pub turns: Arc<Vec<Arc<Turn>>>,
     pub streaming: bool,
     pub prompt_snapshots: HashMap<Uuid, Arc<Snapshot>>,
-    pub snapshot_origins: HashMap<Uuid, Uuid>,
     pub prompt_total: Option<i64>,
     pub context_marker: Option<ContextMarker>,
     pub opening: u64,
     pub named: Option<(Naming, Named)>,
     pub unsaved: Unsaved,
-    pub placement: Placement,
     pub unloaded: Option<Unloaded>,
-    pub joins: Joins,
     pub draft: String,
     pub inputs: Vec<String>,
     pub source: Source,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Branched {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Spliced {
     pub from: usize,
-    pub copies: Vec<(Uuid, Uuid)>,
-}
-
-enum Item {
-    Copy(Box<Turn>),
-    Share(usize, usize),
+    pub gone: usize,
+    pub laid: usize,
 }
 
 pub fn collapse_extra_whitespace(text: &str) -> String {
@@ -75,15 +65,12 @@ impl Chat {
             turns: Arc::default(),
             streaming: false,
             prompt_snapshots: HashMap::new(),
-            snapshot_origins: HashMap::new(),
             prompt_total: None,
             context_marker: None,
             opening: 0,
             named: None,
             unsaved: Unsaved::fresh(),
-            placement: Placement::default(),
             unloaded: None,
-            joins: Joins::default(),
             draft: String::new(),
             inputs: Vec::new(),
             source,
@@ -100,103 +87,15 @@ impl Chat {
         if self.streaming {
             return Err(Error::StreamingInProgress);
         }
-        if self.unloaded.as_ref().is_some_and(Unloaded::partial) {
-            return Err(Error::StillLoading);
-        }
-        Ok(())
+        self.check_loaded()
     }
 
-    pub fn path_read(&self) -> bool {
-        self.unloaded.as_ref().is_none_or(|unloaded| unloaded.path)
+    fn check_loaded(&self) -> Result<()> {
+        if self.unloaded.is_some() { Err(Error::StillLoading) } else { Ok(()) }
     }
 
     pub fn above(&self) -> usize {
         self.unloaded.as_ref().map_or(0, |unloaded| unloaded.above)
-    }
-
-    pub fn leaf(&self) -> Option<Uuid> {
-        self.state.leaf
-    }
-
-    fn indexed(&self) {
-        let mut cell = self.placement.0.borrow_mut();
-        if cell.as_ref().is_none_or(|placed| placed.count() != self.turns.len()) {
-            *cell = Some(Arc::new(Placed::new(&self.turns)));
-        }
-    }
-
-    fn links(&self) -> Ref<'_, Links> {
-        self.indexed();
-        Ref::map(self.placement.0.borrow(), |placed| &placed.as_ref().expect("the placement was just made").links)
-    }
-
-    pub(super) fn placed(&self) -> Ref<'_, Placed> {
-        self.indexed();
-        {
-            let mut cell = self.placement.0.borrow_mut();
-            let placed = cell.as_mut().expect("the placement was just made");
-            let (leaf, above) = (self.leaf(), self.above());
-            if placed.branch.as_ref().is_none_or(|branch| branch.above != above) || placed.leaf != leaf {
-                Arc::make_mut(placed).walked(&self.turns, leaf, above);
-            }
-        }
-        Ref::map(self.placement.0.borrow(), |placed| &**placed.as_ref().expect("the placement was just made"))
-    }
-
-    pub(super) fn place_merged(&mut self, from: usize) {
-        let above = self.above();
-        let fresh = |placed: &&mut Placed| placed.count() == from;
-        match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh) {
-            Some(placed) => placed.merged(&self.turns, from, above),
-            None => self.displace(),
-        }
-    }
-
-    pub(super) fn displace(&self) {
-        self.placement.0.take();
-    }
-
-    fn reshape(&mut self) {
-        match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut) {
-            Some(placed) => placed.branch = None,
-            None => self.displace(),
-        }
-    }
-
-    pub(super) fn land_placement(&mut self, mut links: Links, branch: Branch) {
-        links.settle(&self.turns);
-        let placed = Placed::landed(links, self.state.leaf, branch);
-        self.placement = Placement(std::cell::RefCell::new(Some(Arc::new(placed))));
-    }
-
-    fn relink(&mut self, index: usize) {
-        let turns = &self.turns;
-        match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(|placed| placed.count() == turns.len())
-        {
-            Some(placed) => placed.links.relink(turns, index),
-            None => self.displace(),
-        }
-    }
-
-    fn place_split(&mut self, position: usize, splits: &[(usize, usize)]) {
-        let branch = (self.placement.0.get_mut().as_mut().and_then(Arc::get_mut))
-            .and_then(|placed| placed.branch.as_mut().and_then(Arc::get_mut))
-            .filter(|branch| branch.carries(position));
-        match branch {
-            Some(branch) => branch.split(position, splits),
-            None => self.reshape(),
-        }
-    }
-
-    fn place_branched(&mut self, from: usize, grown: &[Grown]) {
-        if let Some(placed) = self.placement.0.get_mut().as_mut().and_then(Arc::get_mut)
-            && let Some(branch) = placed.branch.as_mut().and_then(Arc::get_mut).filter(|branch| branch.carries(from))
-        {
-            branch.branched(from, grown);
-            placed.leaf = self.state.leaf;
-        } else {
-            self.reshape();
-        }
     }
 
     pub(super) fn turns_mut(&mut self) -> &mut Vec<Arc<Turn>> {
@@ -207,136 +106,45 @@ impl Chat {
         Arc::make_mut(&mut self.turns_mut()[index])
     }
 
-    pub fn path(&self) -> Vec<&Arc<Turn>> {
-        (self.placed().branch().path.iter()).map(|&index| &self.turns[index]).collect()
-    }
-
     pub fn item_count(&self) -> usize {
-        self.placed().branch().path.len() + self.above()
+        self.above() + self.turns.len()
     }
 
-    pub(crate) fn placed_index(&self, id: Uuid) -> Option<usize> {
-        self.links().index_of(&self.turns, id)
+    fn turn_index(&self, id: Uuid) -> Result<usize> {
+        self.turns.iter().rposition(|turn| turn.id == id).ok_or(Error::TurnNotFound)
     }
 
-    pub(super) fn turn_index(&self, id: Uuid) -> Result<usize> {
-        if let Some(index) = self.placed_index(id) {
-            return Ok(index);
+    fn indices(&self, ids: &[Uuid]) -> Result<Vec<usize>> {
+        self.check_loaded()?;
+        let ids: HashSet<Uuid> = ids.iter().copied().collect();
+        let named = self.turns.iter().enumerate().filter(|(_, turn)| ids.contains(&turn.id));
+        let found: Vec<usize> = named.map(|(at, _)| at).collect();
+        if found.is_empty() || found.len() < ids.len() {
+            return Err(Error::TurnNotFound);
         }
-        self.displace();
-        self.placed_index(id).ok_or(Error::TurnNotFound)
-    }
-
-    pub(crate) fn placed_turn(&self, id: Uuid) -> Option<(&Arc<Turn>, usize)> {
-        let index = self.placed_index(id)?;
-        let position = self.placed().branch().position(&self.turns, index)?;
-        Some((&self.turns[index], position))
+        Ok(found)
     }
 
     pub fn find_turn(&self, id: Uuid) -> Result<&Arc<Turn>> {
         Ok(&self.turns[self.turn_index(id)?])
     }
 
-    pub fn position(&self, id: Uuid) -> Option<usize> {
-        let index = self.turn_index(id).ok()?;
-        self.placed().branch().position(&self.turns, index)
-    }
-
-    fn turn_at(&self, position: usize) -> Result<usize> {
-        self.placed().branch().turn_at(position).ok_or(Error::TurnNotFound)
-    }
-
-    pub fn path_turn(&self, position: usize) -> Option<&Arc<Turn>> {
-        self.turn_at(position).ok().map(|index| &self.turns[index])
-    }
-
-    pub fn index_under(&self, parent: Option<Uuid>) -> usize {
-        let Some(index) = parent.and_then(|id| self.turn_index(id).ok()) else {
-            return 0;
-        };
-        let met = self.placed().branch().met(index);
-        if met.met() && met.level == 0 && met.end != super::place::NONE {
-            return met.end + 1;
-        }
-        self.chain(parent).len()
-    }
-
     pub fn turn_position(&self, id: Uuid) -> Result<usize> {
-        let index = self.turn_index(id)?;
-        if let Some(position) = self.placed().branch().position(&self.turns, index) {
-            return Ok(position);
-        }
-        Ok(self.chain(Some(id)).len().saturating_sub(1))
+        Ok(self.above() + self.turn_index(id)?)
+    }
+
+    pub fn turn_at(&self, position: usize) -> Option<&Arc<Turn>> {
+        self.turns.get(position.checked_sub(self.above())?)
     }
 
     pub(crate) fn latest_reply(&self) -> Option<Uuid> {
-        let placed = self.placed();
-        let reply = |&index: &usize| self.turns[index].active().filter(|message| message.reply.is_some());
-        (placed.branch().path.iter().rev()).find_map(reply).map(|message| message.id)
+        let reply = self.turns.iter().rev().find_map(|turn| turn.active().filter(|message| message.reply.is_some()));
+        reply.map(|message| message.id)
     }
 
-    pub(crate) fn standing_turn(&self, turn: Uuid) -> Option<Uuid> {
-        let placed = self.placed();
-        let (branch, links) = (placed.branch(), &placed.links);
-        if links.index_of(&self.turns, turn).is_some_and(|index| branch.position(&self.turns, index).is_some()) {
-            return Some(turn);
-        }
-        let leads_back = |copy: &Turn| {
-            let mut source = copy.copy_of;
-            for _ in 0..self.turns.len() {
-                match source {
-                    Some(id) if id == turn => return true,
-                    Some(id) => source = links.index_of(&self.turns, id).and_then(|index| self.turns[index].copy_of),
-                    None => return false,
-                }
-            }
-            false
-        };
-        (branch.path.iter().rev()).map(|&index| &*self.turns[index]).find(|copy| leads_back(copy)).map(|copy| copy.id)
-    }
-
-    pub(crate) fn snapshot_origin(&self, message_id: Uuid) -> Uuid {
-        self.snapshot_origins.get(&message_id).copied().unwrap_or(message_id)
-    }
-
-    pub fn numbers(&self, message_id: Uuid) -> HashMap<Uuid, usize> {
-        let Ok(turn) = self.message_turn(message_id) else {
-            return HashMap::new();
-        };
-        let held = (self.chain(Some(turn.id)).into_iter()).filter(|&index| self.turns[index].active().is_some());
-        let mut numbers = HashMap::new();
-        for (at, index) in held.enumerate() {
-            let mut turn = &*self.turns[index];
-            numbers.insert(turn.id, at + 1);
-            while let Some(replaced) = turn.copy_of
-                && !numbers.contains_key(&replaced)
-            {
-                numbers.insert(replaced, at + 1);
-                let Ok(next) = self.find_turn(replaced) else {
-                    break;
-                };
-                turn = next;
-            }
-        }
-        numbers
-    }
-
-    pub(crate) fn chain(&self, end: Option<Uuid>) -> Vec<usize> {
-        let links = self.links();
-        let mut walker = Walker::chain(end.map(|id| links.key(&self.turns, id)));
-        let mut found = Vec::new();
-        for _ in 0..self.turns.len() {
-            let Some(&Key::At(index)) = walker.next() else {
-                break;
-            };
-            let stretch = links.stretch(&self.turns, index);
-            if stretch.is_none() {
-                found.push(index);
-            }
-            walker.visit(Key::At(index), links.parent(&self.turns, index), stretch);
-        }
-        found.reverse();
-        found
+    pub fn numbers(&self) -> HashMap<Uuid, usize> {
+        let above = self.above();
+        self.turns.iter().enumerate().map(|(at, turn)| (turn.id, above + at + 1)).collect()
     }
 
     fn message_position(&self, id: Uuid) -> Result<(usize, usize)> {
@@ -355,17 +163,7 @@ impl Chat {
 
     fn message_at(&self, turn: Uuid, id: Uuid) -> Result<(usize, usize)> {
         let index = self.turn_index(turn)?;
-        let mut source = &*self.turns[index];
-        for _ in 0..self.turns.len() {
-            if let Some(message) = source.message_index(id) {
-                return Ok((index, message));
-            }
-            let Some(copied) = source.copy_of else {
-                break;
-            };
-            source = self.find_turn(copied).map_err(|_| Error::MessageNotFound)?;
-        }
-        Err(Error::MessageNotFound)
+        Ok((index, self.turns[index].message_index(id).ok_or(Error::MessageNotFound)?))
     }
 
     pub fn turn_message(&self, turn: Uuid, id: Uuid) -> Result<&Message> {
@@ -374,14 +172,17 @@ impl Chat {
     }
 
     pub fn stamp_content_tokens(&mut self, stamps: &HashMap<(Uuid, Uuid), (u32, Hash)>) -> bool {
-        let stamped: Vec<(usize, usize, u32, Hash)> = (stamps.iter())
-            .filter_map(|(&(turn, id), (tokens, hash))| {
-                let index = self.placed_index(turn)?;
-                let message = self.turns[index].message_index(id)?;
-                let text = &self.turns[index].alternates[message].content;
-                text.matches(hash).then_some((index, message, *tokens, *hash))
-            })
-            .collect();
+        let named: HashSet<Uuid> = stamps.keys().map(|&(turn, _)| turn).collect();
+        let mut stamped = Vec::new();
+        for (index, turn) in self.turns.iter().enumerate().filter(|(_, turn)| named.contains(&turn.id)) {
+            for (message, said) in turn.alternates.iter().enumerate() {
+                if let Some(&(tokens, hash)) = stamps.get(&(turn.id, said.id))
+                    && said.content.matches(&hash)
+                {
+                    stamped.push((index, message, tokens, hash));
+                }
+            }
+        }
         if stamped.is_empty() {
             return false;
         }
@@ -400,8 +201,7 @@ impl Chat {
     }
 
     pub fn tail_turn(&self) -> Option<&Arc<Turn>> {
-        let index = *self.placed().branch().path.last()?;
-        Some(&self.turns[index])
+        self.turns.last()
     }
 
     pub fn mark_modified(&mut self) {
@@ -409,437 +209,65 @@ impl Chat {
         self.unsaved.change_state();
     }
 
-    pub(super) fn hangs_from(&self, id: Uuid) -> bool {
-        self.turns.iter().any(|turn| turn.hangs_from(id))
+    pub(super) fn remove_turn(&mut self, index: usize) {
+        let turn = self.turns_mut().remove(index);
+        self.forget(&turn);
     }
 
-    pub(super) fn remove_turn(&mut self, index: usize) -> Arc<Turn> {
-        self.displace();
-        let turn = self.turns_mut().remove(index);
+    fn forget(&mut self, turn: &Turn) {
         self.unsaved.remove(turn.id);
         for message in &turn.alternates {
             self.prompt_snapshots.remove(&message.id);
-            self.snapshot_origins.remove(&message.id);
-        }
-        turn
-    }
-
-    fn push_turn(&mut self, turn: Turn) -> usize {
-        let leads = self.leaf() == Some(turn.id);
-        let before = if leads { turn.parent } else { self.state.leaf };
-        let (count, above) = (self.turns.len(), self.above());
-        let fresh = |placed: &&mut Placed| {
-            placed.count() == count
-                && (placed.branch.as_ref()).is_none_or(|branch| placed.leaf == before && branch.above == above)
-        };
-        let added = match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh) {
-            Some(placed) => placed.add(&self.turns, &turn, leads),
-            None => false,
-        };
-        if !added {
-            self.displace();
-        }
-        self.unsaved.append(turn.id);
-        self.turns_mut().push(Arc::new(turn));
-        count
-    }
-
-    fn copy_turn(&mut self, turn: Turn) -> Turn {
-        let sources: Vec<Uuid> = turn.alternates.iter().map(|message| message.id).collect();
-        let copy = turn.copied(&self.source);
-        for (&source, made) in sources.iter().zip(&copy.alternates) {
-            if let Some(snapshot) = self.prompt_snapshots.get(&source) {
-                self.prompt_snapshots.insert(made.id, Arc::clone(snapshot));
-                let origin = self.snapshot_origin(source);
-                self.snapshot_origins.insert(made.id, origin);
-            }
-            self.unsaved.copy(made.id, source);
-        }
-        copy
-    }
-
-    fn name(&mut self, position: usize) -> Result<usize> {
-        let (index, plan, next) = {
-            let placed = self.placed();
-            let branch = placed.branch();
-            let index = branch.turn_at(position).ok_or(Error::TurnNotFound)?;
-            let met = branch.met(index);
-            if met.top == index {
-                return Ok(index);
-            }
-            if branch.met(met.top).end == position {
-                return Ok(met.top);
-            }
-            let mut plan = Vec::new();
-            let mut frame = met.frame;
-            loop {
-                let found = branch.met(frame);
-                if !found.met() {
-                    return Err(Error::TurnNotFound);
-                }
-                plan.push((frame, found.end));
-                if frame == met.top {
-                    break;
-                }
-                frame = found.frame;
-            }
-            let next = branch.turn_at(position + 1).map(|next| self.turns[next].id);
-            (index, plan, next)
-        };
-        let mut naming = index;
-        let mut splits = Vec::new();
-        for (frame, end) in plan {
-            if end == position {
-                naming = frame;
-                continue;
-            }
-            let first = next.ok_or(Error::TurnNotFound)?;
-            let link = &self.turns[frame];
-            let stretch = link.shares.ok_or(Error::TurnNotFound)?;
-            let upper = Turn::link(stretch.first, self.turns[naming].id, link.parent, &self.source);
-            let id = link.id;
-            let turn = self.turn_mut(frame);
-            turn.shares = Some(Stretch { first, last: stretch.last });
-            turn.parent = Some(upper.id);
-            self.unsaved.change(id);
-            naming = self.push_turn(upper);
-            self.relink(frame);
-            splits.push((frame, naming));
-        }
-        self.place_split(position, &splits);
-        Ok(naming)
-    }
-
-    fn reaches_through(&self, link: usize, turn: usize, node: Option<usize>) -> Option<bool> {
-        let links = self.links();
-        let (first, last) = links.stretch(&self.turns, link)?;
-        let mut walker = Walker::stretch(Key::At(link), first, last);
-        for _ in 0..=self.turns.len() {
-            let Some(&next) = walker.next() else {
-                return Some(false);
-            };
-            let Key::At(step) = next else {
-                return None;
-            };
-            if step == turn {
-                return Some(node.is_some_and(|node| walker.holds(&Key::At(node))));
-            }
-            walker.visit(next, links.parent(&self.turns, step), links.stretch(&self.turns, step));
-        }
-        Some(false)
-    }
-
-    fn starting_from(&self, source: usize) -> Vec<usize> {
-        let held = self.turns[source].id;
-        let named = |turn: &Turn| {
-            turn.shares.is_some_and(|stretch| stretch.first == held)
-                || self.joins.0.get(&turn.id).is_some_and(|join| join.below == Some(held))
-        };
-        (self.turns.iter().enumerate()).filter(|(_, turn)| named(turn)).map(|(at, _)| at).collect()
-    }
-
-    fn starting_through(&self, source: usize, node: usize) -> Vec<usize> {
-        (self.starting_from(source).into_iter())
-            .filter(|&at| at != node && self.reaches_through(at, source, Some(node)) == Some(true))
-            .collect()
-    }
-
-    fn start_at(&mut self, starting: Vec<usize>, source: Uuid, copy: Uuid) {
-        for at in starting {
-            let link = self.turns[at].id;
-            if self.turns[at].shares.is_some_and(|stretch| stretch.first == source) {
-                if let Some(stretch) = &mut self.turn_mut(at).shares {
-                    stretch.first = copy;
-                }
-                self.relink(at);
-                self.unsaved.change(link);
-            }
-            if let Some(join) = self.joins.0.get_mut(&link).filter(|join| join.below == Some(source)) {
-                join.below = Some(copy);
-            }
         }
     }
 
-    fn convert(&mut self, node: usize, source: usize) {
-        let (id, held, parent) = (self.turns[node].id, self.turns[source].id, self.turns[node].parent);
-        let starting = self.starting_through(source, node);
-        let copy = self.copy_turn(Turn::clone(&self.turns[source]));
-        self.turns_mut()[node] = Arc::new(Turn { id, parent, shares: None, copy_of: Some(held), ..copy });
-        self.relink(node);
-        self.start_at(starting, held, id);
-        self.unsaved.change(id);
-        self.reshape();
-    }
-
-    fn shield(&mut self, link: usize, join: &Join, position: usize, source: usize) -> Result<()> {
-        let stretch = self.turns[link].shares.ok_or(Error::TurnNotFound)?;
-        let (id, parent) = (self.turns[link].id, self.turns[link].parent);
-        let upper = if position > join.first {
-            let named = self.name(position - 1)?;
-            Some(Turn::link(stretch.first, self.turns[named].id, parent, &self.source))
-        } else {
-            None
-        };
-        let lower = if position < join.end { Some(self.turns[self.turn_at(position + 1)?].id) } else { join.below };
-        let above = upper.as_ref().map(|upper| upper.id).or(parent);
-        if let Some(upper) = upper {
-            let end = position - 1;
-            self.joins.0.insert(upper.id, Join { first: join.first, end, below: None });
-            self.push_turn(upper);
-        }
-        if let Some(first) = lower {
-            let held = self.turns[source].id;
-            let starting = self.starting_through(source, link);
-            let mut copy = self.copy_turn(Turn::clone(&self.turns[source]));
-            (copy.parent, copy.copy_of) = (above, Some(held));
-            let copy_id = copy.id;
-            self.push_turn(copy);
-            let turn = self.turn_mut(link);
-            turn.shares = Some(Stretch { first, last: stretch.last });
-            turn.parent = Some(copy_id);
-            self.relink(link);
-            self.start_at(starting, held, copy_id);
-            self.unsaved.change(id);
-            if position < join.end {
-                self.joins.0.insert(id, Join { first: position + 1, ..join.clone() });
-            } else {
-                self.joins.0.remove(&id);
-            }
-            self.reshape();
-        } else {
-            self.turn_mut(link).parent = above;
-            self.relink(link);
-            self.joins.0.remove(&id);
-            self.convert(link, source);
-        }
-        Ok(())
-    }
-
-    fn refuse_loading(&self, position: usize) -> Result<()> {
-        let Some(unloaded) = &self.unloaded else {
-            return Ok(());
-        };
-        if !unloaded.path {
-            return Err(Error::StillLoading);
-        }
-        let index = self.turn_at(position)?;
-        if self.starting_from(index).into_iter().any(|link| self.reaches_through(link, index, None).is_none()) {
-            Err(Error::StillLoading)
-        } else {
-            Ok(())
-        }
-    }
-
-    pub(crate) fn check_owning(&self, turn: Uuid) -> Result<()> {
-        self.position(turn).map_or(Ok(()), |position| self.refuse_loading(position))
-    }
-
-    fn own_at(&mut self, position: usize) -> Result<Uuid> {
-        self.refuse_loading(position)?;
-        let (index, top, shields) = {
-            let placed = self.placed();
-            let index = placed.branch().turn_at(position).ok_or(Error::TurnNotFound)?;
-            let top = placed.branch().met(index).top;
-            let borrows = |(_, join): &(&Uuid, &Join)| (join.first..=join.end).contains(&position);
-            let mut shields: Vec<(Uuid, Join)> =
-                self.joins.0.iter().filter(borrows).map(|(&id, join)| (id, join.clone())).collect();
-            shields.sort_by_key(|&(id, _)| placed.links.index_of(&self.turns, id));
-            (index, top, shields)
-        };
-        for (id, join) in shields {
-            let link = self.turn_index(id)?;
-            self.shield(link, &join, position, index)?;
-        }
-        if top == index {
-            return Ok(self.turns[index].id);
-        }
-        if let Some(above) = position.checked_sub(1) {
-            self.name(above)?;
-        }
-        let node = self.name(position)?;
-        self.convert(node, index);
-        Ok(self.turns[node].id)
-    }
-
-    fn own(&mut self, turn: Uuid) -> Result<Uuid> {
-        let index = self.turn_index(turn)?;
-        if self.turns[index].shares.is_some() {
-            return Err(Error::TurnNotFound);
-        }
-        let reached = |chat: &Chat| {
-            let met = chat.placed().branch().met(index);
-            met.met().then_some(met.start)
-        };
-        if let Some(position) = reached(self) {
-            return self.own_at(position);
-        }
-        if self.unloaded.is_some() {
-            return Err(Error::StillLoading);
-        }
-        let leaf = self.state.leaf.replace(turn);
-        self.rejoin();
-        let owned = reached(self).ok_or(Error::TurnNotFound).and_then(|position| self.own_at(position));
-        self.state.leaf = leaf;
-        self.rejoin();
-        owned
-    }
-
-    pub(crate) fn follow(&self, turn: Uuid) -> Uuid {
-        self.standing_turn(turn).unwrap_or(turn)
-    }
-
-    pub(super) fn rejoin(&mut self) {
-        let joins = {
-            let placed = self.placed();
-            let mut remembered = Remembered::new(&self.turns, &placed.links, placed.branch());
-            let limit = self.turns.len();
-            (self.turns.iter())
-                .filter_map(|turn| {
-                    let stretch = turn.shares.as_ref()?;
-                    let join = walk::join(stretch.first, stretch.last, &mut remembered, limit).ok().flatten()?;
-                    Some((turn.id, join))
-                })
-                .collect()
-        };
-        self.joins = Joins(joins);
-    }
-
-    fn branch_off(&mut self, from: usize, items: Vec<Item>) -> Result<Branched> {
-        let below = self.turn_at(from).ok().map(|index| self.turns[index].id);
-        let attach = from.checked_sub(1).map(|above| self.name(above)).transpose()?;
-        let mut ends = Vec::new();
-        for item in &items {
-            if let Item::Share(_, last) = item {
-                ends.push(self.name(*last)?);
-            }
-        }
-        let mut leaf = attach.map(|index| self.turns[index].id);
-        let mut ends = ends.into_iter();
-        let mut copies = Vec::new();
-        let mut grown = Vec::with_capacity(items.len());
-        for item in items {
-            match item {
-                Item::Copy(turn) => {
-                    let original = turn.id;
-                    let mut copy = self.copy_turn(*turn);
-                    copy.parent = leaf.replace(copy.id);
-                    copies.push((original, copy.id));
-                    grown.push(Grown::Copy(self.push_turn(copy)));
-                }
-                Item::Share(first, last) => {
-                    let ids = (first..=last).map(|at| Ok(self.turns[self.turn_at(at)?].id));
-                    let ids = ids.collect::<Result<Vec<Uuid>>>()?;
-                    let end = ends.next().expect("each share named its end");
-                    let link = Turn::link(ids[0], self.turns[end].id, leaf.take(), &self.source);
-                    leaf = Some(link.id);
-                    copies.extend(ids.into_iter().map(|id| (id, id)));
-                    grown.push(Grown::Share(self.push_turn(link), first, last));
-                }
-            }
-        }
-        self.state.leaf = leaf;
-        self.place_branched(from, &grown);
-        self.joins.0.retain(|_, join| join.first < from);
-        for join in self.joins.0.values_mut().filter(|join| join.end >= from) {
-            join.end = from - 1;
-            join.below = below;
+    pub fn delete_turns(&mut self, ids: &[Uuid]) -> Result<Spliced> {
+        let deleted = self.indices(ids)?;
+        let (from, end) = (deleted[0], deleted[deleted.len() - 1] + 1);
+        let removed: Vec<Arc<Turn>> = deleted.iter().map(|&at| Arc::clone(&self.turns[at])).collect();
+        let gone: HashSet<Uuid> = removed.iter().map(|turn| turn.id).collect();
+        self.turns_mut().retain(|turn| !gone.contains(&turn.id));
+        for turn in &removed {
+            self.forget(turn);
         }
         self.mark_modified();
-        Ok(Branched { from, copies })
+        Ok(Spliced { from, gone: end - from, laid: end - from - removed.len() })
     }
 
-    fn positions(&self, ids: &[Uuid]) -> Vec<usize> {
-        let ids: HashSet<Uuid> = ids.iter().copied().collect();
-        let mut positions: Vec<usize> = ids.into_iter().filter_map(|id| self.position(id)).collect();
-        positions.sort_unstable();
-        positions
-    }
-
-    pub fn delete_turns(&mut self, ids: &[Uuid]) -> Result<Branched> {
-        let deleted = self.positions(ids);
-        let &from = deleted.first().ok_or(Error::TurnNotFound)?;
-        let mut items = Vec::new();
-        let mut run: Option<(usize, usize)> = None;
-        for at in from..self.item_count() {
-            match deleted.binary_search(&at) {
-                Ok(_) => items.extend(run.take().map(|(first, last)| Item::Share(first, last))),
-                Err(_) => run = Some(run.map_or((at, at), |(first, _)| (first, at))),
-            }
-        }
-        items.extend(run.map(|(first, last)| Item::Share(first, last)));
-        self.branch_off(from, items)
-    }
-
-    pub fn move_turns(&mut self, ids: &[Uuid], index: usize) -> Result<Branched> {
-        let run = self.positions(ids);
-        let (Some(&first), Some(&last)) = (run.first(), run.last()) else {
-            return Err(Error::TurnNotFound);
-        };
-        if run.len() < ids.len() {
-            return Err(Error::TurnNotFound);
-        }
-        let (count, len) = (run.len(), self.item_count());
-        if last + 1 - first != count || index + count > len {
+    pub fn move_turns(&mut self, ids: &[Uuid], index: usize) -> Result<Spliced> {
+        let moved = self.indices(ids)?;
+        let count = moved.len();
+        if index + count > self.turns.len() {
             return Err(Error::InvalidTurnIndex);
         }
-        if index == first {
-            return Ok(Branched { from: len, copies: Vec::new() });
-        }
-        let (from, end) = (first.min(index), first.max(index) + count);
-        let mut order: Vec<usize> = (from..end).collect();
-        let moved: Vec<usize> = order.drain(first - from..first - from + count).collect();
+        let (from, end) = (moved[0].min(index), (moved[count - 1] + 1).max(index + count));
+        let mut order: Vec<usize> = (from..end).filter(|at| moved.binary_search(at).is_err()).collect();
         order.splice(index - from..index - from, moved);
-        let mut items = Vec::with_capacity(order.len() + 1);
-        for at in order {
-            let mut turn = Turn::clone(&self.turns[self.turn_at(at)?]);
-            turn.mark_moved();
-            items.push(Item::Copy(Box::new(turn)));
+        if order.iter().copied().eq(from..end) {
+            return Ok(Spliced::default());
         }
-        if end < len {
-            items.push(Item::Share(end, len - 1));
+        let span: Vec<(usize, Arc<Turn>)> = order.into_iter().map(|was| (was, Arc::clone(&self.turns[was]))).collect();
+        for (at, (_, turn)) in (from..).zip(span).filter(|(at, (was, _))| at != was) {
+            self.unsaved.reorder(turn.id);
+            self.turns_mut()[at] = turn;
+            self.turn_mut(at).mark_moved();
         }
-        self.branch_off(from, items)
-    }
-
-    pub fn register_turn(&mut self, mut turn: Turn) {
-        turn.parent = self.state.leaf.replace(turn.id);
-        self.push_turn(turn);
         self.mark_modified();
+        Ok(Spliced { from, gone: end - from, laid: end - from })
     }
 
-    pub fn register_reply(&mut self, turn: Turn) {
-        let parent = turn.parent;
-        if parent == self.leaf() || parent.is_some_and(|id| self.find_turn(id).is_err()) {
-            self.register_turn(turn);
-        } else {
-            self.push_turn(turn);
-            self.mark_modified();
-        }
-    }
-
-    pub fn switch_leaf(&mut self, id: Option<Uuid>) -> Result<()> {
-        if let Some(id) = id {
-            self.find_turn(id)?;
-        }
-        if self.leaf() != id {
-            self.state.leaf = id;
-            self.unsaved.change_state();
-            self.rejoin();
-        }
-        Ok(())
-    }
-
-    pub(super) fn drop_leaf(&mut self) {
-        self.state.leaf = None;
-        self.joins = Joins::default();
+    pub fn register_turn(&mut self, turn: Turn) {
+        self.unsaved.append(turn.id);
+        self.turns_mut().push(Arc::new(turn));
+        self.mark_modified();
     }
 
     fn change_turn(&mut self, id: Uuid, change: impl FnOnce(&mut Turn, Timestamp)) -> Result<()> {
-        let owned = self.own(self.follow(id))?;
-        let index = self.turn_index(owned)?;
+        let index = self.turn_index(id)?;
+        self.check_loaded()?;
         let now = self.source.now();
         change(self.turn_mut(index), now);
-        self.unsaved.change(owned);
+        self.unsaved.change(id);
         self.mark_modified();
         Ok(())
     }
@@ -849,7 +277,6 @@ impl Chat {
     }
 
     pub fn cycle_turn(&mut self, id: Uuid, direction: Direction) -> Result<()> {
-        let id = self.follow(id);
         if self.find_turn(id)?.item_count() < 2 {
             return Ok(());
         }
@@ -857,7 +284,7 @@ impl Chat {
     }
 
     pub fn check_swipe_room(&self, turn_id: Uuid) -> Result<()> {
-        if self.find_turn(self.follow(turn_id))?.has_room() { Ok(()) } else { Err(Error::SwipesFull) }
+        if self.find_turn(turn_id)?.has_room() { Ok(()) } else { Err(Error::SwipesFull) }
     }
 
     pub fn append_message(&mut self, turn_id: Uuid, message: Message) -> Result<()> {
@@ -871,20 +298,16 @@ impl Chat {
         id: Uuid,
         change: impl FnOnce(&mut Message, Timestamp) -> R,
     ) -> Result<R> {
-        let (_, message) = self.message_at(turn, id)?;
-        let owned = self.own(self.follow(turn))?;
-        let index = self.turn_index(owned)?;
+        let (index, message) = self.message_at(turn, id)?;
+        self.check_loaded()?;
         let source = self.source.clone();
-        let turn = self.turn_mut(index);
-        let before = turn.alternates[message].id;
-        let result = change(&mut turn.alternates[message], source.now());
-        let replaced = turn.alternates[message].id != before;
-        turn.mark_modified(source.now());
-        let id = turn.id;
-        self.unsaved.change(id);
+        let changed = self.turn_mut(index);
+        let result = change(&mut changed.alternates[message], source.now());
+        let replaced = changed.alternates[message].id != id;
+        changed.mark_modified(source.now());
+        self.unsaved.change(turn);
         if replaced {
-            self.prompt_snapshots.remove(&before);
-            self.snapshot_origins.remove(&before);
+            self.prompt_snapshots.remove(&id);
         }
         self.mark_modified();
         Ok(result)
@@ -907,65 +330,17 @@ mod tests {
     use super::*;
     use crate::chat::hash;
     use crate::chat::tests::{committed, reopened};
-    use crate::chat::{Message, Reader, Store};
     use crate::support::scratch;
 
-    fn said(chat: &Chat, parent: Option<Uuid>) -> Turn {
-        let turn = Turn::new(Message::human(chat, &Config::default(), "Hi.".to_owned()));
-        Turn { parent, ..turn }
-    }
-
-    type Answers = (Vec<Uuid>, usize, Vec<(Option<usize>, Option<Uuid>, usize, Option<usize>)>);
-
-    fn answers(chat: &Chat) -> Answers {
-        let path = chat.path().into_iter().map(|turn| turn.id).collect();
-        let each = (chat.turns.iter().map(|turn| turn.id))
-            .map(|id| {
-                let found = chat.find_turn(id).ok().map(|turn| turn.id);
-                (chat.turn_index(id).ok(), found, chat.index_under(Some(id)), chat.turn_position(id).ok())
-            })
-            .collect();
-        (path, chat.item_count(), each)
-    }
-
-    fn check(chat: &Chat, what: &str) {
-        answers(chat);
-        let rebuilt = chat.clone();
-        rebuilt.displace();
-        let [shape, rebuilt] = [chat, &rebuilt].map(|chat| chat.placed().shape(&chat.turns));
-        assert_eq!(shape, rebuilt, "{what}: placed as a rebuild places it");
-    }
-
-    #[test]
-    fn an_append_extends_a_fresh_unshared_placement_as_a_rebuild_would_place_it() {
-        let mut chat = Chat::new(None);
-        for _ in 0..3 {
-            chat.register_turn(said(&chat, None));
-        }
-        let first = chat.turns[0].id;
-        chat.path();
-        chat.register_turn(said(&chat, None));
-        check(&chat, "a user turn");
-        chat.register_reply(said(&chat, chat.leaf()));
-        check(&chat, "a reply at the leaf");
-        chat.register_reply(said(&chat, Some(first)));
-        check(&chat, "a reply off the leaf");
-        let clone = chat.clone();
-        let kept = answers(&clone);
-        chat.register_turn(said(&chat, None));
-        assert_eq!(answers(&clone), kept, "a clone keeps its placement");
-        check(&chat, "a shared placement");
-        drop(clone);
-        chat.switch_leaf(Some(first)).unwrap();
-        chat.register_turn(said(&chat, None));
-        check(&chat, "a switched placement extended");
+    fn said(chat: &Chat) -> Turn {
+        Turn::new(Message::human(chat, &Config::default(), "Hi.".to_owned()))
     }
 
     #[test]
     fn a_change_while_a_clone_holds_the_turns_copies_only_the_turn_it_changes() {
         let mut chat = Chat::new(None);
         for _ in 0..4 {
-            chat.register_turn(said(&chat, None));
+            chat.register_turn(said(&chat));
         }
         let held = chat.clone();
         let id = chat.turns[2].id;
@@ -976,308 +351,14 @@ mod tests {
         assert!(!held.turns[2].hidden && chat.turns[2].hidden, "the clone keeps the turn as it was");
     }
 
-    fn sharing_one_tail() -> Chat {
-        let mut chat = Chat::new(None);
-        for _ in 0..12 {
-            let mut turn = said(&chat, None);
-            turn.append_item(Message::human(&chat, &Config::default(), "Hey.".to_owned()), chat.source.now());
-            chat.register_turn(turn);
-        }
-        let ids: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
-        let leaf = chat.leaf().unwrap();
-        for at in [1, 3, 5] {
-            chat.switch_leaf(Some(leaf)).unwrap();
-            chat.delete_turns(&[ids[at]]).unwrap();
-        }
-        chat.delete_turns(&[ids[8]]).unwrap();
-        chat
-    }
-
     #[test]
-    fn links_climbing_through_the_same_turns_join_as_each_would_alone() {
-        let mut chat = sharing_one_tail();
-        let ends: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
-        for end in ends {
-            chat.switch_leaf(Some(end)).unwrap();
-            let alone: std::collections::BTreeMap<Uuid, Join> = {
-                let placed = chat.placed();
-                (chat.turns.iter())
-                    .filter_map(|turn| {
-                        let stretch = turn.shares.as_ref()?;
-                        let mut remembered = Remembered::new(&chat.turns, &placed.links, placed.branch());
-                        let join = walk::join(stretch.first, stretch.last, &mut remembered, chat.turns.len());
-                        Some((turn.id, join.ok().flatten()?))
-                    })
-                    .collect()
-            };
-            assert_eq!(chat.joins.0, alone, "switched to {end}");
-        }
-    }
-
-    #[test]
-    fn a_delete_or_a_move_inside_nested_stretches_carries_the_walked_placement_to_its_result() {
-        let shared = sharing_one_tail();
-        let path: Vec<Uuid> = shared.path().iter().map(|turn| turn.id).collect();
-        let fork = |what: &str, act: &dyn Fn(&mut Chat) -> Result<Branched>| {
-            let mut chat = shared.clone();
-            chat.displace();
-            chat.path();
-            let branched = act(&mut chat).unwrap();
-            crate::view::BranchView::new(&chat, branched).unwrap();
-            chat.meta();
-            check(&chat, what);
-        };
-        for (at, &id) in path.iter().enumerate() {
-            fork(&format!("delete {at}"), &|chat| chat.delete_turns(&[id]));
-            let to = if at + 1 < path.len() { at + 1 } else { 0 };
-            fork(&format!("move {at} to {to}"), &|chat| chat.move_turns(&[id], to));
-        }
-    }
-
-    #[test]
-    fn a_path_first_load_joins_links_climbing_through_the_same_turns_as_memory_does() {
-        let mut chat = sharing_one_tail();
-        let store = saved(&mut chat);
-        let ends: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
-        for end in ends {
-            chat.switch_leaf(Some(end)).unwrap();
-            committed(&mut chat, &store);
-            let (mut read, reader) = Chat::open(&store, &Config::default(), 2).unwrap();
-            if let Some(mut reader) = reader {
-                while let Some(batch) = reader.next(2).unwrap() {
-                    read.merge(batch);
-                }
-            }
-            assert_eq!(read.joins, chat.joins, "read up to {end}");
-        }
-    }
-
-    fn saved(chat: &mut Chat) -> Store {
-        let store = scratch::store();
-        committed(chat, &store);
-        store
-    }
-
-    struct ReadPathFirst {
-        chat: Chat,
-        store: Store,
-        whole: Chat,
-        read: Chat,
-        reader: Reader,
-    }
-
-    fn read_path_first() -> ReadPathFirst {
-        let mut chat = Chat::new(None);
-        for _ in 0..6 {
-            chat.register_turn(said(&chat, None));
-        }
-        let fork = chat.turns[2].id;
-        chat.register_reply(said(&chat, Some(fork)));
-        chat.register_turn(said(&chat, None));
-        let ids: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
-        chat.delete_turns(&[ids[1]]).unwrap();
-        chat.switch_leaf(Some(ids[7])).unwrap();
-        chat.delete_turns(&[ids[4]]).unwrap();
-        let store = saved(&mut chat);
-        let whole = Chat::from_bundle(store.open().unwrap());
-        let (read, reader) = Chat::open(&store, &Config::default(), 2).unwrap();
-        ReadPathFirst { chat, store, whole, read, reader: reader.expect("more to read") }
-    }
-
-    #[test]
-    fn a_chat_read_path_first_holds_its_last_turns_through_a_link_numbered_and_takes_no_change() {
-        let ReadPathFirst { read, reader, .. } = read_path_first();
-        let positions: Vec<usize> = read.path().iter().map(|turn| read.turn_position(turn.id).unwrap()).collect();
-        assert_eq!((positions, read.item_count()), (vec![4, 5], 6), "last two turns through a link, numbered");
-        assert_eq!((reader.read(), read.meta().turn_count), (3, 6), "two turns and their link, no further");
-        assert!(matches!(read.check_streamable(), Err(Error::StillLoading)), "changes wait for the path");
-    }
-
-    #[test]
-    fn each_merged_batch_places_its_turns_as_a_rebuild_would_and_joins_every_link_once_the_path_is_in() {
-        let ReadPathFirst { chat, mut read, mut reader, .. } = read_path_first();
-        while let Some(batch) = reader.next(2).unwrap() {
-            let path_read = batch.joins.is_some();
-            read.merge(batch);
-            check(&read, "a merged batch extends the placement as a rebuild would place it");
-            assert!(!path_read || read.joins == chat.joins, "every link joined as memory joins it once the path is in");
-        }
-    }
-
-    #[test]
-    fn a_chat_read_path_first_lands_its_turns_as_a_reopen_reads_them() {
-        let ReadPathFirst { store, whole, mut read, mut reader, .. } = read_path_first();
-        while let Some(batch) = reader.next(2).unwrap() {
-            read.merge(batch);
-        }
-        read.register_turn(said(&read, None));
-        while reader.branches(1).unwrap() {}
-        read.finish_load(reader).unwrap();
-        check(&read, "landed with its turns placed");
-        assert_eq!(read.turns[..whole.turns.len()], whole.turns[..], "the file's turns in its order, then the new one");
-        committed(&mut read, &store);
-        assert_eq!(reopened(&store, &Config::default()).turns, read.turns, "as a reopen reads it");
-    }
-
-    #[test]
-    fn a_link_joined_below_through_a_shielded_link_still_reads_its_branch_after_it_is_shielded_too() {
-        let mut chat = Chat::new(None);
-        for _ in 0..8 {
-            chat.register_turn(said(&chat, None));
-        }
-        let ids: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
-        chat.delete_turns(&[ids[3]]).unwrap();
-        chat.delete_turns(&[ids[1], ids[6]]).unwrap();
-        let leaf = chat.leaf().unwrap();
-        let before = chat.chain(Some(leaf)).len();
-        chat.switch_leaf(Some(ids[5])).unwrap();
-        chat.toggle_turn(ids[4]).unwrap();
-        chat.toggle_turn(ids[2]).unwrap();
-        let store = saved(&mut chat);
-        let reopened = reopened(&store, &Config::default());
-        assert_eq!(reopened.chain(Some(leaf)).len(), before, "the file reopens with the branch whole");
-    }
-
-    type Borrowed = (Chat, crate::chat::Reader, Uuid, (Uuid, Uuid), Store);
-
-    fn borrowed_through_unloaded_turns() -> Borrowed {
-        let mut chat = Chat::new(None);
-        for _ in 0..6 {
-            chat.register_turn(said(&chat, None));
-        }
-        let ids: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
-        chat.delete_turns(&[ids[0]]).unwrap();
-        chat.register_turn(said(&chat, None));
-        chat.delete_turns(&[ids[1]]).unwrap();
-        let link = chat.leaf().unwrap();
-        chat.switch_leaf(Some(ids[5])).unwrap();
-        let store = saved(&mut chat);
-        let (mut read, reader) = Chat::open(&store, &Config::default(), 2).unwrap();
-        let mut reader = reader.expect("more to read");
-        while let Some(batch) = reader.next(2).unwrap() {
-            read.merge(batch);
-        }
-        let message = read.find_turn(ids[2]).unwrap().alternates[0].id;
-        (read, reader, link, (ids[2], message), store)
-    }
-
-    #[test]
-    fn a_change_is_refused_while_the_path_or_the_turns_a_repoint_needs_are_still_loading() {
-        let (mut read, _reader, _, (turn, message), store) = borrowed_through_unloaded_turns();
-        let shared = read.clone();
-        let edited = read.edit_message(&Config::default(), turn, message, "Edited.");
-        assert!(matches!(edited, Err(Error::StillLoading)), "{edited:?}");
-        assert!(matches!(read.check_owning(turn), Err(Error::StillLoading)), "a swipe refused up front too");
-        assert!(Arc::ptr_eq(&read.turns, &shared.turns), "refused before anything changed");
-        let (mut early, _reader) = Chat::open(&store, &Config::default(), 2).unwrap();
-        let leaf = early.path().last().map(|turn| (turn.id, turn.alternates[0].id)).unwrap();
-        let edited = early.edit_message(&Config::default(), leaf.0, leaf.1, "Edited.");
-        assert!(matches!(edited, Err(Error::StillLoading)), "before the path and its links are in: {edited:?}");
-    }
-
-    #[test]
-    fn a_change_that_repoints_a_link_once_its_turns_load_keeps_the_file_readable() {
-        let (mut read, mut reader, link, (turn, message), store) = borrowed_through_unloaded_turns();
-        while reader.branches(1).unwrap() {}
-        read.finish_load(reader).unwrap();
-        read.edit_message(&Config::default(), turn, message, "Edited.").unwrap();
-        let first = read.find_turn(link).unwrap().shares.unwrap().first;
-        let replaced = read.find_turn(first).unwrap().copy_of;
-        assert_eq!(replaced, read.message_turn(message).ok().map(|turn| turn.id), "starts at the copy");
-        committed(&mut read, &store);
-        let reopened = reopened(&store, &Config::default());
-        let said = |chat: &Chat| -> Vec<String> {
-            (chat.chain(Some(link)).into_iter())
-                .map(|index| chat.turns[index].alternates[0].content.to_string())
-                .collect()
-        };
-        assert_eq!(said(&reopened), ["Hi."; 5], "the link's branch reopens as it was");
-    }
-
-    struct Regreeted {
-        config: Config,
-        store: Store,
-        read: Chat,
-        reader: Reader,
-        greeting: Uuid,
-    }
-
-    fn regreeted(hung: bool) -> Regreeted {
-        let mut config = Config::default();
-        for name in ["Hoot", "Nyx"] {
-            let values = serde_json::json!({"description": "Bird.", "greetings": [format!("{name} says hi.")]});
-            config.create_item(crate::config::Kind::Character, None, name, values.as_object().unwrap()).unwrap();
-        }
-        let mut chat = Chat::new(None);
-        let hello =
-            Message::with_participant(crate::chat::Role::Assistant, "Ann".to_owned(), "Hi.".to_owned(), &chat.source);
-        chat.register_turn(Turn::new(Message { greeting: true, ..hello }));
-        let greeting = chat.turns[0].id;
-        chat.switch_leaf(hung.then_some(greeting)).unwrap();
-        chat.register_turn(said(&chat, None));
-        chat.switch_leaf(Some(greeting)).unwrap();
-        let store = saved(&mut chat);
-        let (mut read, reader) = Chat::open(&store, &config, 1).unwrap();
-        for name in ["Hoot", "Nyx"] {
-            read.update_settings(&mut config, &crate::settings_patch!(character: Some(name.to_owned()))).unwrap();
-        }
-        Regreeted { config, store, read, reader: reader.expect("a branch to read"), greeting }
-    }
-
-    #[test]
-    fn a_lone_greeting_is_replaced_at_once_while_the_branches_load() {
-        for hung in [false, true] {
-            let Regreeted { read, .. } = regreeted(hung);
-            let shown: Vec<&str> = read.path().iter().map(|turn| turn.alternates[0].content.as_str()).collect();
-            assert_eq!((shown, read.turns.len()), (vec!["Nyx says hi."], 2), "hung {hung}");
-        }
-    }
-
-    #[test]
-    fn a_lone_greeting_replaced_while_the_branches_load_goes_once_they_land_unless_a_branch_hangs_from_it() {
-        for hung in [false, true] {
-            let Regreeted { config, store, mut read, mut reader, greeting } = regreeted(hung);
-            while reader.branches(1).unwrap() {}
-            read.finish_load(reader).unwrap();
-            check(&read, "landed with its turns placed");
-            assert_eq!(read.find_turn(greeting).is_ok(), hung, "hung {hung}: kept only as a branch");
-            let taken = read.take_commit(&store);
-            assert_eq!(store.commit(&taken).unwrap(), !hung, "hung {hung}: a scan called for when its rows go");
-            read.land_commit(&taken);
-            assert_eq!(reopened(&store, &config).turns, read.turns, "hung {hung}: as a reopen reads them");
-        }
-    }
-
-    #[test]
-    fn a_lone_greeting_replaced_while_the_branches_load_goes_on_a_close_unless_the_load_failed_or_a_branch_hangs() {
-        for (hung, failed) in [(false, false), (false, true), (true, false), (true, true)] {
-            let Regreeted { config, store, mut read, reader, greeting } = regreeted(hung);
-            if let Some(unloaded) = read.unloaded.as_mut() {
-                unloaded.failed = failed;
-            }
-            read.close_load();
-            drop(reader);
-            let kept = hung || failed;
-            let taken = read.take_commit(&store);
-            assert_eq!(store.commit(&taken).unwrap(), !kept, "hung {hung}, failed {failed}: a scan when its rows go");
-            read.land_commit(&taken);
-            assert_eq!(reopened(&store, &config).find_turn(greeting).is_ok(), kept, "hung {hung}, failed {failed}");
-        }
-    }
-
-    #[test]
-    fn a_chat_read_in_parts_counts_its_paths_duration_and_saves_a_stored_one_that_is_off() {
-        let timed = |chat: &Chat, parent: Option<Uuid>, seconds: f64| {
-            let mut message = crate::chat::Message::model(chat, &Config::default());
-            message.reply_mut().timing.generation_duration = seconds;
-            Turn { parent, ..Turn::new(message) }
-        };
+    fn a_chat_read_in_parts_counts_its_duration_and_saves_a_stored_one_that_is_off() {
         let mut chat = Chat::new(None);
         for _ in 0..4 {
-            chat.register_turn(timed(&chat, None, 1.0));
+            let mut message = Message::model(&chat, &Config::default());
+            message.reply_mut().timing.generation_duration = 1.0;
+            chat.register_turn(Turn::new(message));
         }
-        let fork = chat.turns[1].id;
-        chat.register_reply(timed(&chat, Some(fork), 10.0));
         let (memory, store) = scratch::stored();
         committed(&mut chat, &store);
         memory.connection(store.name()).execute("UPDATE chat SET duration = 14", []).unwrap();
@@ -1285,14 +366,10 @@ mod tests {
         let mut reader = reader.expect("more to read");
         assert_eq!(read.meta().duration, 14, "the stored total stands for what is unread");
         while let Some(batch) = reader.next(2).unwrap() {
-            let path_read = batch.joins.is_some();
             read.merge(batch);
-            assert!(!path_read || read.meta().duration == 4, "the path's own once it is in");
         }
-        assert!(!read.unsaved());
-        while reader.branches(2).unwrap() {}
         read.finish_load(reader).unwrap();
-        assert!(read.unsaved(), "a stored Duration that is off is saved at the next tick");
+        assert_eq!((read.meta().duration, read.unsaved()), (4, true), "its own once in, saved at the next tick");
         committed(&mut read, &store);
         assert!(!reopened(&store, &Config::default()).unsaved(), "one that is right is not");
     }
@@ -1306,7 +383,7 @@ mod tests {
     fn stamping() -> Stamping {
         let mut chat = Chat::new(None);
         for _ in 0..4 {
-            chat.register_turn(said(&chat, None));
+            chat.register_turn(said(&chat));
         }
         chat.append_message(chat.turns[1].id, Message::human(&chat, &Config::default(), "Hey.".to_owned())).unwrap();
         chat.unsaved = Unsaved::default();

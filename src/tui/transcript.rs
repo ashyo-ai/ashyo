@@ -601,7 +601,7 @@ impl App {
         if !plain(&key) {
             return;
         }
-        let (live, loading, ranging) = (chat.busy(), chat.partial(), chat.anchor.is_some());
+        let (live, loading, ranging) = (chat.busy(), chat.loading(), chat.anchor.is_some());
         let bare = key.modifiers.is_empty();
         let command = match key.code {
             KeyCode::Up | KeyCode::Down if key.modifiers == KeyModifiers::SHIFT || (bare && ranging) => {

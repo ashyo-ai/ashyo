@@ -120,9 +120,7 @@ fn remove_messages(runtime: &Runtime, store: &Store, chat: &mut Chat, ids: &[Uui
     let connection = connection(store);
     let bytes = |id: Uuid| id.as_bytes().to_vec();
     for &id in ids {
-        let turn = chat.message_turn(id).unwrap();
-        let (turn, parent) = (bytes(turn.id), turn.parent.map(bytes));
-        connection.execute("UPDATE turn SET parent = ?1 WHERE parent = ?2", params![parent, turn]).unwrap();
+        let turn = bytes(chat.message_turn(id).unwrap().id);
         connection.execute("DELETE FROM message WHERE turn = ?1", [&turn]).unwrap();
         connection.execute("DELETE FROM turn WHERE id = ?1", [&turn]).unwrap();
     }
@@ -621,33 +619,6 @@ fn every_recorded_item_carries_its_byte_class_estimate() {
 }
 
 #[test]
-fn itemization_keeps_its_numbers_when_a_change_puts_a_copy_in_a_recorded_turn_s_place() {
-    for edited_on_its_branch in [false, true] {
-        let (runtime, store, config, mut chat) = scratch_chat(None);
-        let said: Vec<Uuid> =
-            ["One.", "Two.", "Three.", "Four."].iter().map(|text| add_user_turn(&mut chat, text)).collect();
-        let leaf = chat.leaf().unwrap();
-        let first = chat.message_turn(said[0]).unwrap().id;
-        chat.delete_turns(&[first]).unwrap();
-        let reply = generate(&runtime, &config, &mut chat, "Five.");
-        if !edited_on_its_branch {
-            chat.switch_leaf(Some(leaf)).unwrap();
-        }
-        let third = chat.message_turn(said[2]).unwrap().id;
-        chat.edit_message(&config, third, said[2], "Three, edited.").unwrap();
-        save(&runtime, &mut chat);
-        reopen(&runtime, &mut chat);
-        let prompt = itemized(&store, &chat, reply);
-        let headers: Vec<&str> = prompt.items.iter().map(|item| item.presentation.header.as_str()).collect();
-        assert_eq!(
-            headers,
-            ["Turn 1 · User", "Turn 2 · User", "Turn 3 · User"],
-            "edited on its branch {edited_on_its_branch}"
-        );
-    }
-}
-
-#[test]
 fn a_reopened_itemization_renders_an_inserted_item_where_it_was_sent() {
     let (runtime, store, config, mut chat) = storyteller();
     add_user_turn(&mut chat, "Hello there.");
@@ -743,15 +714,6 @@ fn held(chat: &Chat) -> Vec<Uuid> {
     let mut ids: Vec<Uuid> = chat.prompt_snapshots.keys().copied().collect();
     ids.sort();
     ids
-}
-
-#[test]
-fn a_held_snapshot_follows_its_message_onto_a_copy() {
-    let mut config = config();
-    let (mut chat, turn, [first, second]) = chat_holding_snapshots(&mut config);
-    chat.move_turns(&[turn], 0).unwrap();
-    let copies = chat.path()[0].alternates.iter().map(|message| message.id);
-    assert_eq!(held(&chat), sorted([first, second].into_iter().chain(copies).collect()), "the originals keep theirs");
 }
 
 #[test]

@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::database::FIRST_DICTIONARY;
 use super::{
     Bundle, Chat, Error, Message, Meta, ModelReply, Patch, Role, SLOTS, Selection, SettingsPatch, Source, State, Store,
-    Timestamp, Timing, TreeViewKind, Turn, parse_state, state_to_string,
+    Timestamp, Timing, Turn, parse_state, state_to_string,
 };
 use crate::config::{Config, GenerationType, Kind, LoreSettings, ProviderKey};
 use crate::context::{Estimator, LoreRolls, ProviderCounts, Snapshot, Transcript};
@@ -29,7 +29,6 @@ pub(crate) fn reopened(store: &Store, config: &Config) -> Chat {
         while let Some(batch) = reader.next(usize::MAX).unwrap() {
             chat.merge(batch);
         }
-        while reader.branches(usize::MAX).unwrap() {}
         chat.finish_load(reader).unwrap();
     }
     chat
@@ -67,20 +66,10 @@ pub(crate) fn replied(prompts: &[&str]) -> (Store, Config, Chat, Uuid) {
     (scratch::store(), config, chat, reply)
 }
 
-pub(crate) fn moved(chat: &mut Chat, from: usize, to: usize) -> Uuid {
-    let id = chat.path()[from].id;
-    chat.move_turns(&[id], to).unwrap();
-    chat.path()[to].alternates[0].id
-}
-
 fn source() -> &'static Source {
     static SOURCE: LazyLock<Source> =
         LazyLock::new(|| Source::stepping(ts("2026-08-02T10:04:15.282725Z"), Duration::from_secs(1)));
     &SOURCE
-}
-
-fn parsed(text: &str) -> Uuid {
-    Uuid::parse_str(text).unwrap()
 }
 
 fn meta() -> Meta {
@@ -118,8 +107,6 @@ fn state() -> State {
             lore_scan_depth: 4,
             ..LoreSettings::default()
         },
-        leaf: None,
-        tree_view: TreeViewKind::All,
     }
 }
 
@@ -155,15 +142,11 @@ fn generated(content: &str) -> Message {
 fn turn(hidden: bool, active_message: Option<u16>, alternates: Vec<Message>) -> Turn {
     Turn {
         id: source().id(),
-        parent: None,
-        label: None,
         hidden,
         time_created: ts("2026-08-02T10:04:15.291899Z"),
         time_modified: Some(ts("2026-08-02T10:04:15.292679Z")),
         active_message,
         alternates,
-        shares: None,
-        copy_of: None,
     }
 }
 
@@ -195,7 +178,7 @@ fn round_trip(bundle: &Bundle) {
     let connection = memory.connection(store.name());
     let draft: Option<String> = connection.query_row("SELECT draft FROM chat", [], |row| row.get(0)).unwrap();
     assert_eq!(draft, Some(bundle.draft.clone()).filter(|draft| !draft.is_empty()), "an empty draft is stored as NULL");
-    let hidden: Vec<i64> = (connection.prepare("SELECT hidden FROM turn ORDER BY seq").unwrap())
+    let hidden: Vec<i64> = (connection.prepare("SELECT hidden FROM turn ORDER BY position").unwrap())
         .query_map([], |row| row.get(0))
         .unwrap()
         .collect::<rusqlite::Result<_>>()
@@ -235,10 +218,7 @@ fn nulls_round_trip() {
     let null_bundle = Bundle {
         meta: Meta { name: None, time_modified: None, ..meta() },
         state,
-        turns: shared(vec![
-            Turn { time_modified: None, ..turn(false, None, Vec::new()) },
-            Turn { time_modified: None, ..turn(false, Some(0), vec![null_model, null_human]) },
-        ]),
+        turns: shared(vec![Turn { time_modified: None, ..turn(false, Some(0), vec![null_model, null_human]) }]),
         draft: String::new(),
         inputs: Vec::new(),
     };
@@ -272,46 +252,6 @@ fn a_chat_keeps_its_newest_distinct_inputs_up_to_its_limit_across_a_reopen() {
     committed(&mut chat, &store);
     assert_eq!(chat.inputs, ["four", "two", "three"], "a repeat moves to the front and the oldest past the limit goes");
     assert_eq!(reopened(&store, &Config::default()).inputs, chat.inputs, "read back as kept");
-}
-
-fn tree_bundle() -> Bundle {
-    let mut turns = vec![
-        turn(false, Some(0), vec![human(Role::User, "User", "Hello.")]),
-        turn(true, Some(0), vec![generated("Hi.")]),
-    ];
-    turns[1].parent = Some(turns[0].id);
-    turns[1].label = Some("Kept — ✓".to_owned());
-    turns[1].copy_of = Some(parsed("a38c453f-749b-4fdd-9b10-1fc566c03e19"));
-    turns[1].alternates[0].moved = true;
-    let state = State { leaf: Some(turns[1].id), tree_view: TreeViewKind::ActiveBranch, ..state() };
-    Bundle { meta: meta(), state, turns: shared(turns), draft: String::new(), inputs: Vec::new() }
-}
-
-#[test]
-fn a_tree_round_trips_with_its_leaf_and_tree_view() {
-    round_trip(&tree_bundle());
-}
-
-#[test]
-fn a_tree_view_of_all_written_out_reads_as_when_left_out() {
-    let mut all = state_value();
-    all["tree_view"] = json!("all");
-    assert_eq!(parse_state(&all.to_string()).unwrap(), self::state());
-}
-
-#[test]
-fn the_leaf_must_name_a_turn_of_the_chat() {
-    let mut state = state_value();
-    state["leaf"] = json!(null);
-    let error = parse_state(&state.to_string()).unwrap_err();
-    assert_eq!(error.path(), Some("state.leaf"));
-
-    let store = scratch::store();
-    let mut bundle = tree_bundle();
-    bundle.state.leaf = Some(parsed("a38c453f-749b-4fdd-9b10-1fc566c03e12"));
-    committed(&mut Chat::from_bundle(bundle), &store);
-    let error = store.open().unwrap_err().to_string();
-    assert!(error.contains("the leaf is not valid"), "{error}");
 }
 
 #[test]
@@ -399,8 +339,6 @@ fn a_bad_key_or_value_is_rejected_with_its_path() {
             InvalidValue,
             "state.lore.lore_max_recursion_steps",
         ),
-        (&|v| v["tree_view"] = json!("labels-only"), InvalidValue, "state.tree_view"),
-        (&|v| v["tree_view"] = json!(null), InvalidValue, "state.tree_view"),
     ];
     for &(edit, expected, path) in cases {
         let mut value = state_value();
@@ -494,30 +432,85 @@ fn a_load_shares_each_text_among_the_messages_that_repeat_it_as_content_or_reaso
     assert!(Arc::ptr_eq(&third.reasoning, &fourth.reasoning), "one empty reasoning, not one each");
 }
 
-#[test]
-fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
-    let mut chat = Chat::new(None);
-    for text in ["Hello.", "Again.", "Bye."] {
-        let message = Message::human(&chat, &Config::default(), text.to_owned());
-        chat.register_turn(Turn::new(message));
+fn said(texts: &[&str]) -> Chat {
+    let mut chat = Chat::with_source(None, source().clone());
+    for text in texts {
+        chat.register_turn(Turn::new(Message::human(&chat, &Config::default(), (*text).to_owned())));
     }
+    chat
+}
+
+fn contents(chat: &Chat) -> Vec<&str> {
+    chat.turns.iter().map(|turn| turn.alternates[0].content.as_str()).collect()
+}
+
+#[test]
+fn a_turn_holding_no_message_is_refused() {
+    let (memory, store) = scratch::stored();
+    let mut chat = said(&["Hello.", "Bye."]);
+    committed(&mut chat, &store);
     let first = chat.turns[0].id;
-    chat.delete_turns(&[first]).unwrap();
-    let corrupted = |sql: &str| {
-        let (memory, store) = scratch::stored();
-        committed(&mut chat.clone(), &store);
-        memory.connection(store.name()).execute(sql, []).unwrap();
-        store.open().unwrap_err().to_string()
-    };
-    let error = corrupted("UPDATE turn SET parent = id");
-    assert!(error.contains("a turn's parent is not valid"), "{error}");
-    let error = corrupted("UPDATE turn SET parent = zeroblob(16) WHERE seq = (SELECT max(seq) FROM turn)");
-    assert!(error.contains("a turn's parent is not valid"), "a parent missing from the file: {error}");
-    let error =
-        corrupted("UPDATE turn SET first_turn = last_turn, last_turn = first_turn WHERE first_turn IS NOT NULL");
-    assert!(error.contains("a link's stretch is not valid"), "never reaching its first turn: {error}");
-    let error = corrupted("UPDATE turn SET last_turn = NULL WHERE first_turn IS NOT NULL");
-    assert!(error.contains("a link's stretch is not valid"), "half a stretch: {error}");
+    memory.connection(store.name()).execute("DELETE FROM message WHERE turn = ?1", [first.as_bytes()]).unwrap();
+    let error = store.open().unwrap_err().to_string();
+    assert!(error.contains("an active message is not valid"), "{error}");
+}
+
+#[test]
+fn a_move_writes_only_the_turns_that_changed_place_and_reopens_in_its_order() {
+    let store = scratch::store();
+    let mut chat = said(&["A.", "B.", "C.", "D.", "E."]);
+    committed(&mut chat, &store);
+    let ids: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
+    chat.move_turns(&[ids[3]], 1).unwrap();
+    let commit = chat.take_commit(&store);
+    let written: Vec<Uuid> = commit.turns.iter().map(|turn| turn.id).collect();
+    assert_eq!(written, [ids[3], ids[1], ids[2]], "the turns between its ends");
+    store.commit(&commit).unwrap();
+    chat.land_commit(&commit);
+    assert_eq!(contents(&reopened(&store, &Config::default())), ["A.", "D.", "B.", "C.", "E."]);
+}
+
+#[test]
+fn a_turn_added_and_moved_before_its_first_save_reopens_where_it_was_moved() {
+    let store = scratch::store();
+    let mut chat = said(&["A.", "B.", "C."]);
+    committed(&mut chat, &store);
+    chat.register_turn(Turn::new(Message::human(&chat, &Config::default(), "D.".to_owned())));
+    let added = chat.turns[3].id;
+    chat.move_turns(&[added], 1).unwrap();
+    committed(&mut chat, &store);
+    assert_eq!(contents(&reopened(&store, &Config::default())), ["A.", "D.", "B.", "C."]);
+}
+
+#[test]
+fn a_move_whose_save_failed_is_written_with_the_next() {
+    let store = scratch::store();
+    let mut chat = said(&["A.", "B.", "C."]);
+    committed(&mut chat, &store);
+    let last = chat.turns[2].id;
+    chat.move_turns(&[last], 0).unwrap();
+    let failed = chat.take_commit(&store);
+    chat.restore_commit(failed);
+    committed(&mut chat, &store);
+    assert_eq!(contents(&reopened(&store, &Config::default())), ["C.", "A.", "B."]);
+}
+
+#[test]
+fn a_chat_read_newest_first_after_a_delete_and_a_move_holds_the_turns_in_their_order() {
+    let store = scratch::store();
+    let mut chat = said(&["A.", "B.", "C.", "D.", "E."]);
+    committed(&mut chat, &store);
+    let ids: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
+    chat.delete_turns(&[ids[1]]).unwrap();
+    chat.move_turns(&[ids[0]], 3).unwrap();
+    committed(&mut chat, &store);
+    let (mut read, reader) = Chat::open(&store, &Config::default(), 1).unwrap();
+    let mut reader = reader.expect("more to read");
+    while let Some(batch) = reader.next(1).unwrap() {
+        read.merge(batch);
+    }
+    read.finish_load(reader).unwrap();
+    assert_eq!(contents(&read), ["C.", "D.", "E.", "A."]);
 }
 
 #[test]

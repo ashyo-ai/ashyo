@@ -21,7 +21,7 @@ use crate::view::{ChatView, TurnView};
 use super::generation::GenerationState;
 use super::inspection::{Generate, Preview, prompt_total};
 use super::provider::{counted, stored_count};
-use super::{Answer, Connection, Error, Result, Runtime, Shared, changed, typed, view_turn};
+use super::{Answer, Connection, Error, Result, Runtime, Shared, typed, view_turn};
 
 #[derive(Debug)]
 pub enum StreamEvent {
@@ -45,7 +45,6 @@ pub enum StreamEvent {
     OpenFailed { chat_id: String, error: Error },
     Loaded { chat_id: String },
     LoadFailed { chat_id: String, error: Error },
-    BranchesFailed { chat_id: String, error: Error },
     Terminal(io::Result<Event>),
     Wake,
 }
@@ -74,7 +73,7 @@ impl Shared {
         };
         let mut turns: Vec<TurnView> = (stamped.iter().copied())
             .filter(|&turn| turn != except)
-            .filter_map(|turn| chat.placed_turn(turn).map(|(turn, position)| TurnView::new(turn, position)))
+            .filter_map(|turn| view_turn(chat, turn).ok())
             .collect();
         turns.sort_unstable_by_key(|turn| turn.index);
         for turn in turns {
@@ -104,8 +103,7 @@ fn start_view(chat: &Chat, target: &Target, message: &Message) -> Result<TurnVie
             if let Some(live) = (turn.alternates.iter_mut()).find(|m| m.id == message.id) {
                 *live = generated;
             }
-            let index = chat.index_under(turn.parent);
-            (turn, index)
+            (turn, chat.item_count())
         }
         Target::Swipe(id) => {
             let mut turn = Turn::clone(chat.find_turn(*id)?);
@@ -191,7 +189,6 @@ impl Runtime {
             }
             Generate::Swipe(turn_id) => {
                 let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
-                chat.check_owning(turn.id)?;
                 chat.check_swipe_room(turn.id)?;
                 Intent::Swipe { turn_id: turn.id, message_id: message.id }
             }
@@ -309,22 +306,15 @@ impl Runtime {
         }
         let message_id = message.id;
         let chat = shared.open_chat(&chat_id).ok_or(Error::ChatNotLoaded)?;
-        let owned = match target {
+        match target {
             Target::New(mut turn) => {
                 turn.alternates[0] = message;
-                chat.register_reply(*turn);
-                None
+                chat.register_turn(*turn);
             }
-            Target::Swipe(_) => {
-                let append = |chat: &mut Chat| chat.append_message(turn_id, message);
-                Some(changed(chat, turn_id, append)?)
-            }
-        };
+            Target::Swipe(_) => chat.append_message(turn_id, message)?,
+        }
         chat.keep_snapshot(message_id, snapshot.clone());
-        let turn = match owned {
-            Some(owned) => owned,
-            None => view_turn(chat, turn_id)?,
-        };
+        let turn = view_turn(chat, turn_id)?;
         Ok(if stopped { StreamEvent::Stopped { chat_id, turn } } else { StreamEvent::Finished { chat_id, turn } })
     }
 }
@@ -353,8 +343,7 @@ impl<'a> Connection<'a> {
                 }
                 let prepared = self.prepare_stream_message(chat_id, (GenerationType::Send, None), frozen)?;
                 let message = Message::model(&prepared.connection.chat, &prepared.connection.config);
-                let mut turn = Turn::with_source(message.clone(), &prepared.connection.chat.source);
-                turn.parent = prepared.connection.chat.leaf();
+                let turn = Turn::with_source(message.clone(), &prepared.connection.chat.source);
                 self.stream_message(chat_id, prepared, message, Target::New(Box::new(turn)));
             }
             Intent::Swipe { turn_id, message_id } => {

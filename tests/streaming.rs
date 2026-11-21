@@ -7,7 +7,7 @@ use ashyo::chat::{self, Chat, Message, Patch, Role, Turn};
 use ashyo::config::{GenerationType, Kind};
 use ashyo::context::{Itemization, ItemizationStatus};
 use ashyo::provider::{koboldcpp, openai_compatible};
-use ashyo::runtime::{Branching, Connection, Error, Generate, Generation, Runtime, StreamEvent};
+use ashyo::runtime::{Connection, Error, Generate, Generation, Runtime, StreamEvent, TurnChange};
 use ashyo::settings_patch;
 use ashyo::storage::{Name, Storage};
 use ashyo::view::{ContextUsage, TurnView};
@@ -634,15 +634,14 @@ fn replying_moved_chat() -> (Runtime, String) {
     (runtime, id)
 }
 
-fn path(runtime: &Runtime, id: &str) -> Vec<Turn> {
-    live_chat(runtime, id).path().into_iter().map(|turn| Turn::clone(turn)).collect()
+fn turns(runtime: &Runtime, id: &str) -> Vec<Turn> {
+    live_chat(runtime, id).turns.iter().map(|turn| Turn::clone(turn)).collect()
 }
 
 struct MovedReply {
     runtime: Runtime,
     id: String,
     reply: Uuid,
-    copy: Uuid,
     before: Itemization,
     rows: ([i64; 3], [i64; 3]),
 }
@@ -650,7 +649,7 @@ struct MovedReply {
 fn moved_reply() -> MovedReply {
     let runtime = staged();
     let id = moved_chat(&runtime);
-    let [_, reply, second, _] = <[Turn; 4]>::try_from(path(&runtime, &id)).unwrap();
+    let [_, reply, second, _] = <[Turn; 4]>::try_from(turns(&runtime, &id)).unwrap();
     let reply = reply.alternates[0].id;
     let rows = |runtime: &Runtime| {
         let name = scratch::saved(runtime, &id);
@@ -659,58 +658,47 @@ fn moved_reply() -> MovedReply {
     };
     let earlier = rows(&runtime);
     let before = itemize(&runtime, &id, reply);
-    runtime.branch(&id, &Branching::Move(vec![second.id], 1)).unwrap();
+    runtime.change_turns(&id, &TurnChange::Move(vec![second.id], 1)).unwrap();
     let later = rows(&runtime);
-    let copy = path(&runtime, &id)[2].alternates[0].id;
-    MovedReply { runtime, id, reply, copy, before, rows: (earlier, later) }
+    MovedReply { runtime, id, reply, before, rows: (earlier, later) }
 }
 
 #[test]
-fn a_move_adds_two_copies_and_no_text_or_record() {
-    let MovedReply { before, rows: ([messages, texts, records], later), .. } = moved_reply();
+fn a_move_adds_no_message_text_or_record() {
+    let MovedReply { before, rows: (earlier, later), .. } = moved_reply();
     assert!(!before.moved);
-    assert_eq!(later, [messages + 2, texts, records], "two copies in, the tail shared, no new text or record");
+    assert_eq!(later, earlier);
 }
 
 #[test]
-fn a_moved_replys_copy_is_marked_moved_and_shares_its_originals_itemization_and_record() {
-    let MovedReply { runtime, id, reply, copy, before, .. } = moved_reply();
-    let copied = itemize(&runtime, &id, copy);
-    assert_eq!((copied.status, copied.moved), (ItemizationStatus::Recorded, true));
-    let (copied, before) = (copied.prompt.unwrap(), before.prompt.unwrap());
-    assert_eq!((copied.snapshot, copied.artifact), (before.snapshot, before.artifact));
-    assert_eq!(read_record(&runtime, &id, copy).unwrap(), read_record(&runtime, &id, reply).unwrap());
+fn a_moved_reply_is_marked_moved_and_keeps_its_itemization() {
+    let MovedReply { runtime, id, reply, before, .. } = moved_reply();
+    let moved = itemize(&runtime, &id, reply);
+    assert_eq!((moved.status, moved.moved), (ItemizationStatus::Recorded, true));
+    let (moved, before) = (moved.prompt.unwrap(), before.prompt.unwrap());
+    assert_eq!((moved.snapshot, moved.artifact), (before.snapshot, before.artifact));
 }
 
 #[test]
-fn a_moved_replys_copy_is_saved_marked_moved() {
-    let MovedReply { runtime, id, copy, .. } = moved_reply();
+fn a_moved_reply_is_saved_marked_moved() {
+    let MovedReply { runtime, id, reply, .. } = moved_reply();
     let bundle = scratch::backing().store(&scratch::saved(&runtime, &id)).open().unwrap();
     let messages = bundle.turns.iter().flat_map(|turn| &turn.alternates);
     let saved_marks: Vec<(Uuid, bool)> = messages.map(|message| (message.id, message.moved)).collect();
-    assert!(saved_marks.contains(&(copy, true)));
+    assert!(saved_marks.contains(&(reply, true)));
 }
 
 #[test]
-fn a_swipe_of_a_shared_turn_changes_only_the_active_branch_s_copy_and_leaves_a_moved_copy_marked() {
-    let said = |turn: &Turn| turn.alternates.iter().map(|message| message.content.to_string()).collect::<Vec<_>>();
+fn a_swipe_of_a_moved_reply_is_a_new_message_and_leaves_the_reply_marked() {
     let (runtime, id) = replying_moved_chat();
-    let reply = path(&runtime, &id)[1].id;
-    runtime.branch(&id, &Branching::Delete(vec![reply])).unwrap();
-    let shared = path(&runtime, &id).remove(2);
-    run(&runtime, runtime.prepare_stream(&id, &Generate::Swipe(shared.id), None).unwrap());
-    let own = path(&runtime, &id).remove(2);
-    assert!(own.id != shared.id && said(&own) != said(&shared), "the change on a copy");
-    let left = live_chat(&runtime, &id).find_turn(shared.id).unwrap().clone();
-    assert_eq!(said(&left), said(&shared), "the branch it was shared with as it was");
-    let (runtime, id) = replying_moved_chat();
-    let reply = path(&runtime, &id)[1].id;
-    runtime.branch(&id, &Branching::Move(vec![reply], 3)).unwrap();
-    let moved = path(&runtime, &id).remove(3);
-    let (copy, copy_id) = (moved.id, moved.alternates[0].id);
-    run(&runtime, runtime.prepare_stream(&id, &Generate::Swipe(copy), None).unwrap());
+    let reply = turns(&runtime, &id)[1].clone();
+    runtime.change_turns(&id, &TurnChange::Move(vec![reply.id], 3)).unwrap();
+    run(&runtime, runtime.prepare_stream(&id, &Generate::Swipe(reply.id), None).unwrap());
     assert!(!tail_model_message(&runtime, &id).moved, "a swipe is a new message");
-    assert!(live_chat(&runtime, &id).find_message(copy_id).unwrap().moved, "and leaves the copy marked");
+    assert!(
+        live_chat(&runtime, &id).find_message(reply.alternates[0].id).unwrap().moved,
+        "and leaves the reply marked"
+    );
 }
 
 fn koboldcpp_holding(routes: &Routes, tokens: &'static [&'static str]) -> (http::Requests, Gate) {
@@ -828,18 +816,16 @@ fn stopping_a_swipe_still_preparing_sends_nothing_and_leaves_the_chat_as_it_was(
     let id = brief_koboldcpp_chat(&runtime);
     add_user_turn(&runtime, &id, "Hello there.");
     add_model_turn(&runtime, &id, "First take.");
-    let first = path(&runtime, &id)[0].id;
-    runtime.branch(&id, &Branching::Delete(vec![first])).unwrap();
     runtime.flush();
     let before = live_chat(&runtime, &id).turns.clone();
-    let turn = path(&runtime, &id).remove(0);
+    let turn = tail_turn(&runtime, &id);
     let generation = runtime.prepare_stream(&id, &Generate::Swipe(turn.id), None);
     runtime.stop_streaming(&id).unwrap();
     let events = run(&runtime, generation.unwrap());
     assert!(
         matches!(outcome(&events), StreamEvent::Discarded { turn: Some(kept), stopped: true, .. } if kept.id == turn.id)
     );
-    assert_eq!(live_chat(&runtime, &id).turns, before, "the shared turn as it was");
+    assert_eq!(live_chat(&runtime, &id).turns, before, "the turn as it was");
     assert!(!live_chat(&runtime, &id).unsaved(), "nothing to write");
     assert_eq!(routes.requests(), 0, "nothing sent");
     assert_idle(&runtime, &id);
@@ -915,7 +901,7 @@ fn a_streaming_chat_refuses_another_generation_and_closing() {
     let refused = [
         runtime.prepare_stream(&id, &Generate::Send("Again.".to_owned()), None).unwrap_err(),
         runtime.prepare_stream(&id, &Generate::Swipe(turn.id), None).unwrap_err(),
-        runtime.branch(&id, &Branching::Delete(vec![turn.id])).unwrap_err(),
+        runtime.change_turns(&id, &TurnChange::Delete(vec![turn.id])).unwrap_err(),
     ];
     for error in refused {
         assert_eq!(error.to_string(), "Streaming in progress.");

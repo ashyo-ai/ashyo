@@ -44,7 +44,7 @@ fn markdown(title: &str, messages: &[&Message]) -> String {
 
 pub fn export(chat: &Chat, title: &str, format: Format) -> String {
     let messages: Vec<&Message> =
-        (chat.path().into_iter().filter(|turn| !turn.hidden)).filter_map(|turn| turn.active()).collect();
+        (chat.turns.iter().filter(|turn| !turn.hidden)).filter_map(|turn| turn.active()).collect();
     match format {
         Format::Markdown => markdown(title, &messages),
         Format::ShareGpt => sharegpt::write(&messages),
@@ -88,15 +88,11 @@ pub fn chat(
             vec![Message { time_created: now, reply: (said.role == Role::Assistant).then(model), ..message }];
         chat.register_turn(Turn {
             id: chat.source.id(),
-            parent: None,
-            label: None,
             hidden: false,
             time_created: now,
             time_modified: None,
             active_message: Some(0),
             alternates,
-            shares: None,
-            copy_of: None,
         });
     }
     Ok(chat)

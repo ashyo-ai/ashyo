@@ -1,4 +1,3 @@
-use serde_json::Value;
 use strum::{EnumMessage, IntoStaticStr};
 use uuid::Uuid;
 
@@ -91,40 +90,28 @@ pub struct Itemization {
 }
 
 pub fn read_message_itemization(records: Option<&Records>, chat: &Chat, message_id: Uuid) -> Result<Itemization> {
-    let itemization = |status, snapshot: Option<&Snapshot>, made_for: Uuid| {
-        let numbered = |snapshot| {
-            let numbers = match chat.numbers(made_for) {
-                numbers if numbers.is_empty() => chat.numbers(message_id),
-                numbers => numbers,
-            };
-            ItemizedPrompt::numbered(snapshot, Numbers::Recorded(&numbers))
-        };
-        Itemization {
-            status,
-            prompt: snapshot.map(numbered),
-            moved: chat.find_message(message_id).is_ok_and(|message| message.moved),
-        }
+    let itemization = |status, snapshot: Option<&Snapshot>| Itemization {
+        status,
+        prompt: snapshot.map(|snapshot| ItemizedPrompt::numbered(snapshot, Numbers::Recorded(&chat.numbers()))),
+        moved: chat.find_message(message_id).is_ok_and(|message| message.moved),
     };
-    let held_for = chat.snapshot_origin(message_id);
     let held = match chat.find_message(message_id) {
         Ok(message) if message.reply.is_some() => chat.prompt_snapshots.get(&message_id).map(|snapshot| &**snapshot),
         _ => None,
     };
     if let Some(snapshot) = held.filter(|_| chat.unsaved.holds_record(message_id)) {
-        return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot), held_for));
+        return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot)));
     }
     if let Some(records) = records
         && let Some(record) = records.record(message_id)?
         && let Some(snapshot) = decode_context_record(records, chat, &record)?
     {
-        let made_for = record.get("message_id").and_then(Value::as_str).and_then(|id| Uuid::try_parse(id).ok());
-        let made_for = made_for.unwrap_or(message_id);
-        return Ok(itemization(ItemizationStatus::Recorded, Some(&snapshot), made_for));
+        return Ok(itemization(ItemizationStatus::Recorded, Some(&snapshot)));
     }
     if let Some(snapshot) = held {
-        return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot), held_for));
+        return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot)));
     }
-    Ok(itemization(ItemizationStatus::Unavailable, None, message_id))
+    Ok(itemization(ItemizationStatus::Unavailable, None))
 }
 
 #[cfg(test)]
@@ -134,7 +121,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::chat::tests::{NoCounts, committed, moved, replied, snapshot};
+    use crate::chat::tests::{NoCounts, committed, replied, snapshot};
     use crate::chat::{Message, Patch, SettingsPatch};
     use crate::config::{Config, GenerationType, Kind, Protocol, ProviderKey};
     use crate::context::{Estimate, Estimator, Method};
@@ -159,8 +146,7 @@ mod tests {
                 };
                 chat.register_turn(Turn::new(message));
             }
-            let draft =
-                Turn { parent: chat.leaf(), ..Turn::new(Message::human(&chat, &config, "And then?".to_owned())) };
+            let draft = Turn::new(Message::human(&chat, &config, "And then?".to_owned()));
             let mut registered = chat.clone();
             registered.register_turn(draft.clone());
             let itemize = |chat: &Chat, draft: Option<&Turn>| {
@@ -215,25 +201,19 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_copied_again_while_its_first_copy_s_write_is_under_way_numbers_along_the_path_it_was_made_for() {
-        let (store, _, mut chat, _) = replied(&["One.", "Two.", "Three."]);
-        moved(&mut chat, 3, 1);
-        let commit = chat.take_commit(&store);
-        store.commit(&commit).unwrap();
-        let second = moved(&mut chat, 1, 0);
-        chat.land_commit(&commit);
-        let itemize = |chat: &Chat| {
-            let records = store.records().unwrap();
-            let itemization = read_message_itemization(records.as_ref(), chat, second).unwrap();
-            let items = itemization.prompt.unwrap().items.into_iter();
-            (itemization.status, items.map(|item| item.presentation.header).collect::<Vec<_>>())
-        };
-        let numbered =
-            ["Persona · Description", "Character · Description", "Turn 1 · User", "Turn 2 · User", "Turn 3 · User"]
-                .map(str::to_owned)
-                .to_vec();
-        assert_eq!(itemize(&chat), (ItemizationStatus::InMemory, numbered.clone()));
+    fn a_recorded_prompt_numbers_its_history_by_the_turns_current_positions_and_a_deleted_one_not_at_all() {
+        let (store, _, mut chat, reply) = replied(&["One.", "Two.", "Three."]);
         committed(&mut chat, &store);
-        assert_eq!(itemize(&chat), (ItemizationStatus::Recorded, numbered));
+        let ids: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
+        chat.move_turns(&[ids[2]], 0).unwrap();
+        chat.delete_turns(&[ids[1]]).unwrap();
+        let records = store.records().unwrap();
+        let itemization = read_message_itemization(records.as_ref(), &chat, reply).unwrap();
+        let headers: Vec<String> =
+            itemization.prompt.unwrap().items.into_iter().map(|item| item.presentation.header).collect();
+        assert_eq!(
+            headers,
+            ["Persona · Description", "Character · Description", "Turn 2 · User", "Turn · User", "Turn 1 · User"]
+        );
     }
 }

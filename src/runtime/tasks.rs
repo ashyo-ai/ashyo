@@ -118,17 +118,12 @@ mod tests {
         runtime.flush();
         let name = runtime.catalog_entry(&chat_id).unwrap().name;
         let b = uuid("b");
-        sql(
-            &*runtime.storage,
-            &name,
-            "UPDATE turn SET label = ?1 WHERE id = ?2",
-            params!["untouched", &b.as_bytes()[..]],
-        );
+        sql(&*runtime.storage, &name, "UPDATE turn SET hidden = 1 WHERE id = ?1", params![&b.as_bytes()[..]]);
         runtime.set_turns_hidden(&chat_id, &[uuid("a")], true).unwrap();
         runtime.flush();
         let turns = saved(&runtime, &chat_id).turns;
         let turn = |name: &str| turns.iter().find(|turn| turn.id == uuid(name)).unwrap();
-        assert_eq!((turn("a").hidden, turn("b").label.as_deref()), (true, Some("untouched")));
+        assert_eq!((turn("a").hidden, turn("b").hidden), (true, true), "the other turn's row as it was");
     }
 
     #[test]

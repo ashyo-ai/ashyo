@@ -11,7 +11,7 @@ use ashyo::chat::{Patch, Role, SettingsPatch};
 use ashyo::config::{ImportedItem, Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 pub use ashyo::runtime::Generate;
-use ashyo::runtime::{self, Answer, Branching, Direction, Preview, Runtime, StreamEvent};
+use ashyo::runtime::{self, Answer, Direction, Preview, Runtime, StreamEvent, TurnChange};
 use ashyo::settings_patch;
 use ashyo::view::{ChatView, TurnView};
 use log::{error, info};
@@ -233,7 +233,7 @@ pub enum Until<'a> {
 #[derive(Debug)]
 pub enum Awaiting {
     Box,
-    Branch(String),
+    Turns(String),
     Test,
     Alert,
 }
@@ -655,7 +655,6 @@ impl App {
                 self.refresh();
             }
         }
-        self.close_failed();
     }
 
     pub fn perform(&mut self, action: Action) {
@@ -764,8 +763,8 @@ impl App {
                     self.put(turn);
                 }
             }
-            Action::DeleteTurns(turns) => self.branch(Branching::Delete(turns))?,
-            Action::MoveTurns(turns, index) => self.branch(Branching::Move(turns, index))?,
+            Action::DeleteTurns(turns) => self.change_turns(TurnChange::Delete(turns))?,
+            Action::MoveTurns(turns, index) => self.change_turns(TurnChange::Move(turns, index))?,
             Action::CycleTurn(turn, direction) => {
                 let turn = runtime.swipe_turn(&self.chat_id()?, turn, direction)?;
                 self.put(turn);
@@ -938,7 +937,7 @@ impl App {
             Action::StartExport => {
                 self.refuse_streaming()?;
                 let opening = self.opening.iter().map(|(id, _)| id.clone());
-                let loading: Vec<String> = (self.open_chats().filter(|chat| chat.partial()))
+                let loading: Vec<String> = (self.open_chats().filter(|chat| chat.loading()))
                     .map(|chat| chat.id.clone())
                     .chain(opening)
                     .collect();
@@ -962,40 +961,39 @@ impl App {
         Ok(())
     }
 
-    fn branch(&mut self, branching: Branching) -> Outcome {
+    fn change_turns(&mut self, change: TurnChange) -> Outcome {
         let id = self.chat_id()?;
-        let request = self.runtime.start_branch(&id, branching.clone());
+        let request = self.runtime.start_change_turns(&id, change.clone());
         if let Some(chat) = self.chat_mut() {
-            chat.pending = Some((request, branching));
+            chat.pending = Some((request, change));
         }
-        self.pending.insert(request, Awaiting::Branch(id));
+        self.pending.insert(request, Awaiting::Turns(id));
         Ok(())
     }
 
-    fn branched(&mut self, chat_id: &str, request: u64, answer: runtime::Result<Answer>) {
+    fn turns_changed(&mut self, chat_id: &str, request: u64, answer: runtime::Result<Answer>) {
         let shown = self.chat().is_some_and(|chat| chat.id == chat_id);
         let Some(session) = self.open_session_mut(chat_id) else {
             return;
         };
-        let Some((_, branching)) = session.chat.pending.take_if(|(awaited, _)| *awaited == request) else {
+        let Some((_, change)) = session.chat.pending.take_if(|(awaited, _)| *awaited == request) else {
             return;
         };
-        let branch = match answer {
-            Ok(Answer::Branched(branch)) => *branch,
+        let changed = match answer {
+            Ok(Answer::TurnsChanged(changed)) => *changed,
             Ok(_) => return,
             Err(error) => {
                 let id = session.chat.id.clone();
                 return self.report_on(&id, Failure::from(error).shown());
             }
         };
-        let renamed = session.chat.branched(branch);
-        session.rename(&renamed);
-        match branching {
-            Branching::Move(..) => session.transcript.follow = true,
-            Branching::Delete(turns) if shown => {
+        session.chat.changed(changed);
+        match change {
+            TurnChange::Move(..) => session.transcript.follow = true,
+            TurnChange::Delete(turns) if shown => {
                 self.flash(format!("deleted {}", format::count(turns.len(), "message")));
             }
-            Branching::Delete(_) => {}
+            TurnChange::Delete(_) => {}
         }
         self.recheck(true);
     }
@@ -1145,30 +1143,6 @@ impl App {
         self.recheck(true);
     }
 
-    fn branches_failed(&mut self, chat_id: &str, error: &runtime::Error) {
-        let notice = match error {
-            runtime::Error::BranchesNotLoaded { reason, .. } => format!("Could not load the other branches: {reason}"),
-            error => error.to_string(),
-        };
-        let failure = error.to_string();
-        let opening = self.opening.iter().any(|(id, _)| id == chat_id);
-        match self.open_chat_mut(chat_id) {
-            Some(chat) => chat.failed = Some((notice, failure)),
-            None if opening => self.close_unloaded(chat_id, Report::Failure(failure)),
-            None => {}
-        }
-        self.close_failed();
-    }
-
-    fn close_failed(&mut self) {
-        let idle = |chat: &&Chat| chat.live.is_none() && chat.edit.is_none();
-        let failed = |chat: &Chat| Some((chat.id.clone(), chat.failed.as_ref()?.1.clone()));
-        let closing: Vec<(String, String)> = self.open_chats().filter(idle).filter_map(failed).collect();
-        for (id, failure) in closing {
-            self.close_unloaded(&id, Report::Failure(failure));
-        }
-    }
-
     fn close_unloaded(&mut self, chat_id: &str, report: Report) {
         self.keep_draft();
         if let Err(e) = self.runtime.close_chat(chat_id) {
@@ -1268,10 +1242,7 @@ impl App {
         let Some(session) = &mut self.shown else {
             return;
         };
-        let renamed = session.chat.put(turn);
-        if !renamed.is_empty() {
-            session.rename(&renamed);
-        }
+        session.chat.put(turn);
     }
 
     fn put_edited(&mut self, turn: TurnView) {
@@ -1556,7 +1527,6 @@ impl App {
             StreamEvent::LoadFailed { chat_id, error } => {
                 self.load_failed(&chat_id, Report::Failure(error.to_string()));
             }
-            StreamEvent::BranchesFailed { chat_id, error } => self.branches_failed(&chat_id, &error),
             StreamEvent::Saved => {
                 if !self.saving.is_empty() {
                     let unwritten = self.runtime.saving();
@@ -1599,7 +1569,7 @@ impl App {
                     self.box_answered(at, answered);
                 }
             }
-            Awaiting::Branch(chat_id) => self.branched(&chat_id, request, answer),
+            Awaiting::Turns(chat_id) => self.turns_changed(&chat_id, request, answer),
             Awaiting::Test => self.tested(request, &answer),
             Awaiting::Alert => {
                 if let Err(error) = answer {
@@ -1663,14 +1633,12 @@ impl App {
         let now = self.now();
         if let Some(session) = self.open_session_mut(chat_id) {
             if let Some(turn) = turn {
-                let renamed = session.chat.put(turn);
-                session.rename(&renamed);
+                session.chat.put(turn);
             }
             session.chat.live = None;
             session.idle_since = Some(now);
         }
         self.recheck(true);
-        self.close_failed();
     }
 }
 

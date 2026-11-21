@@ -1,10 +1,7 @@
-use std::collections::HashMap;
 use std::time::Instant;
 
-use uuid::Uuid;
-
 use super::app::{Confirmation, Selection, Transcript};
-use super::chat::{self, Blocks, Chat};
+use super::chat::{Blocks, Chat};
 use super::transcript::Kept;
 
 pub struct Session {
@@ -20,22 +17,5 @@ impl Session {
     pub fn new(chat: Chat, blocks: Blocks) -> Session {
         let transcript = Transcript { blocks, pinned: true, ..Transcript::default() };
         Session { chat, transcript, kept: None, selection: Selection::default(), confirmation: None, idle_since: None }
-    }
-
-    pub fn rename(&mut self, renamed: &HashMap<Uuid, Uuid>) {
-        let view = &mut self.transcript;
-        view.blocks.rename(renamed);
-        if let Some((key, _)) = &mut view.anchor {
-            chat::rename(key, renamed);
-        }
-        view.matches.rename(renamed);
-        for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
-            chat::rename(&mut end.key, renamed);
-        }
-        for turn in self.confirmation.iter_mut().flat_map(|asked| &mut asked.turns) {
-            if let Some(&copy) = renamed.get(turn) {
-                *turn = copy;
-            }
-        }
     }
 }

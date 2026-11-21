@@ -49,7 +49,7 @@ fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
 }
 
 #[test]
-fn the_context_marker_reads_no_record_until_every_branch_has_loaded() {
+fn the_context_marker_reads_no_record_until_every_turn_has_loaded() {
     let runtime = runtime();
     let id = runtime.create_chat();
     for n in 0..3 {
@@ -95,7 +95,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after() {
     let indices: Vec<usize> = view.turns.iter().map(|turn| turn.index as usize).collect();
     assert_eq!(
         (indices, view.above, view.loading),
-        (vec![count - 2, count - 1], count - 2, Some(Loading::Path(2, count))),
+        (vec![count - 2, count - 1], count - 2, Some(Loading { read: 2, total: count })),
         "the screen's turns first, numbered from the stored path length"
     );
     let loaded = |runtime: &Runtime| runtime.with_chat(&id, |chat| chat.unloaded.is_none()).unwrap();
@@ -132,7 +132,7 @@ fn a_chat_that_fails_to_open_closes_committing_what_is_pending() {
     let (runtime, id, name, _) = closed_with_four_messages();
     let events = staging::stream_events(&runtime);
     runtime.delete_preset(Kind::Persona, "Ghost").unwrap();
-    sql(&*runtime.storage, &name, "UPDATE turn SET active = 9 WHERE seq = 0", []);
+    sql(&*runtime.storage, &name, "UPDATE turn SET active = 9 WHERE position = 0", []);
     runtime.start_open_chat(&id, 2);
     let failed = awaited(&events, |event| matches!(event, StreamEvent::LoadFailed { .. }));
     assert!(matches!(failed, StreamEvent::LoadFailed { error: Error::NotLoaded { .. }, .. }), "{failed:?}");
@@ -143,101 +143,17 @@ fn a_chat_that_fails_to_open_closes_committing_what_is_pending() {
 }
 
 #[test]
-fn an_open_is_refused_when_a_turn_off_the_path_names_itself_its_parent() {
-    let (runtime, id, name, whole) = closed_with_four_messages();
-    let count = whole.turns.len();
-    let fork = runtime.open_chat(&id).unwrap().turns[count - 2].id;
-    runtime.with_chat(&id, |chat| chat.switch_leaf(Some(fork))).unwrap().unwrap();
-    runtime.close_chat(&id).unwrap();
-    runtime.flush();
-    sql(&*runtime.storage, &name, &format!("UPDATE turn SET parent = id WHERE seq = {}", count - 1), []);
-    let opened = runtime.open_chat(&id).map(|chat| chat.id);
-    let cause = |error: &Error| error.to_string().contains("a turn's parent");
-    assert!(matches!(&opened, Err(Error::NotLoaded { source, .. }) if cause(source)), "{opened:?}");
-}
-
-struct Branchy {
-    runtime: Runtime,
-    id: String,
-    name: String,
-    aside: Uuid,
-}
-
-fn branchy() -> Branchy {
-    let runtime = runtime();
-    let id = runtime.create_chat();
-    let said = |text: &str| runtime.add_message(&id, chat::Role::User, text).unwrap().id;
-    let root = said("First.");
-    said("Second.");
-    let leaf = runtime.with_chat(&id, |chat| chat.leaf().unwrap()).unwrap();
-    runtime.with_chat(&id, |chat| chat.switch_leaf(Some(root))).unwrap().unwrap();
-    let aside = said("Aside.");
-    runtime.with_chat(&id, |chat| chat.switch_leaf(Some(leaf))).unwrap().unwrap();
-    let name = closed(&runtime, &id);
-    Branchy { runtime, id, name, aside }
-}
-
-fn still_loading(result: &super::Result<()>) -> bool {
-    matches!(result, Err(Error::Chat(chat::Error::StillLoading)))
-}
-
-#[test]
-fn a_chat_whose_branches_load_refuses_an_itemization_but_exports() {
-    let Branchy { runtime, id, .. } = branchy();
-    runtime.load_chat(&id, false, usize::MAX).unwrap();
-    assert!(still_loading(&runtime.read_message_itemization(&id, uuid::Uuid::nil()).map(drop)), "no Itemization");
-    assert!(runtime.export_transcript(&id, "Tea", Format::Markdown).is_ok(), "an export");
-}
-
-#[test]
-fn a_chats_sweep_waits_for_its_branches_and_sweeps_once_they_are_in() {
-    let Branchy { runtime, id, name, .. } = branchy();
+fn a_chats_sweep_waits_for_its_turns_and_sweeps_once_they_are_in() {
+    let (runtime, id, name, _) = closed_with_four_messages();
     sql(&*runtime.storage, &name, "INSERT INTO record (data) VALUES ('{}')", []);
-    let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
-    let (opening, reader) = rest.expect("a branch to read");
-    runtime.add_message(&id, chat::Role::User, "During.").unwrap();
+    let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
+    let (opening, reader) = rest.expect("more to read");
     runtime.lock().unswept.insert(id.clone());
     runtime.sweep_open_chats();
-    assert_eq!(scalar(&*runtime.storage, &name, "SELECT count(*) FROM record"), 1, "the sweep waits for the branches");
+    assert_eq!(scalar(&*runtime.storage, &name, "SELECT count(*) FROM record"), 1, "the sweep waits for the turns");
     runtime.load_rest(&id, opening, reader).unwrap();
     runtime.sweep_open_chats();
     assert_eq!(scalar(&*runtime.storage, &name, "SELECT count(*) FROM record"), 0, "and sweeps once they are in");
-}
-
-#[test]
-fn a_chat_whose_branches_fail_stays_open_taking_no_change_until_it_is_closed() {
-    let Branchy { runtime, id, name, aside, .. } = branchy();
-    let events = staging::stream_events(&runtime);
-    sql(&*runtime.storage, &name, "UPDATE turn SET active = 9 WHERE id = ?1", [&aside.as_bytes()[..]]);
-    let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
-    let (opening, reader) = rest.expect("a branch to read");
-    runtime.start_load(id.clone(), opening, reader);
-    let StreamEvent::BranchesFailed { error, .. } =
-        awaited(&events, |event| matches!(event, StreamEvent::BranchesFailed { .. }))
-    else {
-        unreachable!()
-    };
-    assert!(error.to_string().ends_with("an active message is not valid."), "{error}");
-    assert!(still_loading(&runtime.add_message(&id, chat::Role::User, "After.").map(drop)), "taking no change");
-    assert!(runtime.close_chat(&id).is_ok() && runtime.with_chat(&id, |_| ()).is_err(), "until it is closed");
-}
-
-#[test]
-fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_unloaded_turns() {
-    let runtime = runtime();
-    let id = test_model_chat(&runtime, None, json!({}));
-    let first = runtime.add_message(&id, chat::Role::User, "First.").unwrap().id;
-    let turn = runtime.add_message(&id, chat::Role::Assistant, "Second.").unwrap().id;
-    runtime.add_message(&id, chat::Role::User, "Third.").unwrap();
-    runtime.branch(&id, &super::Branching::Delete(vec![first])).unwrap();
-    runtime.with_chat(&id, |chat| chat.switch_leaf(Some(turn))).unwrap().unwrap();
-    runtime.close_chat(&id).unwrap();
-    assert!(runtime.flush().is_empty());
-    let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
-    let (_opening, _reader) = rest.expect("a branch to read");
-    let swipe = runtime.prepare_stream(&id, &Generate::Swipe(turn), None).map(drop);
-    assert!(matches!(swipe, Err(Error::Chat(chat::Error::StillLoading))), "{swipe:?}");
-    assert!(!runtime.with_chat(&id, |chat| chat.streaming).unwrap(), "nothing claimed");
 }
 
 #[test]

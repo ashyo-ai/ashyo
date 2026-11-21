@@ -117,28 +117,6 @@ fn a_system_message_takes_the_system_sequences_without_a_name() {
     assert!(prompt.contains("User:\nUser: Hello.\n\nSystem:\nThe storm passes.\n\n"), "{prompt}");
 }
 
-#[test]
-fn the_history_is_built_from_the_path_after_a_switch() {
-    let mut config = config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    populate_standard_transcript(&mut chat);
-    let story = render(&chat, &config);
-    let (first_reply, tail) = (chat.path()[1].id, chat.path()[3].id);
-    chat.switch_leaf(Some(first_reply)).unwrap();
-    add_user_turn(&mut chat, "Tell me about the moon instead.");
-
-    let mut branch = self::chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    add_user_turn(&mut branch, "Hello there. How are you today?");
-    add_model_turn(&mut branch, "I'm doing well, thank you! How can I help?  \n");
-    add_user_turn(&mut branch, "Tell me about the moon instead.");
-    let rendered = render(&chat, &config);
-    assert_eq!(rendered, render(&branch, &config));
-    assert!(!rendered.contains("café"), "{rendered}");
-
-    chat.switch_leaf(Some(tail)).unwrap();
-    assert_eq!(render(&chat, &config), story, "the old branch is kept");
-}
-
 fn render_placed(chat: &Chat, config: &Config, placed: &[Candidate]) -> String {
     let items = [placed, &candidates(chat, config)].concat();
     Inputs::freeze(chat, config).unwrap().render_text_completions_prompt(&items).unwrap()
@@ -281,7 +259,7 @@ fn a_participant_s_display_name_speaks_for_it_wherever_its_name_did() {
         message
     });
     chat.update_settings(&mut config, &select("Ada (home)")).unwrap();
-    let speakers: Vec<&str> = chat.path().iter().map(|turn| &*turn.active().unwrap().participant).collect();
+    let speakers: Vec<&str> = chat.turns.iter().map(|turn| &*turn.active().unwrap().participant).collect();
     assert_eq!(speakers, ["Nyx", "Ada", "Bea"], "each message recorded the display name it was spoken under");
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     assert_eq!((inputs.persona.as_str(), inputs.character.as_str()), ("Ada", "Nyx"));

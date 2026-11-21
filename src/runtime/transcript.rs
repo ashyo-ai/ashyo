@@ -18,11 +18,7 @@ impl Runtime {
 
     fn chat_to_export(&self, id: &str) -> Result<Chat> {
         if let Some(chat) = self.lock().open_chat(id) {
-            return if chat.unloaded.as_ref().is_some_and(chat::Unloaded::partial) {
-                Err(chat::Error::StillLoading.into())
-            } else {
-                Ok(chat.clone())
-            };
+            return if chat.unloaded.is_some() { Err(chat::Error::StillLoading.into()) } else { Ok(chat.clone()) };
         }
         drop(self.state.wait_while(|shared| shared.busy(id)));
         match self.listed_store(id)?.open() {

@@ -134,10 +134,7 @@ fn the_scan_window_holds_the_messages_the_prompt_is_built_from() {
     let tail = tail_turn_id(&chat);
     let swiped = fired(&chat, &config, GenerationType::Swipe, Some(tail));
     assert_eq!(swiped, ["Always."], "the message swiped is not scanned");
-    let draft = Turn {
-        parent: chat.leaf(),
-        ..transcript::turn(Message::human(&chat, &config, "Is the dragon gone?".to_owned()))
-    };
+    let draft = transcript::turn(Message::human(&chat, &config, "Is the dragon gone?".to_owned()));
     Arc::make_mut(&mut chat.turns).pop();
     let planned = plan((&chat, Some(&draft)), &config, (send, None));
     assert_eq!(lore(&planned).len(), 2, "the new user message is scanned");
