@@ -1155,14 +1155,11 @@ impl App {
         self.recheck(true);
     }
 
-    fn lay_parked(&mut self, chat_id: &str) {
-        let (screen, now, ui) = (self.size.0, self.now(), &self.ui);
-        let Some(Session { chat, transcript, .. }) = self.parked.iter_mut().find(|parked| parked.chat.id == chat_id)
-        else {
-            return;
-        };
-        if let Some(next) = chat.arrange(&mut transcript.blocks, &look_at(screen, now, ui)) {
-            transcript.blocks.adopt(next);
+    fn lay_open(&mut self, chat_id: &str) {
+        let (look, visible) = (look_at(self.size.0, self.now(), &self.ui), usize::from(self.layout.transcript));
+        let mut open = self.shown.iter_mut().chain(&mut self.parked);
+        if let Some(session) = open.find(|session| session.chat.id == chat_id) {
+            session.lay_out(&look, visible);
         }
     }
 
@@ -1174,7 +1171,7 @@ impl App {
         let batch = chat.sync(&runtime, &look_at(screen, now, &ui));
         chat.refresh_marker(&runtime);
         self.estimate(batch);
-        self.lay_parked(chat_id);
+        self.lay_open(chat_id);
         self.recheck_confirmation();
     }
 
@@ -1195,7 +1192,7 @@ impl App {
     fn merge(&mut self, batch: Batch) {
         let id = batch.chat.clone();
         if self.open_chat_mut(&id).is_some_and(|chat| chat.merge(batch)) {
-            self.lay_parked(&id);
+            self.lay_open(&id);
             self.recheck_confirmation();
         }
     }

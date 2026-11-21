@@ -3308,6 +3308,21 @@ fn a_delete_among_arrived_turns_keeps_the_mark_on_its_message() {
     assert_eq!(shown_chat(&app).marked(), Some(8));
 }
 
+#[test]
+fn a_delete_reaching_arrived_turns_before_a_draw_shows_the_chat_as_it_is() {
+    let (mut app, id) = twelve_long();
+    partial(&mut app, &id, 9);
+    draw(&mut app, 80, 24);
+    app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
+    wait_until(&mut app, |app| shown_chat(app).turns.len() == 12);
+    app.perform(Action::DeleteTurns(vec![turn_id(&app, "message 2\n")]));
+    settle(&mut app);
+    draw(&mut app, 80, 24);
+    let keys = |blocks: &chat::Blocks| blocks.list().iter().map(|block| block.key).collect::<Vec<_>>();
+    let fresh = chat::Chat::open(&app.runtime, id).unwrap().blocks(&app.look());
+    assert_eq!(keys(&shown_transcript(&app).blocks), keys(&fresh));
+}
+
 fn loading_path() -> (App, String) {
     let (mut app, _events) = start();
     let id = chat_of(&mut app, &[User("Hello there."), Model("Reply.", "")]);
