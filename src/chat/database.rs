@@ -978,7 +978,7 @@ impl Reader {
 
     fn turns(&mut self, count: usize) -> Done<Vec<Arc<Turn>>> {
         let sql = format!("SELECT {TURN_COLUMNS} FROM turn WHERE position < ?1 ORDER BY position DESC LIMIT ?2");
-        let limit = i64::try_from(count.max(1)).unwrap_or(i64::MAX);
+        let limit = i64::try_from(count).unwrap_or(i64::MAX);
         let mut found = rows(&self.connection, &sql, params![self.before, limit], read_turn)?;
         self.before = found.last().ok_or_else(|| corrupt("a turn's position"))?.0;
         found.reverse();
@@ -1132,9 +1132,13 @@ mod tests {
         assert!(chat.stamp_content_tokens(&stamp));
         saved(&mut chat, "a token stamp", (false, NOTHING));
         let (answered, added) = (turn(&chat, answer), turn(&chat, more));
+        let rewrite = |chat: &mut Chat, turn: Uuid, change: &mut dyn FnMut(&mut Message)| {
+            let index = chat.turns.iter().position(|said| said.id == turn).unwrap();
+            change(&mut chat.turn_mut(index).alternates[0]);
+            chat.unsaved.change(turn);
+        };
         let think = |chat: &mut Chat, text: &str| {
-            let thought = |message: &mut Message, _| message.reply_mut().reasoning = Arc::new(text.into());
-            chat.change_message(answered, answer, thought).unwrap();
+            rewrite(chat, answered, &mut |message| message.reply_mut().reasoning = Arc::new(text.into()));
         };
         think(&mut chat, "Hmm.");
         saved(&mut chat, "reasoning where there was none", (false, NOTHING));
@@ -1143,7 +1147,7 @@ mod tests {
         chat.edit_message(&config, added, more, "Less.").unwrap();
         saved(&mut chat, "a saved message edited", (true, ONE_TEXT));
         let other = Message::human(&chat, &config, "Other.".to_owned());
-        chat.change_message(added, more, |message, _| *message = other).unwrap();
+        rewrite(&mut chat, added, &mut |message| *message = other.clone());
         saved(&mut chat, "a saved message replaced", (true, ONE_TEXT));
         chat.keep_snapshot(answer, prompt(&chat));
         saved(&mut chat, "a reply recorded again", (true, "1 records, 0 items, 0 texts and 0 dictionaries"));

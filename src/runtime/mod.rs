@@ -363,12 +363,7 @@ impl Runtime {
     }
 
     pub fn open_chat(&self, id: &str) -> Result<Chat> {
-        let (_, rest) = self.load_chat(id, false, usize::MAX)?;
-        if let Some((opening, reader)) = rest
-            && let Err(error) = self.load_rest(id, opening, reader)
-        {
-            return Err(self.fail_load(id, opening, error).unwrap_or(Error::ChatNotLoaded));
-        }
+        self.load_chat(id, false, usize::MAX)?;
         let loaded = self.state.wait_while(|shared| shared.chat(id).is_some_and(|chat| chat.unloaded.is_some()));
         loaded.chat(id).cloned().ok_or(Error::ChatNotLoaded)
     }
@@ -389,7 +384,7 @@ impl Runtime {
     }
 
     fn load_rest(&self, id: &str, opening: u64, mut reader: chat::Reader) -> Result<()> {
-        let loading = |chat: &Chat| chat.opening == opening && chat.unloaded.is_some();
+        let loading = |chat: &Chat| chat.opening == opening;
         while let Some(batch) = reader.next(reader.read().clamp(BATCH.0, BATCH.1))? {
             let mut shared = self.lock();
             let Some(chat) = shared.open_chats.get_mut(id).filter(|chat| loading(chat)) else {
@@ -675,7 +670,7 @@ impl Runtime {
 
     pub fn update_chat_settings(&self, chat_id: &str, patch: &SettingsPatch) -> Result<GreetingChange> {
         self.change_settings(chat_id, |chat, config| {
-            let only = (chat.item_count() == 1).then(|| chat.tail_turn().map(|turn| turn.id)).flatten();
+            let only = (chat.item_count() == 1).then(|| chat.turns[0].id);
             let empty = chat.item_count() == 0;
             chat.update_settings(config, patch)?;
             let removed = only.filter(|id| chat.tail_turn().is_none_or(|tail| tail.id != *id));

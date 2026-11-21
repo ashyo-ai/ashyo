@@ -132,8 +132,8 @@ impl Chat {
         Ok(self.above() + self.turn_index(id)?)
     }
 
-    pub fn turn_at(&self, position: usize) -> Option<&Arc<Turn>> {
-        self.turns.get(position.checked_sub(self.above())?)
+    pub fn turn_at(&self, position: usize) -> &Arc<Turn> {
+        &self.turns[position - self.above()]
     }
 
     pub(crate) fn latest_reply(&self) -> Option<Uuid> {
@@ -146,8 +146,7 @@ impl Chat {
     }
 
     pub fn numbers(&self) -> HashMap<Uuid, usize> {
-        let above = self.above();
-        self.turns.iter().enumerate().map(|(at, turn)| (turn.id, above + at + 1)).collect()
+        self.turns.iter().enumerate().map(|(at, turn)| (turn.id, at + 1)).collect()
     }
 
     fn message_position(&self, id: Uuid) -> Result<(usize, usize)> {
@@ -308,30 +307,17 @@ impl Chat {
         self.change_turn(turn_id, |turn, now| turn.append_item(message, now))
     }
 
-    pub fn change_message<R>(
-        &mut self,
-        turn: Uuid,
-        id: Uuid,
-        change: impl FnOnce(&mut Message, Timestamp) -> R,
-    ) -> Result<R> {
+    pub fn edit_message(&mut self, config: &Config, turn: Uuid, id: Uuid, content: &str) -> Result<()> {
+        let content = apply_context_formatting(self.state.context_template(config)?, content, false);
         let (index, message) = self.message_at(turn, id)?;
         self.check_loaded()?;
         let source = self.source.clone();
-        let changed = self.turn_mut(index);
-        let result = change(&mut changed.alternates[message], source.now());
-        let replaced = changed.alternates[message].id != id;
-        changed.mark_modified(source.now());
+        let edited = self.turn_mut(index);
+        edited.alternates[message].edit(content, source.now());
+        edited.mark_modified(source.now());
         self.unsaved.change(turn);
-        if replaced {
-            self.prompt_snapshots.remove(&id);
-        }
         self.mark_modified();
-        Ok(result)
-    }
-
-    pub fn edit_message(&mut self, config: &Config, turn: Uuid, id: Uuid, content: &str) -> Result<()> {
-        let content = apply_context_formatting(self.state.context_template(config)?, content, false);
-        self.change_message(turn, id, |message, now| message.edit(content, now))
+        Ok(())
     }
 
     pub fn rename(&mut self, name: &str) -> Result<()> {

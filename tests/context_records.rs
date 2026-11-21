@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use ashyo::chat::{Chat, Records, Store};
 use ashyo::config::{Config, GenerationType, Kind, Protocol};
 use ashyo::context::{
@@ -136,7 +134,7 @@ fn orphan_text(runtime: &Runtime, chat: &mut Chat, text: &str) -> String {
     let id = add_user_turn(chat, text);
     save(runtime, chat);
     let turn = chat.message_turn(id).unwrap().id;
-    chat.change_message(turn, id, |message, now| message.edit(String::new(), now)).unwrap();
+    chat.edit_message(&runtime.config(), turn, id, "").unwrap();
     save(runtime, chat);
     hash_context_content(text)
 }
@@ -301,16 +299,6 @@ fn record_settings_change_forks_affected_items() {
         ]
     );
     assert_eq!(record_ranges(&read_record(&store, first)), [(1, 2)]);
-}
-
-#[test]
-fn record_of_a_message_in_no_turn_writes_nothing() {
-    let (runtime, store, config, mut chat) = storyteller();
-    add_user_turn(&mut chat, "Hello there.");
-    let snapshot = freeze(&chat, &config, GenerationType::Send, None);
-    chat.keep_snapshot(Uuid::nil(), snapshot);
-    save(&runtime, &mut chat);
-    assert_eq!(scalar(&scratch::backing(), store.name(), "SELECT count(*) FROM record"), 0);
 }
 
 #[test]
@@ -691,40 +679,6 @@ fn itemization_falls_back_to_memory_for_an_unreadable_record() {
     assert_eq!(itemize(&store, &chat, message).status, ItemizationStatus::InMemory);
     chat.prompt_snapshots.clear();
     assert_eq!(itemize(&store, &chat, message).status, ItemizationStatus::Unavailable);
-}
-
-fn chat_holding_snapshots(config: &mut Config) -> (Chat, Uuid, [Uuid; 2]) {
-    let mut chat = chat(config, koboldcpp::KEY, Some("You are a concise storyteller."));
-    add_user_turn(&mut chat, "Hello there.");
-    let snapshot = freeze(&chat, config, GenerationType::Send, None);
-    let first = model_message(&chat, "Well met.");
-    let second = model_message(&chat, "Greetings.");
-    let ids = [first.id, second.id];
-    let mut turn = transcript::turn(first);
-    let turn_id = turn.id;
-    turn.append_item(second, chat.source.now());
-    chat.register_turn(turn);
-    for id in &ids {
-        chat.prompt_snapshots.insert(*id, snapshot.clone().into());
-    }
-    (chat, turn_id, ids)
-}
-
-fn held(chat: &Chat) -> Vec<Uuid> {
-    let mut ids: Vec<Uuid> = chat.prompt_snapshots.keys().copied().collect();
-    ids.sort();
-    ids
-}
-
-#[test]
-fn a_held_snapshot_leaves_with_its_replaced_message() {
-    let mut config = config();
-    let (mut chat, turn, [first, second]) = chat_holding_snapshots(&mut config);
-    let replacement = model_message(&chat, "Hail.");
-    chat.change_message(turn, first, |message, _| *message = replacement).unwrap();
-    assert_eq!(held(&chat), std::slice::from_ref(&second));
-    chat.change_message(turn, second, |message, _| message.content = Arc::new("Greetings, friend.".into())).unwrap();
-    assert_eq!(held(&chat), [second]);
 }
 
 fn mountain() -> (Runtime, Store, Config, Chat, (Uuid, Snapshot)) {

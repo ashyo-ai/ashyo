@@ -165,7 +165,6 @@ impl Chat {
         let unsaved = self.unsaved.take();
         let records = (unsaved.records.iter())
             .filter_map(|&id| Some((id, Arc::clone(self.prompt_snapshots.get(&id)?))))
-            .filter(|&(id, _)| self.message_turn(id).is_ok())
             .collect();
         let (turns, removed) = if whole {
             (Arc::clone(&self.turns), Vec::new())

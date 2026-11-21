@@ -67,7 +67,7 @@ impl Deref for TurnView {
 
 impl ChangedTurns {
     pub(crate) fn new(chat: &Chat, Spliced { from, gone, laid }: Spliced) -> ChangedTurns {
-        let turns = (from..from + laid).filter_map(|at| Some(TurnView::new(chat.turn_at(at)?, at))).collect();
+        let turns = (from..from + laid).map(|at| TurnView::new(chat.turn_at(at), at)).collect();
         ChangedTurns { from, gone, turns }
     }
 }
@@ -96,7 +96,7 @@ impl LoadView {
             Some(top) => chat.turn_position(top).unwrap_or(above),
             None => chat.item_count(),
         };
-        let turns = (above..end).filter_map(|at| Some(TurnView::new(chat.turn_at(at)?, at))).collect();
+        let turns = (above..end).map(|at| TurnView::new(chat.turn_at(at), at)).collect();
         LoadView { turns, loading: loading(chat) }
     }
 }

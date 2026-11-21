@@ -97,9 +97,7 @@ impl Chat {
     }
 
     pub(crate) fn merge(&mut self, batch: Vec<Arc<Turn>>) {
-        let Some(unloaded) = &mut self.unloaded else {
-            return;
-        };
+        let unloaded = self.unloaded.as_mut().expect("a chat takes batches while it loads");
         unloaded.above = unloaded.above.saturating_sub(batch.len());
         unloaded.seconds -= batch.iter().map(|turn| duration(turn)).sum::<f64>();
         self.turns_mut().splice(0..0, batch);
@@ -112,7 +110,8 @@ impl Chat {
     }
 
     pub(crate) fn land_load(&mut self) {
-        if self.unloaded.take().is_some_and(|unloaded| unloaded.stored != self.meta().duration) {
+        let unloaded = self.unloaded.take().expect("a chat lands its load once");
+        if unloaded.stored != self.meta().duration {
             self.unsaved.change_state();
         }
     }

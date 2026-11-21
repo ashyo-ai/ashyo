@@ -999,12 +999,8 @@ fn shown(message: &Message) -> impl PartialEq + '_ {
 }
 
 fn same(old: &TurnView, new: &TurnView) -> bool {
-    alike(old, new) && old.active().id == new.active().id
-}
-
-fn alike(old: &TurnView, copy: &TurnView) -> bool {
-    let swipes = |turn: &TurnView| (turn.hidden, turn.active_message, turn.message_count());
-    Arc::ptr_eq(&old.turn, &copy.turn) || swipes(old) == swipes(copy) && shown(old.active()) == shown(copy.active())
+    let swipes = |turn: &TurnView| (turn.hidden, turn.active_message, turn.message_count(), turn.active().id);
+    Arc::ptr_eq(&old.turn, &new.turn) || swipes(old) == swipes(new) && shown(old.active()) == shown(new.active())
 }
 
 fn field_height(edit: &Edit, width: usize) -> usize {
@@ -1114,7 +1110,7 @@ impl Chat {
         };
         let loaded = runtime.load_view(&self.id, top)?;
         if loaded.turns.is_empty() && self.sent.is_empty() {
-            self.loaded(loaded.loading);
+            self.loading = loaded.loading;
             return None;
         }
         let job = JOBS.fetch_add(1, Ordering::Relaxed);
@@ -1152,21 +1148,13 @@ impl Chat {
             let prepared = (laid.len() == turns.len()).then_some((sizing, laid));
             self.raise(turns, prepared);
         }
-        self.loaded(loading);
-        true
-    }
-
-    fn loaded(&mut self, loading: Option<Loading>) {
         self.loading = loading;
-        if loading.is_none() && self.above > 0 {
-            self.above = 0;
-            self.reshape();
-        }
+        true
     }
 
     fn raise(&mut self, turns: Vec<TurnView>, prepared: Option<(Sizing, Vec<Height>)>) {
         let count = turns.len();
-        self.above = self.above.saturating_sub(count);
+        self.above -= count;
         let empty = self.turns.is_empty();
         self.base -= row(count);
         for (at, turn) in turns.into_iter().enumerate().rev() {
@@ -1259,29 +1247,15 @@ impl Chat {
     }
 
     pub fn put(&mut self, turn: TurnView) {
-        let at = turn.index as usize;
-        match self.place(turn.id) {
-            Some(was) if was == at => self.put_over(turn, same),
-            None if at == self.turns.len() => self.append(turn),
-            was => {
-                let old = was.and_then(|was| self.splice(was, 1, Vec::new()).pop());
-                if old.as_ref().is_none_or(|old| !same(old, &turn)) {
-                    self.revise(turn.id);
-                }
-                if let Some(was) = old.map(|old| old.active().id).filter(|&was| was != turn.active().id) {
-                    self.bodies.get_mut().remove(&was);
-                }
-                self.splice(at.min(self.turns.len()), 0, vec![turn]);
-            }
-        }
+        if self.place(turn.id).is_some() { self.put_over(turn) } else { self.append(turn) }
     }
 
-    fn put_over(&mut self, turn: TurnView, kept: fn(&TurnView, &TurnView) -> bool) {
+    fn put_over(&mut self, turn: TurnView) {
         let (at, id) = (turn.index as usize, turn.id);
         let old = std::mem::replace(&mut self.turns[at], turn);
         let new = &self.turns[at];
         let (was, now) = (old.active().id, new.active().id);
-        if !kept(&old, new) {
+        if !same(&old, new) {
             self.revise(id);
         }
         if was != now {
@@ -1356,9 +1330,8 @@ impl Chat {
     pub fn changed(&mut self, change: ChangedTurns) {
         let id = |at: Option<usize>| at.and_then(|at| self.turns.get(at)).map(|turn| turn.id);
         let (first, anchor, mark) = (self.selection().map(|(first, _)| first), id(self.anchor), id(self.marked()));
-        let from = change.from.min(self.turns.len());
-        let (gone, count) = (change.gone.min(self.turns.len() - from), change.turns.len());
-        let removed = self.splice(from, gone, change.turns);
+        let (from, count) = (change.from, change.turns.len());
+        let removed = self.splice(from, change.gone, change.turns);
         self.forget(removed, from..from + count);
         if self.edit.as_ref().is_some_and(|edit| self.place(edit.turn).is_none()) {
             self.edit = None;

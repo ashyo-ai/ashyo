@@ -118,13 +118,14 @@ fn append_message_activates_it() {
 #[test]
 fn editing_marks_the_message_turn_and_chat() {
     let mut chat = chat(vec![turn("t", vec![user("u"), generated("g", 0.0)], 0)]);
-    chat.change_message(id("t"), id("u"), |message, now| message.edit("  as given\n".to_owned(), now)).unwrap();
+    let config = Config::default();
+    chat.edit_message(&config, id("t"), id("u"), "As given.").unwrap();
     let message = &chat.turns[0].alternates[0];
     assert!(message.reply.is_none(), "a human message");
-    assert_eq!(*message.content, "  as given\n");
+    assert_eq!(*message.content, "As given.");
     assert!(message.time_modified.is_some() && chat.turns[0].time_modified.is_some() && chat.time_modified.is_some());
-    assert!(matches!(chat.change_message(id("t"), id("zz"), |_, _| ()), Err(Error::MessageNotFound)));
-    assert!(matches!(chat.change_message(id("zz"), id("u"), |_, _| ()), Err(Error::TurnNotFound)));
+    assert!(matches!(chat.edit_message(&config, id("t"), id("zz"), "No."), Err(Error::MessageNotFound)));
+    assert!(matches!(chat.edit_message(&config, id("zz"), id("u"), "No."), Err(Error::TurnNotFound)));
 }
 
 #[test]
@@ -140,8 +141,8 @@ fn an_edit_hides_the_stale_counts_and_keeps_the_generation_s_own() {
     assert_eq!(tokens(&chat), (Some(7), Some(3)));
     chat.edit_message(&Config::default(), id("t"), id("m"), "An edited reply.").unwrap();
     assert_eq!(tokens(&chat), (None, Some(3)));
-    chat.change_message(id("t"), id("m"), |message, _| message.reply_mut().reasoning = Arc::new("Rethought.".into()))
-        .unwrap();
+    let rethought = &mut Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[0]).alternates[0];
+    rethought.reply_mut().reasoning = Arc::new("Rethought.".into());
     assert_eq!(tokens(&chat), (None, None));
     assert_eq!(current(&chat).content, None);
     let generated = chat.find_message(id("m")).unwrap().generated_tokens();

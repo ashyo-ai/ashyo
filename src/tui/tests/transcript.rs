@@ -759,11 +759,8 @@ fn sent_hi() -> (App, String, TurnView) {
     let sent = add_user_turn(&app, &id, "Hi.");
     events.send(turn_event!(Append, &id, sent)).unwrap();
     app.drain_events();
-    add_user_turn(&app, &id, "Unseen.");
-    app.refresh();
     let reply = add_model_turn(&app, &id, "", "");
-    let start = TurnView { index: 1, ..reply.clone() };
-    for event in [turn_event!(Start, &id, start), delta(&id, "Once upon"), delta(&id, " a time.")] {
+    for event in [turn_event!(Start, &id, reply.clone()), delta(&id, "Once upon"), delta(&id, " a time.")] {
         app.handle_event(event);
     }
     (app, id, reply)
@@ -776,7 +773,9 @@ fn under(app: &mut App) -> bool {
 
 #[test]
 fn a_sent_message_lands_from_its_event_and_a_turn_without_one_stays_unseen() {
-    let (mut app, ..) = sent_hi();
+    let (mut app, id, _) = sent_hi();
+    add_user_turn(&app, &id, "Unseen.");
+    app.refresh();
     assert_eq!(transcript(&app), ["Hi."]);
     assert_hides(&mut app, "Unseen.");
 }
@@ -801,7 +800,6 @@ fn a_finished_reply_is_patched_in_after_the_sent_message() {
     );
     assert!(under(&mut app));
     assert_eq!(shown_chat(&app).place(reply.id), Some(1));
-    assert_hides(&mut app, "Unseen.");
 }
 
 #[test]
