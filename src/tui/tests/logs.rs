@@ -177,10 +177,9 @@ fn the_log_file_tabs_find_line_covers_its_top_row_on_the_shadow_and_scrolls_to_t
     let window = app.box_content();
     type_text(&mut app, "30 OF");
     let drawn = draw(&mut app, 120, 30);
-    let (bar, fill) = (drawn[(window.right() - 1, window.y + 1)].symbol(), drawn[(window.x + 9, window.y + 1)].bg);
     let shown = box_at(&mut app, 120, 30).1;
-    let line = (format!("{}|{bar}", shown[1..3].join("|")), fill);
-    assert_eq!(line, ("🔍 30 OF|Line 2 of the log.|█".to_owned(), P.shadow), "its top row on the shadow, bar kept");
+    let line = (shown[1..3].join("|"), drawn[(window.x + 9, window.y + 1)].bg);
+    assert_eq!(line, ("🔍 30 OF|Line 2 of the log.".to_owned(), P.shadow), "its top row on the shadow");
     click(&mut app, window.x + 1, window.y);
     assert_eq!(box_at(&mut app, 120, 30).1, shown, "the tabs take no click meanwhile");
     press(&mut app, &[KeyCode::Enter]);

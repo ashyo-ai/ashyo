@@ -19,7 +19,7 @@ use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, width};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
-use super::scroll::{LIST_CHROME, PAD, draw_list, fitted, follow_row, list_columns, nearest_row};
+use super::scroll::{LIST_CHROME, PAD, draw_list, follow_row, list_columns, nearest_row};
 use super::search::{Search, no_matches};
 use super::surface::{Answered, Pane};
 use super::text_editor::{TextEditor, Typed};
@@ -44,6 +44,8 @@ pub const ADD_ACCOUNT: &str = "Add account…";
 pub const ACCOUNT_DELETION: &str = "Presets and chats using this account will have none.";
 
 const COLOR_SCHEME: &str = "color_scheme";
+
+const GAP: u16 = 1;
 
 pub trait Content: Any {
     fn name(&self, index: usize) -> Cow<'static, str>;
@@ -1286,8 +1288,8 @@ impl Board {
 
     fn category_width(&self, columns: u16) -> u16 {
         let longest = self.content.categories().into_iter().map(width).max();
-        let wanted = longest.unwrap_or(0) as u16 + LIST_CHROME;
-        wanted.clamp(LIST_CHROME + 1, (columns / 2).max(LIST_CHROME + 1))
+        let least = LIST_CHROME + 1 + GAP;
+        (longest.unwrap_or(0) as u16 + LIST_CHROME + GAP).clamp(least, (columns / 2).max(least))
     }
 
     fn note(&self) -> Option<Line<'static>> {
@@ -1392,9 +1394,10 @@ impl Pane for Board {
         }
         let lists = window.height;
         let category_width = self.category_width(window.width);
-        let categories = Rect::new(window.x, window.y, category_width, lists);
+        let categories = Rect::new(window.x, window.y, category_width - GAP, lists);
         let divider = window.x + category_width;
-        let right = Rect::new(divider + 1, window.y, window.width.saturating_sub(category_width + 1), lists);
+        let right =
+            Rect::new(divider + 1 + GAP, window.y, window.width.saturating_sub(category_width + 1 + GAP), lists);
         let visible = usize::from(lists);
         let names: Vec<Line> = (self.content.categories().into_iter().enumerate())
             .map(|(i, name)| if self.content.offered(i) { Line::raw(name) } else { Line::styled(name, fg(P.muted)) })
@@ -1405,7 +1408,7 @@ impl Pane for Board {
         }
         self.category_offset = (self.category_offset).min(names.len().saturating_sub(visible));
         let chosen = |at: usize, focused: bool| (at, if focused { highlight() } else { fg(P.accent) });
-        draw_list(buffer, categories, &names, self.category_offset, Some(chosen(self.category, !self.on_rows)), false);
+        draw_list(buffer, categories, &names, self.category_offset, Some(chosen(self.category, !self.on_rows)));
         for y in window.y..window.y + lists {
             buffer[(divider, y)].set_symbol("│").set_style(fg(P.border));
         }
@@ -1415,26 +1418,13 @@ impl Pane for Board {
             _ => self.content.filter_mut().map_or(right, |filter| filter.draw(buffer, right)),
         };
         let visible = usize::from(right.height);
-        let (lines, marked, followed, lit) = if matches!(self.mode, Mode::Edit(_) | Mode::List(_)) {
-            fitted(
-                right,
-                |columns| {
-                    let columns = columns.saturating_sub(usize::from(2 * PAD));
-                    if let Mode::List(list) = &self.mode {
-                        let (lines, cursor) = list.lines(columns);
-                        (lines, cursor, cursor, true)
-                    } else {
-                        let (lines, marked, followed) = self.row_lines(columns);
-                        (lines, Some(marked), Some(followed), false)
-                    }
-                },
-                |built| built.0.len(),
-            )
+        let columns = usize::from(list_columns(right));
+        let (lines, marked, followed, lit) = if let Mode::List(list) = &self.mode {
+            let (lines, cursor) = list.lines(columns);
+            (lines, cursor, cursor, true)
         } else {
-            let total = 2 * usize::from(self.content.status(self.category).is_some()) + self.rows.len();
-            let columns = usize::from(list_columns(right, total));
             let (lines, marked, followed) = self.row_lines(columns);
-            (lines, Some(marked), Some(followed), true)
+            (lines, Some(marked), Some(followed), !matches!(self.mode, Mode::Edit(_)))
         };
         let on_rows = self.on_rows;
         let total = lines.len();
@@ -1446,7 +1436,7 @@ impl Pane for Board {
             *offset = follow_row(*offset, followed, visible, total);
         }
         *offset = (*offset).min(total.saturating_sub(visible));
-        draw_list(buffer, right, &lines, *offset, marked.filter(|_| lit).map(|row| chosen(row, on_rows)), true);
+        draw_list(buffer, right, &lines, *offset, marked.filter(|_| lit).map(|row| chosen(row, on_rows)));
         let anchor = marked.and_then(|marked| marked.checked_sub(*offset)).filter(|&row| row < visible);
         if let (Some(row), Some(popup)) = (anchor, self.popup_mut()) {
             popup.draw(buffer, window, (right.x + PAD, right.y + row as u16), P.raised);

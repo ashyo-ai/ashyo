@@ -405,26 +405,23 @@ fn the_wheel_does_nothing_over_the_search_line_the_notice_line_the_blank_rows_or
 }
 
 #[test]
-fn the_wheel_over_the_composers_band_scrolls_it_and_its_bar_and_not_the_transcript() {
+fn the_wheel_over_the_composers_band_scrolls_it_and_not_the_transcript() {
     let (mut app, _) = scrolled_transcript();
     for n in 0..14 {
         type_text(&mut app, &format!("line {n}"));
         chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     }
-    let bar = |buffer: &Buffer, rows: &[u16]| rows.iter().map(|&y| buffer[(79, y)].symbol()).collect::<String>();
-    let buffer = draw(&mut app, 80, 24);
+    draw(&mut app, 80, 24);
     let (top, bottom) = (app.layout.text_top(), shown_transcript(&app).top);
-    assert_eq!((app.composer_offset, bar(&buffer, &[top + 7, top + 8])), (7, "█ ".to_owned()), "a blank pad below");
+    assert_eq!(app.composer_offset, 7);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top - 2);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top - 1);
-    let buffer = draw(&mut app, 80, 24);
-    let shown = (app.composer_offset, shown_transcript(&app).top, bar(&buffer, &[top, top + 2]));
-    assert_eq!(shown, (4, bottom, " █".to_owned()), "the blank row above does nothing, the thumb follows");
+    draw(&mut app, 80, 24);
+    assert_eq!((app.composer_offset, shown_transcript(&app).top), (4, bottom), "the blank row above does nothing");
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 1);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 8);
-    let buffer = draw(&mut app, 80, 24);
-    assert_eq!((app.composer_offset, bar(&buffer, &[top - 1, top])), (0, " █".to_owned()), "a blank pad above");
-    assert_eq!(draw(&mut app, 160, 24)[(156, top + 2)].symbol(), "█", "in the space right of the page");
+    draw(&mut app, 80, 24);
+    assert_eq!(app.composer_offset, 0, "its text rows and the pad below scroll it");
 }
 
 #[test]
@@ -437,7 +434,7 @@ fn a_side_panel_ignores_a_click_and_a_wheel_turn_and_a_click_in_the_composer_cou
         mouse(&mut app, MouseEventKind::ScrollUp, x, 5);
         click(&mut app, x, 5);
     }
-    assert_eq!((shown_transcript(&app).top, app.focus), (bottom, Focus::Composer), "panels, plain columns");
+    assert_eq!((shown_transcript(&app).top, app.focus), (bottom, Focus::Composer), "the panels, to their edges");
     mouse(&mut app, MouseEventKind::ScrollUp, 3, 5);
     click(&mut app, 156, 5);
     assert_eq!((shown_transcript(&app).top, app.focus), (bottom - 3, Focus::Transcript), "the spaces beside the page");
@@ -552,7 +549,7 @@ fn the_dock_lists_the_commands_over_the_composer_the_highlight_filled() {
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
     assert_eq!(app.layout.dock, 10);
-    let shown = [text_row(&buffer, top), text_row(&buffer, top + 3), text_row(&buffer, top + 4)];
+    let shown = [row(&buffer, top), row(&buffer, top + 3), row(&buffer, top + 4)];
     let listed = [
         " »chat      Open the chat picker",
         "  hide      Hide messages by number or range",

@@ -25,11 +25,11 @@ fn side_panels_on_the_shadow_run_the_windows_height_beside_the_page_and_the_rows
     command(&mut app, "/nope");
     let buffer = draw(&mut app, 160, 24);
     let shade = |y: u16| [0, 2, 3, 5, 154, 156, 157, 159].map(|x| u8::from(buffer[(x, y)].bg == P.shadow));
-    let (plain, composer) = ([1, 0, 0, 0, 0, 0, 0, 1], [1, 0, 0, 1, 1, 0, 0, 1]);
+    let (plain, composer) = ([1, 1, 0, 0, 0, 0, 1, 1], [1, 1, 0, 1, 1, 0, 1, 1]);
     assert_eq!([0, app.layout.refusal_top(), 20, 22, 23].map(shade), [plain, plain, composer, plain, plain]);
     let indent = |y: u16| row(&buffer, y).len() - row(&buffer, y).trim_start().len();
     assert_eq!([indent(app.layout.refusal_top()), indent(22)], [5, 5], "the notice and the status at the page's edge");
-    let edges = [(159, 0), (159, 158), (158, 157)].map(|(width, x)| draw(&mut app, width, 24)[(x, 0)].bg == P.shadow);
+    let edges = [(155, 0), (155, 154), (154, 153)].map(|(width, x)| draw(&mut app, width, 24)[(x, 0)].bg == P.shadow);
     assert_eq!(edges, [false, true, false], "no room for the left panel, then one column for the right one");
 }
 
@@ -1043,7 +1043,7 @@ fn the_focused_transcript_marks_the_newest_messages_card_rows_in_the_accent() {
     let marks = [newest - 1, newest].map(|y| (buffer[(0, y)].symbol().to_owned(), fg_at(&buffer, 0, y)));
     assert_eq!(marks, [("┃".to_owned(), P.accent), ("┃".to_owned(), P.accent)]);
     assert_eq!(
-        (text_row(&buffer, newest - 2), shown_chat(&app).marked()),
+        (row(&buffer, newest - 2), shown_chat(&app).marked()),
         (String::new(), Some(29)),
         "a blank between cards"
     );
@@ -1343,27 +1343,26 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
 fn slashed() -> (App, String) {
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
-    let hidden = text_row(&draw(&mut app, 80, 23), 0);
+    let hidden = row(&draw(&mut app, 80, 23), 0);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Char('/')]);
     (app, hidden)
 }
 
 #[test]
-fn slash_opens_the_search_line_over_the_transcripts_top_row_keeping_its_bar_and_the_status() {
+fn slash_opens_the_search_line_over_the_transcripts_top_row_keeping_the_status() {
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 30);
     let status = row(&draw(&mut app, 80, 23), 21);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Home, KeyCode::Char('/')]);
-    assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "  🔍");
+    assert_eq!(row(&draw(&mut app, 80, 24), 0), "  🔍");
     type_text(&mut app, "MESSAGE 1");
     let buffer = draw(&mut app, 80, 24);
-    let shown = [text_row(&buffer, 0), buffer[(79, 0)].symbol().to_owned(), row(&buffer, 22)];
-    assert_eq!(shown, ["  🔍 MESSAGE 1".to_owned(), "█".to_owned(), status]);
+    assert_eq!([row(&buffer, 0), row(&buffer, 22)], ["  🔍 MESSAGE 1".to_owned(), status]);
     let buffer = draw(&mut app, 160, 24);
-    let wide = (cells(&buffer, 0, 154, 160), buffer[(0, 0)].bg, buffer[(20, 0)].bg);
-    assert_eq!(wide, ("  █   ".to_owned(), P.shadow, P.base), "the bar past the page, the panel, the plain line");
+    let wide = (buffer[(0, 0)].bg, buffer[(20, 0)].bg);
+    assert_eq!(wide, (P.shadow, P.base), "the panel, the plain line");
 }
 
 #[test]
@@ -1403,7 +1402,7 @@ fn the_current_match_alone_reads_bold_on_the_accent() {
     let (mut app, found) = searched_message_1();
     let buffer = draw(&mut app, 80, 24);
     let y = (found[0] - shown_transcript(&app).top) as u16;
-    assert_eq!(text_row(&buffer, y), "  message 1", "at the page's edge");
+    assert_eq!(row(&buffer, y), "  message 1", "at the page's edge");
     assert_eq!((buffer[(2, y)].bg, buffer[(2, y)].fg), (P.accent, P.on_accent));
     assert!(buffer[(2, y)].modifier.contains(Modifier::BOLD));
     assert_eq!((buffer[(1, y)].bg, buffer[(11, y)].bg), (P.base, P.base), "only the run that matches");
@@ -1771,7 +1770,7 @@ fn header_scrolled_off() -> App {
 fn a_message_popup_opens_on_the_first_visible_row_with_its_header_scrolled_off_and_the_wheel_does_nothing() {
     let mut app = header_scrolled_off();
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((text_row(&buffer, 0), buffer[(2, 1)].bg), ("┃ message 1".to_owned(), P.shadow));
+    assert_eq!((row(&buffer, 0), buffer[(2, 1)].bg), ("┃ message 1".to_owned(), P.shadow));
     let top = shown_transcript(&app).top;
     mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
     assert_eq!(shown_transcript(&app).top, top);
@@ -1842,7 +1841,7 @@ fn the_edit_field_wraps_at_the_page_width() {
     replace(&mut app, "The quick brown fox jumps over the lazy dog");
     let buffer = draw(&mut app, 40, 24);
     let y = row_of(&buffer, "The quick");
-    let rows: Vec<String> = (y..y + 3).map(|y| text_row(&buffer, y)).collect();
+    let rows: Vec<String> = (y..y + 3).map(|y| row(&buffer, y)).collect();
     assert_eq!(rows, ["┃ The quick brown fox jumps over the", "┃ lazy dog", "┃ editing (enter: save, esc: cancel)"]);
 }
 
@@ -2005,8 +2004,8 @@ fn c_marks_the_message_under_the_history_rule_a_quarter_down_the_window() {
     let (app, buffer, y) = ruled();
     assert_eq!(shown_chat(&app).marked(), Some(3));
     let rule = format!("  {}", "‐".repeat(76));
-    assert_eq!((y, text_row(&buffer, y), fg_at(&buffer, 2, y)), (4, rule, P.warning));
-    assert_eq!(text_row(&buffer, y + 2), "┃ User · #4", "the marked message under it");
+    assert_eq!((y, row(&buffer, y), fg_at(&buffer, 2, y)), (4, rule, P.warning));
+    assert_eq!(row(&buffer, y + 2), "┃ User · #4", "the marked message under it");
 }
 
 #[test]
@@ -3085,7 +3084,7 @@ fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
     draw(&mut app, 100, 24);
     find(&mut app, "名前");
     let buffer = draw(&mut app, 100, 24);
-    assert!(text_row(&buffer, 0).contains("名前"), "the match's row at the top:\n{}", rows(&buffer).join("\n"));
+    assert!(row(&buffer, 0).contains("名前"), "the match's row at the top:\n{}", rows(&buffer).join("\n"));
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     app.ui.show_message_indices = false;
     draw(&mut app, 100, 24);
@@ -3093,7 +3092,7 @@ fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
     draw(&mut app, 100, 24);
     press(&mut app, &[KeyCode::Down; 8]);
     let buffer = draw(&mut app, 100, 24);
-    let shown = (0..app.layout.transcript).any(|y| text_row(&buffer, y).contains("User · #9"));
+    let shown = (0..app.layout.transcript).any(|y| row(&buffer, y).contains("User · #9"));
     assert!(shown, "the mark's header in the window:\n{}", rows(&buffer).join("\n"));
 }
 
@@ -3245,7 +3244,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
         [(turn.id, message, (false, 0), 0)],
         "the edit's match is found"
     );
-    assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "  A needle.", "and stepped to");
+    assert_eq!(row(&draw(&mut app, 80, 24), 0), "  A needle.", "and stepped to");
 }
 
 #[test]
@@ -3822,7 +3821,7 @@ fn anchored() -> (App, mpsc::Sender<StreamEvent>, String) {
 
 fn anchor_top(app: &mut App) -> (u16, String) {
     let buffer = draw(app, 80, 24);
-    let opens = text_row(&buffer, row_of(&buffer, "opens")).trim_start_matches(['┃', ' ']).to_owned();
+    let opens = row(&buffer, row_of(&buffer, "opens")).trim_start_matches(['┃', ' ']).to_owned();
     (row_of(&buffer, "Assistant"), opens)
 }
 
@@ -3864,7 +3863,7 @@ fn a_pinned_window_holds_as_the_tail_grows() {
 }
 
 #[test]
-fn the_scrollbar_settles_as_estimates_become_rows_shown() {
+fn the_row_total_settles_as_estimates_become_rows_shown() {
     let (mut app, _events) = start();
     fenced_chat(&mut app, 100);
     to_transcript(&mut app);
@@ -3877,8 +3876,8 @@ fn the_scrollbar_settles_as_estimates_become_rows_shown() {
         session.scroll(5, &look, visible);
         let next = draw(&mut app, 80, 24);
         assert_eq!(
-            (0..13).map(|y| text_row(&next, y)).collect::<Vec<_>>(),
-            (5..18).map(|y| text_row(&buffer, y)).collect::<Vec<_>>()
+            (0..13).map(|y| row(&next, y)).collect::<Vec<_>>(),
+            (5..18).map(|y| row(&buffer, y)).collect::<Vec<_>>()
         );
         assert!(shown_transcript(&app).blocks.total() <= total);
         buffer = next;
@@ -3919,8 +3918,8 @@ fn scrolling_up_steps_the_real_rows_of_estimated_cards() {
     for _ in 0..20 {
         mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
         let next = draw(&mut app, 80, 24);
-        let shifted: Vec<String> = (3..18).map(|y| text_row(&next, y)).collect();
-        assert_eq!(shifted, (0..15).map(|y| text_row(&buffer, y)).collect::<Vec<_>>(), "three rows up");
+        let shifted: Vec<String> = (3..18).map(|y| row(&next, y)).collect();
+        assert_eq!(shifted, (0..15).map(|y| row(&buffer, y)).collect::<Vec<_>>(), "three rows up");
         buffer = next;
     }
 }

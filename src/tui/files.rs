@@ -406,11 +406,11 @@ impl Files {
         let (files, at, visible) = (explorer.files(), explorer.selected_idx(), usize::from(list.height));
         let total = files.len();
         self.offset = follow_row(self.offset, at, visible, total);
-        let text = usize::from(list_columns(list, total));
+        let text = usize::from(list_columns(list));
         let shown = &files[self.offset..(self.offset + visible).min(total)];
         let lines: Vec<Line> = shown.iter().map(|file| Line::raw(truncate(&file.name, text))).collect();
         let cursor = (at < total).then_some(at);
-        draw_window(buffer, list, (&lines, total), self.offset, cursor.map(|at| (at, highlight())), true);
+        draw_window(buffer, list, &lines, self.offset, cursor.map(|at| (at, highlight())));
         let row = cursor.and_then(|at| at.checked_sub(self.offset)).filter(|&row| row < visible);
         row.map_or(top.y, |row| list.y + row as u16)
     }

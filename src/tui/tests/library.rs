@@ -13,7 +13,7 @@ fn library_box() -> App {
 fn the_library_shows_the_item_row_and_its_fields_display_text_beside_the_kinds() {
     let mut app = library_box();
     let (title, rows) = picker_box(&mut app);
-    let right: Vec<&str> = (rows.iter()).filter_map(|row| row.split('│').nth(1)).collect();
+    let right: Vec<&str> = (rows.iter()).filter_map(|row| right_pane(row)).collect();
     assert_eq!(title, "Library");
     assert!(right[0].starts_with(" Connection preset ") && right[0].ends_with(" Local"), "{:?}", right[0]);
     assert!(right[3].ends_with(" KoboldCPP"), "the Provider row:\n{}", right.join("\n"));
@@ -221,7 +221,7 @@ fn empty_kind() -> App {
 fn an_empty_kind_reads_two_lines_over_its_new_item_whose_actions_are_new_and_import() {
     let mut app = empty_kind();
     let (_, rows) = picker_box(&mut app);
-    let right: Vec<&str> = (rows.iter().take(4)).map(|row| row.split('│').nth(1).unwrap().trim_end()).collect();
+    let right: Vec<&str> = (rows.iter().take(4)).map(|row| right_pane(row).unwrap().trim_end()).collect();
     let (heading, empty) = (" No sampler presets (chat)", format!(" {EMPTY}"));
     assert_eq!(right, [heading, &empty, "", &format!("»{NEW_ITEM}")]);
     assert_eq!(acts(&mut app), ["New", "Import"]);

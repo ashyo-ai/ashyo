@@ -256,6 +256,21 @@ fn ctrl_x_with_nothing_selected_cuts_nothing() {
 }
 
 #[test]
+fn an_overflowing_transcript_composer_or_text_area_keeps_no_room_for_a_scrollbar() {
+    let (mut app, _events) = start();
+    chat_with_turns(&mut app, 30);
+    app.focus = Focus::Composer;
+    app.handle_input(Event::Paste("line\n".repeat(14)));
+    let thumbs = |app: &mut App| rows(&draw(app, 80, 24)).concat().matches('█').count();
+    assert_eq!(thumbs(&mut app), 0, "beside the transcript and the composer");
+    let columns = usize::from(app.box_areas().2.width);
+    open_description(&mut app, &format!("{}\n{}", "x".repeat(columns), "line\n".repeat(40)));
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    let first = box_at(&mut app, 80, 24).1.swap_remove(0);
+    assert_eq!((first, thumbs(&mut app)), ("x".repeat(columns), 0), "a text area's row reaches the box's width");
+}
+
+#[test]
 fn the_mouse_places_selects_and_scrolls_in_the_text_editor() {
     let (mut app, _events) = start();
     let text: String = (0..40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");

@@ -110,7 +110,7 @@ fn the_settings_box_lists_the_categories_beside_the_rows_named_left_valued_right
     let (title, rows) = picker_box(&mut app);
     assert_eq!(title, SETTINGS);
     assert!(rows[0].starts_with("»General       │ ") && rows[1].starts_with(" Appearance    │"), "{rows:?}");
-    let idle = rows[0].split('│').nth(1).unwrap().trim_end();
+    let idle = right_pane(&rows[0]).unwrap().trim_end();
     assert!(idle.starts_with(" Close idle chats after ") && idle.ends_with(" 4"), "no fill off focus: {idle:?}");
 }
 
@@ -154,7 +154,7 @@ fn a_categorys_rows_open_with_its_status_a_blank_line_and_its_heading() {
     let mut app = connection_rows();
     let (_, rows) = picker_box(&mut app);
     assert!(
-        rows[0].contains("│ No unsaved changes.") && rows[1].ends_with('│') && rows[2].contains("│ Preset"),
+        rows[0].contains("│  No unsaved changes.") && rows[1].ends_with('│') && rows[2].contains("│  Preset"),
         "{rows:?}"
     );
     assert!(rows[3].contains("  Preset") && rows[3].ends_with("None"));
@@ -167,7 +167,7 @@ fn right_moves_the_highlight_to_the_rows_and_the_lists_grow_into_a_missing_note(
     let lists = app.box_content().height;
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Right]);
     let rows = picker_box(&mut app).1;
-    assert!(rows[2].starts_with(" Connection    │") && rows[3].contains("│»  Preset"), "{rows:?}");
+    assert!(rows[2].starts_with(" Connection    │") && rows[3].contains("│ »  Preset"), "{rows:?}");
     assert_eq!(footer_rows(&mut app)[1..], ["enter: change, tab: actions, esc: close"]);
     assert_eq!(app.box_content().height, lists + 2);
 }
@@ -212,13 +212,6 @@ fn the_wheel_scrolls_the_rows_under_it_and_not_the_categories_that_fit() {
     mouse(&mut app, MouseEventKind::ScrollDown, window.x + 1, window.y + 1);
     draw(&mut app, 80, 24);
     assert_eq!((board(&mut app).offset, board(&mut app).category_offset), (3, 0));
-}
-
-#[test]
-fn overflowing_rows_draw_their_bar() {
-    let (mut app, window) = overflowing();
-    let buffer = draw(&mut app, 80, 24);
-    assert_eq!(cells(&buffer, window.y, window.right() - 1, window.right()), "█", "the rows' bar");
 }
 
 #[test]
@@ -510,7 +503,7 @@ fn a_text_row_edits_in_its_row_and_esc_puts_the_value_back() {
     open_row(&mut app, "Address");
     assert_eq!(footer(&mut app), "enter: save, esc: cancel");
     replace(&mut app, "127.0.0.2");
-    assert!(picker_box(&mut app).1.iter().any(|row| row.contains("│   Address  127.0.0.2")));
+    assert!(picker_box(&mut app).1.iter().any(|row| row.contains("│    Address  127.0.0.2")));
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app) && value_of(&mut app, "Address", 0).0 == "127.0.0.1");
 }
@@ -994,7 +987,7 @@ fn typing_narrows_the_model_list_under_a_search_atop_the_rows_pane() {
     assert_eq!(search_row(&mut app, 120), "🔍 AUTO|");
     let shown = picker_box(&mut app).1;
     assert!(
-        shown[0].starts_with(" General       │🔍 AUTO") && shown[1].contains("│»Auto Router"),
+        shown[0].starts_with(" General       │ 🔍 AUTO") && shown[1].contains("│ »Auto Router"),
         "{}",
         shown.join("\n")
     );
@@ -1136,7 +1129,7 @@ fn a_compatible_model_list_opens_on_a_failed_listing_noting_and_logging_it() {
     assert_eq!(list_labels(&mut app), ["Use local"]);
     let rows = picker_box(&mut app).1;
     let at = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("no {text:?}"));
-    assert_eq!(at("│»Use local"), at("│ Model listing failed.") + 1, "the failure noted above it");
+    assert_eq!(at("│ »Use local"), at("│  Model listing failed.") + 1, "the failure noted above it");
     assert_eq!(logfile::errors_since(mark, "Model listing failed.").len(), 1);
 }
 
@@ -1393,6 +1386,20 @@ fn the_appearance_rows_have_no_status_row_and_a_boolean_flips_on_enter() {
 }
 
 #[test]
+fn one_blank_column_parts_the_settings_divider_from_each_panes_fill() {
+    let (mut app, _) = settings_box();
+    let filled = |app: &mut App| {
+        let (buffer, window) = (draw(app, 120, 30), app.box_content());
+        let divider = (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "│").unwrap();
+        let fill = |x: u16| (window.y..window.bottom()).any(|y| buffer[(x, y)].bg == P.accent);
+        [divider - 2, divider - 1, divider + 1, divider + 2].map(fill)
+    };
+    assert_eq!(filled(&mut app), [true, false, false, false], "the categories' fill");
+    press(&mut app, &[KeyCode::Right]);
+    assert_eq!(filled(&mut app), [false, false, false, true], "the rows' fill");
+}
+
+#[test]
 fn the_pane_with_the_keys_fills_its_chosen_row_and_the_other_draws_its_chosen_row_in_the_accent() {
     let (mut app, _) = settings_box();
     let (filled, lit) = ((P.accent, P.on_accent), (P.shadow, P.accent));
@@ -1402,7 +1409,7 @@ fn the_pane_with_the_keys_fills_its_chosen_row_and_the_other_draws_its_chosen_ro
         let (window, y) = (app.box_areas().2, row_of(&buffer, "Close idle chats after"));
         let divider = (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "│").unwrap();
         let look = |x: u16, y: u16| (buffer[(x, y)].bg, buffer[(x, y)].fg);
-        assert_eq!([look(window.x + 1, window.y), look(divider + 2, y)], looks, "{key:?}");
+        assert_eq!([look(window.x + 1, window.y), look(divider + 3, y)], looks, "{key:?}");
     }
 }
 

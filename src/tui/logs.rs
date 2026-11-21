@@ -19,7 +19,6 @@ use super::board::LOADING;
 use super::format::{wrap, wrap_ranges, wrap_words};
 use super::frame::Footer;
 use super::reader::{Reader, Rows, scrolled};
-use super::scroll::box_columns;
 use super::surface::{Answered, Pane};
 use super::tabs;
 use super::theme::{P, fg, highlight};
@@ -142,10 +141,6 @@ impl Logs {
         self.query = query;
         self.current = 0;
         self.reveal = self.matches.first().map(|found| found.start);
-    }
-
-    pub fn columns(&self, window: Rect) -> u16 {
-        box_columns(window, self.reader.rows.total())
     }
 
     fn jump(&mut self, delta: isize) {

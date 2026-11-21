@@ -764,7 +764,7 @@ impl Tree {
         }
         let visible = usize::from(list.height);
         let total = self.rows.len();
-        let text = usize::from(list_columns(list, total));
+        let text = usize::from(list_columns(list));
         if total == 0 {
             draw_empty(buffer, list, &no_matches(self.search.text()));
             return Some(0);
@@ -779,7 +779,7 @@ impl Tree {
                 shown.iter().map(|row| cut(self.row_line(row, text), text)).collect()
             }
         };
-        draw_window(buffer, list, (&lines, total), self.offset, Some((self.cursor, highlight())), true);
+        draw_window(buffer, list, &lines, self.offset, Some((self.cursor, highlight())));
         self.drawn = Some((shape, lines));
         self.cursor.checked_sub(self.offset).filter(|&row| row < visible)
     }

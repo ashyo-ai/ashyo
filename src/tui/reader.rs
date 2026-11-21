@@ -7,33 +7,31 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 
 use super::format::{clusters, fitting, width};
-use super::scroll::{box_columns, draw_rows, fitted, moved};
+use super::scroll::{draw_rows, moved};
 use super::theme::P;
-
-type Size = (u16, u16);
 
 pub type Built = (Vec<Line<'static>>, Option<usize>, Vec<Range<usize>>);
 
 #[derive(Default)]
 pub struct Rows {
-    size: Option<Size>,
+    width: Option<u16>,
     pub lines: Vec<Line<'static>>,
     pub cursor: Option<usize>,
     pub ranges: Vec<Range<usize>>,
 }
 
 impl Rows {
-    pub fn fitted(window: Rect, build: impl FnMut(usize) -> Built) -> Rows {
-        let (lines, cursor, ranges) = fitted(window, build, |(lines, _, ranges)| lines.len() + ranges.len());
-        Rows { size: Some((window.width, window.height)), lines, cursor, ranges }
+    pub fn fitted(window: Rect, build: impl FnOnce(usize) -> Built) -> Rows {
+        let (lines, cursor, ranges) = build(usize::from(window.width));
+        Rows { width: Some(window.width), lines, cursor, ranges }
     }
 
     pub fn fits(&self, window: Rect) -> bool {
-        self.size == Some((window.width, window.height))
+        self.width == Some(window.width)
     }
 
     pub fn stale(&mut self) {
-        self.size = None;
+        self.width = None;
     }
 
     pub fn total(&self) -> usize {
@@ -139,7 +137,7 @@ impl Reader {
 
     pub fn paint(&self, buffer: &mut Buffer, window: Rect, text: &str, span: Range<usize>, style: Style) {
         let top = self.rows.lines.len();
-        let columns = usize::from(box_columns(window, self.rows.total()));
+        let columns = usize::from(window.width);
         for y in 0..usize::from(window.height) {
             let Some(range) = (self.offset + y).checked_sub(top).and_then(|at| self.rows.ranges.get(at)) else {
                 continue;

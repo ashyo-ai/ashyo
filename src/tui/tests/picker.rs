@@ -77,19 +77,19 @@ fn a_wide_glyph_cut_by_a_boxs_edge_neither_covers_its_shadow_nor_leaves_a_bare_c
 fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     let area = Rect::new(0, 0, 40, 10);
     let mut menu = Popup::menu(["Details", "Rename", "Export"].map(str::to_owned).to_vec());
-    let drawn = |menu: &mut Popup| -> Vec<String> {
+    let drawn = |menu: &mut Popup| -> (Vec<String>, Option<u16>) {
         let room = Rect { height: 8, ..area };
         let mut buffer = Buffer::empty(room);
         menu.draw(&mut buffer, room, (2, 3), P.raised);
-        rows(&buffer)[4..8].to_vec()
+        (rows(&buffer)[4..8].to_vec(), (0..room.width).rev().find(|&x| buffer[(x, 4)].bg == P.raised))
     };
     assert_eq!(
         drawn(&mut menu),
-        ["", "    »Details  █", "     Rename", ""],
-        "capped in height to the room below, the bar widening it"
+        (["", "    »Details", "     Rename", ""].map(str::to_owned).to_vec(), Some(14)),
+        "capped in height to the room below, as wide as its widest item"
     );
     menu.handle_key(KeyEvent::from(KeyCode::Up));
-    assert_eq!(drawn(&mut menu)[1..3], ["     Rename", "    »Export   █"], "scrolls to keep highlight in view");
+    assert_eq!(drawn(&mut menu).0[1..3], ["     Rename", "    »Export"], "scrolls to keep highlight in view");
     let detail = Some("Gone for good, every one of them.".to_owned());
     let mut question = Popup::confirm("Delete everything?", detail);
     let mut buffer = Buffer::empty(area);
@@ -111,7 +111,7 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     question.draw(&mut buffer, Rect { height: 5, ..area }, (36, 1), P.raised);
     assert_eq!(
         rows(&buffer)[1..],
-        ["", "                      Delete everythi…", "                      »Keep          █", ""],
+        ["", "                      Delete everythi…", "                      »Keep", ""],
         "with no room on either side it covers the anchor row, the detail giving way first"
     );
 }
@@ -1182,10 +1182,10 @@ fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
     assert_eq!(
         priced_model_row(&mut app, 120),
         [
-            " General       │ Model One  test/model-1              $3/$15 per M   262144 context",
-            " Appearance    │ Auto Router  openrouter/auto                       2000000 context",
-            " Connection    │»Model Three •  test/model-3                  free",
-            " Samplers      │ Model Four  test/model-4         $0.5/$1.25 per M     8192 context",
+            " General       │  Model One  test/model-1             $3/$15 per M   262144 context",
+            " Appearance    │  Auto Router  openrouter/auto                      2000000 context",
+            " Connection    │ »Model Three •  test/model-3                 free",
+            " Samplers      │  Model Four  test/model-4        $0.5/$1.25 per M     8192 context",
         ],
         "the Model row lists them alike"
     );
@@ -1210,10 +1210,10 @@ fn a_model_list_too_narrow_for_the_price_and_the_context_drops_the_context() {
     assert_eq!(
         priced_model_row(&mut app, 80),
         [
-            " General       │ Model One  test/model…  $3/$15 per M",
-            " Appearance    │ Auto Router  openrouter/auto",
-            " Connection    │»Model Three •  test/model-3     free",
-            " Samplers      │ Model Four  test/…  $0.5/$1.25 per M",
+            " General       │  Model One  test/mode…  $3/$15 per M",
+            " Appearance    │  Auto Router  openrouter/auto",
+            " Connection    │ »Model Three •  test/model-3    free",
+            " Samplers      │  Model Four  test…  $0.5/$1.25 per M",
         ],
         "and of an 80-column Model row, each name keeping what its own price leaves"
     );
@@ -1230,20 +1230,20 @@ fn a_priced_list_with_no_context_puts_the_price_at_the_edge() {
     );
 }
 
-fn edge(app: &mut App, (width, height): (u16, u16)) -> (String, bool, u16) {
-    let buffer = draw(app, width, height);
+fn edge(app: &mut App, (width, height): (u16, u16)) -> (bool, bool, u16) {
+    let (shown, buffer) = (box_at(app, width, height).1, draw(app, width, height));
     let ((area, _, window), content) = (app.box_areas(), app.box_content());
     let at = |x: u16, y: u16| if buffer[(x, y)].bg == P.accent { "▒" } else { buffer[(x, y)].symbol() }.to_owned();
-    let padding: String = (window.y..window.bottom()).map(|y| at(area.right() - 2, y)).collect();
-    let bar = window.right() - 1;
-    let scrolls = (window.y..window.bottom()).any(|y| at(bar, y) == "█");
-    let (rows, end) =
-        if scrolls { (content.y..content.bottom(), bar) } else { (window.y..window.bottom(), window.right()) };
-    let last = rows.filter_map(|y| (window.x..end).rev().find(|&x| at(x, y) != " ")).max().unwrap();
-    (padding, scrolls, area.right() - 1 - last)
+    let blank = (window.y..window.bottom()).all(|y| at(area.right() - 2, y) == " ");
+    let rows = content.y..content.bottom();
+    let last = rows.filter_map(|y| (window.x..window.right()).rev().find(|&x| at(x, y) != " ")).max().unwrap();
+    mouse(app, MouseEventKind::ScrollDown, window.right() - 3, content.y + content.height / 2);
+    let clear = blank && !shown.concat().contains('█');
+    (clear, box_at(app, width, height).1 != shown, area.right() - 1 - last)
 }
 
-fn boxes_with_rows() -> App {
+#[test]
+fn every_boxs_rows_reach_its_two_blank_columns_whether_or_not_they_scroll_with_no_scrollbar() {
     let (mut app, _events) = start();
     let id = app.runtime.create_chat(false);
     for n in 0..6 {
@@ -1251,12 +1251,6 @@ fn boxes_with_rows() -> App {
         saved_chat(&app, &format!("Chat {n}"));
     }
     open_chat(&mut app, &id);
-    app
-}
-
-#[test]
-fn every_box_keeps_two_blank_columns_at_its_edge_and_one_beside_its_bar() {
-    let mut app = boxes_with_rows();
     for open in ["/settings", "/chat", "/tree", "itemization"] {
         if open == "itemization" {
             app.boxes.push(itemized(synthetic_prompt(), false));
@@ -1265,27 +1259,15 @@ fn every_box_keeps_two_blank_columns_at_its_edge_and_one_beside_its_bar() {
         }
         let keys: &[KeyCode] = match open {
             "/settings" => &[KeyCode::Down, KeyCode::Right],
-            "itemization" => &[KeyCode::Tab],
+            "itemization" => &[KeyCode::Tab, KeyCode::Down],
+            "/tree" => &[KeyCode::Home],
             _ => &[],
         };
         press(&mut app, keys);
-        let (padding, scrolls, gap) = edge(&mut app, (200, 80));
-        assert_eq!((padding.trim(), scrolls, gap), ("", false, 2), "{open}: fitting");
-        let (padding, scrolls, gap) = edge(&mut app, (80, 17));
-        assert_eq!((padding.trim(), scrolls, gap), ("", true, 4), "{open}: scrolling");
+        assert_eq!(edge(&mut app, (80, 17)), (true, true, 2), "{open}: scrolling");
+        assert_eq!(edge(&mut app, (200, 80)), (true, false, 2), "{open}: fitting");
         app.boxes.clear();
     }
-}
-
-#[test]
-fn a_boxs_bar_is_its_thumb_alone_in_the_accent() {
-    let mut app = boxes_with_rows();
-    command(&mut app, "/chat");
-    let buffer = draw(&mut app, 80, 17);
-    let ((_, _, window), content) = (app.box_areas(), app.box_content());
-    let bar = window.right() - 1;
-    assert_eq!((buffer[(bar, window.y)].symbol(), fg_at(&buffer, bar, window.y)), ("█", P.accent));
-    assert_eq!(buffer[(bar, content.bottom() - 1)].symbol(), " ", "no track below the thumb");
 }
 
 #[test]

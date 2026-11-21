@@ -2,7 +2,7 @@ use ashyo::config::ColorScheme;
 use ashyo::view::Loading;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Alignment, Margin, Rect};
+use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Widget};
@@ -11,7 +11,7 @@ use super::app::{App, Focus, Report, Selection};
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{Dock, LIMIT, LOADING_MODELS, Source, no_models};
 use super::format::{cut, spans_width, truncate, width, wrap_words};
-use super::scroll::{LIST_CHROME, PAD, draw_list, draw_rows, follow_row, scrollbar};
+use super::scroll::{LIST_CHROME, PAD, draw_list, draw_rows, follow_row};
 use super::status;
 use super::surface::Surface;
 use super::tabs;
@@ -275,7 +275,7 @@ impl App {
         }
         self.lay_out();
         frame.buffer_mut().set_style(area, Style::new().bg(P.shadow));
-        frame.buffer_mut().set_style(self.center().outer(Margin::new(2, 0)), theme::screen());
+        frame.buffer_mut().set_style(self.center(), theme::screen());
         self.render_transcript(frame);
         let risen = Rect { y: self.layout.visible(), height: self.layout.dock, ..self.center() };
         frame.render_widget(Clear, risen);
@@ -298,9 +298,9 @@ impl App {
     }
 
     pub fn search_line(&self) -> Option<(Rect, Rect)> {
-        let (taken, line) = if let Some(Surface::Logs(logs)) = self.boxes.last() {
+        let (taken, line) = if let Some(Surface::Logs(_)) = self.boxes.last() {
             let (bar, window) = tabs::split(self.box_content());
-            let line = Rect { width: logs.columns(window), height: window.height.min(1), ..window };
+            let line = Rect { height: window.height.min(1), ..window };
             (bar.union(line), line)
         } else {
             let rows = self.layout.visible().min(1);
@@ -318,7 +318,7 @@ impl App {
         let Some(search) = &mut self.search else {
             return;
         };
-        let cleared = Rect { y: line.y, height: 1, width: (line.right() + 1).min(taken.right()) - taken.x, ..taken };
+        let cleared = Rect { y: line.y, height: 1, ..taken };
         let fill = if let Some(Surface::Logs(_)) = self.boxes.last() { P.shadow } else { P.base };
         frame.render_widget(Clear, cleared);
         let buffer = frame.buffer_mut();
@@ -375,15 +375,13 @@ impl App {
             shown = session.window(&look, visible, scheme);
         }
         let bounds = session.selection_bounds().filter(|_| session.selection.on);
-        let (top, total) = (session.transcript.top, session.transcript.blocks.total());
         let focused = self.focus == Focus::Transcript;
         let (left, text) = (self.transcript_left(), self.transcript_width() as u16);
-        let window = Rect { height: self.layout.transcript, ..self.center() };
         let buffer = frame.buffer_mut();
         for (i, (spot, row, lit)) in shown.iter().enumerate() {
             let y = i as u16;
             if focused && row.marked {
-                buffer[(window.x, y)].set_symbol("┃").set_style(fg(P.accent));
+                buffer[(left - TRANSCRIPT_GUTTER, y)].set_symbol("┃").set_style(fg(P.accent));
             }
             buffer.set_line(left, y, &row.line, text);
             for (columns, here) in lit {
@@ -409,7 +407,6 @@ impl App {
                 }
             }
         }
-        scrollbar(buffer, window, top, total);
         let anchor = shown.iter().position(|(_, row, _)| row.marked);
         let asked = self.shown.as_mut().and_then(|session| session.confirmation.as_mut());
         if let (Some(asked), Some(y)) = (asked, anchor) {
@@ -422,7 +419,7 @@ impl App {
             return;
         }
         let ((left, columns), top) = (self.strip(), self.layout.prompt_top());
-        let window = Rect::new(left, top + 1, self.center().right() - left, self.layout.prompt_content);
+        let window = Rect::new(left, top + 1, columns, self.layout.prompt_content);
         let buffer = frame.buffer_mut();
         buffer.set_line(left, top, &Line::styled("─".repeat(columns.into()), fg(P.border)), columns);
         let prompt = self.prompt_lines();
@@ -438,7 +435,6 @@ impl App {
         let top = self.layout.text_top();
         let body = usize::from(self.layout.body);
         let (left, text) = (self.transcript_left(), self.transcript_width() as u16);
-        let window = Rect { y: top, height: self.layout.body, ..self.center() };
         let buffer = frame.buffer_mut();
         if let Some(line) = self.aside() {
             buffer.set_line(left, self.layout.refusal_top(), &line, text);
@@ -466,7 +462,6 @@ impl App {
             }
             buffer.set_line(left, y, &line, text);
         }
-        scrollbar(buffer, window, offset, total);
     }
 
     fn render_dock(&self, frame: &mut Frame) {
@@ -511,7 +506,7 @@ impl App {
             })
             .collect();
         let area = Rect::new(self.transcript_left() - PAD, top, text as u16 + LIST_CHROME, self.layout.dock);
-        draw_list(buffer, area, &lines, dock.offset, Some((dock.cursor, highlight())), false);
+        draw_list(buffer, area, &lines, dock.offset, Some((dock.cursor, highlight())));
     }
 
     fn footer(&self) -> Option<Footer> {

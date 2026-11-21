@@ -8,14 +8,13 @@ use ratatui::widgets::{Clear, Widget};
 use super::composer::Composer;
 use super::editor::{EditKind, Editor, inserted};
 use super::format::{cut, truncate, width, wrap_words};
-use super::scroll::{PAD, box_columns, draw_list, follow_row, list_columns, scrollbar};
+use super::scroll::{PAD, draw_list, follow_row, list_columns};
 use super::theme::{self, P, bold, fg, highlight};
 
 pub const KEEP: usize = 0;
 pub const DELETE: usize = 1;
 
 const SIDES: u16 = 2;
-const BAR: usize = 2;
 const DETAIL_ROWS: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +96,7 @@ impl Popup {
             self.items.iter().map(|item| width(item) + usize::from(2 * PAD)).max(),
             self.detail.as_deref().map(width),
         ];
-        let mut inner = match &self.field {
+        let inner = match &self.field {
             Some(_) => self
                 .columns
                 .map_or(cap, |columns| columns.min(usize::from(container.width.saturating_sub(chrome))).max(1)),
@@ -130,9 +129,6 @@ impl Popup {
         let shown = count.min(body);
         let errors = error.len().min(body - shown);
         let detail = wrapped.len().min(DETAIL_ROWS).min(body - shown - errors);
-        if shown < count && self.field.is_none() {
-            inner = (inner + BAR).min(cap);
-        }
         let outer = inner as u16 + chrome;
         let x = column.min(container.right().saturating_sub(outer)).max(container.x);
         let area = Rect::new(x, top as u16, outer, height as u16).intersection(container);
@@ -154,10 +150,10 @@ impl Popup {
             self.offset = draw_field(buffer, list, field, self.offset).0;
             return;
         }
-        let text = usize::from(list_columns(list, count));
+        let text = usize::from(list_columns(list));
         let lines: Vec<Line> = self.items.iter().map(|item| Line::raw(truncate(item, text))).collect();
         self.offset = follow_row(self.offset, self.cursor, shown, count);
-        draw_list(buffer, list, &lines, self.offset, Some((self.cursor, highlight())), true);
+        draw_list(buffer, list, &lines, self.offset, Some((self.cursor, highlight())));
     }
 }
 
@@ -185,8 +181,7 @@ pub fn field_key(field: &mut Composer, key: KeyEvent) -> Outcome {
 
 pub fn draw_field(buffer: &mut Buffer, area: Rect, field: &mut Composer, offset: usize) -> (usize, usize) {
     let visible = usize::from(area.height);
-    let total = field.editor.rows(usize::from(area.width));
-    let columns = usize::from(box_columns(area, total)).max(1);
+    let columns = usize::from(area.width).max(1);
     let editor = &mut field.editor;
     editor.set_width(columns);
     let rows = editor.layout(columns);
@@ -194,6 +189,5 @@ pub fn draw_field(buffer: &mut Buffer, area: Rect, field: &mut Composer, offset:
     for (i, range) in rows.iter().skip(offset).take(visible).enumerate() {
         buffer.set_line(area.x, area.y + i as u16, &editor.row(range.clone(), true), columns as u16 + 1);
     }
-    scrollbar(buffer, area, offset, rows.len());
     (offset, columns)
 }

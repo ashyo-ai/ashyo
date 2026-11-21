@@ -8,76 +8,30 @@ use super::theme::{P, fg};
 
 pub const PAD: u16 = 1;
 
-const BAR: u16 = 1;
+pub const LIST_CHROME: u16 = 2 * PAD;
 
-pub const LIST_CHROME: u16 = 2 * PAD + BAR;
-
-const BAR_GUTTER: u16 = 2;
-
-pub fn box_columns(window: Rect, total: usize) -> u16 {
-    if total > usize::from(window.height) { window.width.saturating_sub(BAR_GUTTER) } else { window.width }
-}
-
-pub fn list_columns(window: Rect, total: usize) -> u16 {
-    box_columns(window, total).saturating_sub(2 * PAD)
-}
-
-pub fn fitted<R>(window: Rect, mut build: impl FnMut(usize) -> R, len: impl Fn(&R) -> usize) -> R {
-    let whole = build(usize::from(window.width));
-    if len(&whole) <= usize::from(window.height) {
-        return whole;
-    }
-    build(usize::from(window.width.saturating_sub(BAR_GUTTER)))
+pub fn list_columns(window: Rect) -> u16 {
+    window.width.saturating_sub(LIST_CHROME)
 }
 
 pub const WHEEL_STEP: isize = 3;
 
-pub fn scrollbar(buffer: &mut Buffer, area: Rect, offset: usize, total: usize) {
-    let visible = area.height as usize;
-    if visible == 0 || total <= visible || area.width == 0 {
-        return;
-    }
-    let length = (visible * visible / total).max(1);
-    let start = offset * (visible - length) / (total - visible);
-    for row in start..start + length {
-        buffer[(area.right() - 1, area.y + row as u16)].set_symbol("█").set_style(fg(P.accent));
-    }
+pub fn draw_list(buffer: &mut Buffer, area: Rect, lines: &[Line], offset: usize, highlight: Option<(usize, Style)>) {
+    draw_window(buffer, area, lines.get(offset..).unwrap_or_default(), offset, highlight);
 }
 
-pub fn draw_list(
-    buffer: &mut Buffer,
-    area: Rect,
-    lines: &[Line],
-    offset: usize,
-    highlight: Option<(usize, Style)>,
-    boxed: bool,
-) {
-    let shown = lines.get(offset..).unwrap_or_default();
-    draw_window(buffer, area, (shown, lines.len()), offset, highlight, boxed);
-}
-
-pub fn draw_window(
-    buffer: &mut Buffer,
-    area: Rect,
-    (lines, total): (&[Line], usize),
-    offset: usize,
-    highlight: Option<(usize, Style)>,
-    boxed: bool,
-) {
-    let visible = usize::from(area.height);
-    let fill = if boxed { box_columns(area, total) } else { area.width.saturating_sub(BAR) };
-    for (row, line) in lines.iter().take(visible).enumerate() {
+pub fn draw_window(buffer: &mut Buffer, area: Rect, lines: &[Line], offset: usize, highlight: Option<(usize, Style)>) {
+    for (row, line) in lines.iter().take(usize::from(area.height)).enumerate() {
         let y = area.y + row as u16;
-        buffer.set_line(area.x + PAD, y, line, fill.saturating_sub(2 * PAD));
+        buffer.set_line(area.x + PAD, y, line, list_columns(area));
         if let Some((_, style)) = highlight.filter(|&(at, _)| at == offset + row) {
-            buffer.set_style(Rect::new(area.x, y, fill, 1), style);
+            buffer.set_style(Rect { y, height: 1, ..area }, style);
         }
     }
-    scrollbar(buffer, area, offset, total);
 }
 
 pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
-    let text = area.width.saturating_sub(2 * PAD);
+    let text = list_columns(area);
     let lines = wrap_words(why, usize::from(text));
     for (i, line) in lines.iter().take(usize::from(area.height)).enumerate() {
         let line = Line::styled(line.clone(), fg(P.muted));
@@ -94,11 +48,9 @@ pub fn draw_rows<'a>(
 ) -> usize {
     let visible = usize::from(window.height);
     let offset = offset.min(total.saturating_sub(visible));
-    let text = box_columns(window, total);
     for (i, row) in (offset..total).take(visible).enumerate() {
-        buffer.set_line(window.x, window.y + i as u16, &line(row), text);
+        buffer.set_line(window.x, window.y + i as u16, &line(row), window.width);
     }
-    scrollbar(buffer, window, offset, total);
     offset
 }
 

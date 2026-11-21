@@ -168,9 +168,9 @@ fn the_overviews_budget_rows_and_skipped_lore_rows_run_together() {
 #[test]
 fn an_overview_row_as_wide_as_the_box_stays_whole_and_a_wider_one_hangs_its_wrap() {
     let mut app = recorded("the prompt");
-    let exact = draw(&mut app, 58, 50);
-    assert_eq!(row_of(&exact, "Chat history (3):"), row_of(&exact, "1000 tokens (83%) "));
-    let narrow = draw(&mut app, 64, 51);
+    let exact = draw(&mut app, 55, 50);
+    assert_eq!(row_of(&exact, "Chat history (3):"), row_of(&exact, "1000 tokens (83%)"));
+    let narrow = draw(&mut app, 62, 51);
     for (first, next) in [
         ("  Lore (late) · Wyverns: Over the lore", "    budget (1920 tokens)"),
         ("  Evicted oldest-first to fit the", "    context budget."),

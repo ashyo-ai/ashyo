@@ -236,10 +236,8 @@ fn box_at(app: &mut App, width: u16, height: u16) -> (String, Vec<String>) {
     let (_, title, _) = app.box_areas();
     let window = app.box_content();
     let title = cells(&buffer, title.y, title.x, title.right()).trim_end().to_owned();
-    let bar = window.right() - 1;
-    let scrolls = (window.y..window.bottom()).any(|y| buffer[(bar, y)].symbol() == "█");
     let rows = (window.y..window.bottom())
-        .map(|y| cells(&buffer, y, window.x, if scrolls { bar } else { window.right() }).trim_end().to_owned())
+        .map(|y| cells(&buffer, y, window.x, window.right()).trim_end().to_owned())
         .collect();
     (title, rows)
 }
@@ -367,10 +365,6 @@ fn row_of(buffer: &Buffer, text: &str) -> u16 {
 fn column_of(line: &str, text: &str) -> u16 {
     let at = (line.find(text)).unwrap_or_else(|| panic!("no {text:?} in {line:?}"));
     line[..at].chars().count() as u16
-}
-
-fn text_row(buffer: &Buffer, y: u16) -> String {
-    cells(buffer, y, 0, buffer.area.width - 1).trim_end().to_owned()
 }
 
 fn rows(buffer: &Buffer) -> Vec<String> {
@@ -992,7 +986,7 @@ fn shown(app: &mut App) -> String {
 }
 
 fn right_rows(app: &mut App) -> Vec<String> {
-    (picker_box(app).1.iter()).filter_map(|row| row.split('│').nth(1).map(|right| right.replace('»', " "))).collect()
+    (picker_box(app).1.iter()).filter_map(|row| right_pane(row).map(|right| right.replace('»', " "))).collect()
 }
 
 fn section_columns(rows: &[String], heading: &str) -> (u16, u16) {
@@ -1279,9 +1273,13 @@ fn sub_rows(app: &mut App, label: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+fn right_pane(row: &str) -> Option<&str> {
+    row.split('│').nth(1).map(|right| right.get(1..).unwrap_or_default())
+}
+
 fn drawn_rows(app: &mut App) -> Vec<String> {
     let (_, rows) = picker_box(app);
-    rows.iter().filter_map(|row| row.split('│').nth(1)).map(|row| row.trim_end().to_owned()).collect()
+    rows.iter().filter_map(|row| right_pane(row)).map(|row| row.trim_end().to_owned()).collect()
 }
 
 fn add_long_turns(app: &App, id: &str, turns: std::ops::Range<usize>) {
