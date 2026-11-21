@@ -107,10 +107,12 @@ impl App {
         if !self.saving.is_empty() {
             return;
         }
+        self.settle();
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => self.handle_key(key),
             Event::Mouse(mouse) => self.handle_mouse(mouse),
             Event::Paste(text) if !self.too_small() => self.paste(&text),
+            Event::Resize(columns, rows) => self.resize((columns, rows)),
             _ => {}
         }
         self.shown.iter_mut().for_each(|session| session.kept = None);
@@ -334,8 +336,8 @@ impl App {
     }
 
     fn box_key(&mut self, key: KeyEvent) {
-        let visible = usize::from(self.box_content().height);
-        let command = self.boxes.last_mut().map_or(Command::None, |surface| surface.handle_key(key, visible));
+        let window = self.box_content();
+        let command = self.boxes.last_mut().map_or(Command::None, |surface| surface.handle_key(key, window));
         self.run(command);
     }
 
@@ -352,8 +354,8 @@ impl App {
             return false;
         }
         match key.code {
-            KeyCode::Up => dock.step(-1, visible),
-            KeyCode::Down => dock.step(1, visible),
+            KeyCode::Up => dock.step(-1),
+            KeyCode::Down => dock.step(1),
             KeyCode::PageUp => dock.scroll(-(visible as isize), visible),
             KeyCode::PageDown => dock.scroll(visible as isize, visible),
             KeyCode::Tab => {

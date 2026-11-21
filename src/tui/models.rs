@@ -75,8 +75,8 @@ impl Pane for Models {
         draw_window(buffer, list, &lines, self.offset, Some((self.cursor, highlight())));
     }
 
-    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        let page = self.search.listed(visible).max(1);
+    fn handle_key(&mut self, key: KeyEvent, window: Rect) -> Command {
+        let page = self.search.listed(usize::from(window.height)).max(1);
         match key.code {
             KeyCode::Esc if self.search.is_empty() => return Command::Back,
             KeyCode::Esc => {

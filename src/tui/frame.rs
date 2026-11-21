@@ -5,7 +5,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Paragraph, Widget};
 
 use super::app::{App, Focus, Report, Selection};
 use super::commands::{COMMANDS, argument_hint};
@@ -254,31 +254,23 @@ impl App {
         }
     }
 
-    pub fn render(&mut self, frame: &mut Frame) {
-        let area = frame.area();
-        theme::show(self.scheme());
-        frame.buffer_mut().set_style(area, theme::screen());
-        if (area.width, area.height) != self.size {
-            self.size = (area.width, area.height);
+    pub fn resize(&mut self, size: (u16, u16)) {
+        if size != self.size {
+            self.size = size;
             if let Some(session) = &mut self.shown {
                 session.selection = Selection::default();
             }
         }
+    }
+
+    pub fn render(&mut self, frame: &mut Frame) {
+        let area = frame.area();
+        self.resize((area.width, area.height));
+        self.paint(frame.buffer_mut());
         if self.too_small() {
-            return self.render_resize(frame);
+            return;
         }
-        self.lay_out();
-        frame.buffer_mut().set_style(area, Style::new().bg(P.shadow));
-        frame.buffer_mut().set_style(self.center(), theme::screen());
-        self.render_transcript(frame);
-        self.render_prompt(frame);
-        self.render_composer(frame);
-        self.render_dock(frame);
-        let (left, columns) = self.strip();
-        let status = status::line(self.shown.as_ref(), self.flashed(), self.now(), columns.into());
-        frame.buffer_mut().set_line(left, self.layout.status_top(), &status, columns);
-        self.render_box(frame);
-        self.render_search(frame);
+        self.notice_drawn |= self.layout.refusal_top() < self.layout.dock_top();
         if !self.boxes.is_empty() {
             let (lit, buffer) = (self.box_areas().0, frame.buffer_mut());
             for position in buffer.area.positions().filter(|&position| !lit.contains(position)) {
@@ -288,13 +280,37 @@ impl App {
         }
     }
 
+    pub fn settle(&mut self) {
+        self.paint(&mut Buffer::empty(self.frame_area()));
+    }
+
+    fn paint(&mut self, buffer: &mut Buffer) {
+        theme::show(self.scheme());
+        buffer.set_style(buffer.area, theme::screen());
+        if self.too_small() {
+            return self.render_resize(buffer);
+        }
+        self.lay_out();
+        buffer.set_style(buffer.area, Style::new().bg(P.shadow));
+        buffer.set_style(self.center(), theme::screen());
+        self.render_transcript(buffer);
+        self.render_prompt(buffer);
+        self.render_composer(buffer);
+        self.render_dock(buffer);
+        let (left, columns) = self.strip();
+        let status = status::line(self.shown.as_ref(), self.flashed(), self.now(), columns.into());
+        buffer.set_line(left, self.layout.status_top(), &status, columns);
+        self.render_box(buffer);
+        self.render_search(buffer);
+    }
+
     pub fn search_line(&self) -> Option<(Rect, Rect)> {
         let rows = self.layout.visible().min(1);
         let line = Rect::new(self.transcript_left(), 0, self.transcript_width() as u16, rows);
         (line.height > 0).then_some((Rect { height: rows, ..self.center() }, line))
     }
 
-    fn render_search(&mut self, frame: &mut Frame) {
+    fn render_search(&mut self, buffer: &mut Buffer) {
         let Some((taken, line)) = self.search_line() else {
             self.search = None;
             return;
@@ -302,12 +318,12 @@ impl App {
         let Some(search) = &mut self.search else {
             return;
         };
-        cover(frame.buffer_mut(), taken, P.base);
-        search.line(frame.buffer_mut(), line);
+        cover(buffer, taken, P.base);
+        search.line(buffer, line);
     }
 
-    fn render_resize(&self, frame: &mut Frame) {
-        let area = frame.area();
+    fn render_resize(&self, buffer: &mut Buffer) {
+        let area = buffer.area;
         let (w, h) = self.size;
         let mut short = Vec::new();
         if h < MIN_HEIGHT {
@@ -323,10 +339,10 @@ impl App {
             .collect();
         let top = h.saturating_sub(lines.len() as u16) / 2;
         let rect = Rect::new(0, top, w, h - top).intersection(area);
-        frame.render_widget(Paragraph::new(lines), rect);
+        Paragraph::new(lines).render(rect, buffer);
     }
 
-    fn render_transcript(&mut self, frame: &mut Frame) {
+    fn render_transcript(&mut self, buffer: &mut Buffer) {
         let scheme = self.scheme();
         let Some((session, look, visible)) = self.session() else {
             let waiting = match (self.saving.first(), self.opening.last()) {
@@ -336,7 +352,7 @@ impl App {
             };
             if let Some(text) = waiting {
                 let line = Line::styled(text, fg(P.muted));
-                frame.buffer_mut().set_line(self.transcript_left(), 0, &line, self.transcript_width() as u16);
+                buffer.set_line(self.transcript_left(), 0, &line, self.transcript_width() as u16);
             }
             return;
         };
@@ -357,7 +373,6 @@ impl App {
         let bounds = session.selection_bounds().filter(|_| session.selection.on);
         let focused = self.focus == Focus::Transcript;
         let (left, text) = (self.transcript_left(), self.transcript_width() as u16);
-        let buffer = frame.buffer_mut();
         for (i, (spot, row, lit)) in shown.iter().enumerate() {
             let y = i as u16;
             if focused && row.marked {
@@ -394,13 +409,12 @@ impl App {
         }
     }
 
-    fn render_prompt(&mut self, frame: &mut Frame) {
+    fn render_prompt(&mut self, buffer: &mut Buffer) {
         if !self.quit_prompt {
             return;
         }
         let ((left, columns), top) = (self.strip(), self.layout.prompt_top());
         let window = Rect::new(left, top + 1, columns, self.layout.prompt_content);
-        let buffer = frame.buffer_mut();
         buffer.set_line(left, top, &Line::styled("─".repeat(columns.into()), fg(P.border)), columns);
         let prompt = self.prompt_lines();
         let lines: Vec<Line> = prompt.iter().map(|line| Line::raw(line.as_str())).collect();
@@ -411,15 +425,13 @@ impl App {
         }
     }
 
-    fn render_composer(&mut self, frame: &mut Frame) {
+    fn render_composer(&mut self, buffer: &mut Buffer) {
         let top = self.layout.text_top();
         let body = usize::from(self.layout.body);
         let (left, text) = (self.transcript_left(), self.transcript_width() as u16);
-        let buffer = frame.buffer_mut();
         if let Some(line) = self.aside() {
             buffer.set_line(left, self.layout.refusal_top(), &line, text);
         }
-        self.notice_drawn |= self.layout.refusal_top() < self.layout.dock_top();
         let band = Rect::new(left - 1, top - 1, text + 2, self.layout.body + 1);
         buffer.set_style(band, Style::new().bg(P.shadow));
         buffer.set_string(band.x, band.bottom(), "▀".repeat(band.width.into()), fg(P.shadow));
@@ -445,14 +457,14 @@ impl App {
         }
     }
 
-    fn render_dock(&self, frame: &mut Frame) {
+    fn render_dock(&self, buffer: &mut Buffer) {
         let Some(dock) = &self.dock else {
             return;
         };
         let (top, text) = (self.layout.dock_top(), self.transcript_width());
         let area = Rect::new(self.transcript_left() - PAD, top, text as u16 + LIST_CHROME, self.layout.dock);
         let gap = 2;
-        cover(frame.buffer_mut(), area, P.shadow);
+        cover(buffer, area, P.shadow);
         let names = dock.rows.iter().map(|row| width(&row.label));
         let name_width = (names.max().unwrap_or(0)).min(text);
         let description_width = text.saturating_sub(name_width + gap);
@@ -469,7 +481,7 @@ impl App {
                 Line::from(spans)
             })
             .collect();
-        draw_list(frame.buffer_mut(), area, &lines, dock.offset, Some((dock.cursor, highlight())));
+        draw_list(buffer, area, &lines, dock.offset, Some((dock.cursor, highlight())));
     }
 
     fn footer(&self) -> Option<Footer> {
@@ -485,7 +497,7 @@ impl App {
         Rect { height: window.height - footer, ..window }
     }
 
-    fn render_box(&mut self, frame: &mut Frame) {
+    fn render_box(&mut self, buffer: &mut Buffer) {
         let (area, title, window) = self.box_areas();
         let (Some(footer), content) = (self.footer(), self.box_content()) else {
             return;
@@ -493,7 +505,6 @@ impl App {
         let Some(surface) = self.boxes.last_mut() else {
             return;
         };
-        let buffer = frame.buffer_mut();
         cover(buffer, area, P.shadow);
         surface.render(buffer, content);
         draw_footer(buffer, &footer, window);

@@ -393,7 +393,8 @@ impl Pane for Picker {
         }
     }
 
-    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+    fn handle_key(&mut self, key: KeyEvent, window: Rect) -> Command {
+        let visible = usize::from(window.height);
         match &mut self.mode {
             Mode::Rows => self.rows_key(key, visible),
             Mode::Popup(popup, step) => {

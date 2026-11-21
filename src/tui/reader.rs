@@ -94,8 +94,7 @@ impl Reader {
 
     fn char_at(&self, text: &str, (x, y): (u16, u16), window: Rect, clamped: bool) -> Option<(usize, usize)> {
         let (top, total) = (self.rows.lines.len(), self.rows.total());
-        let offset = self.offset.min(total.saturating_sub(usize::from(window.height)));
-        let row = offset + usize::from(y.saturating_sub(window.y));
+        let row = self.offset + usize::from(y.saturating_sub(window.y));
         let row = if clamped { row.clamp(top, total.saturating_sub(1)) } else { row };
         let range = self.rows.ranges.get(row.checked_sub(top)?)?;
         let column = usize::from(x.saturating_sub(window.x));

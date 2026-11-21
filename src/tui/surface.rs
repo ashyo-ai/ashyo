@@ -46,7 +46,7 @@ pub trait Pane {
 
     fn render(&mut self, buffer: &mut Buffer, window: Rect);
 
-    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command;
+    fn handle_key(&mut self, key: KeyEvent, window: Rect) -> Command;
 
     fn reads_clipboard(&self) -> bool {
         false

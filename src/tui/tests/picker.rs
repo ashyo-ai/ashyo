@@ -1284,6 +1284,7 @@ fn every_boxs_rows_reach_its_two_blank_columns_whether_or_not_they_scroll_with_n
             "/tree" => &[KeyCode::Home],
             _ => &[],
         };
+        draw(&mut app, 80, 17);
         press(&mut app, keys);
         assert_eq!(edge(&mut app, (80, 17)), (true, true, 2), "{open}: scrolling");
         assert_eq!(edge(&mut app, (200, 80)), (true, false, 2), "{open}: fitting");

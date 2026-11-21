@@ -1,4 +1,5 @@
 use super::*;
+use crate::tui::inspector::VIEWS;
 
 fn inspect_row(app: &mut App) -> String {
     type_text(app, "/insp");
@@ -84,7 +85,7 @@ fn enter_sends_the_prompt_the_preview_froze() {
         settle(&mut app);
         let Some(Surface::Inspector(inspector)) = app.boxes.last_mut() else { panic!("{path} opens the inspector") };
         let preview = inspector.preview.clone().unwrap();
-        let sent = inspector.handle_key(KeyEvent::from(KeyCode::Enter), 10);
+        let sent = inspector.handle_key(KeyEvent::from(KeyCode::Enter), Rect::default());
         let carried =
             matches!(&sent, Command::Do(Action::Previewed(sent, frozen)) if *sent == generate && *frozen == preview);
         assert!(carried, "{path}");
@@ -250,6 +251,30 @@ fn a_wheel_turn_lands_on_the_breakdown_as_a_frame_after_the_inputs_before_it_lea
     mouse(&mut app, MouseEventKind::ScrollUp, window.x, window.y);
     draw(&mut app, 80, 16);
     assert_eq!(at(&mut app), (2, 7 - WHEEL_STEP as usize), "a turn up after one past the end starts from the end");
+}
+
+fn lowered() -> App {
+    let mut app = breakdown();
+    for _ in 0..2 {
+        press(&mut app, &[KeyCode::Down]);
+        draw(&mut app, 80, 18);
+    }
+    app
+}
+
+#[test]
+fn down_then_up_in_one_frame_leave_the_breakdown_as_a_frame_apart() {
+    let keys = |_| vec![Event::Key(key(KeyCode::Down)), Event::Key(key(KeyCode::Up))];
+    let [apart, within] = apart_and_within_a_frame(lowered, (80, 18), keys);
+    assert_eq!(within, apart);
+}
+
+#[test]
+fn down_then_leaving_and_returning_to_the_breakdown_in_one_frame_leave_it_as_a_frame_apart() {
+    let mut keys = vec![Event::Key(key(KeyCode::Down))];
+    keys.extend(vec![Event::Key(key(KeyCode::Tab)); VIEWS.len()]);
+    let [apart, within] = apart_and_within_a_frame(lowered, (80, 18), |_| keys.clone());
+    assert_eq!(within, apart);
 }
 
 #[test]

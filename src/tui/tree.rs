@@ -817,7 +817,7 @@ impl Pane for Tree {
         }
     }
 
-    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+    fn handle_key(&mut self, key: KeyEvent, window: Rect) -> Command {
         let control = |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
         if self.popup.is_some() {
             return self.label_key(key);
@@ -850,7 +850,7 @@ impl Pane for Tree {
             _ => match self.search.handle_key(key) {
                 Some(true) => self.narrow(|_| {}),
                 Some(false) => {}
-                None => self.row_key(key.code, chosen, visible),
+                None => self.row_key(key.code, chosen, usize::from(window.height)),
             },
         }
         Command::None

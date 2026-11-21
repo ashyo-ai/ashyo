@@ -309,8 +309,34 @@ fn command(app: &mut App, text: &str) {
     press(app, &[KeyCode::Enter]);
 }
 
+fn turn(kind: MouseEventKind, x: u16, y: u16) -> Event {
+    Event::Mouse(MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE })
+}
+
 fn mouse(app: &mut App, kind: MouseEventKind, x: u16, y: u16) {
-    app.handle_input(Event::Mouse(MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE }));
+    app.handle_input(turn(kind, x, y));
+}
+
+fn apart_and_within_a_frame(
+    start: impl Fn() -> App,
+    (width, height): (u16, u16),
+    inputs: impl Fn(Rect) -> Vec<Event>,
+) -> [Vec<String>; 2] {
+    let shown = |framed: bool| {
+        let (mut app, mut size) = (start(), (width, height));
+        draw(&mut app, width, height);
+        for input in inputs(app.box_content()) {
+            if let Event::Resize(columns, lines) = input {
+                size = (columns, lines);
+            }
+            app.handle_input(input);
+            if framed {
+                draw(&mut app, size.0, size.1);
+            }
+        }
+        rows(&draw(&mut app, size.0, size.1))
+    };
+    [shown(true), shown(false)]
 }
 
 fn click(app: &mut App, x: u16, y: u16) {

@@ -21,7 +21,7 @@ use super::theme::{P, bold, fg, highlight};
 
 const BAR_CELLS: usize = 24;
 
-const VIEWS: [(View, &str); 3] =
+pub const VIEWS: [(View, &str); 3] =
     [(View::Overview, "Overview"), (View::Breakdown, "Breakdown"), (View::Prompt, "Prompt as sent")];
 
 const MOVED_NOTE: &str =
@@ -71,7 +71,7 @@ impl Pane for Inspector {
         self.offset = self.rows.draw(buffer, window, artifact, self.offset);
     }
 
-    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+    fn handle_key(&mut self, key: KeyEvent, window: Rect) -> Command {
         match key.code {
             KeyCode::Enter => match &self.preview {
                 Some(preview) => Command::Do(Action::Previewed(self.generate.clone(), preview.clone())),
@@ -79,7 +79,7 @@ impl Pane for Inspector {
             },
             KeyCode::Esc => Command::Back,
             _ => {
-                if let Some(offset) = scrolled(self.offset, key, visible) {
+                if let Some(offset) = scrolled(self.offset, key, usize::from(window.height)) {
                     self.offset = offset;
                 }
                 Command::None
@@ -119,7 +119,6 @@ pub struct Itemization {
     pub view: View,
     pub reader: Reader,
     pub cursor: usize,
-    follow: bool,
     pub expanded: Vec<bool>,
 }
 
@@ -139,7 +138,6 @@ impl Itemization {
             view: View::Overview,
             reader: Reader::default(),
             cursor: 0,
-            follow: false,
             expanded: vec![false; count],
         }
     }
@@ -207,9 +205,6 @@ impl Itemization {
             self.reader.rows = Rows::fitted(window, |width| self.lines(width.max(1)));
         }
         let (visible, total) = (usize::from(window.height), self.reader.rows.total());
-        if let (true, Some(cursor)) = (std::mem::take(&mut self.follow), self.reader.rows.cursor) {
-            self.reader.offset = follow_row(self.reader.offset, cursor, visible, total);
-        }
         self.reader.offset = self.reader.offset.min(total.saturating_sub(visible));
     }
 
@@ -286,8 +281,9 @@ impl Pane for Itemization {
         self.reader.paint_selection(buffer, window, artifact);
     }
 
-    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        let visible = visible.saturating_sub(1);
+    fn handle_key(&mut self, key: KeyEvent, window: Rect) -> Command {
+        let window = tabs::split(window).1;
+        let visible = usize::from(window.height);
         match key.code {
             KeyCode::Esc => return Command::Back,
             KeyCode::Tab if key.modifiers.is_empty() => self.show(tabs::next(&self.tabs(), self.current())),
@@ -302,7 +298,10 @@ impl Pane for Itemization {
                     self.reader.rows.stale();
                 }
                 self.cursor = cursor;
-                self.follow = true;
+                self.fit(window);
+                if let Some(cursor) = self.reader.rows.cursor {
+                    self.reader.offset = follow_row(self.reader.offset, cursor, visible, self.reader.rows.total());
+                }
             }
             KeyCode::Enter if self.view == View::Breakdown => {
                 if let Some(open) = self.expanded.get_mut(self.cursor) {
@@ -327,20 +326,14 @@ impl Pane for Itemization {
         self.reader.clear();
     }
 
-    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {
-        self.fit(tabs::split(window).1);
+    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, _window: Rect) {
         self.reader.offset = self.reader.offset.saturating_add_signed(rows);
     }
 
     fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {
         let (bar, window) = tabs::split(window);
         self.reader.clear();
-        let dragging = if self.view == View::Prompt {
-            self.fit(window);
-            self.reader.select_at(artifact(&self.inspected), x, y, window)
-        } else {
-            false
-        };
+        let dragging = self.view == View::Prompt && self.reader.select_at(artifact(&self.inspected), x, y, window);
         if let Some(at) = tabs::hit(bar, &self.tabs(), self.current(), x, y) {
             self.show(at);
         }
@@ -348,9 +341,7 @@ impl Pane for Itemization {
     }
 
     fn drag_to(&mut self, x: u16, y: u16, window: Rect) {
-        let window = tabs::split(window).1;
-        self.fit(window);
-        self.reader.extend_to(artifact(&self.inspected), x, y, window);
+        self.reader.extend_to(artifact(&self.inspected), x, y, tabs::split(window).1);
     }
 }
 

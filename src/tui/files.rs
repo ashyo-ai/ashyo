@@ -438,7 +438,8 @@ impl Pane for Files {
         }
     }
 
-    fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+    fn handle_key(&mut self, key: KeyEvent, window: Rect) -> Command {
+        let visible = usize::from(window.height);
         if self.writing {
             return Command::None;
         }

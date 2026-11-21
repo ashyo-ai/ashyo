@@ -158,6 +158,20 @@ fn a_wheel_turn_scrolls_the_records_by_rows() {
 }
 
 #[test]
+fn a_wheel_turn_in_the_frame_records_arrive_scrolls_back_from_the_newest() {
+    let (mut app, logger) = viewer(LogLevel::Info, &[]);
+    let (rows, step) = (visible(&mut app), WHEEL_STEP as usize);
+    numbered(&*logger, rows + step);
+    draw(&mut app, 120, SHORT);
+    let window = app.box_content();
+    for n in rows + step + 1..=rows + 2 * step {
+        send(&*logger, Level::Info, "ashyo::runtime", &format!("Record {n}."));
+    }
+    mouse(&mut app, MouseEventKind::ScrollUp, window.x, window.y + 1);
+    assert_eq!(shown(&mut app, SHORT), (step + 1..=rows + step).map(record).collect::<Vec<_>>());
+}
+
+#[test]
 fn ctrl_a_selects_every_record_of_the_tab() {
     let (mut app, _logger) = viewer(LogLevel::Info, &[(Level::Warn, "Slow."), (Level::Info, "Opened.")]);
     draw(&mut app, 120, 30);

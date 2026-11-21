@@ -1427,8 +1427,8 @@ impl Pane for Board {
         }
     }
 
-    fn handle_key(&mut self, key: KeyEvent, height: usize) -> Command {
-        let visible = height.max(1);
+    fn handle_key(&mut self, key: KeyEvent, window: Rect) -> Command {
+        let visible = usize::from(window.height).max(1);
         let command = match std::mem::replace(&mut self.mode, Mode::Rows) {
             Mode::Rows => self.rows_key(key, visible),
             Mode::Act(popup) => self.act_key(key, popup),

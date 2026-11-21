@@ -437,12 +437,6 @@ impl App {
         Some((self.shown.as_mut()?, Look { width, focused, now, ui: &self.ui }, visible))
     }
 
-    fn laid_out(&mut self) -> Option<(&mut Session, Look<'_>, usize)> {
-        let (session, look, visible) = self.session()?;
-        session.lay_out(&look, visible);
-        Some((session, look, visible))
-    }
-
     fn find(&mut self, query: &str) {
         let workers = self.search_workers;
         let Some((session, look, visible)) = self.session() else {
@@ -486,7 +480,6 @@ impl App {
     }
 
     fn jump_message(&mut self, delta: isize) {
-        self.laid_out();
         let from = self.step_from(delta);
         let (Some(last), Some((session, look, visible))) = (self.last_turn(), self.session()) else {
             return;
@@ -500,16 +493,14 @@ impl App {
         let Some(turn) = self.chat().and_then(|chat| chat.context_marker(&self.ui)) else {
             return;
         };
-        let Some((session, look, visible)) = self.laid_out() else {
+        let Some((session, look, visible)) = self.session() else {
             return;
         };
-        session.transcript.follow = false;
         session.chat.mark = Some(turn);
         session.bring_into_view(turn, &look, visible);
     }
 
     fn select(&mut self, delta: isize) {
-        self.laid_out();
         let from = self.step_from(delta);
         let (Some(last), Some(chat)) = (self.last_turn(), self.chat_mut()) else {
             return;
@@ -523,7 +514,6 @@ impl App {
     }
 
     pub fn page_mark(&mut self, up: bool) {
-        self.laid_out();
         let visible = usize::from(self.layout.visible());
         let (Some(last), Some(Session { chat, transcript, .. })) = (self.last_turn(), &self.shown) else {
             return;
@@ -541,7 +531,6 @@ impl App {
     }
 
     fn extend_to(&mut self, first: bool) {
-        self.laid_out();
         if let Some(last) = self.last_turn() {
             self.reveal(if first { 0 } else { last });
         }
@@ -591,7 +580,7 @@ impl App {
 
     fn scroll_end(&mut self, top: bool) {
         if top {
-            if let Some((session, look, visible)) = self.laid_out() {
+            if let Some((session, look, visible)) = self.session() {
                 session.place_window(0, &look, visible);
             }
         } else if let Some(view) = self.transcript_mut() {

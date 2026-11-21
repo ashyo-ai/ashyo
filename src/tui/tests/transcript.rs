@@ -1237,6 +1237,7 @@ fn a_transcript_empty_on_entry_marks_nothing_for_delete_until_down_sets_a_mark()
     let id = new_chat(&mut app);
     to_transcript(&mut app);
     app.handle_event(turn_event!(Append, &id, add_user_turn(&app, &id, "Hello.")));
+    draw(&mut app, 80, 24);
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
     press(&mut app, &[KeyCode::Delete]);
     assert!(app.confirmation().is_none() && shown_chat(&app).marked().is_none());
@@ -2012,6 +2013,7 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
     ctrl(&mut app, 'q');
     while requests.arrived().path != "/api/extra/abort" {}
     assert_eq!(take_report(&mut app), None, "the stop was taken");
+    draw(&mut app, 80, 24);
     press(&mut app, &[KeyCode::Up]);
     draw(&mut app, 80, 24);
     gate.open();
@@ -2054,6 +2056,9 @@ fn a_drag_selects_nothing_once_its_start_is_gone() {
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 9, y);
     draw(&mut app, 41, 20);
     assert!(!copies(&mut app), "nor after a resize mid-drag");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 9, y);
+    app.handle_input(Event::Resize(42, 20));
+    assert!(!copies(&mut app), "nor after a resize the frame has not drawn yet");
 }
 
 #[test]
@@ -2350,6 +2355,7 @@ fn a_send_ends_the_walk_and_leads_it() {
 #[test]
 fn up_walks_the_history_only_with_the_composer_focused() {
     let mut app = sent_three();
+    draw(&mut app, 80, 24);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Up]);
     assert_eq!(composer(&app), "");
@@ -3229,6 +3235,7 @@ fn top_row(app: &mut App) -> String {
 fn arrived_parked() -> (App, String) {
     let (mut app, id) = twelve_long();
     partial(&mut app, &id, 9);
+    draw(&mut app, 80, 24);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     command(&mut app, "/new");
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
@@ -3241,6 +3248,7 @@ fn arrived_parked() -> (App, String) {
 fn a_partly_loaded_chat_numbers_its_messages_from_the_stored_count() {
     let (mut app, id) = twelve_long();
     partial(&mut app, &id, 9);
+    draw(&mut app, 80, 24);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     assert!(top_row(&mut app).contains("#10 "));
 }
@@ -3283,6 +3291,7 @@ fn a_delete_among_arrived_turns_keeps_the_mark_on_its_message() {
     wait_until(&mut app, |app| shown_chat(app).turns.len() == 12);
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "message 2\n")]));
     settle(&mut app);
+    draw(&mut app, 80, 24);
     press(&mut app, &[KeyCode::Home]);
     let shown = screen(&mut app);
     assert!(shown.contains("message 3") && !shown.contains("message 2 "));
@@ -3774,6 +3783,21 @@ fn a_pinned_window_holds_as_the_tail_grows() {
     app.drain_events();
     let buffer = draw(&mut app, 80, 24);
     assert!(shown_transcript(&app).pinned && row(&buffer, 14).contains("Newest 14."));
+}
+
+#[test]
+fn a_wheel_turn_in_the_frame_of_ctrl_end_scrolls_up_from_the_end() {
+    let end = Event::Key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+    let inputs = |_| vec![end.clone(), turn(MouseEventKind::ScrollUp, 5, 5)];
+    let [apart, within] = apart_and_within_a_frame(|| anchored().0, (80, 24), inputs);
+    assert_eq!(within, apart);
+}
+
+#[test]
+fn a_page_up_in_the_frame_of_a_resize_pages_by_the_new_height() {
+    let inputs = |_| vec![Event::Resize(80, 16), Event::Key(key(KeyCode::PageUp))];
+    let [apart, within] = apart_and_within_a_frame(|| anchored().0, (80, 24), inputs);
+    assert_eq!(within, apart);
 }
 
 #[test]

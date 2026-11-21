@@ -214,6 +214,26 @@ fn the_wheel_scrolls_the_rows_under_it_and_not_the_categories_that_fit() {
     assert_eq!((board(&mut app).offset, board(&mut app).category_offset), (3, 0));
 }
 
+fn up_after(lead: impl Fn(Rect) -> Event) -> [Vec<String>; 2] {
+    let inputs = |window: Rect| {
+        let up = turn(MouseEventKind::ScrollUp, window.x + 20, window.y + 1);
+        [vec![lead(window); usize::from(window.height)], vec![up]].concat()
+    };
+    apart_and_within_a_frame(|| overflowing().0, (80, 24), inputs)
+}
+
+#[test]
+fn a_wheel_turn_in_the_frame_of_the_downs_before_it_scrolls_from_where_they_left_the_rows() {
+    let [apart, within] = up_after(|_| Event::Key(key(KeyCode::Down)));
+    assert_eq!(within, apart);
+}
+
+#[test]
+fn a_wheel_turn_back_up_in_the_frame_of_turns_past_the_end_starts_from_the_end() {
+    let [apart, within] = up_after(|window| turn(MouseEventKind::ScrollDown, window.x + 20, window.y + 1));
+    assert_eq!(within, apart);
+}
+
 #[test]
 fn the_highlight_leaves_a_category_no_longer_offered() {
     let (mut app, id) = settings_box();

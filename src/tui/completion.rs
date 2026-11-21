@@ -3,7 +3,7 @@ use ratatui::text::{Line, Span};
 
 use super::commands::{COMMANDS, Command, description, lookup};
 use super::format::{truncate, width};
-use super::scroll::{drag_row, follow_row, moved};
+use super::scroll::{drag_row, moved};
 use super::search::no_matches;
 use super::theme::{P, fg};
 
@@ -122,9 +122,8 @@ impl Dock {
         (!rows.is_empty()).then_some(Dock { rows, cursor: 0, offset: 0 })
     }
 
-    pub fn step(&mut self, delta: isize, visible: usize) {
+    pub fn step(&mut self, delta: isize) {
         self.cursor = self.cursor.saturating_add_signed(delta).min(self.rows.len() - 1);
-        self.offset = follow_row(self.offset, self.cursor, visible, self.rows.len());
     }
 
     pub fn scroll(&mut self, rows: isize, visible: usize) {
