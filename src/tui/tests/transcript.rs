@@ -1,5 +1,3 @@
-use ashyo::chat::{Input, Timestamp};
-
 use super::*;
 use crate::tui::status::scanner;
 use crate::tui::theme;
@@ -2093,17 +2091,12 @@ fn a_drag_past_the_transcripts_last_row_stays_on_its_drawn_rows() {
 }
 
 #[test]
-fn the_history_keeps_a_sent_text_trimmed_and_reads_each_entry_s_age() {
+fn the_history_keeps_a_sent_text_trimmed() {
     let (mut app, _events) = start();
     new_chat(&mut app);
     command(&mut app, "  /inspect  ");
     press(&mut app, &[KeyCode::Up]);
-    assert_eq!(composer(&app), "/inspect", "trimmed before it is kept");
-    let age = |seconds: i64| super::completion::entry_age(ago(&app, seconds), app.wall_now());
-    assert_eq!(
-        [age(0), age(9), age(10), age(59), age(60), age(3599), age(3600), age(86_399), age(86_400), age(365 * 86_400)],
-        ["now", "now", "10s", "59s", "1m", "59m", "1h", "23h", "1d", "1y"]
-    );
+    assert_eq!(composer(&app), "/inspect");
 }
 
 fn reported_0644(app: &App) -> bool {
@@ -2395,89 +2388,18 @@ fn each_chat_recalls_only_what_was_sent_while_it_showed() {
     press(&mut app, &[KeyCode::Up]);
     assert_eq!(composer(&app), "", "nothing was sent while this chat showed");
     open_chat(&mut app, &first);
+    let walked = [(); 3].map(|()| {
+        press(&mut app, &[KeyCode::Up]);
+        composer(&app).to_owned()
+    });
+    assert_eq!(walked, ["/new", "/inspect", "/inspect"], "and nothing sent with no chat shown");
+}
+
+#[test]
+fn alt_h_does_nothing_on_the_chat_screen() {
+    let mut app = sent_three();
     alt(&mut app, 'h');
-    assert_eq!(dock_values(&mut app), ["/new", "/inspect"], "and nothing sent with no chat shown");
-}
-
-#[test]
-fn alt_h_opens_no_dock_with_no_entry() {
-    let (mut app, _events) = start();
-    new_chat(&mut app);
-    alt(&mut app, 'h');
-    assert!(app.dock.is_none());
-}
-
-fn inputs() -> App {
-    let (mut app, _events) = start();
-    let id = new_chat(&mut app);
-    let inputs = [("just now", 2), ("minutes", 180), ("two\nlines", 3 * 86_400)]
-        .map(|(text, seconds)| Input { text: text.to_owned(), at: Timestamp::from_jiff(ago(&app, seconds)).unwrap() });
-    app.runtime.with_chat(&id, |chat| chat.inputs = inputs.to_vec()).unwrap();
-    app
-}
-
-#[test]
-fn alt_h_opens_the_history_dock_only_with_the_composer_focused() {
-    let mut app = inputs();
-    to_transcript(&mut app);
-    alt(&mut app, 'h');
-    assert!(app.dock.is_none());
-}
-
-fn history_dock() -> App {
-    let mut app = inputs();
-    alt(&mut app, 'h');
-    app
-}
-
-#[test]
-fn the_history_dock_lists_the_shown_chats_inputs_newest_first_each_on_one_line_with_its_age() {
-    let rows = [
-        "  »just now                                                               now",
-        "   minutes                                                                 3m",
-        "   two lines                                                               3d",
-    ];
-    assert_eq!(dock_rows(&mut history_dock()), rows);
-}
-
-fn narrowed_history() -> App {
-    let mut app = history_dock();
-    type_text(&mut app, "ES");
-    app
-}
-
-#[test]
-fn the_history_dock_narrows_by_a_substring_in_any_case() {
-    let mut app = narrowed_history();
-    assert_eq!(dock_values(&mut app), ["minutes", "two\nlines"]);
-    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Up, KeyCode::Down]);
-    assert_eq!(app.dock.as_ref().unwrap().cursor, 1);
-}
-
-#[test]
-fn enter_puts_the_history_entry_in_the_composer_in_one_step() {
-    let mut app = narrowed_history();
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert!(composer(&app) == "two\nlines" && app.dock.is_none());
-    ctrl(&mut app, 'z');
-    assert_eq!(composer(&app), "ES");
-}
-
-#[test]
-fn tab_takes_the_history_row_and_keeps_the_dock_until_esc() {
-    let mut app = narrowed_history();
-    press(&mut app, &[KeyCode::Tab]);
-    assert_eq!((composer(&app).to_owned(), dock_values(&mut app)), ("minutes".to_owned(), vec!["minutes".to_owned()]));
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.dock.is_none() && composer(&app) == "minutes");
-}
-
-#[test]
-fn alt_h_opens_no_dock_when_no_entry_holds_the_text() {
-    let mut app = inputs();
-    replace(&mut app, "zzz");
-    alt(&mut app, 'h');
-    assert!(app.dock.is_none());
+    assert!(app.dock.is_none() && composer(&app).is_empty());
 }
 
 #[test]

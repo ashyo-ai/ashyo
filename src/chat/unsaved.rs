@@ -4,7 +4,7 @@ use std::{iter, mem};
 
 use uuid::Uuid;
 
-use super::{Chat, Input, Meta, State, Store, Turn};
+use super::{Chat, Meta, State, Store, Turn};
 use crate::context::Snapshot;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -153,7 +153,7 @@ pub(crate) struct Commit {
     pub(crate) unsaved: Unsaved,
     pub(crate) records: Vec<(Uuid, Uuid, Arc<Snapshot>)>,
     pub(crate) draft: String,
-    pub(crate) inputs: Vec<Input>,
+    pub(crate) inputs: Vec<String>,
     pub(crate) input_count: usize,
 }
 
@@ -177,8 +177,8 @@ impl Chat {
         if text.is_empty() {
             return;
         }
-        self.inputs.retain(|input| input.text != text);
-        self.inputs.insert(0, Input { text: text.to_owned(), at: self.source.now() });
+        self.inputs.retain(|input| input != text);
+        self.inputs.insert(0, text.to_owned());
         self.inputs.truncate(limit);
         self.unsaved.inputs += 1;
     }

@@ -1,6 +1,4 @@
-use ashyo::chat::Input;
 use ashyo::provider::{Model, Price};
-use jiff::Timestamp;
 
 use super::commands::{COMMANDS, Command, RENAME, description, lookup};
 use super::format::width;
@@ -81,7 +79,6 @@ impl Choice<String> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
     Commands,
-    History,
     Models(Vec<Model>, Option<String>),
     Loading(u64),
 }
@@ -98,39 +95,9 @@ pub fn no_models(typed: &str) -> String {
     if typed.trim().is_empty() { "No models.".to_owned() } else { no_matches(typed) }
 }
 
-fn history_line(text: &str) -> String {
-    text.replace("\r\n", " ").replace(['\n', '\r'], " ")
-}
-
-pub fn entry_age(at: Timestamp, now: Timestamp) -> String {
-    let seconds = now.duration_since(at).as_secs();
-    let (minute, hour, day) = (60, 3600, 86_400);
-    let year = 365 * day;
-    match seconds {
-        ..10 => "now".to_owned(),
-        10..60 => format!("{seconds}s"),
-        _ if seconds < hour => format!("{}m", seconds / minute),
-        _ if seconds < day => format!("{}h", seconds / hour),
-        _ if seconds < year => format!("{}d", seconds / day),
-        _ => format!("{}y", seconds / year),
-    }
-}
-
 impl Dock {
     fn open(source: Source, rows: Vec<Choice<String>>) -> Dock {
         Dock { source, rows, cursor: 0, offset: 0 }
-    }
-
-    pub fn history(inputs: &[Input], filter: &str, now: Timestamp) -> Option<Dock> {
-        let filter = filter.to_lowercase();
-        let rows: Vec<Choice<String>> = (inputs.iter())
-            .filter(|input| input.text.to_lowercase().contains(&filter))
-            .map(|input| Choice {
-                tail: vec![entry_age(input.at.jiff(), now)],
-                ..Choice::new(input.text.clone(), history_line(&input.text))
-            })
-            .collect();
-        (!rows.is_empty()).then(|| Dock::open(Source::History, rows))
     }
 
     pub fn models(models: Vec<Model>, current: Option<String>, filter: &str) -> Dock {
@@ -152,10 +119,6 @@ impl Dock {
 
     pub fn height(&self) -> usize {
         self.rows.len().max(1)
-    }
-
-    pub fn is_history(&self) -> bool {
-        self.source == Source::History
     }
 
     pub fn is_models(&self) -> bool {

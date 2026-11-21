@@ -58,13 +58,7 @@ pub struct Bundle {
     pub state: State,
     pub turns: Vec<Arc<Turn>>,
     pub draft: String,
-    pub inputs: Vec<Input>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Input {
-    pub text: String,
-    pub at: Timestamp,
+    pub inputs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

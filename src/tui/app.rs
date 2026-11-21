@@ -288,7 +288,6 @@ pub struct App {
     pub opening: Vec<(String, String)>,
     left: Vec<String>,
     pub clock: Box<dyn Fn() -> Instant>,
-    pub started: (jiff::Timestamp, Instant),
     pub list_models: ListModels,
     pub list_model_providers: ListModelProviders,
     pub read_clipboard: Box<dyn Fn() -> Result<String, String>>,
@@ -408,7 +407,6 @@ impl App {
             opening: Vec::new(),
             left: Vec::new(),
             clock: Box::new(Instant::now),
-            started: (jiff::Timestamp::now(), Instant::now()),
             list_models: Arc::new(|runtime, listing| match listing {
                 Listing::Chat(id) => runtime.connection(id)?.list_models(),
                 Listing::Defaults => runtime.default_connection()?.list_models(),
@@ -436,12 +434,6 @@ impl App {
             }
         }
         app
-    }
-
-    pub fn wall_now(&self) -> jiff::Timestamp {
-        let (wall, instant) = self.started;
-        let elapsed = self.now().saturating_duration_since(instant);
-        wall.checked_add(elapsed).unwrap_or(wall)
     }
 
     pub fn chat(&self) -> Option<&Chat> {

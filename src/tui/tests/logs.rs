@@ -19,7 +19,7 @@ fn highlighted_target(buffer: &Buffer, target: &str) -> bool {
 fn session_log() -> App {
     let (mut app, _events) = start();
     record(log::Level::Info, "ashyo::runtime", "Opened.");
-    let at = app.started.1;
+    let at = app.now();
     app.clock = Box::new(move || (record(log::Level::Warn, "ureq", "A slow answer."), at).1);
     app.tick();
     command(&mut app, "/log");

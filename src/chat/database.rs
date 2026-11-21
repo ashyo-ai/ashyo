@@ -19,8 +19,8 @@ use super::records::{self, write_record};
 use super::unsaved::Commit;
 use super::walk::{self, Joined, Linked, Reached, Shape, Walker};
 use super::{
-    Bundle, Error, Hash, Input, Message, Meta, ModelReply, Result, Role, SWIPE_LIMIT, State, Stretch, Text, Timestamp,
-    Timing, Turn, parse_state, state_to_string, token_count,
+    Bundle, Error, Hash, Message, Meta, ModelReply, Result, Role, SWIPE_LIMIT, State, Stretch, Text, Timestamp, Timing,
+    Turn, parse_state, state_to_string, token_count,
 };
 use crate::storage::{Name, Stamp, Storage};
 
@@ -89,7 +89,7 @@ CREATE INDEX message_turn ON message (turn);
 CREATE TABLE record (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE item (seq INTEGER PRIMARY KEY, key BLOB NOT NULL, entry TEXT NOT NULL);
 CREATE INDEX item_key ON item (key);
-CREATE TABLE input (seq INTEGER PRIMARY KEY, text INTEGER NOT NULL UNIQUE, at INTEGER NOT NULL);
+CREATE TABLE input (seq INTEGER PRIMARY KEY, text INTEGER NOT NULL UNIQUE);
 ";
 
 const CHAT_COLUMNS: &str =
@@ -100,7 +100,7 @@ const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant,
                                completion_tokens, reasoning_tokens, reasoning_hash, generation_duration, \
                                reply_received_time, greeting";
 
-pub(crate) const VERSION: i64 = 10;
+pub(crate) const VERSION: i64 = 11;
 
 const LEVEL: i32 = 3;
 pub(crate) const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
@@ -411,12 +411,12 @@ fn read_draft(connection: &Connection) -> Done<String> {
     Ok(draft.unwrap_or_default())
 }
 
-fn read_inputs(connection: &Connection) -> Done<Vec<Input>> {
+fn read_inputs(connection: &Connection) -> Done<Vec<String>> {
     let mut decoder = Decoder::default();
-    let sql = "SELECT t.size, t.dictionary, t.data, i.at FROM input i JOIN text t ON t.id = i.text ORDER BY i.seq DESC";
+    let sql = "SELECT t.size, t.dictionary, t.data FROM input i JOIN text t ON t.id = i.text ORDER BY i.seq DESC";
     rows(connection, sql, [], |row| {
         let data: Vec<u8> = row.get(2)?;
-        Ok(Input { text: decoder.text(connection, row.get(1)?, row.get(0)?, &data)?, at: time(row.get(3)?)? })
+        decoder.text(connection, row.get(1)?, row.get(0)?, &data)
     })
 }
 
@@ -594,9 +594,8 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
         tx.execute(&sql, params_from_iter(chat_values(&commit.meta, &commit.state)?))?;
     }
     for input in commit.inputs.iter().rev() {
-        let text = texts.put_hashed(tx, &input.text, hash(&input.text))?;
-        let sql = "INSERT OR REPLACE INTO input (text, at) VALUES (?1, ?2)";
-        tx.execute(sql, params![text, input.at.as_microsecond()])?;
+        let text = texts.put_hashed(tx, input, hash(input))?;
+        tx.execute("INSERT OR REPLACE INTO input (text) VALUES (?1)", [text])?;
     }
     let past = "DELETE FROM input WHERE seq <= (SELECT seq FROM input ORDER BY seq DESC LIMIT 1 OFFSET ?1)";
     orphaning |= tx.execute(past, [commit.input_count as i64])? > 0;

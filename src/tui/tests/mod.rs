@@ -40,7 +40,7 @@ use super::board::{
 use super::chat;
 use super::clipboard;
 use super::commands::{COMMANDS, Command as SlashCommand, Unnumbered, argument_hint, message_numbers, sent_from};
-use super::completion::{self, Source};
+use super::completion::Source;
 use super::composer::Composer;
 use super::editor::Editor;
 use super::field::{Field, Target};
@@ -117,10 +117,9 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     FORWARDERS.with(|forwarders| forwarders.borrow_mut().push(forwarder));
     let mut app = App::new(runtime, (sender.clone(), receiver), data());
     super::theme::show(app.scheme());
-    let now = Rc::new(Cell::new(app.started.1));
+    let now = Rc::new(Cell::new(app.now()));
     let clock = Rc::clone(&now);
     app.clock = Box::new(move || clock.get());
-    app.started.0 = queued().jiff();
     app.read_clipboard = Box::new(|| Err("no tool".to_owned()));
     app.notify = Arc::new(|_| Ok(()));
     app.search_workers = 1;
@@ -1000,10 +999,6 @@ fn listed_providers() -> Vec<ModelProvider> {
         .into_iter()
         .map(|(id, name)| ModelProvider { id: id.to_owned(), name: name.to_owned() })
         .collect()
-}
-
-fn ago(app: &App, seconds: i64) -> jiff::Timestamp {
-    app.wall_now() - jiff::SignedDuration::from_secs(seconds)
 }
 
 fn dock_rows(app: &mut App) -> Vec<String> {

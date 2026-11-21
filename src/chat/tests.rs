@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use super::database::FIRST_DICTIONARY;
 use super::{
-    Bundle, Chat, Error, Input, Message, Meta, ModelReply, Role, SLOTS, Selection, Source, State, Store, Timestamp,
-    Timing, TreeViewKind, Turn, parse_state, state_to_string,
+    Bundle, Chat, Error, Message, Meta, ModelReply, Role, SLOTS, Selection, Source, State, Store, Timestamp, Timing,
+    TreeViewKind, Turn, parse_state, state_to_string,
 };
 use crate::config::{Config, Kind, LoreSettings};
 use crate::support::bundle::{shared, ts};
@@ -138,10 +138,7 @@ fn full_bundle() -> Bundle {
             turn(true, Some(0), vec![human(Role::User, "Ünïcödé", "日本語のテキスト — ✓ 🍵")]),
         ]),
         draft: "Half a thought — ✓\n🍵".to_owned(),
-        inputs: vec![
-            Input { text: "Hello.".to_owned(), at: ts("2026-08-02T10:04:16.000002Z") },
-            Input { text: "/rename Tea — ✓\n🍵".to_owned(), at: ts("2026-08-02T10:04:15.000003Z") },
-        ],
+        inputs: vec!["Hello.".to_owned(), "/rename Tea — ✓\n🍵".to_owned()],
     }
 }
 
@@ -233,8 +230,7 @@ fn a_chat_keeps_its_newest_distinct_inputs_up_to_its_limit_across_a_reopen() {
         chat.keep_input(text, 3);
     }
     committed(&mut chat, &store);
-    let texts: Vec<&str> = chat.inputs.iter().map(|input| input.text.as_str()).collect();
-    assert_eq!(texts, ["four", "two", "three"], "a repeat moves to the front and the oldest past the limit goes");
+    assert_eq!(chat.inputs, ["four", "two", "three"], "a repeat moves to the front and the oldest past the limit goes");
     assert_eq!(reopened(&store, &Config::default()).inputs, chat.inputs, "read back as kept");
 }
 

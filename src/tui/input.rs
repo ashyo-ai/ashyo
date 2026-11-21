@@ -162,9 +162,6 @@ impl App {
         if key.code == KeyCode::Char('m') && key.modifiers == KeyModifiers::ALT {
             return self.request_model_picker();
         }
-        if key.code == KeyCode::Char('h') && key.modifiers == KeyModifiers::ALT {
-            return self.open_history_dock();
-        }
         let chord = key.modifiers == KeyModifiers::CONTROL;
         match key.code {
             KeyCode::Up if chord => return self.step_focus(-1),
@@ -361,10 +358,7 @@ impl App {
             KeyCode::PageDown => dock.scroll(visible as isize, visible),
             KeyCode::Tab if dock.is_models() => {}
             KeyCode::Tab => {
-                let text = match dock.source {
-                    Source::History => dock.rows[dock.cursor].value.clone(),
-                    _ => dock.accepted(),
-                };
+                let text = dock.accepted();
                 self.put_composer(text);
                 self.derive_dock();
             }
@@ -374,11 +368,6 @@ impl App {
                     self.put_composer(text);
                     self.dock = None;
                     self.submit();
-                }
-                Source::History => {
-                    let text = dock.rows[dock.cursor].value.clone();
-                    self.dock = None;
-                    self.put_composer(text);
                 }
                 Source::Loading(..) => self.dock = None,
                 Source::Models(..) => {
@@ -410,25 +399,10 @@ impl App {
         let source = self.dock.take().map(|dock| dock.source);
         let text = self.composer.text();
         self.dock = match source {
-            Some(Source::History) => self.history_dock(text),
             Some(Source::Models(models, current)) => Some(Dock::models(models, current, text)),
             Some(Source::Loading(request)) => Some(Dock::loading(request)),
             _ => Dock::derive(text, temporary, inspector),
         };
-    }
-
-    fn open_history_dock(&mut self) {
-        if self.focus != Focus::Composer || self.dock.as_ref().is_some_and(Dock::is_history) {
-            return;
-        }
-        if let Some(dock) = self.history_dock(self.composer.text()) {
-            self.dock = Some(dock);
-        }
-    }
-
-    fn history_dock(&self, text: &str) -> Option<Dock> {
-        let now = self.wall_now();
-        self.runtime.with_chat(&self.chat()?.id, |chat| Dock::history(&chat.inputs, text, now)).ok().flatten()
     }
 
     fn request_model_picker(&mut self) {
@@ -472,7 +446,7 @@ impl App {
         let Some(chat) = self.chat() else {
             return false;
         };
-        let input = self.runtime.with_chat(&chat.id, |chat| chat.inputs.get(index).map(|input| input.text.clone()));
+        let input = self.runtime.with_chat(&chat.id, |chat| chat.inputs.get(index).cloned());
         let Some(text) = input.ok().flatten() else {
             return false;
         };
