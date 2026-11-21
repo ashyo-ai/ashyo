@@ -890,18 +890,7 @@ impl App {
             Action::DeletePreset(kind, name) => {
                 runtime.delete_preset(kind, &name)?;
             }
-            Action::PickModel(target) => {
-                let listing = match (target, self.subject()?) {
-                    (Target::Item(_, name, _), _) => Listing::Preset(name),
-                    (_, Some(id)) => Listing::Chat(id),
-                    _ => Listing::Defaults,
-                };
-                let request = self.start_listing(listing);
-                self.pending.insert(request, Awaiting::Box);
-                if let Some(board) = self.board_mut() {
-                    board.list_loading(Choosing::Models, request);
-                }
-            }
+            Action::PickModel(target) => self.pick_model(target)?,
             Action::PickModelProvider(field) => {
                 let config = runtime.config();
                 let provider = match &field.target {
@@ -1483,9 +1472,24 @@ impl App {
         self.patch(&patch)
     }
 
-    pub fn start_listing(&self, listing: Listing) -> u64 {
+    fn pick_model(&mut self, target: Target) -> Outcome {
+        let listing = match (target, self.subject()?) {
+            (Target::Item(_, name, _), _) => Listing::Preset(name),
+            (_, Some(id)) => Listing::Chat(id),
+            _ => Listing::Defaults,
+        };
         let list = Arc::clone(&self.list_models);
-        self.runtime.start_request("model listing", move |runtime| list(runtime, &listing).map(Answer::Models))
+        let request =
+            self.runtime.start_request("model listing", move |runtime| list(runtime, &listing).map(Answer::Models));
+        let current = self.chat().and_then(|chat| chat.status.model.clone());
+        if let Some(board) = self.board_mut() {
+            board.list_loading(Choosing::Models, request);
+            self.pending.insert(request, Awaiting::Box);
+        } else {
+            self.pending.insert(request, Awaiting::Dock(current));
+            self.dock = Some(Dock::loading(request));
+        }
+        Ok(())
     }
 
     fn generate(&mut self, generate: Generate, preview: Option<Box<Preview>>) -> Outcome {

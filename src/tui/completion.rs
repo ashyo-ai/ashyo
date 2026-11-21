@@ -1,9 +1,11 @@
 use ashyo::provider::{Model, Price};
+use ratatui::text::{Line, Span};
 
 use super::commands::{COMMANDS, Command, RENAME, description, lookup};
-use super::format::width;
+use super::format::{truncate, width};
 use super::scroll::{drag_row, follow_row, moved};
 use super::search::no_matches;
+use super::theme::{P, fg};
 
 pub const LIMIT: usize = 10;
 
@@ -37,6 +39,26 @@ impl<V> Choice<V> {
         let fits = width(&whole) + 2 + NAME_FLOOR <= columns;
         let tail = if fits { whole } else { self.tail.first().cloned().unwrap_or_default() };
         tail.trim_start().to_owned()
+    }
+
+    pub fn line(&self, columns: usize) -> Line<'static> {
+        let text = self.tail_within(columns);
+        let tail = width(&text);
+        let room = columns.saturating_sub(if tail > 0 { tail + 2 } else { 0 });
+        let label = truncate(&self.label, room);
+        let mut taken = width(&label);
+        let mut spans = vec![Span::raw(label)];
+        if !self.description.is_empty() && room > taken + 2 {
+            let description = truncate(&self.description, room - taken - 2);
+            taken += 2 + width(&description);
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(description, fg(P.muted)));
+        }
+        if tail > 0 && columns >= taken + tail {
+            spans.push(Span::raw(" ".repeat(columns - taken - tail)));
+            spans.push(Span::styled(text, fg(P.muted)));
+        }
+        Line::from(spans)
     }
 }
 

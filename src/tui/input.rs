@@ -6,7 +6,7 @@ use log::warn;
 use ratatui::layout::{Position, Rect};
 use serde_json::Value;
 
-use super::app::{Action, App, Awaiting, Capture, Command, Drag, End, Failure, Focus, Listing, Outcome, Selection};
+use super::app::{Action, App, Capture, Command, Drag, End, Failure, Focus, Outcome, Selection};
 use super::board::Board;
 use super::chat::Rows;
 use super::clipboard;
@@ -407,18 +407,8 @@ impl App {
 
     fn request_model_picker(&mut self) {
         if self.focus == Focus::Composer && self.composer.text().trim().is_empty() {
-            self.open_model_picker();
+            self.perform(Action::PickModel(Target::Connection("model")));
         }
-    }
-
-    fn open_model_picker(&mut self) {
-        let Some(chat) = self.chat() else {
-            return self.fail(Failure::refusal(self.no_chat()));
-        };
-        let (id, current) = (chat.id.clone(), chat.status.model.clone());
-        let request = self.start_listing(Listing::Chat(id));
-        self.pending.insert(request, Awaiting::Dock(current));
-        self.dock = Some(Dock::loading(request));
     }
 
     fn history_key(&mut self, up: bool) -> bool {
@@ -642,10 +632,7 @@ impl App {
                 TEMP => self.command(Action::CreateTemporaryChat),
                 NEW => self.command(Action::CreateChat),
                 CLOSE => self.command(Action::CloseChat),
-                MODEL if argument.is_empty() => {
-                    self.open_model_picker();
-                    Ok(())
-                }
+                MODEL if argument.is_empty() => self.command(Action::PickModel(Target::Connection("model"))),
                 MODEL if argument.split_whitespace().nth(1).is_some() => usage("/model <id>"),
                 MODEL => self.command(Action::Set(Target::Connection("model"), Value::String(argument.to_owned()))),
                 DELETE | HIDE | UNHIDE => self.by_number(name, argument),

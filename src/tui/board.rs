@@ -414,25 +414,7 @@ impl List {
             return (lines, None);
         }
         let lead = lines.len();
-        lines.extend(shown.iter().map(|choice| {
-            let text = choice.tail_within(columns);
-            let tail = width(&text);
-            let room = columns.saturating_sub(if tail > 0 { tail + 2 } else { 0 });
-            let label = format::truncate(&choice.label, room);
-            let mut taken = width(&label);
-            let mut spans = vec![Span::raw(label)];
-            if !choice.description.is_empty() && room > taken + 2 {
-                let description = format::truncate(&choice.description, room - taken - 2);
-                taken += 2 + width(&description);
-                spans.push(Span::raw("  "));
-                spans.push(Span::styled(description, fg(P.muted)));
-            }
-            if tail > 0 && columns >= taken + tail {
-                spans.push(Span::raw(" ".repeat(columns - taken - tail)));
-                spans.push(Span::styled(text, fg(P.muted)));
-            }
-            Line::from(spans)
-        }));
+        lines.extend(shown.iter().map(|choice| choice.line(columns)));
         (lines, Some(lead + self.cursor))
     }
 }
