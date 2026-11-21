@@ -870,7 +870,7 @@ fn stopping_a_send_while_it_gathers_its_prompt_sends_nothing_and_discards_it_at_
     );
     assert_idle(&runtime, &id);
     assert_eq!(logs::reports_since(mark, &id), Vec::<String>::new());
-    let cut = |line: &String| line.contains("fell back a rung: The request was cancelled.");
+    let cut = |line: &String| line.contains("fell back a rung: The request was canceled.");
     assert!(logs::lines_since(mark).iter().any(cut), "the stop cut the gathering short, not the server");
 }
 

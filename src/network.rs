@@ -36,7 +36,7 @@ fn cancellation() -> Option<Stop> {
 }
 
 fn canceled_error() -> ureq::Error {
-    ureq::Error::Io(io::Error::new(io::ErrorKind::ConnectionAborted, "the request was cancelled"))
+    ureq::Error::Io(io::Error::new(io::ErrorKind::ConnectionAborted, "the request was canceled"))
 }
 
 #[derive(Debug)]

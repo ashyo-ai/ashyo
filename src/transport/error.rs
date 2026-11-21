@@ -22,7 +22,7 @@ pub enum Error {
     NotText(#[source] std::str::Utf8Error),
     #[error("Error: {0}")]
     Stream(String),
-    #[error("The request was cancelled.")]
+    #[error("The request was canceled.")]
     Canceled,
     #[error("Failed to decode JSON: {0}")]
     Decode(serde_json::Error),
