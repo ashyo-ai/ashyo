@@ -1303,7 +1303,7 @@ impl App {
         self.take(id);
         if self.chat().is_some_and(|chat| chat.id == id) {
             self.leave_draft();
-            self.boxes.retain(|surface| !matches!(surface, Surface::Models(_) | Surface::Inspector(_)));
+            self.boxes.retain(|surface| !surface.serves_chat());
             self.shown = None;
             return self.show_next();
         }

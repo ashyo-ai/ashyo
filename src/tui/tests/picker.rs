@@ -1133,15 +1133,17 @@ fn a_bare_model_command_opens_the_dialog_and_esc_clears_its_search_then_closes_i
 }
 
 #[test]
-fn the_model_dialog_and_the_inspector_close_with_the_chat_they_serve() {
-    let (mut inspector, _events, _) = inspecting();
-    settle(&mut inspector);
-    for mut app in [model_dialog(), inspector] {
-        let id = shown_chat(&app).id.clone();
-        let error = Error::BranchesNotLoaded { chat: id.clone(), reason: "Chat not loaded.".to_owned() };
-        app.handle_event(StreamEvent::BranchesFailed { chat_id: id, error });
-        assert!(matches!(app.boxes[..], [Surface::Picker(_)]), "the picker opens alone");
-    }
+fn the_boxes_serving_a_chat_close_with_it_and_the_rest_stay() {
+    let (mut app, _events, id) = inspecting();
+    settle(&mut app);
+    app.perform(Action::PickModel(Target::Connection("model")));
+    app.perform(Action::OpenLogs);
+    app.boxes.push(itemized(synthetic_prompt(), false));
+    app.open_tree().unwrap();
+    app.perform(Action::OpenSettings);
+    let error = Error::BranchesNotLoaded { chat: id.clone(), reason: "Chat not loaded.".to_owned() };
+    app.handle_event(StreamEvent::BranchesFailed { chat_id: id, error });
+    assert!(matches!(app.boxes[..], [Surface::Logs(_), Surface::Picker(_)]), "the log viewer stays under the picker");
 }
 
 #[test]

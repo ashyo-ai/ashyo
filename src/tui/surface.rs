@@ -127,16 +127,18 @@ impl DerefMut for Surface {
 
 impl Surface {
     pub fn board(&self) -> Option<&Board> {
-        match self {
-            Surface::Board(board) => Some(board),
-            _ => None,
-        }
+        if let Surface::Board(board) = self { Some(board) } else { None }
     }
 
     pub fn board_mut(&mut self) -> Option<&mut Board> {
+        if let Surface::Board(board) = self { Some(board) } else { None }
+    }
+
+    pub fn serves_chat(&self) -> bool {
         match self {
-            Surface::Board(board) => Some(board),
-            _ => None,
+            Surface::Board(board) => board.content.chat_id().is_some(),
+            Surface::Inspector(_) | Surface::Itemization(_) | Surface::Models(_) | Surface::Tree(_) => true,
+            Surface::Files(_) | Surface::Logs(_) | Surface::Picker(_) => false,
         }
     }
 
@@ -147,24 +149,19 @@ impl Surface {
         entries: Option<&(Vec<Entry>, Vec<Entry>)>,
         ui: &Ui,
     ) -> runtime::Result<()> {
-        match self {
-            Surface::Board(board) => board.refresh(runtime),
-            Surface::Picker(picker) => {
-                if let Some((open, disk)) = entries {
-                    picker.refresh(open.clone(), disk.clone(), ui);
-                }
+        match (self, chat, entries) {
+            (Surface::Board(board), ..) => board.refresh(runtime),
+            (Surface::Picker(picker), _, Some((open, disk))) => {
+                picker.refresh(open.clone(), disk.clone(), ui);
                 Ok(())
             }
-            Surface::Tree(tree) => match chat {
-                Some(chat) => runtime.tree_revision(&chat.id).and_then(|built| {
-                    if built != tree.built {
-                        tree.refresh(runtime.tree_view(&chat.id)?);
-                        tree.built = built;
-                    }
-                    Ok(())
-                }),
-                None => Ok(()),
-            },
+            (Surface::Tree(tree), Some(chat), _) => runtime.tree_revision(&chat.id).and_then(|built| {
+                if built != tree.built {
+                    tree.refresh(runtime.tree_view(&chat.id)?);
+                    tree.built = built;
+                }
+                Ok(())
+            }),
             _ => Ok(()),
         }
     }
