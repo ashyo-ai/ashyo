@@ -341,11 +341,18 @@ impl Runtime {
     }
 
     pub fn start_open_chat(&self, id: &str, rows: usize) {
+        self.start_opening(id, rows, |_| Ok(()));
+    }
+
+    fn start_opening(&self, id: &str, rows: usize, first: impl FnOnce(&Runtime) -> Result<()> + Send + 'static) {
         let opening = id.to_owned();
         let requested = id.to_owned();
         self.spawn_worker(
             "open",
-            move |runtime| runtime.load_chat(&opening, true, rows),
+            move |runtime| {
+                first(runtime)?;
+                runtime.load_chat(&opening, true, rows)
+            },
             move |runtime, done| {
                 let (event, rest) = match done.flatten() {
                     Ok((view, rest)) => {

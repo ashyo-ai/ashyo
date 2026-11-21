@@ -14,7 +14,7 @@ use uuid::Uuid;
 use xxhash_rust::xxh3::xxh3_128;
 use zstd::bulk::{Compressor, Decompressor};
 
-use super::records::{self, write_record};
+use super::records::{self, RecordRows, write_record};
 use super::unsaved::Commit;
 use super::{
     Bundle, Error, Hash, Message, Meta, ModelReply, Result, Role, SWIPE_LIMIT, State, Text, Timestamp, Timing, Turn,
@@ -524,7 +524,11 @@ fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, exist
     Ok(orphaning)
 }
 
-fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
+fn write_commit(
+    tx: &Transaction,
+    commit: &Commit,
+    copied: impl Iterator<Item = Done<(Uuid, RecordRows)>>,
+) -> Done<bool> {
     let whole = commit.whole;
     if whole {
         let sql =
@@ -548,8 +552,10 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
         orphaning |= write_messages(tx, &mut texts, turn, !whole)?;
     }
     let mut records = tx.prepare("SELECT record FROM message WHERE id = ?1")?;
-    for (message, snapshot) in &commit.records {
-        let record = write_record(tx, &mut texts, snapshot.record_rows(*message))?;
+    let held = commit.records.iter().map(|(message, snapshot)| Ok((*message, snapshot.record_rows(*message))));
+    for recorded in held.chain(copied) {
+        let (message, rows) = recorded?;
+        let record = write_record(tx, &mut texts, rows)?;
         let id = message.as_bytes();
         let stored: Option<Option<i64>> = records.query_row([id], |row| row.get(0)).optional()?;
         orphaning |= stored != Some(None);
@@ -652,9 +658,9 @@ impl Store {
 
     pub(crate) fn commit(&self, commit: &Commit) -> Result<bool> {
         self.done(if commit.whole {
-            self.create(|tx| write_commit(tx, commit))
+            self.create(|tx| write_commit(tx, commit, std::iter::empty()))
         } else {
-            self.update(|tx| write_commit(tx, commit))
+            self.update(|tx| write_commit(tx, commit, std::iter::empty()))
         })
     }
 
