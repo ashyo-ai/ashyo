@@ -516,7 +516,7 @@ impl App {
         if let Some(Surface::Board(board)) = self.boxes.last_mut() {
             board.cover();
         }
-        self.dock = None;
+        (self.dock, self.search) = (None, None);
         self.boxes.push(surface);
     }
 

@@ -3397,6 +3397,18 @@ fn a_failed_load_closes_a_parked_chat_leaving_the_runtimes_log_line_alone() {
     assert_eq!((failure(&mut app), logged), (None, 0));
 }
 
+#[test]
+fn a_box_opening_by_itself_closes_the_search_line_and_takes_the_keys() {
+    let (mut app, id) = loading_branches();
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('/')]);
+    type_text(&mut app, "tea");
+    let error = Error::NotLoaded { chat: "Hello".to_owned(), source: Box::new(Error::ChatNotLoaded) };
+    app.handle_event(StreamEvent::LoadFailed { chat_id: id, error });
+    type_text(&mut app, "x");
+    assert!(app.search.is_none() && picker(&mut app).search.text() == "x");
+}
+
 fn opened_with(app: &mut App, text: &str) -> String {
     let id = app.runtime.create_chat();
     add_model_turn(app, &id, text, "");
