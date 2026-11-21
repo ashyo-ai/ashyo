@@ -3,13 +3,12 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::text::Line;
-use ratatui::widgets::{Clear, Widget};
 
 use super::composer::Composer;
 use super::editor::{EditKind, Editor, inserted};
 use super::format::{cut, truncate, width, wrap_words};
-use super::scroll::{PAD, draw_list, follow_row, list_columns};
-use super::theme::{self, P, bold, fg, highlight};
+use super::scroll::{PAD, cover, draw_list, follow_row, list_columns};
+use super::theme::{P, bold, fg, highlight};
 
 pub const KEEP: usize = 0;
 pub const DELETE: usize = 1;
@@ -132,8 +131,7 @@ impl Popup {
         let outer = inner as u16 + chrome;
         let x = column.min(container.right().saturating_sub(outer)).max(container.x);
         let area = Rect::new(x, top as u16, outer, height as u16).intersection(container);
-        Clear.render(area, buffer);
-        buffer.set_style(area, theme::screen().bg(fill));
+        cover(buffer, area, fill);
         let (left, top) = (area.x + SIDES, area.y + ends as u16 - 1);
         if let Some(title) = &self.title {
             buffer.set_line(left, top - 1, &Line::styled(truncate(title, inner), bold(P.text)), inner as u16);

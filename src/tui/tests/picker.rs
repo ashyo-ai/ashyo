@@ -116,6 +116,22 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     );
 }
 
+#[test]
+fn a_wide_glyph_cut_by_a_popups_edge_is_blanked_in_its_own_colors_outside_it() {
+    let room = Rect::new(0, 0, 40, 4);
+    let cut = |column| {
+        let mut buffer = Buffer::empty(room);
+        for y in 0..room.height {
+            buffer.set_string(0, y, "🙂".repeat(20), Style::new().bg(P.base));
+        }
+        Popup::menu(vec!["Details".to_owned()]).draw(&mut buffer, room, (column, 0), P.raised);
+        buffer
+    };
+    let (right, left) = (cut(0), cut(1));
+    let edges = [(&right, 13), (&left, 0)].map(|(buffer, x)| (buffer[(x, 1)].symbol().to_owned(), buffer[(x, 1)].bg));
+    assert_eq!(edges, [(" ".to_owned(), P.base), (" ".to_owned(), P.base)], "past the right edge, before the left");
+}
+
 fn loading_model_dialog() -> (App, Gate) {
     let (mut app, _events) = start();
     let held = Gate::default();
