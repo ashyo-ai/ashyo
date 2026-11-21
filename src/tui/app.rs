@@ -305,7 +305,7 @@ pub struct App {
     log_view: Arc<TuiWidgetState>,
 }
 
-type Outcome = Result<(), Failure>;
+pub type Outcome = Result<(), Failure>;
 
 type Laid = (String, runtime::Result<Session>);
 
@@ -510,18 +510,16 @@ impl App {
         self.runtime.start_rescan();
     }
 
-    pub fn open_tree(&mut self) {
+    pub fn open_tree(&mut self) -> Outcome {
         let Some(Session { chat, .. }) = self.shown.as_mut() else {
-            return;
+            return Ok(());
         };
         let opened = self.runtime.tree_revision(&chat.id).and_then(|built| match chat.tree.take() {
             Some(kept) if kept.built == built => Ok(Tree::opened(kept)),
             _ => Ok(Tree::new(self.runtime.tree_view(&chat.id)?, built)),
         });
-        match opened {
-            Ok(tree) => self.open_box(Surface::Tree(Box::new(tree))),
-            Err(e) => self.fail(e.into()),
-        }
+        self.open_box(Surface::Tree(Box::new(opened?)));
+        Ok(())
     }
 
     fn open_box(&mut self, surface: Surface) {
@@ -715,19 +713,15 @@ impl App {
 
     pub fn perform(&mut self, action: Action) {
         let boxed = self.boxes.last().is_some_and(|surface| surface.takes_input());
-        self.perform_from(action, boxed);
-    }
-
-    pub fn command(&mut self, action: Action) {
-        self.perform_from(action, false);
-    }
-
-    fn perform_from(&mut self, action: Action, boxed: bool) {
-        let outcome = self.act(action);
-        self.refresh();
-        if let Err(failure) = outcome {
+        if let Err(failure) = self.command(action) {
             self.refuse(failure, boxed);
         }
+    }
+
+    pub fn command(&mut self, action: Action) -> Outcome {
+        let outcome = self.act(action);
+        self.refresh();
+        outcome
     }
 
     fn refuse(&mut self, failure: Failure, boxed: bool) {
@@ -757,11 +751,10 @@ impl App {
                 }
             }
             create @ (Action::CreateChat | Action::CreateTemporaryChat) => {
-                if self.creatable() {
-                    self.park();
-                    let chat = Chat::open(&runtime, runtime.create_chat(create == Action::CreateTemporaryChat))?;
-                    self.show(Session::new(chat, Blocks::default()));
-                }
+                runtime.default_settings()?;
+                self.park();
+                let chat = Chat::open(&runtime, runtime.create_chat(create == Action::CreateTemporaryChat))?;
+                self.show(Session::new(chat, Blocks::default()));
             }
             Action::RenameChat(name) => {
                 let id = self.chat_id()?;
@@ -1096,14 +1089,6 @@ impl App {
             Branching::Delete(_) => {}
         }
         self.recheck(true);
-    }
-
-    fn creatable(&mut self) -> bool {
-        let Err(error) = self.runtime.default_settings() else {
-            return true;
-        };
-        self.fail(Failure::from(error));
-        false
     }
 
     fn refuse_streaming(&self) -> Outcome {
@@ -1512,8 +1497,10 @@ impl App {
     }
 
     fn generate(&mut self, generate: Generate, preview: Option<Box<Preview>>) -> Outcome {
-        let generation = self.runtime.prepare_stream(&self.chat_id()?, &generate, preview.map(|preview| *preview))?;
-        if let Generate::Send(_) = &generate {
+        let id = self.chat_id()?;
+        let generation = self.runtime.prepare_stream(&id, &generate, preview.map(|preview| *preview))?;
+        if let Generate::Send(text) = &generate {
+            self.record_input(Some(id), text.trim());
             self.composer.take();
             self.dock = None;
             self.keep_draft();

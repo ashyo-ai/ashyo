@@ -561,7 +561,7 @@ fn a_click_and_the_wheel_keep_a_report_and_a_key_dismisses_it_doing_its_work() {
 fn a_paste_dismisses_a_report() {
     let (mut app, _) = reported();
     app.handle_input(Event::Paste("abc".to_owned()));
-    assert_eq!((app.notice.clone(), composer(&app)), (None, "abc"));
+    assert_eq!((app.notice.clone(), composer(&app)), (None, "/nopeabc"));
 }
 
 #[test]
@@ -1914,13 +1914,6 @@ fn the_arrows_and_the_counter_leave_a_message_sent_as_the_model() {
     assert_eq!(failure(&mut app), None, "the transcript's arrows");
 }
 
-#[test]
-fn a_message_without_a_chat_is_refused() {
-    let (mut app, _events) = start();
-    command(&mut app, "hello");
-    assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty());
-}
-
 fn five() -> App {
     let (mut app, _events) = start();
     chat_with_turns(&mut app, 5);
@@ -2319,18 +2312,25 @@ fn with_no_chat_shown_a_settings_failure_is_reported_once_remembered_by_the_app(
 }
 
 #[test]
-fn up_recalls_nothing_with_no_history() {
+fn up_recalls_a_command_that_ran_and_no_refused_held_or_cancelled_send_nor_a_quit_that_asked() {
     let (mut app, _events) = start();
     new_chat(&mut app);
-    press(&mut app, &[KeyCode::Up]);
-    assert_eq!(composer(&app), "");
+    for text in ["Hi", "/delte 3", "/inspect", "Hi"] {
+        command(&mut app, text);
+    }
+    press(&mut app, &[KeyCode::Esc]);
+    set_live(&mut app, Generate::Send(String::new()));
+    for text in ["Hi", "/quit"] {
+        command(&mut app, text);
+    }
+    press(&mut app, &[KeyCode::Char('n'), KeyCode::Up, KeyCode::Up]);
+    assert_eq!(app.recall, Some((0, "/inspect".to_owned())), "the one entry");
 }
 
 fn sent_three() -> App {
     let (mut app, _events) = start();
-    new_chat(&mut app);
-    send_all(&mut app, &["first", "second\nline", "third"]);
-    app.composer.take();
+    let id = new_chat(&mut app);
+    app.runtime.with_chat(&id, |chat| ["first", "second\nline", "third"].map(|text| chat.keep_input(text, 3))).unwrap();
     app
 }
 
@@ -2369,9 +2369,10 @@ fn an_edit_ends_the_walk() {
 #[test]
 fn a_send_ends_the_walk_and_leads_it() {
     let mut app = sent_three();
+    routes().route(KOBOLDCPP, koboldcpp_backend);
+    connect(&mut app);
     press(&mut app, &[KeyCode::Up]);
     command(&mut app, "fourth");
-    app.composer.take();
     press(&mut app, &[KeyCode::Up]);
     assert_eq!(composer(&app), "fourth");
 }

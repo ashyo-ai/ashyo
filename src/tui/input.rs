@@ -6,9 +6,9 @@ use log::warn;
 use ratatui::layout::{Position, Rect};
 use serde_json::Value;
 
-use super::app::{Action, App, Awaiting, Capture, Command, Drag, End, Failure, Focus, Listing, Selection};
+use super::app::{Action, App, Awaiting, Capture, Command, Drag, End, Failure, Focus, Listing, Outcome, Selection};
 use super::board::Board;
-use super::chat::{Chat, Rows};
+use super::chat::Rows;
 use super::clipboard;
 use super::commands::{
     CHAT, CLOSE, COMMANDS, DELETE, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, TEMP, TREE,
@@ -482,10 +482,10 @@ impl App {
         true
     }
 
-    fn record_input(&mut self, text: &str) {
+    pub fn record_input(&mut self, id: Option<String>, text: &str) {
         self.recall = None;
-        if let Some(chat) = self.chat() {
-            let _ = self.runtime.with_chat(&chat.id, |chat| chat.keep_input(text, INPUT_LIMIT));
+        if let Some(id) = id {
+            let _ = self.runtime.with_chat(&id, |chat| chat.keep_input(text, INPUT_LIMIT));
         }
     }
 
@@ -548,7 +548,7 @@ impl App {
             self.escaped = Some(self.now());
         } else if self.focus == Focus::Composer {
             let text = self.composer.text().trim().to_owned();
-            self.record_input(&text);
+            self.record_input(self.chat().map(|chat| chat.id.clone()), &text);
             self.put_composer(String::new());
         }
     }
@@ -636,65 +636,70 @@ impl App {
         if self.held(&text) {
             return;
         }
-        if text.starts_with('/') || !self.chat().is_some_and(Chat::busy) {
-            self.record_input(&text);
-        }
         if text.starts_with('/') {
+            let (shown, kept) = (self.chat().map(|chat| chat.id.clone()), self.composer.clone());
             self.composer.take();
             let name = text.split_whitespace().next().unwrap_or_default();
             let argument = text[name.len()..].trim();
-            let usage = |usage: &str| Failure::refusal(format!("usage: {usage}"));
-            let (open, temporary) = match self.chat() {
-                Some(chat) => (true, chat.temporary),
-                None => (false, false),
-            };
+            let usage = |usage: &str| Err(Failure::refusal(format!("usage: {usage}")));
+            let temporary = self.chat().is_some_and(|chat| chat.temporary);
             let bare = lookup(COMMANDS, name).is_some_and(|command| !command.takes_argument());
-            return match name {
-                _ if !open && needs_chat(&text) => self.fail(Failure::refusal(NO_CHAT)),
-                _ if bare && !argument.is_empty() => self.fail(usage(name)),
+            let outcome = match name {
+                _ if shown.is_none() && needs_chat(&text) => Err(Failure::refusal(NO_CHAT)),
+                _ if bare && !argument.is_empty() => usage(name),
                 TREE => self.open_tree(),
-                QUIT if !self.streaming() && !self.editing() => self.leave(),
+                QUIT if !self.streaming() && !self.editing() => {
+                    self.leave();
+                    Ok(())
+                }
                 QUIT => {
                     self.quit_prompt = true;
                     self.prompt_offset = 0;
                     self.set_focus(Focus::Prompt);
+                    Ok(())
                 }
                 SETTINGS => self.command(Action::OpenSettings),
                 LIBRARY => self.command(Action::OpenLibrary),
                 LOG => self.command(Action::OpenLogs),
-                CHAT => self.open_picker(),
+                CHAT => {
+                    self.open_picker();
+                    Ok(())
+                }
                 TEMP => self.command(Action::CreateTemporaryChat),
                 NEW => self.command(Action::CreateChat),
                 CLOSE => self.command(Action::CloseChat),
-                MODEL if argument.is_empty() => self.open_model_picker(),
-                MODEL if argument.split_whitespace().nth(1).is_some() => {
-                    self.fail(usage("/model <id>"));
+                MODEL if argument.is_empty() => {
+                    self.open_model_picker();
+                    Ok(())
                 }
-                MODEL => {
-                    let model = Value::String(argument.to_owned());
-                    self.command(Action::Set(Target::Connection("model"), model));
-                }
+                MODEL if argument.split_whitespace().nth(1).is_some() => usage("/model <id>"),
+                MODEL => self.command(Action::Set(Target::Connection("model"), Value::String(argument.to_owned()))),
                 DELETE | HIDE | UNHIDE => self.by_number(name, argument),
                 INSPECT => {
                     if let Some(chat) = self.chat_mut() {
                         chat.inspector = !chat.inspector;
                     }
+                    Ok(())
                 }
                 RENAME if !temporary => self.command(Action::RenameChat(argument.to_owned())),
                 SEND => match sent_from(argument) {
                     Some((role, text)) => self.command(Action::AddMessage(role, text.to_owned())),
-                    None => self.fail(usage_hinted(name)),
+                    None => Err(usage_hinted(name)),
                 },
-                _ => self.fail(Failure::refusal(format!("unknown command {name}"))),
+                _ => Err(Failure::refusal(format!("unknown command {name}"))),
+            };
+            return match outcome {
+                Ok(()) => self.record_input(shown.filter(|_| name != QUIT), &text),
+                Err(failure) => {
+                    self.composer = kept;
+                    self.fail(failure);
+                }
             };
         }
         let enter = KeyEvent::from(KeyCode::Enter);
         match self.chat().and_then(|chat| chat.composer_key(enter, self.composer.text())) {
             Some(command) => self.run(command),
-            None if !text.is_empty() => {
-                self.composer.take();
-                self.fail(Failure::refusal(NO_CHAT));
-            }
+            None if !text.is_empty() => self.fail(Failure::refusal(NO_CHAT)),
             None => {}
         }
     }
@@ -704,23 +709,23 @@ impl App {
         self.chat().zip(command.and_then(|command| command.held)).is_some_and(|(chat, held)| held(chat))
     }
 
-    fn by_number(&mut self, name: &str, argument: &str) {
+    fn by_number(&mut self, name: &str, argument: &str) -> Outcome {
         let Some(chat) = self.chat() else {
-            return;
+            return Ok(());
         };
         let messages: Vec<usize> = (0..chat.turns.len()).filter(|&at| chat.turns[at].active().is_some()).collect();
         let turns = match message_numbers(argument, messages.len()) {
             Ok(numbers) => numbers.into_iter().map(|number| chat.turns[messages[number - 1]].id).collect(),
-            Err(Unnumbered::Malformed) => return self.fail(usage_hinted(name)),
+            Err(Unnumbered::Malformed) => return Err(usage_hinted(name)),
             Err(Unnumbered::Missing(number)) => {
                 let count = format::count(messages.len(), "message");
-                return self.fail(Failure::refusal(format!("no message #{number}; the chat has {count}")));
+                return Err(Failure::refusal(format!("no message #{number}; the chat has {count}")));
             }
         };
         self.command(match name {
             DELETE => Action::DeleteTurns(turns),
             _ => Action::SetTurnsHidden(turns, name == HIDE),
-        });
+        })
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {

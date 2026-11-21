@@ -946,11 +946,11 @@ fn a_quit_names_each_chat_until_it_is_saved_on_a_line_cut_at_the_pages_edge() {
 }
 
 #[test]
-fn each_chat_command_is_refused_without_a_chat() {
+fn a_message_and_each_chat_command_are_refused_without_a_chat_keeping_their_text() {
     let (mut app, _events) = start();
-    for text in "/rename /close /model /delete /hide /unhide /inspect /tree /send".split(' ') {
+    for text in "hello /rename /close /model /delete /hide /unhide /inspect /tree /send".split(' ') {
         command(&mut app, text);
-        assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
+        assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).trim_end() == text, "{text}");
     }
 }
 
@@ -997,15 +997,19 @@ fn a_close_is_refused_while_the_chat_streams() {
     let (mut app, _, second) = two_chats();
     app.runtime.with_chat(&second, |chat| chat.streaming = true).unwrap();
     command(&mut app, "/close");
-    assert!(refused(&mut app).is_some());
+    assert!(refused(&mut app).is_some() && composer(&app) == "/close");
     assert_eq!(shown_chat(&app).id, second);
 }
 
 #[test]
-fn a_close_shows_the_chat_shown_before() {
-    let (mut app, first, _) = two_chats();
+fn a_close_shows_the_chat_shown_before_and_goes_into_no_history() {
+    let (mut app, first, second) = two_chats();
     command(&mut app, "/close");
     assert_eq!(shown_chat(&app).id, first);
+    app.runtime.flush();
+    open_chat(&mut app, &second);
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(composer(&app), "");
 }
 
 #[test]
@@ -1018,7 +1022,7 @@ fn a_temporary_chat_offers_no_rename_and_one_typed_is_unknown() {
     assert!(app.dock.as_ref().unwrap().rows.iter().all(|row| row.value != "/rename"));
     submit(&mut app, "rename Tea");
     assert_eq!(refused(&mut app).as_deref(), Some("unknown command /rename"));
-    assert!(composer(&app).is_empty() && shown_chat(&app).name != "Tea");
+    assert!(composer(&app) == "/rename Tea" && shown_chat(&app).name != "Tea");
 }
 
 fn left_temporary(away: impl FnOnce(&mut App)) -> usize {

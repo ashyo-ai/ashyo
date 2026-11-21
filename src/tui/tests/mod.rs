@@ -1006,12 +1006,6 @@ fn ago(app: &App, seconds: i64) -> jiff::Timestamp {
     app.wall_now() - jiff::SignedDuration::from_secs(seconds)
 }
 
-fn send_all(app: &mut App, texts: &[&str]) {
-    for text in texts {
-        command(app, text);
-    }
-}
-
 fn dock_rows(app: &mut App) -> Vec<String> {
     settle(app);
     let buffer = draw(app, 80, 24);
