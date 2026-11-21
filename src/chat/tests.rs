@@ -6,10 +6,12 @@ use uuid::Uuid;
 
 use super::database::FIRST_DICTIONARY;
 use super::{
-    Bundle, Chat, Error, Message, Meta, ModelReply, Role, SLOTS, Selection, Source, State, Store, Timestamp, Timing,
-    TreeViewKind, Turn, parse_state, state_to_string,
+    Bundle, Chat, Error, Message, Meta, ModelReply, Patch, Role, SLOTS, Selection, SettingsPatch, Source, State, Store,
+    Timestamp, Timing, TreeViewKind, Turn, parse_state, state_to_string,
 };
-use crate::config::{Config, Kind, LoreSettings};
+use crate::config::{Config, GenerationType, Kind, LoreSettings, ProviderKey};
+use crate::context::{Estimator, LoreRolls, ProviderCounts, Snapshot, Transcript};
+use crate::prompt::{Inputs, Macros};
 use crate::support::bundle::{shared, ts};
 use crate::support::json::map;
 use crate::support::scratch;
@@ -31,6 +33,44 @@ pub(crate) fn reopened(store: &Store, config: &Config) -> Chat {
         chat.finish_load(reader).unwrap();
     }
     chat
+}
+
+pub(crate) struct NoCounts;
+
+impl ProviderCounts for NoCounts {}
+
+pub(crate) fn snapshot(chat: &Chat, config: &Config, request_type: GenerationType) -> Snapshot {
+    let inputs = Inputs::freeze(chat, config).unwrap();
+    let transcript = Transcript::new(chat, None, None);
+    let macros = Macros::new(&inputs.persona, &inputs.character);
+    let framed = (chat, &transcript, &macros);
+    let rolls = LoreRolls::default();
+    let mut snapshot = Snapshot::frame(framed, config, inputs, None, (request_type, None), rolls).unwrap();
+    let estimator = Estimator { provider: &NoCounts };
+    estimator.plan_prompt_snapshot(&mut snapshot, &transcript, false).unwrap();
+    snapshot
+}
+
+pub(crate) fn replied(prompts: &[&str]) -> (Store, Config, Chat, Uuid) {
+    let mut config = Config::default();
+    let mut chat = Chat::new(None);
+    let provider = Patch::from(ProviderKey::all().next());
+    chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() }).unwrap();
+    for text in prompts {
+        chat.register_turn(Turn::new(Message::human(&chat, &config, (*text).to_owned())));
+    }
+    let prompt = snapshot(&chat, &config, GenerationType::Send);
+    let message = Message::model(&chat, &config);
+    let reply = message.id;
+    chat.register_turn(Turn::new(message));
+    chat.keep_snapshot(reply, prompt);
+    (scratch::store(), config, chat, reply)
+}
+
+pub(crate) fn moved(chat: &mut Chat, from: usize, to: usize) -> Uuid {
+    let id = chat.path()[from].id;
+    chat.move_turns(&[id], to).unwrap();
+    chat.path()[to].alternates[0].id
 }
 
 fn source() -> &'static Source {

@@ -134,15 +134,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::chat::tests::committed;
-    use crate::chat::{Message, Patch, SettingsPatch, Store};
+    use crate::chat::tests::{NoCounts, committed, moved, replied, snapshot};
+    use crate::chat::{Message, Patch, SettingsPatch};
     use crate::config::{Config, GenerationType, Kind, Protocol, ProviderKey};
-    use crate::context::{Estimate, Estimator, LoreRolls, Method, ProviderCounts, Transcript};
-    use crate::prompt::{Inputs, Macros};
-
-    struct NoCounts;
-
-    impl ProviderCounts for NoCounts {}
+    use crate::context::{Estimate, Estimator, Method};
 
     #[test]
     fn itemizing_a_chat_with_a_draft_matches_itemizing_it_with_the_draft_registered() {
@@ -182,35 +177,6 @@ mod tests {
         }
     }
 
-    fn snapshot(chat: &Chat, config: &Config, request_type: GenerationType) -> Snapshot {
-        let inputs = Inputs::freeze(chat, config).unwrap();
-        let transcript = Transcript::new(chat, None, None);
-        let macros = Macros::new(&inputs.persona, &inputs.character);
-        let framed = (chat, &transcript, &macros);
-        let rolls = LoreRolls::default();
-        let mut snapshot = Snapshot::frame(framed, config, inputs, None, (request_type, None), rolls).unwrap();
-        let estimator = Estimator { provider: &NoCounts };
-        estimator.plan_prompt_snapshot(&mut snapshot, &transcript, false).unwrap();
-        snapshot
-    }
-
-    fn replied(prompts: &[&str]) -> (Store, Config, Chat, Uuid) {
-        let mut config = Config::default();
-        let mut chat = Chat::new(None);
-        let provider = Patch::from(ProviderKey::all().next());
-        chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
-            .unwrap();
-        for text in prompts {
-            chat.register_turn(Turn::new(Message::human(&chat, &config, (*text).to_owned())));
-        }
-        let prompt = snapshot(&chat, &config, GenerationType::Send);
-        let message = Message::model(&chat, &config);
-        let reply = message.id;
-        chat.register_turn(Turn::new(message));
-        chat.keep_snapshot(reply, prompt);
-        (crate::support::scratch::store(), config, chat, reply)
-    }
-
     #[test]
     fn a_measured_prompt_s_rows_carry_the_figures_its_overview_shares_out() {
         let mut config = Config::default();
@@ -226,12 +192,6 @@ mod tests {
         let rows: i64 = prompt.items.iter().map(|item| item.candidate.estimate.value.unwrap()).sum();
         let categories: i64 = prompt.overview.categories[1..].iter().map(|category| category.total).sum();
         assert_eq!(rows, categories);
-    }
-
-    fn moved(chat: &mut Chat, from: usize, to: usize) -> Uuid {
-        let id = chat.path()[from].id;
-        chat.move_turns(&[id], to).unwrap();
-        chat.path()[to].alternates[0].id
     }
 
     #[test]
