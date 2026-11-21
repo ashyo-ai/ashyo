@@ -19,7 +19,7 @@ use super::board::{LOADING, NAME_REQUIRED};
 use super::format::{clusters, truncate, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
-use super::scroll::{PAD, draw_empty, draw_window, follow_row, list_columns, scrolled};
+use super::scroll::{PAD, draw_empty, draw_window, follow_row, list_columns, row_at, scrolled};
 use super::surface::{Answered, Pane};
 use super::tabs;
 use super::theme::{P, bold, fg, highlight};
@@ -484,6 +484,14 @@ impl Pane for Files {
         let (offset, at) = scrolled(self.offset, at, rows, visible.saturating_sub(1), total);
         self.offset = offset;
         self.select(at);
+    }
+
+    fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {
+        let at = row_at(tabs::split(window).1, self.offset, x, y);
+        if let Some(at) = at.filter(|_| self.asking.is_none() && self.loading.is_none()) {
+            self.select(at);
+        }
+        (false, Command::None)
     }
 
     fn awaits(&self, request: u64) -> bool {

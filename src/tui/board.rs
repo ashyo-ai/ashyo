@@ -19,7 +19,7 @@ use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, width};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
-use super::scroll::{LIST_CHROME, PAD, draw_list, follow_row, list_columns, nearest_row};
+use super::scroll::{LIST_CHROME, PAD, draw_list, follow_row, list_columns, nearest_row, row_at};
 use super::search::{Search, no_matches};
 use super::surface::{Answered, Pane};
 use super::text_editor::{TextEditor, Typed};
@@ -447,6 +447,7 @@ pub struct Board {
     pub refusal: Option<String>,
     pub notice: Option<&'static str>,
     landing: Option<usize>,
+    panes: [Rect; 2],
 }
 
 fn lay_out(sections: Vec<Section>) -> (Vec<Row>, Vec<bool>) {
@@ -574,6 +575,7 @@ impl Board {
             refusal: None,
             notice: None,
             landing: None,
+            panes: [Rect::default(); 2],
         };
         this.rebuild();
         this.cursor = this.first();
@@ -1401,6 +1403,7 @@ impl Pane for Board {
             _ if self.content.opened().is_some() => right,
             _ => self.content.filter_mut().map_or(right, |filter| filter.draw(buffer, right)),
         };
+        self.panes = [categories, right];
         let visible = usize::from(right.height);
         let columns = usize::from(list_columns(right));
         let (lines, marked, followed, lit) = if let Mode::List(list) = &self.mode {
@@ -1518,7 +1521,29 @@ impl Pane for Board {
     }
 
     fn click(&mut self, x: u16, y: u16, _window: Rect) -> (bool, Command) {
-        (self.text_editor().is_some_and(|text| text.click(x, y)), Command::None)
+        if let Some(text) = self.text_editor() {
+            return (text.click(x, y), Command::None);
+        }
+        let [categories, rows] = self.panes;
+        let (offset, lead) = match &self.mode {
+            Mode::List(list) => (list.offset, usize::from(list.note.is_some())),
+            _ => (self.offset, 2 * usize::from(self.content.status(self.category).is_some())),
+        };
+        let row = row_at(rows, offset, x, y).and_then(|line| line.checked_sub(lead));
+        match (&mut self.mode, row_at(categories, self.category_offset, x, y), row) {
+            (Mode::Rows, Some(at), _) if at < self.content.categories().len() && self.content.offered(at) => {
+                self.on_rows = false;
+                if at != self.category {
+                    self.highlight(at);
+                }
+            }
+            (Mode::Rows, _, Some(at)) if self.rows.get(at).is_some_and(|row| !row.is_heading()) => {
+                (self.on_rows, self.cursor) = (true, at);
+            }
+            (Mode::List(list), _, Some(at)) if at < list.shown().len() => list.cursor = at,
+            _ => {}
+        }
+        (false, Command::None)
     }
 
     fn drag_to(&mut self, x: u16, y: u16, _window: Rect) {

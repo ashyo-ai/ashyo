@@ -12,7 +12,7 @@ use super::app::{Action, Command};
 use super::completion::{Choice, LOADING_MODELS, no_models};
 use super::field::Target;
 use super::frame::Footer;
-use super::scroll::{draw_empty, draw_window, follow_row, list_columns, scrolled};
+use super::scroll::{draw_empty, draw_window, follow_row, list_columns, row_at, scrolled};
 use super::search::Search;
 use super::surface::{Answered, Pane};
 use super::theme::highlight;
@@ -108,6 +108,12 @@ impl Pane for Models {
 
     fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {
         self.scroll(rows, self.search.listed(usize::from(window.height)));
+    }
+
+    fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {
+        let at = row_at(self.search.list(window), self.offset, x, y);
+        self.cursor = at.filter(|&at| at < self.rows.len()).unwrap_or(self.cursor);
+        (false, Command::None)
     }
 
     fn awaits(&self, request: u64) -> bool {

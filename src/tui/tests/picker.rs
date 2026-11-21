@@ -643,6 +643,20 @@ fn the_pickers_rule_is_stepped_over() {
 }
 
 #[test]
+fn a_click_on_a_chat_under_the_search_highlights_it_but_not_on_the_rule_or_under_a_popup() {
+    let Pinned { mut app, .. } = pinned();
+    type_text(&mut app, "tea");
+    let y = app.box_content().y + picker_box(&mut app).1.iter().position(|row| row == " Tea party").unwrap() as u16;
+    press(&mut app, &[KeyCode::Tab]);
+    click(&mut app, 20, y);
+    assert_eq!(picker(&mut app).cursor, 0, "the actions menu takes no click");
+    press(&mut app, &[KeyCode::Esc]);
+    click(&mut app, 20, y);
+    click(&mut app, 20, y - 1);
+    assert_eq!(picker(&mut app).cursor, 2, "the rule takes no click");
+}
+
+#[test]
 fn a_pickers_search_narrows_ignoring_case_and_keeps_the_highlight_on_its_chat() {
     let Pinned { mut app, .. } = pinned();
     press(&mut app, &[KeyCode::Down]);
@@ -1079,6 +1093,15 @@ fn the_model_dialog_narrows_by_name_or_id_in_any_case_and_says_when_nothing_matc
     }
     type_text(&mut app, "model-x");
     assert_eq!(dialog_rows(&mut app), ["🔍 model-x", " No matches for \"model-x\"."]);
+}
+
+#[test]
+fn a_click_on_a_model_highlights_it_leaving_the_dialog_open() {
+    let mut app = model_dialog();
+    draw(&mut app, 80, 24);
+    let window = app.box_content();
+    click(&mut app, window.x + 2, window.y);
+    assert!(dialog_rows(&mut app)[0].starts_with("»Model One"));
 }
 
 #[test]

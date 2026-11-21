@@ -19,7 +19,7 @@ use super::files::{ChatExport, Pick};
 use super::format::{self, truncate, width, wrap_words};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
-use super::scroll::{PAD, draw_empty, draw_list, draw_rows, follow_row, list_columns, nearest_row, scrolled};
+use super::scroll::{PAD, draw_empty, draw_list, draw_rows, follow_row, list_columns, nearest_row, row_at, scrolled};
 use super::search::{Search, no_matches};
 use super::surface::Pane;
 use super::theme::{P, bold, fg, highlight};
@@ -427,6 +427,12 @@ impl Pane for Picker {
         let (offset, dragged) = scrolled(self.offset, self.cursor, rows, self.search.listed(visible), listed.len());
         self.offset = offset;
         self.cursor = nearest_row(dragged, rows, listed.len(), |i| matches!(listed[i], Row::Chat(_)));
+    }
+
+    fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {
+        let at = row_at(self.search.list(window), self.offset, x, y).filter(|_| self.mode == Mode::Rows);
+        self.cursor = at.filter(|&at| matches!(self.rows().get(at), Some(Row::Chat(_)))).unwrap_or(self.cursor);
+        (false, Command::None)
     }
 
     fn refuse(&mut self, text: &str) -> bool {

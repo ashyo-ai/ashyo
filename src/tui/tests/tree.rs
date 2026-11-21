@@ -27,6 +27,15 @@ fn a_fork_is_folded_with_its_glyph_on_its_own_row_and_right_opens_it() {
     assert_eq!(footer(&mut app), "enter: switch, → open, esc: close");
 }
 
+#[test]
+fn a_click_on_a_turn_highlights_it() {
+    let (mut app, ..) = forked_tree();
+    draw(&mut app, 120, 30);
+    let window = app.box_content();
+    click(&mut app, window.x + 4, window.y + 1);
+    assert_eq!(tree(&mut app).cursor, 0);
+}
+
 fn opened_fork() -> App {
     let (mut app, ..) = forked_tree();
     press(&mut app, &[KeyCode::Up, KeyCode::Up, KeyCode::Right]);

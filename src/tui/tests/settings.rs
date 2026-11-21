@@ -181,6 +181,48 @@ fn the_rows_highlight_steps_over_headings_and_stops_at_the_last_row() {
     assert_eq!(board(&mut app).current().unwrap().label, "Connection", "the last row stops");
 }
 
+#[test]
+fn a_click_on_a_settings_row_highlights_it_and_gives_its_pane_the_keys() {
+    let mut app = connection_rows();
+    let (rows, window) = (picker_box(&mut app).1, app.box_content());
+    let y = window.y + rows.iter().position(|row| row.contains("Provider ")).unwrap() as u16;
+    click(&mut app, window.right() - 2, y);
+    assert_eq!((board(&mut app).on_rows, board(&mut app).current().unwrap().label.as_str()), (true, "Provider"));
+}
+
+#[test]
+fn a_click_on_a_category_highlights_it_and_one_on_a_heading_or_an_unavailable_category_does_nothing() {
+    let mut app = connection_rows();
+    press(&mut app, &[KeyCode::Right]);
+    let (rows, window) = (picker_box(&mut app).1, app.box_content());
+    let at = |text: &str| window.y + rows.iter().position(|row| row.contains(text)).unwrap() as u16;
+    click(&mut app, window.right() - 2, at("│  Route"));
+    click(&mut app, window.x + 2, at("Samplers"));
+    let current = (settings_category(&mut app), board(&mut app).on_rows, board(&mut app).cursor);
+    assert_eq!(current, (Category::Connection, true, 1), "the heading and Samplers take no click");
+    click(&mut app, window.x + 2, at("Prompt"));
+    assert_eq!((settings_category(&mut app), board(&mut app).on_rows), (Category::Prompt, false));
+}
+
+#[test]
+fn a_click_on_a_row_of_an_open_choice_list_highlights_it() {
+    let mut app = connection_rows();
+    open_row(&mut app, "Provider");
+    let (labels, rows, window) = (list_labels(&mut app), picker_box(&mut app).1, app.box_content());
+    let y = window.y + rows.iter().position(|row| row.contains(&format!(" {}", labels[2]))).unwrap() as u16;
+    click(&mut app, window.right() - 2, y);
+    assert_eq!(box_list(&mut app).cursor, 2);
+}
+
+#[test]
+fn a_click_on_a_row_does_nothing_while_an_inline_field_is_open() {
+    let (mut app, _) = settings_box();
+    press(&mut app, &[KeyCode::Right, KeyCode::Enter]);
+    let window = (draw(&mut app, 120, 30), app.box_content()).1;
+    click(&mut app, window.right() - 2, window.y + 1);
+    assert!(matches!(board_mode(&mut app), BoardMode::Edit(_)) && board(&mut app).cursor == 0);
+}
+
 fn overflowing() -> (App, Rect) {
     let mut app = connection_rows();
     press(&mut app, &[KeyCode::Right]);

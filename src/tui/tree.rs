@@ -18,7 +18,7 @@ use super::app::{Action, Command};
 use super::format::{self, clusters, spans_width, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
-use super::scroll::{PAD, draw_empty, draw_window, follow_row, list_columns, scrolled};
+use super::scroll::{PAD, draw_empty, draw_window, follow_row, list_columns, row_at, scrolled};
 use super::search::{Search, no_matches};
 use super::surface::{Answered, Pane};
 use super::tabs;
@@ -866,7 +866,10 @@ impl Pane for Tree {
     }
 
     fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {
-        match tabs::hit(tabs::split(window).0, &TABS, index(self.view), x, y) {
+        let (bar, list) = tabs::split(window);
+        let at = row_at(self.search.list(list), self.offset, x, y).filter(|_| self.popup.is_none());
+        self.cursor = at.filter(|&at| at < self.rows.len()).unwrap_or(self.cursor);
+        match tabs::hit(bar, &TABS, index(self.view), x, y) {
             Some(at) if self.popup.is_none() => (false, self.show(VIEWS[at].0)),
             _ => (false, Command::None),
         }

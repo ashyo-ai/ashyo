@@ -111,6 +111,16 @@ fn the_import_dialog_lists_folders_then_json_files_in_any_case_from_the_first_en
 }
 
 #[test]
+fn a_click_on_a_file_highlights_it_and_one_on_the_folders_path_does_nothing() {
+    let (mut app, _) = imports();
+    listing(&mut app);
+    let window = app.box_content();
+    click(&mut app, window.x + 2, window.y + 3);
+    click(&mut app, window.x + 2, window.y);
+    assert_eq!(listing(&mut app)[3], "»Nova.JSON");
+}
+
+#[test]
 fn a_folder_that_cannot_be_listed_is_named_on_the_note_line_and_logged() {
     let (mut app, _) = at_home("absent");
     let mark = logfile::mark();

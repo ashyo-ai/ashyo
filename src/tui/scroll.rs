@@ -1,5 +1,5 @@
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Clear, Widget};
@@ -64,6 +64,10 @@ pub fn draw_rows<'a>(
         buffer.set_line(window.x, window.y + i as u16, &line(row), window.width);
     }
     offset
+}
+
+pub fn row_at(list: Rect, offset: usize, x: u16, y: u16) -> Option<usize> {
+    list.contains(Position::new(x, y)).then(|| offset + usize::from(y - list.y))
 }
 
 pub fn moved(offset: usize, rows: isize, visible: usize, total: usize) -> usize {
