@@ -3176,10 +3176,10 @@ fn twelve_long() -> (App, String) {
     (app, id)
 }
 
-fn partial(app: &mut App, id: &str, above: usize) {
+fn partial(app: &mut App, id: &str) {
     let mut view = app.runtime.chat_view(id).unwrap();
     view.turns.drain(..view.turns.len() - 3);
-    (view.above, view.loading) = (above, Some(Loading { read: 3, total: 12 }));
+    (view.above, view.loading) = (9, Some(Loading { read: 3, total: 12 }));
     let chat = chat::Chat::viewed(&app.runtime, id.to_owned(), view).unwrap();
     app.shown = Some(Session { transcript: Transcript::default(), ..Session::new(chat, chat::Blocks::default()) });
 }
@@ -3190,7 +3190,7 @@ fn top_row(app: &mut App) -> String {
 
 fn arrived_parked() -> (App, String) {
     let (mut app, id) = twelve_long();
-    partial(&mut app, &id, 9);
+    partial(&mut app, &id);
     draw(&mut app, 80, 24);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     command(&mut app, "/new");
@@ -3203,7 +3203,7 @@ fn arrived_parked() -> (App, String) {
 #[test]
 fn a_partly_loaded_chat_numbers_its_messages_from_the_stored_count() {
     let (mut app, id) = twelve_long();
-    partial(&mut app, &id, 9);
+    partial(&mut app, &id);
     draw(&mut app, 80, 24);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     assert!(top_row(&mut app).contains("#10 "));
@@ -3225,7 +3225,7 @@ fn turns_arriving_above_while_parked_keep_the_view_laid_out_as_from_scratch() {
 fn a_delete_among_arrived_turns_keeps_the_mark_on_its_message() {
     let (mut app, id) = arrived_parked();
     to_transcript(&mut app);
-    partial(&mut app, &id, 9);
+    partial(&mut app, &id);
     mark(&mut app, 0);
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
     wait_until(&mut app, |app| shown_chat(app).turns.len() == 12);
@@ -3241,7 +3241,7 @@ fn a_delete_among_arrived_turns_keeps_the_mark_on_its_message() {
 #[test]
 fn a_delete_reaching_arrived_turns_before_a_draw_shows_the_chat_as_it_is() {
     let (mut app, id) = twelve_long();
-    partial(&mut app, &id, 9);
+    partial(&mut app, &id);
     draw(&mut app, 80, 24);
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
     wait_until(&mut app, |app| shown_chat(app).turns.len() == 12);

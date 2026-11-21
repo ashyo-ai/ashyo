@@ -628,13 +628,6 @@ fn moved_chat(runtime: &Runtime) -> String {
     id
 }
 
-fn replying_moved_chat() -> (Runtime, String) {
-    let (runtime, routes) = routed();
-    koboldcpp_tokens(&routes, &["Hi."]);
-    let id = moved_chat(&runtime);
-    (runtime, id)
-}
-
 fn turns(runtime: &Runtime, id: &str) -> Vec<Turn> {
     live_chat(runtime, id).turns.iter().map(|turn| Turn::clone(turn)).collect()
 }
@@ -691,7 +684,9 @@ fn a_moved_reply_is_saved_marked_moved() {
 
 #[test]
 fn a_swipe_of_a_moved_reply_is_a_new_message_and_leaves_the_reply_marked() {
-    let (runtime, id) = replying_moved_chat();
+    let (runtime, routes) = routed();
+    koboldcpp_tokens(&routes, &["Hi."]);
+    let id = moved_chat(&runtime);
     let reply = turns(&runtime, &id)[1].clone();
     runtime.change_turns(&id, &TurnChange::Move(vec![reply.id], 3)).unwrap();
     run(&runtime, runtime.prepare_stream(&id, &Generate::Swipe(reply.id), None).unwrap());
