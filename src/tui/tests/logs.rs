@@ -127,6 +127,15 @@ fn records_made_while_the_viewer_shows_the_newest_scroll_into_view() {
 }
 
 #[test]
+fn a_viewer_showing_the_newest_record_still_shows_it_when_its_box_shrinks() {
+    let (mut app, logger) = viewer(LogLevel::Info, &[]);
+    let rows = visible(&mut app);
+    numbered(&*logger, rows + 2);
+    draw(&mut app, 120, SHORT + 2);
+    assert_eq!(shown(&mut app, SHORT).last(), Some(&record(rows + 2)));
+}
+
+#[test]
 fn scrolled_back_the_viewer_stays_where_it_is_as_records_arrive() {
     let (mut app, logger) = viewer(LogLevel::Info, &[]);
     let rows = visible(&mut app);

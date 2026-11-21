@@ -63,12 +63,14 @@ pub struct Logs {
     text: String,
     records: VecDeque<(u64, usize, Level)>,
     next: u64,
+    height: usize,
 }
 
 impl Logs {
     pub fn new(logging: Option<Logging>, level: LogLevel) -> Logs {
         let level = logging::filter(level).to_level();
-        Logs { logging, level, reader: Reader::default(), text: String::new(), records: VecDeque::new(), next: 0 }
+        let (reader, text, records) = (Reader::default(), String::new(), VecDeque::new());
+        Logs { logging, level, reader, text, records, next: 0, height: 0 }
     }
 
     fn show(&mut self, at: usize) {
@@ -85,7 +87,8 @@ impl Logs {
             return;
         };
         let (width, visible) = (usize::from(window.width), usize::from(window.height));
-        let end = self.reader.offset >= self.reader.rows.total().saturating_sub(visible);
+        let end = self.reader.offset >= self.reader.rows.total().saturating_sub(self.height);
+        self.height = visible;
         if !self.reader.rows.fits(window) {
             let (text, live) = (&self.text, self.live());
             self.reader.rows = Rows::fitted(window, |width| (Vec::new(), None, wrapped(text, live, width)));
