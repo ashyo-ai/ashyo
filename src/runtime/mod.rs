@@ -606,16 +606,8 @@ impl Runtime {
 
     pub fn set_turns_hidden(&self, chat_id: &str, turn_ids: &[Uuid], hidden: bool) -> Result<Vec<TurnView>> {
         self.change_chat(chat_id, |chat| {
-            for &id in turn_ids {
-                chat.find_turn(id)?;
-            }
-            let mut changed = Vec::new();
-            for &id in turn_ids {
-                if chat.find_turn(id)?.hidden != hidden {
-                    changed.push(view::changed(chat, id, |chat| chat.toggle_turn(id))?);
-                }
-            }
-            Ok(changed)
+            let changed = chat.set_hidden(turn_ids, hidden)?;
+            Ok(changed.into_iter().map(|at| TurnView::new(&chat.turns[at], at)).collect())
         })
     }
 

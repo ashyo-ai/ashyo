@@ -6,11 +6,11 @@ use std::sync::Arc;
 use ashyo::chat::{self, Chat, Patch};
 use ashyo::config::{Config, GenerationType, Kind, ProviderKey};
 use ashyo::context::{
-    Budget, Category, ESTIMATOR_MARGIN, Estimate, EvictionRun, EvictionStrategy, Item, Method, Numbers, Origin,
-    PromptEstimate, ProviderCounts, Replan, Snapshot, build_prompt_budget, build_prompt_estimate,
-    build_prompt_overview, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
-    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, front_slack,
-    measure_context_row_item_weight, measure_token_weight, share_prompt_total,
+    Budget, Category, ESTIMATOR_MARGIN, Estimate, EvictionRun, EvictionStrategy, Item, Method, Origin, PromptEstimate,
+    ProviderCounts, Replan, Snapshot, build_prompt_budget, build_prompt_estimate, build_prompt_overview,
+    collect_context_item_groups, effective_context_size, ensure_chat_context_size, estimate_token_weight,
+    fetch_chat_connection_context_size, freeze_context_budget, front_slack, measure_context_row_item_weight,
+    measure_token_weight, share_prompt_total,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Placement, Role};
 use ashyo::provider::koboldcpp;
@@ -85,7 +85,7 @@ fn an_item_s_header_names_its_turn_participant_and_label() {
     add_user_turn(&mut chat, "Hello.");
     let turn = tail_turn_id(&chat).to_string();
     let message = item_with(CandidateKind::ChatMessage, Some("Alice"), Some(&turn));
-    assert_eq!(message.presentation(Numbers::Live(Some(&chat), None)).header, "Turn 1 · Alice");
+    assert_eq!(message.presentation(Some(&chat.numbers())).header, "Turn 1 · Alice");
     let lore = |label: &str| Some(Lore { label: label.to_owned(), merge_position: 0 });
     let named = Candidate { lore: lore("Dragons"), ..item(CandidateKind::LoreLate) };
     let cases = [
@@ -96,11 +96,10 @@ fn an_item_s_header_names_its_turn_participant_and_label() {
         (Candidate { lore: lore(""), ..item(CandidateKind::LoreEarly) }, "Lore (early)"),
     ];
     for (candidate, header) in &cases {
-        assert_eq!(candidate.header(Numbers::Live(None, None)), *header);
+        assert_eq!(candidate.header(None), *header);
     }
     assert_eq!(Origin::LoreBook.label(), "Lore book");
-    let item =
-        |candidate: Candidate| Item { presentation: candidate.presentation(Numbers::Live(None, None)), candidate };
+    let item = |candidate: Candidate| Item { presentation: candidate.presentation(None), candidate };
     let booked = Candidate { source_id: Some("World".to_owned()), ..named };
     assert_eq!(item(booked).origin(), "Lore book “World”", "the detail line names the book");
     assert_eq!(item(self::item(CandidateKind::SystemPrompt)).origin(), "Context Template");
@@ -246,7 +245,7 @@ fn empty_disabled_hidden_and_skipped_items_are_left_out() {
     add_model_turn(&mut chat, "A reply.");
     let second = tail_turn_id(&chat);
     add_user_turn(&mut chat, "More.");
-    chat.toggle_turn(first).unwrap();
+    chat.set_hidden(&[first], true).unwrap();
     let candidates = full_snapshot(&chat, &config, GenerationType::Send, Some(second)).plan.candidates;
     assert_eq!(kinds(&candidates), [CandidateKind::ChatMessage]);
     assert_eq!(candidates[0].content, "More.");

@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use strum::{EnumIter, EnumProperty, IntoEnumIterator, IntoStaticStr};
 use uuid::Uuid;
 
-use crate::chat::{Chat, Turn};
 use crate::prompt::{Candidate, CandidateKind, Placement};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumIter)]
@@ -36,12 +35,6 @@ pub enum Eviction {
 }
 
 #[derive(Clone, Copy)]
-pub enum Numbers<'a> {
-    Live(Option<&'a Chat>, Option<&'a Turn>),
-    Recorded(&'a HashMap<Uuid, usize>),
-}
-
-#[derive(Clone, Copy)]
 enum Fact {
     Label,
     Depth,
@@ -59,7 +52,7 @@ impl Fact {
         }
     }
 
-    fn resolve(self, item: &Candidate, numbers: Numbers) -> Option<String> {
+    fn resolve(self, item: &Candidate, numbers: Option<&HashMap<Uuid, usize>>) -> Option<String> {
         match self {
             Fact::Label => Some(item.kind.label().to_owned()),
             Fact::Depth => match item.placement {
@@ -68,18 +61,7 @@ impl Fact {
             },
             Fact::Ordinal => {
                 let parent = Uuid::try_parse(item.parent_id.as_deref()?).ok()?;
-                let number = match numbers {
-                    Numbers::Recorded(numbers) => *numbers.get(&parent)?,
-                    Numbers::Live(chat, draft) => {
-                        let chat = chat?;
-                        if draft.is_some_and(|draft| draft.id == parent) {
-                            chat.item_count() + 1
-                        } else {
-                            chat.turn_position(parent).ok()? + 1
-                        }
-                    }
-                };
-                Some(number.to_string())
+                Some(numbers?.get(&parent)?.to_string())
             }
             Fact::Participant => item.participant.clone(),
             Fact::Entry => item.lore.as_ref().map(|lore| lore.label.clone()).filter(|label| !label.is_empty()),
@@ -143,7 +125,7 @@ pub struct Presentation {
 }
 
 impl Candidate {
-    pub fn header(&self, numbers: Numbers) -> String {
+    pub fn header(&self, numbers: Option<&HashMap<Uuid, usize>>) -> String {
         let mut out = String::new();
         for fact in self.kind.entry().header {
             if let Some(value) = fact.resolve(self, numbers) {
@@ -154,7 +136,7 @@ impl Candidate {
         out
     }
 
-    pub fn presentation(&self, numbers: Numbers) -> Presentation {
+    pub fn presentation(&self, numbers: Option<&HashMap<Uuid, usize>>) -> Presentation {
         let entry = self.kind.entry();
         Presentation {
             origin: entry.origin,

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use strum::{EnumMessage, IntoStaticStr};
 use uuid::Uuid;
 
@@ -6,7 +8,7 @@ use crate::config::Protocol;
 use crate::prompt::Candidate;
 
 use super::{
-    Numbers, Origin, Overview, Presentation, PromptBudget, Snapshot, build_prompt_budget, build_prompt_estimate,
+    Origin, Overview, Presentation, PromptBudget, Snapshot, build_prompt_budget, build_prompt_estimate,
     build_prompt_overview, decode_context_record, share_prompt_total,
 };
 
@@ -57,15 +59,17 @@ pub struct ItemizedPrompt {
 
 impl ItemizedPrompt {
     pub(crate) fn new(snapshot: &Snapshot, chat: &Chat, draft: Option<&Turn>) -> ItemizedPrompt {
-        ItemizedPrompt::numbered(snapshot, Numbers::Live(Some(chat), draft))
+        let mut numbers = chat.numbers();
+        numbers.extend(draft.map(|draft| (draft.id, chat.item_count() + 1)));
+        ItemizedPrompt::numbered(snapshot, &numbers)
     }
 
-    fn numbered(snapshot: &Snapshot, numbers: Numbers) -> ItemizedPrompt {
+    fn numbered(snapshot: &Snapshot, numbers: &HashMap<Uuid, usize>) -> ItemizedPrompt {
         let estimate = build_prompt_estimate(snapshot);
         let (selected, total) = share_prompt_total(snapshot, &estimate);
         let overview = build_prompt_overview(&selected, total);
         let items = (selected.into_iter())
-            .map(|candidate| Item { presentation: candidate.presentation(numbers), candidate })
+            .map(|candidate| Item { presentation: candidate.presentation(Some(numbers)), candidate })
             .collect();
         let artifact = match snapshot.inputs.protocol {
             Protocol::TextCompletions => crate::provider::render_text_completions_prompt(snapshot),
@@ -92,7 +96,7 @@ pub struct Itemization {
 pub fn read_message_itemization(records: Option<&Records>, chat: &Chat, message_id: Uuid) -> Result<Itemization> {
     let itemization = |status, snapshot: Option<&Snapshot>| Itemization {
         status,
-        prompt: snapshot.map(|snapshot| ItemizedPrompt::numbered(snapshot, Numbers::Recorded(&chat.numbers()))),
+        prompt: snapshot.map(|snapshot| ItemizedPrompt::numbered(snapshot, &chat.numbers())),
         moved: chat.find_message(message_id).is_ok_and(|message| message.moved),
     };
     let held = match chat.find_message(message_id) {

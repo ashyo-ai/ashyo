@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ashyo::chat::{Chat, Message, Turn};
 use ashyo::config::{Config, GenerationType, Kind, ProviderKey};
 use ashyo::context::{
-    Budget, GroupWin, LoreBudget, LoreRolls, Numbers, Roll, SkipReason, Snapshot, TimedEffect, TimedEffects, Trigger,
+    Budget, GroupWin, LoreBudget, LoreRolls, Roll, SkipReason, Snapshot, TimedEffect, TimedEffects, Trigger,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Placement, Role};
 use ashyo::provider::{koboldcpp, openrouter};
@@ -984,7 +984,7 @@ fn an_entry_at_depth_goes_into_the_history_as_its_role() {
     let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     let placed: Vec<(String, Placement, Role, String)> = (snapshot.plan.candidates.iter())
         .filter(|item| item.kind == CandidateKind::LoreAtDepth)
-        .map(|item| (item.header(Numbers::Live(None, None)), item.placement, item.role, item.content.clone()))
+        .map(|item| (item.header(None), item.placement, item.role, item.content.clone()))
         .collect();
     let at = |header: &str, depth, role, content: &str| {
         (header.to_owned(), Placement::Depth(depth), role, content.to_owned())
@@ -1017,7 +1017,7 @@ fn entries_beside_the_examples_split_into_blocks_around_the_character_s_own() {
     let snapshot = full_snapshot(&chat, &config, GenerationType::Send, None);
     let examples: Vec<(String, Role, String)> = (snapshot.plan.candidates.iter())
         .filter(|item| item.kind.is_example())
-        .map(|item| (item.header(Numbers::Live(None, None)), item.role, item.content.clone()))
+        .map(|item| (item.header(None), item.role, item.content.clone()))
         .collect();
     let example = |header: &str, role, content: &str| (header.to_owned(), role, content.to_owned());
     assert_eq!(

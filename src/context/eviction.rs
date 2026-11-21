@@ -3,7 +3,7 @@ use strum::IntoStaticStr;
 
 use crate::prompt::Candidate;
 
-use super::{Numbers, sum_context_estimates};
+use super::sum_context_estimates;
 
 crate::labels!(EvictionStrategy);
 
@@ -46,10 +46,7 @@ impl EvictionRun {
 
     pub fn lore(items: &[&Candidate]) -> EvictionRun {
         let entries = (items.iter())
-            .map(|item| EvictedEntry {
-                header: item.header(Numbers::Live(None, None)),
-                estimate: item.estimate.value.unwrap_or(0),
-            })
+            .map(|item| EvictedEntry { header: item.header(None), estimate: item.estimate.value.unwrap_or(0) })
             .collect();
         EvictionRun { entries, ..EvictionRun::new(items, EvictionStrategy::LastListedFirst) }
     }

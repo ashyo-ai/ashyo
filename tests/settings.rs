@@ -651,7 +651,7 @@ fn swiped_greeting(config: &mut Config) -> (Chat, Uuid) {
     let mut chat = nyx_chat(config);
     let first = chat.turns[0].id;
     chat.cycle_turn(first, Direction::Left).unwrap();
-    chat.toggle_turn(first).unwrap();
+    chat.set_hidden(&[first], true).unwrap();
     update(&mut chat, config, &persona("Ada")).unwrap();
     (chat, first)
 }

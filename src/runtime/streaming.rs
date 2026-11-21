@@ -71,11 +71,9 @@ impl Shared {
         let Some(chat) = self.open_chat(chat_id).filter(|_| !stamped.is_empty()) else {
             return;
         };
-        let mut turns: Vec<TurnView> = (stamped.iter().copied())
-            .filter(|&turn| turn != except)
-            .filter_map(|turn| view_turn(chat, turn).ok())
-            .collect();
-        turns.sort_unstable_by_key(|turn| turn.index);
+        let restamped =
+            chat.turns.iter().enumerate().filter(|(_, turn)| turn.id != except && stamped.contains(&turn.id));
+        let turns: Vec<TurnView> = restamped.map(|(at, turn)| TurnView::new(turn, at)).collect();
         for turn in turns {
             self.publish_turn(TurnEvent::Update, chat_id, turn);
         }

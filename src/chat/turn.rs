@@ -142,11 +142,6 @@ impl Turn {
         self.mark_modified(now);
     }
 
-    pub fn toggle(&mut self, now: Timestamp) {
-        self.hidden = !self.hidden;
-        self.mark_modified(now);
-    }
-
     pub fn cycle(&mut self, direction: Direction, now: Timestamp) {
         if let Some(active) = self.active_message.map(usize::from) {
             let count = self.item_count();

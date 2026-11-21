@@ -263,7 +263,6 @@ impl Chat {
 
     fn change_turn(&mut self, id: Uuid, change: impl FnOnce(&mut Turn, Timestamp)) -> Result<()> {
         let index = self.turn_index(id)?;
-        self.check_loaded()?;
         let now = self.source.now();
         change(self.turn_mut(index), now);
         self.unsaved.change(id);
@@ -271,8 +270,22 @@ impl Chat {
         Ok(())
     }
 
-    pub fn toggle_turn(&mut self, id: Uuid) -> Result<()> {
-        self.change_turn(id, Turn::toggle)
+    pub fn set_hidden(&mut self, ids: &[Uuid], hidden: bool) -> Result<Vec<usize>> {
+        let mut changed = self.indices(ids)?;
+        changed.retain(|&at| self.turns[at].hidden != hidden);
+        if changed.is_empty() {
+            return Ok(changed);
+        }
+        self.check_loaded()?;
+        let now = self.source.now();
+        for &at in &changed {
+            self.unsaved.change(self.turns[at].id);
+            let turn = self.turn_mut(at);
+            turn.hidden = hidden;
+            turn.mark_modified(now);
+        }
+        self.mark_modified();
+        Ok(changed)
     }
 
     pub fn cycle_turn(&mut self, id: Uuid, direction: Direction) -> Result<()> {
@@ -343,7 +356,7 @@ mod tests {
         }
         let held = chat.clone();
         let id = chat.turns[2].id;
-        chat.toggle_turn(id).unwrap();
+        chat.set_hidden(&[id], true).unwrap();
         let shared: Vec<bool> =
             chat.turns.iter().zip(held.turns.iter()).map(|(now, was)| Arc::ptr_eq(now, was)).collect();
         assert_eq!(shared, [true, true, false, true]);

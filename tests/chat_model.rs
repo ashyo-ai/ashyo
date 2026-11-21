@@ -62,13 +62,13 @@ fn constructors_stamp_the_selected_persona_and_character() {
 }
 
 #[test]
-fn toggling_marks_the_turn_and_chat() {
+fn hiding_marks_the_turn_and_chat() {
     let mut chat = chat_of(&["a"]);
-    chat.toggle_turn(id("a")).unwrap();
+    chat.set_hidden(&[id("a")], true).unwrap();
     assert!(chat.turns[0].hidden);
     assert!(chat.turns[0].time_modified.is_some());
     assert!(chat.time_modified.is_some());
-    chat.toggle_turn(id("a")).unwrap();
+    chat.set_hidden(&[id("a")], false).unwrap();
     assert!(!chat.turns[0].hidden);
 }
 

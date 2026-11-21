@@ -27,7 +27,7 @@ pub use estimator::{
 };
 pub use eviction::{EvictedEntry, EvictionRun, EvictionStrategy};
 pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_message_itemization};
-pub use kind::{Category, Eviction, Numbers, Origin, Presentation, collect_context_item_groups};
+pub use kind::{Category, Eviction, Origin, Presentation, collect_context_item_groups};
 pub use lore::{LoreBudget, LoreReport, LoreRolls, SkipReason, SkippedEntry};
 pub use planner::front_slack;
 pub use record::{ContextMarker, read_timed_effects};
