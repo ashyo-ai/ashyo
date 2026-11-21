@@ -71,7 +71,7 @@ impl Pane for Models {
     }
 
     fn handle_key(&mut self, key: KeyEvent, window: Rect) -> Command {
-        let page = self.search.listed(usize::from(window.height)).max(1);
+        let page = self.search.listed(usize::from(window.height)).max(1) as isize;
         match key.code {
             KeyCode::Esc if self.search.is_empty() => return Command::Back,
             KeyCode::Esc => {
@@ -80,8 +80,8 @@ impl Pane for Models {
             }
             KeyCode::Up => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Down => self.cursor = (self.cursor + 1).min(self.rows.len().saturating_sub(1)),
-            KeyCode::PageUp => self.scroll(-(page as isize), page),
-            KeyCode::PageDown => self.scroll(page as isize, page),
+            KeyCode::PageUp => self.scroll(-page, usize::from(window.height)),
+            KeyCode::PageDown => self.scroll(page, usize::from(window.height)),
             KeyCode::Enter => {
                 if let Some(row) = self.rows.get(self.cursor) {
                     return Command::Do(Action::Set(Target::Connection("model"), Value::String(row.value.clone())));
@@ -103,11 +103,8 @@ impl Pane for Models {
     }
 
     fn scroll(&mut self, rows: isize, visible: usize) {
+        let visible = self.search.listed(visible);
         (self.offset, self.cursor) = scrolled(self.offset, self.cursor, rows, visible, self.rows.len());
-    }
-
-    fn wheel(&mut self, _x: u16, _y: u16, rows: isize, window: Rect) {
-        self.scroll(rows, self.search.listed(usize::from(window.height)));
     }
 
     fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {

@@ -1105,6 +1105,14 @@ fn a_click_on_a_model_highlights_it_leaving_the_dialog_open() {
 }
 
 #[test]
+fn a_page_key_in_a_model_dialog_too_short_for_a_row_leaves_its_highlight() {
+    let mut app = model_dialog();
+    draw(&mut app, 80, 12);
+    press(&mut app, &[KeyCode::PageDown]);
+    assert!(dialog_rows(&mut app)[2].starts_with("»Model Three"));
+}
+
+#[test]
 fn enter_sets_the_highlighted_model_and_closes_the_dialog() {
     let mut app = model_dialog();
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
