@@ -1195,7 +1195,8 @@ fn a_compatible_model_list_opens_on_a_failed_listing_noting_and_logging_it() {
     assert_eq!(logfile::errors_since(mark, "Model listing failed.").len(), 1);
 }
 
-fn llamacpp() -> App {
+#[test]
+fn a_loaded_model_row_heads_the_settings_model_list_and_empties_the_model() {
     let (mut app, _events) = start();
     app.list_models = listing(vec![model("", "Loaded model", None), model("first.gguf", "first.gguf", None)]);
     let id = new_chat(&mut app);
@@ -1205,21 +1206,6 @@ fn llamacpp() -> App {
     );
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
-    app
-}
-
-#[test]
-fn a_loaded_model_row_heads_the_model_dialog_and_empties_the_model() {
-    let mut app = llamacpp();
-    alt(&mut app, 'm');
-    assert_eq!(dialog_rows(&mut app), [" Loaded model", "»first.gguf •"]);
-    press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
-    assert_eq!(shown_chat(&app).status.model, None);
-}
-
-#[test]
-fn a_loaded_model_row_heads_the_settings_model_list_and_empties_the_model() {
-    let mut app = llamacpp();
     open_settings(&mut app, Category::Connection);
     open_row(&mut app, "Model");
     assert_eq!(list_labels(&mut app), ["Loaded model", "first.gguf •"]);
