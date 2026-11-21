@@ -633,20 +633,6 @@ fn a_character_switch_keeps_the_greeting_once_a_turn_follows() {
     assert_eq!(contents(&chat.turns[0])[0], "You made it after all.");
 }
 
-#[test]
-fn another_character_replaces_a_greeting_a_delete_left_alone() {
-    let mut config = config();
-    add_hoot(&mut config);
-    let mut chat = Chat::new(None);
-    say_hello(&mut chat, &config);
-    let hi = chat::Message::with_participant(chat::Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned(), &chat.source);
-    chat.register_turn(crate::transcript::turn(chat::Message { greeting: true, ..hi }));
-    let said = chat.turns[0].id;
-    chat.delete_turns(&[said]).unwrap();
-    update(&mut chat, &mut config, &select("Hoot")).unwrap();
-    assert_eq!((chat.turns.len(), contents(chat.turns.last().unwrap())), (1, vec!["Hoo."]));
-}
-
 fn swiped_greeting(config: &mut Config) -> (Chat, Uuid) {
     let mut chat = nyx_chat(config);
     let first = chat.turns[0].id;

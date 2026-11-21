@@ -96,7 +96,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after() {
     assert_eq!(
         (indices, view.above, view.loading),
         (vec![count - 2, count - 1], count - 2, Some(Loading { read: 2, total: count })),
-        "the screen's turns first, numbered from the stored path length"
+        "the screen's turns first, numbered from the stored turn count"
     );
     let loaded = |runtime: &Runtime| runtime.with_chat(&id, |chat| chat.unloaded.is_none()).unwrap();
     awaited(&events, |event| matches!(event, StreamEvent::Loaded { .. }) && loaded(&runtime));

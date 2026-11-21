@@ -575,7 +575,7 @@ fn a_context_template_text_field_has_no_bounds_and_shows_none_when_empty() {
 }
 
 #[test]
-fn a_chat_view_lists_its_path_s_turns_and_their_active_message() {
+fn a_chat_view_lists_its_turns_and_their_active_message() {
     let (_, runtime) = seeded(&config_value());
     let id = runtime.create_chat();
     runtime.rename_chat(&id, "Tea").unwrap();
@@ -583,7 +583,7 @@ fn a_chat_view_lists_its_path_s_turns_and_their_active_message() {
     runtime.with_chat(&id, |chat| turns.into_iter().for_each(|turn| chat.register_turn(turn))).unwrap();
     let view = runtime.chat_view(&id).unwrap();
     assert_eq!(view.name, "Tea");
-    let [first, second] = &Vec::from(view.turns)[..] else { panic!("two turns on the path") };
+    let [first, second] = &Vec::from(view.turns)[..] else { panic!("two turns") };
     assert_eq!(
         (first.id, first.index, first.hidden, first.active_message, first.message_count()),
         (uuid("t1"), 0, false, 0, 1)

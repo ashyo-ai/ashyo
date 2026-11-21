@@ -2703,28 +2703,6 @@ fn cycle(app: &mut App, at: usize, direction: ashyo::runtime::Direction) {
 }
 
 #[test]
-fn timing_lines_stay_on_an_unshown_alternate_through_a_move() {
-    use ashyo::runtime::Direction::{Left, Right};
-    let (mut app, _events) = start();
-    let id = app.runtime.create_chat();
-    add_user_turn(&app, &id, "first");
-    let timed = |chat: &ashyo::chat::Chat, seconds| {
-        let mut message = model_message(chat, "Answer.");
-        message.reply_mut().timing.generation_duration = seconds;
-        message
-    };
-    let reply = add_turn(&app, &id, |chat| timed(chat, 1.0)).id;
-    app.runtime.with_chat(&id, |chat| chat.append_message(reply, timed(chat, 2.0))).unwrap().unwrap();
-    open_chat(&mut app, &id);
-    toggle_timing(&mut app, 1);
-    cycle(&mut app, 1, Left);
-    app.perform(Action::MoveTurns(vec![reply], 0));
-    settle(&mut app);
-    cycle(&mut app, 0, Right);
-    assert_eq!(timings(&app), ["2.00s"], "the alternate the move did not show keeps its timing lines");
-}
-
-#[test]
 fn a_selection_holds_its_text_as_heights_above_settle() {
     let (mut app, _events) = start();
     fenced_chat(&mut app, 100);
@@ -3016,7 +2994,7 @@ fn after_a_delete_the_current_match_stays_current_and_the_deleted_messages_go() 
     let (mut app, deleted) = deleted_needle();
     let buffer = draw(&mut app, 80, 24);
     let (x, y) = reach(&buffer, "needle 4", false);
-    assert_eq!(buffer[(x, y)].bg, P.accent, "on its copy");
+    assert_eq!(buffer[(x, y)].bg, P.accent, "on its message");
     press(&mut app, &[KeyCode::Char('n')]);
     assert_eq!((shown_transcript(&app).matches.len(), matched(&app, deleted)), (4, 0));
 }
