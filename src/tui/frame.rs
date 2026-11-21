@@ -13,8 +13,6 @@ use super::completion::LIMIT;
 use super::format::{cut, truncate, width, wrap_words};
 use super::scroll::{LIST_CHROME, PAD, cover, draw_list, draw_rows, follow_row};
 use super::status;
-use super::surface::Surface;
-use super::tabs;
 use super::theme::{self, P, bold, fg, highlight};
 
 pub const MIN_WIDTH: u16 = 24;
@@ -291,16 +289,9 @@ impl App {
     }
 
     pub fn search_line(&self) -> Option<(Rect, Rect)> {
-        let (taken, line) = if let Some(Surface::Logs(_)) = self.boxes.last() {
-            let (bar, window) = tabs::split(self.box_content());
-            let line = Rect { height: window.height.min(1), ..window };
-            (bar.union(line), line)
-        } else {
-            let rows = self.layout.visible().min(1);
-            let line = Rect::new(self.transcript_left(), 0, self.transcript_width() as u16, rows);
-            (Rect { height: rows, ..self.center() }, line)
-        };
-        (line.height > 0).then_some((taken, line))
+        let rows = self.layout.visible().min(1);
+        let line = Rect::new(self.transcript_left(), 0, self.transcript_width() as u16, rows);
+        (line.height > 0).then_some((Rect { height: rows, ..self.center() }, line))
     }
 
     fn render_search(&mut self, frame: &mut Frame) {
@@ -311,9 +302,7 @@ impl App {
         let Some(search) = &mut self.search else {
             return;
         };
-        let cleared = Rect { y: line.y, height: 1, ..taken };
-        let fill = if let Some(Surface::Logs(_)) = self.boxes.last() { P.shadow } else { P.base };
-        cover(frame.buffer_mut(), cleared, fill);
+        cover(frame.buffer_mut(), taken, P.base);
         search.line(frame.buffer_mut(), line);
     }
 

@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::ops::Range;
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -17,13 +18,13 @@ pub struct Rows {
     width: Option<u16>,
     pub lines: Vec<Line<'static>>,
     pub cursor: Option<usize>,
-    pub ranges: Vec<Range<usize>>,
+    pub ranges: VecDeque<Range<usize>>,
 }
 
 impl Rows {
     pub fn fitted(window: Rect, build: impl FnOnce(usize) -> Built) -> Rows {
         let (lines, cursor, ranges) = build(usize::from(window.width));
-        Rows { width: Some(window.width), lines, cursor, ranges }
+        Rows { width: Some(window.width), lines, cursor, ranges: ranges.into() }
     }
 
     pub fn fits(&self, window: Rect) -> bool {
@@ -82,8 +83,13 @@ impl Reader {
     }
 
     pub fn select_all(&mut self, text: &str) {
-        let end = text.len();
-        self.selection = Some(((0, 0), (end, end)));
+        let (start, end) = (self.rows.ranges.front().map_or(0, |row| row.start), text.len());
+        self.selection = Some(((start, start), (end, end)));
+    }
+
+    pub fn rebase(&mut self, live: usize, cut: usize) {
+        let moved = |(start, end): (usize, usize)| (start.max(live) - cut, end.max(live) - cut);
+        self.selection = self.selection.map(|(anchor, head)| (moved(anchor), moved(head)));
     }
 
     fn char_at(&self, text: &str, (x, y): (u16, u16), window: Rect, clamped: bool) -> Option<(usize, usize)> {
@@ -128,9 +134,9 @@ impl Reader {
         let top = self.rows.lines.len();
         let first = self.offset.saturating_sub(top);
         let last = (self.offset + usize::from(window.height)).saturating_sub(top).min(self.rows.ranges.len());
-        match self.rows.ranges.get(first..last) {
-            Some([start, .., end]) => start.start..end.end,
-            Some([only]) => only.clone(),
+        let mut shown = self.rows.ranges.range(first.min(last)..last);
+        match (shown.next(), shown.next_back()) {
+            (Some(start), end) => start.start..end.unwrap_or(start).end,
             _ => 0..0,
         }
     }

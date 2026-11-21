@@ -758,9 +758,6 @@ impl App {
 
     fn drag_to(&mut self, x: u16, y: u16) {
         let top = self.search.as_ref().and(self.search_line()).map_or(0, |(_, line)| line.bottom());
-        if y < top && self.drag == Some(Drag::Box) {
-            self.box_key(KeyEvent::from(KeyCode::Up));
-        }
         let y = y.max(top);
         match self.drag {
             Some(Drag::Composer) => {

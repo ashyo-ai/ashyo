@@ -378,10 +378,10 @@ mod tests {
         ] {
             send(&*logger, level, target, message);
         }
-        assert!(session().is_empty(), "held");
+        assert!(session(&logging).is_empty(), "held");
         logging.apply(LogLevel::Info).unwrap();
         assert_eq!(log_file(&disk), ["INFO ashyo::runtime Kept, ours.", "WARN ureq Kept, theirs."]);
-        assert_eq!(session(), ["INFO  ashyo::runtime Kept, ours.", "WARN  ureq Kept, theirs."]);
+        assert_eq!(session(&logging), ["INFO  ashyo::runtime Kept, ours.", "WARN  ureq Kept, theirs."]);
     }
 
     #[test]
@@ -397,7 +397,7 @@ mod tests {
         send(&*logger, Level::Warn, "ashyo::tui", "Below the level.");
         send(&*logger, Level::Error, "ashyo::tui", "On again.");
         assert_eq!(log_file(&disk), ["DEBUG ashyo::tui On.", "ERROR ashyo::tui On again."]);
-        assert_eq!(session(), ["DEBUG ashyo::tui On.", "ERROR ashyo::tui On again."]);
+        assert_eq!(session(&logging), ["DEBUG ashyo::tui On.", "ERROR ashyo::tui On again."]);
     }
 
     #[test]

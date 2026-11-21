@@ -1,6 +1,6 @@
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::Write;
-use std::mem;
 use std::panic::{self, PanicHookInfo};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -15,15 +15,17 @@ pub const LOG_FILE: &str = "ashyo.log";
 
 const CRATE: &str = env!("CARGO_CRATE_NAME");
 
-struct Held {
-    time: jiff::Timestamp,
-    level: Level,
-    target: String,
-    message: String,
+const KEPT: usize = 10_000;
+
+pub struct Kept {
+    pub time: jiff::Timestamp,
+    pub level: Level,
+    pub target: String,
+    pub message: String,
 }
 
 enum Sink {
-    Holding(Vec<Held>),
+    Holding,
     Open(File),
     Shut,
 }
@@ -31,6 +33,8 @@ enum Sink {
 struct State {
     level: LevelFilter,
     sink: Sink,
+    kept: VecDeque<Kept>,
+    left: u64,
     screen: Option<(ThreadId, Sender<StreamEvent>)>,
 }
 
@@ -40,7 +44,7 @@ pub struct Logging {
     data_dir: PathBuf,
 }
 
-fn filter(level: LogLevel) -> LevelFilter {
+pub fn filter(level: LogLevel) -> LevelFilter {
     match level {
         LogLevel::Off => LevelFilter::Off,
         LogLevel::Error => LevelFilter::Error,
@@ -51,26 +55,23 @@ fn filter(level: LogLevel) -> LevelFilter {
     }
 }
 
-fn line(time: jiff::Timestamp, record: &Record) -> String {
-    format!("{time:.6} {} {} {}\n", record.level(), record.target(), record.args())
+fn line(kept: &Kept) -> String {
+    format!("{:.6} {} {} {}\n", kept.time, kept.level, kept.target, kept.message)
 }
 
-fn deliver(file: Option<&mut File>, time: jiff::Timestamp, record: &Record) {
-    if let Some(file) = file {
-        let _ = file.write_all(line(time, record).as_bytes());
-    }
-    tui_logger::Drain::new().log(record);
+fn deliver(file: &mut File, kept: &Kept) {
+    let _ = file.write_all(line(kept).as_bytes());
 }
 
 impl Logging {
     pub fn new(data_dir: &Path) -> Logging {
-        let state = State { level: LevelFilter::Trace, sink: Sink::Holding(Vec::new()), screen: None };
+        let state =
+            State { level: LevelFilter::Trace, sink: Sink::Holding, kept: VecDeque::new(), left: 0, screen: None };
         Logging { state: Arc::new(Mutex::new(state)), data_dir: data_dir.to_owned() }
     }
 
     pub fn install(data_dir: &Path) -> Logging {
         let logging = Logging::new(data_dir);
-        tui_logger::set_default_level(LevelFilter::Trace);
         logging.dispatch().apply().expect("Ashyo installs its logger once");
         logging
     }
@@ -88,16 +89,19 @@ impl Logging {
         if record.level() > state.level {
             return;
         }
-        let time = jiff::Timestamp::now();
-        match &mut state.sink {
-            Sink::Holding(held) => held.push(Held {
-                time,
-                level: record.level(),
-                target: record.target().to_owned(),
-                message: record.args().to_string(),
-            }),
-            Sink::Open(file) => deliver(Some(file), time, record),
-            Sink::Shut => deliver(None, time, record),
+        let kept = Kept {
+            time: jiff::Timestamp::now(),
+            level: record.level(),
+            target: record.target().to_owned(),
+            message: record.args().to_string(),
+        };
+        if let Sink::Open(file) = &mut state.sink {
+            deliver(file, &kept);
+        }
+        state.kept.push_back(kept);
+        if state.kept.len() > KEPT {
+            state.kept.pop_front();
+            state.left += 1;
         }
         if let Some((screen, wake)) = &state.screen
             && *screen != thread::current().id()
@@ -110,31 +114,42 @@ impl Logging {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).screen = Some((thread::current().id(), wake));
     }
 
+    pub fn since(&self, next: &mut u64, mut take: impl FnMut(u64, &Kept)) -> u64 {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if !matches!(state.sink, Sink::Holding) {
+            let from = (*next).max(state.left);
+            for (at, kept) in (from..).zip(state.kept.range((from - state.left) as usize..)) {
+                take(at, kept);
+            }
+            *next = state.left + state.kept.len() as u64;
+        }
+        state.left
+    }
+
     pub fn apply(&self, level: LogLevel) -> Result<(), String> {
         let level = filter(level);
         log::set_max_level(level);
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.level = level;
-        if level == LevelFilter::Off {
-            state.sink = Sink::Shut;
+        let holding = matches!(state.sink, Sink::Holding);
+        if holding {
+            state.kept.retain(|kept| kept.level <= level);
+        }
+        if level != LevelFilter::Off && matches!(state.sink, Sink::Open(_)) {
             return Ok(());
         }
-        let held = match mem::replace(&mut state.sink, Sink::Shut) {
-            Sink::Open(file) => {
-                state.sink = Sink::Open(file);
-                return Ok(());
-            }
-            Sink::Holding(held) => held,
-            Sink::Shut => Vec::new(),
-        };
+        state.sink = Sink::Shut;
+        if level == LevelFilter::Off {
+            return Ok(());
+        }
         let path = self.data_dir.join(LOG_FILE);
         let mut file = fs::create_dir_all(&self.data_dir)
             .and_then(|()| fern::log_file(&path))
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        for held in held.into_iter().filter(|held| held.level <= level) {
-            let message = format_args!("{}", held.message);
-            let record = Record::builder().level(held.level).target(&held.target).args(message).build();
-            deliver(Some(&mut file), held.time, &record);
+        if holding {
+            for kept in &state.kept {
+                deliver(&mut file, kept);
+            }
         }
         state.sink = Sink::Open(file);
         Ok(())
@@ -162,10 +177,6 @@ fn on_panic(info: &PanicHookInfo, main: ThreadId, previous: &dyn Fn(&PanicHookIn
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
-
-    use ratatui::buffer::Buffer;
-    use ratatui::layout::Rect;
-    use ratatui::widgets::Widget;
 
     use super::*;
     use crate::support::logs;
@@ -231,16 +242,10 @@ pub(crate) mod tests {
         logger.log(&Record::builder().level(level).target(target).args(format_args!("{message}")).build());
     }
 
-    pub(crate) fn session() -> Vec<String> {
-        tui_logger::move_events();
-        let area = Rect::new(0, 0, 60, 8);
-        let mut buffer = Buffer::empty(area);
-        let widget = tui_logger::TuiLoggerWidget::default().output_timestamp(None).output_separator(' ');
-        widget.output_file(false).output_line(false).render(area, &mut buffer);
-        (0..area.height)
-            .map(|y| (0..area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>().trim_end().to_owned())
-            .filter(|line| !line.is_empty())
-            .collect()
+    pub(crate) fn session(logging: &Logging) -> Vec<String> {
+        let mut lines = Vec::new();
+        logging.since(&mut 0, |_, kept| lines.push(format!("{:<5} {} {}", kept.level, kept.target, kept.message)));
+        lines
     }
 
     #[test]
@@ -250,7 +255,7 @@ pub(crate) mod tests {
         send(&*logger, Level::Error, "ashyo::runtime", "Held.");
         logging.apply(LogLevel::Off).unwrap();
         assert_eq!(log::max_level(), LevelFilter::Off, "the macros skip every record");
-        assert!(!data_dir.join(LOG_FILE).exists() && session().is_empty());
+        assert!(!data_dir.join(LOG_FILE).exists() && session(&logging).is_empty());
     }
 
     #[test]
@@ -260,7 +265,7 @@ pub(crate) mod tests {
         let error = logging.apply(LogLevel::Info).unwrap_err();
         assert!(error.starts_with(&format!("{}: ", data_dir.join(LOG_FILE).display())), "{error}");
         send(&*logger, Level::Info, "ashyo::tui", "Still recorded.");
-        assert_eq!(session(), ["INFO  ashyo::tui Still recorded."]);
+        assert_eq!(session(&logging), ["INFO  ashyo::tui Still recorded."]);
     }
 
     #[test]
@@ -279,12 +284,12 @@ pub(crate) mod tests {
 
     #[test]
     fn a_line_is_the_utc_time_level_target_and_message() {
-        let time: jiff::Timestamp = "2026-09-27T12:34:56.789Z".parse().unwrap();
-        let record = Record::builder()
-            .level(Level::Warn)
-            .target("ashyo::runtime::catalog")
-            .args(format_args!("Skipped chat a."))
-            .build();
-        assert_eq!(line(time, &record), "2026-09-27T12:34:56.789000Z WARN ashyo::runtime::catalog Skipped chat a.\n");
+        let kept = Kept {
+            time: "2026-09-27T12:34:56.789Z".parse().unwrap(),
+            level: Level::Warn,
+            target: "ashyo::runtime::catalog".to_owned(),
+            message: "Skipped chat a.".to_owned(),
+        };
+        assert_eq!(line(&kept), "2026-09-27T12:34:56.789000Z WARN ashyo::runtime::catalog Skipped chat a.\n");
     }
 }

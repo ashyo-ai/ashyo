@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{Patch, Role, SettingsPatch, Spot, TreeViewKind};
-use ashyo::config::{ImportedItem, Kind, LogLevel, Protocol, ProviderKey, Ui};
+use ashyo::config::{ImportedItem, Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 pub use ashyo::runtime::Generate;
 use ashyo::runtime::{self, Answer, Branching, Direction, Preview, Runtime, StreamEvent};
@@ -16,7 +16,6 @@ use ashyo::settings_patch;
 use ashyo::view::{ChatView, TurnView};
 use log::{error, info};
 use serde_json::{Map, Value};
-use tui_logger::TuiWidgetState;
 use uuid::Uuid;
 
 use super::alert::{self, Ending, Notifier};
@@ -38,7 +37,7 @@ use super::status::SPIN;
 use super::surface::{Answered, Surface};
 use super::tree::Tree;
 use crate::disk::{DialogState, Writer, write_atomic};
-use crate::logging::{LOG_FILE, Logging};
+use crate::logging::Logging;
 
 const DRAFT_PAUSE: Duration = Duration::from_secs(1);
 
@@ -166,8 +165,6 @@ pub enum Action {
     Neutralize,
     OpenLibrary,
     OpenLogs,
-    ReadLogFile,
-    Find,
     NewItem(Kind, String),
     OpenFiles(Pick),
     Browse(PathBuf, bool),
@@ -300,7 +297,6 @@ pub struct App {
     pub logging: Option<Logging>,
     pub data: PathBuf,
     pub write: Writer,
-    log_view: Arc<TuiWidgetState>,
 }
 
 pub type Outcome = Result<(), Failure>;
@@ -423,7 +419,6 @@ impl App {
             logging: None,
             data,
             write: Arc::new(|path, text| write_atomic(path, text, false)),
-            log_view: Arc::new(TuiWidgetState::new()),
         };
         app.open_picker();
         if app.runtime.first_run() {
@@ -655,7 +650,6 @@ impl App {
         if let Some(surface) = self.boxes.last_mut() {
             surface.tick(&self.runtime);
         }
-        tui_logger::move_events();
         let pause = self.typing.1.map(|at| at + DRAFT_PAUSE);
         let flash = self.flash.as_ref().map(|(_, at)| *at + FLASH);
         let spin = self.live().map(|live| live.started + SPIN * live.spun(now).saturating_add(1));
@@ -955,15 +949,8 @@ impl App {
                 self.open_box(Surface::Board(Box::new(Board::library(&runtime))));
             }
             Action::OpenLogs => {
-                let on = self.ui.log_level != LogLevel::Off;
-                self.open_box(Surface::Logs(Box::new(Logs::new(Arc::clone(&self.log_view), on))));
+                self.open_box(Surface::Logs(Box::new(Logs::new(self.logging.clone(), self.ui.log_level))));
             }
-            Action::ReadLogFile => {
-                if let Some(Surface::Logs(logs)) = self.boxes.last_mut() {
-                    self.pending.insert(logs.read(&runtime, self.data.join(LOG_FILE)), Awaiting::Box);
-                }
-            }
-            Action::Find => self.search = self.search_line().map(|_| Search::default()),
             Action::NewItem(kind, name) => {
                 let name = runtime.save_library_object(kind, None, &name, &Map::new())?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));

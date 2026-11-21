@@ -14,7 +14,6 @@ use super::popup::{self, Outcome, Popup};
 use super::scroll::follow_row;
 use super::search::Search;
 use super::session::Session;
-use super::surface::Surface;
 
 fn fold(text: &str) -> (String, Vec<usize>) {
     let mut folded = String::with_capacity(text.len());
@@ -661,9 +660,6 @@ impl App {
 
     fn commit_search(&mut self) {
         let query = (self.search.take()).map(|search| search.text().to_owned()).unwrap_or_default();
-        if let Some(Surface::Logs(logs)) = self.boxes.last_mut() {
-            return logs.find(query);
-        }
         self.search(query);
     }
 

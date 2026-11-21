@@ -1,257 +1,128 @@
 use std::borrow::Cow;
-use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::collections::VecDeque;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use ashyo::runtime::{self, Answer, Runtime};
+use ashyo::config::LogLevel;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use log::Level;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Color;
 use ratatui::text::Line;
-use ratatui::widgets::{BorderType, Widget};
-use tui_logger::{TuiLoggerSmartWidget, TuiWidgetEvent, TuiWidgetState};
 
-use super::app::{Action, Command};
-use super::board::LOADING;
-use super::format::{wrap, wrap_ranges, wrap_words};
+use super::app::Command;
+use super::format::{self, wrap_ranges, wrap_words};
 use super::frame::Footer;
 use super::reader::{Reader, Rows, scrolled};
-use super::surface::{Answered, Pane};
+use super::surface::Pane;
 use super::tabs;
-use super::theme::{P, fg, highlight};
-use super::transcript::matches;
-use crate::logging::LOG_FILE;
-
-const LINES: usize = 10_000;
-
-const CHUNK: u64 = 1 << 16;
+use super::theme::{P, fg};
+use crate::logging::{self, Kept, Logging};
 
 pub const OFF: &str = "Logging is off; set Log level in Settings to turn it on.";
 
-const CUT: &str = "Showing the last 10,000 lines of ashyo.log.";
+pub const NO_RECORDS: &str = "No records at this level yet.";
 
-pub const SESSION_KEYS: &str = "↑↓: target, ←→: level shown, f: this target only, space: hide targets set to off, \
-                                h: hide the target list, pgup/pgdn: scroll back";
+const TABS: [(&str, bool); 5] = [("Error", true), ("Warn", true), ("Info", true), ("Debug", true), ("Trace", true)];
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum Tab {
-    #[default]
-    Session,
-    File,
+const LEVEL_AT: usize = "12:00:00am ".len();
+
+pub fn line(kept: &Kept) -> String {
+    let time = kept.time.to_zoned(format::zone()).strftime("%I:%M:%S%P");
+    format!("{time} {:<5} {} {}", kept.level, kept.target, kept.message)
 }
 
-const TABS: [(Tab, &str); 2] = [(Tab::Session, "This session"), (Tab::File, "Log file")];
-
-pub(super) fn tail(path: &Path, limit: usize) -> io::Result<(String, bool)> {
-    let mut file = File::open(path)?;
-    let size = file.seek(SeekFrom::End(0))?;
-    let mut chunks = Vec::new();
-    let (mut at, mut breaks, mut cut) = (size, 0, false);
-    while at > 0 && !cut {
-        let from = at.saturating_sub(CHUNK);
-        let mut chunk = vec![0; (at - from) as usize];
-        file.seek(SeekFrom::Start(from))?;
-        file.read_exact(&mut chunk)?;
-        let mut kept = 0;
-        for (i, &byte) in chunk.iter().enumerate().rev() {
-            if byte == b'\n' && from + i as u64 + 1 < size {
-                breaks += 1;
-                if breaks == limit {
-                    (kept, cut) = (i + 1, true);
-                    break;
-                }
-            }
-        }
-        chunk.drain(..kept);
-        chunks.push(chunk);
-        at = from;
+fn color(level: Level) -> Color {
+    match level {
+        Level::Error => P.error,
+        Level::Warn => P.warning,
+        Level::Info => P.text,
+        Level::Debug => P.dim,
+        Level::Trace => P.muted,
     }
-    chunks.reverse();
-    let mut bytes = chunks.concat();
-    if bytes.last() == Some(&b'\n') {
-        bytes.pop();
-    }
-    let text = String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
-    Ok((text, cut))
 }
 
-fn note(buffer: &mut Buffer, window: Rect, text: &str, color: Color) {
+fn wrapped(text: &str, from: usize, width: usize) -> Vec<Range<usize>> {
+    if from == text.len() {
+        return Vec::new();
+    }
+    wrap_ranges(&text[from..], width).into_iter().map(|row| row.start + from..row.end + from).collect()
+}
+
+fn note(buffer: &mut Buffer, window: Rect, text: &str) {
     let lines = wrap_words(text, usize::from(window.width));
     for (y, line) in lines.into_iter().take(usize::from(window.height)).enumerate() {
-        buffer.set_line(window.x, window.y + y as u16, &Line::styled(line, fg(color)), window.width);
+        buffer.set_line(window.x, window.y + y as u16, &Line::styled(line, fg(P.muted)), window.width);
     }
 }
 
-#[derive(Default)]
 pub struct Logs {
-    tab: Tab,
-    on: bool,
-    state: Arc<TuiWidgetState>,
-    scrolled: bool,
-    loading: Option<u64>,
-    failure: Option<String>,
-    text: String,
-    cut: bool,
+    logging: Option<Logging>,
+    level: Option<Level>,
     reader: Reader,
-    query: String,
-    matches: Vec<Range<usize>>,
-    current: usize,
-    reveal: Option<usize>,
+    text: String,
+    records: VecDeque<(u64, usize, Level)>,
+    next: u64,
 }
 
 impl Logs {
-    pub fn new(state: Arc<TuiWidgetState>, on: bool) -> Logs {
-        state.transition(TuiWidgetEvent::EscapeKey);
-        Logs { on, state, ..Logs::default() }
+    pub fn new(logging: Option<Logging>, level: LogLevel) -> Logs {
+        let level = logging::filter(level).to_level();
+        Logs { logging, level, reader: Reader::default(), text: String::new(), records: VecDeque::new(), next: 0 }
     }
 
-    fn tabs() -> Vec<(&'static str, bool)> {
-        TABS.iter().map(|&(_, label)| (label, true)).collect()
+    fn show(&mut self, at: usize) {
+        self.level = Level::iter().nth(at);
+        (self.reader, self.text, self.records, self.next) = (Reader::default(), String::new(), VecDeque::new(), 0);
     }
 
-    fn current_tab(&self) -> usize {
-        TABS.iter().position(|&(tab, _)| tab == self.tab).unwrap_or(0)
-    }
-
-    fn show(&mut self, at: usize) -> Command {
-        self.tab = TABS[at].0;
-        self.reader.clear();
-        match self.tab {
-            Tab::File if self.on => Command::Do(Action::ReadLogFile),
-            _ => Command::None,
-        }
-    }
-
-    pub fn read(&mut self, runtime: &Runtime, path: PathBuf) -> u64 {
-        let request = runtime.start_request("log file read", move |_| match tail(&path, LINES) {
-            Ok((text, cut)) => Ok(Answer::Tail { text, cut }),
-            Err(error) => Err(runtime::Error::Io { path, error }),
-        });
-        (self.loading, self.failure) = (Some(request), None);
-        (self.text, self.cut, self.matches) = (String::new(), false, Vec::new());
-        self.reader = Reader::default();
-        request
-    }
-
-    pub fn find(&mut self, query: String) {
-        self.matches = matches(&self.text, &query);
-        self.query = query;
-        self.current = 0;
-        self.reveal = self.matches.first().map(|found| found.start);
-    }
-
-    fn jump(&mut self, delta: isize) {
-        if self.matches.is_empty() {
-            return;
-        }
-        self.current = (self.current as isize + delta).rem_euclid(self.matches.len() as isize) as usize;
-        self.reveal = Some(self.matches[self.current].start);
-    }
-
-    fn session_key(&mut self, key: KeyEvent) {
-        if !key.modifiers.is_empty() {
-            return;
-        }
-        let event = match key.code {
-            KeyCode::Up => TuiWidgetEvent::UpKey,
-            KeyCode::Down => TuiWidgetEvent::DownKey,
-            KeyCode::Left => TuiWidgetEvent::LeftKey,
-            KeyCode::Right => TuiWidgetEvent::RightKey,
-            KeyCode::Char('f') => TuiWidgetEvent::FocusKey,
-            KeyCode::Char(' ') => TuiWidgetEvent::SpaceKey,
-            KeyCode::Char('h') => TuiWidgetEvent::HideKey,
-            KeyCode::PageUp => {
-                self.scrolled = true;
-                TuiWidgetEvent::PrevPageKey
-            }
-            KeyCode::PageDown => TuiWidgetEvent::NextPageKey,
-            _ => return,
-        };
-        self.state.transition(event);
-    }
-
-    fn file_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        match key.code {
-            KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL => self.reader.select_all(&self.text),
-            _ if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {}
-            KeyCode::Char('/') if !self.text.is_empty() => return Command::Do(Action::Find),
-            KeyCode::Char('n') => self.jump(1),
-            KeyCode::Char('N') => self.jump(-1),
-            _ => {
-                if let Some(offset) = scrolled(self.reader.offset, key, visible) {
-                    self.reader.offset = offset;
-                }
-            }
-        }
-        Command::None
+    fn live(&self) -> usize {
+        self.records.front().map_or(self.text.len(), |&(_, start, _)| start)
     }
 
     fn fit(&mut self, window: Rect) {
+        let (Some(logging), Some(level)) = (&self.logging, self.level) else {
+            return;
+        };
+        let (width, visible) = (usize::from(window.width), usize::from(window.height));
+        let end = self.reader.offset >= self.reader.rows.total().saturating_sub(visible);
         if !self.reader.rows.fits(window) {
-            let build = |width| {
-                let cut = if self.cut { wrap(CUT, width) } else { Vec::new() };
-                (
-                    cut.into_iter().map(|line| Line::styled(line, fg(P.muted))).collect(),
-                    None,
-                    wrap_ranges(&self.text, width),
-                )
-            };
-            self.reader.rows = Rows::fitted(window, build);
+            let (text, live) = (&self.text, self.live());
+            self.reader.rows = Rows::fitted(window, |width| (Vec::new(), None, wrapped(text, live, width)));
         }
-    }
-
-    fn render_session(&self, buffer: &mut Buffer, window: Rect) {
-        TuiLoggerSmartWidget::default()
-            .title_target("Targets")
-            .title_log("Records")
-            .border_type(BorderType::Rounded)
-            .border_style(fg(P.border))
-            .style(fg(P.text))
-            .highlight_style(highlight())
-            .style_show(highlight())
-            .style_hide(fg(P.muted))
-            .style_error(fg(P.error))
-            .style_warn(fg(P.warning))
-            .style_info(fg(P.text))
-            .style_debug(fg(P.dim))
-            .style_trace(fg(P.muted))
-            .output_separator(' ')
-            .output_file(false)
-            .output_line(false)
-            .state(&self.state)
-            .render(window, buffer);
-    }
-
-    fn render_file(&mut self, buffer: &mut Buffer, window: Rect) {
-        if self.loading.is_some() {
-            return note(buffer, window, LOADING, P.muted);
-        }
-        if let Some(failure) = &self.failure {
-            return note(buffer, window, failure, P.error);
-        }
-        self.fit(window);
-        if let Some(at) = self.reveal.take() {
-            let row = self.reader.rows.ranges.partition_point(|range| range.end <= at);
-            self.reader.offset = self.reader.rows.lines.len() + row;
-        }
-        self.reader.offset = self.reader.rows.draw(buffer, window, &self.text, self.reader.offset);
-        let shown = self.reader.shown(window);
-        let first = self.matches.partition_point(|found| found.end <= shown.start);
-        for (at, found) in self.matches.iter().enumerate().skip(first) {
-            if found.start >= shown.end {
-                break;
+        let (text, rows, records) = (&mut self.text, &mut self.reader.rows.ranges, &mut self.records);
+        let gone = logging.since(&mut self.next, |at, kept| {
+            if kept.level <= level {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                let start = text.len();
+                text.push_str(&line(kept));
+                rows.extend(wrapped(text, start, width));
+                records.push_back((at, start, kept.level));
             }
-            let style = if at == self.current {
-                highlight().add_modifier(Modifier::BOLD)
-            } else {
-                Style::new().bg(P.search).fg(P.search_text)
-            };
-            self.reader.paint(buffer, window, &self.text, found.clone(), style);
+        });
+        while records.front().is_some_and(|&(at, ..)| at < gone) {
+            records.pop_front();
         }
-        self.reader.paint_selection(buffer, window, &self.text);
+        let live = self.live();
+        let rows = &mut self.reader.rows.ranges;
+        let dropped = rows.iter().take_while(|row| row.start < live).count();
+        rows.drain(..dropped);
+        let cut = if 2 * live > self.text.len() { live } else { 0 };
+        if cut > 0 {
+            self.text.drain(..cut);
+            for row in rows.iter_mut() {
+                *row = row.start - cut..row.end - cut;
+            }
+            for record in &mut self.records {
+                record.1 -= cut;
+            }
+        }
+        self.reader.rebase(live, cut);
+        let total = self.reader.rows.total();
+        self.reader.offset =
+            if end { total.saturating_sub(visible) } else { self.reader.offset.saturating_sub(dropped) };
     }
 }
 
@@ -261,37 +132,43 @@ impl Pane for Logs {
     }
 
     fn footer(&self) -> Footer {
-        match self.tab {
-            Tab::Session if self.on => {
-                let keys = if self.scrolled { "esc: leave scrollback" } else { "esc: close" };
-                Footer { note: Some(Line::raw(SESSION_KEYS)), keys: keys.to_owned(), notice: None }
-            }
-            Tab::File if !self.text.is_empty() => Footer::keys("/: find, n/N: next/previous match, esc: close"),
-            _ => Footer::keys("esc: close"),
-        }
+        Footer::keys("esc: close")
     }
 
     fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        let Some(level) = self.level else {
+            return note(buffer, window, OFF);
+        };
         let (bar, window) = tabs::split(window);
-        tabs::draw(buffer, bar, &Logs::tabs(), self.current_tab());
-        match self.tab {
-            _ if !self.on => note(buffer, window, OFF, P.muted),
-            Tab::Session => self.render_session(buffer, window),
-            Tab::File => self.render_file(buffer, window),
+        tabs::draw(buffer, bar, &TABS, level as usize - 1);
+        self.fit(window);
+        if self.records.is_empty() {
+            return note(buffer, window, NO_RECORDS);
         }
+        self.reader.offset = self.reader.rows.draw(buffer, window, &self.text, self.reader.offset);
+        let shown = self.reader.shown(window);
+        let first = self.records.partition_point(|&(_, start, _)| start <= shown.start).saturating_sub(1);
+        for &(_, start, level) in self.records.range(first..).take_while(|&&(_, start, _)| start < shown.end) {
+            let at = start + LEVEL_AT;
+            self.reader.paint(buffer, window, &self.text, at..at + level.as_str().len(), fg(color(level)));
+        }
+        self.reader.paint_selection(buffer, window, &self.text);
     }
 
     fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
-            KeyCode::Esc if self.tab == Tab::Session && self.scrolled => {
-                self.scrolled = false;
-                self.state.transition(TuiWidgetEvent::EscapeKey);
-            }
             KeyCode::Esc => return Command::Back,
-            KeyCode::Tab if key.modifiers.is_empty() => return self.show(1 - self.current_tab()),
-            _ if !self.on => {}
-            _ if self.tab == Tab::Session => self.session_key(key),
-            _ => return self.file_key(key, visible.saturating_sub(1)),
+            KeyCode::Tab if key.modifiers.is_empty() => {
+                if let Some(level) = self.level {
+                    self.show(tabs::next(&TABS, level as usize - 1));
+                }
+            }
+            KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL => self.reader.select_all(&self.text),
+            _ => {
+                if let Some(offset) = scrolled(self.reader.offset, key, visible.saturating_sub(1)) {
+                    self.reader.offset = offset;
+                }
+            }
         }
         Command::None
     }
@@ -310,48 +187,17 @@ impl Pane for Logs {
 
     fn click(&mut self, x: u16, y: u16, window: Rect) -> (bool, Command) {
         let (bar, window) = tabs::split(window);
-        self.reader.clear();
-        let dragging = if self.tab == Tab::File {
-            self.fit(window);
-            self.reader.select_at(&self.text, x, y, window)
-        } else {
-            false
-        };
-        let command = match tabs::hit(bar, &Logs::tabs(), self.current_tab(), x, y) {
-            Some(at) => self.show(at),
-            None => Command::None,
-        };
-        (dragging, command)
+        self.fit(window);
+        let dragging = self.reader.select_at(&self.text, x, y, window);
+        if let Some(at) = self.level.and_then(|level| tabs::hit(bar, &TABS, level as usize - 1, x, y)) {
+            self.show(at);
+        }
+        (dragging, Command::None)
     }
 
     fn drag_to(&mut self, x: u16, y: u16, window: Rect) {
         let window = tabs::split(window).1;
-        if self.tab == Tab::File {
-            self.fit(window);
-            self.reader.extend_to(&self.text, x, y, window);
-        }
-    }
-
-    fn awaits(&self, request: u64) -> bool {
-        self.loading == Some(request)
-    }
-
-    fn answer(&mut self, _runtime: &Runtime, answer: runtime::Result<Answer>) -> Answered {
-        let failed = |reason: &dyn std::fmt::Display| Some(format!("Could not read {LOG_FILE}: {reason}"));
-        (self.text, self.cut, self.failure) = match answer {
-            Ok(Answer::Tail { text, cut }) => (text, cut, None),
-            Ok(_) => return Answered::Kept,
-            Err(runtime::Error::Io { error, .. }) => (String::new(), false, failed(&error)),
-            Err(error) => (String::new(), false, failed(&error)),
-        };
-        self.loading = None;
-        self.reader = Reader::default();
-        self.reader.offset = usize::MAX;
-        self.reveal = None;
-        self.matches = matches(&self.text, &self.query);
-        if self.current >= self.matches.len() {
-            self.current = 0;
-        }
-        Answered::Kept
+        self.fit(window);
+        self.reader.extend_to(&self.text, x, y, window);
     }
 }

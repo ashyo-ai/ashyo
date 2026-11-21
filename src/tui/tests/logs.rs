@@ -1,115 +1,169 @@
 use super::*;
 use ashyo::config::LogLevel;
+use log::Level;
 
-use crate::logging::{LOG_FILE, Logging};
-use crate::tui::board::LOADING;
-use crate::tui::logs::{OFF, SESSION_KEYS, tail};
+use crate::logging::tests::{logger, send};
+use crate::logging::{Kept, LOG_FILE, Logging};
+use crate::tui::logs::{NO_RECORDS, OFF, line};
 
-fn record(level: log::Level, target: &str, message: &str) {
-    tui_logger::Drain::new()
-        .log(&log::Record::builder().level(level).target(target).args(format_args!("{message}")).build());
+const SHORT: u16 = 18;
+
+fn logs() -> PathBuf {
+    staging::fixtures().join("logs")
 }
 
-fn highlighted_target(buffer: &Buffer, target: &str) -> bool {
-    let listed = format!(":{target}");
-    let y = row_of(buffer, &listed);
-    buffer[(column_of(&row(buffer, y), &listed) + 1, y)].bg == P.accent
-}
-
-fn session_log() -> App {
+fn viewer(level: LogLevel, sent: &[(Level, &str)]) -> (App, Box<dyn log::Log>) {
     let (mut app, _events) = start();
-    record(log::Level::Info, "ashyo::runtime", "Opened.");
-    let at = app.now();
-    app.clock = Box::new(move || (record(log::Level::Warn, "ureq", "A slow answer."), at).1);
-    app.tick();
+    let (logging, logger) = logger(&logs().join(LOG_FILE));
+    let _ = logging.apply(level);
+    for &(level, message) in sent {
+        send(&*logger, level, "ashyo::runtime", message);
+    }
+    (app.logging, app.ui.log_level) = (Some(logging), level);
     command(&mut app, "/log");
-    app
+    (app, logger)
+}
+
+fn shown(app: &mut App, height: u16) -> Vec<String> {
+    let rows = box_at(app, 120, height).1;
+    let untimed = |row: &String| row.split_once(' ').map_or(row.clone(), |(_, rest)| rest.to_owned());
+    rows[1..].iter().filter(|row| !row.is_empty()).map(untimed).collect()
+}
+
+fn visible(app: &mut App) -> usize {
+    draw(app, 120, SHORT);
+    usize::from(app.box_content().height) - 1
+}
+
+fn numbered(logger: &dyn log::Log, count: usize) {
+    for n in 1..=count {
+        send(logger, Level::Info, "ashyo::runtime", &format!("Record {n}."));
+    }
+}
+
+fn record(n: usize) -> String {
+    format!("INFO  ashyo::runtime Record {n}.")
 }
 
 #[test]
-fn the_log_viewer_opens_on_this_sessions_tab() {
-    let mut app = session_log();
+fn a_record_reads_as_its_12_hour_time_then_its_padded_level_source_and_message() {
+    format::set_zone(jiff::tz::TimeZone::UTC);
+    let kept = Kept {
+        time: "2026-11-21T13:56:21Z".parse().unwrap(),
+        level: Level::Info,
+        target: "ashyo::runtime".to_owned(),
+        message: "Opened.".to_owned(),
+    };
+    assert_eq!(line(&kept), "01:56:21pm INFO  ashyo::runtime Opened.");
+}
+
+#[test]
+fn the_log_viewer_opens_on_the_tab_of_the_log_level() {
+    let (mut app, _logger) = viewer(LogLevel::Debug, &[]);
     assert_eq!(box_title(&mut app), "Log viewer");
-    assert_eq!(tab_bar(&mut app, 120, 30), (" This session   Log file".to_owned(), " This session ".to_owned()));
+    assert_eq!(tab_bar(&mut app, 120, 30), (" Error   Warn   Info   Debug   Trace".to_owned(), " Debug ".to_owned()));
 }
 
 #[test]
 fn shift_and_ctrl_tab_keep_the_log_viewers_tab() {
-    assert_shift_and_ctrl_tab_keep_the_view(&mut session_log());
+    assert_shift_and_ctrl_tab_keep_the_view(&mut viewer(LogLevel::Info, &[]).0);
 }
 
 #[test]
-fn this_sessions_records_show_oldest_first_in_the_themes_colours_one_made_in_the_tick_drawn_after_it() {
-    let mut app = session_log();
-    let buffer = draw(&mut app, 120, 30);
-    let (info, warn) = (row_of(&buffer, "INFO  ashyo::runtime Opened."), row_of(&buffer, "WARN  ureq A slow answer."));
-    assert_eq!(warn, info + 1, "time, level, target and message");
-    let warning = column_of(&row(&buffer, warn), "WARN");
-    assert_eq!((fg_at(&buffer, warning, info), fg_at(&buffer, warning, warn)), (P.text, P.warning));
+fn tab_steps_to_the_next_level_whose_tab_shows_it_and_every_more_severe_one() {
+    let (mut app, _logger) =
+        viewer(LogLevel::Debug, &[(Level::Error, "Failed."), (Level::Warn, "Slow."), (Level::Debug, "Looked.")]);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Tab]);
+    assert_eq!(tab_bar(&mut app, 120, 30).1, " Warn ", "Debug steps to Trace, then wraps to Error");
+    assert_eq!(shown(&mut app, 30), ["ERROR ashyo::runtime Failed.", "WARN  ashyo::runtime Slow."]);
 }
 
 #[test]
-fn this_sessions_records_show_beside_their_targets_the_first_highlighted() {
-    let mut app = session_log();
-    let buffer = draw(&mut app, 120, 30);
-    assert!(row(&buffer, row_of(&buffer, "╭Targets")).contains("╭Records"));
-    assert!(highlighted_target(&buffer, "ashyo::runtime") && !highlighted_target(&buffer, "ureq"));
+fn records_show_oldest_first_each_level_in_its_color() {
+    let (mut app, logger) = viewer(LogLevel::Info, &[(Level::Info, "Opened.")]);
+    send(&*logger, Level::Warn, "ureq", "A slow answer.");
+    assert_eq!(shown(&mut app, 30), ["INFO  ashyo::runtime Opened.", "WARN  ureq A slow answer."]);
+    let (buffer, window) = (draw(&mut app, 120, 30), app.box_content());
+    let (level, info, warn) = (window.x + 11, window.y + 1, window.y + 2);
+    let colors = (fg_at(&buffer, level, info), fg_at(&buffer, level, warn), fg_at(&buffer, level + 6, warn));
+    assert_eq!(colors, (P.text, P.warning, P.text), "the level alone in its color");
 }
 
 #[test]
-fn this_sessions_footer_notes_the_crates_keys_between_a_blank_row_and_esc() {
-    let mut app = session_log();
-    let keys = footer_rows(&mut app);
-    assert_eq!((keys[0].as_str(), keys.last().unwrap().as_str()), ("", "esc: close"));
-    assert_eq!(keys[1..keys.len() - 1].join(" "), SESSION_KEYS);
-}
-
-#[test]
-fn the_wheel_moves_no_target_and_down_picks_the_next() {
-    let mut app = session_log();
+fn a_record_too_long_for_the_box_wraps_at_its_width() {
+    let (mut app, logger) = viewer(LogLevel::Info, &[]);
     draw(&mut app, 120, 30);
-    let window = app.box_content();
-    mouse(&mut app, MouseEventKind::ScrollDown, window.x, window.y);
-    assert!(highlighted_target(&draw(&mut app, 120, 30), "ashyo::runtime"));
-    press(&mut app, &[KeyCode::Down]);
-    assert!(highlighted_target(&draw(&mut app, 120, 30), "ureq"));
+    let long = "x".repeat(usize::from(app.box_content().width));
+    send(&*logger, Level::Info, "ashyo::runtime", &long);
+    assert_eq!(shown(&mut app, 30), ["INFO  ashyo::runtime".to_owned(), long]);
 }
 
 #[test]
-fn esc_leaves_scrollback_before_it_closes_and_each_opening_leaves_it() {
-    let mut app = session_log();
-    press(&mut app, &[KeyCode::Char('h'), KeyCode::PageUp]);
-    assert_eq!(footer(&mut app), "esc: leave scrollback");
+fn a_tab_with_no_records_notes_that_in_the_muted_color() {
+    let (mut app, _logger) = viewer(LogLevel::Error, &[]);
+    let (buffer, window) = (draw(&mut app, 120, 30), app.box_content());
+    let note = cells(&buffer, window.y + 1, window.x, window.right());
+    assert_eq!((note.trim_end(), fg_at(&buffer, window.x, window.y + 1)), (NO_RECORDS, P.muted));
+}
+
+#[test]
+fn the_viewer_opens_scrolled_to_the_newest_record() {
+    let (mut app, logger) = viewer(LogLevel::Info, &[]);
+    let rows = visible(&mut app);
+    numbered(&*logger, rows + 1);
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!((footer(&mut app), app.boxes.len()), ("esc: close".to_owned(), 1));
-    press(&mut app, &[KeyCode::PageUp, KeyCode::Tab, KeyCode::Esc]);
-    assert!(app.boxes.is_empty(), "esc closes the box from the log file");
-    settle(&mut app);
     command(&mut app, "/log");
-    assert_eq!(footer(&mut app), "esc: close");
+    assert_eq!(shown(&mut app, SHORT), (2..=rows + 1).map(record).collect::<Vec<_>>());
+}
+
+#[test]
+fn records_made_while_the_viewer_shows_the_newest_scroll_into_view() {
+    let (mut app, logger) = viewer(LogLevel::Info, &[]);
+    let rows = visible(&mut app);
+    numbered(&*logger, rows + 1);
+    draw(&mut app, 120, SHORT);
+    send(&*logger, Level::Info, "ashyo::runtime", "Record 0.");
+    assert_eq!(shown(&mut app, SHORT).last(), Some(&record(0)));
+}
+
+#[test]
+fn scrolled_back_the_viewer_stays_where_it_is_as_records_arrive() {
+    let (mut app, logger) = viewer(LogLevel::Info, &[]);
+    let rows = visible(&mut app);
+    numbered(&*logger, rows + 1);
+    draw(&mut app, 120, SHORT);
+    press(&mut app, &[KeyCode::Up]);
+    send(&*logger, Level::Info, "ashyo::runtime", "Record 0.");
+    assert_eq!(shown(&mut app, SHORT), (1..=rows).map(record).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_wheel_turn_scrolls_the_records_by_rows() {
+    let (mut app, logger) = viewer(LogLevel::Info, &[]);
+    let rows = visible(&mut app);
+    numbered(&*logger, rows + WHEEL_STEP as usize);
+    draw(&mut app, 120, SHORT);
+    let window = app.box_content();
+    mouse(&mut app, MouseEventKind::ScrollUp, window.x, window.y + 1);
+    assert_eq!(shown(&mut app, SHORT), (1..=rows).map(record).collect::<Vec<_>>());
+}
+
+#[test]
+fn ctrl_a_selects_every_record_of_the_tab() {
+    let (mut app, _logger) = viewer(LogLevel::Info, &[(Level::Warn, "Slow."), (Level::Info, "Opened.")]);
+    draw(&mut app, 120, 30);
+    ctrl(&mut app, 'a');
+    let selected = app.selected_text().unwrap_or_default().lines().map(|line| line.split_once(' ').unwrap().1);
+    assert_eq!(selected.collect::<Vec<_>>(), ["WARN  ashyo::runtime Slow.", "INFO  ashyo::runtime Opened."]);
 }
 
 #[test]
 fn a_click_on_a_log_viewer_tab_switches_to_it() {
-    let mut app = session_log();
+    let (mut app, _logger) = viewer(LogLevel::Trace, &[(Level::Info, "Opened."), (Level::Trace, "Traced.")]);
     let buffer = draw(&mut app, 120, 30);
     let window = app.box_content();
-    let tabs = cells(&buffer, window.y, window.x, window.right());
-    click(&mut app, window.x + column_of(&tabs, "Log file"), window.y);
-    settle(&mut app);
-    assert_eq!(tab_bar(&mut app, 120, 30).1, " Log file ");
-    click(&mut app, window.x + column_of(&tabs, "This session"), window.y);
-    assert_shows(&mut app, "╭Records");
-}
-
-#[test]
-fn h_hides_the_targets_and_they_stay_hidden_when_the_viewer_opens_again() {
-    let mut app = session_log();
-    press(&mut app, &[KeyCode::Char('h')]);
-    assert_hides(&mut app, "╭Targets");
-    press(&mut app, &[KeyCode::Esc]);
-    command(&mut app, "/log");
-    assert_hides(&mut app, "╭Targets");
+    click(&mut app, window.x + column_of(&cells(&buffer, window.y, window.x, window.right()), "Info"), window.y);
+    assert_eq!(shown(&mut app, 30), ["INFO  ashyo::runtime Opened."]);
 }
 
 #[test]
@@ -119,10 +173,7 @@ fn the_log_level_row_applies_at_once() {
     app.logging = Some(Logging::new(&blocked));
     app.perform(Action::Set(Target::Ui("log_level"), json!("off")));
     command(&mut app, "/log");
-    assert_shows(&mut app, OFF);
-    press(&mut app, &[KeyCode::Tab]);
-    assert_shows(&mut app, OFF);
-    assert!(app.pending.is_empty() && footer(&mut app) == "esc: close", "nothing read");
+    assert_eq!(box_at(&mut app, 120, 30).1[0], OFF, "only the note, with no tabs");
     press(&mut app, &[KeyCode::Esc]);
     app.perform(Action::Set(Target::Ui("log_level"), json!("info")));
     let refused = format!("{}: ", blocked.join(LOG_FILE).display());
@@ -130,89 +181,12 @@ fn the_log_level_row_applies_at_once() {
     assert_eq!(app.ui.log_level, LogLevel::Info, "the level stays set");
 }
 
-fn logs() -> PathBuf {
-    staging::fixtures().join("logs")
-}
-
-fn log_file_tab() -> (App, mpsc::Sender<StreamEvent>) {
-    let (mut app, events) = start();
-    app.data = logs();
-    command(&mut app, "/log");
-    press(&mut app, &[KeyCode::Tab]);
-    draw(&mut app, 120, 30);
-    (app, events)
-}
-
-#[test]
-fn a_tail_past_its_limit_keeps_the_newest_lines_and_reports_the_cut() {
-    assert_eq!(tail(&logs().join("three-lines.log"), 2).unwrap(), ("Two.\nThree.".to_owned(), true));
-}
-
-#[test]
-fn the_log_file_tab_reads_ashyo_log_lossily_scrolled_to_its_newest_line() {
-    let (mut app, _events) = log_file_tab();
-    assert_eq!(box_at(&mut app, 120, 30).1[1], LOADING);
-    settle(&mut app);
-    let (_, rows) = box_at(&mut app, 120, 30);
-    assert_eq!(rows.last().map(String::as_str), Some("A bad \u{FFFD} byte."), "scrolled to the newest, read lossily");
-    assert_eq!(footer(&mut app), "/: find, n/N: next/previous match, esc: close");
-}
-
-#[test]
-fn the_log_file_tab_holds_no_search_while_it_has_no_row_to_show_it_on() {
-    let (mut app, _events) = log_file_tab();
-    settle(&mut app);
-    press(&mut app, &[KeyCode::Char('/')]);
-    draw(&mut app, 80, 12);
-    press(&mut app, &[KeyCode::Char('/')]);
-    assert!(app.search.is_none());
-}
-
-#[test]
-fn the_log_file_tabs_find_line_covers_its_top_row_on_the_shadow_and_scrolls_to_the_first_match() {
-    let (mut app, _events) = log_file_tab();
-    settle(&mut app);
-    press(&mut app, &[KeyCode::Home, KeyCode::Char('/')]);
-    draw(&mut app, 120, 30);
-    let window = app.box_content();
-    type_text(&mut app, "30 OF");
-    let drawn = draw(&mut app, 120, 30);
-    let shown = box_at(&mut app, 120, 30).1;
-    let line = (shown[1..3].join("|"), drawn[(window.x + 9, window.y + 1)].bg);
-    assert_eq!(line, ("🔍 30 OF|Line 2 of the log.".to_owned(), P.shadow), "its top row on the shadow");
-    click(&mut app, window.x + 1, window.y);
-    assert_eq!(box_at(&mut app, 120, 30).1, shown, "the tabs take no click meanwhile");
-    press(&mut app, &[KeyCode::Enter]);
-    let buffer = draw(&mut app, 120, 30);
-    let at = column_of(&row(&buffer, window.y + 1), "30 of");
-    assert_eq!(box_at(&mut app, 120, 30).1[1], "Line 30 of the log.", "the first match atop the window");
-    assert_eq!(buffer[(at, window.y + 1)].bg, P.accent, "the current match");
-    press(&mut app, &[KeyCode::Char('/')]);
-    drag(&mut app, (window.x, window.y + 5), (window.x, window.y + 1));
-    assert_eq!(box_at(&mut app, 120, 30).1[2], "Line 30 of the log.", "a drag onto the line scrolls up a row");
-}
-
-#[test]
-fn n_and_shift_n_step_through_the_log_file_tabs_matches_wrapping_both_ways() {
-    let (mut app, _events) = log_file_tab();
-    settle(&mut app);
-    press(&mut app, &[KeyCode::Home, KeyCode::Char('/')]);
-    type_text(&mut app, "30 OF");
-    press(&mut app, &[KeyCode::Enter, KeyCode::Char('N')]);
-    assert_eq!(box_at(&mut app, 120, 30).1[1], "Line 230 of the log.");
-    press(&mut app, &[KeyCode::Char('n')]);
-    assert_eq!(box_at(&mut app, 120, 30).1[1], "Line 30 of the log.");
-    let window = app.box_content();
-    let y = window.y + 2;
-    assert_eq!(drag_select(&mut app, (window.x, y), (window.x + 6, y)), "Line 31");
-}
-
 #[test]
 fn a_click_or_a_wheel_turn_outside_an_open_box_does_nothing() {
-    let (mut app, _events) = log_file_tab();
-    settle(&mut app);
+    let (mut app, logger) = viewer(LogLevel::Info, &[]);
     draw(&mut app, 240, 30);
     let window = app.box_content();
+    numbered(&*logger, usize::from(window.height));
     let selected = drag_select(&mut app, (window.x, window.y + 2), (window.x + 6, window.y + 2));
     click(&mut app, 1, window.y + 2);
     assert_eq!(app.selected_text(), Some(selected.as_str()), "a click on a side panel beside the box does nothing");
@@ -223,37 +197,5 @@ fn a_click_or_a_wheel_turn_outside_an_open_box_does_nothing() {
     mouse(&mut app, MouseEventKind::ScrollUp, window.x - 3, window.y + 2);
     assert_eq!(box_at(&mut app, 240, 30).1, shown, "nor does a wheel turn on the panel in the column beside it");
     click(&mut app, window.x + 2, window.y);
-    assert_eq!(tab_bar(&mut app, 240, 30).1, " This session ", "a click on the box over the panel reaches it");
-}
-
-#[test]
-fn the_log_file_tab_reads_ashyo_log_again_each_time_it_is_shown() {
-    let (mut app, _events) = log_file_tab();
-    settle(&mut app);
-    app.data = logs().join("fresh");
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
-    settle(&mut app);
-    assert_eq!(box_at(&mut app, 120, 30).1[1..3], ["Fresh.", ""], "read again, whole, on each showing");
-}
-
-#[test]
-fn a_drag_while_the_log_file_tab_reads_again_selects_nothing() {
-    let (mut app, _events) = log_file_tab();
-    settle(&mut app);
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
-    let window = app.box_content();
-    drag(&mut app, (window.x, window.y + 2), (window.x + 7, window.y + 2));
-    assert_eq!(app.selected_text(), None);
-}
-
-#[test]
-fn the_log_file_tab_shows_a_failed_read_in_the_error_colour() {
-    let (mut app, _events) = start();
-    app.data = staging::fixtures().join("absent");
-    command(&mut app, "/log");
-    press(&mut app, &[KeyCode::Tab]);
-    settle(&mut app);
-    let buffer = draw(&mut app, 120, 30);
-    let failure = "Could not read ashyo.log: No such file or directory (os error 2)";
-    assert_eq!(fg_at(&buffer, app.box_content().x, row_of(&buffer, failure)), P.error);
+    assert_eq!(tab_bar(&mut app, 240, 30).1, " Error ", "a click on the box over the panel reaches it");
 }
