@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use strum::IntoStaticStr;
 
 use super::app::{Action, Command, Failure, logged};
-use super::completion::{Choice, LOADING_MODELS, MODEL_ROWS, no_models};
+use super::completion::{Choice, LOADING_MODELS, no_models};
 use super::editor::{Editor, inserted, line_breaks};
 use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, width};
@@ -26,6 +26,8 @@ use super::text_editor::{TextEditor, Typed};
 use super::theme::{P, bold, fg, highlight};
 
 pub const NOTHING_TO_ADD: &str = "Nothing left to add.";
+
+pub const MODEL_ROWS: usize = 100;
 
 pub const LOADING: &str = "Loading…";
 

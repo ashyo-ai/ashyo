@@ -34,13 +34,12 @@ use super::app::{
     Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Live, Report, Transcript, Until,
 };
 use super::board::{
-    ACCOUNT_DELETION, ADD_ACCOUNT, Act, Board, Content, DELETE_ENTRY, List, Mode as BoardMode, NAME_REQUIRED,
-    NOTHING_TO_ADD,
+    ACCOUNT_DELETION, ADD_ACCOUNT, Act, Board, Content, DELETE_ENTRY, List, MODEL_ROWS, Mode as BoardMode,
+    NAME_REQUIRED, NOTHING_TO_ADD,
 };
 use super::chat;
 use super::clipboard;
 use super::commands::{COMMANDS, Command as SlashCommand, Unnumbered, argument_hint, message_numbers, sent_from};
-use super::completion::Source;
 use super::composer::Composer;
 use super::editor::Editor;
 use super::field::{Field, Target};
@@ -1001,17 +1000,9 @@ fn listed_providers() -> Vec<ModelProvider> {
         .collect()
 }
 
-fn dock_rows(app: &mut App) -> Vec<String> {
+fn dialog_rows(app: &mut App) -> Vec<String> {
     settle(app);
-    let buffer = draw(app, 80, 24);
-    let top = app.layout.dock_top();
-    (top..top + app.layout.dock).map(|y| row(&buffer, y)).collect()
-}
-
-fn dock_values(app: &mut App) -> Vec<String> {
-    settle(app);
-    let dock = app.dock.as_ref().expect("the dock is up");
-    dock.rows.iter().map(|row| row.value.clone()).collect()
+    box_at(app, 80, 24).1.into_iter().filter(|row| !row.is_empty()).collect()
 }
 
 fn koboldcpp_backend(path: &str, _: &str) -> (u16, String) {

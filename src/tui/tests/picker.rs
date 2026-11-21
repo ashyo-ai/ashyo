@@ -116,47 +116,52 @@ fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     );
 }
 
-fn loading_model_dock() -> (App, Gate, mpsc::Sender<StreamEvent>) {
-    let (mut app, events) = start();
+fn loading_model_dialog() -> (App, Gate) {
+    let (mut app, _events) = start();
     let held = Gate::default();
     app.list_models = held_listing(&held);
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     alt(&mut app, 'm');
-    (app, held, events)
+    (app, held)
 }
 
 #[test]
-fn a_model_dock_shows_a_loading_row_and_takes_keys_meanwhile() {
-    let (mut app, held, _events) = loading_model_dock();
-    let buffer = draw(&mut app, 80, 24);
-    let top = app.layout.dock_top();
-    assert_eq!((row(&buffer, top), fg_at(&buffer, 3, top)), ("   Loading models…".to_owned(), P.muted));
-    type_text(&mut app, "model-");
-    assert_eq!(composer(&app), "model-");
+fn the_models_box_shows_a_loading_line_while_its_listing_runs() {
+    let (mut app, held) = loading_model_dialog();
+    let (title, rows) = box_at(&mut app, 80, 24);
+    assert_eq!((title.as_str(), rows[0].as_str()), ("Models", " Loading models…"));
     held.open();
 }
 
 #[test]
-fn the_models_replace_the_loading_row_narrowed_by_what_was_typed() {
-    let (mut app, held, _events) = loading_model_dock();
-    type_text(&mut app, "model-");
+fn the_models_replace_the_loading_line_narrowed_by_what_was_typed_on_the_current_one() {
+    let (mut app, held) = loading_model_dialog();
+    type_text(&mut app, "model");
     held.open();
-    assert_eq!(dock_values(&mut app), ["test/model-1", "test/model-3"]);
+    assert_eq!(
+        dialog_rows(&mut app),
+        [
+            "🔍 model",
+            " Model One                             262144 context",
+            "»Model Three •                           8192 context"
+        ]
+    );
 }
 
 #[test]
 fn a_settings_failure_is_reported_again_after_a_key_only_when_the_list_covered_it_in_every_frame() {
-    let (mut app, held, _events) = loading_model_dock();
-    held.open();
-    for (mode, again) in [(0o644, false), (0o640, true)] {
+    let (mut app, _events) = start();
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    for (mode, typed, again) in [(0o644, "/ren", false), (0o640, "/", true)] {
+        replace(&mut app, typed);
         auth_at_mode(mode);
         app.refresh();
         draw(&mut app, 80, 24);
-        dock_rows(&mut app);
         press(&mut app, &[KeyCode::Down]);
         app.refresh();
-        assert_eq!(app.notice.is_some(), again, "shown over the loading row first, or only ever under the models");
+        assert_eq!(app.notice.is_some(), again, "shown over a one-row list, or only ever under a long one");
     }
 }
 
@@ -456,20 +461,6 @@ fn after_a_quit_no_open_lands() {
 }
 
 #[test]
-fn an_answer_behind_the_key_in_the_channel_that_closed_its_dock_is_dropped() {
-    let (mut app, held, events) = loading_model_dock();
-    let Some(Source::Loading(request)) = app.dock.as_ref().map(|dock| dock.source.clone()) else {
-        panic!("the picker is loading")
-    };
-    events.send(StreamEvent::Terminal(Ok(Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::CONTROL))))).unwrap();
-    let listed = vec![model("late/model", "Late", None)];
-    events.send(StreamEvent::Answered { request, answer: ashyo::runtime::Answer::Models(listed) }).unwrap();
-    app.drain_events();
-    assert!(app.dock.is_none() && take_report(&mut app).is_none());
-    held.open();
-}
-
-#[test]
 fn a_listing_workers_panic_is_a_failed_listing() {
     let (mut app, _events) = start();
     new_chat(&mut app);
@@ -477,8 +468,7 @@ fn a_listing_workers_panic_is_a_failed_listing() {
     app.list_models = Arc::new(|_, _| panic!("a listing panicked on purpose"));
     alt(&mut app, 'm');
     assert_eq!(failure(&mut app).as_deref(), Some("The model listing panicked."));
-    assert!(app.dock.is_none());
-    assert_hides(&mut app, "Loading models…");
+    assert!(app.boxes.is_empty(), "the failure closes the dialog");
 }
 
 #[test]
@@ -1034,7 +1024,7 @@ fn the_sort_keys_sort_only_the_list() {
     assert_eq!(app.ui.chat_sort_by, ChatSortBy::TimeModified);
 }
 
-fn model_dock() -> App {
+fn model_dialog() -> App {
     let (mut app, _events) = start();
     app.list_models = listing(models());
     new_chat(&mut app);
@@ -1049,112 +1039,111 @@ fn chat_model(app: &App) -> Option<&str> {
 }
 
 #[test]
-fn the_model_dock_lists_each_models_name_the_chats_marked_its_id_and_its_context_when_known() {
-    let mut app = model_dock();
-    assert_eq!(
-        dock_rows(&mut app),
-        [
-            "  »Model One      test/model-1                                 262144 context",
-            "   Auto Router    openrouter/auto",
-            "   Model Three •  test/model-3                                   8192 context",
-        ]
-    );
+fn the_model_dialog_lists_every_model_past_the_cap_settings_keeps_opening_on_the_current_one() {
+    let (mut app, _events) = start();
+    let named = |n: usize| model(&format!("test/model-{n}"), &format!("Model {n}"), None);
+    app.list_models = listing((0..=MODEL_ROWS).map(named).collect());
+    new_chat(&mut app);
+    on_openrouter(&mut app, &format!("test/model-{MODEL_ROWS}"));
+    alt(&mut app, 'm');
+    assert_eq!(dialog_rows(&mut app).last(), Some(&format!("»Model {MODEL_ROWS} •")));
 }
 
 #[test]
-fn tab_takes_no_model() {
-    let mut app = model_dock();
-    press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(composer(&app), "");
-}
-
-#[test]
-fn the_model_dock_narrows_by_name_or_id_in_any_case_and_says_when_nothing_matches() {
-    let mut app = model_dock();
-    for (typed, listed) in [("AUTO", vec!["openrouter/auto"]), ("model-", vec!["test/model-1", "test/model-3"])] {
-        replace(&mut app, typed);
-        assert_eq!(dock_values(&mut app), listed, "{typed}");
+fn the_model_dialog_narrows_by_name_or_id_in_any_case_and_says_when_nothing_matches() {
+    let mut app = model_dialog();
+    for typed in ["AUTO", "router/"] {
+        type_text(&mut app, typed);
+        assert_eq!(dialog_rows(&mut app), [format!("🔍 {typed}"), "»Auto Router".to_owned()], "{typed}");
+        press(&mut app, &[KeyCode::Esc]);
     }
-    type_text(&mut app, "x");
-    assert_eq!(dock_rows(&mut app), ["   No matches for \"model-x\"."]);
+    type_text(&mut app, "model-x");
+    assert_eq!(dialog_rows(&mut app), ["🔍 model-x", " No matches for \"model-x\"."]);
 }
 
 #[test]
-fn enter_sets_the_highlighted_model_and_empties_the_composer_in_one_undo_step() {
-    let mut app = model_dock();
-    type_text(&mut app, "model-");
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert!(app.dock.is_none() && composer(&app).is_empty());
-    assert_eq!(chat_model(&app), Some("test/model-3"));
-    ctrl(&mut app, 'z');
-    assert_eq!(composer(&app), "model-");
+fn enter_sets_the_highlighted_model_and_closes_the_dialog() {
+    let mut app = model_dialog();
+    press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
+    assert!(app.boxes.is_empty());
+    assert_eq!(chat_model(&app), Some("openrouter/auto"));
 }
 
 #[test]
-fn a_bare_model_command_opens_the_dock_and_esc_closes_it_unchanged() {
-    let mut app = model_dock();
+fn a_bare_model_command_opens_the_dialog_and_esc_clears_its_search_then_closes_it_unchanged() {
+    let mut app = model_dialog();
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/model");
-    assert_eq!(dock_values(&mut app).len(), 3);
+    type_text(&mut app, "auto");
     press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
-    assert!(app.dock.is_none() && chat_model(&app) == Some("test/model-3"));
+    assert_eq!(dialog_rows(&mut app).len(), 3, "the first esc clears the search");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty() && chat_model(&app) == Some("test/model-3"));
 }
 
 #[test]
-fn the_model_dock_says_when_there_are_no_models() {
+fn the_model_dialog_closes_with_the_chat_it_lists_for() {
+    let mut app = model_dialog();
+    let id = shown_chat(&app).id.clone();
+    let error = Error::BranchesNotLoaded { chat: id.clone(), reason: "Chat not loaded.".to_owned() };
+    app.handle_event(StreamEvent::BranchesFailed { chat_id: id, error });
+    assert!(matches!(app.boxes[..], [Surface::Picker(_)]), "the picker opens alone");
+}
+
+#[test]
+fn the_model_dialog_says_when_there_are_no_models() {
     let (mut app, _events) = start();
     app.list_models = listing(Vec::new());
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     alt(&mut app, 'm');
-    assert_eq!(dock_rows(&mut app), ["   No models."]);
+    assert_eq!(dialog_rows(&mut app), [" No models."]);
 }
 
 #[test]
-fn alt_m_opens_the_model_dock_only_from_an_empty_focused_composer_and_ctrl_p_never() {
-    let mut app = model_dock();
+fn alt_m_opens_the_model_dialog_only_from_an_empty_focused_composer_and_ctrl_p_never() {
+    let mut app = model_dialog();
     press(&mut app, &[KeyCode::Esc]);
     type_text(&mut app, "draft");
     alt(&mut app, 'm');
-    assert!(app.dock.is_none(), "only from an empty composer");
+    assert!(app.boxes.is_empty(), "only from an empty composer");
     app.composer.take();
     ctrl(&mut app, 'p');
-    assert!(app.dock.is_none(), "ctrl+p no longer opens it");
+    assert!(app.boxes.is_empty(), "ctrl+p never opens it");
     to_transcript(&mut app);
     alt(&mut app, 'm');
-    assert!(app.dock.is_none(), "only with the composer focused");
+    assert!(app.boxes.is_empty(), "only with the composer focused");
 }
 
 #[test]
 fn the_model_command_is_kept_in_the_history_and_the_chord_is_not() {
-    let mut app = model_dock();
+    let mut app = model_dialog();
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/model");
-    settle(&mut app);
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(chat_model(&app), Some("test/model-1"));
-    press(&mut app, &[KeyCode::Up]);
+    press(&mut app, &[KeyCode::Esc]);
+    alt(&mut app, 'm');
+    press(&mut app, &[KeyCode::Esc, KeyCode::Up]);
     assert_eq!(composer(&app), "/model");
 }
 
 #[test]
 fn a_model_command_with_an_id_sets_it_outright() {
-    let mut app = model_dock();
+    let mut app = model_dialog();
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/model some/unlisted-model");
-    assert!(app.dock.is_none() && composer(&app).is_empty());
+    assert!(app.boxes.is_empty() && composer(&app).is_empty());
     assert_eq!(chat_model(&app), Some("some/unlisted-model"));
 }
 
 #[test]
 fn a_model_command_with_two_words_is_refused() {
-    let mut app = model_dock();
+    let mut app = model_dialog();
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/model two words");
     assert_eq!(refused(&mut app).as_deref(), Some("usage: /model <id>"));
 }
 
-fn priced_dock() -> App {
+fn priced_dialog() -> App {
     let (mut app, _events) = start();
     let priced = |input, output, model| ashyo::provider::Model {
         price: Some(ashyo::provider::Price { input, output }),
@@ -1182,15 +1171,15 @@ fn priced_model_row(app: &mut App, width: u16) -> Vec<String> {
 }
 
 #[test]
-fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
-    let mut app = priced_dock();
+fn openrouter_prices_show_left_of_the_context_in_the_dialog_and_the_model_row() {
+    let mut app = priced_dialog();
     assert_eq!(
-        dock_rows(&mut app),
+        dialog_rows(&mut app),
         [
-            "  »Model One      test/model-1                  $3/$15 per M   262144 context",
-            "   Auto Router    openrouter/auto                             2000000 context",
-            "   Model Three •  test/model-3                          free",
-            "   Model Four     test/model-4              $0.5/$1.25 per M     8192 context",
+            " Model One              $3/$15 per M   262144 context",
+            " Auto Router                          2000000 context",
+            "»Model Three •                  free",
+            " Model Four         $0.5/$1.25 per M     8192 context",
         ],
         "dollars per million tokens in and out, free at zero, none for a router, the context at the edge"
     );
@@ -1208,19 +1197,16 @@ fn openrouter_prices_show_left_of_the_context_in_the_dock_and_the_model_row() {
 
 #[test]
 fn a_model_list_too_narrow_for_the_price_and_the_context_drops_the_context() {
-    let mut app = priced_dock();
-    let buffer = draw(&mut app, 38, 24);
-    let top = app.layout.dock_top();
-    let rows: Vec<String> = (top..top + app.layout.dock).map(|y| row(&buffer, y)).collect();
+    let mut app = priced_dialog();
     assert_eq!(
-        rows,
+        box_at(&mut app, 64, 24).1[..4],
         [
-            "  »Model One           $3/$15 per M",
-            "   Auto Router",
-            "   Model Three •               free",
-            "   Model Four      $0.5/$1.25 per M",
+            " Model One                   $3/$15 per M",
+            " Auto Router",
+            "»Model Three •                       free",
+            " Model Four              $0.5/$1.25 per M",
         ],
-        "the price takes the right edge of a dock too narrow for both"
+        "the price takes the right edge of a dialog too narrow for both"
     );
     assert_eq!(
         priced_model_row(&mut app, 80),
@@ -1236,11 +1222,11 @@ fn a_model_list_too_narrow_for_the_price_and_the_context_drops_the_context() {
 
 #[test]
 fn a_priced_list_with_no_context_puts_the_price_at_the_edge() {
-    let mut app = priced_dock();
-    replace(&mut app, "three");
+    let mut app = priced_dialog();
+    type_text(&mut app, "three");
     assert_eq!(
-        dock_rows(&mut app),
-        ["  »Model Three •  test/model-3                                           free"],
+        dialog_rows(&mut app),
+        ["🔍 three", "»Model Three •                                   free"],
         "at the right edge where the context would end"
     );
 }

@@ -16,6 +16,7 @@ mod inspector;
 mod library;
 mod logs;
 mod markdown;
+mod models;
 mod picker;
 mod popup;
 mod reader;

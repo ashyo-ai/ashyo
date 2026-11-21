@@ -15,6 +15,7 @@ use super::files::Files;
 use super::frame::Footer;
 use super::inspector::{Inspector, Itemization};
 use super::logs::Logs;
+use super::models::Models;
 use super::picker::{Entry, Picker};
 use super::tree::Tree;
 
@@ -23,6 +24,7 @@ pub enum Surface {
     Inspector(Inspector),
     Itemization(Box<Itemization>),
     Logs(Box<Logs>),
+    Models(Models),
     Picker(Picker),
     Tree(Box<Tree>),
     Files(Box<Files>),
@@ -96,6 +98,7 @@ impl Deref for Surface {
             Surface::Inspector(inspector) => inspector,
             Surface::Itemization(itemization) => &**itemization,
             Surface::Logs(logs) => &**logs,
+            Surface::Models(models) => models,
             Surface::Picker(picker) => picker,
             Surface::Tree(tree) => &**tree,
             Surface::Files(files) => &**files,
@@ -110,6 +113,7 @@ impl DerefMut for Surface {
             Surface::Inspector(inspector) => inspector,
             Surface::Itemization(itemization) => &mut **itemization,
             Surface::Logs(logs) => &mut **logs,
+            Surface::Models(models) => models,
             Surface::Picker(picker) => picker,
             Surface::Tree(tree) => &mut **tree,
             Surface::Files(files) => &mut **files,

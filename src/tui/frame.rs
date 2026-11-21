@@ -9,8 +9,8 @@ use ratatui::widgets::{Clear, Paragraph, Widget};
 
 use super::app::{App, Focus, Report, Selection};
 use super::commands::{COMMANDS, argument_hint};
-use super::completion::{Dock, LIMIT, LOADING_MODELS, Source, no_models};
-use super::format::{cut, spans_width, truncate, width, wrap_words};
+use super::completion::LIMIT;
+use super::format::{cut, truncate, width, wrap_words};
 use super::scroll::{LIST_CHROME, PAD, draw_list, draw_rows, follow_row};
 use super::status;
 use super::surface::Surface;
@@ -248,7 +248,7 @@ impl App {
 
     pub fn lay_out(&mut self) {
         self.composer.editor.set_width(self.transcript_width());
-        let rows = self.dock.as_ref().map_or(0, Dock::height);
+        let rows = self.dock.as_ref().map_or(0, |dock| dock.rows.len());
         self.layout = self.layout_with(rows);
         if let Some(dock) = &mut self.dock {
             let visible = usize::from(self.layout.dock);
@@ -468,22 +468,11 @@ impl App {
         let buffer = frame.buffer_mut();
         Clear.render(area, buffer);
         buffer.set_style(area, theme::screen().bg(P.shadow));
-        if dock.rows.is_empty() {
-            let why = match dock.source {
-                Source::Loading(..) => LOADING_MODELS.to_owned(),
-                _ => no_models(self.composer.text()),
-            };
-            buffer.set_line(self.transcript_left(), top, &Line::styled(why, fg(P.muted)), text as u16);
-            return;
-        }
-        let tails: Vec<String> = dock.rows.iter().map(|row| row.tail_within(text)).collect();
-        let tail_width = tails.iter().map(|tail| width(tail)).max().unwrap_or(0);
-        let tail_column = if tail_width > 0 { gap + tail_width } else { 0 };
         let names = dock.rows.iter().map(|row| width(&row.label));
-        let name_width = (names.max().unwrap_or(0)).min(text.saturating_sub(tail_column).max(1));
-        let description_width = text.saturating_sub(name_width + gap + tail_column);
-        let lines: Vec<Line> = (dock.rows.iter().zip(tails))
-            .map(|(row, tail)| {
+        let name_width = (names.max().unwrap_or(0)).min(text);
+        let description_width = text.saturating_sub(name_width + gap);
+        let lines: Vec<Line> = (dock.rows.iter())
+            .map(|row| {
                 let name = truncate(&row.label, name_width);
                 let pad = " ".repeat(name_width.saturating_sub(width(&name)));
                 let mut spans = vec![Span::raw(format!("{name}{pad}"))];
@@ -491,12 +480,6 @@ impl App {
                     let description = truncate(&row.description, description_width);
                     spans.push(Span::raw(" ".repeat(gap)));
                     spans.push(Span::styled(description, fg(P.muted)));
-                }
-                if tail_column > 0 {
-                    let taken = spans_width(&spans);
-                    let tail = format!("{tail:>tail_width$}");
-                    spans.push(Span::raw(" ".repeat(text.saturating_sub(tail_width + taken))));
-                    spans.push(Span::styled(tail, fg(P.muted)));
                 }
                 Line::from(spans)
             })

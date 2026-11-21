@@ -14,7 +14,7 @@ use super::commands::{
     CHAT, CLOSE, COMMANDS, DELETE, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, TEMP, TREE,
     UNHIDE, Unnumbered, lookup, message_numbers, sent_from,
 };
-use super::completion::{Dock, Source};
+use super::completion::Dock;
 use super::editor::{EditKind, copying, line_breaks};
 use super::field::Target;
 use super::format::{self, clusters};
@@ -356,30 +356,16 @@ impl App {
             KeyCode::Down => dock.step(1, visible),
             KeyCode::PageUp => dock.scroll(-(visible as isize), visible),
             KeyCode::PageDown => dock.scroll(visible as isize, visible),
-            KeyCode::Tab if dock.is_models() => {}
             KeyCode::Tab => {
                 let text = dock.accepted();
                 self.put_composer(text);
                 self.derive_dock();
             }
-            KeyCode::Enter => match dock.source {
-                Source::Commands => {
-                    let text = dock.accepted();
-                    self.put_composer(text);
-                    self.dock = None;
-                    self.submit();
-                }
-                Source::Loading(..) => self.dock = None,
-                Source::Models(..) => {
-                    let model = dock.rows.get(dock.cursor).map(|row| row.value.clone());
-                    self.dock = None;
-                    if let Some(model) = model {
-                        self.put_composer(String::new());
-                        let action = Action::Set(Target::Connection("model"), model.into());
-                        self.perform(action);
-                    }
-                }
-            },
+            KeyCode::Enter => {
+                let text = dock.accepted();
+                self.put_composer(text);
+                self.submit();
+            }
             KeyCode::Esc => self.dock = None,
             _ => return false,
         }
@@ -396,13 +382,7 @@ impl App {
     fn derive_dock(&mut self) {
         let temporary = self.chat().is_some_and(|chat| chat.temporary);
         let inspector = self.chat().is_some_and(|chat| chat.inspector);
-        let source = self.dock.take().map(|dock| dock.source);
-        let text = self.composer.text();
-        self.dock = match source {
-            Some(Source::Models(models, current)) => Some(Dock::models(models, current, text)),
-            Some(Source::Loading(request)) => Some(Dock::loading(request)),
-            _ => Dock::derive(text, temporary, inspector),
-        };
+        self.dock = Dock::derive(self.composer.text(), temporary, inspector);
     }
 
     fn request_model_picker(&mut self) {

@@ -9,8 +9,6 @@ use super::theme::{P, fg};
 
 pub const LIMIT: usize = 10;
 
-pub const MODEL_ROWS: usize = 100;
-
 pub const LOADING_MODELS: &str = "Loading models…";
 
 pub const CURRENT_MODEL: &str = " •";
@@ -34,15 +32,11 @@ impl<V> Choice<V> {
         Choice { value: value(self.value), label: self.label, description: self.description, tail: self.tail }
     }
 
-    pub fn tail_within(&self, columns: usize) -> String {
+    pub fn line(&self, columns: usize) -> Line<'static> {
         let whole = self.tail.join("  ");
         let fits = width(&whole) + 2 + NAME_FLOOR <= columns;
-        let tail = if fits { whole } else { self.tail.first().cloned().unwrap_or_default() };
-        tail.trim_start().to_owned()
-    }
-
-    pub fn line(&self, columns: usize) -> Line<'static> {
-        let text = self.tail_within(columns);
+        let shown = if fits { whole } else { self.tail.first().cloned().unwrap_or_default() };
+        let text = shown.trim_start().to_owned();
         let tail = width(&text);
         let room = columns.saturating_sub(if tail > 0 { tail + 2 } else { 0 });
         let label = truncate(&self.label, room);
@@ -98,16 +92,8 @@ impl Choice<String> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Source {
-    Commands,
-    Models(Vec<Model>, Option<String>),
-    Loading(u64),
-}
-
 #[derive(Debug, Clone)]
 pub struct Dock {
-    pub source: Source,
     pub rows: Vec<Choice<String>>,
     pub cursor: usize,
     pub offset: usize,
@@ -118,35 +104,6 @@ pub fn no_models(typed: &str) -> String {
 }
 
 impl Dock {
-    fn open(source: Source, rows: Vec<Choice<String>>) -> Dock {
-        Dock { source, rows, cursor: 0, offset: 0 }
-    }
-
-    pub fn models(models: Vec<Model>, current: Option<String>, filter: &str) -> Dock {
-        let filter = filter.trim().to_lowercase();
-        let matching = (models.iter())
-            .filter(|model| model.id.to_lowercase().contains(&filter) || model.name.to_lowercase().contains(&filter))
-            .take(MODEL_ROWS);
-        let rows = Choice::models(matching, current.as_deref().unwrap_or_default());
-        Dock::open(Source::Models(models, current), rows)
-    }
-
-    pub fn loading(request: u64) -> Dock {
-        Dock::open(Source::Loading(request), Vec::new())
-    }
-
-    pub fn awaits(&self, request: u64) -> bool {
-        self.source == Source::Loading(request)
-    }
-
-    pub fn height(&self) -> usize {
-        self.rows.len().max(1)
-    }
-
-    pub fn is_models(&self) -> bool {
-        matches!(self.source, Source::Models(..) | Source::Loading(..))
-    }
-
     pub fn derive(text: &str, temporary: bool, inspector: bool) -> Option<Dock> {
         let name = text.trim_start();
         if !name.starts_with('/') || name.contains(['\n', ' ']) {
@@ -165,21 +122,15 @@ impl Dock {
                 ..Choice::new(command.name.to_owned(), &command.name[1..])
             })
             .collect();
-        (!rows.is_empty()).then(|| Dock::open(Source::Commands, rows))
+        (!rows.is_empty()).then_some(Dock { rows, cursor: 0, offset: 0 })
     }
 
     pub fn step(&mut self, delta: isize, visible: usize) {
-        if self.rows.is_empty() {
-            return;
-        }
         self.cursor = self.cursor.saturating_add_signed(delta).min(self.rows.len() - 1);
         self.offset = follow_row(self.offset, self.cursor, visible, self.rows.len());
     }
 
     pub fn scroll(&mut self, rows: isize, visible: usize) {
-        if self.rows.is_empty() {
-            return;
-        }
         self.offset = moved(self.offset, rows, visible, self.rows.len());
         self.cursor = drag_row(self.cursor, self.offset, visible, self.rows.len());
     }

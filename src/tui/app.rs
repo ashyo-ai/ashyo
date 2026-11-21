@@ -29,6 +29,7 @@ use super::files::{self, Files, Pick};
 use super::format;
 use super::inspector::{Inspector, Itemization};
 use super::logs::Logs;
+use super::models::Models;
 use super::picker::{Entry, Picker};
 use super::popup::Popup;
 use super::search::Search;
@@ -244,7 +245,6 @@ pub enum Until<'a> {
 pub enum Awaiting {
     Box,
     Branch(String),
-    Dock(Option<String>),
     Test,
     Alert,
 }
@@ -845,6 +845,7 @@ impl App {
                 self.open_box(Surface::Board(Box::new(Board::settings(&runtime, chat)?)));
             }
             Action::Set(target, value) => {
+                self.boxes.pop_if(|surface| matches!(surface, Surface::Models(_)));
                 self.set(target, value)?;
                 self.answered(|mode| matches!(mode, Mode::Edit(_) | Mode::Text(_)));
             }
@@ -1326,6 +1327,7 @@ impl App {
         self.take(id);
         if self.chat().is_some_and(|chat| chat.id == id) {
             self.leave_draft();
+            self.boxes.retain(|surface| !matches!(surface, Surface::Models(_)));
             self.shown = None;
             return self.show_next();
         }
@@ -1481,13 +1483,11 @@ impl App {
         let list = Arc::clone(&self.list_models);
         let request =
             self.runtime.start_request("model listing", move |runtime| list(runtime, &listing).map(Answer::Models));
-        let current = self.chat().and_then(|chat| chat.status.model.clone());
-        if let Some(board) = self.board_mut() {
-            board.list_loading(Choosing::Models, request);
-            self.pending.insert(request, Awaiting::Box);
-        } else {
-            self.pending.insert(request, Awaiting::Dock(current));
-            self.dock = Some(Dock::loading(request));
+        self.pending.insert(request, Awaiting::Box);
+        let current = self.chat().and_then(|chat| chat.status.model.clone()).unwrap_or_default();
+        match self.board_mut() {
+            Some(board) => board.list_loading(Choosing::Models, request),
+            None => self.open_box(Surface::Models(Models::loading(current, request))),
         }
         Ok(())
     }
@@ -1729,19 +1729,6 @@ impl App {
                 }
             }
             Awaiting::Branch(chat_id) => self.branched(&chat_id, request, answer),
-            Awaiting::Dock(current) => {
-                if !self.dock.as_ref().is_some_and(|dock| dock.awaits(request)) {
-                    return;
-                }
-                self.dock = None;
-                match answer {
-                    Ok(Answer::Models(models)) => {
-                        self.dock = Some(Dock::models(models, current, self.composer.text()));
-                    }
-                    Ok(_) => {}
-                    Err(e) => self.fail(e.into()),
-                }
-            }
             Awaiting::Test => self.tested(request, &answer),
             Awaiting::Alert => {
                 if let Err(error) = answer {
