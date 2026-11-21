@@ -378,7 +378,6 @@ mod tests {
         ] {
             send(&*logger, level, target, message);
         }
-        assert!(session(&logging).is_empty(), "held");
         logging.apply(LogLevel::Info).unwrap();
         assert_eq!(log_file(&disk), ["INFO ashyo::runtime Kept, ours.", "WARN ureq Kept, theirs."]);
         assert_eq!(session(&logging), ["INFO  ashyo::runtime Kept, ours.", "WARN  ureq Kept, theirs."]);

@@ -116,13 +116,11 @@ impl Logging {
 
     pub fn since(&self, next: &mut u64, mut take: impl FnMut(u64, &Kept)) -> u64 {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if !matches!(state.sink, Sink::Holding) {
-            let from = (*next).max(state.left);
-            for (at, kept) in (from..).zip(state.kept.range((from - state.left) as usize..)) {
-                take(at, kept);
-            }
-            *next = state.left + state.kept.len() as u64;
+        let from = (*next).max(state.left);
+        for (at, kept) in (from..).zip(state.kept.range((from - state.left) as usize..)) {
+            take(at, kept);
         }
+        *next = state.left + state.kept.len() as u64;
         state.left
     }
 

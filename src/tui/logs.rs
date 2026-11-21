@@ -7,7 +7,6 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use log::Level;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
 use ratatui::text::Line;
 
 use super::app::Command;
@@ -30,16 +29,6 @@ const LEVEL_AT: usize = "12:00:00am ".len();
 pub fn line(kept: &Kept) -> String {
     let time = kept.time.to_zoned(format::zone()).strftime("%I:%M:%S%P");
     format!("{time} {:<5} {} {}", kept.level, kept.target, kept.message)
-}
-
-fn color(level: Level) -> Color {
-    match level {
-        Level::Error => P.error,
-        Level::Warn => P.warning,
-        Level::Info => P.text,
-        Level::Debug => P.dim,
-        Level::Trace => P.muted,
-    }
 }
 
 fn wrapped(text: &str, from: usize, width: usize) -> Vec<Range<usize>> {
@@ -152,8 +141,15 @@ impl Pane for Logs {
         let shown = self.reader.shown(window);
         let first = self.records.partition_point(|&(_, start, _)| start <= shown.start).saturating_sub(1);
         for &(_, start, level) in self.records.range(first..).take_while(|&&(_, start, _)| start < shown.end) {
+            let color = match level {
+                Level::Error => P.error,
+                Level::Warn => P.warning,
+                Level::Info => P.text,
+                Level::Debug => P.dim,
+                Level::Trace => P.muted,
+            };
             let at = start + LEVEL_AT;
-            self.reader.paint(buffer, window, &self.text, at..at + level.as_str().len(), fg(color(level)));
+            self.reader.paint(buffer, window, &self.text, at..at + level.as_str().len(), fg(color));
         }
         self.reader.paint_selection(buffer, window, &self.text);
     }
