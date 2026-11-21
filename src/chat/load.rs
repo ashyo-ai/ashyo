@@ -28,10 +28,6 @@ impl State {
     }
 }
 
-fn duration(turn: &Turn) -> f64 {
-    turn.active().duration()
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unloaded {
     pub above: usize,
@@ -63,7 +59,7 @@ impl Chat {
 
     pub fn meta(&self) -> Meta {
         let unread = self.unloaded.as_ref().map_or(0.0, |unloaded| unloaded.seconds.max(0.0));
-        let seconds = self.turns.iter().map(|turn| duration(turn)).sum::<f64>() + unread;
+        let seconds = self.turns.iter().map(|turn| turn.active().duration()).sum::<f64>() + unread;
         let tail = self.turns.last().map(|turn| turn.active());
         Meta {
             id: self.id.clone(),
@@ -80,7 +76,7 @@ impl Chat {
 
     pub(crate) fn open(store: &Store, config: &Config, rows: usize) -> Result<(Chat, Option<Reader>)> {
         let (bundle, reader) = store.reader(rows)?;
-        let read: f64 = bundle.turns.iter().map(|turn| duration(turn)).sum();
+        let read: f64 = bundle.turns.iter().map(|turn| turn.active().duration()).sum();
         #[expect(clippy::cast_precision_loss)]
         let seconds = bundle.meta.duration as f64 - read;
         let above = reader.total - reader.read();
@@ -98,8 +94,8 @@ impl Chat {
 
     pub(crate) fn merge(&mut self, batch: Vec<Arc<Turn>>) {
         let unloaded = self.unloaded.as_mut().expect("a chat takes batches while it loads");
-        unloaded.above = unloaded.above.saturating_sub(batch.len());
-        unloaded.seconds -= batch.iter().map(|turn| duration(turn)).sum::<f64>();
+        unloaded.above -= batch.len();
+        unloaded.seconds -= batch.iter().map(|turn| turn.active().duration()).sum::<f64>();
         self.turns_mut().splice(0..0, batch);
     }
 

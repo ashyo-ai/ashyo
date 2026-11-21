@@ -63,7 +63,8 @@ impl Runtime {
                 (chat, draft, (GenerationType::Send, None))
             }
             Generate::Swipe(turn_id) => {
-                let (chat, _, _) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
+                let chat = Runtime::streamable_chat(&mut shared, chat_id)?;
+                chat.find_turn(turn_id)?;
                 (chat.clone(), None, (GenerationType::Swipe, Some(turn_id)))
             }
         };

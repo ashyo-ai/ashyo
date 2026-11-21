@@ -374,11 +374,20 @@ impl Runtime {
             "load",
             move |runtime| runtime.load_rest(&loading, opening, reader),
             move |runtime, loaded| {
-                if let Err(error) = loaded.flatten()
-                    && let Some(error) = runtime.fail_load(&id, opening, error)
-                {
-                    runtime.lock().publish(StreamEvent::LoadFailed { chat_id: id, error });
+                let Err(error) = loaded.flatten() else {
+                    return;
+                };
+                let mut guard = runtime.lock();
+                let shared = &mut *guard;
+                if shared.open_chats.get(&id).is_none_or(|chat| chat.opening != opening) {
+                    return;
                 }
+                let chat = shared.open_chats.remove(&id).expect("the chat is open");
+                error!("Could not load chat {id}: {}", Chain(&error));
+                let name = catalog::display_name(&chat.meta());
+                runtime.put_away(shared, chat);
+                let error = Error::NotLoaded { chat: name, source: Box::new(error) };
+                shared.publish(StreamEvent::LoadFailed { chat_id: id, error });
             },
         );
     }
@@ -405,19 +414,6 @@ impl Runtime {
         drop(shared);
         info!("Loaded chat {id}: {count} turns");
         Ok(())
-    }
-
-    fn fail_load(&self, id: &str, opening: u64, error: Error) -> Option<Error> {
-        let mut guard = self.lock();
-        let shared = &mut *guard;
-        if shared.open_chats.get(id).is_none_or(|chat| chat.opening != opening) {
-            return None;
-        }
-        let chat = shared.open_chats.remove(id).expect("the chat is open");
-        error!("Could not load chat {id}: {}", Chain(&error));
-        let name = catalog::display_name(&chat.meta());
-        self.put_away(shared, chat);
-        Some(Error::NotLoaded { chat: name, source: Box::new(error) })
     }
 
     fn load_chat(&self, id: &str, viewed: bool, rows: usize) -> Result<Opened> {

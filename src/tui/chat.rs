@@ -1230,10 +1230,6 @@ impl Chat {
         self.places.get(&id).map(|&at| (at - self.base) as usize)
     }
 
-    fn find(&self, id: Uuid) -> Option<&TurnView> {
-        self.turns.get(self.place(id)?)
-    }
-
     pub fn block_at(&self, blocks: &Blocks, turn: usize) -> Option<usize> {
         blocks.turn(self.base + row(turn))
     }
@@ -1243,11 +1239,13 @@ impl Chat {
     }
 
     pub fn put(&mut self, turn: TurnView) {
-        if self.place(turn.id).is_some() { self.put_over(turn) } else { self.append(turn) }
-    }
-
-    fn put_over(&mut self, turn: TurnView) {
         let (at, id) = (turn.index as usize, turn.id);
+        if self.place(id).is_none() {
+            self.places.insert(id, self.base + row(at));
+            self.turns.push_back(turn);
+            self.revise(id);
+            return self.change(Change::Tail(at.saturating_sub(1)));
+        }
         let old = std::mem::replace(&mut self.turns[at], turn);
         let new = &self.turns[at];
         let (was, now) = (old.active().id, new.active().id);
@@ -1258,15 +1256,6 @@ impl Chat {
             self.bodies.get_mut().remove(&was);
         }
         self.change(Change::Turn(at));
-    }
-
-    fn append(&mut self, turn: TurnView) {
-        let at = turn.index as usize;
-        let id = turn.id;
-        self.places.insert(id, self.base + row(at));
-        self.turns.push_back(turn);
-        self.revise(id);
-        self.change(Change::Tail(at.saturating_sub(1)));
     }
 
     fn change(&mut self, change: Change) {
@@ -1468,14 +1457,12 @@ impl Chat {
     }
 
     pub fn edit_selected(&mut self) -> bool {
-        let [turn_id] = self.selected()[..] else {
+        let Some((at, _)) = self.selection().filter(|&(first, last)| first == last) else {
             return false;
         };
-        let Some(message) = self.find(turn_id).map(|turn| turn.active()) else {
-            return false;
-        };
-        let editor = Editor::new(message.content.to_string());
-        self.edit = Some(Edit { turn: turn_id, message: message.id, editor });
+        let turn = &self.turns[at];
+        let editor = Editor::new(turn.active().content.to_string());
+        self.edit = Some(Edit { turn: turn.id, message: turn.active().id, editor });
         true
     }
 
@@ -1895,7 +1882,7 @@ impl Chat {
             return None;
         };
         let placed = block.at.checked_sub(self.base).and_then(|at| self.turns.get(at as usize));
-        placed.filter(|turn| turn.id == *id).or_else(|| self.find(*id))
+        placed.filter(|turn| turn.id == *id).or_else(|| self.turns.get(self.place(*id)?))
     }
 
     pub fn block_rows(&self, block: &Block, look: &Look) -> Rows {

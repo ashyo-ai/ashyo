@@ -186,9 +186,9 @@ impl Runtime {
                 Intent::Send { sent }
             }
             Generate::Swipe(turn_id) => {
-                let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
-                chat.check_swipe_room(turn.id)?;
-                Intent::Swipe { turn_id: turn.id, message_id: message.id }
+                let chat = Runtime::streamable_chat(&mut shared, chat_id)?;
+                chat.check_swipe_room(turn_id)?;
+                Intent::Swipe { turn_id, message_id: chat.find_turn(turn_id)?.active().id }
             }
         };
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
@@ -203,18 +203,6 @@ impl Runtime {
         if let Some(chat) = shared.open_chat(chat_id) {
             chat.streaming = false;
         }
-    }
-
-    pub(super) fn active_message<'a>(
-        shared: &'a mut Shared,
-        chat_id: &str,
-        turn_id: Uuid,
-    ) -> Result<(&'a Chat, &'a Turn, &'a Message)> {
-        let chat = Runtime::streamable_chat(shared, chat_id)?;
-        let chat = &*chat;
-        let turn = chat.find_turn(turn_id)?;
-        let message = turn.active();
-        Ok((chat, turn, message))
     }
 
     pub fn start_stream(&self, generation: Generation) {
@@ -399,10 +387,9 @@ impl<'a> Connection<'a> {
 
     fn swipeable(&self, chat_id: &str, turn_id: Uuid, message_id: Uuid) -> Result<bool> {
         self.runtime.with_chat(chat_id, |chat| {
-            let tail = chat.turns.last().map(|turn| turn.id);
             chat.turn_message(turn_id, message_id)?;
-            let active = chat.find_turn(turn_id)?.active().id == message_id;
-            Ok(active && tail == Some(turn_id))
+            let tail = chat.turns.last().filter(|tail| tail.id == turn_id);
+            Ok(tail.is_some_and(|tail| tail.active().id == message_id))
         })?
     }
 
