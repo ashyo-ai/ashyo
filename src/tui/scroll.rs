@@ -1,10 +1,11 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::Line;
+use ratatui::widgets::{Clear, Widget};
 
-use super::format::wrap_words;
-use super::theme::{P, fg};
+use super::format::{width, wrap_words};
+use super::theme::{self, P, fg};
 
 pub const PAD: u16 = 1;
 
@@ -28,6 +29,17 @@ pub fn draw_window(buffer: &mut Buffer, area: Rect, lines: &[Line], offset: usiz
             buffer.set_style(Rect { y, height: 1, ..area }, style);
         }
     }
+}
+
+pub fn cover(buffer: &mut Buffer, area: Rect, fill: Color) {
+    let edges = [area.x.checked_sub(1), area.right().checked_sub(1)].into_iter().flatten();
+    for (x, y) in edges.flat_map(|x| (area.top()..area.bottom()).map(move |y| (x, y))) {
+        if width(buffer[(x, y)].symbol()) > 1 {
+            buffer.set_string(x, y, "  ", buffer[(x, y)].style());
+        }
+    }
+    Clear.render(area, buffer);
+    buffer.set_style(area, theme::screen().bg(fill));
 }
 
 pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {

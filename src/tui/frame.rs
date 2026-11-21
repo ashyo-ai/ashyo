@@ -5,13 +5,13 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph, Widget};
+use ratatui::widgets::Paragraph;
 
 use super::app::{App, Focus, Report, Selection};
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::LIMIT;
 use super::format::{cut, truncate, width, wrap_words};
-use super::scroll::{LIST_CHROME, PAD, draw_list, draw_rows, follow_row};
+use super::scroll::{LIST_CHROME, PAD, cover, draw_list, draw_rows, follow_row};
 use super::status;
 use super::surface::Surface;
 use super::tabs;
@@ -313,10 +313,8 @@ impl App {
         };
         let cleared = Rect { y: line.y, height: 1, ..taken };
         let fill = if let Some(Surface::Logs(_)) = self.boxes.last() { P.shadow } else { P.base };
-        frame.render_widget(Clear, cleared);
-        let buffer = frame.buffer_mut();
-        buffer.set_style(cleared, theme::screen().bg(fill));
-        search.line(buffer, line);
+        cover(frame.buffer_mut(), cleared, fill);
+        search.line(frame.buffer_mut(), line);
     }
 
     fn render_resize(&self, frame: &mut Frame) {
@@ -465,9 +463,7 @@ impl App {
         let (top, text) = (self.layout.dock_top(), self.transcript_width());
         let area = Rect::new(self.transcript_left() - PAD, top, text as u16 + LIST_CHROME, self.layout.dock);
         let gap = 2;
-        let buffer = frame.buffer_mut();
-        Clear.render(area, buffer);
-        buffer.set_style(area, theme::screen().bg(P.shadow));
+        cover(frame.buffer_mut(), area, P.shadow);
         let names = dock.rows.iter().map(|row| width(&row.label));
         let name_width = (names.max().unwrap_or(0)).min(text);
         let description_width = text.saturating_sub(name_width + gap);
@@ -484,7 +480,7 @@ impl App {
                 Line::from(spans)
             })
             .collect();
-        draw_list(buffer, area, &lines, dock.offset, Some((dock.cursor, highlight())));
+        draw_list(frame.buffer_mut(), area, &lines, dock.offset, Some((dock.cursor, highlight())));
     }
 
     fn footer(&self) -> Option<Footer> {
@@ -509,13 +505,7 @@ impl App {
             return;
         };
         let buffer = frame.buffer_mut();
-        for (x, y) in (area.top()..area.bottom()).flat_map(|y| [(area.x - 1, y), (area.right() - 1, y)]) {
-            if width(buffer[(x, y)].symbol()) > 1 {
-                buffer.set_string(x, y, "  ", buffer[(x, y)].style());
-            }
-        }
-        Clear.render(area, buffer);
-        buffer.set_style(area, theme::screen().bg(P.shadow));
+        cover(buffer, area, P.shadow);
         surface.render(buffer, content);
         draw_footer(buffer, &footer, window);
         let name = truncate(&surface.name(), title.width.into());
