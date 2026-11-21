@@ -463,8 +463,11 @@ impl App {
         }
         let text = line_breaks(text);
         self.set_focus(Focus::Composer);
+        let before = self.composer.text().to_owned();
         self.composer.edit(EditKind::Other, |editor| editor.insert_str(&text));
-        self.derive_dock();
+        if self.composer.text() != before {
+            self.derive_dock();
+        }
     }
 
     fn step_focus(&mut self, delta: isize) {
@@ -538,9 +541,6 @@ impl App {
         if plain(&key, KeyCode::Enter) {
             return self.submit();
         }
-        if self.composer.step_key(&key) {
-            return self.derive_dock();
-        }
         let arrow = plain(&key, KeyCode::Up) || plain(&key, KeyCode::Down);
         if arrow && self.history_key(key.code == KeyCode::Up) {
             return;
@@ -549,23 +549,20 @@ impl App {
             return self.run(command);
         }
         let word_back = key.code == KeyCode::Backspace
-            && (key.modifiers == KeyModifiers::CONTROL || key.modifiers == KeyModifiers::ALT);
-        let editor = &self.composer.editor;
-        if word_back && editor.selection().is_none() {
-            let line = editor.text()[..editor.cursor()].rfind('\n').map_or(0, |i| i + 1);
-            let cursor = editor.cursor();
-            if let Some(stop) = slash_segment(&editor.text()[line..cursor]) {
-                self.composer.edit(EditKind::Delete, |editor| {
-                    editor.begin_selection(line + stop);
-                    editor.extend_selection(cursor);
-                    editor.delete_selection();
-                });
-                return self.derive_dock();
-            }
+            && (key.modifiers == KeyModifiers::CONTROL || key.modifiers == KeyModifiers::ALT)
+            && self.composer.editor.selection().is_none();
+        let (before, cursor) = (self.composer.text().to_owned(), self.composer.editor.cursor());
+        let line = before[..cursor].rfind('\n').map_or(0, |i| i + 1);
+        if let Some(stop) = word_back.then(|| slash_segment(&before[line..cursor])).flatten() {
+            self.composer.edit(EditKind::Delete, |editor| {
+                editor.begin_selection(line + stop);
+                editor.extend_selection(cursor);
+                editor.delete_selection();
+            });
+        } else if !self.composer.step_key(&key) {
+            self.composer.handle_key(key);
         }
-        let before = self.composer.text().to_owned();
-        self.composer.handle_key(key);
-        if self.composer.text() != before || self.dock.is_some() {
+        if self.composer.text() != before {
             self.derive_dock();
         }
     }

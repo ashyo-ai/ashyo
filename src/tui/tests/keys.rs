@@ -570,6 +570,20 @@ fn typing_narrows_the_dock_and_tab_completes_its_command() {
 }
 
 #[test]
+fn a_key_or_paste_that_changes_no_text_keeps_the_docks_highlight() {
+    let mut app = docked();
+    app.read_clipboard = Box::new(|| Ok("/".to_owned()));
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    let (alt, control) = (KeyModifiers::ALT, KeyModifiers::CONTROL);
+    for (c, modifiers, why) in
+        [('j', alt, "unbound"), ('r', control, "no redo"), ('a', control, "select all"), ('v', control, "paste")]
+    {
+        chord(&mut app, KeyCode::Char(c), modifiers);
+        assert_eq!((composer(&app), app.dock.as_ref().map(|dock| dock.cursor)), ("/", Some(2)), "{why}");
+    }
+}
+
+#[test]
 fn esc_closes_the_dock_keeping_the_text_and_an_edit_derives_it_again() {
     let mut app = docked();
     type_text(&mut app, "settings");
