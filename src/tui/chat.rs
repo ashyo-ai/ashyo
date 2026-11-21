@@ -21,7 +21,7 @@ use super::app::{Action, Command, Generate, Live};
 use super::editor::{Editor, copying};
 use super::format::{self, fitting, wrap_ranges};
 use super::markdown::{self, Changed, Fenced, Flags, Rendering};
-use super::theme::{P, bold, fg};
+use super::theme::{P, bold, dim, fg};
 use super::transcript::{fold_into, folded};
 use super::tree::Kept;
 
@@ -2263,7 +2263,7 @@ impl Chat {
         let Card { turn, number, swiping, look } = *card;
         let Look { width, focused, now, ui, .. } = *look;
         let Some(message) = turn.active() else {
-            rows.push(Line::styled("(no message)", fg(P.muted)));
+            rows.push(Line::styled("(no message)", fg(if turn.hidden { dim(P.muted, P.text) } else { P.muted })));
             return;
         };
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
@@ -2344,9 +2344,13 @@ impl Chat {
                 rows.push(Line::default());
             }
         }
+        let (from, dimmed) = (rows.drawn.len(), turn.hidden && edit.is_none());
         match edit {
             Some(edit) => rows.field(edit, width, focused),
             None => self.body(rows, Said { which: (id, false), text: &content, streaming }, shape),
+        }
+        for span in rows.drawn[from..].iter_mut().filter(|_| dimmed).flat_map(|row| &mut row.line.spans) {
+            span.style.fg = Some(dim(span.style.fg.unwrap_or_default(), P.text));
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
             let (active, count) = match swiping {

@@ -1654,14 +1654,17 @@ fn first_hidden() -> App {
 }
 
 #[test]
-fn h_hides_the_marked_message_tagging_it_in_the_warning_colour() {
+fn h_hides_the_marked_message_tagging_it_in_the_warning_color_and_dimming_its_text_alone() {
     let mut app = first_hidden();
+    assert_eq!(hidden_turns(&app), [true, false, false]);
+    let emptied = Arc::make_mut(&mut shown_chat_mut(&mut app).turns[2].turn);
+    (emptied.hidden, emptied.active_message) = (true, None);
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "· hidden");
     let line = row(&buffer, y);
     let colors = (fg_at(&buffer, column_of(&line, "hidden"), y), fg_at(&buffer, column_of(&line, "· hidden"), y));
-    assert_eq!(colors, (P.warning, P.muted));
-    assert_eq!(hidden_turns(&app), [true, false, false]);
+    let texts = ["message 0", "message 1", "(no message)"].map(|text| fg_at(&buffer, 2, row_of(&buffer, text)));
+    assert_eq!((colors, texts), ((P.warning, P.muted), [dim(P.text, P.text), P.text, dim(P.muted, P.text)]));
 }
 
 #[test]
