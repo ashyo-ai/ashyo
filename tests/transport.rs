@@ -80,7 +80,7 @@ fn a_silent_call_is_abandoned_at_the_read_timeout_and_logged_once() {
         (200, String::new())
     });
     let mark = logs::mark();
-    let error = runtime.http_get(&url("silent.test"), &[], "Failed.", &Stop::cancellable()).unwrap_err();
+    let error = runtime.http_get(&url("silent.test"), &[], "Failed.", &Stop::cancelable()).unwrap_err();
     assert!(matches!(error, Error::Stalled), "{error:?}");
     assert_one_stall(mark, "silent.test");
     gate.open();
@@ -133,7 +133,7 @@ fn a_requests_debug_form_leaves_out_its_api_key() {
 }
 
 #[test]
-fn a_send_cancelled_while_it_waits_returns_without_its_answer() {
+fn a_send_canceled_while_it_waits_returns_without_its_answer() {
     let routes = Routes::default();
     let request = request("held.test", 300);
     let cancel = request.clone();
@@ -147,29 +147,29 @@ fn a_send_cancelled_while_it_waits_returns_without_its_answer() {
 }
 
 #[test]
-fn a_call_cancelled_while_it_waits_is_cancelled() {
+fn a_call_canceled_while_it_waits_is_canceled() {
     let routes = Routes::default();
-    let stop = Stop::cancellable();
+    let stop = Stop::cancelable();
     let cancel = stop.clone();
     let _requests = routes.route("held.test", move |_, _| {
         cancel.cancel();
         (200, String::new())
     });
     let result = on(&routes).http_get(&url("held.test"), &[], "Failed.", &stop);
-    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(matches!(result, Err(Error::Canceled)), "{result:?}");
 }
 
 #[test]
-fn a_send_or_call_cancelled_before_it_starts_sends_nothing() {
+fn a_send_or_call_canceled_before_it_starts_sends_nothing() {
     let routes = Routes::default();
     let _requests = routes.route("stub.test", |_, _| (200, String::new()));
     let runtime = on(&routes);
     let request = request("stub.test", 300);
     request.cancel();
     assert!(runtime.send_request(&request).unwrap().is_none());
-    let stop = Stop::cancellable();
+    let stop = Stop::cancelable();
     stop.cancel();
     let result = runtime.http_get(&url("stub.test"), &[], "Failed.", &stop);
-    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(matches!(result, Err(Error::Canceled)), "{result:?}");
     assert_eq!(routes.requests(), 0);
 }

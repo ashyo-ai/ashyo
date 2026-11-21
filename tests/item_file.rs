@@ -95,8 +95,8 @@ fn an_item_file_is_refused_for_anything_its_export_would_not_write() {
         (json!({}), "Not a valid item file.".to_owned()),
         (json!({"kind": "lorebook", "name": "Lore"}), "Unknown item kind \"lorebook\".".to_owned()),
         (
-            json!({"kind": "persona", "name": "Ada", "description": "", "colour.hue": "red"}),
-            "Unknown key \"colour.hue\" in this persona.".to_owned(),
+            json!({"kind": "persona", "name": "Ada", "description": "", "color.hue": "red"}),
+            "Unknown key \"color.hue\" in this persona.".to_owned(),
         ),
         (
             json!({"kind": "context_template", "name": "Rows", "rows": [{"section": "persona", "bogus": 1}]}),

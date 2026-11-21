@@ -23,7 +23,7 @@ pub enum Error {
     #[error("Error: {0}")]
     Stream(String),
     #[error("The request was cancelled.")]
-    Cancelled,
+    Canceled,
     #[error("Failed to decode JSON: {0}")]
     Decode(serde_json::Error),
 }

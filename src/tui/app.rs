@@ -824,8 +824,8 @@ impl App {
                     session.reproject(&runtime)?;
                 }
             }
-            Action::LabelTurn(spot, label) => self.labelled(runtime.label_turn(&self.chat_id()?, &spot, &label)?),
-            Action::ClearLabel(spot) => self.labelled(runtime.clear_label(&self.chat_id()?, &spot)?),
+            Action::LabelTurn(spot, label) => self.labeled(runtime.label_turn(&self.chat_id()?, &spot, &label)?),
+            Action::ClearLabel(spot) => self.labeled(runtime.clear_label(&self.chat_id()?, &spot)?),
             Action::SetTreeView(kind) => runtime.set_tree_view(&self.chat_id()?, kind)?,
             Action::ForkChat(spot) => {
                 self.close_tree();
@@ -1355,11 +1355,11 @@ impl App {
         }
     }
 
-    fn labelled(&mut self, labelled: runtime::Labelled) {
+    fn labeled(&mut self, labeled: runtime::Labeled) {
         if let Some(Surface::Tree(tree)) = self.boxes.last_mut() {
-            tree.labelled(&labelled.spot);
+            tree.labeled(&labeled.spot);
         }
-        if let Some(turn) = labelled.turn {
+        if let Some(turn) = labeled.turn {
             self.put(turn);
         }
     }

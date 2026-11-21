@@ -52,7 +52,7 @@ impl Request {
             label,
             connect_timeout: Duration::from_secs(backend.connect_timeout.unsigned_abs()),
             parse_error: Arc::new(parse_error),
-            stop: Stop::cancellable(),
+            stop: Stop::cancelable(),
             ..Request::call("POST", url, headers, prompt, read_timeout)
         }
     }

@@ -66,7 +66,7 @@ pub enum Branching {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Labelled {
+pub struct Labeled {
     pub spot: Spot,
     pub turn: Option<TurnView>,
 }
@@ -187,13 +187,9 @@ pub struct Runtime {
 
 type Opened = (Option<ChatView>, Option<(u64, chat::Reader)>);
 
-fn relabel(
-    chat: &mut Chat,
-    spot: &Spot,
-    label: impl FnOnce(&mut Chat) -> chat::Result<Spot>,
-) -> chat::Result<Labelled> {
+fn relabel(chat: &mut Chat, spot: &Spot, label: impl FnOnce(&mut Chat) -> chat::Result<Spot>) -> chat::Result<Labeled> {
     let (spot, turn) = changed(chat, spot.turn, label)?;
-    Ok(Labelled { spot, turn: turn.was.is_some().then_some(turn) })
+    Ok(Labeled { spot, turn: turn.was.is_some().then_some(turn) })
 }
 
 struct Loading<'a> {
@@ -656,11 +652,11 @@ impl Runtime {
         })
     }
 
-    pub fn label_turn(&self, chat_id: &str, spot: &Spot, label: &str) -> Result<Labelled> {
+    pub fn label_turn(&self, chat_id: &str, spot: &Spot, label: &str) -> Result<Labeled> {
         self.change_chat(chat_id, |chat| relabel(chat, spot, |chat| chat.label_turn(spot, label)))
     }
 
-    pub fn clear_label(&self, chat_id: &str, spot: &Spot) -> Result<Labelled> {
+    pub fn clear_label(&self, chat_id: &str, spot: &Spot) -> Result<Labeled> {
         self.change_chat(chat_id, |chat| relabel(chat, spot, |chat| chat.clear_label(spot)))
     }
 

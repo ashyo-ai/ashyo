@@ -622,7 +622,7 @@ impl Tree {
         self.popup.as_ref()
     }
 
-    pub fn labelled(&mut self, now: &Spot) {
+    pub fn labeled(&mut self, now: &Spot) {
         self.popup = None;
         if let Some((old, _)) = self.labeling.take() {
             self.moved = Some((old, *now));

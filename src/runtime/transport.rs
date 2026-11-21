@@ -79,7 +79,7 @@ impl Runtime {
     ) -> Result<String> {
         let label = transport::endpoint(url)?;
         if stop.stopped() {
-            return Err(Error::Cancelled);
+            return Err(Error::Canceled);
         }
         let read_timeout = self.read_timeout();
         let reply = if stop.can_stop() {
@@ -88,7 +88,7 @@ impl Runtime {
                 let _ = results.send(work(&*network, &stopping));
             });
             let waited = self.wait_for_worker(&mut worker, stop, CALL_CONNECT_TIMEOUT, read_timeout, &label)?;
-            waited.ok_or(Error::Cancelled)?
+            waited.ok_or(Error::Canceled)?
         } else {
             work(&*self.network, stop)
         };

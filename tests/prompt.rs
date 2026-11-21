@@ -409,7 +409,7 @@ fn strict_inserts_a_leading_user_message() {
 }
 
 #[test]
-fn single_user_collapses_everything_into_one_user_message_labelled_by_speaker() {
+fn single_user_collapses_everything_into_one_user_message_labeled_by_speaker() {
     let mut config = config();
     let mut chat = messages_chat(&mut config, &json!([{"section": "system_prompt"}, {"section": "character"}]));
     stage_context(&mut config, json!({"prompt_post_processing": "single_user"}));

@@ -431,7 +431,7 @@ fn copied_range() -> (App, String) {
 }
 
 #[test]
-fn the_status_lines_range_matches_and_copy_read_in_the_text_colour() {
+fn the_status_lines_range_matches_and_copy_read_in_the_text_color() {
     let (mut app, base) = copied_range();
     let buffer = draw(&mut app, 120, 24);
     let line = row(&buffer, 22);
@@ -2287,7 +2287,7 @@ fn with_no_chat_shown_a_settings_failure_is_reported_once_remembered_by_the_app(
 }
 
 #[test]
-fn up_recalls_a_command_that_ran_and_no_refused_held_or_cancelled_send_nor_a_quit_that_asked() {
+fn up_recalls_a_command_that_ran_and_no_refused_held_or_canceled_send_nor_a_quit_that_asked() {
     let (mut app, _events) = start();
     new_chat(&mut app);
     for text in ["Hi", "/delte 3", "/inspect", "Hi"] {
@@ -2547,7 +2547,7 @@ fn each_alternate_keeps_its_timing_choice_and_a_new_swipe_streams_and_finishes_w
 }
 
 #[test]
-fn a_system_message_shows_its_name_and_tree_role_in_the_text_colour() {
+fn a_system_message_shows_its_name_and_tree_role_in_the_text_color() {
     let (mut app, _events) = start();
     chat_of(&mut app, &[User("Hello."), System("The storm passes.")]);
     let buffer = draw(&mut app, 80, 24);

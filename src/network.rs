@@ -17,15 +17,15 @@ thread_local! {
     static CANCEL: RefCell<Option<Stop>> = const { RefCell::new(None) };
 }
 
-struct Cancelling(Option<Stop>);
+struct Canceling(Option<Stop>);
 
-impl Cancelling {
-    fn by(stop: &Stop) -> Cancelling {
-        Cancelling(CANCEL.replace(stop.can_stop().then(|| stop.clone())))
+impl Canceling {
+    fn by(stop: &Stop) -> Canceling {
+        Canceling(CANCEL.replace(stop.can_stop().then(|| stop.clone())))
     }
 }
 
-impl Drop for Cancelling {
+impl Drop for Canceling {
     fn drop(&mut self) {
         CANCEL.set(self.0.take());
     }
@@ -35,7 +35,7 @@ fn cancellation() -> Option<Stop> {
     CANCEL.with_borrow(Clone::clone)
 }
 
-fn cancelled_error() -> ureq::Error {
+fn canceled_error() -> ureq::Error {
     ureq::Error::Io(io::Error::new(io::ErrorKind::ConnectionAborted, "the request was cancelled"))
 }
 
@@ -62,7 +62,7 @@ impl<T: Transport> BoundedReads<T> {
         let deadline = timeout.not_zero().and_then(|limit| Instant::now().checked_add(*limit));
         loop {
             if cancel.stopped() {
-                return Err(cancelled_error());
+                return Err(canceled_error());
             }
             let slice = deadline.map_or(WAIT_INTERVAL, |deadline| {
                 deadline.saturating_duration_since(Instant::now()).min(WAIT_INTERVAL)
@@ -86,7 +86,7 @@ impl<T: Transport> Transport for BoundedReads<T> {
 
     fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
         if cancellation().is_some_and(|cancel| cancel.stopped()) {
-            return Err(cancelled_error());
+            return Err(canceled_error());
         }
         self.inner.transmit_output(amount, timeout)
     }
@@ -172,7 +172,7 @@ struct StreamBody {
 
 impl Read for StreamBody {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let _cancelling = Cancelling::by(&self.stop);
+        let _canceling = Canceling::by(&self.stop);
         self.reader.read(buffer).map_err(|error| {
             let inner = error.get_ref().and_then(|inner| inner.downcast_ref::<ureq::Error>());
             if inner.is_some_and(|inner| matches!(inner, ureq::Error::Timeout(_))) {
@@ -202,7 +202,7 @@ impl Sockets {
 
 impl Network for Sockets {
     fn call(&self, request: &Request, stop: &Stop) -> transport::Result<Response> {
-        let _cancelling = Cancelling::by(stop);
+        let _canceling = Canceling::by(stop);
         let response = self.send(request, Some(request.read_timeout))?;
         let status = response.status().as_u16();
         let body = response.into_body().into_with_config().limit(u64::MAX).read_to_string();
@@ -212,7 +212,7 @@ impl Network for Sockets {
     }
 
     fn stream(&self, request: &Request, stop: &Stop) -> transport::Result<Box<dyn Read + Send>> {
-        let _cancelling = Cancelling::by(stop);
+        let _canceling = Canceling::by(stop);
         let response = self.send(request, None)?;
         let status = response.status().as_u16();
         let mut body = response.into_body();

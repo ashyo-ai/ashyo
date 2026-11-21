@@ -8,7 +8,7 @@ pub struct Stop {
 }
 
 impl Stop {
-    pub fn cancellable() -> Stop {
+    pub fn cancelable() -> Stop {
         Stop { own: Some(Arc::new(AtomicBool::new(false))), runtime: None }
     }
 

@@ -44,7 +44,7 @@ fn endpoint_down_or_stopped(error: &(dyn std::error::Error + 'static)) -> bool {
             Some(
                 transport::Error::EndpointRefused { .. }
                     | transport::Error::EndpointUnavailable { .. }
-                    | transport::Error::Cancelled
+                    | transport::Error::Canceled
             )
         )
     })
@@ -425,11 +425,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_refused_unavailable_or_cancelled_endpoint_anywhere_in_the_causes_is_down_or_stopped_and_nothing_else() {
+    fn a_refused_unavailable_or_canceled_endpoint_anywhere_in_the_causes_is_down_or_stopped_and_nothing_else() {
         let down = [
             transport::Error::EndpointRefused { message: None },
             transport::Error::EndpointUnavailable { label: "127.0.0.1:5001".to_owned(), seconds: 3 },
-            transport::Error::Cancelled,
+            transport::Error::Canceled,
         ];
         for error in down {
             assert!(endpoint_down_or_stopped(&error), "{error}");
