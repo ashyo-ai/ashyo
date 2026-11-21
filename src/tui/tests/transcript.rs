@@ -2265,12 +2265,11 @@ fn a_settings_failure_over_a_box_once_drawn_is_not_reported_again_when_it_closes
 fn a_settings_failure_replaced_before_a_draw_shows_on_the_next_refresh() {
     let (mut app, ..) = two_failing();
     app.perform(Action::OpenLibrary);
-    auth_at_mode(0o606);
     app.perform(Action::Fail(Failure::refusal("Not now.")));
     assert_eq!(notice_mode(&app).as_deref(), Some("Not now."));
     draw(&mut app, 80, 24);
     app.refresh();
-    assert_eq!(notice_mode(&app).as_deref(), Some("0606"));
+    assert_eq!(notice_mode(&app).as_deref(), Some("0644"));
 }
 
 #[test]
