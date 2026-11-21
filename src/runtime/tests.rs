@@ -349,7 +349,7 @@ impl Orphaning {
         let runtime = runtime();
         let id = runtime.create_chat();
         let turn = runtime.add_message(&id, chat::Role::User, "Hello.").unwrap();
-        let hello = (turn.id, turn.active().unwrap().id);
+        let hello = (turn.id, turn.active().id);
         runtime.flush();
         let name = runtime.catalog_entry(&id).unwrap().name;
         Orphaning { runtime, id, name, hello }

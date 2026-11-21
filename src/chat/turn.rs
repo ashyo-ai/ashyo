@@ -98,16 +98,9 @@ impl Turn {
     }
 
     pub fn with_source(message: Message, source: &Source) -> Turn {
-        let mut turn = Turn {
-            id: source.id(),
-            hidden: false,
-            time_created: source.now(),
-            time_modified: None,
-            active_message: None,
-            alternates: Vec::new(),
-        };
-        turn.append_item(message, source.now());
-        turn
+        let (id, time_created) = (source.id(), source.now());
+        let time_modified = Some(source.now());
+        Turn { id, hidden: false, time_created, time_modified, active_message: 0, alternates: vec![message] }
     }
 
     pub(super) fn mark_moved(&mut self) {
@@ -128,8 +121,8 @@ impl Turn {
         self.alternates.iter().position(|message| message.id == id)
     }
 
-    pub fn active(&self) -> Option<&Message> {
-        self.active_message.map(|index| &self.alternates[usize::from(index)])
+    pub fn active(&self) -> &Message {
+        &self.alternates[usize::from(self.active_message)]
     }
 
     pub fn mark_modified(&mut self, now: Timestamp) {
@@ -137,21 +130,19 @@ impl Turn {
     }
 
     pub fn append_item(&mut self, message: Message, now: Timestamp) {
-        self.active_message = Some(swipe(self.alternates.len()));
+        self.active_message = swipe(self.alternates.len());
         self.alternates.push(message);
         self.mark_modified(now);
     }
 
     pub fn cycle(&mut self, direction: Direction, now: Timestamp) {
-        if let Some(active) = self.active_message.map(usize::from) {
-            let count = self.item_count();
-            let next = match direction {
-                Direction::Left => active + count - 1,
-                Direction::Right => active + 1,
-            };
-            self.active_message = Some(swipe(next % count));
-            self.mark_modified(now);
-        }
+        let (active, count) = (usize::from(self.active_message), self.item_count());
+        let next = match direction {
+            Direction::Left => active + count - 1,
+            Direction::Right => active + 1,
+        };
+        self.active_message = swipe(next % count);
+        self.mark_modified(now);
     }
 
     pub fn has_room(&self) -> bool {

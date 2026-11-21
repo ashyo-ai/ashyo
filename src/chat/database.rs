@@ -441,7 +441,7 @@ fn turn_values(turn: &Turn) -> Vec<Column> {
         Column::Integer(i64::from(turn.hidden)),
         Column::Integer(turn.time_created.as_microsecond()),
         turn.time_modified.map_or(Column::Null, |time| Column::Integer(time.as_microsecond())),
-        turn.active_message.map_or(Column::Null, |active| Column::Integer(i64::from(active))),
+        Column::Integer(i64::from(turn.active_message)),
     ]
 }
 
@@ -748,13 +748,13 @@ const TURN_COLUMNS: &str = "position, id, hidden, time_created, time_modified, a
 
 fn read_turn(row: &Row) -> Done<(i64, Turn)> {
     let active: Option<i64> = row.get(5)?;
-    let active = active.map(|active| u16::try_from(active).map_err(|_| corrupt("an active message")));
+    let active = active.and_then(|active| u16::try_from(active).ok()).ok_or_else(|| corrupt("an active message"))?;
     let turn = Turn {
         id: required_id(row, 1, "an id")?,
         hidden: row.get(2)?,
         time_created: time(row.get(3)?)?,
         time_modified: row.get::<_, Option<i64>>(4)?.map(time).transpose()?,
-        active_message: active.transpose()?,
+        active_message: active,
         alternates: Vec::new(),
     };
     Ok((row.get(0)?, turn))
@@ -908,7 +908,7 @@ fn place_messages(turn: &mut Turn, mut messages: Vec<(i64, Message)>) -> Done<()
     let mut alternates = Vec::with_capacity(messages.len());
     alternates.extend(messages.into_iter().map(|(_, message)| message));
     turn.alternates = alternates;
-    if turn.active_message.is_none_or(|active| usize::from(active) >= turn.alternates.len()) {
+    if usize::from(turn.active_message) >= turn.alternates.len() {
         return Err(corrupt("an active message"));
     }
     Ok(())

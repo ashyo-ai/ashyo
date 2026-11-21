@@ -706,7 +706,7 @@ fn add_model_turn(app: &App, id: &str, content: &str, reasoning: &str) -> TurnVi
 }
 
 fn said(turn: &mut TurnView) -> &mut Message {
-    let at = usize::from(turn.active_message.expect("the turn shows a message"));
+    let at = usize::from(turn.active_message);
     &mut Arc::make_mut(&mut turn.turn).alternates[at]
 }
 
@@ -731,7 +731,7 @@ fn delta(chat_id: &str, content: &str) -> StreamEvent {
 
 fn transcript(app: &App) -> Vec<String> {
     let turns = &shown_chat(app).turns;
-    turns.iter().map(|turn| turn.active().map_or_else(String::new, |message| message.content.to_string())).collect()
+    turns.iter().map(|turn| turn.active().content.to_string()).collect()
 }
 
 fn chat_with_turns(app: &mut App, count: usize) -> String {
@@ -1185,7 +1185,7 @@ fn header(app: &App) -> String {
 }
 
 fn participant_and_time(app: &App) -> (String, String) {
-    let message = shown_chat(app).turns[0].active().unwrap();
+    let message = shown_chat(app).turns[0].active();
     (message.participant.to_string(), super::format::time(message.time_created))
 }
 
@@ -1237,7 +1237,7 @@ fn long_chat(app: &mut App, count: usize) -> String {
 
 fn turn_id(app: &App, said: &str) -> Uuid {
     let turns = &shown_chat(app).turns;
-    let turn = turns.iter().find(|turn| turn.active().is_some_and(|message| message.content.contains(said)));
+    let turn = turns.iter().find(|turn| turn.active().content.contains(said));
     turn.unwrap_or_else(|| panic!("no turn says {said:?}")).id
 }
 

@@ -753,7 +753,7 @@ impl Batch {
         let mut bodies = Vec::new();
         let laid = (self.turns.iter())
             .map(|turn| {
-                let said = turn.active().map_or(Uuid::nil(), |message| message.id);
+                let said = turn.active().id;
                 let card = card_size(turn, &look, false, (None, false), |(_, reasoning), text, indent| {
                     let profile = Arc::new(Profile::new(0, text));
                     let height = profile.estimate(shape.width.saturating_sub(indent));
@@ -778,9 +778,7 @@ fn card_size(
     (edit, swipe): (Option<&Edit>, bool),
     mut body: impl FnMut(Which, &str, usize) -> (usize, Arc<Profile>),
 ) -> Height {
-    let Some(message) = turn.active() else {
-        return (1, Some(Size { rows: 1, bodies: Vec::new() }));
-    };
+    let message = turn.active();
     let model = message.reply.as_deref();
     let mut rows = 1;
     if timed && positive(message.duration()).is_some() {
@@ -1001,13 +999,12 @@ fn shown(message: &Message) -> impl PartialEq + '_ {
 }
 
 fn same(old: &TurnView, new: &TurnView) -> bool {
-    alike(old, new) && old.active().map(|message| message.id) == new.active().map(|message| message.id)
+    alike(old, new) && old.active().id == new.active().id
 }
 
 fn alike(old: &TurnView, copy: &TurnView) -> bool {
     let swipes = |turn: &TurnView| (turn.hidden, turn.active_message, turn.message_count());
-    Arc::ptr_eq(&old.turn, &copy.turn)
-        || swipes(old) == swipes(copy) && old.active().map(shown) == copy.active().map(shown)
+    Arc::ptr_eq(&old.turn, &copy.turn) || swipes(old) == swipes(copy) && shown(old.active()) == shown(copy.active())
 }
 
 fn field_height(edit: &Edit, width: usize) -> usize {
@@ -1233,14 +1230,14 @@ impl Chat {
     fn forget(&mut self, removed: Vec<TurnView>, kept: Range<usize>) {
         let shown = || self.turns.range(kept.clone());
         let turns: HashSet<Uuid> = shown().map(|turn| turn.id).collect();
-        let said: HashSet<Uuid> = shown().filter_map(|turn| Some(turn.active()?.id)).collect();
+        let said: HashSet<Uuid> = shown().map(|turn| turn.active().id).collect();
         let bodies = self.bodies.get_mut();
         for turn in removed {
             if !turns.contains(&turn.id) {
                 self.revisions.remove(&turn.id);
             }
-            if let Some(message) = turn.active().map(|message| message.id).filter(|message| !said.contains(message)) {
-                bodies.remove(&message);
+            if !said.contains(&turn.active().id) {
+                bodies.remove(&turn.active().id);
             }
         }
     }
@@ -1271,8 +1268,7 @@ impl Chat {
                 if old.as_ref().is_none_or(|old| !same(old, &turn)) {
                     self.revise(turn.id);
                 }
-                let said = |turn: &TurnView| turn.active().map(|message| message.id);
-                if let Some(was) = old.as_ref().and_then(said).filter(|was| said(&turn).as_ref() != Some(was)) {
+                if let Some(was) = old.map(|old| old.active().id).filter(|&was| was != turn.active().id) {
                     self.bodies.get_mut().remove(&was);
                 }
                 self.splice(at.min(self.turns.len()), 0, vec![turn]);
@@ -1284,14 +1280,14 @@ impl Chat {
         let (at, id) = (turn.index as usize, turn.id);
         let old = std::mem::replace(&mut self.turns[at], turn);
         let new = &self.turns[at];
-        let (was, now) = (old.active().map(|message| message.id), new.active().map(|message| message.id));
+        let (was, now) = (old.active().id, new.active().id);
         if !kept(&old, new) {
             self.revise(id);
         }
-        if let Some(was) = was.as_ref().filter(|&was| now.as_ref() != Some(was)) {
-            self.bodies.get_mut().remove(was);
+        if was != now {
+            self.bodies.get_mut().remove(&was);
         }
-        self.change(if was.is_some() == now.is_some() { Change::Turn(at) } else { Change::Tail(at) });
+        self.change(Change::Turn(at));
     }
 
     fn append(&mut self, turn: TurnView) {
@@ -1417,11 +1413,10 @@ impl Chat {
             return;
         };
         let turn = &self.turns[at];
-        let Some(message) =
-            turn.active().filter(|message| !self.streams(turn.id) && positive(message.duration()).is_some())
-        else {
+        let message = turn.active();
+        if self.streams(turn.id) || positive(message.duration()).is_none() {
             return;
-        };
+        }
         if !self.timed.remove(&message.id) {
             self.timed.insert(message.id);
         }
@@ -1429,11 +1424,11 @@ impl Chat {
     }
 
     fn timed(&self, turn: &TurnView) -> bool {
-        turn.active().is_some_and(|message| self.timed.contains(&message.id))
+        self.timed.contains(&turn.active().id)
     }
 
     fn swipeable(&self) -> Option<&TurnView> {
-        self.turns.back().filter(|turn| turn.active().is_some_and(swipes))
+        self.turns.back().filter(|turn| swipes(turn.active()))
     }
 
     pub fn generate(&self, generate: Generate) -> Command {
@@ -1449,7 +1444,7 @@ impl Chat {
         let Some(turn) = self.swipeable() else {
             return Command::None;
         };
-        let last = turn.active_message.is_some_and(|active| active + 1 == turn.message_count());
+        let last = turn.active_message + 1 == turn.message_count();
         if direction == Direction::Right && last {
             self.generate(Generate::Swipe(turn.id))
         } else {
@@ -1467,9 +1462,10 @@ impl Chat {
         if turns.clone().any(|turn| self.streams(turn.id)) {
             return None;
         }
-        Some(match self.turns[first].active().filter(|_| first == last) {
-            Some(message) => message.content.to_string(),
-            None => transcript::plain_messages(turns.filter_map(|turn| turn.active())),
+        Some(if first == last {
+            self.turns[first].active().content.to_string()
+        } else {
+            transcript::plain_messages(turns.map(|turn| turn.active()))
         })
     }
 
@@ -1494,11 +1490,11 @@ impl Chat {
         let Some((at, _)) = self.selection().filter(|&(first, last)| first == last && !self.loading()) else {
             return Command::None;
         };
-        match self.turns[at].active() {
-            Some(message) if message.role == Role::Assistant || message.reply.is_some() => {
-                Command::Do(Action::Itemization(message.id))
-            }
-            _ => Command::None,
+        let message = self.turns[at].active();
+        if message.role == Role::Assistant || message.reply.is_some() {
+            Command::Do(Action::Itemization(message.id))
+        } else {
+            Command::None
         }
     }
 
@@ -1506,7 +1502,7 @@ impl Chat {
         let [turn_id] = self.selected()[..] else {
             return false;
         };
-        let Some(message) = self.find(turn_id).and_then(|turn| turn.active()) else {
+        let Some(message) = self.find(turn_id).map(|turn| turn.active()) else {
             return false;
         };
         let editor = Editor::new(message.content.to_string());
@@ -1568,9 +1564,10 @@ impl Chat {
         let mut bodies = self.bodies.borrow_mut();
         let (mut hits, mut fresh) = (Vec::new(), Vec::new());
         for turn in &self.turns {
-            let Some(message) = turn.active().filter(|_| self.swiping(turn.id).is_none()) else {
+            if self.swiping(turn.id).is_some() {
                 continue;
-            };
+            }
+            let message = turn.active();
             let edited = self.edit.as_ref().is_some_and(|edit| edit.turn == turn.id);
             let reasoning = message.reply.as_deref().filter(|_| verbose).map_or("", |model| model.reasoning.as_str());
             let revision = self.revisions.get(&turn.id).copied().unwrap_or(0);
@@ -1674,7 +1671,7 @@ impl Chat {
         let mut number = self.above;
         let laid = (self.turns.range(..count).zip(heights).enumerate())
             .map(|(at, (turn, height))| {
-                number += usize::from(turn.active().is_some());
+                number += 1;
                 let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number };
                 let kept = !self.remeasured(&block.key) && !self.divides(turn.id, look.ui);
                 match height.filter(|_| kept) {
@@ -1821,7 +1818,7 @@ impl Chat {
         let laid = (splice.from..splice.from + splice.laid)
             .map(|at| {
                 let turn = &turns[at];
-                next += usize::from(turn.active().is_some());
+                next += 1;
                 let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number: next };
                 self.laid(block, look)
             })
@@ -1865,7 +1862,7 @@ impl Chat {
         let turns = &self.turns;
         let add = |blocks: &mut Blocks, block: Block| self.lay(blocks, blocks.len(), block, look);
         for (at, turn) in turns.iter().enumerate().skip(from) {
-            number += usize::from(turn.active().is_some());
+            number += 1;
             while reused.pop_front_if(|(was, ..)| *was < at).is_some() {}
             let kept = |(was, block, _): &mut (usize, Block, Height)| {
                 *was == at && matches!(&block.key, Key::Turn(id) if *id == turn.id)
@@ -1914,7 +1911,7 @@ impl Chat {
     }
 
     pub fn message_id(&self, block: &Block) -> Option<Uuid> {
-        Some(self.block_turn(block)?.active()?.id)
+        Some(self.block_turn(block)?.active().id)
     }
 
     pub fn rendered_line(&self, block: &Block, (reasoning, line): (bool, usize)) -> Option<String> {
@@ -2081,10 +2078,7 @@ impl Chat {
     fn card(&self, rows: &mut Rows, card: &Card) {
         let Card { turn, number, swiping, look } = *card;
         let Look { width, focused, now, ui, .. } = *look;
-        let Some(message) = turn.active() else {
-            rows.push(Line::styled("(no message)", fg(if turn.hidden { dim(P.muted, P.text) } else { P.muted })));
-            return;
-        };
+        let message = turn.active();
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
         let role_style = match message.role {
             Role::User => bold(P.user),
@@ -2174,7 +2168,7 @@ impl Chat {
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
             let (active, count) = match swiping {
                 Some(live) if live.turn.is_none() => (turn.message_count() + 1, turn.message_count() + 1),
-                _ => (turn.active_message.map_or(0, |a| a + 1), turn.message_count()),
+                _ => (turn.active_message + 1, turn.message_count()),
             };
             rows.push(Line::default());
             rows.push(Line::styled(format!("‹ {active}/{count} ›"), fg(P.muted)));

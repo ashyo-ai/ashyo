@@ -259,7 +259,7 @@ fn a_participant_s_display_name_speaks_for_it_wherever_its_name_did() {
         message
     });
     chat.update_settings(&mut config, &select("Ada (home)")).unwrap();
-    let speakers: Vec<&str> = chat.turns.iter().map(|turn| &*turn.active().unwrap().participant).collect();
+    let speakers: Vec<&str> = chat.turns.iter().map(|turn| &*turn.active().participant).collect();
     assert_eq!(speakers, ["Nyx", "Ada", "Bea"], "each message recorded the display name it was spoken under");
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     assert_eq!((inputs.persona.as_str(), inputs.character.as_str()), ("Ada", "Nyx"));

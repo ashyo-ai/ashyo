@@ -705,7 +705,7 @@ impl Chat {
             return Ok(());
         };
         let count = seeded.item_count();
-        seeded.active_message = turn.active_message.filter(|&at| usize::from(at) < count).or(Some(0));
+        seeded.active_message = if usize::from(turn.active_message) < count { turn.active_message } else { 0 };
         seeded.hidden = turn.hidden;
         self.remove_turn(0);
         self.register_turn(seeded);
@@ -759,7 +759,7 @@ impl Chat {
         for message in messages {
             turn.append_item(message, self.source.now());
         }
-        turn.active_message = Some(0);
+        turn.active_message = 0;
         Ok(Some(turn))
     }
 

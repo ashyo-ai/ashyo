@@ -393,7 +393,7 @@ fn an_edit_to_a_message_shows_in_the_transcript_even_at_its_length() {
     chat_of(&mut app, &[Model("One.\n\nTwo.", "")]);
     assert_shows(&mut app, "Two.");
     let turn = shown_chat(&app).turns[0].clone();
-    let message = turn.active().unwrap().id;
+    let message = turn.active().id;
     app.perform(Action::EditMessage(turn.id, message, "One.\n\nSix.".to_owned()));
     assert_shows(&mut app, "Six.");
 }

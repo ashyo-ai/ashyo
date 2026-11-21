@@ -646,12 +646,11 @@ impl App {
         let Some(chat) = self.chat() else {
             return Ok(());
         };
-        let messages: Vec<usize> = (0..chat.turns.len()).filter(|&at| chat.turns[at].active().is_some()).collect();
-        let turns = match message_numbers(argument, messages.len()) {
-            Ok(numbers) => numbers.into_iter().map(|number| chat.turns[messages[number - 1]].id).collect(),
+        let turns = match message_numbers(argument, chat.turns.len()) {
+            Ok(numbers) => numbers.into_iter().map(|number| chat.turns[number - 1].id).collect(),
             Err(Unnumbered::Malformed) => return Err(usage_hinted(name)),
             Err(Unnumbered::Missing(number)) => {
-                let count = format::count(messages.len(), "message");
+                let count = format::count(chat.turns.len(), "message");
                 return Err(Failure::refusal(format!("no message #{number}; the chat has {count}")));
             }
         };

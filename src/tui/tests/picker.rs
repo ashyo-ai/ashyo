@@ -289,7 +289,7 @@ fn a_delete_lands_in_its_chat_once_parked() {
     new_chat(&mut app);
     settle(&mut app);
     let Session { chat: parked, .. } = app.parked.iter().find(|session| session.chat.id == id).unwrap();
-    let said: Vec<&str> = (parked.turns.iter()).filter_map(|turn| Some(turn.active()?.content.as_str())).collect();
+    let said: Vec<&str> = (parked.turns.iter()).map(|turn| turn.active().content.as_str()).collect();
     assert_eq!((said, parked.pending.is_none()), (vec!["message 0", "message 2"], true));
 }
 

@@ -586,9 +586,9 @@ fn a_chat_view_lists_its_path_s_turns_and_their_active_message() {
     let [first, second] = &Vec::from(view.turns)[..] else { panic!("two turns on the path") };
     assert_eq!(
         (first.id, first.index, first.hidden, first.active_message, first.message_count()),
-        (uuid("t1"), 0, false, Some(0), 1)
+        (uuid("t1"), 0, false, 0, 1)
     );
-    assert_eq!((second.id, second.index, second.active_message, second.message_count()), (uuid("t2"), 1, Some(1), 2));
+    assert_eq!((second.id, second.index, second.active_message, second.message_count()), (uuid("t2"), 1, 1, 2));
 }
 
 #[test]

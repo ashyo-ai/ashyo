@@ -516,7 +516,7 @@ fn selecting_a_character_seeds_an_empty_chat_with_one_visible_turn_of_its_greeti
     let (_, chat) = greeted();
     let turn = chat.tail_turn().unwrap();
     assert_eq!(chat.item_count(), 1, "the first turn");
-    assert_eq!((turn.hidden, turn.active_message), (false, Some(0)));
+    assert_eq!((turn.hidden, turn.active_message), (false, 0));
     assert_eq!(contents(turn), ["You made it after all.", "Back again?", "Nyx waits for Ada by the gate."]);
 }
 
@@ -663,8 +663,8 @@ fn a_persona_switch_reseeds_an_untouched_greeting_keeping_its_swipe_and_switch()
     let turn = chat.tail_turn().unwrap().clone();
     assert_eq!(chat.turns.len(), 1, "the old greeting dropped");
     assert_ne!(turn.id, first);
-    assert_eq!(turn.active().unwrap().content.as_str(), "Nyx waits for Ada by the gate.");
-    assert_eq!((turn.active_message, turn.hidden), (Some(2), true));
+    assert_eq!(turn.active().content.as_str(), "Nyx waits for Ada by the gate.");
+    assert_eq!((turn.active_message, turn.hidden), (2, true));
 }
 
 fn regreeted(config: &mut Config) -> Chat {
@@ -681,7 +681,7 @@ fn a_greeting_reseeded_past_the_greetings_left_lands_on_the_first() {
     let mut config = nyx_config();
     let chat = regreeted(&mut config);
     let turn = chat.tail_turn().unwrap();
-    assert_eq!((contents(turn), turn.active_message), (vec!["Hi, Ada."], Some(0)));
+    assert_eq!((contents(turn), turn.active_message), (vec!["Hi, Ada."], 0));
 }
 
 #[test]

@@ -120,10 +120,11 @@ fn tail_turn(runtime: &Runtime, id: &str) -> Turn {
 }
 
 fn tail_model_message(runtime: &Runtime, id: &str) -> Message {
-    match tail_turn(runtime, id).active() {
-        Some(message) if message.reply.is_some() => message.clone(),
-        message => panic!("not a model message: {message:?}"),
+    let message = tail_turn(runtime, id).active().clone();
+    if message.reply.is_none() {
+        panic!("not a model message: {message:?}");
     }
+    message
 }
 
 fn run(runtime: &Runtime, generation: Generation) -> Vec<StreamEvent> {
@@ -582,7 +583,7 @@ fn a_swipe_streams_another_alternate_of_the_tail_turn() {
     expected.extend([DELTA, DELTA, ("finished", swiped)]);
     assert_eq!(sequence(&events), expected);
     let turn = tail_turn(&runtime, &id);
-    assert_eq!((turn.id, turn.item_count(), turn.active_message), (swiped, 2, Some(1)));
+    assert_eq!((turn.id, turn.item_count(), turn.active_message), (swiped, 2, 1));
 }
 
 #[test]

@@ -210,9 +210,10 @@ struct LoreRecord {
 pub fn read_timed_effects(records: Option<&Records>, chat: &Chat, skipped_turn: Option<Uuid>) -> Result<TimedEffects> {
     let mut recorded: Option<HashSet<Uuid>> = None;
     for turn in chat.turns.iter().rev().filter(|turn| Some(turn.id) != skipped_turn) {
-        let Some(message) = turn.active().filter(|message| message.reply.is_some()) else {
+        let message = turn.active();
+        if message.reply.is_none() {
             continue;
-        };
+        }
         let id = message.id;
         if let Some(snapshot) = chat.prompt_snapshots.get(&id) {
             return Ok(snapshot.lore.timed.clone());

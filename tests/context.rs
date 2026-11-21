@@ -1011,7 +1011,7 @@ fn planned_long(
 ) -> (LongChatCounts, Snapshot) {
     let counts = LongChatCounts::default();
     let snapshot = plan(chat, config, &counts);
-    let kept = chat.turns[first_kept..].iter().map(|turn| turn.active().unwrap().content.to_string());
+    let kept = chat.turns[first_kept..].iter().map(|turn| turn.active().content.to_string());
     let contents: Vec<String> = fixed.iter().copied().map(str::to_owned).chain(kept).collect();
     assert_eq!(selected_contents(&snapshot), contents);
     assert_eq!(snapshot.plan.rejected, [budget_run(first_kept, sum, EvictionStrategy::OldestFirst)]);

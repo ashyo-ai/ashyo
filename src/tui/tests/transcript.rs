@@ -1360,7 +1360,7 @@ fn searched_message_1() -> (App, Vec<usize>) {
     press(&mut app, &[KeyCode::Enter]);
     let (blocks, turns) = (&shown_transcript(&app).blocks, &shown_chat(&app).turns);
     let block = |message: &Uuid| {
-        let turn = turns.iter().find(|turn| turn.active().unwrap().id == *message).unwrap();
+        let turn = turns.iter().find(|turn| turn.active().id == *message).unwrap();
         blocks.start(blocks.position(&super::chat::Key::Turn(turn.id)).unwrap())
     };
     let found =
@@ -1633,14 +1633,12 @@ fn first_hidden() -> App {
 fn h_hides_the_marked_message_tagging_it_in_the_warning_color_and_dimming_its_text_alone() {
     let mut app = first_hidden();
     assert_eq!(hidden_turns(&app), [true, false, false]);
-    let emptied = Arc::make_mut(&mut shown_chat_mut(&mut app).turns[2].turn);
-    (emptied.hidden, emptied.active_message) = (true, None);
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "· hidden");
     let line = row(&buffer, y);
     let colors = (fg_at(&buffer, column_of(&line, "hidden"), y), fg_at(&buffer, column_of(&line, "· hidden"), y));
-    let texts = ["message 0", "message 1", "(no message)"].map(|text| fg_at(&buffer, 3, row_of(&buffer, text)));
-    assert_eq!((colors, texts), ((P.warning, P.muted), [dim(P.text, P.text), P.text, dim(P.muted, P.text)]));
+    let texts = ["message 0", "message 1"].map(|text| fg_at(&buffer, 3, row_of(&buffer, text)));
+    assert_eq!((colors, texts), ((P.warning, P.muted), [dim(P.text, P.text), P.text]));
 }
 
 #[test]
@@ -1962,7 +1960,7 @@ fn ruled() -> (App, Buffer, u16) {
         add_user_turn(&app, &id, &format!("message {n}"));
     }
     let named = app.runtime.with_chat(&id, |chat| chat.turns[3].id).unwrap();
-    let reply = add_model_turn(&app, &id, "Reply.", "").active().unwrap().id;
+    let reply = add_model_turn(&app, &id, "Reply.", "").active().id;
     let message = Candidate::new(CandidateKind::ChatMessage, Role::User, String::new());
     let kept = Candidate { parent_id: Some(named.to_string()), ..message };
     let plan = Plan { rejected: vec![EvictionRun::default()], ..Plan::new(vec![kept]) };
@@ -2479,7 +2477,7 @@ fn t_draws_the_timing_lines_under_the_marked_messages_header_and_t_again_hides_t
     assert_eq!(card_rows(&app)[1], "Answer.", "hidden by default");
     toggle_timing(&mut app, 0);
     let queued_at = super::format::timestamp(Some(queued()));
-    let model = shown_chat(&app).turns[0].active().and_then(|message| message.reply.as_deref()).unwrap();
+    let model = shown_chat(&app).turns[0].active().reply.as_deref().unwrap();
     let received_at = super::format::timestamp(model.timing.reply_received_time);
     let lines = [
         format!("Generation queued: {queued_at}"),
@@ -2585,7 +2583,7 @@ fn the_send_command_adds_a_message_under_its_role_its_argument_spanning_lines() 
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(refused(&mut app), None);
     let added: Vec<(Role, &str)> = (shown_chat(&app).turns.iter())
-        .map(|turn| turn.active().unwrap())
+        .map(|turn| turn.active())
         .map(|message| (message.role, message.content.as_str()))
         .collect();
     assert_eq!(added, [(Role::User, "Hello."), (Role::Assistant, "Hi."), (Role::System, "Night\nfalls.")]);
@@ -2936,7 +2934,7 @@ fn a_search_finds_every_match_a_full_rendering_holds() {
     let flags = Flags::new();
     let lines = (shown_chat(&app).turns.iter())
         .map(|turn| {
-            let message = turn.active().unwrap();
+            let message = turn.active();
             let mut rendering = Rendering::new(flags, Style::new());
             rendering.update(message.content.as_str(), Style::new(), flags, false);
             let lines = rendering.lines().iter().map(|line| line.text()).collect::<Vec<_>>();
@@ -2991,7 +2989,7 @@ fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
 
 fn message_of(app: &App, said: &str) -> Uuid {
     let turn = shown_chat(app).turns.iter().find(|turn| turn.id == turn_id(app, said)).cloned();
-    turn.unwrap().active().unwrap().id
+    turn.unwrap().active().id
 }
 
 fn matched(app: &App, id: Uuid) -> usize {
@@ -3047,7 +3045,7 @@ fn n_shows_each_current_match_after_an_edit() {
         press(&mut app, &[KeyCode::Char('n')]);
         let (_, message, (_, line), _) = shown_transcript(&app).matches.get(shown_transcript(&app).current).unwrap();
         let buffer = draw(&mut app, 80, 24);
-        let said = shown_chat(&app).turns.iter().find_map(|turn| turn.active().filter(|m| m.id == message));
+        let said = shown_chat(&app).turns.iter().map(|turn| turn.active()).find(|m| m.id == message);
         let first = said.unwrap().content.split("\n\n").nth(line / 2).unwrap().to_owned();
         assert!(rows(&buffer).iter().any(|row| row.ends_with(&first)), "{first:?} shown");
     }
@@ -3087,7 +3085,7 @@ fn a_swipe_leaves_its_matches_on_the_alternate_it_hid() {
     assert_eq!(shown_transcript(&app).matches.len(), 1);
     app.perform(Action::CycleTurn(reply, ashyo::runtime::Direction::Left));
     settle(&mut app);
-    let shown = shown_chat(&app).turns[0].active().unwrap();
+    let shown = shown_chat(&app).turns[0].active();
     assert_eq!(shown.content.as_str(), "other words");
     assert!(
         listed(&shown_transcript(&app).matches).iter().all(|(_, message, ..)| *message != shown.id),
@@ -3104,7 +3102,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
     find(&mut app, "needle");
     assert!(shown_transcript(&app).matches.is_empty());
     let turn = shown_chat(&app).turns[3].clone();
-    let message = turn.active().unwrap().id;
+    let message = turn.active().id;
     app.perform(Action::EditMessage(turn.id, message, "A needle.".to_owned()));
     press(&mut app, &[KeyCode::Char('n')]);
     assert_eq!(
@@ -3536,7 +3534,7 @@ fn the_window_holds_its_rows_through_an_edit_above_and_a_resize() {
     let mut app = held_window();
     let first = shown_chat(&app).turns[1].clone();
     let text = "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.".to_owned();
-    app.perform(Action::EditMessage(first.id, first.active().unwrap().id, text));
+    app.perform(Action::EditMessage(first.id, first.active().id, text));
     assert_eq!(window_top(&mut app, 80), (0, true), "an edit above");
     assert_eq!(window_top(&mut app, 100), (0, true), "a resize");
     assert_eq!(window_top(&mut app, 80), (0, true));

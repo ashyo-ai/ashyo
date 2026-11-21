@@ -16,7 +16,7 @@ fn add(chat: &mut Chat, messages: Vec<Message>, active: u16, hidden: bool) {
     for message in messages {
         turn.append_item(message, chat.source.now());
     }
-    (turn.active_message, turn.hidden) = (Some(active), hidden);
+    (turn.active_message, turn.hidden) = (active, hidden);
     chat.register_turn(turn);
 }
 
@@ -76,7 +76,7 @@ fn sharegpt_reads_as_an_object_an_array_or_lines_and_skips_unknown_speakers() {
     }
     let mut chats = transcript::read(&first.to_string()).unwrap();
     let chat = transcript::chat(chats.remove(0), &Config::default(), None, Source::default()).unwrap();
-    let said: Vec<(Role, String, String, bool)> = (chat.turns.iter().map(|turn| turn.active().unwrap()))
+    let said: Vec<(Role, String, String, bool)> = (chat.turns.iter().map(|turn| turn.active()))
         .map(|message| {
             (message.role, message.participant.to_string(), message.content.to_string(), message.reply.is_some())
         })
@@ -133,7 +133,7 @@ fn an_imported_chat_takes_the_chat_defaults_and_their_speakers_without_a_greetin
     runtime.flush();
     let chat = runtime.open_chat(&imported.chats[0]).unwrap();
     let spoken: Vec<(&str, &str)> =
-        chat.turns.iter().map(|turn| turn.active().unwrap()).map(|m| (&*m.participant, m.content.as_str())).collect();
+        chat.turns.iter().map(|turn| turn.active()).map(|m| (&*m.participant, m.content.as_str())).collect();
     assert_eq!(spoken, [("Ada", "Hi."), ("Aria", "Hello.")]);
     assert_eq!(chat.state, runtime.config().defaults);
 }

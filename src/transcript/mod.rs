@@ -43,8 +43,7 @@ fn markdown(title: &str, messages: &[&Message]) -> String {
 }
 
 pub fn export(chat: &Chat, title: &str, format: Format) -> String {
-    let messages: Vec<&Message> =
-        (chat.turns.iter().filter(|turn| !turn.hidden)).filter_map(|turn| turn.active()).collect();
+    let messages: Vec<&Message> = (chat.turns.iter().filter(|turn| !turn.hidden)).map(|turn| turn.active()).collect();
     match format {
         Format::Markdown => markdown(title, &messages),
         Format::ShareGpt => sharegpt::write(&messages),
@@ -91,7 +90,7 @@ pub fn chat(
             hidden: false,
             time_created: now,
             time_modified: None,
-            active_message: Some(0),
+            active_message: 0,
             alternates,
         });
     }

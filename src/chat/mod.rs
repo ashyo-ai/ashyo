@@ -91,7 +91,7 @@ pub struct Turn {
     pub hidden: bool,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
-    pub active_message: Option<u16>,
+    pub active_message: u16,
     pub alternates: Vec<Message>,
 }
 

@@ -363,7 +363,7 @@ fn editing_a_message_formats_it() {
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("a", &["a1"]))).unwrap();
     let turn = runtime.edit_message(&id, a, a1, "  Hello.\n").unwrap();
     assert_eq!(turn, turn_view(&runtime, &id, a));
-    assert_eq!(turn.active().unwrap().content.as_str(), "Hello.");
+    assert_eq!(turn.active().content.as_str(), "Hello.");
     let content = runtime.with_chat(&id, |chat| chat.find_message(a1).unwrap().content.to_string()).unwrap();
     assert_eq!(content, "Hello.");
     assert!(matches!(runtime.edit_message(&id, a, Uuid::nil(), "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
@@ -384,7 +384,7 @@ fn an_added_message_takes_its_role_and_the_formatting() {
     for (role, text, participant, content) in cases {
         let turn = runtime.add_message(&id, role, text).unwrap();
         assert_eq!(turn, turn_view(&runtime, &id, turn.id));
-        let message = turn.active().unwrap();
+        let message = turn.active();
         assert_eq!(
             (message.role, message.participant.to_string(), message.content.to_string()),
             (role, participant, content)
@@ -419,9 +419,9 @@ fn a_swipe_returns_its_turn_as_it_now_stands() {
     let a = uuid("a");
     let left = runtime.swipe_turn(&id, a, Direction::Left).unwrap();
     assert_eq!(left, turn_view(&runtime, &id, a));
-    assert_eq!((left.active_message, runtime.open_chat(&id).unwrap().turns[0].active_message), (Some(2), Some(2)));
+    assert_eq!((left.active_message, runtime.open_chat(&id).unwrap().turns[0].active_message), (2, 2));
     let right = runtime.swipe_turn(&id, a, Direction::Right).unwrap();
-    assert_eq!((right.active().unwrap().id, &right), (uuid("a1"), &turn_view(&runtime, &id, a)));
+    assert_eq!((right.active().id, &right), (uuid("a1"), &turn_view(&runtime, &id, a)));
 }
 
 fn hidden_a(runtime: &Runtime, id: &str) -> (Uuid, Uuid) {
@@ -519,7 +519,7 @@ fn a_characters_greetings_seed_an_empty_chat_and_come_back_as_the_turn_seeded() 
     let seeded = seeded.seeded.unwrap();
     let turn_id = runtime.open_chat(&id).unwrap().turns[0].id;
     assert_eq!(seeded, turn_view(&runtime, &id, turn_id));
-    assert_eq!((seeded.index, seeded.message_count(), seeded.active().unwrap().content.as_str()), (0, 2, "Hi."));
+    assert_eq!((seeded.index, seeded.message_count(), seeded.active().content.as_str()), (0, 2, "Hi."));
 }
 
 #[test]
@@ -528,7 +528,7 @@ fn another_character_swaps_the_greeting_turn() {
     let first = runtime.update_chat_settings(&id, &character("Nyx")).unwrap().seeded.unwrap().id;
     let change = runtime.update_chat_settings(&id, &character("Hoot")).unwrap();
     assert_eq!(change.removed, Some(first));
-    assert_eq!(change.seeded.unwrap().active().unwrap().content.as_str(), "Hoo.");
+    assert_eq!(change.seeded.unwrap().active().content.as_str(), "Hoo.");
 }
 
 #[test]

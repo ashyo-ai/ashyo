@@ -297,7 +297,7 @@ fn record_settings_change_forks_affected_items() {
             chat.turns[0].alternates[0].id.to_string(),
             chat.turns[1].alternates[0].id.to_string(),
             chat.turns[2].alternates[0].id.to_string(),
-            tail.active().unwrap().id.to_string(),
+            tail.active().id.to_string(),
         ]
     );
     assert_eq!(record_ranges(&read_record(&store, first)), [(1, 2)]);

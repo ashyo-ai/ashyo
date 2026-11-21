@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::database::Reader;
 use super::domain::collapse_extra_whitespace;
 use super::settings::SLOTS;
-use super::{Bundle, Chat, Message, Meta, Result, State, Store, Turn, Unsaved};
+use super::{Bundle, Chat, Meta, Result, State, Store, Turn, Unsaved};
 use crate::config::{Config, Kind};
 
 impl State {
@@ -29,7 +29,7 @@ impl State {
 }
 
 fn duration(turn: &Turn) -> f64 {
-    turn.active().map_or(0.0, Message::duration)
+    turn.active().duration()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,7 +64,7 @@ impl Chat {
     pub fn meta(&self) -> Meta {
         let unread = self.unloaded.as_ref().map_or(0.0, |unloaded| unloaded.seconds.max(0.0));
         let seconds = self.turns.iter().map(|turn| duration(turn)).sum::<f64>() + unread;
-        let tail = self.tail_turn().and_then(|turn| turn.active());
+        let tail = self.tail_turn().map(|turn| turn.active());
         Meta {
             id: self.id.clone(),
             name: self.name.clone(),

@@ -137,8 +137,12 @@ impl Chat {
     }
 
     pub(crate) fn latest_reply(&self) -> Option<Uuid> {
-        let reply = self.turns.iter().rev().find_map(|turn| turn.active().filter(|message| message.reply.is_some()));
-        reply.map(|message| message.id)
+        self.turns
+            .iter()
+            .rev()
+            .map(|turn| turn.active())
+            .find(|message| message.reply.is_some())
+            .map(|message| message.id)
     }
 
     pub fn numbers(&self) -> HashMap<Uuid, usize> {

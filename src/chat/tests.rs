@@ -139,7 +139,7 @@ fn generated(content: &str) -> Message {
     Message { reply: Some(Box::new(model)), ..human(Role::Assistant, "Assistant", content) }
 }
 
-fn turn(hidden: bool, active_message: Option<u16>, alternates: Vec<Message>) -> Turn {
+fn turn(hidden: bool, active_message: u16, alternates: Vec<Message>) -> Turn {
     Turn {
         id: source().id(),
         hidden,
@@ -155,10 +155,10 @@ fn full_bundle() -> Bundle {
         meta: meta(),
         state: state(),
         turns: shared(vec![
-            turn(false, Some(0), vec![human(Role::Assistant, "Assistant", "The scene opens.")]),
-            turn(false, Some(0), vec![human(Role::User, "User", "Hello.")]),
-            turn(false, Some(1), vec![generated("Hi."), generated("Hey there."), generated("Greetings.")]),
-            turn(true, Some(0), vec![human(Role::User, "Ünïcödé", "日本語のテキスト — ✓ 🍵")]),
+            turn(false, 0, vec![human(Role::Assistant, "Assistant", "The scene opens.")]),
+            turn(false, 0, vec![human(Role::User, "User", "Hello.")]),
+            turn(false, 1, vec![generated("Hi."), generated("Hey there."), generated("Greetings.")]),
+            turn(true, 0, vec![human(Role::User, "Ünïcödé", "日本語のテキスト — ✓ 🍵")]),
         ]),
         draft: "Half a thought — ✓\n🍵".to_owned(),
         inputs: vec!["Hello.".to_owned(), "/rename Tea — ✓\n🍵".to_owned()],
@@ -218,7 +218,7 @@ fn nulls_round_trip() {
     let null_bundle = Bundle {
         meta: Meta { name: None, time_modified: None, ..meta() },
         state,
-        turns: shared(vec![Turn { time_modified: None, ..turn(false, Some(0), vec![null_model, null_human]) }]),
+        turns: shared(vec![Turn { time_modified: None, ..turn(false, 0, vec![null_model, null_human]) }]),
         draft: String::new(),
         inputs: Vec::new(),
     };
@@ -227,14 +227,14 @@ fn nulls_round_trip() {
 
 #[test]
 fn a_system_message_is_written_and_read_under_the_system_role() {
-    let turns = vec![turn(false, Some(0), vec![human(Role::System, "System", "The storm passes.")])];
+    let turns = vec![turn(false, 0, vec![human(Role::System, "System", "The storm passes.")])];
     round_trip(&Bundle { turns: shared(turns), ..full_bundle() });
 }
 
 #[test]
 fn a_greeting_is_written_and_read_as_a_greeting() {
     let greeting = Message { greeting: true, ..human(Role::Assistant, "Assistant", "The scene opens.") };
-    let turns = vec![turn(false, Some(0), vec![greeting, human(Role::Assistant, "Assistant", "Welcome back.")])];
+    let turns = vec![turn(false, 0, vec![greeting, human(Role::Assistant, "Assistant", "Welcome back.")])];
     round_trip(&Bundle { turns: shared(turns), ..full_bundle() });
 }
 
@@ -400,7 +400,7 @@ fn repeating() -> Chat {
 fn model_messages(chat: &Chat) -> Vec<(&Message, &ModelReply)> {
     (chat.turns.iter())
         .map(|turn| match turn.active() {
-            Some(message @ Message { reply: Some(model), .. }) => (message, &**model),
+            message @ Message { reply: Some(model), .. } => (message, &**model),
             message => panic!("not a model message: {message:?}"),
         })
         .collect()

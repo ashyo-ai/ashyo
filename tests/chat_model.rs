@@ -80,7 +80,7 @@ fn three_alternates() -> Chat {
 fn cycling_left_from_the_first_wraps_to_the_last_and_marks_the_turn_modified() {
     let mut chat = three_alternates();
     chat.cycle_turn(id("t"), Direction::Left).unwrap();
-    assert_eq!(chat.turns[0].active_message, Some(2));
+    assert_eq!(chat.turns[0].active_message, 2);
     assert!(chat.turns[0].time_modified.is_some() && chat.time_modified.is_some());
 }
 
@@ -92,15 +92,15 @@ fn cycling_right_from_the_last_wraps_to_the_first() {
         chat.cycle_turn(id("t"), Direction::Right).unwrap();
         cycled.push(chat.turns[0].active_message);
     }
-    assert_eq!(cycled, [Some(1), Some(2), Some(0)]);
+    assert_eq!(cycled, [1, 2, 0]);
 }
 
 #[test]
-fn cycling_a_turn_without_alternates_changes_nothing() {
-    let mut chat = self::chat(vec![turn("t", Vec::new(), 0)]);
+fn cycling_a_turn_of_one_message_changes_nothing() {
+    let mut chat = chat_of(&["t"]);
     chat.cycle_turn(id("t"), Direction::Left).unwrap();
     chat.cycle_turn(id("t"), Direction::Right).unwrap();
-    assert_eq!((chat.turns[0].active_message, chat.time_modified), (None, None));
+    assert_eq!((chat.turns[0].active_message, chat.time_modified), (0, None));
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn append_message_activates_it() {
     chat.append_message(id("a"), message).unwrap();
     let turn = &chat.turns[0];
     assert_eq!(turn.alternates.iter().map(|message| message.id).collect::<Vec<_>>(), [id("a-m"), made]);
-    assert_eq!((turn.active_message, &*turn.alternates[1].participant), (Some(1), "Assistant"));
+    assert_eq!((turn.active_message, &*turn.alternates[1].participant), (1, "Assistant"));
     assert!(turn.time_modified.is_some() && chat.time_modified.is_some());
 }
 
@@ -165,7 +165,6 @@ fn rename_collapses_whitespace_and_requires_a_name() {
 #[test]
 fn excerpt_is_the_tail_turns_active_content_collapsed() {
     assert_eq!(Chat::new(None).meta().last_message_excerpt, "");
-    assert_eq!(chat(vec![turn("t", Vec::new(), 0)]).meta().last_message_excerpt, "");
     let first = Message { content: Arc::new("first".into()), ..message("a", Role::User, "User") };
     let active = Message { content: Arc::new("  Hello,\n\n  there. ".into()), ..message("b", Role::User, "User") };
     let chat = chat(vec![turn("s", vec![first.clone()], 0), turn("t", vec![first, active], 1)]);

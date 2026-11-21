@@ -213,7 +213,7 @@ impl Runtime {
         let chat = Runtime::streamable_chat(shared, chat_id)?;
         let chat = &*chat;
         let turn = chat.find_turn(turn_id)?;
-        let message = turn.active().ok_or(chat::Error::MessageNotFound)?;
+        let message = turn.active();
         Ok((chat, turn, message))
     }
 
@@ -401,7 +401,7 @@ impl<'a> Connection<'a> {
         self.runtime.with_chat(chat_id, |chat| {
             let tail = chat.tail_turn().map(|turn| turn.id);
             chat.turn_message(turn_id, message_id)?;
-            let active = chat.find_turn(turn_id)?.active().is_some_and(|m| m.id == message_id);
+            let active = chat.find_turn(turn_id)?.active().id == message_id;
             Ok(active && tail == Some(turn_id))
         })?
     }
