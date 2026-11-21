@@ -413,13 +413,13 @@ fn the_wheel_over_the_composers_band_scrolls_it_and_not_the_transcript() {
     }
     draw(&mut app, 80, 24);
     let (top, bottom) = (app.layout.text_top(), shown_transcript(&app).top);
-    assert_eq!(app.composer_offset, 7);
+    assert_eq!(app.composer_offset, 9);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top - 2);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top - 1);
     draw(&mut app, 80, 24);
-    assert_eq!((app.composer_offset, shown_transcript(&app).top), (4, bottom), "the blank row above does nothing");
+    assert_eq!((app.composer_offset, shown_transcript(&app).top), (6, bottom), "the blank row above does nothing");
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 1);
-    mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 8);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 6);
     draw(&mut app, 80, 24);
     assert_eq!(app.composer_offset, 0, "its text rows and the pad below scroll it");
 }

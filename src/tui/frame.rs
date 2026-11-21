@@ -22,8 +22,8 @@ pub const MIN_HEIGHT: u16 = 12;
 
 const MIN_TRANSCRIPT_ROWS: i32 = 6;
 const PROMPT_CAP: f64 = 0.40;
-const BAND_PADS: i32 = 2;
-const FIXED_ROWS: i32 = 3 + BAND_PADS;
+const MAX_BODY_ROWS: i32 = 12;
+const FIXED_ROWS: i32 = 5;
 const TRANSCRIPT_GUTTER: u16 = 2;
 pub const PAGE: usize = 150;
 const NOTE_ROWS: usize = 2;
@@ -59,7 +59,7 @@ impl Layout {
             layout.prompt_content = (rows - chrome) as u16;
         }
         avail -= i32::from(layout.prompt);
-        let cap = (height / 2 - 2 - BAND_PADS).min(avail - MIN_TRANSCRIPT_ROWS);
+        let cap = (height / 4).min(MAX_BODY_ROWS).min(avail - MIN_TRANSCRIPT_ROWS);
         let body = (text as i32).clamp(1, cap.max(1));
         layout.body = body as u16;
         layout.transcript = (avail - body).max(0) as u16;

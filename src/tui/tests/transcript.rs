@@ -44,9 +44,11 @@ fn tall_composer() -> App {
 }
 
 #[test]
-fn the_composer_grows_to_half_the_window() {
+fn the_composer_grows_to_12_rows_or_a_quarter_of_the_window_whichever_is_fewer() {
     let app = tall_composer();
-    assert_eq!((app.layout.transcript, app.layout.body), (11, 8));
+    assert_eq!((app.layout.transcript, app.layout.body), (13, 6));
+    let tall = Layout::new(80, None, false, 30, 0);
+    assert_eq!((tall.transcript, tall.body), (63, 12));
 }
 
 #[test]
@@ -58,10 +60,10 @@ fn a_box_sees_a_one_row_composer_and_the_draft_returns_as_it_stood() {
     ctrl(&mut app, 's');
     draw(&mut app, 80, 24);
     let (layout, area) = (app.layout, app.box_areas().0);
-    assert_eq!((layout.transcript, layout.body, area.height), (11, 1, 16));
+    assert_eq!((layout.transcript, layout.body, area.height), (13, 1, 16));
     press(&mut app, &[KeyCode::Esc]);
     draw(&mut app, 80, 24);
-    assert_eq!((app.layout.body, app.composer_offset), (8, 3));
+    assert_eq!((app.layout.body, app.composer_offset), (6, 3));
 }
 
 #[test]
