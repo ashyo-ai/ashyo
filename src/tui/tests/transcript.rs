@@ -2374,7 +2374,7 @@ fn up_walks_the_history_only_with_the_composer_focused() {
 #[test]
 fn each_chat_recalls_only_what_was_sent_while_it_showed() {
     let (mut app, _events) = start();
-    command(&mut app, "/tree");
+    command(&mut app, "/hide");
     let first = new_chat(&mut app);
     command(&mut app, "/inspect");
     new_chat(&mut app);
@@ -2557,17 +2557,13 @@ fn each_alternate_keeps_its_timing_choice_and_a_new_swipe_streams_and_finishes_w
 }
 
 #[test]
-fn a_system_message_shows_its_name_and_tree_role_in_the_text_color() {
+fn a_system_message_shows_its_name_in_the_text_color() {
     let (mut app, _events) = start();
     chat_of(&mut app, &[User("Hello."), System("The storm passes.")]);
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "System · #2");
     let x = column_of(&row(&buffer, y), "System");
     assert_eq!((buffer[(x, y)].fg, buffer[(x, y)].modifier.contains(Modifier::BOLD)), (P.text, true));
-    command(&mut app, "/tree");
-    assert_eq!(tree_box(&mut app).1[2], "»  system: The storm passes.");
-    press(&mut app, &[KeyCode::Up]);
-    assert_eq!(tree_colors(&mut app)[2], (P.text, false), "its role color off the highlight");
 }
 
 #[test]
@@ -3340,7 +3336,7 @@ fn a_loading_chat_shows_its_progress_muted_above_the_composer() {
 #[test]
 fn a_chat_loading_its_path_takes_no_message_or_command_keeping_the_text() {
     let (mut app, _) = loading_path();
-    for text in ["Hello", "/tree"] {
+    for text in ["Hello", "/hide 1"] {
         command(&mut app, text);
         assert_eq!(composer(&app), text, "{text}");
         assert!(app.boxes.is_empty() && refused(&mut app).is_none());
@@ -3376,12 +3372,9 @@ fn loading_branches() -> (App, String) {
 }
 
 #[test]
-fn a_chat_loading_its_branches_shows_so_and_offers_no_tree_or_itemization() {
+fn a_chat_loading_its_branches_shows_so_and_offers_no_itemization() {
     let (mut app, _) = loading_branches();
     assert_eq!(row(&draw(&mut app, 80, 24), 17), "   loading other branches");
-    command(&mut app, "/tree");
-    assert_eq!((composer(&app), app.boxes.is_empty()), ("/tree", true));
-    clear(&mut app);
     mark(&mut app, 1);
     press(&mut app, &[KeyCode::Char('i')]);
     assert!(app.boxes.is_empty());
@@ -3610,11 +3603,6 @@ fn every_change_leaves_the_layout_a_whole_layout_would() {
     open_chat(&mut app, &id);
     to_transcript(&mut app);
     draw(&mut app, 80, 24);
-    let spot = |app: &App, said: &str| {
-        let turn = turn_id(app, said);
-        app.runtime.with_chat(&id, |chat| chat.spot(turn).unwrap()).unwrap()
-    };
-    let leaf = Some(spot(&app, "Turn 39 "));
     let step = |app: &mut App, why: &str, change: &dyn Fn(&mut App)| {
         change(app);
         settle(app);
@@ -3631,12 +3619,8 @@ fn every_change_leaves_the_layout_a_whole_layout_would() {
     step(&mut app, "a move down by one", &|app| app.perform(Action::MoveTurns(vec![moved], 10)));
     let failure = Report::Failure("It failed.".to_owned());
     step(&mut app, "a failure note", &|app| app.report(failure.clone()));
-    step(&mut app, "a switch back to the first branch", &|app| app.perform(Action::SwitchLeaf(leaf)));
-    let middle = spot(&app, "Turn 20 ");
-    step(&mut app, "a switch into the middle", &|app| app.perform(Action::SwitchLeaf(Some(middle))));
     let timed = |app: &mut App| toggle_timing(app, shown_chat(app).place(turn_id(app, "Answer.")).unwrap());
     step(&mut app, "one block's timing lines", &timed);
-    step(&mut app, "a switch back to the leaf", &|app| app.perform(Action::SwitchLeaf(leaf)));
     let newest = shown_chat(&app).turns.back().unwrap().id;
     step(&mut app, "deleting the newest", &|app| app.perform(Action::DeleteTurns(vec![newest])));
     let (top, low) = (turn_id(&app, "Turn 1 "), turn_id(&app, "Turn 30 "));

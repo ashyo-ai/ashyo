@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{Patch, Role, SettingsPatch, Spot, TreeViewKind};
+use ashyo::chat::{Patch, Role, SettingsPatch};
 use ashyo::config::{ImportedItem, Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 pub use ashyo::runtime::Generate;
@@ -35,7 +35,6 @@ use super::search::Search;
 use super::session::Session;
 use super::status::SPIN;
 use super::surface::{Answered, Surface};
-use super::tree::Tree;
 use crate::disk::{DialogState, Writer, write_atomic};
 use crate::logging::Logging;
 
@@ -138,12 +137,6 @@ pub enum Action {
     MoveTurns(Vec<Uuid>, usize),
     CycleTurn(Uuid, Direction),
     Itemization(Uuid),
-    SwitchLeaf(Option<Spot>),
-    RestartChat,
-    LabelTurn(Spot, String),
-    ClearLabel(Spot),
-    SetTreeView(TreeViewKind),
-    ForkChat(Spot),
     OpenSettings,
     Set(Target, Value),
     Reset(Target),
@@ -495,37 +488,12 @@ impl App {
         self.runtime.start_rescan();
     }
 
-    pub fn open_tree(&mut self) -> Outcome {
-        let Some(Session { chat, .. }) = self.shown.as_mut() else {
-            return Ok(());
-        };
-        let opened = self.runtime.tree_revision(&chat.id).and_then(|built| match chat.tree.take() {
-            Some(kept) if kept.built == built => Ok(Tree::opened(kept)),
-            _ => Ok(Tree::new(self.runtime.tree_view(&chat.id)?, built)),
-        });
-        self.open_box(Surface::Tree(Box::new(opened?)));
-        Ok(())
-    }
-
     fn open_box(&mut self, surface: Surface) {
         if let Some(Surface::Board(board)) = self.boxes.last_mut() {
             board.cover();
         }
         (self.dock, self.search) = (None, None);
         self.boxes.push(surface);
-    }
-
-    fn close_tree(&mut self) {
-        while let Some(at) = self.boxes.iter().position(|surface| matches!(surface, Surface::Tree(_))) {
-            let surface = self.boxes.remove(at);
-            self.put_away(surface);
-        }
-    }
-
-    fn put_away(&mut self, surface: Surface) {
-        if let (Surface::Tree(tree), Some(chat)) = (surface, self.chat_mut()) {
-            chat.tree = Some(tree.kept());
-        }
     }
 
     fn board_mut(&mut self) -> Option<&mut Board> {
@@ -553,9 +521,8 @@ impl App {
         let mut failure = self.chat_mut().and_then(|chat| chat.refresh(&runtime).err());
         let entries =
             self.boxes.iter().any(|surface| matches!(surface, Surface::Picker(_))).then(|| self.picker_entries());
-        let chat = self.shown.as_ref().map(|session| &session.chat);
         for surface in &mut self.boxes {
-            if let Err(e) = surface.refresh(&runtime, chat, entries.as_ref(), &self.ui) {
+            if let Err(e) = surface.refresh(&runtime, entries.as_ref(), &self.ui) {
                 failure.get_or_insert(e);
             }
         }
@@ -570,7 +537,6 @@ impl App {
             }
             self.chats_notice = unprompted;
         }
-        self.start_searches();
     }
 
     fn refresh_seen(&mut self) -> &mut Option<String> {
@@ -685,14 +651,11 @@ impl App {
             Command::None => {}
             Command::Do(action) => self.perform(action),
             Command::Back => {
-                if let Some(surface) = self.boxes.pop() {
-                    self.put_away(surface);
-                }
+                self.boxes.pop();
                 self.refresh();
             }
         }
         self.close_failed();
-        self.start_searches();
     }
 
     pub fn perform(&mut self, action: Action) {
@@ -722,8 +685,6 @@ impl App {
         let runtime = Arc::clone(&self.runtime);
         match action {
             Action::Fail(failure) => return Err(failure),
-            Action::SwitchLeaf(_) | Action::RestartChat | Action::LabelTurn(..) | Action::ClearLabel(_)
-                if self.chat().is_some_and(|chat| chat.busy() || chat.loading()) => {}
             Action::DeleteTurns(_) | Action::MoveTurns(..) if self.chat().is_some_and(Chat::busy) => {}
             Action::OpenChat(id) => {
                 if self.chat().is_some_and(|chat| chat.id == id) {
@@ -812,25 +773,6 @@ impl App {
             Action::Itemization(message) => {
                 let itemization = runtime.read_message_itemization(&self.chat_id()?, message)?;
                 self.open_box(Surface::Itemization(Box::new(Itemization::new(itemization))));
-            }
-            Action::SwitchLeaf(_) | Action::RestartChat => {
-                self.close_tree();
-                let id = self.chat_id()?;
-                match action {
-                    Action::SwitchLeaf(spot) => runtime.switch_leaf(&id, spot.as_ref())?,
-                    _ => runtime.restart_chat(&id)?,
-                }
-                if let Some(session) = &mut self.shown {
-                    session.reproject(&runtime)?;
-                }
-            }
-            Action::LabelTurn(spot, label) => self.labeled(runtime.label_turn(&self.chat_id()?, &spot, &label)?),
-            Action::ClearLabel(spot) => self.labeled(runtime.clear_label(&self.chat_id()?, &spot)?),
-            Action::SetTreeView(kind) => runtime.set_tree_view(&self.chat_id()?, kind)?,
-            Action::ForkChat(spot) => {
-                self.close_tree();
-                let fork = runtime.fork_chat(&self.chat_id()?, &spot)?;
-                return self.act(Action::OpenChat(fork));
             }
             Action::OpenSettings => {
                 let chat = self.chat().map(|chat| chat.id.clone());
@@ -1352,15 +1294,6 @@ impl App {
         }
     }
 
-    fn labeled(&mut self, labeled: runtime::Labeled) {
-        if let Some(Surface::Tree(tree)) = self.boxes.last_mut() {
-            tree.labeled(&labeled.spot);
-        }
-        if let Some(turn) = labeled.turn {
-            self.put(turn);
-        }
-    }
-
     fn patch(&mut self, patch: &SettingsPatch) -> Outcome {
         let Some(id) = self.subject()? else {
             return Ok(self.runtime.update_defaults(patch)?);
@@ -1542,44 +1475,6 @@ impl App {
             }
             self.lay_down(true);
             self.drain_events();
-        }
-    }
-
-    pub fn start_searches(&mut self) {
-        let mut started = None;
-        for surface in &mut self.boxes {
-            if let Surface::Tree(tree) = surface
-                && let Some(job) = tree.job()
-            {
-                let request = self.runtime.start_request("tree search", move |_| Ok(job()));
-                self.pending.insert(request, Awaiting::Box);
-                tree.started(request);
-                started = Some((request, tree.patience()));
-            }
-        }
-        if let Some((request, patience)) = started {
-            self.await_search(request, patience);
-        }
-    }
-
-    fn await_search(&mut self, request: u64, patience: Duration) {
-        let deadline = Instant::now().checked_add(patience);
-        while self.pending.contains_key(&request) {
-            let Some(left) =
-                deadline.map_or(Some(patience), |deadline| deadline.checked_duration_since(Instant::now()))
-            else {
-                return;
-            };
-            match self.events.recv_timeout(left) {
-                Ok(StreamEvent::Answered { request: answered, answer }) if answered == request => {
-                    self.answer(request, Ok(answer));
-                }
-                Ok(StreamEvent::Refused { request: refused, error }) if refused == request => {
-                    self.answer(request, Err(error));
-                }
-                Ok(event) => self.deferred.push_back(event),
-                Err(_) => return,
-            }
         }
     }
 

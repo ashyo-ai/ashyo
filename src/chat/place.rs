@@ -403,19 +403,6 @@ impl Placed {
         Placed { links, leaf, branch: Some(Arc::new(branch)) }
     }
 
-    pub(super) fn straight(turns: &[Arc<Turn>]) -> Placed {
-        let mut links = Links::default();
-        links.index_from(turns, 0, false);
-        links.nodes.reserve_exact(turns.len());
-        let mut met = Vec::with_capacity(turns.len());
-        for index in 0..turns.len() {
-            links.nodes.push(Node { parent: index.checked_sub(1).map_or(UNKNOWN, |above| above as u32), ..UNLINKED });
-            met.push(Met { start: index, end: index, level: 0, frame: NONE, top: index });
-        }
-        let branch = Branch { path: (0..turns.len()).collect(), above: 0, met, links: Vec::new(), resume: None };
-        Placed { links, leaf: turns.last().map(|turn| turn.id), branch: Some(Arc::new(branch)) }
-    }
-
     pub(super) fn count(&self) -> usize {
         self.links.count()
     }

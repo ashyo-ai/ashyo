@@ -1,9 +1,6 @@
 use std::sync::Arc;
 
-use ashyo::chat::{
-    Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spot, State, TreeViewKind, Turn, Unsaved,
-    hash,
-};
+use ashyo::chat::{Branched, Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, State, Turn, hash};
 use ashyo::config::{Config, Kind};
 use ashyo::storage::{Name, Storage};
 use serde_json::{Value, json};
@@ -361,7 +358,6 @@ fn a_change_named_by_a_turn_or_message_a_copy_replaced_lands_on_the_active_branc
 
 fn deleted() -> (Chat, Branched) {
     let mut chat = forked("y");
-    chat.label_turn(&Spot::owned(id("x")), "kept").unwrap();
     let branched = chat.delete_turns(&[id("b"), id("zz"), id("c")]).unwrap();
     (chat, branched)
 }
@@ -418,62 +414,51 @@ fn a_delete_with_gaps_costs_a_link_for_each_run_between_them_and_a_split_whereve
     assert_eq!(chat.turns.len(), rows + 4, "a link for each run, and the shared link cut once before each gap");
 }
 
-fn linked() -> (Config, Chat, Spot, usize) {
+fn linked() -> (Config, Chat, usize) {
     let config = Config::default();
     let mut chat = chat(["m1", "m2", "m3", "m4", "m5", "m6", "m7"].map(|id| child(id, None)).to_vec());
     chat.delete_turns(&[id("m1")]).unwrap();
-    let inside = Spot { turn: id("m4"), via: chat.leaf() };
     chat.switch_leaf(Some(id("m7"))).unwrap();
     chat.move_turns(&[id("m4")], 2).unwrap();
     let rows = chat.turns.len();
     let (turn, own) = (chat.path()[2].id, chat.path()[2].alternates[0].id);
     chat.edit_message(&config, turn, own, "b4").unwrap();
-    (config, chat, inside, rows)
+    (config, chat, rows)
 }
 
-fn edited_through_links() -> (Chat, Spot, usize) {
-    let (config, mut chat, inside, rows) = linked();
+fn edited_through_links() -> (Chat, usize) {
+    let (config, mut chat, rows) = linked();
     chat.edit_message(&config, id("m2"), id("m2-m"), "b2").unwrap();
     chat.edit_message(&config, id("m6"), id("m6-m"), "b6").unwrap();
-    (chat, inside, rows)
+    (chat, rows)
 }
 
 #[test]
 fn an_edit_of_a_turn_nothing_borrows_changes_it_in_place() {
-    let (_, chat, _, rows) = linked();
+    let (_, chat, rows) = linked();
     let read = (said(&chat), chat.turns.len());
     assert_eq!(read, (vec!["m1-m", "m2-m", "b4", "m3-m", "m5-m", "m6-m", "m7-m"], rows));
 }
 
 #[test]
 fn an_edit_copies_its_turn_into_the_one_link_that_borrows_it() {
-    let (config, mut chat, _, rows) = linked();
+    let (config, mut chat, rows) = linked();
     chat.edit_message(&config, id("m2"), id("m2-m"), "b2").unwrap();
     assert_eq!(chat.turns.len(), rows + 1);
 }
 
 #[test]
 fn an_edit_inside_a_link_copies_the_turn_and_splits_the_link_around_it() {
-    let (chat, _, rows) = edited_through_links();
+    let (chat, rows) = edited_through_links();
     assert_eq!(said(&chat), ["m1-m", "b2", "b4", "m3-m", "m5-m", "b6", "m7-m"]);
     assert_eq!(chat.turns.len(), rows + 3);
 }
 
 #[test]
 fn the_branch_owning_the_edited_turns_through_parents_changes_in_place() {
-    let (mut chat, _, _) = edited_through_links();
+    let (mut chat, _) = edited_through_links();
     chat.switch_leaf(Some(id("m7"))).unwrap();
     assert_eq!(said(&chat), ["m1-m", "b2", "m3-m", "m4-m", "m5-m", "m6-m", "m7-m"]);
-}
-
-#[test]
-fn a_switch_inside_a_link_splits_it_with_one_row_holding_the_turn_as_it_was() {
-    let (mut chat, inside, _) = edited_through_links();
-    chat.switch_leaf(Some(id("m7"))).unwrap();
-    let rows = chat.turns.len();
-    chat.switch_to(Some(&inside)).unwrap();
-    assert_eq!((said(&chat), chat.turns.len()), (vec!["m2-m", "m3-m", "m4-m"], rows + 1));
-    assert_ne!(chat.path()[0].id, id("m2"), "its own copy of the turn as it was");
 }
 
 #[test]
@@ -549,156 +534,6 @@ fn operations_act_on_a_turn_where_it_stands() {
     assert_eq!(chat.find_turn(id("y")).unwrap().active().unwrap().id, id("y-m"));
 }
 
-fn checkpoint() -> Chat {
-    let mut chat = forked("c");
-    chat.label_turn(&Spot::owned(id("y")), "  checkpoint \t").unwrap();
-    chat
-}
-
-fn label(chat: &Chat, turn: &str) -> Option<String> {
-    chat.find_turn(id(turn)).unwrap().label.clone()
-}
-
-#[test]
-fn a_label_is_trimmed_and_marks_its_turn_and_chat_modified() {
-    let chat = checkpoint();
-    assert_eq!(label(&chat, "y").as_deref(), Some("checkpoint"));
-    assert!(chat.find_turn(id("y")).unwrap().time_modified.is_some());
-    assert!(chat.time_modified.is_some());
-}
-
-#[test]
-fn a_turns_own_label_again_changes_nothing() {
-    let mut chat = checkpoint();
-    chat.unsaved = Unsaved::default();
-    let saved = contents(&chat);
-    chat.label_turn(&Spot::owned(id("y")), "  checkpoint \t").unwrap();
-    assert_eq!(contents(&chat), saved);
-    assert!(!chat.unsaved(), "nothing to save");
-}
-
-#[test]
-fn a_label_replaces_the_one_before_and_may_fill_48_columns() {
-    let mut chat = checkpoint();
-    chat.label_turn(&Spot::owned(id("y")), "the fork").unwrap();
-    assert_eq!(label(&chat, "y").as_deref(), Some("the fork"));
-    let limit = "é".repeat(48);
-    chat.label_turn(&Spot::owned(id("a")), &limit).unwrap();
-    assert_eq!(label(&chat, "a"), Some(limit));
-    assert!(matches!(chat.label_turn(&Spot::owned(id("zz")), "x"), Err(Error::TurnNotFound)));
-}
-
-fn label_a(chat: &mut Chat, text: &str) -> Error {
-    chat.label_turn(&Spot::owned(id("a")), text).unwrap_err()
-}
-
-#[test]
-fn a_blank_label_is_refused() {
-    let mut chat = forked("c");
-    for blank in ["", " \t\n "] {
-        let error = label_a(&mut chat, blank);
-        assert!(matches!(error, Error::LabelRequired));
-        assert_eq!(error.to_string(), "Label must not be empty.");
-    }
-}
-
-#[test]
-fn a_label_wider_than_48_columns_is_refused() {
-    let error = label_a(&mut forked("c"), &"日".repeat(25));
-    assert!(matches!(error, Error::LabelTooLong { width: 50 }));
-    assert_eq!(error.to_string(), "Label is 50 columns wide; at most 48 are allowed.");
-}
-
-#[test]
-fn a_label_of_more_than_one_line_or_with_a_control_character_is_refused() {
-    let mut chat = forked("c");
-    for text in ["two\nlines", "a\tb", "bell\u{7}"] {
-        assert!(matches!(label_a(&mut chat, text), Error::LabelNotOneLine { .. }), "{text:?}");
-    }
-    let refused = r#"Label "two\nlines" must be one line without control characters."#;
-    assert_eq!(label_a(&mut chat, "two\nlines").to_string(), refused);
-}
-
-#[test]
-fn a_refused_label_changes_nothing() {
-    let mut chat = forked("c");
-    for text in ["", &"日".repeat(25), "two\nlines"] {
-        label_a(&mut chat, text);
-    }
-    assert_eq!(chat.find_turn(id("a")).unwrap().label, None);
-    assert_eq!(chat.time_modified, None);
-}
-
-fn fork_setup() -> Chat {
-    let mut chat = forked("c");
-    chat.name = Some("Tea".to_owned());
-    chat.state.select(Kind::Persona, Some("Ada".to_owned()));
-    chat.label_turn(&Spot::owned(id("b")), "before the fork").unwrap();
-    chat.label_turn(&Spot::owned(id("y")), "elsewhere").unwrap();
-    chat.append_message(id("x"), user("x2")).unwrap();
-    chat
-}
-
-#[test]
-fn a_fork_is_a_new_chat_named_as_its_original_ending_at_the_turn() {
-    let chat = fork_setup();
-    let fork = chat.fork(&Spot::owned(id("x"))).unwrap();
-    assert_ne!(fork.id, chat.id);
-    assert!(uuid_shape(&fork.id), "{} is not a v4 uuid", fork.id);
-    assert_eq!((fork.name.as_deref(), fork.leaf()), (Some("Tea"), Some(id("x"))));
-    assert_eq!(fork.state, ashyo::chat::State { leaf: Some(id("x")), ..chat.state.clone() });
-}
-
-#[test]
-fn a_fork_copies_the_path_down_to_the_turn() {
-    let chat = fork_setup();
-    let fork = chat.fork(&Spot::owned(id("x"))).unwrap();
-    assert_eq!(path_ids(&fork), ["a", "b", "x"]);
-    assert_eq!(turn_ids(&fork), ["a", "b", "x"], "nothing off the path");
-    for named in ["a", "b", "x"] {
-        assert_eq!(fork.find_turn(id(named)).unwrap(), chat.find_turn(id(named)).unwrap());
-    }
-    assert_eq!(fork.find_turn(id("b")).unwrap().label.as_deref(), Some("before the fork"));
-    let alternate_ids: Vec<String> =
-        fork.find_turn(id("x")).unwrap().alternates.iter().map(|message| name(message.id)).collect();
-    assert_eq!(alternate_ids, ["x-m", "x2"]);
-}
-
-#[test]
-fn a_fork_leaves_its_original_as_it_was() {
-    let chat = fork_setup();
-    let original = contents(&chat);
-    chat.fork(&Spot::owned(id("x"))).unwrap();
-    assert_eq!(contents(&chat), original);
-}
-
-#[test]
-fn a_fork_reads_a_row_through_a_link() {
-    let mut chat = fork_setup();
-    chat.delete_turns(&[id("a")]).unwrap();
-    let fork = chat.fork(&Spot { turn: id("c"), via: chat.leaf() }).unwrap();
-    assert_eq!(path_ids(&fork), ["b", "c"]);
-    assert_eq!(turn_ids(&fork), ["b", "c"]);
-}
-
-#[test]
-fn a_fork_of_an_unknown_turn_or_while_streaming_is_refused() {
-    let mut chat = fork_setup();
-    assert!(matches!(chat.fork(&Spot::owned(id("zz"))), Err(Error::TurnNotFound)));
-    chat.streaming = true;
-    assert!(matches!(chat.fork(&Spot::owned(id("x"))).unwrap_err(), Error::StreamingInProgress));
-}
-
-#[test]
-fn the_tree_view_changes_without_modifying_the_chat_and_a_fork_keeps_it() {
-    let mut chat = forked("c");
-    assert_eq!(chat.state.tree_view, TreeViewKind::All, "a new chat's");
-    chat.set_tree_view(TreeViewKind::ActiveBranch);
-    assert_eq!(chat.state.tree_view, TreeViewKind::ActiveBranch);
-    assert_eq!(chat.time_modified, None, "the view is not content");
-    assert_eq!(chat.fork(&Spot::owned(id("x"))).unwrap().state.tree_view, TreeViewKind::ActiveBranch);
-}
-
 fn transcript() -> Vec<Turn> {
     vec![
         turn("t1", vec![message("m1", Role::User, "Ada"), user("m2")], 0),
@@ -754,12 +589,11 @@ fn written_bundle() -> Bundle {
 }
 
 #[test]
-fn a_bundle_reads_into_a_chat_as_written_under_a_revision_of_its_own() {
+fn a_bundle_reads_into_a_chat_as_written() {
     let bundle = written_bundle();
     let chat = Chat::from_bundle(bundle.clone());
     assert_eq!((chat.id.as_str(), chat.name.as_deref()), ("c", Some("Tea")));
     assert_eq!(contents(&chat), bundle);
-    assert_ne!(Chat::from_bundle(bundle).revision(), chat.revision(), "equal content, its own revision");
 }
 
 #[test]
@@ -788,21 +622,16 @@ fn a_new_chat_selects_the_shipped_defaults() {
     let chat = Chat::new(Some("Tea".to_owned()));
     let other = Chat::new(None);
     assert_ne!(chat.id, other.id);
-    let id = uuid_shape(&chat.id);
-    assert!(id, "{} is not a v4 uuid", chat.id);
-    assert_eq!((chat.name.as_deref(), chat.time_modified, chat.turns.is_empty()), (Some("Tea"), None, true));
-    let kinds = [Kind::Connection, Kind::ChatCompletions, Kind::TextCompletions, Kind::Persona, Kind::Character];
-    assert_eq!(kinds.map(|kind| chat.state.selection(kind)), [None, None, None, Some("User"), Some("Assistant")]);
-}
-
-fn uuid_shape(id: impl std::fmt::Display) -> bool {
-    let id = id.to_string();
-    let bytes = id.as_bytes();
-    id.len() == 36
+    let (id, bytes) = (&chat.id, chat.id.as_bytes());
+    let v4 = id.len() == 36
         && [8, 13, 18, 23].iter().all(|&i| bytes[i] == b'-')
         && id.chars().all(|c| c == '-' || c.is_ascii_digit() || ('a'..='f').contains(&c))
         && bytes[14] == b'4'
-        && b"89ab".contains(&bytes[19])
+        && b"89ab".contains(&bytes[19]);
+    assert!(v4, "{id} is not a v4 uuid");
+    assert_eq!((chat.name.as_deref(), chat.time_modified, chat.turns.is_empty()), (Some("Tea"), None, true));
+    let kinds = [Kind::Connection, Kind::ChatCompletions, Kind::TextCompletions, Kind::Persona, Kind::Character];
+    assert_eq!(kinds.map(|kind| chat.state.selection(kind)), [None, None, None, Some("User"), Some("Assistant")]);
 }
 
 fn loads_without(kind: &str, remove: fn(&mut Value)) {

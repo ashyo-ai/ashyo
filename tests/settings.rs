@@ -658,21 +658,20 @@ fn swiped_greeting(config: &mut Config) -> (Chat, Uuid) {
     let mut chat = nyx_chat(config);
     let first = chat.turns[0].id;
     chat.cycle_turn(first, Direction::Left).unwrap();
-    chat.label_turn(&chat.spot(first).unwrap(), "Gate").unwrap();
     chat.toggle_turn(first).unwrap();
     update(&mut chat, config, &persona("Ada")).unwrap();
     (chat, first)
 }
 
 #[test]
-fn a_persona_switch_reseeds_an_untouched_greeting_keeping_its_swipe_label_and_switch() {
+fn a_persona_switch_reseeds_an_untouched_greeting_keeping_its_swipe_and_switch() {
     let mut config = nyx_config();
     let (chat, first) = swiped_greeting(&mut config);
     let turn = chat.tail_turn().unwrap().clone();
     assert_eq!((chat.turns.len(), chat.leaf()), (1, Some(turn.id)), "the old greeting dropped");
     assert_ne!(turn.id, first);
     assert_eq!(turn.active().unwrap().content.as_str(), "Nyx waits for Ada by the gate.");
-    assert_eq!((turn.active_message, turn.label.as_deref(), turn.hidden), (Some(2), Some("Gate"), true));
+    assert_eq!((turn.active_message, turn.hidden), (Some(2), true));
 }
 
 fn regreeted(config: &mut Config) -> Chat {
@@ -699,7 +698,7 @@ fn a_persona_and_character_switch_together_take_the_characters_greeting_whole() 
     let both = SettingsPatch { persona: Some(builtin::DEFAULT_PERSONA.to_owned()), ..select("Hoot") };
     update(&mut chat, &mut config, &both).unwrap();
     let turn = chat.tail_turn().unwrap();
-    assert_eq!((contents(turn), turn.label.as_deref(), turn.hidden), (vec!["Hoo."], None, false));
+    assert_eq!((contents(turn), turn.hidden), (vec!["Hoo."], false));
 }
 
 type Touch = fn(&mut Chat, &mut Config);
@@ -731,26 +730,6 @@ fn a_persona_switch_keeps_a_greeting_edited_generated_followed_streaming_or_with
         update(&mut chat, &mut config, &persona("Ada")).unwrap();
         assert_eq!(chat.turns, before, "{what}");
     }
-}
-
-#[test]
-fn a_restart_hangs_the_current_greetings_from_the_root_and_keeps_the_tree() {
-    let mut config = nyx_config();
-    let mut chat = nyx_chat(&mut config);
-    say_hello(&mut chat, &config);
-    let before = chat.turns.clone();
-    config.update_item(Kind::Character, "Nyx", &map(json!({"greetings": ["Welcome back."]}))).unwrap();
-    chat.restart(&config).unwrap();
-    assert_eq!(chat.turns[..2], before[..], "the old tree kept");
-    let turn = chat.tail_turn().unwrap();
-    assert_eq!((turn.parent, chat.item_count()), (None, 1), "a new child of the root, the whole path");
-    assert_eq!(contents(turn), ["Welcome back."], "the character's greetings as they are now");
-
-    let values = map(json!({"greetings": [{"text": "Gone for good.", "enabled": false}]}));
-    config.update_item(Kind::Character, "Nyx", &values).unwrap();
-    chat.restart(&config).unwrap();
-    assert!(chat.path().is_empty(), "no enabled greetings, an empty path");
-    assert_eq!(chat.turns.len(), 3);
 }
 
 #[test]

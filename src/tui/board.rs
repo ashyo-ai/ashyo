@@ -1469,7 +1469,7 @@ impl Pane for Board {
         }
     }
 
-    fn paste(&mut self, text: &str) -> bool {
+    fn paste(&mut self, text: &str) {
         let (filtering, pastes) = (self.filtering(), self.reads_clipboard());
         match &mut self.mode {
             Mode::Rows if filtering => {
@@ -1488,7 +1488,6 @@ impl Pane for Board {
             }
             _ => {}
         }
-        false
     }
 
     fn text(&self) -> Option<&str> {

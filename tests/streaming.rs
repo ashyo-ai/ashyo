@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ashyo::chat::{self, Chat, Message, Patch, Role, Spot, Turn};
+use ashyo::chat::{self, Chat, Message, Patch, Role, Turn};
 use ashyo::config::{GenerationType, Kind};
 use ashyo::context::{Itemization, ItemizationStatus};
 use ashyo::provider::{koboldcpp, openai_compatible};
@@ -905,12 +905,12 @@ fn stopping_a_send_while_it_plans_its_prompt_sends_nothing_and_discards_it_at_on
 }
 
 #[test]
-fn a_streaming_chat_refuses_another_generation_a_switch_a_restart_and_closing() {
+fn a_streaming_chat_refuses_another_generation_and_closing() {
     let runtime = staged();
     let id = brief_koboldcpp_chat(&runtime);
     add_user_turn(&runtime, &id, "Hello there.");
     add_model_turn(&runtime, &id, "Hi.");
-    let (earlier, turn) = (live_chat(&runtime, &id).turns[0].id, tail_turn(&runtime, &id));
+    let turn = tail_turn(&runtime, &id);
     let generation = runtime.prepare_stream(&id, &Generate::Send("Go on.".to_owned()), None).unwrap();
     let refused = [
         runtime.prepare_stream(&id, &Generate::Send("Again.".to_owned()), None).unwrap_err(),
@@ -920,9 +920,6 @@ fn a_streaming_chat_refuses_another_generation_a_switch_a_restart_and_closing() 
     for error in refused {
         assert_eq!(error.to_string(), "Streaming in progress.");
     }
-    let refused = |result: ashyo::runtime::Result<()>| matches!(result, Err(Error::Chat(e)) if e.is_refusal());
-    assert!(refused(runtime.switch_leaf(&id, Some(&Spot::owned(earlier)))), "a switch");
-    assert!(refused(runtime.restart_chat(&id)), "a restart");
     let error = runtime.close_chat(&id).unwrap_err();
     assert_eq!(error.to_string(), "Cannot close chat while streaming is in progress.");
     runtime.cancel_streaming(&id).unwrap();
@@ -1201,8 +1198,6 @@ fn the_changes_made_while_a_reply_streams_are_written_with_it_once_it_ends() {
         Some(|runtime, chat| {
             let (first, last) = (&chat.turns[0], &chat.turns[3]);
             runtime.set_turns_hidden(&chat.id, std::slice::from_ref(&last.id), true).unwrap();
-            runtime.label_turn(&chat.id, &Spot::owned(last.id), "last").unwrap();
-            runtime.label_turn(&chat.id, &Spot::owned(first.id), "first").unwrap();
             runtime.edit_message(&chat.id, first.id, first.alternates[0].id, "Hello again.").unwrap();
         }),
     );

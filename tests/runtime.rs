@@ -1,7 +1,7 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use ashyo::chat::{self, Bundle, Chat, Message, Meta, Patch, Role, SettingsPatch, Spot};
+use ashyo::chat::{self, Bundle, Chat, Message, Meta, Patch, Role, SettingsPatch};
 use ashyo::config::{ColorScheme, Config, GenerationType, Kind};
 use ashyo::context::{EvictionRun, EvictionStrategy, ItemizationStatus};
 use ashyo::prompt::CandidateKind;
@@ -338,12 +338,9 @@ fn a_refused_branch_writes_nothing() {
 }
 
 #[test]
-fn renaming_or_restarting_an_unknown_chat_is_refused() {
+fn renaming_an_unknown_chat_is_refused() {
     let runtime = scratch::runtime();
     assert!(matches!(runtime.rename_chat("zz", "Tea"), Err(Error::ChatNotFound)), "neither open nor listed");
-    let error = runtime.restart_chat("zz").unwrap_err();
-    assert!(matches!(error, Error::ChatNotLoaded));
-    assert_eq!(error.to_string(), "Chat not loaded.");
 }
 
 fn chat_of_three(runtime: &Runtime) -> String {
@@ -359,15 +356,6 @@ fn chat_of_three(runtime: &Runtime) -> String {
 }
 
 #[test]
-fn switching_to_an_unknown_turn_or_in_an_unloaded_chat_is_refused() {
-    let runtime = scratch::runtime();
-    let id = chat_of_three(&runtime);
-    let error = runtime.switch_leaf(&id, Some(&Spot::owned(Uuid::nil()))).unwrap_err();
-    assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
-    assert!(matches!(runtime.switch_leaf("zz", None), Err(Error::ChatNotLoaded)));
-}
-
-#[test]
 fn a_turn_a_copy_replaced_is_hidden_and_unhidden_through_its_copy() {
     let runtime = scratch::runtime();
     let id = chat_of_three(&runtime);
@@ -379,47 +367,6 @@ fn a_turn_a_copy_replaced_is_hidden_and_unhidden_through_its_copy() {
     assert!(again.is_empty(), "the copy already hidden");
     let unhidden = runtime.set_turns_hidden(&id, std::slice::from_ref(&c), false).unwrap();
     assert!(!unhidden[0].hidden && unhidden[0].id == hidden[0].id && unhidden[0].was == Some(c));
-}
-
-#[test]
-fn labeling_a_turn_answers_with_its_spot_and_refuses_a_blank_label() {
-    let runtime = scratch::runtime();
-    let id = chat_of_three(&runtime);
-    let b = uuid("b");
-    assert_eq!(runtime.label_turn(&id, &Spot::owned(b), "  start ").unwrap().spot, Spot::owned(b));
-    runtime.label_turn(&id, &Spot::owned(b), " ").unwrap_err();
-    runtime.clear_label(&id, &Spot::owned(b)).unwrap();
-}
-
-#[test]
-fn forking_saves_the_turns_path_as_a_new_chat() {
-    let runtime = scratch::runtime();
-    let id = chat_of_three(&runtime);
-    let b = uuid("b");
-    let fork = runtime.fork_chat(&id, &Spot::owned(b)).unwrap();
-    assert_eq!(saved(&runtime, &fork).state.leaf, Some(b));
-    let transcript: Vec<Uuid> = runtime.chat_view(&fork).unwrap().turns.into_iter().map(|turn| turn.id).collect();
-    assert_eq!(transcript, [uuid("a"), uuid("b")]);
-    let entry = scratch::listed(&runtime, &fork).unwrap();
-    assert_eq!((entry.meta.turn_count, entry.meta.last_message_excerpt.as_str()), (2, "b1 says hi"));
-}
-
-#[test]
-fn a_fork_leaves_the_original_as_it_was() {
-    let runtime = scratch::runtime();
-    let id = chat_of_three(&runtime);
-    let before = saved(&runtime, &id);
-    runtime.fork_chat(&id, &Spot::owned(uuid("b"))).unwrap();
-    assert_eq!(saved(&runtime, &id), before);
-}
-
-#[test]
-fn a_refused_fork_makes_no_chat() {
-    let runtime = scratch::runtime();
-    let id = chat_of_three(&runtime);
-    let before = runtime.list_chats().len();
-    assert!(matches!(runtime.fork_chat(&id, &Spot::owned(Uuid::nil())), Err(Error::Chat(chat::Error::TurnNotFound))));
-    assert_eq!(runtime.list_chats().len(), before);
 }
 
 #[test]

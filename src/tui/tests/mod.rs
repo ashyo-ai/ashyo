@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{LABEL_LIMIT, Message, Patch, Spot, Timing, TreeViewKind, Turn};
+use ashyo::chat::{Message, Patch, Timing};
 use ashyo::config::{ChatSortBy, ColorScheme, Config, GenerationType, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin, Overview,
@@ -30,9 +30,7 @@ use ratatui::style::{Color, Modifier, Style};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::app::{
-    Action, App, Awaiting, Command, Failure, Focus, Generate, ListModels, Live, Report, Transcript, Until,
-};
+use super::app::{Action, App, Command, Failure, Focus, Generate, ListModels, Live, Report, Transcript, Until};
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Act, Board, Content, DELETE_ENTRY, List, MODEL_ROWS, Mode as BoardMode,
     NAME_REQUIRED, NOTHING_TO_ADD,
@@ -58,7 +56,6 @@ use super::surface::{Pane, Surface};
 use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
 use super::theme::{P, dim, palette};
-use super::tree::Tree;
 use crate::support::http::{self, Gate, Routes};
 use crate::support::logs as logfile;
 use crate::support::memory::Memory;
@@ -799,7 +796,6 @@ fn popup(app: &App) -> Option<&Popup> {
     match app.boxes.last() {
         Some(Surface::Board(board)) => board.popup(),
         Some(Surface::Picker(picker)) => picker.popup(),
-        Some(Surface::Tree(tree)) => tree.popup(),
         Some(Surface::Files(files)) => files.asking.as_ref().map(super::files::Asking::popup),
         Some(_) => None,
         None => app.confirmation().map(|asked| &asked.popup),
@@ -1093,68 +1089,6 @@ fn on_openrouter_defaults(app: &App) {
     app.runtime.update_defaults(&patch).unwrap();
 }
 
-fn tree(app: &mut App) -> &mut Tree {
-    match app.boxes.last_mut() {
-        Some(Surface::Tree(tree)) => tree,
-        _ => panic!("the turn tree is open"),
-    }
-}
-
-fn tree_box(app: &mut App) -> (String, Vec<String>) {
-    let (title, mut rows) = box_at(app, 120, 30);
-    rows.remove(0);
-    while rows.last().is_some_and(String::is_empty) {
-        rows.pop();
-    }
-    (title, rows)
-}
-
-fn forked_chat(app: &mut App) -> (String, Vec<Uuid>) {
-    let id = app.runtime.create_chat();
-    let mut turns = Vec::new();
-    let user = |app: &App, text: &str| add_user_turn(app, &id, text).id;
-    let model = |app: &App, text: &str| add_model_turn(app, &id, text, "").id;
-    turns.push(user(app, "first question"));
-    turns.push(model(app, "first answer"));
-    turns.push(user(app, "second question"));
-    turns.push(model(app, "second answer"));
-    app.runtime.switch_leaf(&id, Some(&Spot::owned(turns[2]))).unwrap();
-    turns.push(model(app, "second answer again"));
-    app.runtime.switch_leaf(&id, Some(&Spot::owned(turns[1]))).unwrap();
-    turns.push(user(app, "other question"));
-    turns.push(model(app, "other answer"));
-    open_chat(app, &id);
-    (id, turns)
-}
-
-const TREE_ROWS: [&str; 5] = [
-    "   chat",
-    "   user: first question",
-    " ▶ assistant: first answer",
-    "   user: other question",
-    "»  assistant: other answer",
-];
-
-fn tree_colors(app: &mut App) -> Vec<(Color, bool)> {
-    let rows = tree_box(app).1;
-    let buffer = draw(app, 120, 30);
-    let (_, _, window) = app.box_areas();
-    (rows.iter().zip(window.y + 1..))
-        .map(|(row, y)| {
-            let name = row.chars().position(|c| c.is_alphabetic() || c == '[').unwrap() as u16;
-            let last = row.chars().count() as u16 - 1;
-            (fg_at(&buffer, window.x + name, y), fg_at(&buffer, window.x + last, y) == P.muted)
-        })
-        .collect()
-}
-
-enum After {
-    Cursor(usize),
-    Rows(&'static [&'static str]),
-    Len(usize),
-    View(TreeViewKind),
-}
-
 fn all_rows(app: &App) -> Vec<super::chat::Row> {
     let (chat, look) = (shown_chat(app), app.look());
     (chat.blocks(&look).list().iter()).flat_map(|block| chat.block_rows(block, &look).drawn).collect()
@@ -1335,4 +1269,3 @@ mod picker;
 mod settings;
 mod text_editor;
 mod transcript;
-mod tree;

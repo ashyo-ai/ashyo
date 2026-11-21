@@ -1,7 +1,6 @@
 use std::io;
 use std::path::PathBuf;
 
-use super::LABEL_LIMIT;
 use crate::config::{self, Kind, Refusal};
 
 #[derive(Debug, thiserror::Error)]
@@ -36,12 +35,6 @@ pub enum Error {
     InvalidTurnIndex,
     #[error("Chat name is required.")]
     NameRequired,
-    #[error("Label must not be empty.")]
-    LabelRequired,
-    #[error("Label is {width} columns wide; at most {LABEL_LIMIT} are allowed.")]
-    LabelTooLong { width: usize },
-    #[error("Label {label:?} must be one line without control characters.")]
-    LabelNotOneLine { label: String },
     #[error("{0}")]
     Config(#[from] config::Error),
     #[error("Choose a connection provider first.")]

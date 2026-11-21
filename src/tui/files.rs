@@ -468,11 +468,10 @@ impl Pane for Files {
         Command::None
     }
 
-    fn paste(&mut self, text: &str) -> bool {
+    fn paste(&mut self, text: &str) {
         if let Some(Asking::Name(popup)) = &mut self.asking {
             popup.paste(text);
         }
-        false
     }
 
     fn scroll(&mut self, rows: isize, visible: usize) {

@@ -147,7 +147,7 @@ fn an_open_is_refused_when_a_turn_off_the_path_names_itself_its_parent() {
     let (runtime, id, name, whole) = closed_with_four_messages();
     let count = whole.turns.len();
     let fork = runtime.open_chat(&id).unwrap().turns[count - 2].id;
-    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(fork))).unwrap();
+    runtime.with_chat(&id, |chat| chat.switch_leaf(Some(fork))).unwrap().unwrap();
     runtime.close_chat(&id).unwrap();
     runtime.flush();
     sql(&*runtime.storage, &name, &format!("UPDATE turn SET parent = id WHERE seq = {}", count - 1), []);
@@ -160,7 +160,6 @@ struct Branchy {
     runtime: Runtime,
     id: String,
     name: String,
-    root: Uuid,
     aside: Uuid,
 }
 
@@ -171,11 +170,11 @@ fn branchy() -> Branchy {
     let root = said("First.");
     said("Second.");
     let leaf = runtime.with_chat(&id, |chat| chat.leaf().unwrap()).unwrap();
-    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(root))).unwrap();
+    runtime.with_chat(&id, |chat| chat.switch_leaf(Some(root))).unwrap().unwrap();
     let aside = said("Aside.");
-    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(leaf))).unwrap();
+    runtime.with_chat(&id, |chat| chat.switch_leaf(Some(leaf))).unwrap().unwrap();
     let name = closed(&runtime, &id);
-    Branchy { runtime, id, name, root, aside }
+    Branchy { runtime, id, name, aside }
 }
 
 fn still_loading(result: &super::Result<()>) -> bool {
@@ -183,10 +182,9 @@ fn still_loading(result: &super::Result<()>) -> bool {
 }
 
 #[test]
-fn a_chat_whose_branches_load_refuses_a_branch_switch_and_an_itemization_but_exports() {
-    let Branchy { runtime, id, root, .. } = branchy();
+fn a_chat_whose_branches_load_refuses_an_itemization_but_exports() {
+    let Branchy { runtime, id, .. } = branchy();
     runtime.load_chat(&id, false, usize::MAX).unwrap();
-    assert!(still_loading(&runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(root)))), "no branch switch");
     assert!(still_loading(&runtime.read_message_itemization(&id, uuid::Uuid::nil()).map(drop)), "no Itemization");
     assert!(runtime.export_transcript(&id, "Tea", Format::Markdown).is_ok(), "an export");
 }
@@ -232,7 +230,7 @@ fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_u
     let turn = runtime.add_message(&id, chat::Role::Assistant, "Second.").unwrap().id;
     runtime.add_message(&id, chat::Role::User, "Third.").unwrap();
     runtime.branch(&id, &super::Branching::Delete(vec![first])).unwrap();
-    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(turn))).unwrap();
+    runtime.with_chat(&id, |chat| chat.switch_leaf(Some(turn))).unwrap().unwrap();
     runtime.close_chat(&id).unwrap();
     assert!(runtime.flush().is_empty());
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();

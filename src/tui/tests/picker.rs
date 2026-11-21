@@ -319,7 +319,7 @@ fn context_size(app: &App) -> Option<i64> {
 #[test]
 fn input_while_a_chat_opens_is_refused_and_kept() {
     let (mut app, _, gate) = opening_tea();
-    for text in ["hello", "/close", "/tree"] {
+    for text in ["hello", "/close"] {
         replace(&mut app, text);
         press(&mut app, &[KeyCode::Enter]);
         assert_eq!((app.notice.clone(), composer(&app)), (Some(Report::Failure(OPENING.to_owned())), text), "{text}");
@@ -331,13 +331,13 @@ fn input_while_a_chat_opens_is_refused_and_kept() {
 #[test]
 fn an_opened_chat_keeps_what_was_typed_and_takes_keys_while_it_connects() {
     let (mut app, id, gate) = opening_tea();
-    replace(&mut app, "/tree");
+    replace(&mut app, "/hide");
     app.runtime.flush();
     app.wait(Until::Loaded(&id));
     assert!(shown_chat(&app).id == id && context_size(&app).is_none());
-    assert_eq!(composer(&app), "/tree");
+    assert_eq!(composer(&app), "/hide");
     type_text(&mut app, "!");
-    assert_eq!(composer(&app), "/tree!");
+    assert_eq!(composer(&app), "/hide!");
     gate.open();
 }
 
@@ -1139,7 +1139,6 @@ fn the_boxes_serving_a_chat_close_with_it_and_the_rest_stay() {
     app.perform(Action::PickModel(Target::Connection("model")));
     app.perform(Action::OpenLogs);
     app.boxes.push(itemized(synthetic_prompt(), false));
-    app.open_tree().unwrap();
     app.perform(Action::OpenSettings);
     let error = Error::BranchesNotLoaded { chat: id.clone(), reason: "Chat not loaded.".to_owned() };
     app.handle_event(StreamEvent::BranchesFailed { chat_id: id, error });
@@ -1302,13 +1301,11 @@ fn edge(app: &mut App, (width, height): (u16, u16)) -> (bool, bool, u16) {
 #[test]
 fn every_boxs_rows_reach_its_two_blank_columns_whether_or_not_they_scroll_with_no_scrollbar() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat();
     for n in 0..6 {
-        add_user_turn(&app, &id, &format!("message {n} {}", "word ".repeat(40)));
         saved_chat(&app, &format!("Chat {n}"));
     }
-    open_chat(&mut app, &id);
-    for open in ["/settings", "/chat", "/tree", "itemization"] {
+    new_chat(&mut app);
+    for open in ["/settings", "/chat", "itemization"] {
         if open == "itemization" {
             app.boxes.push(itemized(synthetic_prompt(), false));
         } else {
@@ -1317,7 +1314,6 @@ fn every_boxs_rows_reach_its_two_blank_columns_whether_or_not_they_scroll_with_n
         let keys: &[KeyCode] = match open {
             "/settings" => &[KeyCode::Down, KeyCode::Right],
             "itemization" => &[KeyCode::Tab, KeyCode::Down],
-            "/tree" => &[KeyCode::Home],
             _ => &[],
         };
         draw(&mut app, 80, 17);

@@ -38,7 +38,6 @@ impl Command {
 pub const MODEL: &str = "/model";
 pub const RENAME: &str = "/rename";
 pub const NEW: &str = "/new";
-pub const TREE: &str = "/tree";
 pub const CHAT: &str = "/chat";
 pub const CLOSE: &str = "/close";
 pub const DELETE: &str = "/delete";
@@ -57,7 +56,6 @@ pub const COMMANDS: &[Command] = &[
     Command::text(MODEL, "[<id>]", "Open the model picker, or switch straight to one model for later turns"),
     Command::text(RENAME, "<title>", "Rename the chat"),
     Command::bare(NEW, "Start a new chat, leaving this one as it is"),
-    Command::bare(TREE, "Open the turn tree").held(Chat::loading),
     Command::bare(CHAT, "Open the chat picker"),
     Command::bare(CLOSE, "Close this chat").in_chat(),
     Command::text(DELETE, NUMBERS, "Delete messages by number or range").held(Chat::busy),

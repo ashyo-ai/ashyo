@@ -3,7 +3,7 @@ use uuid::Uuid;
 use crate::chat::{self, Chat};
 use crate::config::Kind;
 use crate::storage::{Name, Stamp};
-use crate::view::{self, ChatSettings, ChatStatus, ChatView, LibraryItem, LoadView, TreeView, TurnView};
+use crate::view::{self, ChatSettings, ChatStatus, ChatView, LibraryItem, LoadView, TurnView};
 
 use super::{CatalogEntry, Error, Result, Runtime};
 
@@ -18,13 +18,13 @@ pub(super) fn view_turn(chat: &Chat, turn_id: Uuid) -> chat::Result<TurnView> {
     Ok(TurnView::new(chat.find_turn(turn_id)?, chat.turn_position(turn_id)?))
 }
 
-pub(super) fn changed<R>(
+pub(super) fn changed(
     chat: &mut Chat,
     turn_id: Uuid,
-    change: impl FnOnce(&mut Chat) -> chat::Result<R>,
-) -> chat::Result<(R, TurnView)> {
+    change: impl FnOnce(&mut Chat) -> chat::Result<()>,
+) -> chat::Result<TurnView> {
     let position = chat.position(chat.follow(turn_id));
-    let changed = change(chat)?;
+    change(chat)?;
     let view = match position.and_then(|position| Some((position, chat.path_turn(position)?))) {
         Some((position, turn)) => {
             let was = (turn.id != turn_id).then_some(turn_id);
@@ -32,7 +32,7 @@ pub(super) fn changed<R>(
         }
         None => view_turn(chat, chat.follow(turn_id))?,
     };
-    Ok((changed, view))
+    Ok(view)
 }
 
 impl Runtime {
@@ -44,14 +44,6 @@ impl Runtime {
 
     pub fn load_view(&self, chat_id: &str, top: Option<Uuid>) -> Option<LoadView> {
         self.lock().open_chat(chat_id).map(|chat| LoadView::new(chat, top))
-    }
-
-    pub fn tree_view(&self, id: &str) -> Result<TreeView> {
-        self.with_chat(id, |chat| TreeView::new(chat))
-    }
-
-    pub fn tree_revision(&self, id: &str) -> Result<(u64, Option<Uuid>)> {
-        self.with_chat(id, |chat| (chat.revision(), chat.leaf()))
     }
 
     pub fn chat_settings(&self, id: &str) -> Result<ChatSettings> {

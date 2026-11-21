@@ -27,7 +27,7 @@ use log::{error, info};
 use serde_json::{Map, Value};
 
 use crate::auth;
-use crate::chat::{self, Chat, Message, Named, Naming, Records, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
+use crate::chat::{self, Chat, Message, Named, Naming, Records, Role, SettingsPatch, Store, Turn};
 use crate::config::{Config, ImportedItem, Kind};
 use crate::prompt::{Macros, apply_context_formatting};
 use crate::report::Chain;
@@ -42,7 +42,7 @@ pub use inspection::{Generate, Preview};
 pub use provider::Connection;
 pub use streaming::{Generation, StreamEvent};
 pub use transcript::Imported;
-pub use worker::{Answer, Fold, Saved, TreeRow};
+pub use worker::{Answer, Saved};
 
 pub(crate) use provider::{counted, learned, stored_count};
 
@@ -63,12 +63,6 @@ fn typed(chat: &Chat, config: &Config, content: &str) -> chat::Result<String> {
 pub enum Branching {
     Delete(Vec<Uuid>),
     Move(Vec<Uuid>, usize),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Labeled {
-    pub spot: Spot,
-    pub turn: Option<TurnView>,
 }
 
 struct Shared {
@@ -186,11 +180,6 @@ pub struct Runtime {
 }
 
 type Opened = (Option<ChatView>, Option<(u64, chat::Reader)>);
-
-fn relabel(chat: &mut Chat, spot: &Spot, label: impl FnOnce(&mut Chat) -> chat::Result<Spot>) -> chat::Result<Labeled> {
-    let (spot, turn) = changed(chat, spot.turn, label)?;
-    Ok(Labeled { spot, turn: turn.was.is_some().then_some(turn) })
-}
 
 struct Loading<'a> {
     runtime: &'a Runtime,
@@ -630,49 +619,6 @@ impl Runtime {
         })
     }
 
-    pub fn switch_leaf(&self, chat_id: &str, spot: Option<&Spot>) -> Result<()> {
-        self.change_chat(chat_id, |chat| {
-            chat.check_loaded()?;
-            chat.switch_to(spot)
-        })
-    }
-
-    pub fn restart_chat(&self, chat_id: &str) -> Result<()> {
-        let config = self.config();
-        self.change_chat(chat_id, |chat| {
-            chat.check_loaded()?;
-            chat.restart(&config)
-        })
-    }
-
-    pub fn set_tree_view(&self, chat_id: &str, kind: TreeViewKind) -> Result<()> {
-        self.change_chat(chat_id, |chat| {
-            chat.set_tree_view(kind);
-            Ok(())
-        })
-    }
-
-    pub fn label_turn(&self, chat_id: &str, spot: &Spot, label: &str) -> Result<Labeled> {
-        self.change_chat(chat_id, |chat| relabel(chat, spot, |chat| chat.label_turn(spot, label)))
-    }
-
-    pub fn clear_label(&self, chat_id: &str, spot: &Spot) -> Result<Labeled> {
-        self.change_chat(chat_id, |chat| relabel(chat, spot, |chat| chat.clear_label(spot)))
-    }
-
-    pub fn fork_chat(&self, chat_id: &str, spot: &Spot) -> Result<String> {
-        let mut shared = self.lock();
-        let shared = &mut *shared;
-        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        let mut fork = chat.fork(spot)?;
-        fork.unsaved.change_state();
-        let id = fork.id.clone();
-        let fork = shared.opening(fork);
-        shared.open_chats.insert(id.clone(), fork);
-        info!("Forked chat {chat_id} at turn {} into chat {id}", spot.turn);
-        Ok(id)
-    }
-
     pub fn add_message(&self, chat_id: &str, role: Role, content: &str) -> Result<TurnView> {
         let mut shared = self.lock();
         let config = shared.config.clone();
@@ -690,7 +636,7 @@ impl Runtime {
         let mut shared = self.lock();
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        Ok(changed(chat, turn, |chat| chat.edit_message(&config, turn, id, text))?.1)
+        Ok(changed(chat, turn, |chat| chat.edit_message(&config, turn, id, text))?)
     }
 
     pub fn set_turns_hidden(&self, chat_id: &str, turn_ids: &[Uuid], hidden: bool) -> Result<Vec<TurnView>> {
@@ -701,7 +647,7 @@ impl Runtime {
             let mut changed = Vec::new();
             for &id in turn_ids {
                 if chat.find_turn(chat.follow(id))?.hidden != hidden {
-                    changed.push(view::changed(chat, id, |chat| chat.toggle_turn(id))?.1);
+                    changed.push(view::changed(chat, id, |chat| chat.toggle_turn(id))?);
                 }
             }
             Ok(changed)
@@ -711,7 +657,7 @@ impl Runtime {
     pub fn swipe_turn(&self, chat_id: &str, turn_id: Uuid, direction: Direction) -> Result<TurnView> {
         self.change_chat(chat_id, |chat| {
             chat.check_streamable()?;
-            Ok(changed(chat, turn_id, |chat| chat.cycle_turn(turn_id, direction))?.1)
+            changed(chat, turn_id, |chat| chat.cycle_turn(turn_id, direction))
         })
     }
 

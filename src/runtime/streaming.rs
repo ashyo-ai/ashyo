@@ -317,7 +317,7 @@ impl Runtime {
             }
             Target::Swipe(_) => {
                 let append = |chat: &mut Chat| chat.append_message(turn_id, message);
-                Some(changed(chat, turn_id, append)?.1)
+                Some(changed(chat, turn_id, append)?)
             }
         };
         chat.keep_snapshot(message_id, snapshot.clone());

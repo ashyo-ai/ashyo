@@ -4,7 +4,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::database::{Batch, Read, Reader};
-use super::domain::{Revision, collapse_extra_whitespace};
+use super::domain::collapse_extra_whitespace;
 use super::place::Links;
 use super::settings::SLOTS;
 use super::{Bundle, Chat, Message, Meta, Result, State, Store, Turn, Unsaved};
@@ -180,7 +180,6 @@ impl Chat {
             placed.branch().remap(at, total)
         };
         let stored = self.unloaded.take().map(|unloaded| unloaded.stored);
-        self.revision = Revision::default();
         let mut held = Arc::unwrap_or_clone(mem::take(&mut self.turns));
         let made = held.split_off(walked);
         let mut held: Vec<Option<Arc<Turn>>> = held.into_iter().map(Some).collect();

@@ -96,10 +96,9 @@ impl Pane for Models {
         Command::None
     }
 
-    fn paste(&mut self, text: &str) -> bool {
+    fn paste(&mut self, text: &str) {
         self.search.paste(text);
         self.narrow();
-        false
     }
 
     fn scroll(&mut self, rows: isize, visible: usize) {

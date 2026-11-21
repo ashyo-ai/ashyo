@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use ashyo::runtime::{self, Runtime};
 use uuid::Uuid;
 
 use super::app::{Confirmation, Selection, Transcript};
@@ -21,19 +20,6 @@ impl Session {
     pub fn new(chat: Chat, blocks: Blocks) -> Session {
         let transcript = Transcript { blocks, pinned: true, ..Transcript::default() };
         Session { chat, transcript, kept: None, selection: Selection::default(), confirmation: None, idle_since: None }
-    }
-
-    pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
-        let Session { chat, transcript, .. } = self;
-        chat.reproject(runtime)?;
-        chat.reset_mark(false);
-        chat.edit = None;
-        transcript.anchor = None;
-        transcript.top = 0;
-        transcript.pinned = true;
-        self.confirmation = None;
-        self.selection = Selection::default();
-        Ok(())
     }
 
     pub fn rename(&mut self, renamed: &HashMap<Uuid, Uuid>) {

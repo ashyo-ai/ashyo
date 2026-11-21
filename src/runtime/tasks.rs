@@ -43,7 +43,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::chat::{Bundle, Chat, TreeViewKind, Turn};
+    use crate::chat::{Bundle, Chat};
     use crate::config::Kind;
     use crate::runtime::Direction;
     use crate::runtime::writer::WRITE_INTERVAL;
@@ -82,12 +82,9 @@ mod tests {
         );
     }
 
-    fn add_turn(runtime: &Runtime, chat_id: &str, name: &str, messages: &[&str], parent: Option<&str>) {
+    fn add_turn(runtime: &Runtime, chat_id: &str, name: &str, messages: &[&str]) {
         let made = turn(name, messages.iter().map(|message| generated(message, 0.0)).collect(), 0);
-        populate(runtime, chat_id, |chat| match parent {
-            Some(parent) => chat.register_reply(Turn { parent: Some(uuid(parent)), ..made }),
-            None => chat.register_turn(made),
-        });
+        populate(runtime, chat_id, |chat| chat.register_turn(made));
     }
 
     fn saved(runtime: &Runtime, chat_id: &str) -> Bundle {
@@ -106,8 +103,8 @@ mod tests {
         runtime.save_library_object(Kind::Character, None, "Nyx", greetings.as_object().unwrap()).unwrap();
         let chat_id = runtime.create_chat();
         runtime.rename_chat(&chat_id, "Tea").unwrap();
-        add_turn(&runtime, &chat_id, "a", &["a1"], None);
-        add_turn(&runtime, &chat_id, "b", &["b1"], None);
+        add_turn(&runtime, &chat_id, "a", &["a1"]);
+        add_turn(&runtime, &chat_id, "b", &["b1"]);
         (runtime, chat_id)
     }
 
@@ -184,21 +181,9 @@ mod tests {
     }
 
     #[test]
-    fn a_switched_leaf_and_tree_view_reload_as_the_chat_stands() {
-        let (runtime, chat_id) = tea();
-        add_turn(&runtime, &chat_id, "c", &["c1"], None);
-        add_turn(&runtime, &chat_id, "x", &["x1"], Some("b"));
-        runtime.switch_leaf(&chat_id, Some(&crate::chat::Spot::owned(uuid("x")))).unwrap();
-        runtime.set_tree_view(&chat_id, TreeViewKind::ActiveBranch).unwrap();
-        reloads(&runtime, &chat_id);
-    }
-
-    #[test]
-    fn a_settings_change_and_a_restarts_greetings_reload_as_the_chat_stands() {
+    fn a_settings_change_reloads_as_the_chat_stands() {
         let (runtime, chat_id) = tea();
         runtime.update_chat_settings(&chat_id, &settings_patch!(character: Some("Nyx".to_owned()))).unwrap();
-        reloads(&runtime, &chat_id);
-        runtime.restart_chat(&chat_id).unwrap();
         reloads(&runtime, &chat_id);
     }
 
@@ -209,13 +194,6 @@ mod tests {
         let size = |chat: &mut Chat| chat.set_setting(&config, Kind::Connection, "context_size", &json!(4096));
         runtime.with_chat(&chat_id, size).unwrap().unwrap();
         reloads(&runtime, &chat_id);
-    }
-
-    #[test]
-    fn a_fork_reloads_as_it_stands() {
-        let (runtime, chat_id) = tea();
-        let fork = runtime.fork_chat(&chat_id, &crate::chat::Spot::owned(uuid("b"))).unwrap();
-        reloads(&runtime, &fork);
     }
 
     #[test]
@@ -236,7 +214,7 @@ mod tests {
     fn an_open_waits_for_the_closed_chats_pending_write() {
         let runtime = runtime();
         let chat_id = runtime.create_chat();
-        add_turn(&runtime, &chat_id, "a", &["a1"], None);
+        add_turn(&runtime, &chat_id, "a", &["a1"]);
         runtime.flush();
         runtime.set_turns_hidden(&chat_id, &[uuid("a")], true).unwrap();
         assert!(runtime.close_chat(&chat_id).unwrap(), "a close leaves the toggle to the writer");

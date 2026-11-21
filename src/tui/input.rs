@@ -11,7 +11,7 @@ use super::board::Board;
 use super::chat::Rows;
 use super::clipboard;
 use super::commands::{
-    CHAT, CLOSE, COMMANDS, DELETE, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, TREE, UNHIDE,
+    CHAT, CLOSE, COMMANDS, DELETE, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, UNHIDE,
     Unnumbered, lookup, message_numbers, sent_from,
 };
 use super::completion::Dock;
@@ -455,10 +455,7 @@ impl App {
             return search.paste(text);
         }
         if let Some(surface) = self.boxes.last_mut() {
-            if surface.paste(text) {
-                self.start_searches();
-            }
-            return;
+            return surface.paste(text);
         }
         if self.quit_prompt || self.confirmation().is_some() {
             return;
@@ -588,7 +585,6 @@ impl App {
             let outcome = match name {
                 _ if shown.is_none() && needs_chat(&text) => Err(Failure::refusal(NO_CHAT)),
                 _ if bare && !argument.is_empty() => usage(name),
-                TREE => self.open_tree(),
                 QUIT if !self.streaming() && !self.editing() => {
                     self.leave();
                     Ok(())

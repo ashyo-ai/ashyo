@@ -1,7 +1,7 @@
-use ashyo::chat::{self, Message, ModelReply, Patch, Role, Spot, Timing, Turn};
+use ashyo::chat::Patch;
 use ashyo::config::{Kind, Protocol};
 use ashyo::provider::{koboldcpp, openrouter};
-use ashyo::runtime::{Branching, Error, Runtime};
+use ashyo::runtime::{Error, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
     ADD_CHARACTER, ADD_LORE_BOOK, ChatSettings, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption,
@@ -9,15 +9,13 @@ use ashyo::view::{
     lore_entry_fields, ui_fields, ungrouped,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
-use uuid::Uuid;
 
 use crate::bundle;
 use crate::json;
 use crate::scratch;
 use crate::staging;
 
-use bundle::{ts, uuid};
+use bundle::uuid;
 use json::map;
 use scratch::seeded;
 use staging::stage_account;
@@ -576,202 +574,21 @@ fn a_context_template_text_field_has_no_bounds_and_shows_none_when_empty() {
     assert_eq!(start.value, value);
 }
 
-fn human(id: Uuid, content: &str) -> Message {
-    let at = ts("2026-08-02T10:01:00.000000Z");
-    let (content_tokens, content_hash) = (Some(2), Some(chat::hash(content)));
-    let content = Arc::new(content.into());
-    let base = bundle::message("m", Role::User, "User");
-    Message { id, time_created: at, content, content_tokens, content_hash, ..base }
-}
-
-fn model(id: Uuid, content: &str) -> Message {
-    let reply_received_time = Some(ts("2026-08-02T10:02:01.500000Z"));
-    let timing = Timing { generation_duration: 1.5, reply_received_time };
-    let (provider, model) = (Some("KoboldCPP".into()), Some("tiny".into()));
-    let content = Arc::new(content.into());
-    let model = ModelReply { provider, model, completion_tokens: 3, timing, ..ModelReply::default() };
-    let (time_created, base) = (ts("2026-08-02T10:02:00.000000Z"), bundle::message("m", Role::Assistant, "Assistant"));
-    Message { id, time_created, content, reply: Some(Box::new(model)), ..base }
-}
-
-fn turn(id: Uuid, messages: Vec<Message>) -> Turn {
-    let active = messages.len() as u16 - 1;
-    Turn { id, time_created: ts("2026-08-02T10:01:00.000000Z"), ..bundle::turn("t", messages, active) }
-}
-
-fn closed(runtime: &Runtime, turns: Vec<Turn>) -> String {
-    let id = runtime.create_chat();
-    runtime.rename_chat(&id, "Tea").unwrap();
-    runtime.with_chat(&id, |chat| turns.into_iter().for_each(|turn| chat.register_turn(turn))).unwrap();
-    runtime.close_chat(&id).unwrap();
-    assert_eq!(runtime.flush(), Vec::<String>::new());
-    id
-}
-
 #[test]
 fn a_chat_view_lists_its_path_s_turns_and_their_active_message() {
-    let [t1, t2, m1, m2, m3] = ["t1", "t2", "m1", "m2", "m3"].map(uuid);
     let (_, runtime) = seeded(&config_value());
-    let turns = vec![turn(t1, vec![human(m1, "Hello.")]), turn(t2, vec![model(m2, "Hi."), model(m3, "Hey.")])];
-    let c1 = closed(&runtime, turns);
-    runtime.open_chat(&c1).unwrap();
-    let view = runtime.chat_view(&c1).unwrap();
+    let id = runtime.create_chat();
+    runtime.rename_chat(&id, "Tea").unwrap();
+    let turns = [bundle::user_turn("t1", &["m1"]), bundle::turn("t2", vec![bundle::user("m2"), bundle::user("m3")], 1)];
+    runtime.with_chat(&id, |chat| turns.into_iter().for_each(|turn| chat.register_turn(turn))).unwrap();
+    let view = runtime.chat_view(&id).unwrap();
     assert_eq!(view.name, "Tea");
     let [first, second] = &Vec::from(view.turns)[..] else { panic!("two turns on the path") };
     assert_eq!(
         (first.id, first.index, first.hidden, first.active_message, first.message_count()),
-        (t1, 0, false, Some(0), 1)
+        (uuid("t1"), 0, false, Some(0), 1)
     );
-    assert_eq!((second.id, second.index, second.active_message, second.message_count()), (t2, 1, Some(1), 2));
-}
-
-type TreeRow = (Uuid, Option<Uuid>, String, Option<String>);
-
-struct Treed {
-    runtime: Runtime,
-    c1: String,
-    fork: String,
-}
-
-fn treed() -> Treed {
-    let [t0, t1, t2, t3, x1, m0, m1, m2, m3, m4, m5] =
-        ["t0", "t1", "t2", "t3", "x1", "m0", "m1", "m2", "m3", "m4", "m5"].map(uuid);
-    let (_, runtime) = seeded(&config_value());
-    let mut empty = turn(t0, vec![human(m0, "unused")]);
-    empty.alternates.clear();
-    empty.active_message = None;
-    empty.time_created = ts("2026-08-02T10:05:00.000000Z");
-    let turns = vec![
-        turn(t1, vec![human(m1, "Hello,\n\n  there.")]),
-        turn(t2, vec![model(m2, "Hi."), model(m3, "Hey.")]),
-        turn(t3, vec![human(m4, "Tell me a story.")]),
-    ];
-    let c1 = closed(&runtime, turns);
-    runtime.open_chat(&c1).unwrap();
-    runtime.switch_leaf(&c1, Some(&Spot::owned(t1))).unwrap();
-    runtime
-        .with_chat(&c1, |chat| {
-            chat.register_turn(turn(x1, vec![human(m5, "Something else.")]));
-            chat.register_turn(empty);
-        })
-        .unwrap();
-    runtime.label_turn(&c1, &Spot::owned(t2), "first reply").unwrap();
-    let fork = runtime.fork_chat(&c1, &Spot::owned(x1)).unwrap();
-    runtime.label_turn(&fork, &Spot::owned(x1), "the other way").unwrap();
-    Treed { runtime, c1, fork }
-}
-
-fn tree_rows(runtime: &Runtime, id: &str) -> (Vec<TreeRow>, Option<Uuid>) {
-    let tree = runtime.tree_view(id).unwrap();
-    let id = |at: usize| tree.turns[at].id;
-    let turns = (tree.turns.iter())
-        .map(|turn| (turn.id, turn.parent.map(id), turn.content.to_string(), turn.label.clone()))
-        .collect();
-    (turns, tree.leaf.map(id))
-}
-
-fn tree_row(id: &str, parent: Option<&str>, content: &str, label: Option<&str>) -> TreeRow {
-    (uuid(id), parent.map(uuid), content.to_owned(), label.map(str::to_owned))
-}
-
-#[test]
-fn the_tree_lists_every_branch_and_the_leaf() {
-    let Treed { runtime, c1, .. } = treed();
-    let expected = vec![
-        tree_row("t1", None, "Hello,\n\n  there.", None),
-        tree_row("t2", Some("t1"), "Hey.", Some("first reply")),
-        tree_row("t3", Some("t2"), "Tell me a story.", None),
-        tree_row("x1", Some("t1"), "Something else.", None),
-        tree_row("t0", Some("x1"), "", None),
-    ];
-    assert_eq!(tree_rows(&runtime, &c1), (expected, Some(uuid("t0"))));
-}
-
-#[test]
-fn each_turn_of_the_tree_holds_its_active_messages_own_text() {
-    let Treed { runtime, c1, .. } = treed();
-    let tree = runtime.tree_view(&c1).unwrap();
-    let shared = runtime.with_chat(&c1, |chat| {
-        (tree.turns.iter().zip(chat.turns.iter())).all(|(view, turn)| match turn.active() {
-            Some(message) => Arc::ptr_eq(&view.content, &message.content),
-            None => view.content.is_empty(),
-        })
-    });
-    assert!(shared.unwrap(), "not a copy");
-}
-
-#[test]
-fn a_tree_turn_without_messages_has_no_role_and_the_turns_own_creation() {
-    let Treed { runtime, c1, .. } = treed();
-    let tree = runtime.tree_view(&c1).unwrap();
-    assert_eq!((tree.turns[0].role, tree.turns[4].role), (Some(Role::User), None));
-    let bare = &tree.turns[4];
-    assert_eq!(
-        (bare.time_created, bare.time_modified, bare.message_count, bare.provider),
-        (ts("2026-08-02T10:05:00.000000Z"), None, 0, None)
-    );
-}
-
-#[test]
-fn a_trees_replies_name_their_provider_and_model_once_in_its_table() {
-    let Treed { runtime, c1, .. } = treed();
-    let tree = runtime.tree_view(&c1).unwrap();
-    let reply = &tree.turns[1];
-    assert_eq!(
-        (&tree.names[..], reply.provider, reply.model),
-        (&["KoboldCPP".to_owned(), "tiny".to_owned()][..], Some(0), Some(1))
-    );
-}
-
-#[test]
-fn a_forks_tree_lists_its_path_alone_and_a_chat_not_loaded_has_none() {
-    let Treed { runtime, fork, .. } = treed();
-    let expected = vec![
-        tree_row("t1", None, "Hello,\n\n  there.", None),
-        tree_row("x1", Some("t1"), "Something else.", Some("the other way")),
-    ];
-    assert_eq!(tree_rows(&runtime, &fork), (expected, Some(uuid("x1"))));
-    assert!(matches!(runtime.tree_view("nope"), Err(Error::ChatNotLoaded)));
-}
-
-#[test]
-fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
-    let (_, runtime) = seeded(&config_value());
-    let id = runtime.create_chat();
-    let names = ["t1", "t2", "t3", "t4", "t5", "n"];
-    let ids = names.map(uuid);
-    let add = |name: &str| {
-        let made = turn(uuid(name), vec![human(uuid(&format!("{name}m")), "Hi.")]);
-        runtime.with_chat(&id, |chat| chat.register_turn(made)).unwrap();
-    };
-    names[..5].iter().for_each(|name| add(name));
-    runtime.branch(&id, &Branching::Delete(vec![ids[2]])).unwrap();
-    let link = runtime.with_chat(&id, |chat| chat.leaf()).unwrap();
-    runtime.switch_leaf(&id, Some(&Spot::owned(ids[1]))).unwrap();
-    add(names[5]);
-    runtime.switch_leaf(&id, Some(&Spot { turn: ids[3], via: link })).unwrap();
-    let tree = runtime.tree_view(&id).unwrap();
-    let at = |id: Uuid| tree.turns.iter().position(|turn| turn.id == id).unwrap();
-    let shown = |at: usize| match tree.turns[at].shares {
-        Some(_) => tree.shared_turns(at)[0],
-        None => at,
-    };
-    let under: Vec<Uuid> = (0..tree.turns.len())
-        .filter(|&turn| tree.turns[turn].parent == Some(at(ids[1])))
-        .map(|turn| tree.turns[shown(turn)].id)
-        .collect();
-    let expected = [ids[2], ids[3], ids[5]];
-    assert_eq!(under, expected, "the cut branch before the turn sent after it");
-    let once = ids.iter().all(|id| tree.turns.iter().filter(|turn| turn.id == *id).count() == 1);
-    let mut shared: Vec<Vec<Uuid>> = (0..tree.turns.len())
-        .filter(|&turn| tree.turns[turn].shares.is_some())
-        .map(|link| tree.shared_turns(link).into_iter().map(|turn| tree.turns[turn].id).collect())
-        .collect();
-    shared.sort();
-    let mut split = [vec![ids[3]], vec![ids[4]]];
-    split.sort();
-    assert!(once, "each stored turn sent once, not once a branch");
-    assert_eq!(shared, split, "the switch split the link, each piece naming the turn it shares");
+    assert_eq!((second.id, second.index, second.active_message, second.message_count()), (uuid("t2"), 1, Some(1), 2));
 }
 
 #[test]

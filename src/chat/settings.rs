@@ -711,7 +711,6 @@ impl Chat {
         };
         let count = seeded.item_count();
         seeded.active_message = turn.active_message.filter(|&at| usize::from(at) < count).or(Some(0));
-        seeded.label.clone_from(&turn.label);
         seeded.hidden = turn.hidden;
         self.drop_leaf();
         self.drop_greeting(greeting)?;
@@ -736,15 +735,6 @@ impl Chat {
             self.insert_selected_character_greetings(config)?;
         }
         self.mark_modified();
-        Ok(())
-    }
-
-    pub fn restart(&mut self, config: &Config) -> Result<()> {
-        let seeded = self.greetings_turn(config)?;
-        self.switch_leaf(None)?;
-        if let Some(turn) = seeded {
-            self.register_turn(turn);
-        }
         Ok(())
     }
 

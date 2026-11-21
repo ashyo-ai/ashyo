@@ -33,12 +33,11 @@ pub struct Popup {
     pub offset: usize,
     pub field: Option<Composer>,
     pub error: Option<String>,
-    pub columns: Option<usize>,
 }
 
 impl Popup {
     pub fn menu(items: Vec<String>) -> Popup {
-        Popup { title: None, detail: None, items, cursor: 0, offset: 0, field: None, error: None, columns: None }
+        Popup { title: None, detail: None, items, cursor: 0, offset: 0, field: None, error: None }
     }
 
     pub fn choice(title: impl Into<String>, detail: Option<String>, items: Vec<String>) -> Popup {
@@ -96,9 +95,7 @@ impl Popup {
             self.detail.as_deref().map(width),
         ];
         let inner = match &self.field {
-            Some(_) => self
-                .columns
-                .map_or(cap, |columns| columns.min(usize::from(container.width.saturating_sub(chrome))).max(1)),
+            Some(_) => cap,
             None => widest.into_iter().flatten().max().unwrap_or(0).clamp(1, cap),
         };
         let count = self.field.as_ref().map_or(self.items.len(), |field| field.editor.rows(inner));

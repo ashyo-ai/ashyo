@@ -131,7 +131,6 @@ fn unmarked(app: &mut App) -> Vec<String> {
 
 fn place(app: &mut App) -> (usize, usize) {
     match app.boxes.last_mut() {
-        Some(Surface::Tree(tree)) => (tree.cursor, tree.offset),
         Some(Surface::Picker(picker)) => (picker.cursor, picker.offset),
         _ => (box_list(app).cursor, box_list(app).offset),
     }
@@ -155,39 +154,17 @@ fn assert_an_edit_at_its_start_narrows(app: &mut App, word: &str) {
     assert_ne!(edited, nothing);
 }
 
-fn assert_a_paste_narrows_as_typing(app: &mut App, word: &str) {
-    let typed = narrowed(app, word);
-    app.handle_input(Event::Paste(format!("{word}\n")));
-    assert_eq!(search_row(app, 120), format!("🔍 {word} |"), "a newline a space");
-    assert_eq!(unmarked(app), typed);
-}
-
-fn held_search(app: &mut App, word: &str) -> String {
+fn assert_the_arrows_move_the_rows_and_leave_the_search(app: &mut App, word: &str) {
     type_text(app, word);
     press(app, &[KeyCode::Up; 50]);
     press(app, &[KeyCode::Left]);
-    format!("🔍 {}|{}", &word[..word.len() - 1], &word[word.len() - 1..])
-}
-
-fn assert_the_arrows_move_the_rows_and_leave_the_search(app: &mut App, word: &str) {
-    let held = held_search(app, word);
+    let held = format!("🔍 {}|{}", &word[..word.len() - 1], &word[word.len() - 1..]);
     assert_eq!((place(app).0, search_row(app, 120)), (0, held.clone()), "up moves the rows");
     for code in [KeyCode::Down, KeyCode::PageDown, KeyCode::PageUp, KeyCode::Up] {
         let before = place(app);
         press(app, &[code]);
         assert_eq!((search_row(app, 120), place(app) == before), (held.clone(), false), "{code:?}");
     }
-}
-
-fn searched_tree() -> App {
-    let (mut app, _events) = start();
-    let (id, _) = forked_chat(&mut app);
-    for n in 0..40 {
-        add_user_turn(&app, &id, &format!("first of many {n}"));
-    }
-    app.refresh();
-    command(&mut app, "/tree");
-    app
 }
 
 fn searched_picker() -> App {
@@ -203,17 +180,12 @@ fn searched_model_list() -> App {
     let (mut app, _events) = start();
     let more = (0..40).map(|n| model(&format!("test/more-{n}"), &format!("Model More {n}"), None));
     app.list_models = listing(models().into_iter().chain(more).collect());
-    forked_chat(&mut app);
+    new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     open_settings(&mut app, Category::Connection);
     open_row(&mut app, "Model");
     settle(&mut app);
     app
-}
-
-#[test]
-fn an_edit_at_the_start_of_the_trees_search_narrows_its_rows() {
-    assert_an_edit_at_its_start_narrows(&mut searched_tree(), "first");
 }
 
 #[test]
@@ -228,7 +200,7 @@ fn an_edit_at_the_start_of_a_settings_lists_search_narrows_its_rows() {
 
 #[test]
 fn ctrl_v_reads_no_clipboard_into_a_search() {
-    for mut app in [searched_tree(), searched_picker(), searched_model_list()] {
+    for mut app in [searched_picker(), searched_model_list()] {
         let all = unmarked(&mut app);
         ctrl(&mut app, 'v');
         assert_eq!((unmarked(&mut app), app.capture.clone()), (all, None));
@@ -236,13 +208,12 @@ fn ctrl_v_reads_no_clipboard_into_a_search() {
 }
 
 #[test]
-fn a_terminal_paste_narrows_the_trees_search_as_typing_it_would() {
-    assert_a_paste_narrows_as_typing(&mut searched_tree(), "first");
-}
-
-#[test]
 fn a_terminal_paste_narrows_a_settings_lists_search_as_typing_it_would() {
-    assert_a_paste_narrows_as_typing(&mut searched_model_list(), "model");
+    let mut app = searched_model_list();
+    let typed = narrowed(&mut app, "model");
+    app.handle_input(Event::Paste("model\n".to_owned()));
+    assert_eq!(search_row(&mut app, 120), "🔍 model |", "a newline a space");
+    assert_eq!(unmarked(&mut app), typed);
 }
 
 #[test]
@@ -251,11 +222,6 @@ fn no_paste_reaches_the_pickers_search() {
     let all = unmarked(&mut app);
     app.handle_input(Event::Paste("tea".to_owned()));
     assert_eq!(unmarked(&mut app), all);
-}
-
-#[test]
-fn the_arrows_move_the_trees_rows_and_leave_its_search() {
-    assert_the_arrows_move_the_rows_and_leave_the_search(&mut searched_tree(), "first");
 }
 
 #[test]
@@ -269,21 +235,8 @@ fn the_arrows_move_a_settings_lists_rows_and_leave_its_search() {
 }
 
 #[test]
-fn home_and_end_with_a_modifier_move_the_trees_rows_and_leave_its_search() {
-    let mut app = searched_tree();
-    let held = held_search(&mut app, "first");
-    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::SHIFT] {
-        chord(&mut app, KeyCode::End, modifiers);
-        assert!(tree(&mut app).cursor > 40, "{modifiers:?} end: the last row");
-        chord(&mut app, KeyCode::Home, modifiers);
-        let first = (tree(&mut app).cursor, search_row(&mut app, 120));
-        assert_eq!(first, (0, held.clone()), "{modifiers:?} home: the first row");
-    }
-}
-
-#[test]
 fn a_search_is_edited_at_its_cursor() {
-    let mut app = searched_tree();
+    let mut app = searched_picker();
     let (none, control, alt, shift) =
         (KeyModifiers::NONE, KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::SHIFT);
     type_text(&mut app, "one two three");
@@ -316,7 +269,7 @@ fn a_search_is_edited_at_its_cursor() {
 }
 
 fn long_search() -> (App, String, String) {
-    let mut app = searched_tree();
+    let mut app = searched_picker();
     let long = "one two three four five six seven eight nine ten ".repeat(4);
     type_text(&mut app, long.trim_end());
     let end = search_row(&mut app, 120);
@@ -557,7 +510,10 @@ fn the_command_list_reads_down_to_the_band_on_its_shadow_from_its_first_command_
     let (fill, shadow) = ([P.base, P.accent, P.accent, P.base], [P.base, P.shadow, P.shadow, P.base]);
     assert_eq!((edges, buffer[(14, top)].fg, fg_at(&buffer, 14, top + 1)), ([fill, shadow], P.on_accent, P.muted));
     press(&mut app, &[KeyCode::Down; 20]);
-    assert_eq!((app.dock.as_ref().unwrap().cursor, draw(&mut app, 80, 24)[(2, top + 9)].bg), (14, P.accent));
+    assert_eq!(
+        (app.dock.as_ref().unwrap().cursor, draw(&mut app, 80, 24)[(2, top + 9)].bg),
+        (COMMANDS.len() - 1, P.accent)
+    );
 }
 
 #[test]
@@ -766,9 +722,9 @@ fn drafted() -> App {
 #[test]
 fn the_esc_that_closes_the_dock_is_no_first_press() {
     let mut app = drafted();
-    replace(&mut app, "/t");
+    replace(&mut app, "/l");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-    assert_eq!((composer(&app), app.dock.is_none()), ("/t", true));
+    assert_eq!((composer(&app), app.dock.is_none()), ("/l", true));
 }
 
 #[test]
@@ -962,7 +918,7 @@ fn a_quit_names_each_chat_until_it_is_saved_on_a_line_cut_at_the_pages_edge() {
 #[test]
 fn a_message_and_each_chat_command_are_refused_without_a_chat_keeping_their_text() {
     let (mut app, _events) = start();
-    for text in "hello /rename /close /model /delete /hide /unhide /inspect /tree /send".split(' ') {
+    for text in "hello /rename /close /model /delete /hide /unhide /inspect /send".split(' ') {
         command(&mut app, text);
         assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).trim_end() == text, "{text}");
     }

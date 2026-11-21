@@ -30,7 +30,7 @@ pub use content::Text;
 pub use database::{Fault, Records, Store, hash};
 pub(crate) use database::{Reader, default_name, hex};
 pub(crate) use domain::chat_name;
-pub use domain::{Branched, Chat, LABEL_LIMIT, collapse_extra_whitespace};
+pub use domain::{Branched, Chat, collapse_extra_whitespace};
 pub use error::{Error, Result};
 pub(crate) use load::Finished;
 pub use load::Unloaded;
@@ -43,7 +43,6 @@ pub use timestamp::Timestamp;
 pub(crate) use turn::{participant, token_count};
 pub(crate) use unsaved::Commit;
 pub use unsaved::Unsaved;
-pub(crate) use walk::shared_positions;
 pub use write::state_to_string;
 
 pub const SWIPE_LIMIT: usize = u16::MAX as usize;
@@ -132,18 +131,6 @@ pub struct Stretch {
 pub enum Direction {
     Left,
     Right,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Spot {
-    pub turn: Uuid,
-    pub via: Option<Uuid>,
-}
-
-impl Spot {
-    pub fn owned(turn: Uuid) -> Spot {
-        Spot { turn, via: None }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray, FromRepr)]

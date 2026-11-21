@@ -23,7 +23,6 @@ use super::format::{self, fitting, wrap_ranges};
 use super::markdown::{self, Changed, Fenced, Flags, Rendering};
 use super::theme::{P, bold, dim, fg};
 use super::transcript::{fold_into, folded};
-use super::tree::Kept;
 
 const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
 
@@ -1086,7 +1085,6 @@ pub struct Chat {
     base: u32,
     sent: VecDeque<(u64, Option<Uuid>)>,
     prepared: RefCell<Vec<(u64, Sizing, Vec<Height>)>>,
-    pub tree: Option<Kept>,
 }
 
 fn blank(text: &str) -> bool {
@@ -1256,41 +1254,6 @@ impl Chat {
             (false, false) => "",
         };
         Some(format!("{notice}{waiting}"))
-    }
-
-    pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
-        let ChatView { name, turns: mut fresh, above, loading } = runtime.chat_view(&self.id)?;
-        let old = &self.turns;
-        let prefix = old.iter().zip(&fresh).take_while(|(old, new)| old.id == new.id).count();
-        let pairs = old.range(prefix..).rev().zip(fresh.range(prefix..).rev());
-        let suffix = pairs.take_while(|(old, new)| old.id == new.id).count();
-        let shifted = fresh.split_off(fresh.len() - suffix);
-        let middle = fresh.split_off(prefix);
-        let gone = old.len() - suffix - prefix;
-        let changed: Vec<Uuid> = {
-            let was: HashMap<Uuid, &TurnView> = old.range(prefix..prefix + gone).map(|turn| (turn.id, turn)).collect();
-            (middle.iter())
-                .filter(|turn| was.get(&turn.id).is_none_or(|old| !same(old, turn)))
-                .map(|turn| turn.id)
-                .collect()
-        };
-        let count = middle.len();
-        let removed = self.splice(prefix, gone, middle.into());
-        self.forget(removed, prefix..prefix + count);
-        for id in changed {
-            self.revise(id);
-        }
-        for turn in fresh.into_iter().chain(shifted) {
-            if !same(&self.turns[turn.index as usize], &turn) {
-                self.put_over(turn, same);
-            }
-        }
-        (self.name, self.loading) = (name, loading);
-        if self.above != above {
-            self.above = above;
-            self.reshape();
-        }
-        Ok(())
     }
 
     fn revise(&mut self, turn: Uuid) {

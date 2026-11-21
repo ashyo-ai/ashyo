@@ -25,7 +25,6 @@ pub enum Answer {
     Saved(Saved),
     Transcribed(Result<Imported>),
     Read(Result<Vec<u8>>),
-    Searched(Option<Vec<TreeRow>>),
     Alerted,
 }
 
@@ -34,23 +33,6 @@ pub enum Saved {
     Written(PathBuf),
     Exists(PathBuf),
     Failed(PathBuf, String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeRow {
-    pub node: usize,
-    pub via: Option<usize>,
-    pub branch: bool,
-    pub rails: Vec<bool>,
-    pub on_path: bool,
-    pub fold: Fold,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fold {
-    None,
-    Closed,
-    Open,
 }
 
 struct Working(Runtime);

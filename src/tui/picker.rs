@@ -408,11 +408,10 @@ impl Pane for Picker {
         matches!(self.mode, Mode::Popup(_, Step::Rename))
     }
 
-    fn paste(&mut self, text: &str) -> bool {
+    fn paste(&mut self, text: &str) {
         if let Mode::Popup(popup, _) = &mut self.mode {
             popup.paste(text);
         }
-        false
     }
 
     fn scroll(&mut self, rows: isize, visible: usize) {

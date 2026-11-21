@@ -10,14 +10,12 @@ use std::path::PathBuf;
 
 use super::app::Command;
 use super::board::Board;
-use super::chat::Chat;
 use super::files::Files;
 use super::frame::Footer;
 use super::inspector::{Inspector, Itemization};
 use super::logs::Logs;
 use super::models::Models;
 use super::picker::{Entry, Picker};
-use super::tree::Tree;
 
 pub enum Surface {
     Board(Box<Board>),
@@ -26,7 +24,6 @@ pub enum Surface {
     Logs(Box<Logs>),
     Models(Models),
     Picker(Picker),
-    Tree(Box<Tree>),
     Files(Box<Files>),
 }
 
@@ -56,9 +53,7 @@ pub trait Pane {
         false
     }
 
-    fn paste(&mut self, _text: &str) -> bool {
-        false
-    }
+    fn paste(&mut self, _text: &str) {}
 
     fn text(&self) -> Option<&str> {
         None
@@ -104,7 +99,6 @@ impl Deref for Surface {
             Surface::Logs(logs) => &**logs,
             Surface::Models(models) => models,
             Surface::Picker(picker) => picker,
-            Surface::Tree(tree) => &**tree,
             Surface::Files(files) => &**files,
         }
     }
@@ -119,7 +113,6 @@ impl DerefMut for Surface {
             Surface::Logs(logs) => &mut **logs,
             Surface::Models(models) => models,
             Surface::Picker(picker) => picker,
-            Surface::Tree(tree) => &mut **tree,
             Surface::Files(files) => &mut **files,
         }
     }
@@ -137,7 +130,7 @@ impl Surface {
     pub fn serves_chat(&self) -> bool {
         match self {
             Surface::Board(board) => board.content.chat_id().is_some(),
-            Surface::Inspector(_) | Surface::Itemization(_) | Surface::Models(_) | Surface::Tree(_) => true,
+            Surface::Inspector(_) | Surface::Itemization(_) | Surface::Models(_) => true,
             Surface::Files(_) | Surface::Logs(_) | Surface::Picker(_) => false,
         }
     }
@@ -145,23 +138,15 @@ impl Surface {
     pub fn refresh(
         &mut self,
         runtime: &Runtime,
-        chat: Option<&Chat>,
         entries: Option<&(Vec<Entry>, Vec<Entry>)>,
         ui: &Ui,
     ) -> runtime::Result<()> {
-        match (self, chat, entries) {
-            (Surface::Board(board), ..) => board.refresh(runtime),
-            (Surface::Picker(picker), _, Some((open, disk))) => {
+        match (self, entries) {
+            (Surface::Board(board), _) => board.refresh(runtime),
+            (Surface::Picker(picker), Some((open, disk))) => {
                 picker.refresh(open.clone(), disk.clone(), ui);
                 Ok(())
             }
-            (Surface::Tree(tree), Some(chat), _) => runtime.tree_revision(&chat.id).and_then(|built| {
-                if built != tree.built {
-                    tree.refresh(runtime.tree_view(&chat.id)?);
-                    tree.built = built;
-                }
-                Ok(())
-            }),
             _ => Ok(()),
         }
     }

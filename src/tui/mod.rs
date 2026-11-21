@@ -33,7 +33,6 @@ mod tests;
 mod text_editor;
 mod theme;
 mod transcript;
-mod tree;
 
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
