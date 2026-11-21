@@ -443,7 +443,7 @@ fn a_side_panel_ignores_a_click_and_a_wheel_turn_and_a_click_in_the_composer_cou
 }
 
 #[test]
-fn the_dock_rises_over_the_transcript_moving_none_of_its_text_and_the_rows_it_covers_take_no_drag_or_wheel() {
+fn the_command_list_covers_the_transcript_moving_none_of_its_text_and_its_rows_take_no_click_drag_or_wheel() {
     let (mut app, _) = scrolled_transcript();
     let text = |buffer: &Buffer| (0..6).map(|y| cells(buffer, y, 2, 78)).collect::<Vec<_>>();
     let shown = text(&draw(&mut app, 80, 24));
@@ -454,12 +454,14 @@ fn the_dock_rises_over_the_transcript_moving_none_of_its_text_and_the_rows_it_co
     mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 10, 10);
     let held = (shown_session(&app).selection.on, app.search_line().is_none());
     let (buffer, layout) = (draw(&mut app, 80, 24), app.layout);
-    mouse(&mut app, MouseEventKind::ScrollUp, 5, layout.visible());
+    click(&mut app, 10, layout.visible());
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, layout.transcript - 1);
     mouse(&mut app, MouseEventKind::ScrollDown, 5, layout.dock_top());
+    mouse(&mut app, MouseEventKind::ScrollDown, 5, layout.text_top());
     let open = app.dock.as_ref().map(|open| (open.offset, open.cursor));
     let kept = (held, text(&buffer), shown_transcript(&app).pinned, open);
-    assert_eq!(kept, ((false, true), shown.clone(), true, Some((3, 3))), "no drag, search line or wheel under it");
-    assert_eq!(row(&buffer, layout.visible()), "", "drawn over the transcript");
+    assert_eq!(kept, ((false, true), shown.clone(), true, Some((3, 3))), "no click, drag, search line or wheel");
+    assert_eq!(row(&buffer, layout.visible()), "  »chat      Open the chat picker", "drawn over the transcript");
     to_transcript(&mut app);
     assert_eq!((app.dock.is_none(), text(&draw(&mut app, 80, 24))), (true, shown), "the list closes, the text stays");
 }
@@ -544,34 +546,18 @@ fn names(app: &App) -> Vec<String> {
 }
 
 #[test]
-fn the_dock_lists_the_commands_over_the_composer_the_highlight_filled() {
+fn the_command_list_reads_down_to_the_band_on_its_shadow_from_its_first_command_highlighted_flush_with_its_edges() {
     let mut app = docked();
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
-    assert_eq!(app.layout.dock, 10);
-    let shown = [row(&buffer, top), row(&buffer, top + 3), row(&buffer, top + 4)];
-    let listed = [
-        "  »chat      Open the chat picker",
-        "   hide      Hide messages by number or range",
-        "   inspect   Inspector: off",
-    ];
-    assert_eq!(shown, listed);
-    assert_eq!(
-        (
-            [77, 78].map(|x| buffer[(x, top)].bg),
-            (buffer[(14, top)].bg, buffer[(14, top)].fg),
-            fg_at(&buffer, 14, top + 1)
-        ),
-        ([P.accent, P.base], (P.accent, P.on_accent), P.muted),
-        "the fill a column past the text, its description in the fill's text, and a row's description muted"
-    );
-}
-
-#[test]
-fn the_docks_highlight_stops_at_its_end() {
-    let mut app = docked();
+    assert_eq!((app.layout.dock, top + 9, app.layout.status_top()), (10, app.layout.composer_top(), 22));
+    let listed = ["   hide      Hide messages by number or range", "   inspect   Inspector: off"];
+    assert_eq!([row(&buffer, top + 3), row(&buffer, top + 4)], listed);
+    let edges = [top, top + 1].map(|y| [1, 2, 77, 78].map(|x| buffer[(x, y)].bg));
+    let (fill, shadow) = ([P.base, P.accent, P.accent, P.base], [P.base, P.shadow, P.shadow, P.base]);
+    assert_eq!((edges, buffer[(14, top)].fg, fg_at(&buffer, 14, top + 1)), ([fill, shadow], P.on_accent, P.muted));
     press(&mut app, &[KeyCode::Down; 20]);
-    assert_eq!(app.dock.as_ref().unwrap().cursor, 15);
+    assert_eq!((app.dock.as_ref().unwrap().cursor, draw(&mut app, 80, 24)[(2, top + 9)].bg), (15, P.accent));
 }
 
 #[test]

@@ -74,7 +74,7 @@ fn the_layout_shares_its_rows_between_the_prompt_the_dock_and_the_transcript() {
         (Layout::new(12, Some((2, 30)), false, 30, 0), 2, 0, 0, 4),
         (Layout::new(14, None, false, 30, 0), 0, 0, 0, 6),
         (Layout::new(24, None, false, 1, 4), 0, 0, 4, 18),
-        (Layout::new(12, None, false, 1, 10), 0, 0, 6, 6),
+        (Layout::new(12, None, false, 1, 10), 0, 0, 7, 6),
     ] {
         let shared = (layout.prompt, layout.prompt_content, layout.dock, layout.transcript);
         assert_eq!(shared, (prompt, prompt_content, dock, transcript));

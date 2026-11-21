@@ -145,6 +145,21 @@ fn the_models_replace_the_loading_row_narrowed_by_what_was_typed() {
     assert_eq!(dock_values(&mut app), ["test/model-1", "test/model-3"]);
 }
 
+#[test]
+fn a_settings_failure_is_reported_again_after_a_key_only_when_the_list_covered_it_in_every_frame() {
+    let (mut app, held, _events) = loading_model_dock();
+    held.open();
+    for (mode, again) in [(0o644, false), (0o640, true)] {
+        auth_at_mode(mode);
+        app.refresh();
+        draw(&mut app, 80, 24);
+        dock_rows(&mut app);
+        press(&mut app, &[KeyCode::Down]);
+        app.refresh();
+        assert_eq!(app.notice.is_some(), again, "shown over the loading row first, or only ever under the models");
+    }
+}
+
 fn loading_settings_lists() -> (App, Gate, Gate) {
     let (mut app, _events) = start();
     let models = Gate::default();

@@ -63,16 +63,16 @@ impl Layout {
         let body = (text as i32).clamp(1, cap.max(1));
         layout.body = body as u16;
         layout.transcript = (avail - body).max(0) as u16;
-        layout.dock = rows.min(LIMIT).min(usize::from(layout.transcript)) as u16;
+        layout.dock = rows.min(LIMIT).min(usize::from(layout.transcript + layout.refusal + 1)) as u16;
         layout
     }
 
     pub fn visible(&self) -> u16 {
-        self.transcript - self.dock
+        self.transcript.min(self.dock_top())
     }
 
     pub fn prompt_top(&self) -> u16 {
-        self.visible() + self.gap
+        self.transcript + self.gap
     }
 
     pub fn refusal_top(&self) -> u16 {
@@ -88,11 +88,11 @@ impl Layout {
     }
 
     pub fn dock_top(&self) -> u16 {
-        self.text_top() + self.body + 1
+        self.composer_top() + 1 - self.dock
     }
 
     pub fn status_top(&self) -> u16 {
-        self.dock_top() + self.dock
+        self.text_top() + self.body + 1
     }
 }
 
@@ -273,9 +273,6 @@ impl App {
         frame.buffer_mut().set_style(area, Style::new().bg(P.shadow));
         frame.buffer_mut().set_style(self.center(), theme::screen());
         self.render_transcript(frame);
-        let risen = Rect { y: self.layout.visible(), height: self.layout.dock, ..self.center() };
-        frame.render_widget(Clear, risen);
-        frame.buffer_mut().set_style(risen, theme::screen());
         self.render_prompt(frame);
         self.render_composer(frame);
         self.render_dock(frame);
@@ -435,7 +432,7 @@ impl App {
         if let Some(line) = self.aside() {
             buffer.set_line(left, self.layout.refusal_top(), &line, text);
         }
-        self.notice_drawn = true;
+        self.notice_drawn |= self.layout.refusal_top() < self.layout.dock_top();
         let band = Rect::new(left - 1, top - 1, text + 2, self.layout.body + 1);
         buffer.set_style(band, Style::new().bg(P.shadow));
         buffer.set_string(band.x, band.bottom(), "▀".repeat(band.width.into()), fg(P.shadow));
@@ -465,10 +462,12 @@ impl App {
         let Some(dock) = &self.dock else {
             return;
         };
-        let top = self.layout.dock_top();
-        let text = self.transcript_width();
+        let (top, text) = (self.layout.dock_top(), self.transcript_width());
+        let area = Rect::new(self.transcript_left() - PAD, top, text as u16 + LIST_CHROME, self.layout.dock);
         let gap = 2;
         let buffer = frame.buffer_mut();
+        Clear.render(area, buffer);
+        buffer.set_style(area, theme::screen().bg(P.shadow));
         if dock.rows.is_empty() {
             let why = match dock.source {
                 Source::Loading(..) => LOADING_MODELS.to_owned(),
@@ -502,7 +501,6 @@ impl App {
                 Line::from(spans)
             })
             .collect();
-        let area = Rect::new(self.transcript_left() - PAD, top, text as u16 + LIST_CHROME, self.layout.dock);
         draw_list(buffer, area, &lines, dock.offset, Some((dock.cursor, highlight())));
     }
 

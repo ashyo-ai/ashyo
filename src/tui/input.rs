@@ -730,6 +730,7 @@ impl App {
         let (x, y) = (mouse.column, mouse.row);
         let heard =
             if self.boxes.is_empty() { self.center() } else { self.box_areas().0 }.contains(Position::new(x, y));
+        let covered = self.dock.is_some() && (self.layout.dock_top()..=self.layout.composer_top()).contains(&y);
         match mouse.kind {
             MouseEventKind::Up(MouseButton::Left) => self.release(),
             _ if self.confirmation().is_some() => {}
@@ -737,7 +738,7 @@ impl App {
             _ if !heard => {}
             MouseEventKind::ScrollUp => self.wheel(x, y, -WHEEL_STEP),
             MouseEventKind::ScrollDown => self.wheel(x, y, WHEEL_STEP),
-            MouseEventKind::Down(MouseButton::Left) => self.click(x, y),
+            MouseEventKind::Down(MouseButton::Left) if !covered => self.click(x, y),
             _ => {}
         }
     }
@@ -749,14 +750,14 @@ impl App {
         }
         let layout = self.layout;
         if let Some(dock) = &mut self.dock
-            && (layout.dock_top()..layout.status_top()).contains(&y)
+            && (layout.dock_top()..=layout.composer_top()).contains(&y)
         {
             return dock.scroll(rows, usize::from(layout.dock));
         }
         if self.quit_prompt && (layout.prompt_top()..layout.refusal_top()).contains(&y) {
             return self.scroll_prompt(rows);
         }
-        if (layout.text_top() - 1..layout.dock_top()).contains(&y) {
+        if (layout.text_top() - 1..layout.status_top()).contains(&y) {
             return self.scroll_composer(rows);
         }
         let top = self.search.as_ref().and(self.search_line()).map_or(0, |(_, line)| line.bottom());
