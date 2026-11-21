@@ -134,7 +134,7 @@ fn footer_lines(footer: &Footer, window: Rect) -> Vec<Line<'static>> {
     };
     let notice = wrap(&footer.notice, rows);
     let note = wrap(&footer.note, rows.saturating_sub(1 + FOOTER_CHROME + notice.len()));
-    let blank = (notice.is_empty() || rows > notice.len() + 1).then(Line::default);
+    let blank = (rows > notice.len() + 1).then(Line::default);
     let keys = Line::styled(truncate(&footer.keys, width), fg(P.muted));
     let mut lines = [Vec::from_iter(blank), note, notice, vec![keys]].concat();
     lines.truncate(rows);

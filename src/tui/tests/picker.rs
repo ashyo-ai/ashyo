@@ -51,6 +51,15 @@ fn a_boxs_footer_is_a_blank_shadow_row_over_its_keys_under_the_content() {
 }
 
 #[test]
+fn a_box_with_one_footer_row_shows_its_keys_there_with_no_blank_row() {
+    let (mut app, _) = boxed();
+    let buffer = draw(&mut app, 80, 13);
+    let window = app.box_areas().2;
+    let keys = "enter: open, alt+i: import, tab: actions, esc: close";
+    assert_eq!((window.height, cells(&buffer, window.y, window.x, window.right()).trim_end()), (1, keys));
+}
+
+#[test]
 fn a_click_outside_a_box_does_nothing_and_the_box_owns_every_key() {
     let (mut app, _) = boxed();
     click(&mut app, 1, 1);
