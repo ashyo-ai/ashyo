@@ -9,7 +9,6 @@ use crate::chat::{self, Branched, Chat, Role, Text, Timestamp, TreeViewKind, Tur
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatView {
     pub name: String,
-    pub temporary: bool,
     pub turns: VecDeque<TurnView>,
     pub above: usize,
     pub loading: Option<Loading>,
@@ -124,7 +123,6 @@ impl ChatView {
         let path = chat.path().into_iter().enumerate();
         ChatView {
             name: chat.name.clone().unwrap_or_else(|| chat::default_name(chat.time_created, &chat.id)),
-            temporary: chat.temporary,
             turns: path.map(|(index, turn)| TurnView::new(turn, above + index)).collect(),
             above,
             loading: loading(chat),

@@ -276,7 +276,7 @@ mod tests {
     fn a_chat_written_through_a_runtime_reopens_in_the_next() {
         let root = scratch::dir("reopened");
         let runtime = prepared(disk(&root)).unwrap();
-        let id = runtime.create_chat(false);
+        let id = runtime.create_chat();
         runtime.add_message(&id, Role::User, "Hello.").unwrap();
         runtime.close_chat(&id).unwrap();
         assert!(runtime.flush().is_empty());

@@ -405,7 +405,7 @@ fn a_failed_export_is_named_on_the_note_line_and_logged() {
 }
 
 fn tea_party(app: &mut App) -> String {
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     add_model_turn(app, &id, "Tea?", "They like tea.");
     app.runtime.rename_chat(&id, "Tea party").unwrap();
     app.runtime.close_chat(&id).unwrap();

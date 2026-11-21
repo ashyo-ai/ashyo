@@ -45,7 +45,7 @@ fn config_value() -> Value {
 }
 
 fn chat(runtime: &Runtime, preset: &str) -> String {
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let patch = settings_patch!(connection_preset: Patch::Set(preset.to_owned()));
     runtime.update_chat_settings(&id, &patch).unwrap();
     id
@@ -92,7 +92,7 @@ fn fields_item(runtime: &Runtime, kind: Kind, name: Option<&str>) -> Vec<Library
 #[test]
 fn a_chat_without_a_connection_has_no_fields() {
     let (_, runtime) = seeded(&config_value());
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let settings = runtime.chat_settings(&id).unwrap();
     assert!(settings.connection.is_empty() && settings.samplers.is_empty() && settings.sampler_presets.is_empty());
 }
@@ -247,7 +247,7 @@ fn a_characters_examples_list_whole_as_text_entries_without_a_checkbox() {
 fn a_chats_lore_books_list_as_entries_to_move_or_remove_with_every_book_a_choice() {
     use EntryAction::{MoveDown, MoveUp, Remove};
     let (_, runtime) = seeded(&config_value());
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let books = settings_patch!(lore_books: Some(["World", "Kingdoms"].map(str::to_owned).to_vec()));
     runtime.update_chat_settings(&id, &books).unwrap();
     let books = runtime.chat_settings(&id).unwrap().lore_books;
@@ -600,7 +600,7 @@ fn turn(id: Uuid, messages: Vec<Message>) -> Turn {
 }
 
 fn closed(runtime: &Runtime, turns: Vec<Turn>) -> String {
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime.rename_chat(&id, "Tea").unwrap();
     runtime.with_chat(&id, |chat| turns.into_iter().for_each(|turn| chat.register_turn(turn))).unwrap();
     runtime.close_chat(&id).unwrap();
@@ -616,7 +616,7 @@ fn a_chat_view_lists_its_path_s_turns_and_their_active_message() {
     let c1 = closed(&runtime, turns);
     runtime.open_chat(&c1).unwrap();
     let view = runtime.chat_view(&c1).unwrap();
-    assert_eq!((view.name.as_str(), view.temporary), ("Tea", false));
+    assert_eq!(view.name, "Tea");
     let [first, second] = &Vec::from(view.turns)[..] else { panic!("two turns on the path") };
     assert_eq!(
         (first.id, first.index, first.hidden, first.active_message, first.message_count()),
@@ -737,7 +737,7 @@ fn a_forks_tree_lists_its_path_alone_and_a_chat_not_loaded_has_none() {
 #[test]
 fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
     let (_, runtime) = seeded(&config_value());
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let names = ["t1", "t2", "t3", "t4", "t5", "n"];
     let ids = names.map(uuid);
     let add = |name: &str| {
@@ -775,11 +775,8 @@ fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
 }
 
 #[test]
-fn the_temporary_chat_is_marked() {
+fn a_chat_not_open_has_no_view() {
     let (_, runtime) = seeded(&config_value());
-    let id = runtime.create_chat(true);
-    let view = runtime.chat_view(&id).unwrap();
-    assert!(view.temporary && view.turns.is_empty());
     assert!(matches!(runtime.chat_view("nope"), Err(Error::ChatNotLoaded)));
 }
 
@@ -827,7 +824,7 @@ fn a_saved_routing_preset_shows_its_routing() {
 #[test]
 fn context_template_fields_mark_their_protocol() {
     let (_, runtime) = seeded(&config_value());
-    let settings = runtime.chat_settings(&runtime.create_chat(false)).unwrap();
+    let settings = runtime.chat_settings(&runtime.create_chat()).unwrap();
     let marked = |key| find(&settings.context_template_fields, key).extra;
     assert_eq!(marked("chat_start"), Some(Protocol::TextCompletions));
     assert_eq!(marked("squash_system_messages"), Some(Protocol::ChatCompletions));

@@ -355,13 +355,13 @@ fn gauged(app: &mut App) {
 }
 
 #[test]
-fn the_status_lines_right_reads_the_model_then_the_context_measure_in_the_dim_gray() {
+fn the_status_lines_title_and_its_right_the_model_then_the_context_measure_read_in_the_dim_gray() {
     let mut app = picnic();
     gauged(&mut app);
     let buffer = draw(&mut app, 80, 24);
     let line = row(&buffer, 22);
     assert_eq!(line, edged("Picnic", "Z.ai: GLM 4.6 · 3.1k / 8.2k (37%)"));
-    assert_eq!(["Z.ai", "·", "3.1k"].map(|text| fg_at(&buffer, column_of(&line, text), 22)), [P.dim; 3]);
+    assert_eq!(["Picnic", "Z.ai", "·", "3.1k"].map(|text| fg_at(&buffer, column_of(&line, text), 22)), [P.dim; 4]);
     shown_chat_mut(&mut app).status.name = None;
     assert_eq!(row(&draw(&mut app, 80, 24), 22), edged("Picnic", "3.1k / 8.2k (37%)"), "a chat with no model");
 }
@@ -376,19 +376,6 @@ fn a_narrow_status_line_drops_the_right_whole_then_the_lefts_pieces_after_the_ti
     assert_eq!(row(&draw(&mut app, 24, 24), 22), "Picnic · copied");
     set_live(&mut app, Generate::Send(String::new()));
     assert_eq!(row(&draw(&mut app, 39, 24), 22), "■⬝⬝⬝⬝⬝⬝⬝ interrupt ctrl+q · 0s · copied");
-}
-
-#[test]
-fn a_temporary_chats_status_line_names_it_and_its_mark_in_the_dim_gray() {
-    let mut app = picnic();
-    command(&mut app, "/temp");
-    let buffer = draw(&mut app, 80, 24);
-    let line = row(&buffer, 22);
-    assert_eq!(line, format!("{} (temp)", shown_chat(&app).name));
-    let at = column_of(&line, "(temp)");
-    assert_eq!((fg_at(&buffer, at - 2, 22), fg_at(&buffer, at + 1, 22)), (P.dim, P.dim));
-    command(&mut app, "/close");
-    assert_eq!(cells(&draw(&mut app, 80, 24), 22, 0, 8), "Picnic  ", "the chat shown before");
 }
 
 fn status(app: &mut App) -> String {
@@ -915,7 +902,7 @@ fn a_generation_the_user_stopped_alerts_nothing() {
 #[test]
 fn a_parked_chats_failure_alerts_and_is_only_logged() {
     let mut alerting = unfocused();
-    command(&mut alerting.app, "/temp");
+    command(&mut alerting.app, "/new");
     alerting.app.handle_event(StreamEvent::Failed { chat_id: alerting.id.clone(), error: Error::ApiKeyRequired });
     settle(&mut alerting.app);
     let alerted = std::mem::take(&mut *alerting.sent.lock().unwrap());
@@ -923,16 +910,6 @@ fn a_parked_chats_failure_alerts_and_is_only_logged() {
         (alerted, &alerting.app.notice),
         (vec![format!("Generation failed {IN_TEA}: API key is required.")], &None)
     );
-}
-
-#[test]
-fn a_temporary_chats_alert_marks_its_default_name() {
-    let mut alerting = unfocused();
-    command(&mut alerting.app, "/temp");
-    let temporary = shown_chat(&alerting.app).id.clone();
-    let replied = turn_event!(Finished, &temporary, add_model_turn(&alerting.app, &temporary, "Hi.", ""));
-    let named = format!("Assistant replied in {} (temp)", shown_chat(&alerting.app).name);
-    assert_eq!(ended(&mut alerting, vec![replied]), [named]);
 }
 
 #[test]
@@ -1472,7 +1449,7 @@ const RUN: &str = "Run:\r\n~~~sh\nls\n~~~";
 
 fn run_done() -> (App, TurnView) {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     add_user_turn(&app, &id, RUN);
     let reply = add_model_turn(&app, &id, "Done.", "Think.");
     open_chat(&mut app, &id);
@@ -1969,7 +1946,7 @@ fn delete_takes_a_number_list() {
 fn ruled() -> (App, Buffer, u16) {
     let (mut app, _events) = start();
     app.ui.show_message_timestamps = false;
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     for n in 0..30 {
         add_user_turn(&app, &id, &format!("message {n}"));
     }
@@ -2715,7 +2692,7 @@ fn a_reply_ends_on_its_upright_thought_line_unless_text_or_an_edit_field_follows
 #[test]
 fn timing_lines_follow_the_copy_a_move_or_a_change_makes() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     for seconds in [1.0, 2.0, 3.0] {
         add_figured_turn(&app, &id, Figures { generation_duration: seconds, ..Figures::default() });
     }
@@ -2742,7 +2719,7 @@ fn cycle(app: &mut App, at: usize, direction: ashyo::runtime::Direction) {
 fn timing_lines_stay_on_an_unshown_alternate_through_a_moves_copy() {
     use ashyo::runtime::Direction::{Left, Right};
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     add_user_turn(&app, &id, "first");
     let timed = |chat: &ashyo::chat::Chat, seconds| {
         let mut message = model_message(chat, "Answer.");
@@ -2786,7 +2763,7 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
 #[test]
 fn a_search_matches_message_content_never_its_card() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     add_long_turns(&app, &id, 0..198);
     let figured = add_turn(&app, &id, |chat| {
         let mut message = Message::model(chat, &Config::default());
@@ -2839,7 +2816,7 @@ fn verbose_mode_searches_each_replys_reasoning_ahead_of_its_text_even_blank_or_e
 }
 
 fn needle_chat(app: &mut App) -> String {
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     for n in 0..10 {
         add_user_turn(app, &id, &format!("message {n}"));
     }
@@ -2946,7 +2923,7 @@ fn messages_a_search_renders_on_two_workers_answer_in_the_order_they_were_given(
 fn a_search_finds_every_match_a_full_rendering_holds() {
     use super::super::transcript::matches;
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     let texts = [
         "- first item\n-  second  item\n\n1. one\n2) two\n\n2024. was a year",
         "ΟΔΟΣ and İstanbul",
@@ -2996,7 +2973,7 @@ fn a_search_finds_every_match_a_full_rendering_holds() {
 #[test]
 fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     for n in 0..8 {
         add_user_turn(&app, &id, &format!("message {n}"));
     }
@@ -3032,7 +3009,7 @@ fn matched(app: &App, id: Uuid) -> usize {
 
 fn deleted_needle() -> (App, Uuid) {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     for n in 0..5 {
         add_user_turn(&app, &id, &format!("needle {n}"));
     }
@@ -3106,7 +3083,7 @@ fn n_steps_to_each_match_on_one_line_and_brings_its_row_into_view() {
 #[test]
 fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_hid() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     let first = add_user_turn(&app, &id, "first").id;
     let reply = add_model_turn(&app, &id, "other words", "").id;
     let swiped = app.runtime.with_chat(&id, |chat| {
@@ -3134,7 +3111,7 @@ fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_
 #[test]
 fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     let first = add_user_turn(&app, &id, "first").id;
     let said = add_model_turn(&app, &id, "needle here", "");
     let (said_turn, said) = (said.id, said.active().unwrap().id);
@@ -3143,7 +3120,7 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     find(&mut app, "needle");
-    let other = app.runtime.create_chat(false);
+    let other = app.runtime.create_chat();
     open_chat(&mut app, &other);
     let copy = app.runtime.edit_message(&id, said_turn, said, "needle there").unwrap();
     assert!(copy.was.is_some());
@@ -3175,7 +3152,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
 #[test]
 fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     for n in 0..2 {
         add_user_turn(&app, &id, &format!("Turn {n} goes on, so {}hides a needle.", "word ".repeat(10)));
     }
@@ -3223,7 +3200,7 @@ fn every_match_in_a_cut_line_highlights_its_ellipsis() {
 
 fn twelve_long() -> (App, String) {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     for n in 1..=12 {
         let said = format!("message {n}{}", "\nline".repeat(8));
         if n == 5 {
@@ -3421,7 +3398,7 @@ fn a_failed_load_closes_a_parked_chat_leaving_the_runtimes_log_line_alone() {
 }
 
 fn opened_with(app: &mut App, text: &str) -> String {
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     add_model_turn(app, &id, text, "");
     open_chat(app, &id);
     id
@@ -3568,7 +3545,7 @@ fn an_appended_turn_takes_the_next_number() {
 #[test]
 fn every_change_leaves_the_layout_a_whole_layout_would() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     for n in 0..40 {
         match n % 3 {
             _ if n == 16 => add_figured_turn(&app, &id, Figures { generation_duration: 1.0, ..Figures::default() }),
@@ -3689,7 +3666,7 @@ fn a_streaming_block_keeps_the_laid_out_height_as_its_reasoning_arrives() {
 
 fn held_window() -> App {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     add_figured_turn(&app, &id, Figures { completion_tokens: 20, generation_duration: 2.0, ..Figures::default() });
     add_long_turns(&app, &id, 0..200);
     open_chat(&mut app, &id);
@@ -3733,7 +3710,7 @@ fn tall(name: &str) -> String {
 
 fn anchored() -> (App, mpsc::Sender<StreamEvent>, String) {
     let (mut app, events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     add_long_turns(&app, &id, 0..60);
     for name in ["Tall", "Taller"] {
         add_model_turn(&app, &id, &tall(name), "");
@@ -3813,7 +3790,7 @@ fn the_row_total_settles_as_estimates_become_rows_shown() {
 #[test]
 fn a_narrower_window_grows_every_estimate_as_its_lines_wrap() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     for n in 0..100 {
         add_user_turn(
             &app,

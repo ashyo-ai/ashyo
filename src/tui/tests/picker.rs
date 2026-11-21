@@ -386,7 +386,6 @@ fn a_quit_never_waits_for_a_load() {
 #[test]
 fn a_failed_open_with_no_chat_parked_shows_the_picker() {
     let (mut app, _events) = start();
-    command(&mut app, "/temp");
     open_chat(&mut app, "missing");
     assert!(app.chat().is_none() && matches!(app.boxes[..], [Surface::Picker(_)]));
 }
@@ -555,7 +554,7 @@ fn listed() -> (App, String) {
     for name in ["Tea party", "Picnic", "Garden tea"] {
         saved_chat(&app, name);
     }
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     add_user_turn(&app, &id, "Shall we  have\ntea?");
     app.runtime.rename_chat(&id, "Tea party").unwrap();
     app.runtime.close_chat(&id).unwrap();
@@ -590,7 +589,6 @@ struct Pinned {
     app: App,
     id: String,
     unnamed: String,
-    temporary: String,
 }
 
 fn pinned() -> Pinned {
@@ -599,17 +597,14 @@ fn pinned() -> Pinned {
     opened(&mut app);
     command(&mut app, "/new");
     let unnamed = shown_chat(&app).name.clone();
-    command(&mut app, "/temp");
-    let temporary = shown_chat(&app).id.clone();
     command(&mut app, "/chat");
-    Pinned { app, id, unnamed, temporary }
+    Pinned { app, id, unnamed }
 }
 
 #[test]
-fn the_open_chats_are_pinned_above_a_rule_the_last_shown_first_and_a_temporary_one_never() {
-    let Pinned { mut app, unnamed, temporary, .. } = pinned();
+fn the_open_chats_are_pinned_above_a_rule_the_last_shown_first() {
+    let Pinned { mut app, unnamed, .. } = pinned();
     assert_eq!(picker_rows(&mut app)[..3], [unnamed.as_str(), "Garden tea", "─"]);
-    assert!(picker(&mut app).rows().iter().all(|row| !matches!(row, Row::Chat(entry) if entry.id == temporary)));
     assert_eq!(picker_box(&mut app).1[2], format!(" {}", "─".repeat(82)));
 }
 
@@ -794,7 +789,7 @@ fn still_saving() -> (App, String) {
     let held = saved_chat(&app, "Held");
     open_chat(&mut app, &held);
     add_user_turn(&app, &held, "Hello.");
-    command(&mut app, "/temp");
+    command(&mut app, "/new");
     ctrl(&mut app, 's');
     app.runtime.wait_idle();
     advance(4 * 3_600_000);
@@ -805,7 +800,6 @@ fn still_saving() -> (App, String) {
 #[test]
 fn a_chat_still_saving_is_noted_on_its_row() {
     let (mut app, _) = still_saving();
-    press(&mut app, &[KeyCode::Down]);
     let buffer = draw(&mut app, 120, 30);
     let window = app.box_content();
     let y = row_of(&buffer, "Held");
@@ -816,15 +810,16 @@ fn a_chat_still_saving_is_noted_on_its_row() {
 #[test]
 fn a_delete_of_a_chat_still_saving_is_refused_and_its_row_stays() {
     let (mut app, _) = still_saving();
+    press(&mut app, &[KeyCode::Down]);
     run_act(&mut app, "Delete");
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
-    assert_eq!((failure(&mut app).as_deref(), picker_rows(&mut app)[0].as_str()), (Some(SAVING), "Held"));
+    assert_eq!((failure(&mut app).as_deref(), picker_rows(&mut app)[2].as_str()), (Some(SAVING), "Held"));
 }
 
 #[test]
 fn an_open_of_a_chat_still_saving_starts_and_lands_once_it_is_written() {
     let (mut app, held) = still_saving();
-    press(&mut app, &[KeyCode::Enter]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert!(app.boxes.is_empty() && app.chat().is_none() && !app.opening.is_empty());
     app.runtime.flush();
     opened(&mut app);
@@ -1246,7 +1241,7 @@ fn edge(app: &mut App, (width, height): (u16, u16)) -> (bool, bool, u16) {
 #[test]
 fn every_boxs_rows_reach_its_two_blank_columns_whether_or_not_they_scroll_with_no_scrollbar() {
     let (mut app, _events) = start();
-    let id = app.runtime.create_chat(false);
+    let id = app.runtime.create_chat();
     for n in 0..6 {
         add_user_turn(&app, &id, &format!("message {n} {}", "word ".repeat(40)));
         saved_chat(&app, &format!("Chat {n}"));
@@ -1282,7 +1277,7 @@ fn opening_the_picker_rescans_the_chats_folder() {
     memory.remove(Name::Chat(&gone)).unwrap();
     sql(&memory, &kept, "UPDATE chat SET name = 'Renamed'", []);
     let elsewhere = Runtime::prepare(memory.storage(), Arc::new(http::Offline)).unwrap();
-    let arrived = elsewhere.create_chat(false);
+    let arrived = elsewhere.create_chat();
     elsewhere.rename_chat(&arrived, "Arrived").unwrap();
     elsewhere.close_chat(&arrived).unwrap();
     scratch::saved(&elsewhere, &arrived);

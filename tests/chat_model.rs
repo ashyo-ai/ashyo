@@ -842,7 +842,7 @@ fn loads_without(kind: &str, remove: fn(&mut Value)) {
         0,
     )];
     let (memory, runtime) = scratch::seeded(&full_config);
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let written = |chat: &mut Chat| {
         chat.state = full_state;
         for turn in loaded_turns {

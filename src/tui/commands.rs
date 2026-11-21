@@ -40,7 +40,6 @@ pub const RENAME: &str = "/rename";
 pub const NEW: &str = "/new";
 pub const TREE: &str = "/tree";
 pub const CHAT: &str = "/chat";
-pub const TEMP: &str = "/temp";
 pub const CLOSE: &str = "/close";
 pub const DELETE: &str = "/delete";
 pub const HIDE: &str = "/hide";
@@ -60,7 +59,6 @@ pub const COMMANDS: &[Command] = &[
     Command::bare(NEW, "Start a new chat, leaving this one as it is"),
     Command::bare(TREE, "Open the turn tree").held(Chat::loading),
     Command::bare(CHAT, "Open the chat picker"),
-    Command::bare(TEMP, "Start a temporary chat that is never saved"),
     Command::bare(CLOSE, "Close this chat").in_chat(),
     Command::text(DELETE, NUMBERS, "Delete messages by number or range").held(Chat::busy),
     Command::text(HIDE, NUMBERS, "Hide messages by number or range").held(Chat::busy),

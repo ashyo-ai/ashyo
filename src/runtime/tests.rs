@@ -23,7 +23,7 @@ use crate::view::Loading;
 #[test]
 fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
     let (memory, runtime) = scratch::prepared();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime.rename_chat(&id, "Tea").unwrap();
     let name = closed(&runtime, &id);
     let gate = Gate::default();
@@ -51,7 +51,7 @@ fn an_open_reads_the_chat_off_the_lock_and_answers_with_an_event() {
 #[test]
 fn the_context_marker_reads_no_record_until_every_branch_has_loaded() {
     let runtime = runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     for n in 0..3 {
         staging::add_user_turn(&runtime, &id, &format!("Message {n}."));
     }
@@ -71,7 +71,7 @@ fn closed_with_four_messages() -> (Runtime, String, String, Bundle) {
     let runtime = runtime();
     let values = json!({"description": "Gone soon."});
     runtime.save_library_object(Kind::Persona, None, "Ghost", values.as_object().unwrap()).unwrap();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ghost".to_owned()))).unwrap();
     for n in 0..4 {
         runtime.add_message(&id, chat::Role::User, &format!("Message {n}.")).unwrap();
@@ -166,7 +166,7 @@ struct Branchy {
 
 fn branchy() -> Branchy {
     let runtime = runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let said = |text: &str| runtime.add_message(&id, chat::Role::User, text).unwrap().id;
     let root = said("First.");
     said("Second.");
@@ -245,7 +245,7 @@ fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_u
 #[test]
 fn a_delete_refuses_while_the_chat_saves_leaving_it_as_it_was() {
     let runtime = runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime.rename_chat(&id, "Tea").unwrap();
     runtime.flush();
     let store = runtime.store(&runtime.catalog_entry(&id).unwrap().name);
@@ -276,7 +276,7 @@ fn a_delete_refuses_while_the_chat_saves_leaving_it_as_it_was() {
 #[test]
 fn a_chat_closed_before_its_file_exists_refuses_a_delete() {
     let runtime = runtime();
-    let unwritten = runtime.create_chat(false);
+    let unwritten = runtime.create_chat();
     runtime.rename_chat(&unwritten, "Coffee").unwrap();
     runtime.close_chat(&unwritten).unwrap();
     assert!(matches!(runtime.delete_chat(&unwritten), Err(Error::ChatSaving)));
@@ -284,7 +284,7 @@ fn a_chat_closed_before_its_file_exists_refuses_a_delete() {
 
 fn closed_tea() -> (Runtime, String, Store, Bundle) {
     let runtime = runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let store = runtime.store(&closed(&runtime, &id));
     let saved = store.open().unwrap();
     (runtime, id, store, saved)
@@ -433,7 +433,7 @@ struct Orphaning {
 impl Orphaning {
     fn new() -> Orphaning {
         let runtime = runtime();
-        let id = runtime.create_chat(false);
+        let id = runtime.create_chat();
         let turn = runtime.add_message(&id, chat::Role::User, "Hello.").unwrap();
         let hello = (turn.id, turn.active().unwrap().id);
         runtime.flush();
@@ -495,7 +495,7 @@ fn a_sweep_waits_while_a_reply_streams_and_scans_once_it_ends() {
     let orphaning = Orphaning::new();
     orphaning.stale();
     orphaning.edited("Farewell.");
-    let streaming = orphaning.runtime.create_chat(false);
+    let streaming = orphaning.runtime.create_chat();
     orphaning.runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
     orphaning.runtime.sweep_open_chats();
     assert_eq!(orphaning.scalar(RECORDS), 1, "not while a reply streams");
@@ -508,7 +508,7 @@ fn a_sweep_waits_while_a_reply_streams_and_scans_once_it_ends() {
 fn a_closed_chat_a_flush_wrote_stays_busy_until_its_sweep() {
     let memory = Memory::default();
     let runtime = Arc::new(Runtime::prepare(memory.storage(), Arc::new(Offline)).unwrap());
-    let mut ids = [runtime.create_chat(false), runtime.create_chat(false)];
+    let mut ids = [runtime.create_chat(), runtime.create_chat()];
     ids.sort();
     for id in &ids {
         runtime.with_chat(id, Chat::mark_modified).unwrap();
@@ -533,7 +533,7 @@ fn a_closed_chat_a_flush_wrote_stays_busy_until_its_sweep() {
 #[test]
 fn a_flush_leaves_unswept_a_closed_chat_an_open_is_reading() {
     let runtime = Runtime::prepare(Memory::default().storage(), Arc::new(Offline)).unwrap();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime.with_chat(&id, Chat::mark_modified).unwrap();
     assert!(runtime.flush().is_empty());
     assert!(!runtime.close_chat(&id).unwrap(), "written already, it closes at once");
@@ -545,7 +545,7 @@ fn a_flush_leaves_unswept_a_closed_chat_an_open_is_reading() {
 #[test]
 fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
     let runtime = runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime.rename_chat(&id, "Tea").unwrap();
     assert!(runtime.flush().is_empty());
     runtime.lock().sweeping.push(id.clone());
@@ -557,7 +557,7 @@ fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
 fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
     let runtime = runtime();
     let saved = |name: &str| {
-        let id = runtime.create_chat(false);
+        let id = runtime.create_chat();
         runtime.rename_chat(&id, name).unwrap();
         runtime.close_chat(&id).unwrap();
         assert!(runtime.flush().is_empty());

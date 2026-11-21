@@ -1058,7 +1058,6 @@ pub struct Edit {
 pub struct Chat {
     pub id: String,
     pub name: String,
-    pub temporary: bool,
     pub turns: VecDeque<TurnView>,
     above: usize,
     pub loading: Option<Loading>,
@@ -1113,8 +1112,8 @@ impl Chat {
     }
 
     pub fn viewed(runtime: &Runtime, id: String, view: ChatView) -> runtime::Result<Chat> {
-        let ChatView { name, temporary, turns, above, loading } = view;
-        let mut chat = Chat { id, name, temporary, turns, above, loading, base: ORIGIN, ..Chat::default() };
+        let ChatView { name, turns, above, loading } = view;
+        let mut chat = Chat { id, name, turns, above, loading, base: ORIGIN, ..Chat::default() };
         chat.reindex();
         chat.refresh(runtime)?;
         Ok(chat)
@@ -1260,7 +1259,7 @@ impl Chat {
     }
 
     pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
-        let ChatView { name, temporary, turns: mut fresh, above, loading } = runtime.chat_view(&self.id)?;
+        let ChatView { name, turns: mut fresh, above, loading } = runtime.chat_view(&self.id)?;
         let old = &self.turns;
         let prefix = old.iter().zip(&fresh).take_while(|(old, new)| old.id == new.id).count();
         let pairs = old.range(prefix..).rev().zip(fresh.range(prefix..).rev());
@@ -1286,7 +1285,7 @@ impl Chat {
                 self.put_over(turn, same);
             }
         }
-        (self.name, self.temporary, self.loading) = (name, temporary, loading);
+        (self.name, self.loading) = (name, loading);
         if self.above != above {
             self.above = above;
             self.reshape();

@@ -385,7 +385,7 @@ fn a_reopened_chat_reads_its_lore_periods_from_the_file_for_previews_and_sends()
 #[test]
 fn a_send_needs_a_provider() {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let error = runtime.prepare_stream(&id, &Generate::Send("Hi.".to_owned()), None).unwrap_err();
     assert_eq!(error.to_string(), "Choose a connection provider first.");
     assert_eq!(live_chat(&runtime, &id).item_count(), 0);
@@ -427,7 +427,7 @@ fn a_discarded_swipe_carries_the_swiped_turn_as_it_stands() {
 fn a_chat_without_a_record_has_no_usage_and_its_providers_window_as_its_size() {
     let runtime = scratch::runtime();
     staging::stage(&runtime, json!({}));
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let usage = runtime.context_usage(&id).unwrap();
     assert_eq!((usage.used, usage.size), (None, None));
     let id = brief_koboldcpp_chat(&runtime);
@@ -949,20 +949,19 @@ fn deleting_a_streaming_chat_stops_it_first() {
 }
 
 #[test]
-fn closing_a_streaming_temporary_chat_that_lost_its_provider_aborts_its_backend_and_drops_it() {
+fn stopping_a_reply_whose_chat_lost_its_provider_aborts_its_backend() {
     let (runtime, routes) = routed();
     let (requests, _) = koboldcpp_holding(&routes, &["Partial."]);
-    let id = runtime.create_chat(true);
+    let id = runtime.create_chat();
     runtime.update_chat_settings(&id, &settings_patch!(connection_provider: Patch::Set(koboldcpp::KEY))).unwrap();
     set_connection(&runtime, &id, json!({"context_size": 8192}));
     let events = start_send(&runtime, &id, "Hello there.");
     until_delta(&events);
     runtime.update_chat_settings(&id, &settings_patch!(connection_provider: Patch::Clear)).unwrap();
-    runtime.close_chat(&id).unwrap();
+    runtime.stop_streaming(&id).unwrap();
     runtime.wait_idle();
     assert!(asked_to_abort(&requests), "the server that holds the reply");
     assert_quiet_stop(&events);
-    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
 }
 
 fn assert_quiet_stop(events: &Receiver<StreamEvent>) {

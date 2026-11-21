@@ -103,8 +103,7 @@ impl Runtime {
             Some(ContextMarker::Read(read, turn)) if read == reply => turn,
             Some(ContextMarker::Reading(read)) if read == reply => None,
             _ => {
-                let held = chat.prompt_snapshots.get(&reply).map(|snapshot| snapshot.history_start());
-                let Some(turn) = held.or(chat.temporary.then_some(None)) else {
+                let Some(turn) = chat.prompt_snapshots.get(&reply).map(|snapshot| snapshot.history_start()) else {
                     chat.context_marker = Some(ContextMarker::Reading(reply));
                     let sources = chat.unsaved.origins(reply).collect();
                     let store = self.store(&Runtime::chat_name(shared, shared.chat(chat_id)?));

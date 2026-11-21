@@ -104,7 +104,7 @@ mod tests {
         let runtime = runtime();
         let greetings = json!({"description": "Cat.", "greetings": ["Hi.", "Back?"]});
         runtime.save_library_object(Kind::Character, None, "Nyx", greetings.as_object().unwrap()).unwrap();
-        let chat_id = runtime.create_chat(false);
+        let chat_id = runtime.create_chat();
         runtime.rename_chat(&chat_id, "Tea").unwrap();
         add_turn(&runtime, &chat_id, "a", &["a1"], None);
         add_turn(&runtime, &chat_id, "b", &["b1"], None);
@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn the_writer_commits_on_a_fixed_clock() {
         let runtime = runtime();
-        let chat_id = runtime.create_chat(false);
+        let chat_id = runtime.create_chat();
         let tick = runtime.lock().next_write;
         runtime.rename_chat(&chat_id, "Tea").unwrap();
         assert_eq!(runtime.lock().next_write, tick, "a change does not restart the clock");
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn an_open_waits_for_the_closed_chats_pending_write() {
         let runtime = runtime();
-        let chat_id = runtime.create_chat(false);
+        let chat_id = runtime.create_chat();
         add_turn(&runtime, &chat_id, "a", &["a1"], None);
         runtime.flush();
         runtime.set_turns_hidden(&chat_id, &[uuid("a")], true).unwrap();

@@ -557,7 +557,7 @@ fn the_command_list_reads_down_to_the_band_on_its_shadow_from_its_first_command_
     let (fill, shadow) = ([P.base, P.accent, P.accent, P.base], [P.base, P.shadow, P.shadow, P.base]);
     assert_eq!((edges, buffer[(14, top)].fg, fg_at(&buffer, 14, top + 1)), ([fill, shadow], P.on_accent, P.muted));
     press(&mut app, &[KeyCode::Down; 20]);
-    assert_eq!((app.dock.as_ref().unwrap().cursor, draw(&mut app, 80, 24)[(2, top + 9)].bg), (15, P.accent));
+    assert_eq!((app.dock.as_ref().unwrap().cursor, draw(&mut app, 80, 24)[(2, top + 9)].bg), (14, P.accent));
 }
 
 #[test]
@@ -589,10 +589,10 @@ fn a_box_closes_the_dock() {
 #[test]
 fn enter_runs_the_docks_highlighted_command() {
     let mut app = docked();
-    type_text(&mut app, "t");
-    assert_eq!(names(&app), ["/temp", "/tree"]);
+    type_text(&mut app, "l");
+    assert_eq!(names(&app), ["/library", "/log"]);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))) && composer(&app).is_empty());
+    assert!(matches!(app.boxes.last(), Some(Surface::Logs(_))) && composer(&app).is_empty());
 }
 
 #[test]
@@ -1012,48 +1012,6 @@ fn a_close_shows_the_chat_shown_before_and_goes_into_no_history() {
     assert_eq!(composer(&app), "");
 }
 
-#[test]
-fn a_temporary_chat_offers_no_rename_and_one_typed_is_unknown() {
-    let (mut app, _events) = start();
-    command(&mut app, "/temp");
-    assert!(shown_chat(&app).temporary);
-    draw(&mut app, 80, 24);
-    type_text(&mut app, "/");
-    assert!(app.dock.as_ref().unwrap().rows.iter().all(|row| row.value != "/rename"));
-    submit(&mut app, "rename Tea");
-    assert_eq!(refused(&mut app).as_deref(), Some("unknown command /rename"));
-    assert!(composer(&app) == "/rename Tea" && shown_chat(&app).name != "Tea");
-}
-
-fn left_temporary(away: impl FnOnce(&mut App)) -> usize {
-    let (mut app, _events) = start();
-    new_chat(&mut app);
-    command(&mut app, "/temp");
-    let temporary = shown_chat(&app).id.clone();
-    away(&mut app);
-    opened(&mut app);
-    open_chats_named(&app, &temporary)
-}
-
-#[test]
-fn closing_a_temporary_chat_discards_it() {
-    assert_eq!(left_temporary(|app| command(app, "/close")), 0);
-}
-
-#[test]
-fn moving_from_a_temporary_chat_to_a_new_one_discards_it() {
-    assert_eq!(left_temporary(|app| command(app, "/new")), 0);
-}
-
-#[test]
-fn moving_from_a_temporary_chat_to_a_saved_one_discards_it_as_its_open_starts() {
-    let opening = |app: &mut App| {
-        let saved = saved_chat(app, "Saved");
-        app.perform(Action::OpenChat(saved));
-    };
-    assert_eq!(left_temporary(opening), 0);
-}
-
 struct Parked {
     app: App,
     long: String,
@@ -1119,12 +1077,12 @@ struct Drafts {
 
 fn drafts() -> Drafts {
     let (mut app, _events) = start();
-    let on_disk = app.runtime.create_chat(false);
+    let on_disk = app.runtime.create_chat();
     app.runtime.with_chat(&on_disk, |chat| chat.set_draft("Kept on disk.")).unwrap();
     app.runtime.close_chat(&on_disk).unwrap();
     app.runtime.wait_idle();
     app.runtime.flush();
-    let first = app.runtime.create_chat(false);
+    let first = app.runtime.create_chat();
     app.focus = Focus::Composer;
     type_text(&mut app, "Loose");
     open_chat(&mut app, &first);
@@ -1274,13 +1232,11 @@ fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
     let shown = new_chat(&mut app);
     on_openrouter_defaults(&app);
     auth_at_mode(0o644);
-    for text in ["/new", "/temp"] {
-        command(&mut app, text);
-        assert_eq!(app.chat().map(|chat| &chat.id), Some(&shown), "{text} leaves the shown chat");
-        let notice = app.notice.take();
-        assert!(matches!(&notice, Some(Report::Failure(text)) if text.contains("permissions 0644")), "{notice:?}");
-        assert!(app.parked.is_empty());
-    }
+    command(&mut app, "/new");
+    assert_eq!(app.chat().map(|chat| &chat.id), Some(&shown), "/new leaves the shown chat");
+    let notice = app.notice.take();
+    assert!(matches!(&notice, Some(Report::Failure(text)) if text.contains("permissions 0644")), "{notice:?}");
+    assert!(app.parked.is_empty());
     app.runtime.wait_idle();
     app.runtime.flush();
     command(&mut app, "/chat");

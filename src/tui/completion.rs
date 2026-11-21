@@ -1,7 +1,7 @@
 use ashyo::provider::{Model, Price};
 use ratatui::text::{Line, Span};
 
-use super::commands::{COMMANDS, Command, RENAME, description, lookup};
+use super::commands::{COMMANDS, Command, description, lookup};
 use super::format::{truncate, width};
 use super::scroll::{drag_row, follow_row, moved};
 use super::search::no_matches;
@@ -104,16 +104,13 @@ pub fn no_models(typed: &str) -> String {
 }
 
 impl Dock {
-    pub fn derive(text: &str, temporary: bool, inspector: bool) -> Option<Dock> {
+    pub fn derive(text: &str, inspector: bool) -> Option<Dock> {
         let name = text.trim_start();
         if !name.starts_with('/') || name.contains(['\n', ' ']) {
             return None;
         }
-        let mut commands: Vec<&'static Command> = COMMANDS
-            .iter()
-            .filter(|command| command.name.starts_with(name))
-            .filter(|command| !(temporary && command.name == RENAME))
-            .collect();
+        let mut commands: Vec<&'static Command> =
+            COMMANDS.iter().filter(|command| command.name.starts_with(name)).collect();
         commands.sort_by_key(|command| command.name);
         let rows: Vec<Choice<String>> = commands
             .into_iter()

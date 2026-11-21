@@ -10,7 +10,6 @@ use log::info;
 
 use super::app::{App, Awaiting};
 use super::chat::Chat;
-use super::status::TEMPORARY;
 
 pub const BELL: &str = "\x07";
 
@@ -53,7 +52,7 @@ impl App {
         let Some(chat) = self.open_chats().find(|chat| chat.id == chat_id).filter(|_| wanted) else {
             return;
         };
-        let name = format!("{}{}", chat.name, if chat.temporary { TEMPORARY } else { "" });
+        let name = &chat.name;
         let body = escaped(&match ending {
             Ending::Replied(turn) => format!("{} replied in {name}", speaker(chat, Some(turn))),
             Ending::Empty => format!("{} sent an empty reply in {name}", speaker(chat, None)),

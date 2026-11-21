@@ -11,8 +11,8 @@ use super::board::Board;
 use super::chat::Rows;
 use super::clipboard;
 use super::commands::{
-    CHAT, CLOSE, COMMANDS, DELETE, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, TEMP, TREE,
-    UNHIDE, Unnumbered, lookup, message_numbers, sent_from,
+    CHAT, CLOSE, COMMANDS, DELETE, HIDE, INSPECT, LIBRARY, LOG, MODEL, NEW, QUIT, RENAME, SEND, SETTINGS, TREE, UNHIDE,
+    Unnumbered, lookup, message_numbers, sent_from,
 };
 use super::completion::Dock;
 use super::editor::{EditKind, copying, line_breaks};
@@ -380,9 +380,8 @@ impl App {
     }
 
     fn derive_dock(&mut self) {
-        let temporary = self.chat().is_some_and(|chat| chat.temporary);
         let inspector = self.chat().is_some_and(|chat| chat.inspector);
-        self.dock = Dock::derive(self.composer.text(), temporary, inspector);
+        self.dock = Dock::derive(self.composer.text(), inspector);
     }
 
     fn request_model_picker(&mut self) {
@@ -586,7 +585,6 @@ impl App {
             let name = text.split_whitespace().next().unwrap_or_default();
             let argument = text[name.len()..].trim();
             let usage = |usage: &str| Err(Failure::refusal(format!("usage: {usage}")));
-            let temporary = self.chat().is_some_and(|chat| chat.temporary);
             let bare = lookup(COMMANDS, name).is_some_and(|command| !command.takes_argument());
             let outcome = match name {
                 _ if shown.is_none() && needs_chat(&text) => Err(Failure::refusal(NO_CHAT)),
@@ -609,7 +607,6 @@ impl App {
                     self.open_picker();
                     Ok(())
                 }
-                TEMP => self.command(Action::CreateTemporaryChat),
                 NEW => self.command(Action::CreateChat),
                 CLOSE => self.command(Action::CloseChat),
                 MODEL if argument.is_empty() => self.command(Action::PickModel(Target::Connection("model"))),
@@ -622,7 +619,7 @@ impl App {
                     }
                     Ok(())
                 }
-                RENAME if !temporary => self.command(Action::RenameChat(argument.to_owned())),
+                RENAME => self.command(Action::RenameChat(argument.to_owned())),
                 SEND => match sent_from(argument) {
                     Some((role, text)) => self.command(Action::AddMessage(role, text.to_owned())),
                     None => Err(usage_hinted(name)),

@@ -331,7 +331,7 @@ impl Runtime {
     pub(super) fn chat_records(&self, id: &str) -> Result<Option<Records>> {
         let name = {
             let shared = self.lock();
-            shared.chat(id).filter(|chat| !chat.temporary).map(|chat| Runtime::chat_name(&shared, chat))
+            shared.chat(id).map(|chat| Runtime::chat_name(&shared, chat))
         };
         Ok(name.map(|name| self.store(&name).records()).transpose()?.flatten())
     }
@@ -341,17 +341,17 @@ impl Runtime {
         Ok(self.store(&name))
     }
 
-    pub fn create_chat(&self, temporary: bool) -> String {
+    pub fn create_chat(&self) -> String {
         let mut shared = self.lock();
         let state = shared.config.defaults.clone();
-        let mut chat = Chat { temporary, state, ..Chat::with_source(None, self.source.clone()) };
+        let mut chat = Chat { state, ..Chat::with_source(None, self.source.clone()) };
         chat.insert_selected_character_greetings(&shared.config)
             .expect("the chat defaults select a character, or its shipped default, that exists");
         let id = chat.id.clone();
         let chat = shared.opening(chat);
         shared.open_chats.insert(id.clone(), chat);
         drop(shared);
-        info!("Created {}chat {id}", if temporary { "temporary " } else { "" });
+        info!("Created chat {id}");
         id
     }
 
@@ -534,21 +534,14 @@ impl Runtime {
     }
 
     pub fn close_chat(&self, id: &str) -> Result<bool> {
-        if self.lock().chat(id).is_some_and(|chat| chat.temporary && chat.streaming) {
-            self.stop_running(id)?;
-        }
         let mut guard = self.lock();
         let shared = &mut *guard;
-        if shared.chat(id).is_some_and(|chat| chat.streaming && !chat.temporary) {
+        if shared.chat(id).is_some_and(|chat| chat.streaming) {
             return Err(Error::ClosingWhileStreaming);
         }
         let Some(chat) = shared.open_chats.remove(id) else {
             return Ok(false);
         };
-        if chat.temporary {
-            info!("Discarded temporary chat {id}");
-            return Ok(false);
-        }
         let pending = self.put_away(shared, chat);
         drop(guard);
         info!("Closed chat {id}");
@@ -591,7 +584,10 @@ impl Runtime {
             shared.open_chats.get(id).is_some_and(|chat| chat.streaming)
         };
         if streaming {
-            self.stop_running(id)?;
+            match self.stop_streaming(id) {
+                Err(Error::NotStreaming) => {}
+                result => result?,
+            }
         }
         let mut guard = self.lock();
         let shared = &mut *guard;
@@ -643,13 +639,6 @@ impl Runtime {
             chat.check_loaded()?;
             chat.switch_to(spot)
         })
-    }
-
-    fn stop_running(&self, chat_id: &str) -> Result<()> {
-        match self.stop_streaming(chat_id) {
-            Err(Error::NotStreaming) => Ok(()),
-            result => result,
-        }
     }
 
     pub fn restart_chat(&self, chat_id: &str) -> Result<()> {

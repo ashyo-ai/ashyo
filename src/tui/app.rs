@@ -124,7 +124,6 @@ pub enum Action {
     Fail(Failure),
     OpenChat(String),
     CreateChat,
-    CreateTemporaryChat,
     RenameChat(String),
     RenameListedChat(String, String),
     DeleteChat(String),
@@ -482,7 +481,6 @@ impl App {
 
     fn picker_entries(&self) -> (Vec<Entry>, Vec<Entry>) {
         let open: Vec<Entry> = (self.open_chats())
-            .filter(|chat| !chat.temporary)
             .map(|chat| Entry {
                 id: chat.id.clone(),
                 label: chat.name.clone(),
@@ -742,10 +740,10 @@ impl App {
                     self.start_opening(id);
                 }
             }
-            create @ (Action::CreateChat | Action::CreateTemporaryChat) => {
+            Action::CreateChat => {
                 runtime.default_settings()?;
                 self.park();
-                let chat = Chat::open(&runtime, runtime.create_chat(create == Action::CreateTemporaryChat))?;
+                let chat = Chat::open(&runtime, runtime.create_chat())?;
                 self.show(Session::new(chat, Blocks::default()));
             }
             Action::RenameChat(name) => {
@@ -1277,14 +1275,8 @@ impl App {
 
     fn park(&mut self) {
         self.leave_draft();
-        match self.shown.take() {
-            Some(session) if session.chat.temporary => {
-                if let Err(e) = self.runtime.close_chat(&session.chat.id) {
-                    self.fail(e.into());
-                }
-            }
-            Some(session) => self.park_session(session),
-            None => {}
+        if let Some(session) = self.shown.take() {
+            self.park_session(session);
         }
     }
 

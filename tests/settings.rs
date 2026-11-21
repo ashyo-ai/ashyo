@@ -828,7 +828,7 @@ fn loading_derives_the_protocol_and_drops_a_provider_naming_none() {
     value["connection_presets"][0]["protocol"] = json!("chat_completions");
     let (memory, runtime) = seeded(&value);
     let closed = |overrides: Value| {
-        let id = runtime.create_chat(false);
+        let id = runtime.create_chat();
         let select = |chat: &mut Chat| {
             chat.state.select(Kind::Connection, Some("Local".to_owned()));
             *chat.state.overrides_mut(Kind::Connection).unwrap() = map(overrides);
@@ -1002,7 +1002,7 @@ fn cases(label: &str, min: Option<Number>, max: Option<Number>, options: &[Label
 }
 
 fn on_preset(runtime: &Runtime, preset: &str) -> String {
-    let chat = runtime.create_chat(false);
+    let chat = runtime.create_chat();
     runtime.update_chat_settings(&chat, &settings_patch!(connection_preset: set(preset))).unwrap();
     chat
 }
@@ -1148,7 +1148,7 @@ fn every_ui_option_refuses_by_its_label() {
 #[test]
 fn a_settings_patch_saves_the_chat_and_config_it_changed() {
     let (memory, runtime) = seeded(&config_value());
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let patch = settings_patch!(global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()));
     runtime.update_chat_settings(&id, &patch).unwrap();
     assert_eq!(saved_config(&memory).sampler_globals.banned_tokens, ["ban"]);
@@ -1160,7 +1160,7 @@ fn a_settings_patch_saves_the_chat_and_config_it_changed() {
 #[test]
 fn a_failing_settings_patch_changes_nothing() {
     let (memory, runtime) = seeded(&config_value());
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let before = bundle::contents(&live_chat(&runtime, &id));
     let patch = settings_patch!(
         global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()),
@@ -1179,7 +1179,7 @@ fn a_character_selection_saves_its_greetings_to_the_transcript() {
     let (memory, runtime) = seeded(&config_value());
     let values = map(json!({"description": "Cat.", "greetings": ["Hi, {{user}}.", "Back?"]}));
     runtime.save_library_object(Kind::Character, None, "Nyx", &values).unwrap();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime.update_chat_settings(&id, &select("Nyx")).unwrap();
     let bundle = memory.store(&scratch::saved(&runtime, &id)).open().unwrap();
     assert_eq!(bundle.turns.len(), 1, "the greetings' turn");
@@ -1190,7 +1190,7 @@ fn a_character_selection_saves_its_greetings_to_the_transcript() {
 #[test]
 fn saving_a_preset_writes_the_overrides_into_it() {
     let (memory, runtime) = seeded(&config_value());
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let patch = settings_patch!(system_prompt_preset: set("Neutral"), system_prompt: set("Be terse."));
     runtime.update_chat_settings(&id, &patch).unwrap();
     runtime.save_preset(&id, Kind::SystemPrompt).unwrap();
@@ -1205,7 +1205,7 @@ fn saving_a_preset_writes_the_overrides_into_it() {
 #[test]
 fn saving_a_preset_is_refused_without_a_provider_a_selection_or_overrides() {
     let (_, runtime) = seeded(&config_value());
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let error = runtime.save_preset(&id, Kind::Connection).unwrap_err();
     assert!(matches!(chat_error(error), chat::Error::NoProvider));
     let patch = settings_patch!(connection_preset: set("Local"));
@@ -1217,7 +1217,7 @@ fn saving_a_preset_is_refused_without_a_provider_a_selection_or_overrides() {
 }
 
 fn saved_as_mine(runtime: &Runtime) -> String {
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let patch = settings_patch!(
         connection_provider: Patch::Set(koboldcpp::KEY), connection_overrides: map(json!({"port": 6000})),
     );
@@ -1251,18 +1251,6 @@ fn saving_a_preset_as_a_name_taken_or_blank_is_refused() {
         let error = runtime.save_preset_as(&id, Kind::Connection, name).unwrap_err();
         assert_eq!(error.to_string(), expected);
     }
-}
-
-#[test]
-fn a_temporary_chat_changes_settings_without_saving() {
-    let (memory, runtime) = seeded(&config_value());
-    let id = runtime.create_chat(true);
-    let patch = settings_patch!(global_banned_tokens: Some(vec!["ban".to_owned()]), persona: Some("Ada".to_owned()));
-    runtime.update_chat_settings(&id, &patch).unwrap();
-    assert_eq!(saved_config(&memory).sampler_globals.banned_tokens, ["ban"]);
-    assert_eq!(live_chat(&runtime, &id).state.selection(Kind::Persona), Some("Ada"));
-    assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert!(scratch::listed(&runtime, &id).is_none());
 }
 
 #[test]
@@ -1305,7 +1293,7 @@ fn a_built_in_item_can_be_edited_but_not_renamed() {
 #[test]
 fn every_new_chat_starts_with_the_default_settings() {
     let (memory, runtime) = seeded(&config_value());
-    let before = runtime.create_chat(false);
+    let before = runtime.create_chat();
     let patch = settings_patch!(
         connection_preset: set("Local"), sampler_preset: set("Precise"),
         sampler_overrides: map(json!({"top_k": 10})), system_prompt_preset: set("Neutral"),
@@ -1313,12 +1301,10 @@ fn every_new_chat_starts_with_the_default_settings() {
     );
     runtime.update_defaults(&patch).unwrap();
     let defaults = runtime.config().defaults;
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let chat = live_chat(&runtime, &id);
     assert_eq!(chat.state, defaults);
     assert!(chat.turns.is_empty());
-    let temporary = runtime.create_chat(true);
-    assert_eq!(live_chat(&runtime, &temporary).state, defaults);
     assert_eq!(live_chat(&runtime, &before).state, Chat::new(None).state);
     runtime.close_chat(&id).unwrap();
     assert_eq!(saved_state(&memory, &runtime, &id), defaults);
@@ -1331,27 +1317,21 @@ fn every_new_chat_opens_with_the_default_character_s_greeting() {
     runtime.save_library_object(Kind::Character, None, "Nyx", &values).unwrap();
     let patch = SettingsPatch { persona: Some("Ada".to_owned()), ..select("Nyx") };
     runtime.update_defaults(&patch).unwrap();
-    let id = runtime.create_chat(false);
-    let temporary = runtime.create_chat(true);
-    for id in [&id, &temporary] {
-        let chat = live_chat(&runtime, id);
-        assert_eq!(chat.turns.len(), 1);
-        assert_eq!(contents(&chat.turns[0]), ["Hi, Ada.", "Back?"]);
-    }
+    let chat = live_chat(&runtime, &runtime.create_chat());
+    assert_eq!(chat.turns.len(), 1);
+    assert_eq!(contents(&chat.turns[0]), ["Hi, Ada.", "Back?"]);
 }
 
 #[test]
 fn a_changed_default_reaches_no_existing_chat() {
     let (memory, runtime) = seeded(&config_value());
-    let open_id = runtime.create_chat(false);
-    let closed_id = runtime.create_chat(false);
+    let open_id = runtime.create_chat();
+    let closed_id = runtime.create_chat();
     runtime.close_chat(&closed_id).unwrap();
-    let temporary = runtime.create_chat(true);
     let patch = settings_patch!(persona: Some("Ada".to_owned()), context_template: set("Story"));
     runtime.update_defaults(&patch).unwrap();
     let fresh = Chat::new(None).state;
     assert_eq!(live_chat(&runtime, &open_id).state, fresh);
-    assert_eq!(live_chat(&runtime, &temporary).state, fresh);
     assert_eq!(saved_state(&memory, &runtime, &closed_id), fresh);
     assert_eq!(runtime.open_chat(&closed_id).unwrap().state, fresh);
     assert_eq!(runtime.config().defaults.selection(Kind::Persona), Some("Ada"));
@@ -1439,7 +1419,6 @@ const PRESETS: [(Kind, &str); 8] = [
 struct Sites {
     memory: Memory,
     runtime: Runtime,
-    temporary: String,
     saved: String,
     unsaved: String,
 }
@@ -1459,12 +1438,11 @@ fn sites() -> Sites {
 }
 
 fn chat_sites((memory, runtime): (Memory, Runtime)) -> Sites {
-    let saved = runtime.create_chat(false);
+    let saved = runtime.create_chat();
     runtime.rename_chat(&saved, "Saved").unwrap();
-    let unsaved = runtime.create_chat(false);
-    let temporary = runtime.create_chat(true);
+    let unsaved = runtime.create_chat();
     runtime.flush();
-    Sites { memory, runtime, temporary, saved, unsaved }
+    Sites { memory, runtime, saved, unsaved }
 }
 
 impl Sites {
@@ -1474,7 +1452,6 @@ impl Sites {
         vec![
             ("defaults", runtime.config().defaults),
             ("saved defaults", saved_config(memory).defaults),
-            ("temporary chat", live_chat(runtime, &self.temporary).state),
             ("open saved chat", live_chat(runtime, &self.saved).state),
             ("saved chat's file", saved_state(memory, runtime, &self.saved)),
             ("open unsaved chat", live_chat(runtime, &self.unsaved).state),
@@ -1541,7 +1518,7 @@ scenarios! { a_delete_resolves_every_reference_to_the_preset:
 fn a_book_rename_and_delete_reach_every_chat_list_naming_it() {
     let sites = sites();
     let runtime = &sites.runtime;
-    let closed = runtime.create_chat(false);
+    let closed = runtime.create_chat();
     runtime.close_chat(&closed).unwrap();
     scratch::saved(runtime, &closed);
     let mut expected = runtime.config().defaults;
@@ -1631,14 +1608,12 @@ fn an_open_chat_is_written_from_memory_with_its_overrides_when_a_preset_it_names
 }
 
 #[test]
-fn an_unsaved_or_temporary_chat_is_changed_in_memory_alone_when_a_preset_it_names_is_deleted() {
+fn an_unsaved_chat_is_changed_in_memory_alone_when_a_preset_it_names_is_deleted() {
     let sites = tuned();
     sites.runtime.delete_preset(Kind::Character, "Aria").unwrap();
     let unsaved = live_chat(&sites.runtime, &sites.unsaved).state;
     assert_eq!(unsaved.selection(Kind::Character), Some(builtin::DEFAULT_CHARACTER));
-    for id in [&sites.unsaved, &sites.temporary] {
-        assert!(scratch::listed(&sites.runtime, id).is_none(), "never written, it is changed in memory alone");
-    }
+    assert!(scratch::listed(&sites.runtime, &sites.unsaved).is_none(), "never written, it is changed in memory alone");
 }
 
 #[test]
@@ -1670,7 +1645,7 @@ fn account_sites() -> (Sites, String) {
     runtime.set_credential(openrouter::KEY, "Personal", api_key("personal")).unwrap();
     runtime.set_credential(openrouter::KEY, "Work", api_key("work")).unwrap();
     runtime.set_credential(koboldcpp::KEY, "Personal", api_key("local")).unwrap();
-    let local = runtime.create_chat(false);
+    let local = runtime.create_chat();
     let patch = settings_patch!(connection_preset: set("Local"));
     runtime.update_chat_settings(&local, &patch).unwrap();
     let patch = settings_patch!(connection_overrides: map(json!({"account": "Work"})));
@@ -1739,7 +1714,7 @@ fn an_account_delete_leaves_the_presets_of_its_provider_naming_none() {
 fn a_chat_that_opens_naming_an_account_its_provider_lacks_names_none() {
     let (sites, _) = account_sites();
     let runtime = &sites.runtime;
-    let closed = runtime.create_chat(false);
+    let closed = runtime.create_chat();
     runtime.close_chat(&closed).unwrap();
     scratch::saved(runtime, &closed);
     runtime.rename_account(openrouter::KEY, "Work", "Office").unwrap();
@@ -1764,7 +1739,7 @@ fn a_preset_whose_provider_changes_names_no_account() {
 }
 
 fn provider_switched(runtime: &Runtime) -> String {
-    let chat = runtime.create_chat(false);
+    let chat = runtime.create_chat();
     let patch = settings_patch!(connection_overrides: map(json!({"account": "Work"})));
     runtime.update_chat_settings(&chat, &patch).unwrap();
     let patch = settings_patch!(connection_overrides: map(json!({"provider": "koboldcpp"})));

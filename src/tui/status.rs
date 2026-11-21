@@ -8,8 +8,6 @@ use super::format::{spans_width, width};
 use super::session::Session;
 use super::theme::{P, bold, fg};
 
-pub const TEMPORARY: &str = " (temp)";
-
 const RIGHT_GAP: usize = 2;
 
 pub const SPIN: Duration = Duration::from_millis(40);
@@ -80,7 +78,7 @@ pub fn line(session: Option<&Session>, flash: Option<&str>, now: Instant, column
     let mut left = Vec::new();
     let mut right = Vec::new();
     if let Some(Session { chat, transcript, .. }) = session {
-        let title = vec![Span::styled(format!("{}{}", chat.name, if chat.temporary { TEMPORARY } else { "" }), base)];
+        let title = vec![Span::styled(chat.name.clone(), base)];
         left.push(chat.live.as_ref().map_or(title, |live| working(live, now)));
         if chat.inspector {
             left.push(vec![Span::styled("inspect", fg(P.warning))]);

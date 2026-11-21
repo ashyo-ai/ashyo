@@ -56,8 +56,8 @@ struct Cataloged {
 
 fn cataloged() -> Cataloged {
     let (memory, runtime) = scratch::prepared();
-    let (unnamed, damaged) = (runtime.create_chat(false), runtime.create_chat(false));
-    let coffee = runtime.create_chat(false);
+    let (unnamed, damaged) = (runtime.create_chat(), runtime.create_chat());
+    let coffee = runtime.create_chat();
     runtime.rename_chat(&coffee, "Coffee").unwrap();
     for id in [&unnamed, &damaged, &coffee] {
         runtime.close_chat(id).unwrap();
@@ -121,7 +121,7 @@ fn an_unnamed_chat_is_listed_under_its_file_name_without_db_and_never_saved() {
 #[test]
 fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_and_a_rename() {
     let (memory, runtime) = scratch::prepared();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime.close_chat(&id).unwrap();
     let name = scratch::saved(&runtime, &id);
     memory.connection(&name).pragma_update(None, "user_version", 10).unwrap();
@@ -145,7 +145,7 @@ struct Written {
 
 fn written() -> Written {
     let (memory, runtime) = scratch::prepared();
-    let (modified, unmodified) = (runtime.create_chat(false), runtime.create_chat(false));
+    let (modified, unmodified) = (runtime.create_chat(), runtime.create_chat());
     for id in [&modified, &unmodified] {
         runtime.close_chat(id).unwrap();
     }
@@ -155,9 +155,9 @@ fn written() -> Written {
     runtime.with_chat(&modified, Chat::mark_modified).unwrap();
     let before = scratch::listed(&runtime, &unmodified).unwrap();
     let stamp = memory.stamp(Name::Chat(&before.name));
-    let never_saved = runtime.create_chat(false);
+    let never_saved = runtime.create_chat();
     runtime.with_chat(&never_saved, Chat::mark_modified).unwrap();
-    let untouched = runtime.create_chat(false);
+    let untouched = runtime.create_chat();
     runtime.flush();
     Written { memory, runtime, modified, never_saved, unmodified: (unmodified, before, stamp), untouched }
 }
@@ -190,7 +190,7 @@ fn saved(runtime: &Runtime, id: &str) -> Bundle {
 fn a_new_chat_is_neither_stored_listed_nor_deletable_until_saved() {
     let (memory, runtime) = scratch::prepared();
     runtime.close_chat("nothing").unwrap();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     assert!(memory.names().is_empty() && runtime.list_chats().is_empty());
     assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatNotFound)), "unsaved, there is nothing to delete");
     assert!(runtime.open_chat(&id).is_ok());
@@ -198,7 +198,7 @@ fn a_new_chat_is_neither_stored_listed_nor_deletable_until_saved() {
 
 fn lived() -> (Memory, Runtime, String, Chat, Bundle) {
     let (memory, runtime) = scratch::prepared();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let created = runtime.open_chat(&id).unwrap();
     runtime
         .with_chat(&id, |chat| {
@@ -246,7 +246,7 @@ fn a_deleted_chat_leaves_no_file_or_listing_and_is_found_no_more() {
 
 fn normalized() -> (Runtime, String, Chat) {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime
         .with_chat(&id, |chat| {
             chat.state.select(Kind::Persona, Some("Ada".to_owned()));
@@ -287,7 +287,7 @@ fn an_open_chat_is_normalized_again_on_the_next_open() {
 #[test]
 fn a_new_untouched_chat_is_normalized_and_waits_for_a_change_or_its_close_to_be_written() {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime.open_chat(&id).unwrap();
     runtime.with_chat(&id, |chat| chat.state.select(Kind::Character, Some("Nobody".to_owned()))).unwrap();
     let chat = runtime.open_chat(&id).unwrap();
@@ -296,16 +296,6 @@ fn a_new_untouched_chat_is_normalized_and_waits_for_a_change_or_its_close_to_be_
     assert!(scratch::listed(&runtime, &id).is_none());
     runtime.close_chat(&id).unwrap();
     assert_eq!(saved(&runtime, &id).state, chat.state);
-}
-
-#[test]
-fn a_temporary_chat_is_normalized_in_memory_only() {
-    let (memory, runtime) = scratch::prepared();
-    let id = runtime.create_chat(true);
-    runtime.with_chat(&id, |chat| chat.state.select(Kind::Persona, Some("Nobody".to_owned()))).unwrap();
-    assert_eq!(runtime.open_chat(&id).unwrap().state.selection(Kind::Persona), Some("User"));
-    runtime.flush();
-    assert!(memory.names().is_empty());
 }
 
 #[test]
@@ -357,7 +347,7 @@ fn renaming_or_restarting_an_unknown_chat_is_refused() {
 }
 
 fn chat_of_three(runtime: &Runtime) -> String {
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime
         .with_chat(&id, |chat| {
             for turn_id in ["a", "b", "c"] {
@@ -435,7 +425,7 @@ fn a_refused_fork_makes_no_chat() {
 #[test]
 fn editing_a_message_formats_it() {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let [a, a1] = ["a", "a1"].map(uuid);
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("a", &["a1"]))).unwrap();
     let turn = runtime.edit_message(&id, a, a1, "  Hello.\n").unwrap();
@@ -450,7 +440,7 @@ fn editing_a_message_formats_it() {
 #[test]
 fn an_added_message_takes_its_role_and_the_formatting() {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let (config, state) = (runtime.config(), runtime.open_chat(&id).unwrap().state);
     let persona = state.speaker(&config, Kind::Persona);
     let cases = [
@@ -478,7 +468,7 @@ fn an_added_message_takes_its_role_and_the_formatting() {
 
 fn turn_ops() -> (Runtime, String, Bundle) {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime
         .with_chat(&id, |chat| {
             chat.register_turn(user_turn("a", &["a1", "a2", "a3"]));
@@ -571,7 +561,7 @@ fn nyx_and_hoot() -> (Runtime, String) {
     runtime.save_library_object(Kind::Character, None, "Nyx", values.as_object().unwrap()).unwrap();
     let values = serde_json::json!({"description": "Owl.", "greetings": ["Hoo."]});
     runtime.save_library_object(Kind::Character, None, "Hoot", values.as_object().unwrap()).unwrap();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     (runtime, id)
 }
 
@@ -678,7 +668,7 @@ fn said_turns(runtime: &Runtime, id: &str, count: usize) -> Vec<Uuid> {
 #[test]
 fn the_context_marker_names_the_oldest_message_the_prompt_held_in_memory_kept() {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let turns = said_turns(&runtime, &id, 4);
     assert_eq!(runtime.context_marker(&id), None, "no reply yet");
     record_evicting_reply(&runtime, &id, 2, EvictionStrategy::OldestFirst);
@@ -688,7 +678,7 @@ fn the_context_marker_names_the_oldest_message_the_prompt_held_in_memory_kept() 
 #[test]
 fn a_reopened_chats_context_marker_waits_for_its_record_and_reads_it() {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let turns = said_turns(&runtime, &id, 4);
     record_evicting_reply(&runtime, &id, 2, EvictionStrategy::OldestFirst);
     scratch::saved(&runtime, &id);
@@ -704,27 +694,16 @@ fn a_reopened_chats_context_marker_waits_for_its_record_and_reads_it() {
 #[test]
 fn a_prompt_that_evicted_example_messages_alone_sets_no_context_marker() {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     said_turns(&runtime, &id, 4);
     record_evicting_reply(&runtime, &id, 1, EvictionStrategy::BeforeAnyChatMessage);
     assert_eq!(runtime.context_marker(&id), None);
 }
 
 #[test]
-fn a_temporary_chats_context_marker_reads_its_prompt_in_memory_until_an_unrecorded_reply() {
-    let runtime = scratch::runtime();
-    let scratch = runtime.create_chat(true);
-    let turns = said_turns(&runtime, &scratch, 3);
-    record_evicting_reply(&runtime, &scratch, 1, EvictionStrategy::OldestFirst);
-    assert_eq!(runtime.context_marker(&scratch), Some(turns[1]));
-    add_model_turn(&runtime, &scratch, "Unrecorded.");
-    assert_eq!(runtime.context_marker(&scratch), None, "a latest reply with no record");
-}
-
-#[test]
 fn the_context_marker_keeps_to_its_message_through_an_edit_and_a_move_hides_it() {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let turns = said_turns(&runtime, &id, 4);
     record_evicting_reply(&runtime, &id, 2, EvictionStrategy::OldestFirst);
     runtime.branch(&id, &Branching::Delete(vec![turns[0]])).unwrap();
@@ -742,7 +721,7 @@ fn the_context_marker_keeps_to_its_message_through_an_edit_and_a_move_hides_it()
 
 fn recorded_twice() -> (Runtime, String, String, Uuid) {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Begin.");
     record_reply(&runtime, &id, "Very well.");
@@ -792,7 +771,7 @@ fn a_swept_chat_keeps_the_records_its_replies_name() {
 #[test]
 fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Begin.");
     let reply = record_reply(&runtime, &id, "Very well.");
@@ -810,7 +789,7 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
 #[test]
 fn a_failed_sweep_is_logged_once() {
     let runtime = scratch::runtime();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     runtime.with_chat(&id, Chat::mark_modified).unwrap();
     let name = scratch::saved(&runtime, &id);
     scratch::backing().fail(Name::Chat(&name), Some("file is not a database"));
@@ -822,38 +801,6 @@ fn a_failed_sweep_is_logged_once() {
     assert_eq!(reports.len(), 1, "{reports:?}");
     let failure = format!("ERROR ashyo::runtime::writer Could not sweep the context store of chat {id}: ");
     assert!(reports[0].starts_with(&failure), "{}", reports[0]);
-}
-
-fn temporary() -> (Memory, Runtime, String) {
-    let (memory, runtime) = scratch::prepared();
-    let id = runtime.create_chat(true);
-    connect(&runtime, &id);
-    add_user_turn(&runtime, &id, "Hello.");
-    let reply = record_reply(&runtime, &id, "Nothing persists.");
-    runtime.rename_chat(&id, "Other").unwrap();
-    let turn = runtime.open_chat(&id).unwrap().tail_turn().unwrap().id;
-    runtime.edit_message(&id, turn, reply, "Still nothing.").unwrap();
-    let first = runtime.open_chat(&id).unwrap().turns[0].id;
-    let moved = runtime.branch(&id, &Branching::Move(vec![first], 1)).unwrap();
-    runtime.branch(&id, &Branching::Delete(vec![moved.copies[1].1.id])).unwrap();
-    (memory, runtime, id)
-}
-
-#[test]
-fn a_temporary_chat_takes_every_change_in_memory() {
-    let (_, runtime, id) = temporary();
-    assert_eq!(runtime.open_chat(&id).unwrap().name.as_deref(), Some("Other"));
-}
-
-#[test]
-fn a_temporary_chat_is_never_saved_open_or_closed() {
-    let (memory, runtime, id) = temporary();
-    runtime.flush();
-    assert!(memory.names().is_empty(), "open");
-    assert!(!runtime.close_chat(&id).unwrap());
-    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
-    runtime.flush();
-    assert!(memory.names().is_empty() && scratch::listed(&runtime, &id).is_none(), "closed");
 }
 
 #[test]
@@ -911,7 +858,7 @@ fn opening_a_chat_returns_before_its_connection_answers() {
         held.wait();
         (200, r#"{"value":13312}"#.to_owned())
     });
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     let patch = settings_patch!(
         connection_provider: Patch::Set(koboldcpp::KEY),
         connection_overrides: map(json!({"address": "127.0.0.1", "port": 5001})),
@@ -956,14 +903,14 @@ fn a_panicking_worker_is_logged_and_the_runtime_goes_on() {
         StreamEvent::Answered { request: answered, answer: Answer::ConnectionTested }
             if answered == request
     ));
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     assert!(runtime.with_chat(&id, |_| ()).is_ok(), "the runtime's lock is taken still");
 }
 
 #[test]
 fn a_chat_s_status_reuses_a_passed_settings_check_until_they_or_the_auth_file_s_stamp_change() {
     let (memory, runtime) = scratch::prepared();
-    let id = runtime.create_chat(false);
+    let id = runtime.create_chat();
     stage_stub_account(&runtime);
     let connection = map(json!({"model": "m", "account": "Stub"}));
     let patch = settings_patch!(connection_provider: Patch::Set(openrouter::KEY), connection_overrides: connection);
