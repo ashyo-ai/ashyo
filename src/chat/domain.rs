@@ -202,10 +202,6 @@ impl Chat {
         Ok(&self.turns[turn])
     }
 
-    pub fn tail_turn(&self) -> Option<&Arc<Turn>> {
-        self.turns.last()
-    }
-
     pub fn mark_modified(&mut self) {
         self.time_modified = Some(self.source.now());
         self.unsaved.change_state();

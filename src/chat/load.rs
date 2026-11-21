@@ -64,7 +64,7 @@ impl Chat {
     pub fn meta(&self) -> Meta {
         let unread = self.unloaded.as_ref().map_or(0.0, |unloaded| unloaded.seconds.max(0.0));
         let seconds = self.turns.iter().map(|turn| duration(turn)).sum::<f64>() + unread;
-        let tail = self.tail_turn().map(|turn| turn.active());
+        let tail = self.turns.last().map(|turn| turn.active());
         Meta {
             id: self.id.clone(),
             name: self.name.clone(),

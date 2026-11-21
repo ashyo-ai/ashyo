@@ -399,7 +399,7 @@ impl<'a> Connection<'a> {
 
     fn swipeable(&self, chat_id: &str, turn_id: Uuid, message_id: Uuid) -> Result<bool> {
         self.runtime.with_chat(chat_id, |chat| {
-            let tail = chat.tail_turn().map(|turn| turn.id);
+            let tail = chat.turns.last().map(|turn| turn.id);
             chat.turn_message(turn_id, message_id)?;
             let active = chat.find_turn(turn_id)?.active().id == message_id;
             Ok(active && tail == Some(turn_id))

@@ -18,15 +18,6 @@ pub(super) fn view_turn(chat: &Chat, turn_id: Uuid) -> chat::Result<TurnView> {
     Ok(TurnView::new(chat.find_turn(turn_id)?, chat.turn_position(turn_id)?))
 }
 
-pub(super) fn changed(
-    chat: &mut Chat,
-    turn_id: Uuid,
-    change: impl FnOnce(&mut Chat) -> chat::Result<()>,
-) -> chat::Result<TurnView> {
-    change(chat)?;
-    view_turn(chat, turn_id)
-}
-
 impl Runtime {
     pub fn chat_view(&self, id: &str) -> Result<ChatView> {
         let shared = self.lock();

@@ -103,7 +103,7 @@ fn exchange(runtime: &Runtime, config: &Config, chat: &mut Chat, said: &str, rep
 }
 
 fn generate_swipe(runtime: &Runtime, config: &Config, chat: &mut Chat, content: &str) -> Uuid {
-    let turn_id = chat.tail_turn().unwrap().id;
+    let turn_id = chat.turns.last().unwrap().id;
     let snapshot = freeze(chat, config, GenerationType::Swipe, Some(turn_id));
     let message = model_message(chat, content);
     let id = message.id;
@@ -266,7 +266,7 @@ fn record_swipe_skips_its_own_turn() {
     let (runtime, store, config, mut chat) = storyteller();
     exchange(&runtime, &config, &mut chat, "Hello there.", "Well met, traveler.");
     exchange(&runtime, &config, &mut chat, "Tell me a story.", "Once upon a time.");
-    let skipped = chat.tail_turn().unwrap().clone();
+    let skipped = chat.turns.last().unwrap().clone();
     let message = generate_swipe(&runtime, &config, &mut chat, "In a land far away.");
     let record = read_record(&store, message);
     assert_eq!(record["request_type"], "swipe");

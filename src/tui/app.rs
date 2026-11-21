@@ -937,7 +937,7 @@ impl App {
             Action::StartExport => {
                 self.refuse_streaming()?;
                 let opening = self.opening.iter().map(|(id, _)| id.clone());
-                let loading: Vec<String> = (self.open_chats().filter(|chat| chat.loading()))
+                let loading: Vec<String> = (self.open_chats().filter(|chat| chat.loading.is_some()))
                     .map(|chat| chat.id.clone())
                     .chain(opening)
                     .collect();
@@ -1083,7 +1083,13 @@ impl App {
         self.opening.retain(|(id, _)| id != chat_id);
         let mut session = match laid {
             Ok(laid) => laid,
-            Err(error) => return self.close_unloaded(chat_id, Failure::from(error).shown()),
+            Err(error) => {
+                self.keep_draft();
+                if let Err(e) = self.runtime.close_chat(chat_id) {
+                    return self.report_on(chat_id, Failure::from(e).shown());
+                }
+                return self.load_failed(chat_id, Failure::from(error).shown());
+            }
         };
         let batch = session.chat.sync(&self.runtime, &look_at(self.size.0, self.now(), &self.ui));
         if newest && self.chat().is_none() {
@@ -1141,14 +1147,6 @@ impl App {
         self.report_on(chat_id, report);
         self.close(chat_id);
         self.recheck(true);
-    }
-
-    fn close_unloaded(&mut self, chat_id: &str, report: Report) {
-        self.keep_draft();
-        if let Err(e) = self.runtime.close_chat(chat_id) {
-            return self.report_on(chat_id, Failure::from(e).shown());
-        }
-        self.load_failed(chat_id, report);
     }
 
     fn show(&mut self, session: Session) {
@@ -1426,7 +1424,7 @@ impl App {
         loop {
             match until {
                 Until::Answered(request) if self.pending.contains_key(&request) => {}
-                Until::Loaded(id) if !self.open_chats().any(|chat| chat.id == id && !chat.loading()) => {}
+                Until::Loaded(id) if !self.open_chats().any(|chat| chat.id == id && chat.loading.is_none()) => {}
                 Until::Idle => break,
                 _ => return,
             }

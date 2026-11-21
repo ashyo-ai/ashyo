@@ -1181,11 +1181,7 @@ impl Chat {
     }
 
     pub fn busy(&self) -> bool {
-        self.live.is_some() || self.pending.is_some() || self.loading()
-    }
-
-    pub fn loading(&self) -> bool {
-        self.loading.is_some()
+        self.live.is_some() || self.pending.is_some() || self.loading.is_some()
     }
 
     fn revise(&mut self, turn: Uuid) {
@@ -1460,7 +1456,7 @@ impl Chat {
     }
 
     pub fn itemize_selected(&self) -> Command {
-        let Some((at, _)) = self.selection().filter(|&(first, last)| first == last && !self.loading()) else {
+        let Some((at, _)) = self.selection().filter(|&(first, last)| first == last && self.loading.is_none()) else {
             return Command::None;
         };
         let message = self.turns[at].active();

@@ -51,7 +51,7 @@ CREATE TABLE turn (
     hidden INTEGER NOT NULL,
     time_created INTEGER NOT NULL,
     time_modified INTEGER,
-    active INTEGER
+    active INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX turn_position ON turn (position);
 CREATE TABLE message (
@@ -747,8 +747,7 @@ impl Store {
 const TURN_COLUMNS: &str = "position, id, hidden, time_created, time_modified, active";
 
 fn read_turn(row: &Row) -> Done<(i64, Turn)> {
-    let active: Option<i64> = row.get(5)?;
-    let active = active.and_then(|active| u16::try_from(active).ok()).ok_or_else(|| corrupt("an active message"))?;
+    let active = u16::try_from(row.get::<_, i64>(5)?).map_err(|_| corrupt("an active message"))?;
     let turn = Turn {
         id: required_id(row, 1, "an id")?,
         hidden: row.get(2)?,

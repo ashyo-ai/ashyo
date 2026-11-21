@@ -1967,7 +1967,7 @@ fn ruled() -> (App, Buffer, u16) {
     app.runtime.flush();
     app.runtime.close_chat(&id).unwrap();
     open_chat(&mut app, &id);
-    wait_until(&mut app, |app| shown_chat(app).context_marker(&app.ui) == Some(3) && !shown_chat(app).loading());
+    wait_until(&mut app, |app| shown_chat(app).context_marker(&app.ui) == Some(3) && shown_chat(app).loading.is_none());
     to_transcript(&mut app);
     draw(&mut app, 80, 24);
     press(&mut app, &[KeyCode::Char('c')]);

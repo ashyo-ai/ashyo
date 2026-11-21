@@ -48,7 +48,7 @@ pub(crate) use provider::{counted, learned, stored_count};
 
 use references::{Op, Referent};
 use uuid::Uuid;
-use view::{changed, view_turn};
+use view::view_turn;
 
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
 const BATCH: (usize, usize) = (256, 8192);
@@ -596,7 +596,8 @@ impl Runtime {
         let mut shared = self.lock();
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        Ok(changed(chat, turn, |chat| chat.edit_message(&config, turn, id, text))?)
+        chat.edit_message(&config, turn, id, text)?;
+        Ok(view_turn(chat, turn)?)
     }
 
     pub fn set_turns_hidden(&self, chat_id: &str, turn_ids: &[Uuid], hidden: bool) -> Result<Vec<TurnView>> {
@@ -609,7 +610,8 @@ impl Runtime {
     pub fn swipe_turn(&self, chat_id: &str, turn_id: Uuid, direction: Direction) -> Result<TurnView> {
         self.change_chat(chat_id, |chat| {
             chat.check_streamable()?;
-            changed(chat, turn_id, |chat| chat.cycle_turn(turn_id, direction))
+            chat.cycle_turn(turn_id, direction)?;
+            view_turn(chat, turn_id)
         })
     }
 
@@ -673,8 +675,8 @@ impl Runtime {
             let only = (chat.item_count() == 1).then(|| chat.turns[0].id);
             let empty = chat.item_count() == 0;
             chat.update_settings(config, patch)?;
-            let removed = only.filter(|id| chat.tail_turn().is_none_or(|tail| tail.id != *id));
-            let seeded = (chat.tail_turn()).filter(|_| empty || removed.is_some()).map(|turn| TurnView::new(turn, 0));
+            let removed = only.filter(|id| chat.turns.last().is_none_or(|tail| tail.id != *id));
+            let seeded = (chat.turns.last()).filter(|_| empty || removed.is_some()).map(|turn| TurnView::new(turn, 0));
             Ok(GreetingChange { removed, seeded })
         })
     }
