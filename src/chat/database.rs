@@ -463,7 +463,6 @@ fn positions(tx: &Transaction, placed: Vec<Uuid>, whole: bool) -> Done<HashMap<U
 
 fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, existing: bool) -> Done<bool> {
     let turn_id = *turn.id.as_bytes();
-    let mut kept = Vec::new();
     let mut orphaning = false;
     for (position, message) in turn.alternates.iter().enumerate() {
         let id = *message.id.as_bytes();
@@ -473,13 +472,10 @@ fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, exist
         let reasoning = reasoning.transpose()?.flatten();
         if existing {
             let stored = connection
-                .prepare_cached("SELECT content, reasoning FROM message WHERE id = ?1")?
-                .query_row([&id[..]], |row| Ok([row.get(0)?, row.get(1)?]))
+                .prepare_cached("SELECT content FROM message WHERE id = ?1")?
+                .query_row([&id[..]], |row| row.get::<_, Option<i64>>(0))
                 .optional()?;
-            let replaced = |was: Option<i64>, now: Option<i64>| was.is_some_and(|was| Some(was) != now);
-            orphaning |= stored.is_some_and(|[content_was, reasoning_was]| {
-                replaced(content_was, content) || replaced(reasoning_was, reasoning)
-            });
+            orphaning |= stored.flatten().is_some_and(|was| Some(was) != content);
         }
         let model_tokens = |tokens: fn(&ModelReply) -> u32| model.map(|model| i64::from(tokens(model)));
         connection.prepare_cached(&UPSERT_MESSAGE)?.execute(params![
@@ -505,21 +501,6 @@ fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, exist
             model.and_then(|model| model.timing.reply_received_time).map(Timestamp::as_microsecond),
             message.greeting,
         ])?;
-        kept.push(id);
-    }
-    if existing {
-        let mut messages_of = connection.prepare_cached("SELECT id FROM message WHERE turn = ?1")?;
-        let stored = messages_of.query_map([&turn_id[..]], |row| row.get::<_, Vec<u8>>(0))?;
-        let stale: Vec<Vec<u8>> = stored
-            .filter(|id| match id {
-                Ok(id) => !kept.iter().any(|kept| kept[..] == id[..]),
-                Err(_) => true,
-            })
-            .collect::<rusqlite::Result<_>>()?;
-        orphaning |= !stale.is_empty();
-        for id in stale {
-            connection.prepare_cached("DELETE FROM message WHERE id = ?1")?.execute([id])?;
-        }
     }
     Ok(orphaning)
 }
@@ -1153,24 +1134,9 @@ mod tests {
         let stamp = HashMap::from([((turn(&chat, hello), hello), (2, hash("Hello.")))]);
         assert!(chat.stamp_content_tokens(&stamp));
         saved(&mut chat, "a token stamp", (false, NOTHING));
-        let (answered, added) = (turn(&chat, answer), turn(&chat, more));
-        let rewrite = |chat: &mut Chat, turn: Uuid, change: &mut dyn FnMut(&mut Message)| {
-            let index = chat.turns.iter().position(|said| said.id == turn).unwrap();
-            change(&mut chat.turn_mut(index).alternates[0]);
-            chat.unsaved.change(turn);
-        };
-        let think = |chat: &mut Chat, text: &str| {
-            rewrite(chat, answered, &mut |message| message.reply_mut().reasoning = Arc::new(text.into()));
-        };
-        think(&mut chat, "Hmm.");
-        saved(&mut chat, "reasoning where there was none", (false, NOTHING));
-        think(&mut chat, "Aha.");
-        saved(&mut chat, "reasoning replaced", (true, ONE_TEXT));
+        let added = turn(&chat, more);
         chat.edit_message(&config, added, more, "Less.").unwrap();
         saved(&mut chat, "a saved message edited", (true, ONE_TEXT));
-        let other = Message::human(&chat, &config, "Other.".to_owned());
-        rewrite(&mut chat, added, &mut |message| *message = other.clone());
-        saved(&mut chat, "a saved message replaced", (true, ONE_TEXT));
         chat.keep_snapshot(answer, prompt(&chat));
         saved(&mut chat, "a reply recorded again", (true, "1 records, 0 items, 0 texts and 0 dictionaries"));
         let draft = say(&mut chat, "Draft.");

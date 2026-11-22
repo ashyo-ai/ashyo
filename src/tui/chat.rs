@@ -1303,10 +1303,9 @@ impl Chat {
     }
 
     pub fn remove(&mut self, id: Uuid) {
-        if let Some(at) = self.place(id) {
-            let removed = self.splice(at, 1, Vec::new());
-            self.forget(removed, 0..0);
-        }
+        let at = self.place(id).expect("a removed greeting is shown");
+        let removed = self.splice(at, 1, Vec::new());
+        self.forget(removed, 0..0);
         if self.edit.as_ref().is_some_and(|edit| edit.turn == id) {
             self.edit = None;
         }
