@@ -66,7 +66,7 @@ impl Pane for Inspector {
         }
         let artifact = self.preview.as_ref().map_or("", |preview| preview.prompt.artifact.as_str());
         if !self.rows.fits(window) {
-            self.rows = Rows::fitted(window, |width| (Vec::new(), None, wrap_ranges(artifact, width)));
+            self.rows = Rows::fitted(window, |width| (Vec::new(), Vec::new(), wrap_ranges(artifact, width)));
         }
         self.offset = self.rows.draw(buffer, window, artifact, self.offset);
     }
@@ -184,38 +184,24 @@ impl Itemization {
         lines.push(Line::default());
         let Some(prompt) = self.prompt() else {
             lines.push(Line::raw("Nothing to show for this message."));
-            return (lines, None, Vec::new());
+            return (lines, Vec::new(), Vec::new());
         };
-        let mut cursor = None;
-        let mut rows = Vec::new();
+        let (mut headers, mut rows) = (Vec::new(), Vec::new());
         match self.view {
             View::Overview => lines.extend(overview(prompt, width)),
-            View::Breakdown => {
-                let (breakdown, at) = self.breakdown(prompt, width);
-                cursor = Some(lines.len() + at);
-                lines.extend(breakdown);
-            }
+            View::Breakdown => headers = self.breakdown(prompt, width, &mut lines),
             View::Prompt => rows = wrap_ranges(&prompt.artifact, width),
         }
-        (lines, cursor, rows)
-    }
-
-    fn fit(&mut self, window: Rect) {
-        if !self.reader.rows.fits(window) {
-            self.reader.rows = Rows::fitted(window, |width| self.lines(width.max(1)));
-        }
-        let (visible, total) = (usize::from(window.height), self.reader.rows.total());
-        self.reader.offset = self.reader.offset.min(total.saturating_sub(visible));
+        (lines, headers, rows)
     }
 
     pub fn select_all(&mut self) {
         self.reader.select_all(artifact(&self.inspected));
     }
 
-    fn breakdown(&self, prompt: &ItemizedPrompt, width: usize) -> (Vec<Line<'static>>, usize) {
+    fn breakdown(&self, prompt: &ItemizedPrompt, width: usize, lines: &mut Vec<Line<'static>>) -> Vec<usize> {
         let (width, pad) = (width.saturating_sub(usize::from(2 * PAD)), " ".repeat(usize::from(PAD)));
-        let mut lines = Vec::new();
-        let mut cursor = 0;
+        let mut headers = Vec::new();
         for (index, item) in prompt.items.iter().enumerate() {
             let open = self.expanded.get(index).copied().unwrap_or(false);
             let estimate = match item.candidate.estimate.value {
@@ -236,12 +222,8 @@ impl Itemization {
                 Span::raw(" ".repeat(width.saturating_sub(used))),
                 Span::raw(format!("{estimate}{pad}")),
             ];
-            let mut header = Line::from(header);
-            if index == self.cursor {
-                cursor = lines.len();
-                header.spans.iter_mut().for_each(|span| span.style = span.style.patch(highlight()));
-            }
-            lines.push(header);
+            headers.push(lines.len());
+            lines.push(Line::from(header));
             if open {
                 let eviction = item.presentation.eviction.label();
                 let provenance =
@@ -254,7 +236,7 @@ impl Itemization {
                 }
             }
         }
-        (lines, cursor)
+        headers
     }
 }
 
@@ -274,9 +256,15 @@ impl Pane for Itemization {
     fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let (bar, window) = tabs::split(window);
         tabs::draw(buffer, bar, &self.tabs(), self.current());
-        self.fit(window);
+        if !self.reader.rows.fits(window) {
+            self.reader.rows = Rows::fitted(window, |width| self.lines(width.max(1)));
+        }
         let artifact = artifact(&self.inspected);
-        self.reader.rows.draw(buffer, window, artifact, self.reader.offset);
+        self.reader.offset = self.reader.rows.draw(buffer, window, artifact, self.reader.offset);
+        let header = self.reader.rows.headers.get(self.cursor).and_then(|row| row.checked_sub(self.reader.offset));
+        if let Some(y) = header.filter(|&y| y < usize::from(window.height)) {
+            buffer.set_style(Rect { y: window.y + y as u16, height: 1, ..window }, highlight());
+        }
         self.reader.paint_selection(buffer, window, artifact);
     }
 
@@ -291,15 +279,10 @@ impl Pane for Itemization {
             }
             KeyCode::Up | KeyCode::Down if self.view == View::Breakdown => {
                 let last = self.items().len().saturating_sub(1);
-                let cursor =
+                self.cursor =
                     if key.code == KeyCode::Up { self.cursor.saturating_sub(1) } else { (self.cursor + 1).min(last) };
-                if cursor != self.cursor {
-                    self.reader.rows.stale();
-                }
-                self.cursor = cursor;
-                self.fit(window);
-                if let Some(cursor) = self.reader.rows.cursor {
-                    self.reader.offset = follow_row(self.reader.offset, cursor, visible, self.reader.rows.total());
+                if let Some(&row) = self.reader.rows.headers.get(self.cursor) {
+                    self.reader.offset = follow_row(self.reader.offset, row, visible, self.reader.rows.total());
                 }
             }
             KeyCode::Enter if self.view == View::Breakdown => {

@@ -11,20 +11,20 @@ use super::format::{clusters, fitting, width};
 use super::scroll::{draw_rows, moved};
 use super::theme::P;
 
-pub type Built = (Vec<Line<'static>>, Option<usize>, Vec<Range<usize>>);
+pub type Built = (Vec<Line<'static>>, Vec<usize>, Vec<Range<usize>>);
 
 #[derive(Default)]
 pub struct Rows {
     width: Option<u16>,
     pub lines: Vec<Line<'static>>,
-    pub cursor: Option<usize>,
+    pub headers: Vec<usize>,
     pub ranges: VecDeque<Range<usize>>,
 }
 
 impl Rows {
     pub fn fitted(window: Rect, build: impl FnOnce(usize) -> Built) -> Rows {
-        let (lines, cursor, ranges) = build(usize::from(window.width));
-        Rows { width: Some(window.width), lines, cursor, ranges: ranges.into() }
+        let (lines, headers, ranges) = build(usize::from(window.width));
+        Rows { width: Some(window.width), lines, headers, ranges: ranges.into() }
     }
 
     pub fn fits(&self, window: Rect) -> bool {

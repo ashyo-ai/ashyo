@@ -221,6 +221,19 @@ fn the_breakdown_lists_folded_rows_the_highlight_filled_that_open_on_enter_over_
 }
 
 #[test]
+fn up_and_down_fill_the_next_breakdown_row_over_the_rows_already_built() {
+    let mut app = breakdown();
+    draw(&mut app, 120, 40);
+    let built = itemization(&mut app).reader.rows.lines.as_ptr();
+    for (code, lead) in [(KeyCode::Down, "»▶ System prompt"), (KeyCode::Up, "»▶ Chat Message")] {
+        app.handle_input(Event::Key(key(code)));
+        let rows = box_at(&mut app, 120, 40).1;
+        assert!(rows.iter().any(|row| row.starts_with(lead)), "{code:?}: {rows:#?}");
+        assert_eq!(itemization(&mut app).reader.rows.lines.as_ptr(), built, "{code:?} keeps the rows");
+    }
+}
+
+#[test]
 fn an_opened_lore_rows_trigger_line_wraps() {
     let mut app = breakdown();
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter]);

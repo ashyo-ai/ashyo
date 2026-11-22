@@ -80,7 +80,7 @@ impl Logs {
         self.height = visible;
         if !self.reader.rows.fits(window) {
             let (text, live) = (&self.text, self.live());
-            self.reader.rows = Rows::fitted(window, |width| (Vec::new(), None, wrapped(text, live, width)));
+            self.reader.rows = Rows::fitted(window, |width| (Vec::new(), Vec::new(), wrapped(text, live, width)));
         }
         let (text, rows, records) = (&mut self.text, &mut self.reader.rows.ranges, &mut self.records);
         let gone = logging.since(&mut self.next, |at, kept| {
