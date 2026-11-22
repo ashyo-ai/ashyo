@@ -11,11 +11,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ashyo::chat::Fault;
 use ashyo::runtime;
 use ashyo::storage::{Build, FileError, Name, Stamp, Storage};
+use log::{info, warn};
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 use serde_json::json;
 
 const TEMP_NAME_BYTES: usize = 128;
+const LEFTOVERS: [&str; 4] = [".db.tmp", ".db.tmp-wal", ".db.tmp-shm", ".db.tmp-journal"];
 
 pub struct Disk {
     config: PathBuf,
@@ -147,6 +149,16 @@ impl Storage for Disk {
             locks.push(file);
         }
         *self.locks.lock().unwrap_or_else(PoisonError::into_inner) = locks;
+        let dir = self.place(Name::Chats);
+        for entry in fs::read_dir(&dir).map_err(failed(&dir))?.flatten() {
+            let (path, regular) = (entry.path(), entry.file_type().is_ok_and(|kind| kind.is_file()));
+            if regular && LEFTOVERS.iter().any(|end| path.to_string_lossy().ends_with(end)) {
+                match fs::remove_file(&path) {
+                    Ok(()) => info!("Removed the leftover temporary file {}", path.display()),
+                    Err(error) => warn!("Could not remove the leftover temporary file {}: {error}", path.display()),
+                }
+            }
+        }
         Ok(())
     }
 
@@ -226,18 +238,14 @@ impl Storage for Disk {
         let path = self.place(name);
         let temp = path.with_extension("db.tmp");
         remove_database(&temp)?;
+        let mut leftover = Leftover(Some(&temp), remove_database);
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let built = (|| {
-            build(Connection::open_with_flags(&temp, flags)?)?;
-            File::open(&temp)?.sync_all()?;
-            remove_sidecars(&path)?;
-            fs::rename(&temp, &path)?;
-            Ok(File::open(folder(&path))?.sync_all()?)
-        })();
-        if built.is_err() {
-            let _ = remove_database(&temp);
-        }
-        built
+        build(Connection::open_with_flags(&temp, flags)?)?;
+        File::open(&temp)?.sync_all()?;
+        remove_sidecars(&path)?;
+        fs::rename(&temp, &path)?;
+        leftover.0 = None;
+        Ok(File::open(folder(&path))?.sync_all()?)
     }
 
     fn remove(&self, name: Name) -> Result<(), FileError> {
@@ -251,6 +259,7 @@ mod tests {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::symlink;
+    use std::panic::{self, AssertUnwindSafe};
     use std::sync::Arc;
 
     use ashyo::chat::Role;
@@ -261,7 +270,7 @@ mod tests {
     use crate::logging::LOG_FILE;
     use crate::logging::tests::{logger, send, session};
     use crate::support::http::Offline;
-    use crate::support::scratch;
+    use crate::support::{logs, scratch};
     use log::Level;
 
     fn disk(root: &Path) -> Disk {
@@ -422,13 +431,61 @@ mod tests {
         write_atomic(&root.join("User.json"), "Yours.", false).unwrap();
         let longest = root.join(format!("{}.json", "é".repeat(125)));
         write_atomic(&longest, "Long.", false).unwrap();
-        let mut names: Vec<String> = fs::read_dir(&root)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        let longest = longest.file_name().unwrap().to_string_lossy().into_owned();
-        assert_eq!(names, ["User.json", "User.tmp", &longest], "a sibling left alone and no temporary file left");
+        let (listed, longest) = (names(&root), longest.file_name().unwrap().to_string_lossy().into_owned());
+        assert_eq!(listed, ["User.json", "User.tmp", &longest], "a sibling left alone and no temporary file left");
         assert_eq!(fs::read_to_string(&planted).unwrap(), "Mine.");
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_first_write_that_fails_or_panics_leaves_no_temporary_file() {
+        let disk = disk(&scratch::dir("unpublished"));
+        fs::create_dir_all(disk.place(Name::Chats)).unwrap();
+        let _ = disk.publish(Name::Chat("a.db"), Box::new(|_| Err(Fault::Io(io::Error::other("Refused.")))));
+        let build: Build = Box::new(|_| panic!("A first write panicked on purpose."));
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| disk.publish(Name::Chat("b.db"), build)));
+        assert_eq!(names(&disk.place(Name::Chats)), [""; 0]);
+    }
+
+    #[test]
+    fn startup_removes_and_logs_each_leftover_temporary_file_and_nothing_else() {
+        let root = scratch::dir("leftovers");
+        let chats = root.join("data").join("chats");
+        fs::create_dir_all(chats.join("folder.db.tmp")).unwrap();
+        let leftovers = ["a.db.tmp", "a.db.tmp-journal", "a.db.tmp-shm", "a.db.tmp-wal"];
+        for name in leftovers.iter().chain(&["a.db", "a.db-wal", "notes.tmp"]) {
+            fs::write(chats.join(name), "").unwrap();
+        }
+        let mark = logs::mark();
+        disk(&root).lock().unwrap();
+        let mut logged = logs::messages_since(mark);
+        logged.sort();
+        let removed =
+            leftovers.map(|name| format!("INFO Removed the leftover temporary file {}", chats.join(name).display()));
+        assert_eq!(logged, removed);
+        assert_eq!(names(&chats), ["a.db", "a.db-wal", "folder.db.tmp", "notes.tmp"]);
+    }
+
+    #[test]
+    fn a_leftover_that_cannot_be_removed_is_logged_and_startup_goes_on() {
+        let root = scratch::dir("kept-leftover");
+        let chats = root.join("data").join("chats");
+        fs::create_dir_all(&chats).unwrap();
+        fs::write(chats.join("a.db.tmp"), "").unwrap();
+        fs::set_permissions(&chats, Permissions::from_mode(0o555)).unwrap();
+        let mark = logs::mark();
+        let locked = disk(&root).lock();
+        fs::set_permissions(&chats, Permissions::from_mode(0o755)).unwrap();
+        locked.unwrap();
+        let path = chats.join("a.db.tmp").display().to_string();
+        let warned =
+            format!("WARN Could not remove the leftover temporary file {path}: Permission denied (os error 13)");
+        assert_eq!(logs::messages_since(mark), [warned]);
     }
 }
