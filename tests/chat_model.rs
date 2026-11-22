@@ -1,6 +1,7 @@
 use std::sync::Arc;
+use std::time::Duration;
 
-use ashyo::chat::{Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, Spliced, State, Turn, hash};
+use ashyo::chat::{Bundle, Chat, Direction, Error, Message, Meta, Role, SLOTS, Source, Spliced, State, Turn, hash};
 use ashyo::config::{Config, Kind};
 use ashyo::storage::{Name, Storage};
 use serde_json::{Value, json};
@@ -116,14 +117,16 @@ fn append_message_activates_it() {
 }
 
 #[test]
-fn editing_marks_the_message_turn_and_chat() {
-    let mut chat = chat(vec![turn("t", vec![user("u"), generated("g", 0.0)], 0)]);
+fn editing_stamps_the_message_and_its_turn_with_one_time_and_marks_the_chat() {
+    let source = Source::stepping(ts("2026-08-02T10:00:00.000000Z"), Duration::from_secs(1));
+    let mut chat = Chat { source, ..chat(vec![turn("t", vec![user("u"), generated("g", 0.0)], 0)]) };
     let config = Config::default();
     chat.edit_message(&config, id("t"), id("u"), "As given.").unwrap();
     let message = &chat.turns[0].alternates[0];
     assert!(message.reply.is_none(), "a human message");
-    assert_eq!(*message.content, "As given.");
-    assert!(message.time_modified.is_some() && chat.turns[0].time_modified.is_some() && chat.time_modified.is_some());
+    let edited = (message.content.as_str(), message.time_modified.is_some(), chat.time_modified.is_some());
+    assert_eq!(edited, ("As given.", true, true));
+    assert_eq!(chat.turns[0].time_modified, message.time_modified, "one time for the message and its turn");
     assert!(matches!(chat.edit_message(&config, id("t"), id("zz"), "No."), Err(Error::MessageNotFound)));
     assert!(matches!(chat.edit_message(&config, id("zz"), id("u"), "No."), Err(Error::TurnNotFound)));
 }

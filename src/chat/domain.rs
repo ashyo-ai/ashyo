@@ -305,15 +305,12 @@ impl Chat {
 
     pub fn edit_message(&mut self, config: &Config, turn: Uuid, id: Uuid, content: &str) -> Result<()> {
         let content = apply_context_formatting(self.state.context_template(config)?, content, false);
-        let (index, message) = self.message_at(turn, id)?;
+        let (_, message) = self.message_at(turn, id)?;
         self.check_loaded()?;
-        let source = self.source.clone();
-        let edited = self.turn_mut(index);
-        edited.alternates[message].edit(content, source.now());
-        edited.mark_modified(source.now());
-        self.unsaved.change(turn);
-        self.mark_modified();
-        Ok(())
+        self.change_turn(turn, |edited, now| {
+            edited.alternates[message].edit(content, now);
+            edited.mark_modified(now);
+        })
     }
 
     pub fn fork(&self, through: Option<Uuid>) -> Result<Chat> {
