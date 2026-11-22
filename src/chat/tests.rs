@@ -143,7 +143,7 @@ fn turn(hidden: bool, active_message: u16, alternates: Vec<Message>) -> Turn {
         id: source().id(),
         hidden,
         time_created: ts("2026-08-02T10:04:15.291899Z"),
-        time_modified: Some(ts("2026-08-02T10:04:15.292679Z")),
+        time_modified: ts("2026-08-02T10:04:15.292679Z"),
         active_message,
         alternates,
     }
@@ -217,7 +217,7 @@ fn nulls_round_trip() {
     let null_bundle = Bundle {
         meta: Meta { name: None, time_modified: None, ..meta() },
         state,
-        turns: shared(vec![Turn { time_modified: None, ..turn(false, 0, vec![null_model, null_human]) }]),
+        turns: shared(vec![turn(false, 0, vec![null_model, null_human])]),
         draft: String::new(),
         inputs: Vec::new(),
     };

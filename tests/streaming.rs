@@ -324,7 +324,7 @@ fn a_reply_s_new_turn_keeps_the_time_it_started_and_stamps_the_chat_when_it_land
     let chat = live_chat(&runtime, &id);
     let turn = chat.turns.last().unwrap();
     let started = turn.active().time_created;
-    assert_eq!((turn.time_created, turn.time_modified), (started, Some(started)));
+    assert_eq!((turn.time_created, turn.time_modified), (started, started));
     assert!(chat.time_modified > Some(started), "landed after it started");
 }
 

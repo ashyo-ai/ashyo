@@ -97,7 +97,7 @@ impl Turn {
     }
 
     pub fn with_source(message: Message, source: &Source) -> Turn {
-        let (id, time_created, time_modified) = (source.id(), message.time_created, Some(message.time_created));
+        let (id, time_created, time_modified) = (source.id(), message.time_created, message.time_created);
         Turn { id, hidden: false, time_created, time_modified, active_message: 0, alternates: vec![message] }
     }
 
@@ -124,7 +124,7 @@ impl Turn {
     }
 
     pub fn mark_modified(&mut self, now: Timestamp) {
-        self.time_modified = Some(now);
+        self.time_modified = now;
     }
 
     pub fn append_item(&mut self, message: Message, now: Timestamp) {

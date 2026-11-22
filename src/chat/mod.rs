@@ -90,7 +90,7 @@ pub struct Turn {
     pub id: Uuid,
     pub hidden: bool,
     pub time_created: Timestamp,
-    pub time_modified: Option<Timestamp>,
+    pub time_modified: Timestamp,
     pub active_message: u16,
     pub alternates: Vec<Message>,
 }

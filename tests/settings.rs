@@ -541,7 +541,7 @@ fn a_greetings_turn_seeded_or_reseeded_stamps_its_greetings_its_two_times_and_th
     let stamps = |chat: &Chat| {
         let turn = &chat.turns[0];
         let greetings = turn.alternates.iter().map(|greeting| Some(greeting.time_created));
-        greetings.chain([Some(turn.time_created), turn.time_modified, chat.time_modified]).collect::<Vec<_>>()
+        greetings.chain([Some(turn.time_created), Some(turn.time_modified), chat.time_modified]).collect::<Vec<_>>()
     };
     update(&mut chat, &mut config, &select("Nyx")).unwrap();
     assert_eq!(stamps(&chat), vec![chat.time_modified; 6], "seeded");
@@ -1298,7 +1298,8 @@ fn every_new_chat_opens_with_the_default_character_s_greetings_stamped_with_its_
     let turn = &chat.turns[0];
     assert_eq!(contents(turn), ["Hi, Ada.", "Back?"]);
     let greetings = turn.alternates.iter().map(|greeting| Some(greeting.time_created));
-    let stamped: Vec<_> = greetings.chain([Some(turn.time_created), turn.time_modified, chat.time_modified]).collect();
+    let stamped: Vec<_> =
+        greetings.chain([Some(turn.time_created), Some(turn.time_modified), chat.time_modified]).collect();
     assert_eq!(stamped, vec![Some(chat.time_created); 5], "the greetings, the turn's two times and the chat's");
 }
 

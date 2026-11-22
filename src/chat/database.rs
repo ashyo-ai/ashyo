@@ -50,7 +50,7 @@ CREATE TABLE turn (
     position INTEGER NOT NULL,
     hidden INTEGER NOT NULL,
     time_created INTEGER NOT NULL,
-    time_modified INTEGER,
+    time_modified INTEGER NOT NULL,
     active INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX turn_position ON turn (position);
@@ -439,7 +439,7 @@ fn turn_values(turn: &Turn) -> Vec<Column> {
         Column::Blob(turn.id.as_bytes().to_vec()),
         Column::Integer(i64::from(turn.hidden)),
         Column::Integer(turn.time_created.as_microsecond()),
-        turn.time_modified.map_or(Column::Null, |time| Column::Integer(time.as_microsecond())),
+        Column::Integer(turn.time_modified.as_microsecond()),
         Column::Integer(i64::from(turn.active_message)),
     ]
 }
@@ -754,7 +754,7 @@ fn read_turn(row: &Row) -> Done<(i64, Turn)> {
         id: required_id(row, 1, "an id")?,
         hidden: row.get(2)?,
         time_created: time(row.get(3)?)?,
-        time_modified: row.get::<_, Option<i64>>(4)?.map(time).transpose()?,
+        time_modified: time(row.get(4)?)?,
         active_message: active,
         alternates: Vec::new(),
     };
