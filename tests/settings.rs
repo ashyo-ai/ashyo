@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ashyo::chat::{self, Chat, Direction, Patch, Setting, SettingsPatch};
 use ashyo::config::{self, Config, EndpointIntent, Kind, Protocol, StopSequence, builtin, sampler_active};
 use ashyo::provider::{koboldcpp, openai_compatible, openrouter};
@@ -529,6 +531,22 @@ fn a_seeded_greeting_is_the_characters_and_what_follows_is_the_personas() {
     }
     let greeting = chat::Message::human(&chat, &config, "Hello.".to_owned());
     assert_eq!((greeting.role, &*greeting.participant), (chat::Role::User, "Ada"));
+}
+
+#[test]
+fn a_greetings_turn_seeded_or_reseeded_stamps_its_greetings_its_two_times_and_the_chat_with_one_time() {
+    let mut config = nyx_config();
+    let source = chat::Source::stepping(bundle::ts("2026-08-02T10:00:00.000000Z"), Duration::from_secs(1));
+    let mut chat = Chat { source, ..Chat::new(None) };
+    let stamps = |chat: &Chat| {
+        let turn = &chat.turns[0];
+        let greetings = turn.alternates.iter().map(|greeting| Some(greeting.time_created));
+        greetings.chain([Some(turn.time_created), turn.time_modified, chat.time_modified]).collect::<Vec<_>>()
+    };
+    update(&mut chat, &mut config, &select("Nyx")).unwrap();
+    assert_eq!(stamps(&chat), vec![chat.time_modified; 6], "seeded");
+    update(&mut chat, &mut config, &persona("Ada")).unwrap();
+    assert_eq!(stamps(&chat), vec![chat.time_modified; 6], "reseeded");
 }
 
 #[test]
@@ -1269,7 +1287,7 @@ fn every_new_chat_starts_with_the_default_settings() {
 }
 
 #[test]
-fn every_new_chat_opens_with_the_default_character_s_greeting() {
+fn every_new_chat_opens_with_the_default_character_s_greetings_stamped_with_its_creation_time() {
     let (_, runtime) = seeded(&config_value());
     let values = map(json!({"description": "Cat.", "greetings": ["Hi, {{user}}.", "Back?"]}));
     runtime.save_library_object(Kind::Character, None, "Nyx", &values).unwrap();
@@ -1277,7 +1295,11 @@ fn every_new_chat_opens_with_the_default_character_s_greeting() {
     runtime.update_defaults(&patch).unwrap();
     let chat = live_chat(&runtime, &runtime.create_chat());
     assert_eq!(chat.turns.len(), 1);
-    assert_eq!(contents(&chat.turns[0]), ["Hi, Ada.", "Back?"]);
+    let turn = &chat.turns[0];
+    assert_eq!(contents(turn), ["Hi, Ada.", "Back?"]);
+    let greetings = turn.alternates.iter().map(|greeting| Some(greeting.time_created));
+    let stamped: Vec<_> = greetings.chain([Some(turn.time_created), turn.time_modified, chat.time_modified]).collect();
+    assert_eq!(stamped, vec![Some(chat.time_created); 5], "the greetings, the turn's two times and the chat's");
 }
 
 #[test]

@@ -1,9 +1,12 @@
+use std::time::Duration;
+
 use ashyo::chat::{Chat, Message, Role, Source};
 use ashyo::config::Config;
 use ashyo::runtime::{Imported, Runtime};
 use ashyo::transcript::{self, Conversation, Format};
 use serde_json::{Value, json};
 
+use crate::bundle;
 use crate::scratch;
 
 fn said(role: Role, name: &str, content: &str) -> Message {
@@ -91,6 +94,17 @@ fn sharegpt_reads_as_an_object_an_array_or_lines_and_skips_unknown_speakers() {
         spoken(Role::Assistant, "Assistant", "Truly."),
     ];
     assert_eq!(said, expected, "the defaults' speakers, text through the context template, replies model-written");
+}
+
+#[test]
+fn an_imported_chat_stamps_itself_its_turns_and_their_messages_with_one_time() {
+    let two = json!({"conversations": [{"from": "human", "value": "Hi."}, {"from": "gpt", "value": "Hello."}]});
+    let conversation = transcript::read(&two.to_string()).unwrap().remove(0);
+    let source = Source::stepping(bundle::ts("2026-08-02T10:00:00.000000Z"), Duration::from_secs(1));
+    let chat = transcript::chat(conversation, &Config::default(), None, source).unwrap();
+    let turns = chat.turns.iter().flat_map(|turn| [turn.time_created, turn.active().time_created].map(Some));
+    let stamped: Vec<_> = turns.chain(chat.turns.iter().map(|turn| turn.time_modified)).collect();
+    assert_eq!((stamped, chat.time_modified), (vec![Some(chat.time_created); 6], Some(chat.time_created)));
 }
 
 fn imported() -> (Runtime, Imported) {

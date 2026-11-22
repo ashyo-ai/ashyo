@@ -336,7 +336,7 @@ impl Runtime {
         let mut shared = self.lock();
         let state = shared.config.defaults.clone();
         let mut chat = Chat { state, ..Chat::with_source(None, self.source.clone()) };
-        chat.insert_selected_character_greetings(&shared.config)
+        chat.insert_selected_character_greetings(&shared.config, chat.time_created)
             .expect("the chat defaults select a character, or its shipped default, that exists");
         let id = chat.id.clone();
         let chat = shared.opening(chat);

@@ -151,11 +151,11 @@ fn written() -> Written {
     runtime.flush();
     runtime.open_chat(&modified).unwrap();
     runtime.open_chat(&unmodified).unwrap();
-    runtime.with_chat(&modified, Chat::mark_modified).unwrap();
+    runtime.with_chat(&modified, |chat| chat.mark_modified(chat.source.now())).unwrap();
     let before = scratch::listed(&runtime, &unmodified).unwrap();
     let stamp = memory.stamp(Name::Chat(&before.name));
     let never_saved = runtime.create_chat();
-    runtime.with_chat(&never_saved, Chat::mark_modified).unwrap();
+    runtime.with_chat(&never_saved, |chat| chat.mark_modified(chat.source.now())).unwrap();
     let untouched = runtime.create_chat();
     runtime.flush();
     Written { memory, runtime, modified, never_saved, unmodified: (unmodified, before, stamp), untouched }
@@ -758,7 +758,7 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
 fn a_failed_sweep_is_logged_once() {
     let runtime = scratch::runtime();
     let id = runtime.create_chat();
-    runtime.with_chat(&id, Chat::mark_modified).unwrap();
+    runtime.with_chat(&id, |chat| chat.mark_modified(chat.source.now())).unwrap();
     let name = scratch::saved(&runtime, &id);
     scratch::backing().fail(Name::Chat(&name), Some("file is not a database"));
     let mark = logs::mark();

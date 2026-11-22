@@ -77,22 +77,14 @@ pub fn chat(
 ) -> chat::Result<Chat> {
     let mut chat = Chat { state: config.defaults.clone(), ..Chat::with_source(name, source) };
     let template = chat.state.context_template(config)?;
-    let now = chat.source.now();
+    let now = chat.time_created;
     for said in messages {
         let content = apply_context_formatting(template, &said.content, false);
         let message =
             Message::with_participant(said.role, participant(&chat, config, said.role), content, &chat.source);
         let model = || Box::new(ModelReply { reasoning: Text::empty(), ..ModelReply::default() });
-        let alternates =
-            vec![Message { time_created: now, reply: (said.role == Role::Assistant).then(model), ..message }];
-        chat.register_turn(Turn {
-            id: chat.source.id(),
-            hidden: false,
-            time_created: now,
-            time_modified: None,
-            active_message: 0,
-            alternates,
-        });
+        let message = Message { time_created: now, reply: (said.role == Role::Assistant).then(model), ..message };
+        chat.register_turn(Turn::with_source(message, &chat.source));
     }
     Ok(chat)
 }

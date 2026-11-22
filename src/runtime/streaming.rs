@@ -177,6 +177,9 @@ impl Runtime {
                     Some(turn) => {
                         let (id, turn_id) = (turn.alternates[0].id, turn.id);
                         chat.register_turn(turn);
+                        if frozen.is_some() {
+                            chat.mark_modified(chat.source.now());
+                        }
                         let turn = view_turn(chat, turn_id)?;
                         shared.publish_turn(TurnEvent::Append, chat_id, turn);
                         Some(id)
@@ -296,6 +299,7 @@ impl Runtime {
             Target::New(mut turn) => {
                 turn.alternates[0] = message;
                 chat.register_turn(*turn);
+                chat.mark_modified(chat.source.now());
             }
             Target::Swipe(_) => chat.append_message(turn_id, message)?,
         }

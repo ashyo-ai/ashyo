@@ -3,7 +3,7 @@ use std::sync::Arc;
 use log::debug;
 use serde_json::{Map, Value};
 
-use super::{Chat, Error, Message, Overrides, Result, Role, Selection, State, Turn};
+use super::{Chat, Error, Message, Overrides, Result, Role, Selection, State, Timestamp, Turn};
 use crate::config::node::{self, DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
@@ -694,14 +694,14 @@ impl Chat {
         }
     }
 
-    fn refresh_greeting(&mut self, config: &Config) -> Result<()> {
+    fn refresh_greeting(&mut self, config: &Config, now: Timestamp) -> Result<()> {
         let Some(turn) = self.greeting_turn().filter(|_| !self.streaming) else {
             return Ok(());
         };
         if turn.alternates.iter().any(|message| message.time_modified.is_some()) {
             return Ok(());
         }
-        let Some(mut seeded) = self.greetings_turn(config)? else {
+        let Some(mut seeded) = self.greetings_turn(config, now)? else {
             return Ok(());
         };
         let count = seeded.item_count();
@@ -717,28 +717,29 @@ impl Chat {
         let character = self.state.selection(Kind::Character).map(str::to_owned);
         let persona = self.state.selection(Kind::Persona).map(str::to_owned);
         self.state.update_settings(config, patch)?;
+        let now = self.source.now();
         if self.state.selection(Kind::Character) != character.as_deref() {
             if self.greeting_turn().is_some() {
                 self.remove_turn(0);
             }
         } else if self.state.selection(Kind::Persona) != persona.as_deref() {
-            self.refresh_greeting(config)?;
+            self.refresh_greeting(config, now)?;
         }
         if patch.character.is_some() && self.turns.is_empty() {
-            self.insert_selected_character_greetings(config)?;
+            self.insert_selected_character_greetings(config, now)?;
         }
-        self.mark_modified();
+        self.mark_modified(now);
         Ok(())
     }
 
-    pub(crate) fn insert_selected_character_greetings(&mut self, config: &Config) -> Result<()> {
-        if let Some(turn) = self.greetings_turn(config)? {
+    pub(crate) fn insert_selected_character_greetings(&mut self, config: &Config, now: Timestamp) -> Result<()> {
+        if let Some(turn) = self.greetings_turn(config, now)? {
             self.register_turn(turn);
         }
         Ok(())
     }
 
-    fn greetings_turn(&self, config: &Config) -> Result<Option<Turn>> {
+    fn greetings_turn(&self, config: &Config, now: Timestamp) -> Result<Option<Turn>> {
         let character = self.state.character(config)?;
         let persona = self.state.speaker(config, Kind::Persona);
         let speaker = self.state.speaker(config, Kind::Character);
@@ -749,6 +750,7 @@ impl Chat {
             let content = apply_context_formatting(template, &macros.expand(&greeting.text), false);
             Message {
                 greeting: true,
+                time_created: now,
                 ..Message::with_participant(Role::Assistant, speaker.clone(), content, &self.source)
             }
         });
@@ -757,7 +759,7 @@ impl Chat {
         };
         let mut turn = Turn::with_source(first, &self.source);
         for message in messages {
-            turn.append_item(message, self.source.now());
+            turn.append_item(message, now);
         }
         turn.active_message = 0;
         Ok(Some(turn))
@@ -765,13 +767,13 @@ impl Chat {
 
     pub fn save_preset(&mut self, config: &mut Config, kind: Kind) -> Result<()> {
         self.state.save_preset(config, kind)?;
-        self.mark_modified();
+        self.mark_modified(self.source.now());
         Ok(())
     }
 
     pub fn save_preset_as(&mut self, config: &mut Config, kind: Kind, name: &str) -> Result<String> {
         let name = self.state.save_preset_as(config, kind, name)?;
-        self.mark_modified();
+        self.mark_modified(self.source.now());
         Ok(name)
     }
 }

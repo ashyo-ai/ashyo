@@ -318,6 +318,17 @@ fn a_send_streams_from_the_generate_endpoint_without_asking_for_the_window_it_ha
 }
 
 #[test]
+fn a_reply_s_new_turn_keeps_the_time_it_started_and_stamps_the_chat_when_it_lands() {
+    let (runtime, id, _) = replying_chat(&["OK."]);
+    send(&runtime, &id, "Hi.");
+    let chat = live_chat(&runtime, &id);
+    let turn = chat.turns.last().unwrap();
+    let started = turn.active().time_created;
+    assert_eq!((turn.time_created, turn.time_modified), (started, Some(started)));
+    assert!(chat.time_modified > Some(started), "landed after it started");
+}
+
+#[test]
 fn a_send_with_nothing_to_send_replies_to_the_transcript() {
     let Sent { runtime, id, .. } = sent();
     assert!(matches!(outcome(&send(&runtime, &id, "")), StreamEvent::Finished { .. }));
@@ -341,6 +352,16 @@ fn enter_in_the_preview_sends_the_prompt_it_froze() {
     assert_eq!((sent.content.as_str(), sent.time_created), (typed.content.as_str(), typed.time_created), "draft sent");
     let reply = tail_model_message(&runtime, &id);
     assert_eq!(itemize(&runtime, &id, reply.id).prompt.unwrap().snapshot.id, preview.prompt.snapshot.id);
+}
+
+#[test]
+fn a_draft_sent_from_the_preview_stamps_the_chat_when_it_is_sent() {
+    let (runtime, id, _) = replying_chat(&["OK."]);
+    let send = Generate::Send("Hi.".to_owned());
+    let preview = runtime.inspect(&id, &send).unwrap();
+    let drafted = preview.draft.as_ref().expect("a draft").time_created;
+    let _generation = runtime.prepare_stream(&id, &send, Some(preview)).unwrap();
+    assert!(live_chat(&runtime, &id).time_modified > Some(drafted), "sent after it was drafted");
 }
 
 #[test]

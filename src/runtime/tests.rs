@@ -425,11 +425,11 @@ fn a_closed_chat_a_flush_wrote_stays_busy_until_its_sweep() {
     let mut ids = [runtime.create_chat(), runtime.create_chat()];
     ids.sort();
     for id in &ids {
-        runtime.with_chat(id, Chat::mark_modified).unwrap();
+        runtime.with_chat(id, |chat| chat.mark_modified(chat.source.now())).unwrap();
     }
     assert!(runtime.flush().is_empty());
     for id in &ids {
-        runtime.with_chat(id, Chat::mark_modified).unwrap();
+        runtime.with_chat(id, |chat| chat.mark_modified(chat.source.now())).unwrap();
         runtime.close_chat(id).unwrap();
     }
     let (first, second) = (ids[0].clone(), runtime.catalog_entry(&ids[1]).unwrap().name);
@@ -448,7 +448,7 @@ fn a_closed_chat_a_flush_wrote_stays_busy_until_its_sweep() {
 fn a_flush_leaves_unswept_a_closed_chat_an_open_is_reading() {
     let runtime = Runtime::prepare(Memory::default().storage(), Arc::new(Offline)).unwrap();
     let id = runtime.create_chat();
-    runtime.with_chat(&id, Chat::mark_modified).unwrap();
+    runtime.with_chat(&id, |chat| chat.mark_modified(chat.source.now())).unwrap();
     assert!(runtime.flush().is_empty());
     assert!(!runtime.close_chat(&id).unwrap(), "written already, it closes at once");
     runtime.lock().loading.push(id.clone());

@@ -98,8 +98,7 @@ impl Turn {
     }
 
     pub fn with_source(message: Message, source: &Source) -> Turn {
-        let (id, time_created) = (source.id(), source.now());
-        let time_modified = Some(source.now());
+        let (id, time_created, time_modified) = (source.id(), message.time_created, Some(message.time_created));
         Turn { id, hidden: false, time_created, time_modified, active_message: 0, alternates: vec![message] }
     }
 

@@ -23,6 +23,10 @@ fn chat_of(ids: &[&str]) -> Chat {
     chat(ids.iter().map(|id| turn(id, vec![user(&format!("{id}-m"))], 0)).collect())
 }
 
+fn stepped(chat: Chat) -> Chat {
+    Chat { source: Source::stepping(ts("2026-08-02T10:00:00.000000Z"), Duration::from_secs(1)), ..chat }
+}
+
 fn turn_ids(chat: &Chat) -> Vec<String> {
     chat.turns.iter().map(|t| name(t.id)).collect()
 }
@@ -63,12 +67,22 @@ fn constructors_stamp_the_selected_persona_and_character() {
 }
 
 #[test]
-fn hiding_marks_the_turn_and_chat() {
-    let mut chat = chat_of(&["a"]);
+fn a_new_turn_takes_its_message_s_time_for_both_its_times_and_stamps_the_chat_it_joins_with_it() {
+    let mut chat = stepped(Chat::new(None));
+    let message = Message::human(&chat, &Config::default(), "Hi.".to_owned());
+    let at = Some(message.time_created);
+    chat.register_turn(Turn::with_source(message, &chat.source));
+    let turn = &chat.turns[0];
+    assert_eq!((Some(turn.time_created), turn.time_modified, chat.time_modified), (at, at, at));
+}
+
+#[test]
+fn hiding_stamps_the_turn_and_the_chat_with_one_time() {
+    let mut chat = stepped(chat_of(&["a"]));
     chat.set_hidden(&[id("a")], true).unwrap();
     assert!(chat.turns[0].hidden);
-    assert!(chat.turns[0].time_modified.is_some());
     assert!(chat.time_modified.is_some());
+    assert_eq!(chat.turns[0].time_modified, chat.time_modified, "one time for the turn and the chat");
     chat.set_hidden(&[id("a")], false).unwrap();
     assert!(!chat.turns[0].hidden);
 }
@@ -117,16 +131,15 @@ fn append_message_activates_it() {
 }
 
 #[test]
-fn editing_stamps_the_message_and_its_turn_with_one_time_and_marks_the_chat() {
-    let source = Source::stepping(ts("2026-08-02T10:00:00.000000Z"), Duration::from_secs(1));
-    let mut chat = Chat { source, ..chat(vec![turn("t", vec![user("u"), generated("g", 0.0)], 0)]) };
+fn editing_stamps_the_message_its_turn_and_the_chat_with_one_time() {
+    let mut chat = stepped(chat(vec![turn("t", vec![user("u"), generated("g", 0.0)], 0)]));
     let config = Config::default();
     chat.edit_message(&config, id("t"), id("u"), "As given.").unwrap();
     let message = &chat.turns[0].alternates[0];
     assert!(message.reply.is_none(), "a human message");
-    let edited = (message.content.as_str(), message.time_modified.is_some(), chat.time_modified.is_some());
-    assert_eq!(edited, ("As given.", true, true));
-    assert_eq!(chat.turns[0].time_modified, message.time_modified, "one time for the message and its turn");
+    assert_eq!((message.content.as_str(), message.time_modified.is_some()), ("As given.", true));
+    let stamped = (chat.turns[0].time_modified, chat.time_modified);
+    assert_eq!(stamped, (message.time_modified, message.time_modified), "one time for the message, turn and chat");
     assert!(matches!(chat.edit_message(&config, id("t"), id("zz"), "No."), Err(Error::MessageNotFound)));
     assert!(matches!(chat.edit_message(&config, id("zz"), id("u"), "No."), Err(Error::TurnNotFound)));
 }

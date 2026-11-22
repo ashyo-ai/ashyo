@@ -202,8 +202,8 @@ impl Chat {
         Ok(&self.turns[turn])
     }
 
-    pub fn mark_modified(&mut self) {
-        self.time_modified = Some(self.source.now());
+    pub fn mark_modified(&mut self, now: Timestamp) {
+        self.time_modified = Some(now);
         self.unsaved.change_state();
     }
 
@@ -228,7 +228,7 @@ impl Chat {
         for turn in &removed {
             self.forget(turn);
         }
-        self.mark_modified();
+        self.mark_modified(self.source.now());
         Ok(Spliced { from, gone: end - from, laid: end - from - removed.len() })
     }
 
@@ -250,14 +250,14 @@ impl Chat {
             self.turns_mut()[at] = turn;
             self.turn_mut(at).mark_moved();
         }
-        self.mark_modified();
+        self.mark_modified(self.source.now());
         Ok(Spliced { from, gone: end - from, laid: end - from })
     }
 
     pub fn register_turn(&mut self, turn: Turn) {
         self.unsaved.append(turn.id);
+        self.mark_modified(turn.time_created);
         self.turns_mut().push(Arc::new(turn));
-        self.mark_modified();
     }
 
     fn change_turn(&mut self, id: Uuid, change: impl FnOnce(&mut Turn, Timestamp)) -> Result<()> {
@@ -265,7 +265,7 @@ impl Chat {
         let now = self.source.now();
         change(self.turn_mut(index), now);
         self.unsaved.change(id);
-        self.mark_modified();
+        self.mark_modified(now);
         Ok(())
     }
 
@@ -283,7 +283,7 @@ impl Chat {
             turn.hidden = hidden;
             turn.mark_modified(now);
         }
-        self.mark_modified();
+        self.mark_modified(now);
         Ok(changed)
     }
 
