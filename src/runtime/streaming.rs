@@ -559,10 +559,6 @@ impl<'a> Connection<'a> {
         if message.content_tokens.is_some() || message.reply_mut().completion_tokens > 0 {
             message.content_hash = Some(message.content.hash());
         }
-        let model = message.reply_mut();
-        if model.reasoning_tokens > 0 {
-            model.reasoning_hash = Some(model.reasoning.hash());
-        }
         Ok(())
     }
 

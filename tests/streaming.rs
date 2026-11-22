@@ -274,7 +274,7 @@ fn a_reply_is_the_characters_model_message_with_its_provider_model_counts_and_ti
     assert_eq!(spoken, ("Hello there.", Role::Assistant, character));
     assert_eq!((model.provider.as_deref(), model.model.as_deref()), (Some("KoboldCPP"), Some("stub-model")));
     let counts = (model.completion_tokens, message.content_tokens, message.content_hash.is_some());
-    assert_eq!((counts, model.reasoning_tokens, model.reasoning_hash), ((12, Some(12), true), 0, None));
+    assert_eq!((counts, model.reasoning_tokens), ((12, Some(12), true), 0));
     assert!(model.timing.reply_received_time.is_some() && model.timing.generation_duration > 0.0);
     let summary = format!(" content tokens; {:.3} s of generation", model.timing.generation_duration);
     assert!(logged.iter().any(|line| line.starts_with("INFO ") && line.ends_with(&summary)), "{logged:#?}");

@@ -136,7 +136,6 @@ pub struct ModelReply {
     pub reasoning: Arc<Text>,
     pub completion_tokens: u32,
     pub reasoning_tokens: u32,
-    pub reasoning_hash: Option<Hash>,
     pub timing: Timing,
 }
 

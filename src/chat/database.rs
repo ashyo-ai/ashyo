@@ -72,7 +72,6 @@ CREATE TABLE message (
     reasoning INTEGER,
     completion_tokens INTEGER,
     reasoning_tokens INTEGER,
-    reasoning_hash BLOB,
     generation_duration REAL,
     reply_received_time INTEGER,
     record INTEGER,
@@ -90,10 +89,10 @@ const CHAT_COLUMNS: &str =
 
 const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant, time_created, time_modified, \
                                content, content_tokens, content_hash, moved, provider, model, reasoning, \
-                               completion_tokens, reasoning_tokens, reasoning_hash, generation_duration, \
-                               reply_received_time, greeting";
+                               completion_tokens, reasoning_tokens, generation_duration, reply_received_time, \
+                               greeting";
 
-pub(crate) const VERSION: i64 = 12;
+pub(crate) const VERSION: i64 = 13;
 
 const LEVEL: i32 = 3;
 pub(crate) const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
@@ -426,7 +425,7 @@ const UPDATE_TURN: &str =
     "UPDATE turn SET hidden = ?2, time_created = ?3, time_modified = ?4, active = ?5 WHERE id = ?1";
 
 static UPSERT_MESSAGE: LazyLock<String> = LazyLock::new(|| {
-    let numbered = (1..=21).map(|n| format!("?{n}")).collect::<Vec<_>>().join(", ");
+    let numbered = (1..=20).map(|n| format!("?{n}")).collect::<Vec<_>>().join(", ");
     let updates: Vec<String> =
         MESSAGE_COLUMNS.split(", ").skip(1).map(|column| format!("{column} = excluded.{column}")).collect();
     format!(
@@ -496,7 +495,6 @@ fn write_messages(connection: &Connection, texts: &mut Texts, turn: &Turn, exist
             reasoning,
             model_tokens(|model| model.completion_tokens),
             model_tokens(|model| model.reasoning_tokens),
-            model.map_or(Column::Null, |model| hash_column(model.reasoning_hash)),
             model.map(|model| model.timing.generation_duration),
             model.and_then(|model| model.timing.reply_received_time).map(Timestamp::as_microsecond),
             message.greeting,
@@ -864,7 +862,7 @@ impl Messages {
         if let Some(reasoning) = self.shared.get(&id) {
             return Ok(Arc::clone(reasoning));
         }
-        let reasoning = stored_text(&mut self.decoder, connection, row, 21)?;
+        let reasoning = stored_text(&mut self.decoder, connection, row, 20)?;
         self.shared.insert(id, Arc::clone(&reasoning));
         Ok(reasoning)
     }
@@ -881,7 +879,7 @@ impl Messages {
             content_tokens: row.get::<_, Option<i64>>(9)?.map(|count| tokens(Some(count))).transpose()?,
             content_hash: stored_hash(row.get(10)?)?,
             moved: row.get(11)?,
-            greeting: row.get(20)?,
+            greeting: row.get(19)?,
             reply: if row.get(3)? {
                 Some(Box::new(ModelReply {
                     provider: self.optional_name(row, 12)?,
@@ -889,10 +887,9 @@ impl Messages {
                     reasoning: self.reasoning(connection, row)?,
                     completion_tokens: tokens(row.get(15)?)?,
                     reasoning_tokens: tokens(row.get(16)?)?,
-                    reasoning_hash: stored_hash(row.get(17)?)?,
                     timing: Timing {
-                        generation_duration: row.get::<_, Option<f64>>(18)?.unwrap_or_default(),
-                        reply_received_time: row.get::<_, Option<i64>>(19)?.map(time).transpose()?,
+                        generation_duration: row.get::<_, Option<f64>>(17)?.unwrap_or_default(),
+                        reply_received_time: row.get::<_, Option<i64>>(18)?.map(time).transpose()?,
                     },
                 }))
             } else {

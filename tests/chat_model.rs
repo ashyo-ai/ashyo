@@ -150,16 +150,12 @@ fn an_edit_hides_the_stale_counts_and_keeps_the_generation_s_own() {
     message.content_hash = Some(hash("A reply."));
     let reply = message.reply_mut();
     (reply.completion_tokens, reply.reasoning, reply.reasoning_tokens) = (7, Arc::new("Thinking.".into()), 3);
-    reply.reasoning_hash = Some(hash("Thinking."));
     let mut chat = chat(vec![turn("t", vec![message], 0)]);
     let current = |chat: &Chat| chat.find_message(id("m")).unwrap().current_tokens();
     let tokens = |chat: &Chat| (current(chat).completion, current(chat).reasoning);
     assert_eq!(tokens(&chat), (Some(7), Some(3)));
     chat.edit_message(&Config::default(), id("t"), id("m"), "An edited reply.").unwrap();
     assert_eq!(tokens(&chat), (None, Some(3)));
-    let rethought = &mut Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[0]).alternates[0];
-    rethought.reply_mut().reasoning = Arc::new("Rethought.".into());
-    assert_eq!(tokens(&chat), (None, None));
     assert_eq!(current(&chat).content, None);
     let generated = chat.find_message(id("m")).unwrap().generated_tokens();
     assert_eq!((generated.completion, generated.reasoning), (Some(7), Some(3)), "the generation's own, through edits");

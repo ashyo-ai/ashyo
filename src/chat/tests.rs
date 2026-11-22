@@ -133,7 +133,6 @@ fn generated(content: &str) -> Message {
         reasoning: Arc::new("Think.".into()),
         completion_tokens: 12,
         reasoning_tokens: 3,
-        reasoning_hash: Some([0xcd; 16]),
         timing: Timing { generation_duration: 1.75, reply_received_time: Some(ts("2026-08-02T10:04:17.123456Z")) },
     };
     Message { reply: Some(Box::new(model)), ..human(Role::Assistant, "Assistant", content) }

@@ -60,11 +60,10 @@ impl Message {
     pub fn current_tokens(&self) -> Tokens {
         let current = self.content_hash.is_none_or(|hash| self.content.matches(&hash));
         let model = self.reply.as_deref();
-        let reasoned = model.filter(|model| model.reasoning_hash.is_none_or(|hash| model.reasoning.matches(&hash)));
         Tokens {
             content: self.content_tokens.filter(|_| current),
             completion: model.filter(|_| current).map(|model| model.completion_tokens),
-            reasoning: reasoned.map(|model| model.reasoning_tokens),
+            reasoning: model.map(|model| model.reasoning_tokens),
         }
     }
 

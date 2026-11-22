@@ -66,7 +66,7 @@ fn cataloged() -> Cataloged {
     let (unnamed_name, damaged_name, written_coffee) = (name(&unnamed), name(&damaged), name(&coffee));
     drop(runtime);
     memory.rename(&written_coffee, "coffee.db");
-    let version = |connection: rusqlite::Connection| Ok(connection.pragma_update(None, "user_version", 13)?);
+    let version = |connection: rusqlite::Connection| Ok(connection.pragma_update(None, "user_version", 14)?);
     memory.publish(Name::Chat("newer.db"), Box::new(version)).unwrap();
     memory.publish(Name::Chat("broken.db"), Box::new(|_| Ok(()))).unwrap();
     memory.fail(Name::Chat("broken.db"), Some("file is not a database"));
@@ -89,7 +89,7 @@ fn cataloged() -> Cataloged {
 #[test]
 fn the_catalog_skips_a_newer_broken_or_invalid_chat_with_one_warning_each() {
     let Cataloged { mark, damaged, .. } = cataloged();
-    let skipped = "Skipped chat newer.db: chat newer.db has format version 13, not the 12 this app reads";
+    let skipped = "Skipped chat newer.db: chat newer.db has format version 14, not the 13 this app reads";
     assert_eq!(logs::reports_since(mark, skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     assert_eq!(logs::reports_since(mark, "Skipped chat broken.db: chat database").len(), 1);
     let skipped = logs::reports_since(mark, &format!("Skipped chat {damaged}: "));
@@ -123,8 +123,8 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
     let id = runtime.create_chat();
     runtime.close_chat(&id).unwrap();
     let name = scratch::saved(&runtime, &id);
-    memory.connection(&name).pragma_update(None, "user_version", 11).unwrap();
-    let refused = format!("chat {name} has format version 11, not the 12 this app reads");
+    memory.connection(&name).pragma_update(None, "user_version", 12).unwrap();
+    let refused = format!("chat {name} has format version 12, not the 13 this app reads");
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     assert!(matches!(&opened, Err(error) if error.to_string() == refused), "{opened:?}");
     let exported = runtime.export_transcript(&id, "Tea", Format::Markdown);
