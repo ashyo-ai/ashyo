@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::chat::{Chat, ItemRow, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
+use crate::chat::{Chat, ItemRow, Message, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
 use crate::config::GenerationType;
 use crate::prompt::{Candidate, CandidateKind, Inputs};
 
@@ -114,28 +114,27 @@ const DELETED_CONTENT: &str = "[content unavailable: message deleted]";
 
 const SUPERSEDED_CONTENT: &str = "[content unavailable: superseded by a later edit]";
 
-fn resolve_context_item_content(records: &Records, chat: &Chat, entry: &ItemEntry) -> Result<String> {
-    if let Some(content) = records.text(&entry.content_hash)? {
-        return Ok(content);
-    }
+fn resolve_gone_content(entry: &ItemEntry, messages: &HashMap<Uuid, &Message>) -> &'static str {
     if entry.item.kind != CandidateKind::ChatMessage {
-        return Ok(UNAVAILABLE_CONTENT.to_owned());
+        return UNAVAILABLE_CONTENT;
     }
-    let message = entry.item.source_id.as_deref().and_then(|id| chat.find_message(Uuid::try_parse(id).ok()?).ok());
-    Ok(match message {
+    match entry.item.source_id.as_deref().and_then(|id| messages.get(&Uuid::try_parse(id).ok()?)) {
         None => DELETED_CONTENT,
         Some(message) if message.content.hex() == entry.content_hash => UNAVAILABLE_CONTENT,
         Some(_) => SUPERSEDED_CONTENT,
     }
-    .to_owned())
 }
 
 fn resolve_context_record_items(records: &Records, chat: &Chat, ranges: &[(u64, u64)]) -> Result<Vec<Candidate>> {
-    let mut items = Vec::new();
+    let table = || chat.turns.iter().flat_map(|turn| &turn.alternates).map(|message| (message.id, message)).collect();
+    let (mut messages, mut items) = (None, Vec::new());
     for &(from, to) in ranges {
         for (_, entry) in records.items(from, to)? {
             if let Ok(entry) = ItemEntry::deserialize(&entry) {
-                let content = resolve_context_item_content(records, chat, &entry)?;
+                let content = match records.text(&entry.content_hash)? {
+                    Some(content) => content,
+                    None => resolve_gone_content(&entry, messages.get_or_insert_with(table)).to_owned(),
+                };
                 items.push(Candidate { content, ..entry.item });
             }
         }
@@ -238,20 +237,50 @@ pub fn read_timed_effects(records: Option<&Records>, chat: &Chat, skipped_turn: 
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
-    use crate::chat::tests::committed;
-    use crate::chat::{Message, Patch, SettingsPatch, Turn};
+    use crate::chat::tests::{committed, snapshot};
+    use crate::chat::{Patch, SettingsPatch, Turn};
     use crate::config::{Config, ProviderKey};
     use crate::context::{LoreRolls, TimedEffect, Transcript};
     use crate::prompt::Macros;
 
-    #[test]
-    fn the_nearest_recorded_reply_s_lore_periods_are_read_from_its_record() {
+    fn provided() -> (Config, Chat) {
         let mut config = Config::default();
         let mut chat = Chat::new(None);
         let provider = Patch::from(ProviderKey::all().next());
         chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
             .unwrap();
+        (config, chat)
+    }
+
+    #[test]
+    fn a_recorded_reply_whose_text_is_gone_reads_unavailable_while_a_later_swipe_stands_over_it() {
+        let (config, mut chat) = provided();
+        chat.register_turn(Turn::new(Message::human(&chat, &config, "One.".to_owned())));
+        let said = Turn::new(Message { content: Arc::new("Two.".to_owned().into()), ..Message::model(&chat, &config) });
+        let (turn, said_id) = (said.id, said.active().id);
+        chat.register_turn(said);
+        chat.register_turn(Turn::new(Message::human(&chat, &config, "Three.".to_owned())));
+        let prompt = snapshot(&chat, &config, GenerationType::Send);
+        let reply = Message::model(&chat, &config);
+        let id = reply.id;
+        chat.register_turn(Turn::new(reply));
+        chat.keep_snapshot(id, prompt);
+        let (memory, store) = crate::support::scratch::stored();
+        committed(&mut chat, &store);
+        chat.append_message(turn, Message::model(&chat, &config)).unwrap();
+        memory.connection("chat.db").execute("DELETE FROM text WHERE hash = unhex(?1)", [hex(&hash("Two."))]).unwrap();
+        let records = store.records().unwrap().unwrap();
+        let decoded = decode_context_record(&records, &chat, &records.record(id).unwrap().unwrap()).unwrap().unwrap();
+        let item = decoded.plan.candidates.iter().find(|item| item.source_id == Some(said_id.to_string()));
+        assert_eq!(item.unwrap().content, UNAVAILABLE_CONTENT);
+    }
+
+    #[test]
+    fn the_nearest_recorded_reply_s_lore_periods_are_read_from_its_record() {
+        let (config, mut chat) = provided();
         chat.register_turn(Turn::new(Message::human(&chat, &config, "One.".to_owned())));
         let inputs = Inputs::freeze(&chat, &config).unwrap();
         let transcript = Transcript::new(&chat, None, None);
