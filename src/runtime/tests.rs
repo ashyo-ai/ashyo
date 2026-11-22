@@ -94,8 +94,8 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after() {
     };
     let indices: Vec<usize> = view.turns.iter().map(|turn| turn.index as usize).collect();
     assert_eq!(
-        (indices, view.above, view.loading),
-        (vec![count - 2, count - 1], count - 2, Some(Loading { read: 2, total: count })),
+        (indices, view.loading),
+        (vec![count - 2, count - 1], Some(Loading { read: 2, total: count })),
         "the screen's turns first, numbered from the stored turn count"
     );
     let loaded = |runtime: &Runtime| runtime.with_chat(&id, |chat| chat.unloaded.is_none()).unwrap();

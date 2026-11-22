@@ -10,7 +10,6 @@ use crate::chat::{self, Chat, Spliced, Turn};
 pub struct ChatView {
     pub name: String,
     pub turns: VecDeque<TurnView>,
-    pub above: usize,
     pub loading: Option<Loading>,
 }
 
@@ -83,7 +82,6 @@ impl ChatView {
         ChatView {
             name: chat.name.clone().unwrap_or_else(|| chat::default_name(chat.time_created, &chat.id)),
             turns: turns.map(|(index, turn)| TurnView::new(turn, above + index)).collect(),
-            above,
             loading: loading(chat),
         }
     }

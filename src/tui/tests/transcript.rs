@@ -3176,7 +3176,7 @@ fn twelve_long() -> (App, String) {
 fn partial(app: &mut App, id: &str) {
     let mut view = app.runtime.chat_view(id).unwrap();
     view.turns.drain(..view.turns.len() - 3);
-    (view.above, view.loading) = (9, Some(Loading { read: 3, total: 12 }));
+    view.loading = Some(Loading { read: 3, total: 12 });
     let chat = chat::Chat::viewed(&app.runtime, id.to_owned(), view).unwrap();
     app.shown = Some(Session { transcript: Transcript::default(), ..Session::new(chat, chat::Blocks::default()) });
 }

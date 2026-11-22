@@ -1026,7 +1026,6 @@ pub struct Chat {
     pub id: String,
     pub name: String,
     pub turns: VecDeque<TurnView>,
-    above: usize,
     pub loading: Option<Loading>,
     pub character: String,
     pub mark: Option<usize>,
@@ -1068,8 +1067,8 @@ impl Chat {
     }
 
     pub fn viewed(runtime: &Runtime, id: String, view: ChatView) -> runtime::Result<Chat> {
-        let ChatView { name, turns, above, loading } = view;
-        let mut chat = Chat { id, name, turns, above, loading, base: ORIGIN, ..Chat::default() };
+        let ChatView { name, turns, loading } = view;
+        let mut chat = Chat { id, name, turns, loading, base: ORIGIN, ..Chat::default() };
         chat.reindex();
         chat.refresh(runtime)?;
         Ok(chat)
@@ -1154,7 +1153,6 @@ impl Chat {
 
     fn raise(&mut self, turns: Vec<TurnView>, prepared: Option<(Sizing, Vec<Height>)>) {
         let count = turns.len();
-        self.above -= count;
         let empty = self.turns.is_empty();
         self.base -= row(count);
         for (at, turn) in turns.into_iter().enumerate().rev() {
@@ -1182,6 +1180,10 @@ impl Chat {
 
     pub fn busy(&self) -> bool {
         self.live.is_some() || self.pending.is_some() || self.loading.is_some()
+    }
+
+    fn above(&self) -> usize {
+        self.loading.map_or(0, |loading| loading.total - loading.read)
     }
 
     fn revise(&mut self, turn: Uuid) {
@@ -1623,7 +1625,7 @@ impl Chat {
                 None => heights.resize_with(heights.len() + raised, || None),
             }
         }
-        let mut number = self.above;
+        let mut number = self.above();
         let laid = (self.turns.range(..count).zip(heights).enumerate())
             .map(|(at, (turn, height))| {
                 number += 1;
@@ -1635,8 +1637,7 @@ impl Chat {
                 }
             })
             .collect();
-        let room = self.loading.map_or(0, |loading| loading.total - loading.read);
-        blocks.raise(laid, room);
+        blocks.raise(laid, self.above());
     }
 
     fn rescale(&self, blocks: &mut Blocks, look: &Look) {
@@ -1725,7 +1726,7 @@ impl Chat {
             }
             let number = (blocks.list.range(..kept).rev())
                 .find(|block| matches!(block.key, Key::Turn(_)))
-                .map_or(self.above, |block| block.number);
+                .map_or(self.above(), |block| block.number);
             let removed = blocks.cut(kept);
             let reused = match splice.filter(|_| shifted.is_none()) {
                 Some(splice) => {
@@ -1767,7 +1768,7 @@ impl Chat {
         let turns = &self.turns;
         let before = turns.len() - splice.laid + splice.gone;
         let above = start.checked_sub(1).map(|at| &blocks.list[at]);
-        let number = above.filter(|block| matches!(block.key, Key::Turn(_))).map_or(self.above, |block| block.number);
+        let number = above.filter(|block| matches!(block.key, Key::Turn(_))).map_or(self.above(), |block| block.number);
         let ended = splice.gone.checked_sub(1).map_or(number, |gone| blocks.list[start + gone].number);
         let mut next = number;
         let laid = (splice.from..splice.from + splice.laid)
@@ -1798,7 +1799,7 @@ impl Chat {
             edit: self.edited(),
             ..Blocks::default()
         };
-        self.fill(&mut blocks, 0, self.above, look, Reused::new());
+        self.fill(&mut blocks, 0, self.above(), look, Reused::new());
         blocks
     }
 
