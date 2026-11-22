@@ -46,20 +46,24 @@ pub fn write_atomic(path: &Path, text: &str, private: bool) -> io::Result<()> {
             Err(error) => return Err(error),
         }
     };
-    let result = (|| {
-        if private {
-            file.set_permissions(Permissions::from_mode(0o600))?;
-        }
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temp, path)?;
-        File::open(folder(path))?.sync_all()
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
+    let mut leftover = Leftover(Some(&temp), remove_if_present);
+    if private {
+        file.set_permissions(Permissions::from_mode(0o600))?;
     }
-    result
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temp, path)?;
+    leftover.0 = None;
+    File::open(folder(path))?.sync_all()
+}
+
+struct Leftover<'a>(Option<&'a Path>, fn(&Path) -> io::Result<()>);
+
+impl Drop for Leftover<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.map(self.1);
+    }
 }
 
 pub type Writer = Arc<dyn Fn(&Path, &str) -> io::Result<()> + Send + Sync>;
